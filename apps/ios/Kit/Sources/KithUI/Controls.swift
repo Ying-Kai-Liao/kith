@@ -172,7 +172,7 @@ public extension ButtonStyle where Self == SecondaryButtonStyle {
 
 // MARK: - Spinner
 
-/// Loading indicator: a thin arc that turns.
+/// Loading indicator: one soft dot that slowly grows and shrinks.
 public struct Spinner: View {
     var size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -180,15 +180,17 @@ public struct Spinner: View {
     public init(size: CGFloat = 14) { self.size = size }
 
     public var body: some View {
-        // The angle comes from the clock, so no animation is attached to the view and
+        // Scale and opacity come from the clock, so no animation is attached to the view and
         // layout changes around it can't make it slide.
         TimelineView(.animation(paused: reduceMotion)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
+            // 0 to 1 and back over a 1.4 s loop, eased like a breath.
+            let breath = reduceMotion ? 1 : (1 - cos(t / 1.4 * 2 * .pi)) / 2
             Circle()
-                .trim(from: 0, to: 0.7)
-                .stroke(Palette.secondary, style: StrokeStyle(lineWidth: max(1.5, size / 9), lineCap: .round))
-                .frame(width: size, height: size)
-                .rotationEffect(.degrees(reduceMotion ? 0 : (t / 0.8).truncatingRemainder(dividingBy: 1) * 360))
+                .fill(Palette.secondary)
+                .frame(width: size * 0.6, height: size * 0.6)
+                .scaleEffect(0.65 + 0.35 * breath)
+                .opacity(reduceMotion ? 1 : 0.45 + 0.55 * breath)
         }
         .frame(width: size, height: size)
         .accessibilityLabel("Loading")
