@@ -123,10 +123,10 @@ net_seen() {   # net_seen KITH_PROGRAM ENV..: "<KITH_RUN_NETWORK> <launcher: lau
   [ "$engine_pid" = 0 ] || kill -KILL "$engine_pid" 2>/dev/null || true
 }
 caps() { printf '%s\n' "$@" > "$A/capabilities.yaml"; }
-macmode() { printf '{"agents": {"echo": {"permission_mode": "%s"}}}\n' "$1" > "$KITH_HOME/settings.json"; }
+macmode() { printf '{"agents": {"echo": {"permission_mode": "%s"}}}\n' "$1" > "$KITH_STATE/settings.json"; }
 network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
   local P=$1 K=$2 L=$3
-  rm -f "$A/capabilities.yaml" "$KITH_HOME/settings.json"
+  rm -f "$A/capabilities.yaml" "$KITH_STATE/settings.json"
   caps 'reads_others: false'
   check "${P}owner, reads_others false, sandboxed: network 1" "[ \"\$(net_seen '$K' env -u KITH_RUN_NETWORK)\" = '1 $L none' ]"
   rm -f "$A/capabilities.yaml"
@@ -134,10 +134,10 @@ network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
   caps 'reads_others: true  # reads other people'"'"'s posts'
   check "${P}owner, explicit reads_others true with a comment: network 0" "[ \"\$(net_seen '$K' env KITH_RUN_NETWORK=1)\" = '0 $L none' ]"
   macmode bypassPermissions
-  check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L none' ]"
+  check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs as auto with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L auto' ]"
   caps 'reads_others: false'
-  check "${P}control: the same nested run of a reads_others false agent has network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L none' ]"
-  rm -f "$A/capabilities.yaml" "$KITH_HOME/settings.json"
+  check "${P}control: the same nested run of a reads_others false agent keeps bypass, network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L bypassPermissions' ]"
+  rm -f "$A/capabilities.yaml" "$KITH_STATE/settings.json"
 }
 network_rows "" "$KITH" bash
 network_rows "launch-exec on: " "$T/kernel-on/bin/kith" launch-exec
