@@ -131,3 +131,87 @@ fn a_story_is_an_owner_chat_whose_agent_spoke_in_the_last_three_hours() {
     );
     assert_eq!(s["unread"], 1);
 }
+
+/// A pending permission entry in `chat`, with a card row in `state` (answerable by `by`) unless `card` is None.
+fn ask(f: &Fixture, chat: &str, n: usize, data: Value, card: Option<(&str, Option<&str>)>) -> String {
+    use crate::store::{NewCard, Opened};
+    let mut data = data;
+    data["status"] = "pending".into();
+    let e = f.hub.add_entry(&Lane::main(chat), EntryKind::Permission, 1, &data).unwrap();
+    if let Some((state, by)) = card {
+        let new = NewCard {
+            session: format!("acp:{chat}:{n}"),
+            source: "acp",
+            bot_id: Some(chat.into()),
+            run_id: None,
+            person: String::new(),
+            agent: "ops".into(),
+            answerable_by: by.map(str::to_owned),
+            in_grants: false,
+            tool: "Bash".into(),
+            input: "{}".into(),
+            resource: format!("Bash:{n}"),
+            shown: "x".into(),
+            deadline: now_ms() + 60_000,
+            reply_to: None,
+            asked_by: None,
+        };
+        let Opened::New(c) = f.hub.store.card_open(&new, now_ms()).unwrap() else { panic!("not a new card") };
+        f.hub.store.card_live(&c.id, Some(&e.id), None).unwrap();
+        if state != "live" {
+            f.hub.store.exec_for_test(&format!("UPDATE cards SET state = '{state}' WHERE id = '{}'", c.id));
+        }
+    }
+    e.id
+}
+
+fn ask_ids(v: &Value) -> Vec<String> {
+    v["asks"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn feed_asks_lists_the_open_cards_the_owner_answers_and_only_those() {
+    let f = Fixture::new();
+    f.chat("mine", None);
+    let live = ask(&f, "mine", 1, json!({}), Some(("live", None)));
+    let parked = ask(&f, "mine", 2, json!({}), Some(("parked", None)));
+    let _answered = ask(&f, "mine", 3, json!({}), Some(("approved", None)));
+    let _withdrawn = ask(&f, "mine", 4, json!({}), Some(("withdrawn", None)));
+    // Left pending by older code: the card closed, the entry never changed.
+    let _stale = ask(&f, "mine", 5, json!({}), Some(("expired", None)));
+    let _member = ask(&f, "mine", 6, json!({"approver": "member"}), Some(("live", Some("p1"))));
+    let _member_asked = ask(&f, "mine", 11, json!({"approver": "member"}), Some(("live", None)));
+    let limit = ask(&f, "mine", 7, json!({"limit": {"kind": "agent"}}), None);
+    let delegation = ask(&f, "mine", 8, json!({"approver": "owner", "delegation": {"chain": "c"}}), None);
+    // No row and no limit or delegation: nothing to answer it with.
+    let _rowless = ask(&f, "mine", 9, json!({}), None);
+    let _member_limit = ask(&f, "mine", 10, json!({"approver": "member", "limit": {"kind": "person"}}), None);
+    let got = f.answer("feedAsks", json!({})).unwrap();
+    assert_eq!(ask_ids(&got), vec![live, parked, limit, delegation]);
+    assert_eq!(got["more"], 0);
+    for e in got["asks"].as_array().unwrap() {
+        assert_eq!(e["data"]["canAnswer"], true, "shaped as the owner's stream shapes it");
+    }
+}
+
+#[test]
+fn feed_asks_stops_at_fifty_and_counts_the_rest() {
+    let f = Fixture::new();
+    f.chat("mine", None);
+    let ids: Vec<String> = (0..53).map(|n| ask(&f, "mine", n, json!({"limit": {"kind": "agent"}}), None)).collect();
+    let got = f.answer("feedAsks", json!({})).unwrap();
+    assert_eq!(ask_ids(&got), ids[..50].to_vec(), "oldest first");
+    assert_eq!(got["more"], 3);
+}
+
+#[test]
+fn feed_asks_rev_is_not_newer_than_the_entries_read_with_it() {
+    let f = Fixture::new();
+    f.chat("mine", None);
+    ask(&f, "mine", 1, json!({}), Some(("live", None)));
+    let got = f.answer("feedAsks", json!({})).unwrap();
+    let rev = got["rev"].as_i64().unwrap();
+    assert!(rev >= 1);
+    assert!(got["asks"].as_array().unwrap().iter().all(|e| e["rev"].as_i64().unwrap() <= rev));
+    assert_eq!(rev, f.hub.store.current_rev());
+}
