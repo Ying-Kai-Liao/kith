@@ -116,7 +116,7 @@ net_seen() {   # net_seen KITH_PROGRAM ENV..: "<KITH_RUN_NETWORK> <launcher: lau
     net=$(printf '%s' "$info" | grep -o 'KITH_RUN_NETWORK=[01]' | head -n 1 | cut -d= -f2)
     pm=$(printf '%s' "$info" | grep -o -e '--permission-mode [A-Za-z]*' | head -n 1 | cut -d' ' -f2)
     case $launcher in *launch-exec*) launcher=launch-exec ;; *) launcher=bash ;; esac
-    printf '%s %s %s' "${net:-unset}" "$launcher" "${pm:-none}" | tee "$T/seen"; printf '\n%s\n' "$info" | cut -c1-1500 >> "$T/seen"
+    printf '%s %s %s' "${net:-unset}" "$launcher" "${pm:-none}" | tee "$T/seen"
     kill -TERM "$run_pid" 2>/dev/null
   fi
   wait "$run_pid" 2>/dev/null
