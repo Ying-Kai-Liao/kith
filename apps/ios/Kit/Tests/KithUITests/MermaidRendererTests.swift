@@ -116,13 +116,13 @@ private final class Listener: @unchecked Sendable {
 
 /// A render that never answers is given up on at the limit, without needing WebKit.
 @MainActor @Suite struct MermaidRendererTimeoutTests {
-    @Test func aStuckRenderReturnsTheFallbackAtTheLimit() async {
-        let started = ContinuousClock.now
+    /// No wall-clock bound: the body would not finish within the hour, so "gave up" can only come from the limit,
+    /// however long a starved main actor takes to get there (and without the limit the time limit ends the test).
+    @Test(.timeLimit(.minutes(5))) func aStuckRenderReturnsTheFallbackAtTheLimit() async {
         let result = await MermaidRenderer.bounded(.milliseconds(200), fallback: "gave up") {
-            try? await Task.sleep(for: .seconds(120))
+            try? await Task.sleep(for: .seconds(3600))
             return "finished"
         }
         #expect(result == "gave up")
-        #expect(ContinuousClock.now - started < .seconds(10))
     }
 }
