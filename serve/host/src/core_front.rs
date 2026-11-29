@@ -311,6 +311,12 @@ pub mod secrets {
 
     #[allow(clippy::needless_pass_by_value, reason = "used as a map_err callback")]
     pub(super) fn refused(e: anyhow::Error) -> anyhow::Error {
+        // The daemon's own detail is for `kith doctor`; the person sees one sentence.
+        if format!("{e:#}").contains("the core is not running") {
+            return anyhow!(
+                "Kith's core isn't running on your Mac. Run `kith doctor` to see why, then try again. Nothing was changed."
+            );
+        }
         anyhow!(
             "Secure credential storage refused: {e:#}. Credentials are never saved as plain text, and nothing was changed."
         )

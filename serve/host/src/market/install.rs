@@ -2,10 +2,11 @@
 //! servers, listing and removal.
 
 use super::registry::{listing, registry_server};
-use super::{Connector, add_connector, composio, connector_id, connectors, oauth, update_connectors};
+use super::template::{Part, fill_all, fill_part, input_for, part};
+use super::{Connector, add_connector, composio, connector_id, connectors, oauth, runtime, update_connectors};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The ways a registry server can run here, each with what the user must fill in.
 pub(super) fn install_options(server: &Value) -> Vec<Value> {
@@ -17,20 +18,27 @@ pub(super) fn install_options(server: &Value) -> Vec<Value> {
         {
             continue;
         }
-        let env = p["environmentVariables"].as_array().into_iter().flatten().map(|e| {
-            json!({"name": e["name"], "description": e["description"], "secret": e["isSecret"].as_bool().unwrap_or(false),
-                   "required": e["isRequired"].as_bool().unwrap_or(false), "default": e["default"]})
-        });
-        let args = ["runtimeArguments", "packageArguments"]
-            .iter()
-            .flat_map(|k| p[*k].as_array().into_iter().flatten())
-            .filter_map(|a| {
-                let key = argument_input(a)?;
-                Some(json!({"name": key, "description": a["description"], "secret": a["isSecret"].as_bool().unwrap_or(false),
-                            "required": a["isRequired"].as_bool().unwrap_or(false), "default": a["default"],
-                            "placeholder": a["valueHint"]}))
-            });
-        let inputs: Vec<Value> = env.chain(args).collect();
+        let plan = Plan::of(p);
+        let mut inputs: Vec<Value> = vec![];
+        for part in &plan.env {
+            if part.slots.is_empty() {
+                let e = part.item;
+                inputs.push(json!({"name": e["name"], "description": e["description"], "secret": e["isSecret"].as_bool().unwrap_or(false),
+                                   "required": e["isRequired"].as_bool().unwrap_or(false), "default": e["default"]}));
+            }
+            inputs.extend(part.slots.iter().map(|s| input_for(part, s)));
+        }
+        for part in plan.runtime.iter().chain(&plan.package) {
+            let a = part.item;
+            if part.slots.is_empty()
+                && let Some(key) = argument_input(a)
+            {
+                inputs.push(json!({"name": key, "description": a["description"], "secret": a["isSecret"].as_bool().unwrap_or(false),
+                                   "required": a["isRequired"].as_bool().unwrap_or(false), "default": a["default"],
+                                   "placeholder": a["valueHint"]}));
+            }
+            inputs.extend(part.slots.iter().map(|s| input_for(part, s)));
+        }
         out.push(json!({"id": format!("package:{i}"), "kind": kind, "label": format!("{kind} · {}", p["identifier"].as_str().unwrap_or_default()), "inputs": inputs}));
     }
     for (i, r) in server["remotes"].as_array().into_iter().flatten().enumerate() {
@@ -42,10 +50,17 @@ pub(super) fn install_options(server: &Value) -> Vec<Value> {
             json!({"name": k, "description": v["description"], "secret": v["isSecret"].as_bool().unwrap_or(false),
                    "required": v["isRequired"].as_bool().unwrap_or(false), "default": v["default"]})
         });
-        let headers = r["headers"].as_array().into_iter().flatten().map(|h| {
-            json!({"name": h["name"], "description": h["description"], "secret": h["isSecret"].as_bool().unwrap_or(true),
-                   "required": h["isRequired"].as_bool().unwrap_or(false), "placeholder": h["value"]})
-        });
+        let mut taken: HashSet<String> =
+            r["variables"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+        let mut headers: Vec<Value> = vec![];
+        for h in r["headers"].as_array().into_iter().flatten() {
+            let part = part(h, &mut taken);
+            if part.slots.is_empty() {
+                headers.push(json!({"name": h["name"], "description": h["description"], "secret": h["isSecret"].as_bool().unwrap_or(true),
+                                    "required": h["isRequired"].as_bool().unwrap_or(false), "placeholder": h["value"]}));
+            }
+            headers.extend(part.slots.iter().map(|s| input_for(&part, s)));
+        }
         let inputs: Vec<Value> = variables.chain(headers).collect();
         out.push(json!({"id": format!("remote:{i}"), "kind": "remote", "label": "Hosted", "inputs": inputs}));
     }
@@ -68,19 +83,58 @@ fn argument_input(a: &Value) -> Option<String> {
     }
 }
 
-/// A registry argument list as command-line words, taking values from the user's inputs.
-fn arguments(list: &Value, input: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>> {
+/// A package's env vars and arguments, each with the input keys its placeholders take.
+/// Install options and install walk the same plan, so a key means the same thing in both.
+struct Plan<'a> {
+    env: Vec<Part<'a>>,
+    runtime: Vec<Part<'a>>,
+    package: Vec<Part<'a>>,
+}
+
+impl<'a> Plan<'a> {
+    fn of(p: &'a Value) -> Self {
+        let mut taken = HashSet::new();
+        let env = parts(&p["environmentVariables"], &mut taken, |e| e["name"].as_str().map(str::to_owned));
+        let runtime = parts(&p["runtimeArguments"], &mut taken, argument_input);
+        let package = parts(&p["packageArguments"], &mut taken, argument_input);
+        Plan { env, runtime, package }
+    }
+}
+
+/// The parts of a registry list. An item without placeholders claims its own input key.
+fn parts<'a>(list: &'a Value, taken: &mut HashSet<String>, key: impl Fn(&Value) -> Option<String>) -> Vec<Part<'a>> {
     let mut out = vec![];
-    for a in list.as_array().into_iter().flatten() {
+    for item in list.as_array().into_iter().flatten() {
+        let part = part(item, taken);
+        if part.slots.is_empty() {
+            taken.extend(key(item));
+        }
+        out.push(part);
+    }
+    out
+}
+
+/// A registry argument list as command-line words, taking values from the user's inputs.
+fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for part in list {
+        let a = part.item;
         let named = a["type"] == "named";
         let name = a["name"].as_str().unwrap_or_default();
-        let value = match argument_input(a) {
-            None => a["value"].as_str().map(str::to_owned),
-            Some(key) => match input(&key).or_else(|| a["default"].as_str().map(str::to_owned)) {
+        let value = if !part.slots.is_empty() {
+            match fill_part(part, input)? {
                 Some(v) => Some(v),
-                None if a["isRequired"].as_bool().unwrap_or(false) => bail!("{key} is required"),
                 None => continue,
-            },
+            }
+        } else {
+            match argument_input(a) {
+                None => a["value"].as_str().map(str::to_owned),
+                Some(key) => match input(&key).or_else(|| a["default"].as_str().map(str::to_owned)) {
+                    Some(v) => Some(v),
+                    None if a["isRequired"].as_bool().unwrap_or(false) => bail!("{key} is required"),
+                    None => continue,
+                },
+            }
         };
         if named && !name.is_empty() {
             out.push(name.to_owned());
@@ -104,15 +158,22 @@ fn fill_url(url: &str, variables: &Value, input: &dyn Fn(&str) -> Option<String>
     Ok(url)
 }
 
-/// Fills `{placeholder}` in a header template with the user's value, or uses it as-is.
+/// Fills every `{placeholder}` in a header template with the user's value, or uses it as-is.
 fn fill(template: Option<&str>, value: &str) -> String {
+    let names = template.map(super::template::placeholders).unwrap_or_default();
     match template {
-        Some(t) if t.contains('{') && t.contains('}') => {
-            let (head, rest) = t.split_once('{').unwrap_or((t, ""));
-            let tail = rest.split_once('}').map_or("", |(_, tail)| tail);
-            format!("{head}{value}{tail}")
-        }
+        Some(t) if !names.is_empty() => fill_all(t, &names.iter().map(|n| (n.as_str(), value)).collect::<Vec<_>>()),
         _ => value.to_owned(),
+    }
+}
+
+/// A bare token in an Authorization header means a bearer token; a value that names its
+/// scheme ("Bearer x", "Basic x", "token x") is left alone.
+fn with_scheme(header: &str, value: String) -> String {
+    if header.eq_ignore_ascii_case("authorization") && !value.is_empty() && !value.contains(char::is_whitespace) {
+        format!("Bearer {value}")
+    } else {
+        value
     }
 }
 
@@ -145,12 +206,65 @@ pub(super) fn package_reference(p: &Value) -> Result<String> {
     Ok(if p["registryType"] == "pypi" { format!("{id}=={version}") } else { format!("{id}@{version}") })
 }
 
+/// The command, arguments and env that run one registry package with the user's inputs.
+fn package_command(
+    p: &Value,
+    input: &dyn Fn(&str) -> Option<String>,
+) -> Result<(String, Vec<String>, BTreeMap<String, String>)> {
+    let plan = Plan::of(p);
+    let reference = package_reference(p)?;
+    let mut env = BTreeMap::new();
+    for part in &plan.env {
+        let e = part.item;
+        let Some(k) = e["name"].as_str() else { continue };
+        let got = if part.slots.is_empty() {
+            match input(k).or_else(|| e["default"].as_str().map(str::to_owned)) {
+                None if e["isRequired"].as_bool().unwrap_or(false) => bail!("{k} is required"),
+                got => got,
+            }
+        } else {
+            fill_part(part, input)?
+        };
+        if let Some(v) = got {
+            env.insert(k.to_owned(), v);
+        }
+    }
+    let runtime_args = arguments(&plan.runtime, input)?;
+    let package_args = arguments(&plan.package, input)?;
+    let (command, mut args) = match p["registryType"].as_str() {
+        Some("npm") => ("npx", vec!["-y".to_owned()]),
+        Some("pypi") => ("uvx", vec![]),
+        Some("oci") => {
+            let mut args = vec!["run".to_owned(), "-i".into(), "--rm".into()];
+            for k in env.keys() {
+                args.extend(["-e".into(), k.clone()]);
+            }
+            ("docker", args)
+        }
+        Some("nuget") => ("dnx", vec![]),
+        _ => bail!("this package type isn't supported"),
+    };
+    // Runtime arguments come before the package. `-i` and `--rm` are already ours; every
+    // other flag (`-e`, `-p`, `-v`) may legitimately repeat.
+    for a in runtime_args {
+        if !(matches!(a.as_str(), "-i" | "--rm") && args.contains(&a)) {
+            args.push(a);
+        }
+    }
+    args.push(reference);
+    if p["registryType"] == "nuget" {
+        args.push("--yes".into());
+    }
+    args.extend(package_args);
+    Ok((command.into(), args, env))
+}
+
 /// Installs a registry server with the user's inputs (`{NAME: value}`).
 pub async fn install_connector(store: &crate::store::Store, name: &str, option: &str, inputs: &Value) -> Result<Value> {
     let server = registry_server(name).await?;
     let input = |k: &str| inputs[k].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
     let (kind, index) = option.split_once(':').ok_or_else(|| anyhow!("unknown install option"))?;
-    let index: usize = index.parse()?;
+    let index: usize = index.parse().map_err(|_| anyhow!("Unknown install option"))?;
     let all = connectors(store)?;
     if let Some(c) = all.iter().find(|c| c.registry_name.as_deref() == Some(name)) {
         return Ok(c.public());
@@ -171,58 +285,31 @@ pub async fn install_connector(store: &crate::store::Store, name: &str, option: 
     };
     match kind {
         "package" => {
-            let p = server["packages"].get(index).ok_or_else(|| anyhow!("unknown package"))?;
-            let reference = package_reference(p)?;
-            for e in p["environmentVariables"].as_array().into_iter().flatten() {
-                let Some(k) = e["name"].as_str() else { continue };
-                match input(k).or_else(|| e["default"].as_str().map(str::to_owned)) {
-                    Some(v) => {
-                        c.env.insert(k.to_owned(), v);
-                    }
-                    None if e["isRequired"].as_bool().unwrap_or(false) => bail!("{k} is required"),
-                    None => {}
-                }
-            }
-            let runtime = arguments(&p["runtimeArguments"], &input)?;
-            let package = arguments(&p["packageArguments"], &input)?;
-            let (command, mut args) = match p["registryType"].as_str() {
-                Some("npm") => ("npx", vec!["-y".to_owned()]),
-                Some("pypi") => ("uvx", vec![]),
-                Some("oci") => {
-                    let mut args = vec!["run".to_owned(), "-i".into(), "--rm".into()];
-                    for k in c.env.keys() {
-                        args.extend(["-e".into(), k.clone()]);
-                    }
-                    ("docker", args)
-                }
-                Some("nuget") => ("dnx", vec![]),
-                _ => bail!("this package type isn't supported"),
-            };
-            // Runtime arguments come before the package; skip flags we already pass.
-            for a in runtime {
-                if !a.starts_with('-') || !args.contains(&a) {
-                    args.push(a);
-                }
-            }
-            args.push(reference);
-            if p["registryType"] == "nuget" {
-                args.push("--yes".into());
-            }
-            args.extend(package);
-            c.command = Some(command.into());
+            let p = server["packages"].get(index).ok_or_else(|| anyhow!("Unknown install option"))?;
+            let (command, args, env) = package_command(p, &input)?;
+            runtime::preflight(&command).await?;
+            c.command = Some(command);
             c.args = args;
+            c.env = env;
         }
         "remote" => {
-            let r = server["remotes"].get(index).ok_or_else(|| anyhow!("unknown remote"))?;
+            let r = server["remotes"].get(index).ok_or_else(|| anyhow!("Unknown install option"))?;
             c.url = Some(fill_url(r["url"].as_str().unwrap_or_default(), &r["variables"], &input)?);
+            let mut taken: HashSet<String> =
+                r["variables"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
             for h in r["headers"].as_array().into_iter().flatten() {
                 let Some(k) = h["name"].as_str() else { continue };
-                match input(k) {
-                    Some(v) => {
-                        c.headers.insert(k.to_owned(), fill(h["value"].as_str(), &v));
+                let part = part(h, &mut taken);
+                let got = if part.slots.is_empty() {
+                    match input(k) {
+                        None if h["isRequired"].as_bool().unwrap_or(false) => bail!("{k} is required"),
+                        got => got.map(|v| fill(h["value"].as_str(), &v)),
                     }
-                    None if h["isRequired"].as_bool().unwrap_or(false) => bail!("{k} is required"),
-                    None => {}
+                } else {
+                    fill_part(&part, &input)?
+                };
+                if let Some(v) = got {
+                    c.headers.insert(k.to_owned(), with_scheme(k, v));
                 }
             }
         }
@@ -425,8 +512,11 @@ mod tests {
             {"type": "positional", "valueHint": "source", "isRequired": false},
         ]);
         let input = |k: &str| (k == "--db").then(|| "/tmp/a.db".to_owned());
-        assert_eq!(arguments(&list, &input).unwrap(), ["--rm", "--db", "/tmp/a.db", "--mode", "ro"]);
-        assert!(arguments(&list, &|_: &str| None).is_err(), "--db is required");
+        let words = |input: &dyn Fn(&str) -> Option<String>| {
+            arguments(&parts(&list, &mut HashSet::new(), argument_input), input)
+        };
+        assert_eq!(words(&input).unwrap(), ["--rm", "--db", "/tmp/a.db", "--mode", "ro"]);
+        assert!(words(&|_: &str| None).is_err(), "--db is required");
         assert_eq!(argument_input(&list[0]), None);
         assert_eq!(argument_input(&list[3]).as_deref(), Some("source"));
     }
@@ -457,5 +547,96 @@ mod tests {
         assert_eq!(fill(Some("Bearer {api_key}"), "abc"), "Bearer abc");
         assert_eq!(fill(Some("token"), "abc"), "abc");
         assert_eq!(fill(None, "abc"), "abc");
+    }
+
+    /// The MCP Registry's io.github.github/github-mcp-server 2.3.0 package, as served.
+    fn github() -> Value {
+        json!({"registryType": "oci", "identifier": "ghcr.io/github/github-mcp-server:2.3.0", "transport": {"type": "stdio"},
+            "runtimeArguments": [
+                {"description": "Publish the OAuth callback port", "type": "named", "name": "-p", "value": "127.0.0.1:8085:8085"},
+                {"description": "Fixed OAuth callback port", "type": "named", "name": "-e", "value": "GITHUB_OAUTH_CALLBACK_PORT=8085"},
+                {"description": "Optional GitHub Personal Access Token. Omit to log in with OAuth on first use.",
+                 "variables": {"token": {"format": "string", "isSecret": true}},
+                 "type": "named", "name": "-e", "value": "GITHUB_PERSONAL_ACCESS_TOKEN={token}"}]})
+    }
+
+    #[test]
+    fn github_docker_args_with_and_without_a_token() {
+        let none = |_: &str| None;
+        let (command, args, env) = package_command(&github(), &none).unwrap();
+        let base = ["run", "-i", "--rm", "-p", "127.0.0.1:8085:8085", "-e", "GITHUB_OAUTH_CALLBACK_PORT=8085"];
+        let image = "ghcr.io/github/github-mcp-server:2.3.0";
+        assert_eq!(command, "docker");
+        assert_eq!(args, [&base[..], &[image]].concat());
+        assert!(env.is_empty());
+        let tok = |k: &str| (k == "token").then(|| "ghp_abc".to_owned());
+        let (_, args, _) = package_command(&github(), &tok).unwrap();
+        assert_eq!(args, [&base[..], &["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_abc", image]].concat());
+    }
+
+    #[test]
+    fn github_offers_its_token_as_an_optional_secret_input() {
+        let server = json!({"packages": [github()]});
+        let options = install_options(&server);
+        let inputs = options[0]["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["name"], "token");
+        assert_eq!(inputs[0]["secret"], true);
+        assert_eq!(inputs[0]["required"], false);
+        assert!(inputs[0]["description"].as_str().unwrap().contains("Optional"));
+    }
+
+    #[test]
+    fn repeated_flags_stay_but_our_own_are_not_doubled() {
+        let p = json!({"registryType": "oci", "identifier": "x/y:1.0.0", "runtimeArguments": [
+            {"type": "named", "name": "--rm"}, {"type": "named", "name": "-i"},
+            {"type": "named", "name": "-v", "value": "a:b"}, {"type": "named", "name": "-v", "value": "c:d"}]});
+        let (_, args, _) = package_command(&p, &|_: &str| None).unwrap();
+        assert_eq!(args, ["run", "-i", "--rm", "-v", "a:b", "-v", "c:d", "x/y:1.0.0"]);
+    }
+
+    #[test]
+    fn npm_packages_with_plain_args_are_unchanged() {
+        let p = json!({"registryType": "npm", "identifier": "srv", "version": "1.2.3",
+            "environmentVariables": [{"name": "API_KEY", "isRequired": true, "isSecret": true}],
+            "packageArguments": [{"type": "named", "name": "--mode", "value": "ro"}]});
+        let key = |k: &str| (k == "API_KEY").then(|| "k".to_owned());
+        let (command, args, env) = package_command(&p, &key).unwrap();
+        assert_eq!((command.as_str(), args), ("npx", ["-y", "srv@1.2.3", "--mode", "ro"].map(String::from).to_vec()));
+        assert_eq!(env["API_KEY"], "k");
+        let inputs = install_options(&json!({"packages": [p]}))[0]["inputs"].clone();
+        assert_eq!(inputs.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn colliding_variable_names_get_distinct_inputs() {
+        let p = json!({"registryType": "pypi", "identifier": "srv", "version": "1.0.0", "packageArguments": [
+            {"type": "named", "name": "--a", "value": "{token}", "variables": {"token": {"isRequired": true}}},
+            {"type": "named", "name": "--b", "value": "{token}", "variables": {"token": {"isRequired": true}}}]});
+        let names: Vec<_> = install_options(&json!({"packages": [p.clone()]}))[0]["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["token", "token_2"]);
+        let input = |k: &str| Some(format!("v-{k}"));
+        let (_, args, _) = package_command(&p, &input).unwrap();
+        assert_eq!(args, ["srv==1.0.0", "--a", "v-token", "--b", "v-token_2"]);
+    }
+
+    #[test]
+    fn authorization_gets_a_bearer_scheme_only_when_bare() {
+        assert_eq!(with_scheme("Authorization", "ghp_x".into()), "Bearer ghp_x");
+        assert_eq!(with_scheme("authorization", "ghp_x".into()), "Bearer ghp_x");
+        for kept in ["Bearer x", "Basic x", "token x"] {
+            assert_eq!(with_scheme("Authorization", kept.into()), kept);
+        }
+        assert_eq!(with_scheme("X-Api-Key", "k".into()), "k");
+    }
+
+    #[test]
+    fn header_templates_fill_several_placeholders() {
+        assert_eq!(fill(Some("{a}-{b}-{a}"), "z"), "z-z-z");
     }
 }

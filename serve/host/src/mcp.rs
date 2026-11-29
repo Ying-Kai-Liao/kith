@@ -412,23 +412,33 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
         anyhow::bail!("{connector}: connector credentials unavailable; check that it is still installed in Kith");
     }
     let command = v["command"].as_str().ok_or_else(|| anyhow::anyhow!("Not a local connector"))?;
+    let args: Vec<String> =
+        v["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    crate::market::runtime::stale_arguments(&args)?;
     let mut child = tokio::process::Command::new(crate::shell::program(command));
-    child.args(v["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    child.args(&args);
+    let mut env = vec![];
     for (k, v) in v["env"].as_object().into_iter().flatten() {
         if let Some(v) = v.as_str() {
             child.env(k, v);
+            env.push(v.to_owned());
         }
     }
-    let status = child
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?
-        .wait()
-        .await?;
+    // Nobody read the child's stderr before; keep its last lines for the error below.
+    let mut child =
+        child.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
+    let tail = crate::market::runtime::Tail::default();
+    let reader = child.stderr.take().map(|e| tail.collect(e));
+    let status = child.wait().await?;
+    if let Some(reader) = reader {
+        let _ = tokio::time::timeout(Duration::from_secs(2), reader).await;
+    }
     if !status.success() {
-        anyhow::bail!("Connector exited unsuccessfully");
+        let said = tail.text(&crate::market::runtime::secret_values(&env, &args));
+        if said.is_empty() {
+            anyhow::bail!("Connector exited unsuccessfully");
+        }
+        anyhow::bail!("Connector exited unsuccessfully:\n{said}");
     }
     Ok(())
 }

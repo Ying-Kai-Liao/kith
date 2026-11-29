@@ -22,12 +22,14 @@ pub mod mirror;
 pub mod oauth;
 pub mod passwords;
 pub mod requests;
+pub mod runtime;
 pub mod vault;
 pub mod verify;
 
 mod install;
 mod registry;
 mod skills;
+mod template;
 mod updates;
 
 pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors, remove_connector};
