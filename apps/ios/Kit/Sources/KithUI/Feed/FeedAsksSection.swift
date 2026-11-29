@@ -13,12 +13,11 @@ public struct FeedAskSource: Identifiable {
     let deciding: (String) -> String?
     let respond: (Entry, String?) -> Void
     let decide: (BotGuest, String) -> Void
-    let agentColor: (String) -> String?
 
     public init(id: ComputerID, hostName: String, feed: FeedStore, bots: @escaping () -> [String: Bot] = { [:] },
                 requests: @escaping () -> [BotGuest] = { [] }, answering: @escaping (String) -> String? = { _ in nil },
                 deciding: @escaping (String) -> String? = { _ in nil }, respond: @escaping (Entry, String?) -> Void,
-                decide: @escaping (BotGuest, String) -> Void = { _, _ in }, agentColor: @escaping (String) -> String? = { _ in nil }) {
+                decide: @escaping (BotGuest, String) -> Void = { _, _ in }) {
         self.id = id
         self.hostName = hostName
         self.feed = feed
@@ -28,7 +27,6 @@ public struct FeedAskSource: Identifiable {
         self.deciding = deciding
         self.respond = respond
         self.decide = decide
-        self.agentColor = agentColor
     }
 
     public init(store: BotStore) {
@@ -36,8 +34,7 @@ public struct FeedAskSource: Identifiable {
                   requests: { store.botGuests.requests }, answering: { store.answering[$0] },
                   deciding: { store.botGuests.deciding[$0] },
                   respond: { store.respond($0, option: $1, fromFeed: true) },
-                  decide: { bot, option in Task { await store.botGuests.decide(bot, option: option) } },
-                  agentColor: { store.agentBot($0)?.avatarColor })
+                  decide: { bot, option in Task { await store.botGuests.decide(bot, option: option) } })
     }
 
     var computer: FeedAskComputer {
@@ -81,7 +78,7 @@ struct FeedAsksSection: View {
     @ViewBuilder
     private func row(_ item: FeedAskCard, _ source: FeedAskSource) -> some View {
         if let bot = item.botRequest {
-            DecisionCard(item.card, answering: source.deciding(bot.botId)) { source.decide(bot, $0) }
+            DecisionCard(item.card, tint: .neutral, answering: source.deciding(bot.botId)) { source.decide(bot, $0) }
         } else if item.opensChat {
             // Never a field here: the key is typed on the agent's own card in the chat.
             Button { onOpen(item.computerId, item.chat, item.entry?.id) } label: {
@@ -104,14 +101,14 @@ struct FeedAsksSection: View {
         } else if let entry = item.entry, let limit = entry.data.limit {
             // An agent at its limit with a run waiting, or a person at theirs: answered here, in its pair.
             LimitCardView(entry: entry,
-                          tint: AgentTint.resolve(item.color.isEmpty ? source.agentColor(limit.agent) : item.color),
+                          tint: .neutral,
                           answering: source.answering(entry.id), board: true) {
                 source.respond(entry, $0)
             }
         } else if let entry = item.entry {
             // The same pending state as the chat's card: a second tap while one is on its way does nothing.
             VStack(alignment: .leading, spacing: 0) {
-                DecisionCard(item.inline, tint: AgentTint.resolve(item.color), answering: source.answering(entry.id)) {
+                DecisionCard(item.inline, tint: .neutral, answering: source.answering(entry.id)) {
                     source.respond(entry, $0)
                 }
                 if !item.more.isEmpty {
