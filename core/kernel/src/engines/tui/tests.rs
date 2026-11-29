@@ -294,7 +294,7 @@ fn codex_gets_each_granted_connector_as_a_stdio_mcp_server_line() {
         "{:?}",
         t.argv
     );
-    assert!(t.notes.is_empty());
+    assert_eq!(t.notes.len(), 0);
 
     // nothing granted: no mcp_servers line at all
     let t = tui_argv("codex", &run(&["/w"], &json!({}), "", "", true, false)).unwrap();

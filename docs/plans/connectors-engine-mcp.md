@@ -75,3 +75,10 @@ Tarball and formula ship what is needed except the verb itself:
 1. Connectors already reach codex/hermes chat over ACP as stdio entries; the work is (a) use `kith_acp::mcp_servers` so url servers are right, (b) fix the `serve mcp` routing above, (c) confirm on a real `hermes acp` and `codex-acp` that `session/new` `mcpServers` is honoured.
 2. Hermes terminal sessions stay without connectors until someone writes its config or moves the terminal to ACP.
 3. codex/hermes never get `kithpermit` (owner runs only, so no guest path is affected).
+
+## If plan §7 option B lands
+
+Option B makes the mirror's `mcp` the real command with `${VAR}` args, with secrets injected by `kith-auth exec`. Per engine nothing changes in kind:
+every engine still gets a stdio command (or an ACP stdio entry) built from the merge, so the tests above and the F11 conversion stay the same, only the
+`command`/`args` values differ. The `kith serve mcp` routing gap (section 4) goes away if the command no longer goes through `bin/kith-serve`. Two things to recheck then:
+`${VAR}` must be expanded before the engine sees it (codex `-c` and ACP entries do no expansion), and the PATH question for npx/uvx/docker stays open.
