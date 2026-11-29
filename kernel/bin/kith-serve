@@ -32,7 +32,7 @@ PORT=19224
 # The build runs inside serve/host, so a relative target dir is fixed against the caller's folder first.
 case ${CARGO_TARGET_DIR:-/} in /*) ;; *) export CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 find_cargo() {
   command -v cargo 2>/dev/null && return 0
