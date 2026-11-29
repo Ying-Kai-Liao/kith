@@ -473,7 +473,7 @@ impl Store {
             let card = list(&c, "WHERE entry_id = ?1 ORDER BY created_at DESC LIMIT 1", [&e.id])?.pop();
             let owner = !matches!(e.data["approver"].as_str(), Some(a) if a != "owner");
             let keep = match card {
-                Some(card) => card.state.open() && card.answerable_by.is_none(),
+                Some(card) => owner && card.state.open() && card.answerable_by.is_none(),
                 None => owner && (e.data["limit"].is_object() || e.data["delegation"].is_object()),
             };
             if keep {

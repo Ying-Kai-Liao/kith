@@ -22,7 +22,7 @@ pub(super) fn call(hub: &Hub, method: &str, b: Value) -> Result<ControlFlow<Valu
         "feed" => feed(hub, &b)?,
         "hidePost" => hide(hub, &b)?,
         "stories" => stories(hub)?,
-        "feedAsks" => asks(hub),
+        "feedAsks" => asks(hub)?,
         "likePost" => like(hub, &b)?,
         // Async, so api/mod.rs awaits `route` first; the arm keeps the method in this file for the router walk.
         "feedRoute" => return Err(anyhow!("feedRoute is answered by the async router")),
@@ -83,12 +83,10 @@ fn stories(hub: &Hub) -> Result<Value> {
 /// The open asks that wait on the owner, oldest first, shaped as the owner's stream shapes an entry. `rev` is read before
 /// the entries: an entry newer than it only makes the phone's own rev check win, while one older than the entries
 /// read could take back a later close (model-feed-asks, `revlate`). Reads only.
-fn asks(hub: &Hub) -> Value {
+fn asks(hub: &Hub) -> Result<Value> {
     let rev = hub.store.current_rev();
-    let mut open = hub.store.open_owner_ask_entries().unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "couldn't read the open asks");
-        vec![]
-    });
+    // An error is passed on, never an empty list: the phone takes the answer as the truth at `rev`.
+    let mut open = hub.store.open_owner_ask_entries()?;
     // A chat that is gone has no one to ask for.
     open.retain(|e| hub.store.bot(&e.bot_id).ok().flatten().is_some_and(|r| !r.deleted));
     let more = open.len().saturating_sub(MAX_ASKS);
@@ -104,7 +102,7 @@ fn asks(hub: &Hub) -> Value {
             v
         })
         .collect();
-    json!({"asks": asks, "rev": rev, "more": more})
+    Ok(json!({"asks": asks, "rev": rev, "more": more}))
 }
 
 #[cfg(test)]

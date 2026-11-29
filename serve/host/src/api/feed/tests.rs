@@ -180,6 +180,7 @@ fn feed_asks_lists_the_open_cards_the_owner_answers_and_only_those() {
     // Left pending by older code: the card closed, the entry never changed.
     let _stale = ask(&f, "mine", 5, json!({}), Some(("expired", None)));
     let _member = ask(&f, "mine", 6, json!({"approver": "member"}), Some(("live", Some("p1"))));
+    let _member_asked = ask(&f, "mine", 11, json!({"approver": "member"}), Some(("live", None)));
     let limit = ask(&f, "mine", 7, json!({"limit": {"kind": "agent"}}), None);
     let delegation = ask(&f, "mine", 8, json!({"approver": "owner", "delegation": {"chain": "c"}}), None);
     // No row and no limit or delegation: nothing to answer it with.
