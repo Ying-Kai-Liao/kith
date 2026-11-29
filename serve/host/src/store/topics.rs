@@ -2,6 +2,8 @@
 //! belongs to is `entries.topic_id`, set on insert by [`super::topic_assign`]; which topic a thread is in is
 //! `thread_topics`. A merge is an alias (`merged_into`, one hop); entries are never re-pointed.
 
+#![cfg_attr(not(test), allow(dead_code, reason = "the reads package (workItems) and the namer use the readers"))]
+
 use super::{Store, now_ms};
 use crate::LockExt;
 use anyhow::{Result, bail, ensure};
@@ -105,7 +107,6 @@ impl Store {
 
     /// Folds topic `from` into `into`: `from` and everything already folded into it become aliases of `into` in one step.
     /// Within one kind only; entries keep the ids they were written with.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the namer package calls it"))]
     pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;

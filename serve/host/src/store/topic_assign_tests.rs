@@ -117,7 +117,8 @@ fn a_machine_prompt_naming_a_pr_goes_to_the_prs_topic_unless_the_owner_started_t
     let again =
         put(&s, "p2", &Lane::main("b"), EntryKind::User, from_manager("https://github.com/acme/site/pull/12"), 2, None);
     assert_eq!(again.topic_id.as_deref(), Some(pr.as_str()));
-    let bare = put(&s, "p3", &Lane::main("b"), EntryKind::User, from_manager("review PR #12"), 3, None);
+    // (Another sender, so the manager's recent main-lane topic isn't just continued.)
+    let bare = put(&s, "p3", &Lane::main("b"), EntryKind::User, says("agent", "review PR #12"), 3, None);
     assert_ne!(bare.topic_id.as_deref(), Some(pr.as_str()));
     // With the agent's project the repo is the project, and the key carries it.
     let by_project = put(&s, "p4", &Lane::main("proj"), EntryKind::User, from_manager("review PR #12"), 4, None);
