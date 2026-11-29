@@ -298,6 +298,12 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    /// [`Files::of`] for a call's folders. `Paths::home` is the Kith folder (`~/kith`), not the home Claude keeps `.claude` in, so
+    /// the user's home is the process's, as the Python's `Path.home()` is.
+    pub(crate) fn of_process(machine: &Path, config_dir: Option<&str>) -> Self {
+        Self::of(&kith_kernel::paths::process_home(), machine, config_dir)
+    }
+
     /// The config folders the Python looks in: `$CLAUDE_CONFIG_DIR` (else `~/.claude`), `~/.claude`, then each Claude
     /// account of this Mac.
     pub(crate) fn of(home: &Path, machine: &Path, config_dir: Option<&str>) -> Self {
