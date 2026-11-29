@@ -159,6 +159,15 @@ async fn an_agent_stored_on_the_dropped_dsh_engine_gets_a_clear_refusal() {
 }
 
 #[test]
+fn only_a_network_flag_of_1_gives_the_sandbox_network() {
+    assert!(run_network(Some("1")));
+    assert!(!run_network(Some("0")));
+    assert!(!run_network(Some("true")));
+    // KITH_RUN_OWNER=1 alone leaves KITH_RUN_NETWORK unset, which is no network: the old name is gone.
+    assert!(!run_network(None));
+}
+
+#[test]
 fn a_run_that_may_only_continue_refuses_what_it_cannot_resume_and_a_hand_run_starts_a_new_session() {
     // KITH_RESUME_ONLY: a claimed turn on that session (a wake).
     assert_eq!(

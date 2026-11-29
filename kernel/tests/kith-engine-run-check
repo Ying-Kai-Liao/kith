@@ -92,21 +92,60 @@ printf '#!/bin/sh\nexec python3 "%s/fakes/fake-acp-agent"\n' "$T" > "$T/bin/open
 # The rollback proof until R5: a copy of the kernel folder without the `launch-exec` line (it is on in the shipped file since R4).
 mkdir -p "$T/off" && cp -R "$KERNEL" "$T/off/kernel" && ln -s "$KERNEL/../serve" "$T/off/serve"
 grep -v '^launch-exec[[:space:]]' "$KERNEL/lib/core-switched.txt" > "$T/off/kernel/lib/core-switched.txt"
-# With the line on the run is one process and never calls `kernel engine-run` through KITH_BIN, so the spy below sees nothing there
-# (the in-process value is pinned by the unit test in core/kernel/src/launch/exec.rs); the spy rows run on the script path.
 OFFKITH=$T/off/kernel/bin/kith
-# KITH_RUN_OWNER (network inside codex's sandbox) follows who runs, never what the caller's environment carried: a spy in front
-# of the program writes what `kernel engine-run` was given, then runs the real one.
-printf '#!/bin/sh\n[ "$1 $2" = "kernel engine-run" ] && printf %%s "${KITH_RUN_OWNER-unset}" > "%s/owner-seen"\nexec "%s" "$@"\n' "$T" "$BIN" > "$T/bin/kith-spy"
-chmod +x "$T/bin/kith-spy"
+# KITH_RUN_NETWORK (network inside codex's sandbox) is the owner's AND the agent's (reads_others: false), never what the caller's
+# environment carried. It is read in flight: a hung engine, its parent engine-run's environment and command line, and the
+# launcher above that (a spy in front of the program can't see engine-run when launch-exec runs the launch: the program starts
+# it itself). The launcher word is the proof of which path ran, so a silent fallback to bash can't pass the launch-exec rows.
 "$KERNEL/bin/kith-auth" person guest name=Guest >/dev/null 2>&1
 "$KERNEL/bin/kith-auth" member echo guest mode=default >/dev/null 2>&1
-owner_seen() { rm -f "$T/owner-seen"; KITH_BIN=$T/bin/kith-spy KITH_OUTPUT=json "$@" >"$T/out" 2>"$T/err"; cat "$T/owner-seen" 2>/dev/null; }
-check "owner launch: the engine-run gets KITH_RUN_OWNER=1" "[ \"\$(owner_seen env -u KITH_RUN_OWNER '$OFFKITH' echo -- hi)\" = 1 ]"
-check "owner launch: an inherited KITH_RUN_OWNER=0 is replaced by 1" "[ \"\$(owner_seen env KITH_RUN_OWNER=0 '$OFFKITH' echo -- hi)\" = 1 ]"
+net_seen() {   # net_seen KITH_PROGRAM ENV..: "<KITH_RUN_NETWORK> <launcher: launch-exec|bash> <--permission-mode value or none>"
+  local K=$1 run_pid engine_pid er info net launcher pm
+  shift
+  rm -f "$T/pid"
+  FAKE_ACP_MODE=hang FAKE_ACP_PIDFILE=$T/pid KITH_OUTPUT=json "$@" "$K" echo -- hang >"$T/out" 2>"$T/err" & run_pid=$!
+  for _ in $(seq 1 100); do [ -s "$T/pid" ] && break; kill -0 "$run_pid" 2>/dev/null || break; sleep 0.1; done
+  engine_pid=$(cat "$T/pid" 2>/dev/null || echo 0)
+  if [ "$engine_pid" != 0 ]; then
+    er=$(ps -o ppid= -p "$engine_pid" | tr -d ' ')
+    if [ -r "/proc/$er/environ" ]; then
+      info="$(tr '\0' ' ' < "/proc/$er/environ") $(tr '\0' ' ' < "/proc/$er/cmdline")"
+      launcher=$(tr '\0' ' ' < "/proc/$(ps -o ppid= -p "$er" | tr -d ' ')/cmdline")
+    else
+      info=$(ps -E -ww -o command= -p "$er")
+      launcher=$(ps -ww -o command= -p "$(ps -o ppid= -p "$er" | tr -d ' ')")
+    fi
+    net=$(printf '%s' "$info" | grep -o 'KITH_RUN_NETWORK=[01]' | head -n 1 | cut -d= -f2)
+    pm=$(printf '%s' "$info" | grep -o -e '--permission-mode [A-Za-z]*' | head -n 1 | cut -d' ' -f2)
+    case $launcher in *launch-exec*) launcher=launch-exec ;; *) launcher=bash ;; esac
+    printf '%s %s %s' "${net:-unset}" "$launcher" "${pm:-none}"
+    kill -TERM "$run_pid" 2>/dev/null
+  fi
+  wait "$run_pid" 2>/dev/null
+  [ "$engine_pid" = 0 ] || kill -KILL "$engine_pid" 2>/dev/null || true
+}
+caps() { printf '%s\n' "$@" > "$A/capabilities.yaml"; }
+macmode() { printf '{"agents": {"echo": {"permission_mode": "%s"}}}\n' "$1" > "$KITH_STATE/settings.json"; }
+network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
+  local P=$1 K=$2 L=$3
+  rm -f "$A/capabilities.yaml" "$KITH_STATE/settings.json"
+  caps 'reads_others: false'
+  check "${P}owner, reads_others false, sandboxed: network 1" "[ \"\$(net_seen '$K' env -u KITH_RUN_NETWORK)\" = '1 $L none' ]"
+  rm -f "$A/capabilities.yaml"
+  check "${P}owner, no capabilities.yaml (a reader), inherited KITH_RUN_NETWORK=1 and KITH_RUN_OWNER=1: network 0" "[ \"\$(net_seen '$K' env KITH_RUN_NETWORK=1 KITH_RUN_OWNER=1)\" = '0 $L none' ]"
+  caps 'reads_others: true  # reads other people'"'"'s posts'
+  check "${P}owner, explicit reads_others true with a comment: network 0" "[ \"\$(net_seen '$K' env KITH_RUN_NETWORK=1)\" = '0 $L none' ]"
+  macmode bypassPermissions
+  check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs as auto with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L auto' ]"
+  caps 'reads_others: false'
+  check "${P}control: the same nested run of a reads_others false agent keeps bypass, network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L bypassPermissions' ]"
+  rm -f "$A/capabilities.yaml" "$KITH_STATE/settings.json"
+}
+network_rows "launch-exec on: " "$KITH" launch-exec
+network_rows "launch-exec off: " "$OFFKITH" bash
 # A guest never reaches engine-run through this script (non-Claude engines are refused for anyone but the owner), so an inherited
-# KITH_RUN_OWNER=1 cannot get to a guest's engine here: the spy must not run at all.
-check "guest launch: refused before engine-run, so an inherited KITH_RUN_OWNER=1 reaches no engine" "[ -z \"\$(owner_seen env KITH_PERSON=guest KITH_RUN_OWNER=1 '$OFFKITH' echo -- hi)\" ] && grep -q 'need Claude Code' '$T/err'"
+# KITH_RUN_NETWORK=1 cannot get to a guest's engine here: no engine starts at all.
+check "guest launch: refused before engine-run, so an inherited KITH_RUN_NETWORK=1 reaches no engine" "[ -z \"\$(net_seen '$OFFKITH' env KITH_PERSON=guest KITH_RUN_NETWORK=1)\" ] && grep -q 'need Claude Code' '$T/err'"
 
 # A TERM to the run stops the engine (positive control: without it the hung engine is still there). Twice: with the shipped
 # line on, where the program passes the TERM on itself, and through the script's trap in a copy of the kernel folder without the line.
