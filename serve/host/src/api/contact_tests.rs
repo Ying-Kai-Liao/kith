@@ -302,3 +302,69 @@ async fn a_stale_pause_or_a_pause_of_a_removed_contact_changes_nothing_here() {
         assert_eq!(r.hub.store.devices_of("sam").unwrap().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn an_undo_the_cloud_says_is_already_live_is_not_run_here_and_follows_what_the_pull_applies() {
+    let r = with_a_live_contact().await;
+    // Removed (epoch 2 ended, listed revoked): this Mac applied it.
+    pull(&r, state(&r, false, &["user_sam"], Some(vec![contact(2, 1, false, 5)]))).await.unwrap();
+    assert!(!r.allowed("sam", "house"));
+    // The undo was made elsewhere and a pause followed: the cloud says alreadyLive but still lists her revoked.
+    r.fake.answers.lock().unwrap().insert(
+        "/v1/host/people/unrevoke".into(),
+        json!({"ok": true, "status": "alreadyLive", "epoch": 3, "live": true, "pgen": 7}),
+    );
+    r.set_cloud_state(state(&r, false, &["user_sam"], Some(vec![contact(3, 1, true, 7)])));
+    let e = call(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap_err();
+    assert!(format!("{e:#}").contains("Something changed, try again"), "{e:#}");
+    assert_eq!(r.who("user_sam")["revoked"], true, "she stays revoked: the undo was not run here");
+    assert!(!r.allowed("sam", "house"));
+
+    // Had the cloud no longer listed her as revoked, the pull restores her and that is the answer.
+    r.set_cloud_state(state(&r, true, &[], Some(vec![contact(3, 1, true, 8)])));
+    let out = call(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(out["revoked"], false);
+    assert!(r.allowed("sam", "house"));
+}
+
+#[tokio::test]
+async fn a_pause_of_a_contact_this_mac_knows_is_ended_is_a_remove_of_that_epoch_and_counts_when_already_ended() {
+    let r = with_a_live_contact().await;
+    pull(&r, state(&r, false, &["user_sam"], Some(vec![contact(3, 1, false, 5)]))).await.unwrap();
+    r.fake.answers.lock().unwrap().insert(
+        "/v1/host/people/revoke".into(),
+        json!({"ok": true, "status": "alreadyEnded", "epoch": 3, "live": false, "pgen": 5}),
+    );
+    call(&r, "revokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(revoke_post(&r), json!({"userId": "user_sam", "mode": "remove", "epoch": 3}));
+}
+
+#[tokio::test]
+async fn a_failed_contacts_write_leaves_the_lease_out_of_sync() {
+    use crate::remote::sync_lease;
+    let r = Rig::new().await;
+    joined(&r).await;
+    // What the relay does around a pull: the lease is out when the cloud says it changed and renews only on an Ok pull.
+    sync_lease::changed(&r.hub);
+    rusqlite::Connection::open(r.dir.join("t.db")).unwrap().execute_batch("DROP TABLE pc_contacts;").unwrap();
+    let failed = pull(&r, state(&r, false, &[], Some(vec![contact(2, 1, false, 1)]))).await;
+    assert!(failed.is_err(), "the relay renews the lease only on Ok, so none is renewed");
+    assert!(
+        !sync_lease::wait(&r.hub, std::time::Duration::from_millis(150)).await,
+        "a failed pull leaves it out of sync"
+    );
+    assert_eq!(r.who("user_sam")["revoked"], false);
+}
+
+#[tokio::test]
+async fn by_the_time_the_pull_returns_ok_the_ended_contact_is_a_revoke() {
+    use crate::remote::sync_lease;
+    let r = Rig::new().await;
+    joined(&r).await;
+    sync_lease::changed(&r.hub);
+    let mark = sync_lease::mark(&r.hub);
+    pull(&r, state(&r, false, &[], Some(vec![contact(2, 1, false, 1)]))).await.unwrap();
+    assert_eq!(r.who("user_sam")["revoked"], true, "already applied when the pull returns");
+    sync_lease::pulled(&r.hub, mark);
+    assert!(sync_lease::wait(&r.hub, std::time::Duration::ZERO).await, "and only now may the lease renew");
+}

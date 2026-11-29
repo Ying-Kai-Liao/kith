@@ -717,7 +717,9 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
                  cloud, and it couldn't be reached ({e:#}). Try again once this computer is online."
             )
         })?;
-        settle_contact(hub, id, &who.kith, answered).await?;
+        if settle_contact(hub, id, &who.kith, answered).await? && !revoke {
+            return undone_elsewhere(hub, &bin, id).await;
+        }
     }
     let (core_updated, pending) = if who.kith.is_empty() {
         // Known only by a chat handle: the cloud knows nothing of them, so the owner's other computers hear it over Mac link.
@@ -743,7 +745,8 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
 fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
     let plain = PersonRevoke { user_id: user_id.to_owned(), ..Default::default() };
     let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
-    let remove = if revoke { mode == PersonRevokeMode::Remove } else { !c.live };
+    // A pause of a contact this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
+    let remove = if revoke { mode == PersonRevokeMode::Remove || !c.live } else { !c.live };
     if remove {
         PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain }
     } else {
@@ -753,10 +756,10 @@ fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMod
 
 /// Reads the cloud's answer to [`contact_request`]. A change it refused because the contact moved on (`staleEpoch`,
 /// `stalePause`, or `removed` for a pause of an ended contact) changes nothing here: this Mac pulls to see the contact as
-/// it is now and the owner is told to try again. A repeat of a change that stands (`alreadyEnded`, `alreadyLive`) is a
-/// success, and so is an answer from a cloud that says nothing of contacts. A success is kept as the contact's state
+/// it is now and the owner is told to try again. A repeat of a change that stands (`alreadyEnded`) is a
+/// success (`alreadyLive` too, but the caller then pulls instead of undoing, see [`undone_elsewhere`]), and so is an answer from a cloud that says nothing of contacts. A success is kept as the contact's state
 /// until the next pull, so an undo straight after a remove names the epoch it ended.
-async fn settle_contact(hub: &Arc<Hub>, id: &str, user_id: &str, answered: Value) -> Result<()> {
+async fn settle_contact(hub: &Arc<Hub>, id: &str, user_id: &str, answered: Value) -> Result<bool> {
     let answer = serde_json::from_value::<PersonRevoked>(answered)
         .unwrap_or_else(|_| PersonRevoked { ok: true, ..Default::default() });
     let moved_on =
@@ -774,7 +777,23 @@ async fn settle_contact(hub: &Arc<Hub>, id: &str, user_id: &str, answered: Value
         bail!("Something changed, try again. Nothing was changed for {id}.");
     }
     hub.store.note_contact_answer(user_id, answer.epoch, answer.live, answer.pgen);
-    Ok(())
+    Ok(answer.status == Some(ContactChange::AlreadyLive))
+}
+
+/// An undo the cloud answered `alreadyLive`: it was made elsewhere, and a pause may have followed it (the cloud's check
+/// ignores the generation), so it is not run here. This Mac pulls and applies what the cloud lists, as every other Mac does,
+/// and answers from that: restored when the cloud no longer lists the person as revoked, else the owner tries again.
+async fn undone_elsewhere(hub: &Arc<Hub>, bin: &Path, id: &str) -> Result<Value> {
+    if let Some(base) = cloud::url(&hub.store)
+        && let Err(e) = cloud::pull(hub, &base).await
+    {
+        tracing::warn!(error = format!("{e:#}"), person = id, "couldn't pull after an undo made elsewhere");
+    }
+    let revoked = crate::remote::members::auth_person(bin, id).await?.is_none_or(|p| p.revoked_at.is_some());
+    if revoked {
+        bail!("Something changed, try again. Nothing was changed for {id}.");
+    }
+    Ok(json!({"revoked": false, "everywhere": true, "coreUpdated": true}))
 }
 
 /// What the owner reads when the record of who is who can't be read at all: nothing was changed, and what to do. The
