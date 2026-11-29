@@ -7,7 +7,7 @@ const colours = ['ink', 'muted', 'muted-on-sky', 'line', 'panel', 'accent', 'acc
 const radii = ['chip', 'row-tool', 'card', 'sheet', 'glass-pill']
 const ramp = [
   ['agent-name', 'Nunito 800 16 / 1.2', 'Marlo the researcher'],
-  ['top-bar', 'Inter 600 16', 'Crew'],
+  ['top-bar', 'Inter 600 16', 'Chat'],
   ['body', 'Inter 400 15 / 1.45', 'Looked through the inbox and found three threads that need a reply today.'],
   ['secondary', 'Inter 400 13', 'Updated 4 minutes ago'],
   ['label', 'Inter 700 11, 0.06em', 'NEEDS YOUR OK'],

@@ -244,13 +244,13 @@ struct AgentPageView: View {
         CardSection {
             navRow("Advanced", icon: "slider.horizontal.3", value: "Model, routines") { subpage = .advanced }
         }
-        CardSection(footer: bot.hidden ? "Hidden from the Crew list. Show in Crew puts it back; its chat and files stay." : nil) {
+        CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
             Button { template = EditorRequest(BotDraft(bot)) } label: {
                 SheetRow(icon: "square.on.square", title: "Create template", chevron: true)
             }
             .buttonStyle(.plain)
             Button { model.setHidden(bot, !bot.hidden) } label: {
-                SheetRow(icon: bot.hidden ? "eye" : "eye.slash", title: bot.hidden ? "Show in Crew" : "Hide from Crew")
+                SheetRow(icon: bot.hidden ? "eye" : "eye.slash", title: bot.hidden ? "Show in Chat" : "Hide from Chat")
             }
             .buttonStyle(.plain)
             .disabled(offline)

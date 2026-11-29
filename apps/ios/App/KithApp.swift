@@ -413,6 +413,9 @@ final class AppStore {
         case "bot":
             guard let ref = storage.reference(from: url), accounts.store(for: ref.computerId) != nil else { return }
             openBot(ref)
+        case "crew", "chat":
+            // The Chat page is home: closing the open chat lands on it (the tab state lives in RootView).
+            accounts.selection = nil
         case "plugins":
             accounts.selection = nil
             marketplace = currentStore?.computer.id
