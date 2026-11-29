@@ -20,11 +20,15 @@ struct FeedReplyBar: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(members) { bot in
-                                Button("@\(bot.name)") { text += (text.isEmpty || text.hasSuffix(" ") ? "" : " ") + "@\(bot.name) " }
-                                    .font(KithText.label.font)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Palette.accentDim, in: Capsule())
-                                    .foregroundStyle(Palette.accent)
+                                Button { text += (text.isEmpty || text.hasSuffix(" ") ? "" : " ") + "@\(bot.name) " } label: {
+                                    HStack(spacing: 5) {
+                                        FeedFace(bot: bot, agent: bot.name, size: 18)
+                                        Text("@\(bot.name)").font(KithText.label.font).foregroundStyle(Palette.ink)
+                                    }
+                                    .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 4)
+                                    .background(Palette.bubbleAgent, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -40,7 +44,8 @@ struct FeedReplyBar: View {
                         Task { if await feed.reply(to: post, text: text) { text = ""; onClose() } }
                     } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
-                            .foregroundStyle(canSend ? Palette.accentFill : Palette.faint)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Palette.background, canSend ? Palette.ink : Palette.faint)
                     }
                     .disabled(!canSend)
                     .accessibilityLabel("Send reply")

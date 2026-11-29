@@ -13,9 +13,9 @@ struct FeedFace: View {
         } else {
             Text(String(agent.prefix(1)).uppercased())
                 .font(KithText.topBar.font)
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.muted)
                 .frame(width: size, height: size)
-                .background(Palette.accentDim, in: Circle())
+                .background(Palette.bubbleAgent, in: Circle())
         }
     }
 }
@@ -96,7 +96,7 @@ struct FeedCard: View {
             Button {
                 withAnimation(Motion.layout) { replying.toggle() }
             } label: {
-                Image(systemName: "bubble.left").foregroundStyle(replying ? Palette.accent : Palette.muted).frame(minWidth: 36, minHeight: 32, alignment: .leading)
+                Image(systemName: "bubble.left").foregroundStyle(replying ? Palette.ink : Palette.muted).frame(minWidth: 36, minHeight: 32, alignment: .leading)
             }
             .accessibilityLabel("Reply")
             Spacer(minLength: 0)
@@ -117,7 +117,7 @@ struct FeedFailingRow: View {
             HStack(spacing: 6) {
                 Text(text).font(KithText.secondary.font).foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
-                if !removed { Button("Open ›", action: onOpen).font(KithText.secondary.font).foregroundStyle(Palette.accent) }
+                if !removed { Button("Open ›", action: onOpen).font(KithText.secondary.font).foregroundStyle(Palette.muted) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(Palette.panel, in: RoundedRectangle(cornerRadius: KithRadius.rowTool, style: .continuous))
