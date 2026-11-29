@@ -415,7 +415,7 @@ struct BotListView: View {
     /// The chat with a listed person, when the cloud knows them as a contact.
     private func chatRow(for person: CrewPerson) -> PersonChatRow? {
         guard let chats, chats.ready, let contact = PersonChatMatch.contact(for: person.person, in: chats.contacts) else { return nil }
-        return chats.row(for: contact)
+        return chats.row(for: contact, person: person.person)
     }
 
     /// Contacts no listed person claims, such as Kai in an invited person's Crew, or everyone while the Mac's list can't load.
@@ -423,7 +423,7 @@ struct BotListView: View {
     private var unmatchedChats: [PersonChatRow] {
         guard let chats, chats.ready else { return [] }
         let unclaimed = Set(PersonChatMatch.unmatched(chats.contacts, people: people.map(\.person)).map(\.contactId))
-        return chats.rows.filter { unclaimed.contains($0.contactId) }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
+        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
     }
 
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
