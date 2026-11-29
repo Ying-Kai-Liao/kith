@@ -321,6 +321,20 @@ impl Lab {
         c.output().unwrap()
     }
 
+    /// The queue file of `session` says its next try is an hour away.
+    fn back_off(&self, session: &str) {
+        use sha2::{Digest as _, Sha256};
+        let key = Sha256::digest(session.as_bytes()).iter().take(16).fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+        let path = self.state.join("sessions/queue").join(format!("{key}.json"));
+        let mut item: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        item["next"] = json!(now + 3600.0);
+        std::fs::write(&path, item.to_string()).unwrap();
+    }
+
     fn enqueue(&self, session: &str, id: &str, door: &str) {
         let out = self.wake(&["enqueue", session, "--id", id, "--agent", "house", "--door", door, "--", "hello"]);
         assert!(out.status.success(), "enqueue: {}", text(&out));
@@ -705,22 +719,19 @@ async fn e5_a_rollback_while_a_wake_runs_hands_the_run_to_kith_wake_with_its_pro
     let lab = Lab::new("e5");
     lab.step_dependencies();
     lab.enqueue(SID, "run:5", "run");
+    // The other request is backing off (a failed try's `next`), so the core's ticks leave it alone: a tick takes every session that is
+    // owed and free, and a request that already has a run is delivered, not withdrawn.
+    let stale = "7d1c5a40-2b9e-4c61-8f3a-0a1b2c3d4e52";
+    lab.enqueue(stale, "run:stale", "run");
+    lab.back_off(stale);
     lab.step_ok("wake");
     std::fs::write(lab.dir.join("hold"), "").unwrap();
     let host = lab.start_host().await;
     until("the engine to start", 120, || !lab.starts().is_empty());
     until("the launch's claim to run", 30, || lab.run_claim(SID).is_some_and(|(_, s)| s == "running"));
-    // The core answers another request while the wake runs: enqueued and withdrawn in one go, because a tick takes every session
-    // that is owed and free, and a request that already has a run is delivered, not withdrawn.
-    let stale = "7d1c5a40-2b9e-4c61-8f3a-0a1b2c3d4e52";
-    let queued = lab
-        .owner(
-            "wake.enqueue",
-            &json!({"session": stale, "id": "run:stale", "agent": "house", "door": "run", "text": ["hello"]}),
-        )
-        .unwrap();
+    // The core answers the other request after the switch: the file from before it is stale.
     let said = lab.owner("wake.withdraw", &json!({"session": stale})).unwrap();
-    assert_eq!(said["count"], 1, "{queued} {said}");
+    assert_eq!(said["count"], 1, "{said}");
     let (pid, _) = lab.run_claim(SID).unwrap();
     // A rollback with the host running is refused, whatever --force says.
     let refused = lab.cutover("rollback", "wake");
