@@ -5,14 +5,14 @@ import './kith.css'
 
 export type CrewBoard = 'crew' | 'board'
 
-/** The segmented glass switch: Crew | Board. The Board count is an ink badge (16). */
+/** The segmented glass switch: Chat | Board. The Board count is an ink badge (16). */
 export function CrewBoardSwitch({ value, onChange, boardCount = 0 }: { value: CrewBoard; onChange: (v: CrewBoard) => void; boardCount?: number }) {
   const items: [CrewBoard, string][] = [
-    ['crew', 'Crew'],
+    ['crew', 'Chat'],
     ['board', 'Board'],
   ]
   return (
-    <div className="kc-switch kith-glass" role="tablist" aria-label="Crew or Board">
+    <div className="kc-switch kith-glass" role="tablist" aria-label="Chat or Board">
       {items.map(([id, label]) => (
         <button key={id} className={`kc-switch-item kith-text-top-bar ${value === id ? 'selected' : ''}`} role="tab" aria-selected={value === id} onClick={() => onChange(id)}>
           {label}

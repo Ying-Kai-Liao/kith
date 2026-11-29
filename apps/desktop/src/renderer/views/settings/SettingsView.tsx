@@ -42,7 +42,7 @@ export type { SettingsPage }
 // Account is the sidebar's header, not a row; `computers` is a page name that opens it (see resolveSettingsPage).
 const pages: { id: SettingsPage; title: string; icon: string; gapAfter?: boolean }[] = [
   { id: 'account', title: 'Account', icon: 'person.crop.circle' },
-  { id: 'crew', title: 'Crew', icon: 'person.2' },
+  { id: 'crew', title: 'Chat', icon: 'person.2' },
   { id: 'people', title: 'People', icon: 'person.2' },
   { id: 'keys', title: 'Keys', icon: 'key' },
   { id: 'accounts', title: 'Accounts', icon: 'person.crop.circle.badge.checkmark' },
@@ -224,8 +224,8 @@ function CrewSettings() {
 
   return (
     <>
-      <CardSection title="Crew">
-        <ValueRow label="Crew order" detail="pinned first, then needs you, working, recent">
+      <CardSection title="Chat">
+        <ValueRow label="Chat order" detail="pinned first, then needs you, working, recent">
           <ChoicePicker selection={crewOrder} options={[{ id: 'automatic', label: 'Automatic' }, { id: 'manual', label: 'Manual' }]} onChange={setCrewOrder} />
         </ValueRow>
         <LinkChatRow />
@@ -332,7 +332,7 @@ function UsageSettings() {
   )
 }
 
-/** Notifications come from the system's own settings; the Crew page keeps the notch and Dock. */
+/** Notifications come from the system's own settings; the Chat page keeps the notch and Dock. */
 function NotificationSettings() {
   return (
     <CardSection

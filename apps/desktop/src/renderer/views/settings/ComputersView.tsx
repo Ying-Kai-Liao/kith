@@ -24,7 +24,7 @@ import { VoiceChatSettingsView } from './VoiceChatSettingsView'
 import { PairingCode, type PairingSource } from '../PairingCode'
 
 /**
- * The Account pane's devices: every computer this account can use with its Show in Crew switch (this Mac and SSH
+ * The Account pane's devices: every computer this account can use with its Show in Chat switch (this Mac and SSH
  * computers open their sheet), the buttons that add a computer, and SSH computers.
  */
 export function AccountDevices({ owner }: { owner: boolean }) {
@@ -51,7 +51,7 @@ export function AccountDevices({ owner }: { owner: boolean }) {
       <AccountShareSlot />
       {owner ? (
         <>
-          <CardSection title="Your devices" accessory={<span className="settings-section-note">Show in Crew</span>}>
+          <CardSection title="Your devices" accessory={<span className="settings-section-note">Show in Chat</span>}>
             {rows.length === 0
               ? [<Text key="none" tone="secondary">{account.isSignedIn ? (macs.loaded ? 'No computers yet.' : 'Looking for your computers…') : 'Sign in to reach your other Macs.'}</Text>]
               : rows.map((row) => (
@@ -155,7 +155,7 @@ function BackupsSheet({ store }: { store: BotStore }) {
   )
 }
 
-/** One computer: its badge, route and bots, the Show in Crew switch (or the way to ask for access), and its right-click menu. */
+/** One computer: its badge, route and bots, the Show in Chat switch (or the way to ask for access), and its right-click menu. */
 function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
   row: MacRow
   shown: boolean
@@ -205,7 +205,7 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
       {row.action === 'forget' ? <Button kind="secondary" onClick={() => void macs.disconnect(row.id)}>Forget</Button> : null}
       {hasSwitch ? (
         <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-          <Switch className="bare" on={shown} onChange={onShow} label={`Show ${row.name} in Crew`} />
+          <Switch className="bare" on={shown} onChange={onShow} label={`Show ${row.name} in Chat`} />
         </span>
       ) : null}
       {onOpen ? <Icon name="chevron.right" size={11} color="var(--secondary)" /> : null}

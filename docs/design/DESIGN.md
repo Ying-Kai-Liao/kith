@@ -149,25 +149,25 @@ component name, never copy.
 - All text follows Dynamic Type; Inter can fall back to SF Pro.
 
 ## Layout
-- **Home / Board**: top = your profile picture (left; until a photo is set, a piece of sky: a cloud from the Kith sky over a dawn, clear or dusk tone, seeded per account, no letter), Crew | Board switch (centre), new-chat (right). Middle = crew list.
+- **Home / Board**: top = your profile picture (left; until a photo is set, a piece of sky: a cloud from the Kith sky over a dawn, clear or dusk tone, seeded per account, no letter), Chat | Board switch (centre), new-chat (right). Middle = crew list.
   Bottom = the chat box (+ for files and images, field, mic) with a round call button to its right, floating glass; while you type the call button slides away and the box takes the full width (back when the text is cleared). No tab bar, no search bar, no title, no machine name.
-- **Crew** list: one row per **room**, sorted needs-you → working → recent. A room is any place people talk: your 1:1
+(- **Chat** list (the page was called Crew until 2026-11-30; code identifiers such as `CrewRow`, `CrewOrder` and `views/crew/` keep the old name): )one row per **room**, sorted needs-you → working → recent. A room is any place people talk: your 1:1
   with an agent, a team room (teammates + one default agent), a group (several agents + people, @names route). Your 1:1
   with coder and the room you share with Mia are two rows ("coder with Mia"). Agent row = bot (48, no tile), Nunito name,
   time or state, one sentence of status. Team row = the agent's face with the teammate's sky patch on its lower-left
   (working dots keep lower-right). Group row = two bots on the diagonal + one sky patch, name in Inter 600 so it never
   reads as an agent. A teammate sees an agent's row only when they're a member of it. Long-press: pin, colour, sleep,
   share. Board: `docs/design/mocks/crewteams.png` (A).
-- **Crew order**: pinned rooms sit on top in your own drag order (as in Messages), always. Below them the order is
+- **Chat order**: pinned rooms sit on top in your own drag order (as in Messages), always. Below them the order is
   **Automatic** by default (Kai kept it, 2026-10-27): needs-you, working, recent; inside a group the stored manual order breaks ties. Settings >
-  Crew order: Automatic | Manual. Manual keeps today's behaviour exactly (your drag order for everything, synced to the
+  Chat order: Automatic | Manual. Manual keeps today's behaviour exactly (your drag order for everything, synced to the
   host); needs-you still shows by the count badge. Drag and Move up / Move down work on pinned rooms always and on all
   rooms in Manual; in Automatic, dragging an unpinned row onto the pinned area pins it. Never re-sort while a finger or
   pointer is on the list; apply the new order when it is released or the list reappears.
 - **Board**: Needs you, Working, Done today. Handoff (and topic) cards sit in the section of their state, each under
   its room's name (Inter 600 13, muted), answerable right there; plain sessions keep their rows. Waits, Left off cards
   and decisions stay below as today. Only rooms you're in; work in other rooms reaches you as a card in the room that
-  sent it. Projects as label filters wait for slice 4. Swipe sideways from Crew. Board: `docs/design/mocks/now.jpg` (3).
+  sent it. Projects as label filters wait for slice 4. Swipe sideways from Chat. Board: `docs/design/mocks/now.jpg` (3).
 - **Agent chat**: the home sky shows behind the top bar and fades out by ~170 pt (day: sky-3; night: the night sky). Top = back, bot + name, phone + ••• pair. A flat chat:
   bubbles, tool rows, reply cards, handoff and topic cards in time order. Bottom = the chat box ("Tell coder…").
   The old connection subtitle becomes a status chip under the name when not Live. While the agent uses the computer,
@@ -202,7 +202,7 @@ the box (home and Board) calls the agent **directly**: the agent the box would r
   row, Computers (each Mac and its health; pair, filter and order Macs; Show screen per Mac), Extensions (marketplace +
   Credentials, the sheet keeps its own computer switcher; `kith://plugins`), Usage (`kith://usage`), Settings
   (includes "Widgets & Live Activities", the old State tab galleries, unchanged inside). Desktop adds Support.
-- Crew | Board: segmented glass switch.
+- Chat | Board: segmented glass switch.
 - New chat (square.and.pencil, as in Messages): native menu: New agent (template or crew), Invite a person, Invite a bot, New group chat.
 ### Room chat (agent chat and group rooms)
 A room is a purpose; its members (people and agents) belong to the room. The chat is flat: your bubble right, agent
@@ -327,7 +327,7 @@ the host's token log (`cost.db` hq_req: input + cache), so each reply shows the 
   min", ring + "55%"; whichever is closest to its limit is the one to watch. Long-press any card = the same menu
   header, then Open, Compact now, Stop. Topic cards show no ring (no limits); done and folded cards none (the
   session is over). A handoff's ring is the worker's session, not the room's. Board: `docs/design/mocks/ring3.jpg` (D + B).
-- Nowhere else: no ring in the top bar, the Crew list or Board rows. Compaction shows as a quiet line in the chat:
+- Nowhere else: no ring in the top bar, the Chat list or Board rows. Compaction shows as a quiet line in the chat:
   "Compacted at 14:20 · a summary was kept".
 ### Status chips
 Word + colour, never colour alone: Live, Catching up, Needs you, Mac unreachable, /urgent. Machine trouble shows as
@@ -351,7 +351,7 @@ Boards: `agent-sheet.png` / `-dark` (Details, Memory hq + plain, Settings, permi
 a stock menu, colour sheet). Tabs are Details | Memory | Access | Settings: **Access** (`docs/design/mocks/access.jpg`, column 6) lists
 Accounts (service · profile, since when, Remove), Keys (name, Keychain · last used, opens its history), Always allowed
 (rules from approvals, Remove), Asks before (the permission mode menu moves here from Settings) and People (who may
-use this agent, mode, budget). Remove is one tap and maps to `kith-auth revoke` and `settings.png` / `-dark` (account, Computers with Show in Crew, People with guests,
+use this agent, mode, budget). Remove is one tap and maps to `kith-auth revoke` and `settings.png` / `-dark` (account, Computers with Show in Chat, People with guests,
 long-press computer menu, Voice chat). Generators share `kit_gen.py` (tokens as CSS variables, light + dark).
 ### Computer screen
 The remote screen view keeps all controls; they become glass pills over the screen, which stays edge to edge on
@@ -360,7 +360,7 @@ black. Entries: the chat subtitle while in use, ••• "Show the computer", P
 Welcome, pairing and the restoring splash sit on the morning sky with the living crew as the hero. Copy, demo, sign-in
 buttons and pairing steps unchanged. The welcome line is the one place text goes above body: Inter 600, 20, a
 sentence, centred under the crew. Buttons: primary ink, secondary white. The restoring splash is the same scene as
-the Crew loading state.
+the Chat loading state.
 ### Star prompt (Mac)
 Today's behaviour (after setup, once more a week later, at most two asks) in a stock sheet: cube mark, one line,
 Not now (secondary) / Star on GitHub (primary). Not added to iOS.
@@ -368,17 +368,17 @@ Not now (secondary) / Star on GitHub (primary). Not added to iOS.
 SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.down/up, ellipsis, gearshape). Never emoji.
 
 ## Mac
-- **Each column is the phone screen it replaces.** Sidebar = Crew or Board; conversation pane = agent chat; inspector
+- **Each column is the phone screen it replaces.** Sidebar = Chat or Board; conversation pane = agent chat; inspector
   = agent sheet. Same components, same rules.
 - **Sidebar** (resizable 260–420, collapses to the rail under 180): top = profile picture (left, under the traffic
-  lights), Crew | Board switch, new-chat. A short morning sky at its top fading to white. List = rooms (Crew) or
+  lights), Chat | Board switch, new-chat. A short morning sky at its top fading to white. List = rooms (Chat) or
   Board sections. Bottom = the dock at sidebar width: "Find or ask…" box + call, filtering the list in place as on the
   phone. Cmd+F focuses it; Cmd+1..9 open results; the old palette survives only for the collapsed rail.
 - **Conversation pane**: agent chat exactly as on the phone (sky strip behind the top bar, picture + name opens the
   agent sheet, phone + ••• right, the flat chat, "Tell coder…" box at the bottom). No selection = the living crew empty
   state.
 - **Inspector**: the agent sheet as the right panel (wide) or sheet (narrow), as today's Details panel.
-- **Board** opens a card's session in the conversation pane. Crew/Board also from View menu (⌥⌘1 / ⌥⌘2) and a two-finger swipe
+- **Board** opens a card's session in the conversation pane. Chat/Board also from View menu (⌥⌘1 / ⌥⌘2) and a two-finger swipe
   on the sidebar.
 - **Rail**: bots only (no tiles), profile picture at the top, new-chat, Extensions, update badge.
 - Tray, native menus, Pair iPhone window: unchanged except labels.
@@ -388,7 +388,7 @@ SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.do
 - **Website demo** (`/demo/desktop/`) follows the redesign: it is the same renderer, so it changes with each Mac PR;
   check it in each. It stays always-dark until Mac dark mode lands.
 
-- Boards: `mac-main.png` (Crew + chat, inspector, rail + sheet, empty, Board, search), `mac-settings.png` (Profile
+- Boards: `mac-main.png` (Chat + chat, inspector, rail + sheet, empty, Board, search), `mac-settings.png` (Profile
   menu, Settings as its own 860×600 window with pages), `mac-call.png` (call in the pane, output menu, incoming panel,
   unavailable); each with `-dark`. Generators `mac_kit.py`, `mac_*_gen.py`.
 - **Settings** is a window (⌘,), not a sheet: sidebar of pages in iPhone order, plain ground, same cards.
@@ -431,7 +431,7 @@ SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.do
   call.
 - Bot-to-bot conversation view: unchanged until group and team modes (threads3) settle.
 - Home router ("Goes to"), "Search the crew's memory" and Correct need backend first; the box filtering the list in
-  place does not and ships with Crew home.
+  place does not and ships with Chat home.
 - Session context (what an agent loaded and wrote for a session): context.png chip and context2.png agent-sheet card both rejected by Kai (2026-10-23); new direction needed. Places are named by project (briefcase icon), folder only outside a project.
 - Any room member may join a session someone else started (Kai, 2026-10-23); the backend still refuses non-owners.
 - Branding: confirm the preset palette for user colours (gradient + plain versions of the 15 pairs).
