@@ -44,7 +44,7 @@ public struct WorkView: View {
         } else if phases.allSatisfy({ $0 == .needsUpdate }) {
             note("Work shows here once your Mac's Kith is updated.", systemImage: "arrow.down.circle")
         } else if !phases.contains(.ready), phases.contains(where: { $0 == .idle || $0 == .loading }) {
-            PageScroll { SkeletonGrid() }
+            WorkPageScroll { WorkSkeleton() }
         } else if !phases.contains(.ready), case .offline(let why)? = phases.first(where: { if case .offline = $0 { true } else { false } }) {
             note(why, systemImage: "wifi.slash")
         } else {
@@ -56,13 +56,13 @@ public struct WorkView: View {
         let snapshots = sources.map(\.snapshot)
         let sections = WorkBoard.home(snapshots)
         let notShown = WorkBoard.notShown(snapshots)
-        return PageScroll {
+        return WorkPageScroll {
             if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
             ForEach(sections) { section in
-                MarketSection(title: section.name) {
+                WorkTitledSection(title: section.name) {
                     WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
                 } content: {
-                    ItemGrid {
+                    WorkItemGrid {
                         ForEach(section.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
                                 WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)

@@ -87,8 +87,8 @@ public struct MarketplaceView: View {
     }
 
     private var page: some View {
-        PageScroll {
-            Group {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
                 header
                 searchField
                 if !agents.isEmpty {
@@ -183,7 +183,12 @@ public struct MarketplaceView: View {
                     .font(.footnote)
                     .foregroundStyle(Palette.tertiary)
             }
+            .padding(.horizontal, 44)
+            .padding(.vertical, 20)
+            .frame(maxWidth: 980)
+            .frame(maxWidth: .infinity)
         }
+        .background(Palette.background)
         .overlay(alignment: .topTrailing) {
             // dismissModal slides the sheet away; clearing the binding would cut it off.
             IconButton("Close", systemImage: "xmark") { dismiss() }
@@ -251,12 +256,24 @@ public struct MarketplaceView: View {
     }
 
     private var searchField: some View {
-        CapsuleSearchField(prompt: "Search agents, connectors and skills", text: $search) {
-            searchToken += 1; Task { await loadConnectors() }
-        } onClear: {
-            searchToken += 1; Task { await loadConnectors() }
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondary)
+            TextField("Search agents, connectors and skills", text: $search)
+                .textFieldStyle(.plain)
+                .plainTextInput()
+                .onSubmit { searchToken += 1; Task { await loadConnectors() } }
+                .onChange(of: search) { agentLimit = 10 }
+            if !search.isEmpty {
+                Button { search = ""; searchToken += 1; Task { await loadConnectors() } } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
         }
-        .onChange(of: search) { agentLimit = 10 }
+        .padding(.horizontal, 14)
+        .frame(height: 38)
+        .background(Palette.bubbleAgent, in: Capsule())
     }
 
     private func agentCard(_ b: Backend) -> some View {

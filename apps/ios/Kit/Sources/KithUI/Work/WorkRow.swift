@@ -69,7 +69,7 @@ struct WorkRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(RowPressStyle())
+        .buttonStyle(WorkRowPressStyle())
         .disabled(chat == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(topic.title), \(spoken), \(time)"))

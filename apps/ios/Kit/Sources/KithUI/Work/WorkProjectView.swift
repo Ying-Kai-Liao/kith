@@ -13,12 +13,12 @@ struct WorkProjectView: View {
     var body: some View {
         let full = WorkBoard.project(projectId, sources.map(\.snapshot), query: search)
         let page = full.limited(limit)
-        PageScroll {
-            CapsuleSearchField(prompt: "Search topics", text: $search)
+        WorkPageScroll {
+            WorkSearchField(prompt: "Search topics", text: $search)
                 .onChange(of: search) { limit = WorkBoard.pageSize }
             ForEach(page.groups) { group in
-                MarketSection(title: group.title) {
-                    ItemGrid {
+                WorkTitledSection(title: group.title) {
+                    WorkItemGrid {
                         ForEach(group.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
                                 WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
