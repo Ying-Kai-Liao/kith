@@ -1619,12 +1619,23 @@ jobs:
         working-directory: apps/ios/Kit
         # The macos-26 images carry different simulators from run to run, so pick whichever iPhone is installed.
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devs = [d for rt in json.load(sys.stdin)["devices"].values() for d in rt if d["name"].startswith("iPhone")]
-          print(devs[-1]["udid"] if devs else "")
+          # The newest iOS runtime (by version number), then iPhone 17 if it is there, else its first iPhone.
+          PICK=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          runtimes = []
+          for key, devs in json.load(sys.stdin)["devices"].items():
+              m = re.search(r"iOS-([0-9-]+)$", key)
+              phones = [d for d in devs if d["name"].startswith("iPhone")]
+              if m and phones:
+                  runtimes.append((tuple(int(n) for n in m.group(1).split("-")), m.group(1).replace("-", "."), phones))
+          if runtimes:
+              _, os_version, phones = max(runtimes, key=lambda r: r[0])
+              d = next((p for p in phones if p["name"] == "iPhone 17"), phones[0])
+              print(d["udid"], d["name"], "iOS", os_version)
           ')
-          [ -n "$UDID" ] || { echo "no iPhone simulator is installed on this runner" >&2; exit 1; }
+          [ -n "$PICK" ] || { echo "no iPhone simulator is installed on this runner" >&2; exit 1; }
+          echo "Simulator: $PICK"
+          UDID=${PICK%% *}
           xcodebuild test \
             -scheme KithKit-Package \
             -derivedDataPath ../../../build/dd-kit \
