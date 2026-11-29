@@ -58,7 +58,7 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
 
 @Test func theCrewRowsOfAHundredFiftyChatsAreCheap() {
     let chats = (0..<150).map { _ in longChat(200) }
-    let waiting = time("BoardModel.waitingCount x150 chats of 200") { for c in chats { _ = BoardModel.waitingCount(in: c) } }
+    let waiting = time("FeedAskCards.waitingCount x150 chats of 200") { for c in chats { _ = FeedAskCards.waitingCount(in: c) } }
     let now = Date()
     let days = time("RelativeTime.day x150") { for i in 0..<150 { _ = RelativeTime.day(now.addingTimeInterval(Double(-i) * 40_000), now: now) } }
     #expect(waiting < 400)

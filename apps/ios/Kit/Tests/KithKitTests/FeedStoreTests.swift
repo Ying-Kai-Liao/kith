@@ -31,6 +31,7 @@ private final class FakeFeed: FeedHost, @unchecked Sendable {
         if let routeError { throw routeError }
         return routeAnswer
     }
+    func feedAsks() async throws -> FeedAsksAnswer { .init(asks: [], rev: 0, more: 0) }
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws { sent.append((botId, threadId, text)) }
     func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
 }

@@ -281,6 +281,8 @@ extension AccountStore {
             ada = cards.compactMap { $0 }
         }
         store.entries["ada"] = ada
+        // The Feed's "your turn" cards for the same waiting questions, as the host's entry events would bring them.
+        for e in ada where e.kind == "permission" { store.feed.askEvent(e) }
         store.entries["remy"] = remy
         store.entries["nova"] = nova
         store.entries["pip"] = pip

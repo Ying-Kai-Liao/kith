@@ -100,6 +100,7 @@ extension BotStore {
         // Pending bots come back from the host on every connect, so a card survives a restart.
         Task { [weak self] in await self?.botGuests.refresh() }
         Task { [weak self] in await self?.refreshMyRooms() }
+        if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
         noteHostVersion(HostVersion(version: h.version, protocolLevel: h.protocolLevel, minProtocol: h.minProtocol))
     }
 
@@ -153,6 +154,8 @@ extension BotStore {
             if let hostId, hostId != id {
                 // Different host database: start over.
                 resetMirror()
+                // The read made at connect was against the old database's revs, wiped with the mirror.
+                if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
             }
             hostId = id
             // The host repeats the calls still ringing right after a hello.
@@ -196,6 +199,7 @@ extension BotStore {
             }
         case let .botDeleted(id, r):
             removeComposerDrafts(for: id)
+            feed.dropAsks(chat: id)
             bots[id] = nil
             entries[id] = nil
             windowFloors[id] = nil
@@ -203,6 +207,8 @@ extension BotStore {
             if selection == id { selection = nil }
             onRosterChanged?()
         case let .entry(e):
+            // Before the chat window: a close for an ask outside it must still reach the Feed (only the owner has one).
+            if e.kind == "permission", isOwner { feed.askEvent(e) }
             if Self.isOutsideLoadedWindow(e, floor: windowFloors[e.botId], held: entries[e.botId]?.contains { $0.id == e.id } == true) {
                 bump(e.rev)
                 break
@@ -242,6 +248,7 @@ extension BotStore {
                 incomingCalls = IncomingCalls.apply(incomingCalls, event)
             }
         case .resync:
+            if isOwner { Task { [weak self] in await self?.feed.loadAsks() } }
             restartEvents()
         case .botRequest, .botUpdated:
             Task { [weak self] in await self?.botGuests.refresh() }
@@ -290,6 +297,7 @@ extension BotStore {
         historyComplete = []
         roomConversations = RoomConversations()
         windowFloors = [:]
+        feed.resetAsks()
         screen = nil
         incomingCalls = []
         saveCache()

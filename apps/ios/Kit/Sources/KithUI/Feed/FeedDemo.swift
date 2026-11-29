@@ -20,6 +20,7 @@ public final class FeedDemoHost: FeedHost, @unchecked Sendable {
     public func feedRoute(text: String) async throws -> HostContract.FeedRoute {
         throw NSError(domain: "demo", code: 2, userInfo: [NSLocalizedDescriptionKey: "not yet"])
     }
+    public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: FeedDemo.asks(), rev: 100, more: 0) }
     public func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws {}
     public func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
 }
@@ -79,18 +80,46 @@ public enum FeedDemo {
          .init(chat: "juno", agent: "juno", lastAt: now - 9_000_000, lastEntryId: "e3", unread: 1)]
     }
 
+    /// Invented asks for the "your turn" section: a plain card, one with more answers than two, a key.
+    public static func asks() -> [Entry] {
+        func ask(_ id: String, chat: String, ago: Int64, data: [String: Any]) -> Entry? {
+            let json: [String: Any] = ["id": id, "seq": ago, "botId": chat, "rev": 10, "kind": "permission", "turn": 1,
+                                       "data": data.merging(["status": "pending"]) { a, _ in a },
+                                       "createdAt": now - ago * 60_000, "updatedAt": now - ago * 60_000]
+            return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
+        }
+        func option(_ id: String, _ name: String, _ kind: String) -> [String: Any] { ["optionId": id, "name": name, "kind": kind] }
+        return [
+            ask("ask-1", chat: "otto", ago: 14, data: ["title": "git push origin main", "toolKind": "execute",
+                "options": [option("o1", "Allow once", "allow_once"), option("o2", "Deny", "reject_once")]]),
+            ask("ask-2", chat: "cards:house", ago: 9, data: ["title": "Read ~/Documents/lease.pdf", "toolKind": "read", "approver": "owner",
+                "personName": "Lee", "agent": "house",
+                "options": [option("o1", "Allow once", "allow_once"), option("o2", "Always allow", "allow_always"),
+                            option("o3", "Deny", "reject_once")]]),
+            ask("ask-3", chat: "mira", ago: 5, data: ["card": "key", "agent": "mira", "secret": ["service": "github", "vars": ["GITHUB_TOKEN"]]]),
+        ].compactMap { $0 }
+    }
+
     @MainActor
-    public static func make(host: FeedDemoHost = FeedDemoHost()) -> (feed: FeedStore, composer: FeedComposer) {
+    public static func make(host: FeedDemoHost = FeedDemoHost()) -> (feed: FeedStore, composer: FeedComposer, asks: FeedAskSource) {
         let feed = FeedStore(host: { host }, chats: { bots })
         let composer = FeedComposer(host: { host }, chats: { bots }, startChat: { id in bots.first { $0.id == id }! })
-        return (feed, composer)
+        // An answer closes the card, as the host's entry event would.
+        let asks = FeedAskSource(id: "demo", hostName: "Studio Mac", feed: feed,
+                                 bots: { Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) }) }, respond: { entry, _ in
+            var closed = entry
+            closed.rev += 1
+            closed.data.status = "answered"
+            feed.askEvent(closed)
+        })
+        return (feed, composer, asks)
     }
 }
 
 private struct FeedPreviewHost: View {
     let parts = FeedDemo.make()
     var body: some View {
-        NavigationStack { FeedView(feed: parts.feed, composer: parts.composer) { _, _ in } }
+        NavigationStack { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
     }
 }
 
