@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "8ebd055464b0a3c07a7fa36530d7a88ca2beb87d2131f00bdebee5785861972c";
+pub const CONTRACT_SHA256: &str = "18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -888,6 +888,14 @@ pub struct PcInboxItem {
     pub created_at: i64,
 }
 
+/// Body of PUT /v1/devices/push-ticket: the push relay ticket (audience kith-cloud) this phone wants person-chat pushes at; null stops them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTicket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+
 /// Up to 100 rows; next is the cursor for the page after, null at the end.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -958,6 +966,7 @@ pub mod path {
     pub const OAUTH_KITH_DEV_CALLBACK: &str = "/v1/oauth/callback/kith-dev";
     pub const ME: &str = "/v1/me";
     pub const REGISTER_DEVICE: &str = "/v1/devices";
+    pub const PUT_PUSH_TICKET: &str = "/v1/devices/push-ticket";
     pub const LIST_DEVICES: &str = "/v1/devices";
     pub const RETIRE_DEVICE: &str = "/v1/devices/retire";
     pub fn revoke_device(device_id: &str) -> String {
@@ -1266,6 +1275,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PcSend" => serde_json::from_value::<PcSend>(value).map(drop),
         "PcSent" => serde_json::from_value::<PcSent>(value).map(drop),
         "PcInboxItem" => serde_json::from_value::<PcInboxItem>(value).map(drop),
+        "PushTicket" => serde_json::from_value::<PushTicket>(value).map(drop),
         "PcInbox" => serde_json::from_value::<PcInbox>(value).map(drop),
         "PcAck" => serde_json::from_value::<PcAck>(value).map(drop),
         "ContactEpoch" => serde_json::from_value::<ContactEpoch>(value).map(drop),

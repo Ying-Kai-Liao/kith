@@ -30,6 +30,10 @@ export interface Env {
   HOOK_LIMITER?: RateLimit;
   /** Bot invite accepts per client IP (POST /v1/bot-invites/:id/accept). */
   BOT_JOIN_LIMITER?: RateLimit;
+  /** Person-chat pushes (the push relay, serve/relay): the cloud's Ed25519 seed, base64url of 32 bytes (secret). Unset = no pushes. */
+  PUSH_SIGN_KEY?: string;
+  /** The push relay's base URL; the default is the relay the iOS app registers with. */
+  PUSH_RELAY_URL?: string;
   CLERK_ISSUER: string;
   CLERK_SECRET_KEY?: string;
   /** dev / e2e only: networkless verification with this public key. */
@@ -62,6 +66,7 @@ const handlers: Handlers = {
   me: api.me,
   registerDevice: api.registerDevice,
   listDevices: api.listDevices,
+  putPushTicket: api.putPushTicket,
   retireDevice: api.retireDevice,
   revokeDevice: api.revokeDevice,
   createClaim: api.createClaim,
@@ -197,7 +202,7 @@ export default {
         status: 204,
         headers: {
           "Access-Control-Allow-Origin": origin,
-          "Access-Control-Allow-Methods": "GET, POST, DELETE, PATCH, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
           "Access-Control-Allow-Headers": "Authorization, Content-Type, Kith-Sig",
           "Access-Control-Max-Age": "600",
           Vary: "Origin",

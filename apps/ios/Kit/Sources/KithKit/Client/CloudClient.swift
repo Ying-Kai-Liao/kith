@@ -62,6 +62,12 @@ public struct CloudClient: Sendable {
         let _: DeviceRegistered = try await request("POST", CloudPath.registerDevice, body: body, signed: true)
     }
 
+    /// Hands the cloud this phone's push-relay ticket (audience `kith-cloud`) so it can announce person-chat messages;
+    /// nil stops them. Only a registered device may.
+    public func putPushTicket(_ ticket: String?) async throws {
+        try await send("PUT", CloudPath.putPushTicket, body: PushTicket(ticket: ticket), signed: true)
+    }
+
     public func devices() async throws -> [CloudDevice] {
         let res: DeviceList = try await request("GET", CloudPath.listDevices)
         return res.devices
