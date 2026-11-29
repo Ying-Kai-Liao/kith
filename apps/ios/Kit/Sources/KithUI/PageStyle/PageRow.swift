@@ -1,7 +1,7 @@
 import KithKit
 import SwiftUI
 
-/// Pressed or hovered fill for a row: panel at 60%, corner 16. Crew adopts this plus `PressScale` only.
+/// Pressed or hovered fill for a row: panel at 60%, corner 16. Chat adopts this plus `PressScale` only.
 struct PageRowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PressFill(configuration: configuration)
