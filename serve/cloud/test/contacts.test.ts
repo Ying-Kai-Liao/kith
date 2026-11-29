@@ -9,6 +9,9 @@ import { Webhook } from "svix";
 import { sweep } from "../src/api";
 import { call, clerkToken, env, hostSocket, newHost, type Json, type TestHost } from "./helpers";
 import * as ref from "./ref";
+import V from "../../docs/reference/fixtures/person-chat-vectors.json";
+import { fromB64url } from "../src/auth";
+import { boxSigInput, boxSigValid, recipientsHash, sigInput } from "../src/routes/contacts";
 
 const migration = import.meta.glob<string>("../migrations/0010_contacts.sql", { query: "?raw", import: "default", eager: true });
 
@@ -30,13 +33,19 @@ const newDevice = (): Device => {
   return { key, dk: ref.b64url(key.pub) };
 };
 
+/** label || utf8(user id) || RAW box bytes, as the shared vectors have it. */
+const boxSigBytes = (userId: string, boxKey: string) => {
+  const raw = fromB64url(boxKey, 32)!;
+  return new Uint8Array([...ref.enc.encode("kith/pc-box/v1"), ...ref.enc.encode(userId), ...raw]);
+};
+
 /** Registers a device with a box key signed by the device key, as an app of 4a does. */
 async function register(user: { userId: string; token: string }, dev: Device, platform = "ios", box = true) {
   const boxKey = ref.b64url(ref.boxKey().pub);
   const body: Json = { name: `${platform} phone`, platform };
   if (box) {
     body.boxKey = boxKey;
-    body.boxSig = ref.b64url(ref.sign(dev.key, ref.enc.encode(`kith/pc-box/v1${user.userId}${boxKey}`)));
+    body.boxSig = ref.b64url(ref.sign(dev.key, boxSigBytes(user.userId, boxKey)));
   }
   return { r: await call("POST", "/v1/devices", { token: user.token, key: dev.key, body }), boxKey };
 }
@@ -177,7 +186,7 @@ describe("device box keys", () => {
     expect(first.r.status).toBe(200);
     const row = await env.DB.prepare("SELECT box_pub FROM devices WHERE sign_pub = ?").bind(dev.dk).first<Json>();
     expect(row?.box_pub).toBe(first.boxKey);
-    const body = { name: "iPhone", platform: "ios", boxKey: first.boxKey, boxSig: ref.b64url(ref.sign(dev.key, ref.enc.encode(`kith/pc-box/v1${kai.userId}${first.boxKey}`))) };
+    const body = { name: "iPhone", platform: "ios", boxKey: first.boxKey, boxSig: ref.b64url(ref.sign(dev.key, boxSigBytes(kai.userId, first.boxKey))) };
     expect((await call("POST", "/v1/devices", { token: kai.token, key: dev.key, body })).status).toBe(200);
     expect((await register(kai, dev)).r.status).toBe(409);
     const other = ref.b64url(ref.boxKey().pub);
@@ -728,5 +737,25 @@ describe("backfill (0010_contacts.sql) on old data", () => {
     for (const [o, m] of [["ob", "mb"], ["oc", "mc"]] as const) {
       expect(await count("SELECT COUNT(*) AS n FROM revocations WHERE owner_user_id = ? AND user_id = ?", id(o), id(m))).toBe(1);
     }
+  });
+});
+
+describe("the shared person-chat vectors", () => {
+  const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+  it("box_sig: the input bytes and every case", async () => {
+    const ok = V.box_sig.cases[0]!;
+    expect(hex(boxSigInput(ok.user_id, fromB64url(ok.box_pub, 32)!))).toBe(V.box_sig.input_example_hex);
+    for (const c of V.box_sig.cases) expect(await boxSigValid(c.sign_pub, c.user_id, c.box_pub, c.sig), c.name).toBe(c.valid);
+  });
+
+  it("seal: the recipients hash and the signature input", async () => {
+    const e = V.seal.expect;
+    const rs = e.recipients.map((r) => ({ key: r.r, epk: fromB64url(r.epk, 32)!, wrap: fromB64url(r.wrap)! }));
+    const rhash = await recipientsHash(rs);
+    expect(ref.b64url(rhash)).toBe(e.rhash);
+    const ct = fromB64url(e.ct)!;
+    const input = sigInput(e.contact_id, e.epoch, e.msg_id, e.sender_key, rhash, sha256(ct));
+    expect(hex(input)).toBe(V.seal.sig_input_hex);
   });
 });

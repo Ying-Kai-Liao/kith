@@ -154,12 +154,12 @@ export async function listContacts(c: Ctx): Promise<Responses["listContacts"]> {
 // ---- send (§2.1) ----
 
 /** The hash every recipient can check: the sorted (key, epk, wrap) list. */
-async function recipientsHash(rs: { key: string; epk: Uint8Array; wrap: Uint8Array }[]): Promise<Uint8Array> {
+export async function recipientsHash(rs: { key: string; epk: Uint8Array; wrap: Uint8Array }[]): Promise<Uint8Array> {
   const sorted = [...rs].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return sha256(concat(...sorted.flatMap((r) => [utf8(r.key), r.epk, r.wrap])));
 }
 
-function sigInput(contactId: string, epoch: number, msgId: string, senderKey: string, rhash: Uint8Array, ctHash: Uint8Array): Uint8Array {
+export function sigInput(contactId: string, epoch: number, msgId: string, senderKey: string, rhash: Uint8Array, ctHash: Uint8Array): Uint8Array {
   return concat(utf8(SIG_LABEL), utf8(contactId), u64be(epoch), utf8(msgId), utf8(senderKey), rhash, ctHash);
 }
 
@@ -695,12 +695,13 @@ export async function undoEndContactRoute(c: Ctx, [contactId]: string[]): Promis
   return undoContact(c, k, epoch, `owner:${u.userId}`);
 }
 
-/** The bytes a device's box key is signed over: the label, then the account and the key as text (§1.1). */
-export const boxSigInput = (userId: string, boxKey: string): Uint8Array => utf8(BOX_SIG_LABEL + userId + boxKey);
+/** The bytes a device's box key is signed over: the label, the account as text, then the RAW 32 key bytes (§1.1). */
+export const boxSigInput = (userId: string, box: Uint8Array): Uint8Array => concat(utf8(BOX_SIG_LABEL), utf8(userId), box);
 
 /** True when `boxSig` is the device key's signature over its user and box key (§1.1). */
 export async function boxSigValid(signKey: string, userId: string, boxKey: string, boxSig: string): Promise<boolean> {
   const pub = fromB64url(signKey, 32);
   const sig = fromB64url(boxSig, 64);
-  return !!pub && !!sig && !!fromB64url(boxKey, 32) && verifyEd25519(pub, sig, boxSigInput(userId, boxKey));
+  const box = fromB64url(boxKey, 32);
+  return !!pub && !!sig && !!box && verifyEd25519(pub, sig, boxSigInput(userId, box));
 }
