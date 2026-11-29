@@ -168,7 +168,7 @@ function menu() {
         { type: 'separator' },
         { label: 'New Chat', accelerator: 'CmdOrCtrl+N', click: () => send({ kind: 'newChat' }) },
         { label: 'Search', accelerator: 'CmdOrCtrl+F', click: () => send({ kind: 'search' }) },
-        { label: 'Crew', accelerator: 'Alt+CmdOrCtrl+1', click: () => send({ kind: 'sidebarMode', mode: 'crew' }) },
+        { label: 'Chat', accelerator: 'Alt+CmdOrCtrl+1', click: () => send({ kind: 'sidebarMode', mode: 'crew' }) },
         { label: 'Board', accelerator: 'Alt+CmdOrCtrl+2', click: () => send({ kind: 'sidebarMode', mode: 'board' }) },
         { label: 'Toggle Sidebar', accelerator: 'Ctrl+CmdOrCtrl+S', click: () => send({ kind: 'toggleSidebar' }, false) },
         { label: 'Conversation Details', accelerator: 'Alt+CmdOrCtrl+I', click: () => send({ kind: 'toggleDetails' }, false) },
