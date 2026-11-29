@@ -329,16 +329,20 @@ fn feed_posts(
     snapshots: &[files::Snapshot],
 ) {
     let person = meta.person.as_deref();
+    let mut shared: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
     if meta.via == "schedule"
         && let Some(job) = &meta.job
     {
-        let file = snapshots.first().map(|s| json!({"type": "file", "file": s.meta}));
-        let kind = if file.is_some() {
-            "file"
-        } else if data.get("richCard").is_some() {
-            "news"
-        } else {
-            "plain"
+        let (file, kind) = match snapshots.first().map(|s| crate::feed::host::routine_file(&s.meta)) {
+            Some((attachment, kind)) => {
+                // An html file is the routine's own page card: it gets no second one.
+                if kind == "page" {
+                    shared.remove(0);
+                }
+                (Some(attachment), kind)
+            }
+            None if data.get("richCard").is_some() => (None, "news"),
+            None => (None, "plain"),
         };
         crate::feed::host::run_post(
             hub,
@@ -358,7 +362,6 @@ fn feed_posts(
             },
         );
     }
-    let shared: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
     crate::feed::host::page_posts(hub, chat, person, Some(&meta.agent), &entry.id, &shared);
 }
 
