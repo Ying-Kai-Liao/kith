@@ -49,7 +49,6 @@ public enum KithSize {
     public static let botAvatarColourSheet: CGFloat = 84
     public static let chatBoxHeight: CGFloat = 54
     public static let topButton: CGFloat = 42
-    public static let toolRowHeight: CGFloat = 44
     public static let countBadge: CGFloat = 18
     public static let countBadgeBoard: CGFloat = 16
     /// The agent chat's sky strip fades out by here.

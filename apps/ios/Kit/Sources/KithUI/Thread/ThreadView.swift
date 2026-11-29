@@ -2,9 +2,8 @@ import KithKit
 import SwiftUI
 import UIKit
 
-/// One endless, flat conversation with a bot or a group chat: messages, the replies of every task, and the tool
-/// calls under the reply that made them, in time order. Thinking lives in the "Full conversation" sheet. Any message
-/// can be replied to (a quote over the composer).
+/// One endless, flat conversation with a bot or a group chat: messages and the replies of every task, in time order.
+/// An agent's working steps (tool calls, thinking) never show. Any message can be replied to (a quote over the composer).
 public struct ThreadView: View {
     let botId: String
 
@@ -17,9 +16,6 @@ public struct ThreadView: View {
     }
     @Environment(BotStore.self) var model
     @Environment(\.dismiss) var dismiss
-    @State var showTrace = false
-    /// Runs of steps opened inline, by run id. Not persisted: a run starts collapsed.
-    @State var expandedSteps: Set<String> = []
     /// Topic cards opened inline, by card id. Not persisted: a topic starts folded.
     @State var expandedTopics: Set<String> = []
     /// Runs others prompted that the reader opened (see `OthersRun`).
@@ -134,9 +130,6 @@ public struct ThreadView: View {
             }, set: { if $0 == nil { model.fileDownloads.dismissExport() } })) { item in
                 FileExportSheet(url: item.url) { model.fileDownloads.dismissExport() }
             }
-            .kithSheet(isPresented: $showTrace) {
-                TraceView(botId: botId)
-            }
             .kithSheet(item: $botChat) { BotConversationView(botId: botId, peerId: $0.id) }
             .kithSheet(item: $details) { request in
                 BotDetailsView(botId: botId, request: request, call: CallAction(blocked: callBlock) {
@@ -179,9 +172,6 @@ public struct ThreadView: View {
             taskCard(root: root, thread: thread)
         case .othersRun(let group):
             othersRunRow(group)
-        case .steps(let run):
-            StepsRow(run: run, expanded: expandedSteps.contains(run.id),
-                     toggle: { toggleSteps(run.id) }, openTrace: { showTrace = true })
         case .entry(let e, let groupStart):
             if e.kind == "notice", let id = e.data.routineId {
                 Button {
@@ -216,7 +206,7 @@ public struct ThreadView: View {
         }
     }
 
-    /// The folded topic: its card, and when opened the entries it holds as ordinary chat rows (so steps still collapse).
+    /// The folded topic: its card, and when opened the entries it holds as ordinary chat rows.
     func topicRow(_ group: TopicGroup) -> some View {
         let open = isOpen(group)
         return VStack(spacing: 0) {
@@ -263,18 +253,12 @@ public struct ThreadView: View {
         UIAccessibility.post(notification: .announcement, argument: on ? "Long replies folded" : "Long replies opened")
     }
 
-    func toggleSteps(_ id: String) {
-        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) {
-            if !expandedSteps.insert(id).inserted { expandedSteps.remove(id) }
-        }
-    }
-
     func entryRow(_ e: Entry, groupStart: Bool, inTopic: Bool = false) -> some View {
         let replyAction: ((Entry) -> Void)? = canReply(e) ? { reply($0) } : nil
         let missing = missingReplies(e)
         let topicAction: ((Entry) -> Void)? = canMakeTopic(e, inTopic: inTopic)
             ? { titling = TopicTitling(entry: $0, current: Topics.suggestedTitle(for: $0), isNew: true) } : nil
-        return ChatRow(entry: e, groupStart: groupStart, chat: bot, openTrace: { showTrace = true }, onReply: replyAction, onMakeTopic: topicAction,
+        return ChatRow(entry: e, groupStart: groupStart, chat: bot, onReply: replyAction, onMakeTopic: topicAction,
                        showsContext: contextLineEntry == e.id,
                        toggleContext: { contextLineEntry = ContextLineToggle.tapped(e.id, open: contextLineEntry) },
                        lateQuote: lateQuote(e),
@@ -362,7 +346,7 @@ public struct ThreadView: View {
     }
 
     var menuItems: [MenuItem] {
-        var items = [MenuItem("Full conversation", icon: "list.bullet.rectangle") { showTrace = true }]
+        var items: [MenuItem] = []
         // Read-only: no settings, routines, new session or delete on a bot from outside's chat.
         if bot?.isReadOnly == true { return items }
         if let bot, bot.isGroup {
@@ -392,11 +376,9 @@ struct ChatItem: Identifiable {
         case entry(Entry, groupStart: Bool)
         /// Main chat only: consecutive bot-to-bot exchanges with one peer.
         case exchanges(BotExchangeGroup)
-        /// Main chat only: a run of tool calls under the reply that made it, behind one collapsed "N steps" row.
-        case steps(ThreadFeed.StepsRun)
         /// Main chat only: a run the owner split off, folded into one card (see `Topics`).
         case topic(TopicGroup)
-        /// Main chat only: a task's first message and its thread (replies and tool calls, in time order) as one card
+        /// Main chat only: a task's first message and its thread (its replies, in time order) as one card
         /// at the place the task started (see `TaskCard`).
         case task(root: Entry, thread: [Entry])
         /// An agent's own 1:1 chat only: a run someone else prompted, folded to one line. Made by `OthersRun.fold`
@@ -410,7 +392,7 @@ struct ChatItem: Identifiable {
     /// Chat-visible entries plus time separators (gaps > 1 h) and author grouping. A bot's
     /// messages arrive whole (Grok Bot's `send_message`); what it writes along the way is trace.
     ///
-    /// `groupingExchanges` builds the main chat, which is flat: every thread's replies and every tool call are
+    /// `groupingExchanges` builds the main chat, which is flat: every thread's replies are
     /// interleaved with the chat's own messages by time (the host keeps its task and thread model; this is only how
     /// it is shown). Pass all of the chat's entries, threads included.
     static func build(_ allEntries: [Entry], groupingExchanges: Bool = false, foldingTopics: Bool = true) -> [ChatItem] {
@@ -438,20 +420,9 @@ struct ChatItem: Identifiable {
         var out: [ChatItem] = []
         var lastDate: Date?
         var lastAuthor: String?
-        var tools: [Entry] = []
-        // A run of tool calls becomes one collapsed row (nothing when it only delivered files).
-        func flushTools() {
-            if let run = ThreadFeed.StepsRun(tools) { out.append(ChatItem(id: run.id, kind: .steps(run))) }
-            tools = []
-        }
         let flat = groupingExchanges ? flatSlots(entries, topics: topics) : entries.filter(\.isChat).map { Flat.slot(.entry($0)) }
         for flatSlot in flat {
-            if case .tool(let e) = flatSlot {
-                tools.append(e)
-                continue
-            }
             if case .topic(let group) = flatSlot {
-                flushTools()
                 if lastDate.map({ group.date.timeIntervalSince($0) > 3600 }) ?? true {
                     out.append(ChatItem(id: "sep-\(group.id)", kind: .separator(group.date)))
                 }
@@ -461,7 +432,6 @@ struct ChatItem: Identifiable {
                 continue
             }
             guard case .slot(let slot) = flatSlot else { continue }
-            flushTools()
             let date = slot.date
             // Bot-originated messages carry an empty nonce. Their entry IDs
             // distinguish them; only real nonces identify optimistic echoes.
@@ -488,24 +458,22 @@ struct ChatItem: Identifiable {
                 lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
             }
         }
-        flushTools()
         return out
     }
 
     private enum Flat {
         case slot(BotExchangeGroup.Item)
-        case tool(Entry)
         case topic(TopicGroup)
     }
 
-    /// The flat chat's order: the main chat's slots, every thread's chat-visible replies and every tool call, by time
+    /// The flat chat's order: the main chat's slots, every thread's chat-visible replies, by time
     /// (ties keep arrival order). An entry that arrived both in the chat and in a thread fetch shows once.
     private static func flatSlots(_ entries: [Entry], topics: [TopicGroup] = []) -> [Flat] {
         var seen = Set<String>()
         let unique = entries.filter { seen.insert(ThreadFeed.stableId($0)).inserted }
         var all: [Flat] = BotExchangeGroup.collapse(unique.filter { $0.threadId == nil }).map { .slot($0) }
         for e in unique {
-            if e.kind == "tool" { all.append(.tool(e)) } else if e.threadId != nil, e.isChat { all.append(.slot(.entry(e))) }
+            if e.threadId != nil, e.isChat { all.append(.slot(.entry(e))) }
         }
         for group in topics { all.append(.topic(group)) }
         // Dates once, and the sort moves indexes: moving the slots themselves copied an entry per comparison.
@@ -513,17 +481,15 @@ struct ChatItem: Identifiable {
             switch f {
             case .topic(let g): g.date
             case .slot(let s): s.date
-            case .tool(let e): e.date
             }
         }
         return all.indices.sorted { a, b in dates[a] == dates[b] ? a < b : dates[a] < dates[b] }.map { all[$0] }
     }
 
-    /// Whether this row shows the entry (a search result's message, or a thread reply or tool call in the flat chat).
+    /// Whether this row shows the entry (a search result's message, or a thread reply in the flat chat).
     func holds(entry id: String) -> Bool {
         switch kind {
         case let .entry(entry, _): entry.id == id || ThreadFeed.stableId(entry) == id
-        case let .steps(run): run.steps.contains { $0.id == id }
         case let .topic(group): group.members.contains { $0.id == id || ThreadFeed.stableId($0) == id }
         case let .task(root, thread): ([root] + thread).contains { $0.id == id || ThreadFeed.stableId($0) == id }
         case let .othersRun(group): group.holds(entry: id)

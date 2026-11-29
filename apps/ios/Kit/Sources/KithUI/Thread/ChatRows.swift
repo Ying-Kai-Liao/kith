@@ -14,7 +14,6 @@ struct ChatRow: View {
     let groupStart: Bool
     /// The bot or group the chat belongs to.
     let chat: Bot?
-    let openTrace: () -> Void
     /// Reply to this message (a quote over the composer); nil where nothing is sent (read-only chats).
     var onReply: ((Entry) -> Void)?
     /// "Make a topic from here" on this message; nil unless the owner may (see `ThreadView.canMakeTopic`).
@@ -70,7 +69,7 @@ struct ChatRow: View {
                         ScheduleCard(entry: entry, card: card)
                     }
                 } else {
-                    AgentBubble(entry: entry, openTrace: openTrace, reply: reply, makeTopic: topicAction, late: entry.data.isLate, lateQuote: lateQuote,
+                    AgentBubble(entry: entry, reply: reply, makeTopic: topicAction, late: entry.data.isLate, lateQuote: lateQuote,
                                 fold: ReplyFold.reason(for: entry, gistMode: gistMode), opened: gistOpened, toggleFold: toggleGist) {
                         withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { toggleContext() }
                     }
@@ -299,7 +298,6 @@ struct UserBubble: View {
 
 struct AgentBubble: View {
     let entry: Entry
-    let openTrace: () -> Void
     var reply: (() -> Void)?
     var makeTopic: (() -> Void)?
     /// A late reply: outlined, with the line it answers when that is known.
@@ -352,7 +350,6 @@ struct AgentBubble: View {
                     var items = [
                         MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(entry.data.text) },
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
-                        MenuItem("Show what it did", icon: "list.bullet", action: openTrace),
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
                     if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
@@ -477,7 +474,7 @@ struct NoticeRow: View {
 }
 
 /// The bot's live activity line: a turning orb, what it's doing and for how long. Tapping it
-/// unfolds what the bot is thinking right now (the whole trace stays in "Full conversation").
+/// unfolds what the bot is thinking right now.
 struct WorkingIndicator: View {
     let bot: Bot
     /// The running turn's latest thinking, if the agent shares it.

@@ -108,15 +108,16 @@ private func summary(_ json: String) throws -> ThreadSummary {
         entry("p", "permission", thread: "t") { $0.status = "pending" },
         entry("a2", "agent", thread: "t") { $0.final = true },
     ]
-    let fold = Tasks.fold(thread) { _ in true }
+    let fold = Tasks.fold(thread)
     #expect(fold.last?.id == "a2")
-    #expect(fold.messages == 2 && fold.steps == 2)
-    #expect(Tasks.foldLine(messages: 2, steps: 2) == "2 messages · 2 steps")
-    #expect(Tasks.foldLine(messages: 0, steps: 1) == "1 step")
-    #expect(Tasks.foldLine(messages: 1, steps: 0) == "1 message")
-    #expect(Tasks.foldLine(messages: 0, steps: 0) == nil)
-    // A tool that delivered a file is not a step.
-    #expect(Tasks.fold(thread) { $0.id != "s1" }.steps == 1)
+    // Tool entries are never counted.
+    #expect(fold.messages == 2)
+    #expect(Tasks.foldLine(messages: 2) == "2 messages")
+    #expect(Tasks.foldLine(messages: 1) == "1 message")
+    #expect(Tasks.foldLine(messages: 0) == nil)
+    // A fold whose only content was tool entries has no line.
+    let onlyTools = Tasks.fold([entry("s1", "tool", thread: "t"), entry("a", "agent", thread: "t") { $0.final = true }])
+    #expect(onlyTools.messages == 0 && Tasks.foldLine(messages: onlyTools.messages) == nil)
 }
 
 @Test func theHeadShowsStatusOriginOrTheTerminalHoldingIt() throws {

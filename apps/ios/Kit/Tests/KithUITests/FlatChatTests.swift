@@ -3,7 +3,7 @@ import Testing
 @testable import KithKit
 @testable import KithUI
 
-// The chat is flat (docs/design/DESIGN.md "Room chat"): replies and tool calls sit in the main chat in time order. A
+// The chat is flat (docs/design/DESIGN.md "Room chat"): replies sit in the main chat in time order; tool calls never show. A
 // bot's task is the exception: its first message and thread fold into one card where the task started (TaskCard).
 
 private func threadIds(_ items: [ChatItem], of root: String) -> [String] {
@@ -23,7 +23,7 @@ private func flat(_ id: String, _ kind: String, at: Int64, thread: String? = nil
 private func rowIds(_ items: [ChatItem]) -> [String] {
     items.compactMap {
         switch $0.kind {
-        case .entry, .steps, .task: $0.id
+        case .entry, .task: $0.id
         default: nil
         }
     }
@@ -46,19 +46,16 @@ private func rowIds(_ items: [ChatItem]) -> [String] {
     #expect(threadIds(items, of: "t2") == ["r3"])
 }
 
-@Test func theFlatChatFoldsAToolRunIntoOneStepsRowAndShowsEachThingOnce() {
+@Test func theFlatChatShowsEachReplyOnceAndNoToolRows() {
     let tools = (1...7).map { flat("x\($0)", "tool", at: 100 + Int64($0), thread: "t1") }
     let reply = flat("done", "agent", at: 200, thread: "t1", text: "Done", final: true)
     // The reply arrives in the chat's entries and again from the thread fetch.
     let items = ChatItem.build([flat("t1", "user", at: 99, text: "Go", task: true)] + tools + [reply, reply], groupingExchanges: true)
     #expect(rowIds(items) == ["t1"])
-    // The card holds the tools and the reply once each; its open view folds the tools into one steps row.
     let thread = threadIds(items, of: "t1")
-    #expect(thread.filter { $0 == "done" }.count == 1 && thread.count == 8)
+    #expect(thread.filter { $0 == "done" }.count == 1)
     guard case let .task(_, entries)? = items.first(where: { $0.id == "t1" })?.kind else { Issue.record("no card"); return }
-    let replies = ThreadFeed.replies(entries)
-    guard case let .steps(run)? = replies.first(where: { if case .steps = $0 { true } else { false } }) else { Issue.record("no steps"); return }
-    #expect(run.steps.count == 7 && run.failed == 0 && !run.isRunning)
+    #expect(ThreadFeed.replies(entries).map(\.id) == ["done"])
 }
 
 private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "completed") -> Entry {
@@ -69,24 +66,18 @@ private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "
     return e
 }
 
-@Test func aRunOfOnlyDeliveredFilesEmitsNothingAndKeepsTheOthersUnderTheFirstEntrysId() {
+@Test func toolEntriesMakeNoRowInTheFlatChat() {
     let send = mcp("s1", 10, "Used mcp__kith-files__send_file")
-    let only = ChatItem.build([flat("u", "user", at: 5, text: "Hi"), send, flat("a", "agent", at: 20, text: "Here", final: true)],
-                              groupingExchanges: true)
-    #expect(rowIds(only) == ["u", "a"])
-    // The run id comes from the first tool entry even when that one is filtered out; the delivery is not counted.
-    let mixed = ChatItem.build([send, flat("x", "tool", at: 11), flat("a", "agent", at: 20, text: "Here", final: true)], groupingExchanges: true)
-    #expect(rowIds(mixed) == ["steps-s1", "a"])
-    guard case let .steps(run) = mixed.first(where: { $0.id == "steps-s1" })?.kind else { Issue.record("no steps"); return }
-    #expect(run.steps.map(\.id) == ["x"])
-}
-
-@Test func aStepsRunCountsFailedAndRunningSteps() {
-    let items = ChatItem.build([flat("x1", "tool", at: 1), mcp("x2", 2, "Failing", status: "failed"), mcp("x3", 3, "Going", status: nil)],
-                               groupingExchanges: true)
-    guard case let .steps(run) = items.first?.kind else { Issue.record("no steps"); return }
-    #expect(run.failed == 1 && run.running == 1 && run.isRunning)
-    #expect(StepsRow.title(run) == "Working · 3 steps, 1 failed")
+    let failing = mcp("x2", 12, "Failing", status: "failed")
+    let running = mcp("x3", 13, "Going", status: nil)
+    let items = ChatItem.build([flat("u", "user", at: 5, text: "Hi"), send, flat("x", "tool", at: 11), failing, running,
+                                flat("a", "agent", at: 20, text: "Here", final: true)], groupingExchanges: true)
+    #expect(rowIds(items) == ["u", "a"])
+    // Agent messages split only by tools group as one author run.
+    let two = ChatItem.build([flat("a1", "agent", at: 1, text: "One", final: true), flat("x", "tool", at: 2),
+                              flat("a2", "agent", at: 3, text: "Two", final: true)], groupingExchanges: true)
+    let starts = two.compactMap { item -> Bool? in if case let .entry(_, start) = item.kind { start } else { nil } }
+    #expect(starts == [true, false])
 }
 
 @Test func aPendingCardInATasksThreadShowsOnTheTasksCard() {
@@ -119,9 +110,8 @@ private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "
     let entries = [mine, flat("r1", "tool", at: 12, thread: "srv-1"), flat("r2", "agent", at: 20, thread: "srv-1", text: "Fixed.", final: true)]
     let items = ChatItem.build(entries, groupingExchanges: true)
     func row(_ entry: String) -> String? { items.first { $0.holds(entry: entry) }?.id }
-    // A task's replies and tool calls are found on its card; a sent message keeps its user-<nonce> row.
+    // A task's replies are found on its card; a sent message keeps its user-<nonce> row.
     #expect(row("r2") == "user-n1")
-    #expect(row("r1") == "user-n1")
     #expect(row("srv-1") == "user-n1")
     #expect(row("user-n1") == "user-n1")
     #expect(row("nope") == nil)
