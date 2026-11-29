@@ -84,13 +84,6 @@ enum OthersRun {
                 } else {
                     out.append(item)
                 }
-            case .steps:
-                if run != nil {
-                    held = []
-                    run?.add(item, prompter: nil, counts: false)
-                } else {
-                    out.append(item)
-                }
             case .exchanges, .topic, .task, .othersRun:
                 close()
                 out.append(item)

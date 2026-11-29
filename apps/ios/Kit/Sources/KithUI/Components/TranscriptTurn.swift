@@ -211,7 +211,6 @@ public extension TranscriptTurn where Replies == EmptyView {
         TranscriptTurn(.you, text: "The sleep notice fires twice, fix it",
                        thread: .init(face: coder, replies: 3, time: "now", place: .project("kith · serve/host"), tint: tint), isOpen: true) {
             TranscriptTurn(.agent, text: "Found it: the sweep and the wake hook both post the notice.")
-            ToolCallRow(.init(verb: "Edited", object: "kith-sessions.py", result: .text("+6 -2")))
         }
         TranscriptTurn(.you, text: "Which icon set?", thread: .init(face: coder, replies: 1, time: "9:40", yourTurn: true, tint: tint))
     }
