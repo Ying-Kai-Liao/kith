@@ -1,4 +1,4 @@
-import { paths } from '../../shared/cloud-contract.gen.ts'
+import { paths, receive, type ContactChanged, type ContactList, type PcInbox, type PcSend, type PcSent, type Received, type Requests } from '../../shared/cloud-contract.gen.ts'
 import type { CloudFailure, CloudResult } from '../../shared/relay.ts'
 import { signatureHeader, type Signer } from '../../shared/relay-core/crypto.ts'
 
@@ -81,6 +81,36 @@ export class WebCloud {
     // A sign-out that came while the token or the signature was being made: never let it reach the network.
     if (control.signal.aborted) return signedOut()
     return this.fetchJson(url, method, headers, body === undefined ? undefined : payload, control.signal)
+  }
+
+  // ---- person chats (design phase4a-build.md §2): every call is Clerk user + Sig(device) ----
+
+  private async typed<T>(res: CloudResult<unknown>, read: (raw: unknown) => T): Promise<CloudResult<T>> {
+    return res.ok ? { ok: true, value: read(res.value) } : res
+  }
+
+  async listContacts(): Promise<CloudResult<ContactList>> {
+    return this.typed(await this.request('GET', paths.listContacts(), undefined, true), (v) => receive('ContactList', v))
+  }
+
+  /** The send answers with a status, not an error, for the cases the client acts on (ended, stale epoch, new devices). */
+  async sendPersonChat(contactId: string, body: PcSend): Promise<CloudResult<Received<PcSent>>> {
+    return this.typed(await this.request('POST', paths.sendPersonChat(contactId), body satisfies Requests['sendPersonChat'], true), (v) => receive('PcSent', v))
+  }
+
+  /** What is queued for this device. Acked rows leave, so a page of rows is read from the start each time. */
+  async pcInbox(after?: string | null): Promise<CloudResult<PcInbox>> {
+    const path = after ? `${paths.pcInbox()}?after=${encodeURIComponent(after)}` : paths.pcInbox()
+    return this.typed(await this.request('GET', path, undefined, true), (v) => receive('PcInbox', v))
+  }
+
+  async pcAck(msgIds: string[]): Promise<CloudResult<unknown>> {
+    return this.request('POST', paths.pcAck(), { msgIds } satisfies Requests['pcAck'], true)
+  }
+
+  /** The owner route. There is no undo here: undo widens access, so it is the phone's (design §2.3). */
+  async endContact(contactId: string, epoch: number): Promise<CloudResult<Received<ContactChanged>>> {
+    return this.typed(await this.request('POST', paths.endContact(contactId), { epoch } satisfies Requests['endContact'], true), (v) => receive('ContactChanged', v))
   }
 
   /** `POST /v1/devices/retire` (§4.2 step 2): signed by the key alone, no login, and it ignores `halt` because it is the last word. */

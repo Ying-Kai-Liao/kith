@@ -30,6 +30,7 @@
 		A11CE0000000000000000D32 /* PersonPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000D31 /* PersonPageView.swift */; };
 		A11CE0000000000000000F72 /* PersonPageExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000F71 /* PersonPageExtras.swift */; };
 		C7E300000000000000000101 /* CrewPeople.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E300000000000000000100 /* CrewPeople.swift */; };
+		C7E300000000000000000201 /* PersonChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E300000000000000000200 /* PersonChatScreen.swift */; };
 		C7E300000000000000000103 /* CrewListParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E300000000000000000102 /* CrewListParts.swift */; };
 		C7E300000000000000000105 /* HomeTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E300000000000000000104 /* HomeTopBar.swift */; };
 		A11CE0000000000000000F2 /* ShareAgentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000F1 /* ShareAgentSheet.swift */; };
@@ -171,6 +172,7 @@
 		A11CE0000000000000000D31 /* PersonPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonPageView.swift; sourceTree = "<group>"; };
 		A11CE0000000000000000F71 /* PersonPageExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonPageExtras.swift; sourceTree = "<group>"; };
 		C7E300000000000000000100 /* CrewPeople.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewPeople.swift; sourceTree = "<group>"; };
+		C7E300000000000000000200 /* PersonChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonChatScreen.swift; sourceTree = "<group>"; };
 		C7E300000000000000000102 /* CrewListParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewListParts.swift; sourceTree = "<group>"; };
 		C7E300000000000000000104 /* HomeTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTopBar.swift; sourceTree = "<group>"; };
 		A11CE0000000000000000F1 /* ShareAgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareAgentSheet.swift; sourceTree = "<group>"; };
@@ -319,6 +321,7 @@
 				A11CE0000000000000000F71 /* PersonPageExtras.swift */,
 				C7E300000000000000000100 /* CrewPeople.swift */,
 				C7E300000000000000000102 /* CrewListParts.swift */,
+				C7E300000000000000000200 /* PersonChatScreen.swift */,
 				C7E300000000000000000104 /* HomeTopBar.swift */,
 				A11CE0000000000000000F1 /* ShareAgentSheet.swift */,
 				A11CE0000000000000000F3 /* KeysView.swift */,
@@ -716,6 +719,7 @@
 				A11CE0000000000000000F72 /* PersonPageExtras.swift in Sources */,
 				C7E300000000000000000101 /* CrewPeople.swift in Sources */,
 				C7E300000000000000000103 /* CrewListParts.swift in Sources */,
+				C7E300000000000000000201 /* PersonChatScreen.swift in Sources */,
 				C7E300000000000000000105 /* HomeTopBar.swift in Sources */,
 				A11CE0000000000000000F2 /* ShareAgentSheet.swift in Sources */,
 				A11CE0000000000000000F4 /* KeysView.swift in Sources */,

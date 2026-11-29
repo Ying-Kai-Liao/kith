@@ -12,7 +12,7 @@ import { b64url, randomBytes, text, type Signer } from '../../shared/relay-core/
  * back an extractable private key.
  */
 
-export type Store = 'keys' | 'wrap' | 'invites'
+export type Store = 'keys' | 'wrap' | 'invites' | 'pc'
 
 export interface Kv {
   get(store: Store, key: string): Promise<unknown>
@@ -26,6 +26,19 @@ interface StoredIdentity {
   publicKey: CryptoKey
   raw: Uint8Array
   createdAt: number
+}
+
+/** The device's X25519 key for person chats: the private half never leaves WebCrypto. */
+export interface BoxIdentity {
+  secret: CryptoKey
+  /** Raw 32 bytes. */
+  pub: Uint8Array
+}
+
+interface StoredBox {
+  privateKey: CryptoKey
+  publicKey: CryptoKey
+  raw: Uint8Array
 }
 
 interface Sealed {
@@ -47,6 +60,8 @@ export interface PendingLink {
 }
 
 export const PENDING = 'pending'
+
+const boxSlot = (userId: string) => `box:${userId}`
 
 /** Runs `fn` while holding a cross-tab lock where the browser has Web Locks; without them it just runs. */
 export type WithLock = <T>(name: string, fn: () => Promise<T>) => Promise<T>
@@ -84,6 +99,34 @@ export class KeyStore {
       await this.kv.put('keys', userId, made)
       return this.signer(made)
     })
+  }
+
+  /**
+   * The user's person-chat box key, beside the Ed25519 key. A browser without WebCrypto X25519 gets null: no box key
+   * means not a recipient, and the page says to open Kith on a phone. Never extractable, never made without `create`.
+   */
+  async box(userId: string, create: boolean): Promise<BoxIdentity | null> {
+    const found = await this.loadBox(userId)
+    if (found || !create) return found
+    return this.lock(`kith-box:${userId}`, async () => {
+      const again = await this.loadBox(userId)
+      if (again) return again
+      try {
+        const pair = (await this.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits'])) as CryptoKeyPair
+        if (pair.privateKey.extractable) return null
+        const raw = new Uint8Array(await this.subtle.exportKey('raw', pair.publicKey))
+        await this.kv.put('keys', boxSlot(userId), { privateKey: pair.privateKey, publicKey: pair.publicKey, raw } satisfies StoredBox)
+        return { secret: pair.privateKey, pub: raw }
+      } catch {
+        return null
+      }
+    })
+  }
+
+  private async loadBox(userId: string): Promise<BoxIdentity | null> {
+    const v = (await this.kv.get('keys', boxSlot(userId))) as StoredBox | undefined
+    if (!v?.privateKey || v.privateKey.extractable) return null
+    return { secret: v.privateKey, pub: v.raw }
   }
 
   private async load(userId: string): Promise<StoredIdentity | null> {
@@ -174,6 +217,8 @@ export class KeyStore {
   /** The user's key only (the cloud refused it); kept invites stay so the next key can prove the same invite again. */
   async dropKey(userId: string): Promise<void> {
     await this.kv.delete('keys', userId)
+    // A new device key is a new device: the box key goes with it (the cloud sets one box key per device, once).
+    await this.kv.delete('keys', boxSlot(userId))
   }
 
   // ---- sign-out ----
@@ -181,7 +226,10 @@ export class KeyStore {
   /** Deletes the user's device key and every token kept for them (§4.2 step 3). The pending link goes too. */
   async wipe(userId: string): Promise<void> {
     await this.kv.delete('keys', userId)
+    await this.kv.delete('keys', boxSlot(userId))
     for (const slot of await this.kv.keys('invites')) if (slot === PENDING || slot.startsWith(`${userId}/`)) await this.kv.delete('invites', slot)
+    // The person chats kept in this browser are the person's own plain text: they go with the sign-out.
+    for (const slot of await this.kv.keys('pc')) if (slot.startsWith(`${userId}/`)) await this.kv.delete('pc', slot)
   }
 }
 
@@ -191,9 +239,10 @@ const DB = 'kith-web'
 
 function open(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = idb.open(DB, 1)
+    // Version 2 adds the `pc` store (person-chat history); the older stores are left as they are.
+    const req = idb.open(DB, 2)
     req.onupgradeneeded = () => {
-      for (const s of ['keys', 'wrap', 'invites'] as const) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s)
+      for (const s of ['keys', 'wrap', 'invites', 'pc'] as const) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s)
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error ?? new Error('IndexedDB is not available'))

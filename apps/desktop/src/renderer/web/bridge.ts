@@ -12,8 +12,12 @@ import { detectBrowser, type Unsupported } from './detect.ts'
 import { appInviteLink, takeInviteFromHash } from './hash.ts'
 import { indexedDbKv, KeyStore, requestPersistence } from './keystore.ts'
 import { WebRelay } from './relay.ts'
+import { PersonChat } from './person-chat.ts'
+import { PersonChatHistory } from './person-chat-history.ts'
 import { refusingKeys } from './refusal.ts'
 import { provideWebSession } from './session.ts'
+import { makeBoxSig } from '../../shared/relay-core/pc.ts'
+import { b64url } from '../../shared/relay-core/crypto.ts'
 import { signOutInOrder } from './signout.ts'
 
 // `window.kith` for the browser (design §2): the real renderer on the member-only bridge. Account through Clerk's bundled
@@ -28,7 +32,8 @@ const unavailable = () => Promise.reject(new Error(NOT_HERE))
 // The invite leaves the address bar before anything else runs (§3 step 1).
 const hashLink = takeInviteFromHash(location, history)
 
-const keys = new KeyStore(indexedDbKv())
+const kv = indexedDbKv()
+const keys = new KeyStore(kv)
 const ssoMarker = {
   get: () => {
     try {
@@ -73,6 +78,27 @@ const relay = new WebRelay({
   signer: refusing.relaySigner,
   keyRefused: refusing.refused,
   deviceName: 'Kith web',
+  box: async () => {
+    const user = currentUser()
+    const signer = await refusing.cloudSigner()
+    if (!user || !signer) return null
+    const box = await keys.box(user, true)
+    return box ? { boxKey: b64url(box.pub), boxSig: b64url(await makeBoxSig(signer, user, box.pub)) } : null
+  },
+})
+
+const personChat = new PersonChat({
+  cloud,
+  history: new PersonChatHistory(kv),
+  userId: currentUser,
+  signer: refusing.cloudSigner,
+  box: async () => {
+    const user = currentUser()
+    return user ? keys.box(user, true) : null
+  },
+  ensureDevice: () => relay.ensureDevice(),
+  online: () => navigator.onLine,
+  whenOnline: () => new Promise<void>((resolve) => addEventListener('online', () => resolve(), { once: true })),
 })
 
 /** Browser support is decided first; nothing touches Clerk, IndexedDB or the network in a browser that fails it. */
@@ -96,6 +122,7 @@ provideWebSession({
   },
   discardPending: () => keys.clearPending().catch(() => {}),
   signInAgain: () => account.endSession(),
+  personChat: () => (support ? null : personChat),
 })
 
 const failure = (status: number, code: string, message: string) => ({ ok: false as const, error: { status, code, message } satisfies CloudFailure })
@@ -105,7 +132,10 @@ async function signOut() {
   try {
     await signOutInOrder({
       halt: () => cloud.halt(),
-      closeLinks: () => relay.closeAll(),
+      closeLinks: () => {
+        relay.closeAll()
+        personChat.reset()
+      },
       signer: async () => (userId ? keys.identity(userId, false) : null),
       retire: (signer) => cloud.retire(signer),
       wipe: async () => {

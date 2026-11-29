@@ -1,0 +1,294 @@
+import Foundation
+import KithKit
+import Testing
+@testable import KithUI
+
+/// Every call the store makes, in order, so a test can say what came first.
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+}
+
+private struct Down: Error {}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
+}
+
+private final class FakeCloud: PersonChatCloud, @unchecked Sendable {
+    let log: Log
+    var contacts: [Contact]
+    var inbox: [PcInboxItem] = []
+    var sendAnswers: [PcSent] = []
+    var failAck = false
+    var endAnswer = ContactChanged(status: .ok, epoch: 1, live: false)
+    var undoAnswer = ContactChanged(status: .ok, epoch: 2, live: true)
+    var sent: [PcSend] = []
+    /// Runs as an ack arrives, to look at what is on disk at that moment.
+    var onAck: (@Sendable () -> Void)?
+
+    init(log: Log, contacts: [Contact]) { (self.log, self.contacts) = (log, contacts) }
+
+    func listContacts() async throws -> [Contact] { contacts }
+    func sendPersonChat(_ contactId: String, _ message: PcSend) async throws -> PcSent {
+        log.add("send \(message.msgId)")
+        sent.append(message)
+        return sendAnswers.isEmpty ? PcSent(status: .ok, msgId: message.msgId) : sendAnswers.removeFirst()
+    }
+    func pcInbox(after: String?) async throws -> PcInbox {
+        let page = inbox
+        inbox = []
+        return PcInbox(messages: page)
+    }
+    func pcAck(_ msgIds: [String]) async throws {
+        log.add("ack \(msgIds.joined(separator: ","))")
+        onAck?()
+        if failAck { throw Down() }
+    }
+    func endContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged {
+        log.add("end \(epoch)")
+        return endAnswer
+    }
+    func undoEndContact(_ contactId: String, epoch: Int64) async throws -> ContactChanged {
+        log.add("undo \(epoch)")
+        return undoAnswer
+    }
+}
+
+/// Opens every row as its `ct` text, except one that says "bad".
+private struct FakeSealer: PersonChatSealer {
+    var userId = "user_kai"
+    var hasBoxKey = true
+    func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend {
+        PcSend(msgId: msgId, epoch: epoch, ct: text, sig: "s", recipients: directory.devices.map { PcRecipient(key: $0.key, epk: "e", wrap: "w") })
+    }
+    func open(_ item: PcInboxItem, directory: ContactDirectory?) throws -> PersonChatBody {
+        if item.ct == "bad" { throw PersonChatCrypto.Failure.badWrap }
+        return PersonChatBody(text: item.ct, ts: item.createdAt)
+    }
+}
+
+private final class FakeDisk: PersonChatDisk, @unchecked Sendable {
+    let log: Log
+    var failing = false
+    var saved = PersonChatSnapshot()
+    init(log: Log) { self.log = log }
+    func load() -> PersonChatSnapshot { saved }
+    func save(_ snapshot: PersonChatSnapshot) throws {
+        if failing { throw Down() }
+        log.add("write")
+        saved = snapshot
+    }
+}
+
+private let directory = ContactDirectory(devices: [
+    DirectoryDevice(userId: "user_kai", key: "dev_me", boxKey: "b", boxSig: "s", platform: "ios", name: "iPhone", addedAt: 1)
+], computers: [])
+
+private func contact(live: Bool = true, epoch: Int64 = 1, role: ContactRole = .inviter, endedBy: ContactEndedBy? = nil,
+                     directory: ContactDirectory? = directory) -> Contact {
+    Contact(contactId: "ct_1", other: ContactPerson(userId: "user_jas", name: "Jasmine"), role: role, epoch: epoch, base: 1, live: live,
+            endedBy: endedBy, endedAt: live ? nil : 5_000, directory: directory)
+}
+
+private func row(_ id: String, _ text: String, from: String = "user_jas", at: Int64 = 1_000) -> PcInboxItem {
+    PcInboxItem(msgId: id, contactId: "ct_1", epoch: 1, senderUserId: from, senderKey: "k", ct: text, sig: "", epk: "", wrap: "", recipientsHash: "", createdAt: at)
+}
+
+@MainActor
+private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSealer()) -> (PersonChatStore, FakeCloud, FakeDisk, Log) {
+    let log = Log()
+    let cloud = FakeCloud(log: log, contacts: contacts)
+    let disk = FakeDisk(log: log)
+    let counter = Counter()
+    let store = PersonChatStore(cloud: cloud, sealer: sealer, disk: disk, now: { Date(timeIntervalSince1970: 100) },
+                                newMsgId: { "pm_\(counter.next())" }, pause: { _ in })
+    return (store, cloud, disk, log)
+}
+
+@Test @MainActor func aMessageIsOnDiskBeforeItIsAcked() async {
+    let (store, cloud, disk, log) = make()
+    cloud.inbox = [row("pm_a", "hello"), row("pm_b", "there")]
+    // What the disk holds at the moment the cloud hears the ack.
+    let onDiskAtAck = Log()
+    cloud.onAck = { onDiskAtAck.add(disk.saved.contacts["ct_1"]?.items.map(\.text).sorted().joined(separator: ",") ?? "") }
+    await store.refresh()
+    #expect(onDiskAtAck.all == ["hello,there"])
+    let lines = log.all
+    let write = lines.firstIndex(of: "write")
+    let ack = lines.firstIndex { $0.hasPrefix("ack") }
+    #expect(write != nil && ack != nil && write! < ack!)
+    #expect(disk.saved.contacts["ct_1"]?.items.map(\.text).contains("hello") == true)
+    #expect(lines.contains("ack pm_a,pm_b"))
+}
+
+@Test @MainActor func nothingIsAckedWhenTheWriteFails() async {
+    let (store, cloud, disk, log) = make()
+    await store.loadContacts()
+    disk.failing = true
+    cloud.inbox = [row("pm_a", "hello")]
+    await store.collect()
+    #expect(!log.all.contains { $0.hasPrefix("ack") })
+}
+
+@Test @MainActor func aMessageThatWontOpenIsKeptUnreadableAndAcked() async {
+    let (store, cloud, _, log) = make()
+    cloud.inbox = [row("pm_a", "bad"), row("pm_b", "fine")]
+    await store.refresh()
+    #expect(store.items("ct_1").map(\.kind).contains(.unreadable))
+    #expect(log.all.contains("ack pm_a,pm_b"))
+}
+
+@Test @MainActor func aFailedAckLeavesTheMessagesKeptAndTheNextCollectDoesNotDoubleThem() async {
+    let (store, cloud, _, _) = make()
+    cloud.failAck = true
+    cloud.inbox = [row("pm_a", "hello")]
+    await store.refresh()
+    cloud.inbox = [row("pm_a", "hello")]
+    await store.collect()
+    #expect(store.items("ct_1").filter { $0.kind == .theirs }.count == 1)
+}
+
+@Test @MainActor func sendingTwiceWithOneMessageIdIsOneMessage() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    cloud.sendAnswers = [PcSent(status: .duplicate)]
+    let id = await store.send("  hi  ", to: "ct_1")
+    #expect(id == "pm_1")
+    #expect(store.items("ct_1").first?.text == "hi")
+    #expect(store.items("ct_1").first?.delivery == .sent)
+}
+
+@Test @MainActor func recipientsChangedReSealsToTheFreshDirectoryAndSendsAgain() async {
+    let (store, cloud, _, log) = make()
+    await store.loadContacts()
+    var fresh = directory
+    fresh.devices.append(DirectoryDevice(userId: "user_jas", key: "dev_new", boxKey: "b", boxSig: "s", platform: "ios", name: "x", addedAt: 9))
+    cloud.sendAnswers = [PcSent(status: .recipientsChanged, directory: fresh)]
+    await store.send("hi", to: "ct_1")
+    #expect(log.all.filter { $0 == "send pm_1" }.count == 2)
+    #expect(cloud.sent.last?.recipients.count == 2)
+    #expect(store.items("ct_1").first?.delivery == .sent)
+}
+
+@Test @MainActor func aSendToAnEndedContactIsNotSentBecauseRemoved() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    cloud.sendAnswers = [PcSent(status: .contactEnded)]
+    cloud.contacts = [contact(live: false, endedBy: .me)]
+    await store.send("hi", to: "ct_1")
+    #expect(store.items("ct_1").first(where: { $0.kind == .mine })?.delivery == .failedRemoved)
+}
+
+@Test @MainActor func anEmptyOrTooLongMessageIsNotSent() async {
+    let (store, _, _, log) = make()
+    await store.loadContacts()
+    #expect(await store.send("   ", to: "ct_1") == nil)
+    #expect(await store.send(String(repeating: "a", count: PersonChatStore.characterLimit + 1), to: "ct_1") == nil)
+    #expect(!log.all.contains { $0.hasPrefix("send") })
+}
+
+@Test @MainActor func aMessageLeftSendingWhenTheAppClosedComesBackAsNotSent() async {
+    let log = Log()
+    let disk = FakeDisk(log: log)
+    var snapshot = PersonChatSnapshot()
+    var state = PersonChatState()
+    state.items = [PersonChatItem(id: "pm_x", contactId: "ct_1", kind: .mine, text: "hi", at: 1, delivery: .waiting)]
+    snapshot.contacts["ct_1"] = state
+    disk.saved = snapshot
+    let store = PersonChatStore(cloud: FakeCloud(log: log, contacts: []), sealer: FakeSealer(), disk: disk)
+    #expect(store.items("ct_1").first?.delivery == .failed)
+}
+
+@Test @MainActor func removeEndsAtTheEpochSeenAndNotesIt() async {
+    let (store, cloud, _, log) = make()
+    await store.loadContacts()
+    cloud.endAnswer = ContactChanged(status: .ok, epoch: 1, live: false)
+    cloud.contacts = [contact(live: false, endedBy: .me)]
+    #expect(await store.remove("ct_1"))
+    #expect(log.all.contains("end 1"))
+    // The reload noted the same end: one line, not two.
+    #expect(store.items("ct_1").filter { $0.kind == .removedByMe }.count == 1)
+}
+
+@Test @MainActor func aStaleRemoveSaysSomethingChanged() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    cloud.endAnswer = ContactChanged(status: .staleEpoch, epoch: 2, live: true)
+    #expect(!(await store.remove("ct_1")))
+    #expect(store.error == "Something changed. Try again.")
+}
+
+@Test @MainActor func undoReopensAtTheNewEpochKeepingHistory() async {
+    let (store, cloud, _, log) = make(contacts: [contact(live: false, endedBy: .me)])
+    await store.loadContacts()
+    cloud.contacts = [contact(live: true, epoch: 2)]
+    #expect(await store.undo("ct_1"))
+    #expect(log.all.contains("undo 1"))
+    #expect(store.items("ct_1").map(\.kind) == [.removedByMe, .addedBackByMe])
+}
+
+@Test @MainActor func aRemovedPersonsChatIsReadOnlyThenDeletedThenComesBackWhenAddedBack() async {
+    let (store, cloud, _, _) = make(contacts: [contact(live: false, role: .invitee, endedBy: .them)])
+    await store.loadContacts()
+    #expect(store.rows.count == 1)
+    store.deleteChat("ct_1")
+    #expect(store.rows.isEmpty)
+    cloud.contacts = [contact(live: true, epoch: 2, role: .invitee)]
+    await store.loadContacts()
+    #expect(store.rows.count == 1)
+    #expect(store.items("ct_1").map(\.kind) == [.addedBackByThem])
+}
+
+@Test @MainActor func aNewDeviceOnTheOtherSideIsNotedAfterTheFirstLook() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    var more = directory
+    more.devices.append(DirectoryDevice(userId: "user_jas", key: "dev_j1", boxKey: "b", boxSig: "s", platform: "ios", name: "Jasmine's phone", addedAt: 50))
+    cloud.contacts = [contact(directory: more)]
+    await store.loadContacts()
+    let notice = store.items("ct_1").first { $0.kind == .newDevice }
+    #expect(notice?.text == "iPhone")
+}
+
+@Test @MainActor func chatsStayHiddenUntilContactsAnswerAndTheDeviceHasABoxKey() async {
+    let (store, _, _, _) = make()
+    #expect(!store.ready && store.rows.isEmpty)
+    await store.loadContacts()
+    #expect(store.ready && store.rows.count == 1)
+    var keyless = FakeSealer()
+    keyless.hasBoxKey = false
+    let (other, _, _, _) = make(sealer: keyless)
+    await other.loadContacts()
+    #expect(!other.ready && other.rows.isEmpty)
+}
+
+// MARK: the footer
+
+@Test func aRemovedContactHasNoComposer() {
+    #expect(PersonChatFooter.of(contact()) == .composer)
+    #expect(PersonChatFooter.of(contact(live: false, endedBy: .me)) == .undoBar)
+    #expect(PersonChatFooter.of(contact(live: false, role: .invitee, endedBy: .them)) == .readOnlyBar)
+    #expect(PersonChatFooter.of(contact(live: false, endedBy: .system)) == .readOnlyBar)
+    #expect(PersonChatFooter.of(contact(), canRead: false) == .unavailable)
+}
+
+@Test func sentShowsUnderTheNewestMessageOnly() {
+    let a = PersonChatItem(id: "a", contactId: "c", kind: .mine, text: "1", at: 1, delivery: .sent)
+    let b = PersonChatItem(id: "b", contactId: "c", kind: .mine, text: "2", at: 2, delivery: .sent)
+    let reply = PersonChatItem(id: "r", contactId: "c", kind: .theirs, text: "3", at: 3)
+    #expect(PersonChatCaption.of(a, in: [a, b]) == nil)
+    #expect(PersonChatCaption.of(b, in: [a, b]) == .sent)
+    #expect(PersonChatCaption.of(b, in: [a, b, reply]) == nil)
+}
+
+@Test func aListedPersonMatchesOnlyOneInvitersContactOfThatName() {
+    let jas = HostPerson(personId: "p1", name: "jasmine")
+    #expect(PersonChatMatch.contact(for: jas, in: [contact()])?.contactId == "ct_1")
+    #expect(PersonChatMatch.contact(for: jas, in: [contact(role: .invitee)]) == nil)
+    #expect(PersonChatMatch.contact(for: jas, in: [contact(), contact()]) == nil)
+}

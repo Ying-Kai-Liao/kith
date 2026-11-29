@@ -328,6 +328,10 @@
         "createdAt": "int"
       }
     },
+    "PushTicket": {
+      "doc": "Body of PUT /v1/devices/push-ticket: the push relay ticket (audience kith-cloud) this phone wants person-chat pushes at; null stops them.",
+      "fields": { "ticket": "string?" }
+    },
     "PcInbox": { "doc": "Up to 100 rows; next is the cursor for the page after, null at the end.", "fields": { "messages": "[PcInboxItem]", "next": "string?" } },
     "PcAck": { "fields": { "msgIds": "[string]" } },
     "ContactEpoch": { "doc": "Body of an end or an undo: the epoch the caller saw.", "fields": { "epoch": "int" } },
@@ -344,6 +348,9 @@
     "me": { "method": "GET", "path": "v1/me", "auth": "user", "response": "Me" },
     "registerDevice": {
       "method": "POST", "path": "v1/devices", "auth": "user+sig", "request": "RegisterDevice", "response": "DeviceRegistered"
+    },
+    "putPushTicket": {
+      "method": "PUT", "path": "v1/devices/push-ticket", "auth": "user+sig", "request": "PushTicket", "response": "OkAnswer"
     },
     "listDevices": { "method": "GET", "path": "v1/devices", "auth": "user", "response": "DeviceList" },
     "retireDevice": { "method": "POST", "path": "v1/devices/retire", "auth": "sig", "response": "EmptyAnswer" },

@@ -33,6 +33,8 @@ export interface WebRelayDeps {
   /** The cloud refused the key (retired or revoked): drop it so the next load makes a new one. */
   keyRefused(userId: string): Promise<void>
   deviceName: string
+  /** The device's person-chat box key and its signature, sent with the registration; null in a browser without X25519. */
+  box?: () => Promise<{ boxKey: string; boxSig: string } | null>
   WebSocket?: Parameters<typeof browserDial>[0]['WebSocket']
 }
 
@@ -84,7 +86,7 @@ export class WebRelay {
     }
     let done = this.registered.get(key)
     if (!done) {
-      done = this.d.cloud.request('POST', paths.registerDevice(), { name: this.d.deviceName, platform: 'web' } satisfies Requests['registerDevice'], true)
+      done = this.registerBody().then((body) => this.d.cloud.request('POST', paths.registerDevice(), body, true))
       this.registered.set(key, done)
     }
     const res = await done
@@ -99,6 +101,13 @@ export class WebRelay {
       return failure(403, 'deviceRetired', DEVICE_RETIRED)
     }
     return res
+  }
+
+  private async registerBody(): Promise<Requests['registerDevice']> {
+    const body: Requests['registerDevice'] = { name: this.d.deviceName, platform: 'web' }
+    // A failure to make the box key never blocks the registration: the device just is not a person-chat recipient.
+    const box = await this.d.box?.().catch(() => null)
+    return box ? { ...body, ...box } : body
   }
 
   private async linkFor(computerId: string, signKey: string): Promise<RelayLink | RelayCallError> {
