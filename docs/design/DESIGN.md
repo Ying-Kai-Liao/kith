@@ -102,6 +102,7 @@ components:
 > Only change from the source: image names point at `docs/design/mocks/...`; boards added since v2 (`now`, `news`, `ring2`, `ring3`, `replies`, `access`, `morecards`) and `search` ship as `.jpg`, downscaled to 1600 px to keep the repo light.
 > Boards named below but not copied (`agent-sheet.png`, `call-dark.png`, `call.png`, `home-v3.png`, `home-v4.png`, `mac-call.png`, `mac-main.png`, `mac-settings.png`, `rooms.png`, `settings.png`) stay in the designer's folder. The sky images are in the apps (iOS `Sky.xcassets`, desktop `renderer/assets/sky`).
 > The text below is verbatim, including its mentions of the previous design by its old name.
+> 2026-11-30: designer added the Page style section here and in the source; the source and this copy have drifted since 1 Nov, so re-copy section by section, not wholesale.
 > Terminal threads (continue anywhere): ~/Workspace/design/kith/app-style/continue-anywhere/spec.md. Feature mapping and build order: `feature-inventory.md`.
 
 # Design System: Kith app
@@ -225,6 +226,10 @@ on the right. States (`docs/design/mocks/now.jpg` 6, architect model-checks them
 Tap opens what exists today (the worker's session); the peek sheet (brief, Stop, Join, box to the worker) is slice 3.
 When the worker's result is a reply card, the card becomes the handoff's body.
 ### Topic card
+> Superseded for content (2026-11-30): topics follow Kith Imported v52. They are born at a thread boundary and named
+> by the agent, and Work lists them by project (decisions.md, designer 2026-11-30). The text below is the October
+> model, kept for history.
+
 A topic starts only when you split one off (long-press "Make a topic from here"), or when an agent suggests one and
 you tap to accept. Nothing else starts a topic. The run folds into one card, titled with your words (rename allowed):
 the two faces, latest line ("designer: Safe enough at 0.85."), "4 messages", time; needs-you rises onto the card
@@ -394,6 +399,128 @@ SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.do
 - **Settings** is a window (⌘,), not a sheet: sidebar of pages in iPhone order, plain ground, same cards.
 - **Incoming call** on Mac: floating 340×430 panel top right over other apps, Decline / Accept only.
 
+## Page style (from Extensions)
+Added 2026-11-30 by designer. Kai: "I kinda like the style in current extension, can you use that style to build other
+pages". The reference is the shipped iOS Extensions page: `apps/ios/Kit/Sources/KithUI/Marketplace/MarketplaceView.swift`
+and `MarketRows.swift` (MarketSection, ItemGrid, AgentCard, MarketRow, SkeletonGrid, ServiceLogo). Reuse those
+components; move them out of `Marketplace/` into shared KithUI when a second page uses them. This section covers **how
+a page looks**. **What** a page shows (which rows, their words, order, topics, Work, Feed, chat) comes from Kith
+Imported v52 (https://claude.ai/artifact/G6CT9TdFb8GGjK5KXfEHrn, source `~/Workspace/design/kith/real/`). Where this
+file's older sections disagree with v52 on content, v52 wins.
+
+### What the style is
+An open, browsable page. Content sits straight on the white ground in titled sections, each item led by a picture
+(logo, face, tile). Fills are one quiet grey, and the only colour comes from the content. The opposite of the
+settings look (`CardSection`: an uppercase label over a filled group with hairlines).
+
+- **Page:** `ScrollView` on `Palette.background`. One `VStack(alignment: .leading, spacing: 28)` of blocks. Padding
+  20 vertical. Gutter **20 on iPhone**, 44 when the page is at least 700 pt wide (iPad, Mac sheet). Content max width
+  980, centred. (Extensions uses 44 everywhere, which is tuned for the Mac sheet. On a 393 pt phone that leaves 305 pt
+  of content, so the phone gets 20.)
+- **Identity header** (hub pages only, see conflicts): a 32 pt badge or face, then the name in `.title2.weight(.semibold)`
+  ink, with a context line under it in `.subheadline` secondary. The context line may be a menu (text + `chevron.down`
+  in `.caption2` semibold). 10 pt between picture and text, 28 pt top padding. It scrolls with the page; it is not a
+  navigation bar title. Optional **summary row** 16 pt under it: up to 3 logos or faces at 26 pt overlapping by 8, two
+  lines ("3 installed" / "Connectors & skills" in `.caption`, secondary), `chevron.right` `.caption` semibold
+  tertiary. Tapping it pushes a sub-page.
+- **Section:** title in `.headline`, ink, sentence case, 4 pt leading inset, 12 pt to its content. No container,
+  no hairline, no uppercase label. Optional right side (new, from v52's `.sec`): a muted count or "See all ›" on the
+  title's baseline. A search changes the title: "Agents matching “x”".
+- **Row** (`MarketRow`): `HStack(spacing: 14)`, 12 h / 10 v padding.
+  - Picture 46 pt. Services use `ServiceLogo` (favicon on a white plate, corners 0.26 × size). Skills and actions use
+    a panel tile (corner 12, SF Symbol 18 medium ink).
+  - Title in `.body.weight(.medium)` ink, subtitle in `.subheadline` secondary, one line each.
+  - One trailing slot, 60 pt wide: an action pill (`.subheadline` semibold ink, 16 × 7 padding, panel capsule:
+    "Add", "New"), *or* a done mark (`checkmark`, icon only, secondary, labelled for VoiceOver), *or* busy
+    (`ThinkingOrb` 18).
+  - The whole row opens the item's details. Pressed or hovered: panel fill at 60%, corner 16.
+  - Rows lay out in `ItemGrid`: adaptive columns at least 300 wide, 10 between columns, 4 between rows. That gives one
+    column on iPhone and two on iPad and Mac.
+- **Card** (`AgentCard`): 128 pt wide. `VStack(spacing: 12)`: a picture, then the name (`.subheadline` semibold,
+  1 line) and a status (`.caption` secondary, 1 line). Padding 18 v / 10 h. Fill: panel at 45% (80% hovered), corner
+  18 continuous. Press: `PressScale`.
+  - More items than fit: a horizontal `ScrollView` (no indicators) with a `LazyHStack` 10 apart, bled into the gutter
+    (inner padding = gutter, outer = −gutter) so cards scroll edge to edge but start on the text edge.
+  - Three or fewer items: they share the width equally and don't scroll.
+- **Search** (catalogue pages only): a capsule 38 high with a panel fill. `magnifyingglass` in secondary, a plain field,
+  14 h padding, 10 pt gaps, and a clear button (`xmark.circle.fill`, tertiary) while there's text. It filters every
+  section in place as you type. Submit re-asks the sections that load from the host.
+- **More:** show 10 cards or 12 rows, then a full-width secondary button "Load more <things>" that adds the same
+  number again ("Loading…" while it fetches). Never infinite scroll.
+- **Loading:** skeleton rows shaped like the real ones (46 pt tile, capsules 120 × 12 and 190 × 10) in panel colour,
+  pulsing opacity 1 ↔ 0.5 every 0.9 s. Drive the pulse from `phaseAnimator` or `TimelineView`, never
+  `.animation(.repeatForever, value:)` on a container: that repeats any layout change in the same transaction forever
+  (the Spinner bug, 2026-11-28; `SkeletonGrid` today has the same shape of risk).
+- **Empty and errors:** one secondary sentence in the section ("No connectors match “x”."). A page error is a
+  `.footnote` line in danger above the footer.
+- **Footer:** one `.footnote` tertiary sentence at the end saying where things come from or what isn't shown.
+- **Sub-pages:** browsing uses this style. Managing and settings switch to the compact `ScreenHeader` (back + `.body`
+  semibold title) with `CardForm` / `CardSection`, as Extensions → Installed already does. Never mix both looks in
+  one block.
+
+### Colour, type and motion
+- **Colour:** monochrome chrome. White or night ground. Every fill (cards, tiles, pills, search, pressed rows) is
+  panel (`Palette.bubbleAgent`: `#F6F6FA` / `#1E2129`). Text is ink, secondary is muted, footers tertiary. No accent
+  on these pages. Colour comes only from content: service logos, agent faces, agent colour pairs. Danger only for
+  error text, always with words.
+- **Type:** system text styles so Dynamic Type works. `.title2` semibold appears only in the identity header.
+  `.headline` for sections, `.body` medium for row titles, `.subheadline` for subtitles, pills and card names
+  (semibold), `.caption` for status, `.footnote` for footers. Agent names keep Nunito where DESIGN.md says so (chat,
+  Crew); on these pages they use the row title style.
+- **Motion:** press = `Motion.press` (50 ms, scale 0.98). Hover and press fills = `Motion.hover` (120 ms). Revealed
+  items ("Load more") = `Motion.fade` (120 ms). Pushing to a sub-page = `Motion.layout` (0.3 s spring, no bounce),
+  with the new page moving in from the trailing edge plus a fade and the old one going to the leading edge. No
+  entrance animations when a page loads.
+
+### Where it meets v52 and the rules above
+1. **Titles.** "No large titles" (Typography) and Kai's 23 Oct preference for compact bars still hold for the tabs
+   (Crew, Feed, Work) and for chats. The identity header is allowed only on hub pages that are about one thing (You,
+   an agent, a person, Extensions). It is content that scrolls away, and on the agent and person pages it replaces
+   v52's centred hero.
+2. **Search.** "No top search bars" still holds for the tabs: they search from the bottom dock ("Ask about your
+   work…"). The capsule search is only for catalogue pages: Extensions, a project's topic list, Pages.
+3. **Faces have no tile.** Agent faces sit straight on the row or card (Shapes: no tile behind bots), at 46 in rows
+   and 56 on cards. The 64 pt panel tile is only for logos, skills and SF Symbols. The card's own fill is allowed.
+4. **Feed is not this.** Feed posts stay social posts (who, when, a line or two, one attachment). No sections,
+   carousels or pills there.
+5. **Content order is v52's.** Your-turn items first, then by time. Topic and Work rules come from v52 and the
+   2026-11-30 topic answer in decisions.md, not from this section.
+6. **No steps.** Nothing on these pages shows tool steps or step counts (Kai, 2026-11-29).
+
+### Which pages adopt it first
+1. **Agent page** (v52 `a:`; being built on flow/ios-rebuild-agent-review).
+   - Identity header: face 56, no tile; name; one line of what it does. Message / Call / Share as three pills under it.
+   - Glance: three equal cards (this month's spend, people as faces, topics).
+   - Sections: "Routines" (rows: clock tile, schedule · last run, status word on the right). "Connectors & skills"
+     (the Extensions rows themselves, trailing "Add" or done mark, per agent).
+   - Then "Advanced" as one row into a `CardForm` with Asks before, model, limits and keys. Pause / Hide / Delete as
+     a `CardSection` at the end.
+2. **You** (v52 `me`; fixes from the 28 Nov review still apply).
+   - Identity header: the person's sky picture, the name (not "This iPhone"), and "This Mac · iPhone · web" as the
+     context line, which opens Devices.
+   - Summary row: "3 people on 5 agents" with stacked faces, opening Who can use what.
+   - Glance: three equal cards (People, Usage with its sparkline, Asks).
+   - The groups below (Usage, Routines, Keys, Extensions; This phone; Privacy, About) stay `CardSection`: they are
+     settings.
+3. **Work** (v52 `work`, `p:`; flow ios-work-page).
+   - A compact bar with no identity header and no inline search.
+   - One section per project, with the project name as the title and "N topics ›" on the right.
+   - Topic rows in the row shape: the last agent's face at 46 (no tile), or the topic's thumbnail on a tile. Title.
+     The line under it is the ask with a red dot, the last line, or "3 PRs · 2 merged · …". Time in `.caption`
+     tertiary in the trailing slot.
+   - Six rows per project, then a footer: "Not shown: N agent runs without you · N small chats".
+   - Project page: capsule search on top, sections "Your turn" / "Last 3 days" / "Earlier · N", 12 rows then
+     "Load more topics".
+4. **Person page** (flow/ios-rebuild-person-memory).
+   - Identity header: initial disc, name, and "Can work · since 4 Nov" as the context line.
+   - "Agents" section: rows with face, display name, access word, and "Remembers 3 notes ›" in the subtitle (28 Nov
+     review). Rows, not cards, because each one opens its memory.
+   - Pause and Remove in one `CardSection` at the end.
+5. **Crew:** stays a list tab (Layout → Crew). Take only the pressed-row fill and `PressScale`. If People and Groups
+   become sections, use the section title style.
+6. **Feed:** does not adopt it (conflict 4).
+7. **Extensions itself:** iPhone gutter 44 → 20.
+
 ## Do's and Don'ts
 ### Do:
 - Keep the bottom to the chat box (+ attach, field, mic).
@@ -402,7 +529,8 @@ SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.do
 - Show machines only when something needs attention or the user asks.
 - Reuse stock iOS controls before drawing anything custom; a new style becomes a component first.
 ### Don't:
-- Large or display titles, top search bars, bottom tab bars, a call button that stays visible while typing.
+- Large or display titles, top search bars, bottom tab bars, a call button that stays visible while typing. (The two
+  exceptions, a hub page's identity header and a catalogue page's search, are in Page style.)
 - Tiles or frames behind bots; recolouring the eyes or the cube logo.
 - Grain, strong gradients, or the logo gradient as a page background.
 - Floating bots or decorative motion on home.
