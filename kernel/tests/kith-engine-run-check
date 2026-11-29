@@ -89,6 +89,12 @@ KITH_OUTPUT=json run -- hi
 check "the engine's environment has no KITH_RUN_*" "[ -s '$T/engine-env' ] && ! grep -q '^KITH_RUN_' '$T/engine-env'"
 printf '#!/bin/sh\nexec python3 "%s/fakes/fake-acp-agent"\n' "$T" > "$T/bin/opencode"
 
+# The rollback proof until R5: a copy of the kernel folder without the `launch-exec` line (it is on in the shipped file since R4).
+mkdir -p "$T/off" && cp -R "$KERNEL" "$T/off/kernel" && ln -s "$KERNEL/../serve" "$T/off/serve"
+grep -v '^launch-exec[[:space:]]' "$KERNEL/lib/core-switched.txt" > "$T/off/kernel/lib/core-switched.txt"
+# With the line on the run is one process and never calls `kernel engine-run` through KITH_BIN, so the spy below sees nothing there
+# (the in-process value is pinned by the unit test in core/kernel/src/launch/exec.rs); the spy rows run on the script path.
+OFFKITH=$T/off/kernel/bin/kith
 # KITH_RUN_OWNER (network inside codex's sandbox) follows who runs, never what the caller's environment carried: a spy in front
 # of the program writes what `kernel engine-run` was given, then runs the real one.
 printf '#!/bin/sh\n[ "$1 $2" = "kernel engine-run" ] && printf %%s "${KITH_RUN_OWNER-unset}" > "%s/owner-seen"\nexec "%s" "$@"\n' "$T" "$BIN" > "$T/bin/kith-spy"
@@ -96,14 +102,14 @@ chmod +x "$T/bin/kith-spy"
 "$KERNEL/bin/kith-auth" person guest name=Guest >/dev/null 2>&1
 "$KERNEL/bin/kith-auth" member echo guest mode=default >/dev/null 2>&1
 owner_seen() { rm -f "$T/owner-seen"; KITH_BIN=$T/bin/kith-spy KITH_OUTPUT=json "$@" >"$T/out" 2>"$T/err"; cat "$T/owner-seen" 2>/dev/null; }
-check "owner launch: the engine-run gets KITH_RUN_OWNER=1" "[ \"\$(owner_seen env -u KITH_RUN_OWNER '$KITH' echo -- hi)\" = 1 ]"
-check "owner launch: an inherited KITH_RUN_OWNER=0 is replaced by 1" "[ \"\$(owner_seen env KITH_RUN_OWNER=0 '$KITH' echo -- hi)\" = 1 ]"
+check "owner launch: the engine-run gets KITH_RUN_OWNER=1" "[ \"\$(owner_seen env -u KITH_RUN_OWNER '$OFFKITH' echo -- hi)\" = 1 ]"
+check "owner launch: an inherited KITH_RUN_OWNER=0 is replaced by 1" "[ \"\$(owner_seen env KITH_RUN_OWNER=0 '$OFFKITH' echo -- hi)\" = 1 ]"
 # A guest never reaches engine-run through this script (non-Claude engines are refused for anyone but the owner), so an inherited
 # KITH_RUN_OWNER=1 cannot get to a guest's engine here: the spy must not run at all.
-check "guest launch: refused before engine-run, so an inherited KITH_RUN_OWNER=1 reaches no engine" "[ -z \"\$(owner_seen env KITH_PERSON=guest KITH_RUN_OWNER=1 '$KITH' echo -- hi)\" ] && grep -q 'need Claude Code' '$T/err'"
+check "guest launch: refused before engine-run, so an inherited KITH_RUN_OWNER=1 reaches no engine" "[ -z \"\$(owner_seen env KITH_PERSON=guest KITH_RUN_OWNER=1 '$OFFKITH' echo -- hi)\" ] && grep -q 'need Claude Code' '$T/err'"
 
-# A TERM to the run stops the engine (positive control: without it the hung engine is still there). Twice: through the script's
-# trap, and with `launch-exec` switched on in a copy of the kernel folder, where the program passes the TERM on itself.
+# A TERM to the run stops the engine (positive control: without it the hung engine is still there). Twice: with the shipped
+# line on, where the program passes the TERM on itself, and through the script's trap in a copy of the kernel folder without the line.
 term_rows() {   # term_rows LABEL KITH_PROGRAM
   local P=$1 K=$2 run_pid engine_pid
   rm -f "$T/pid"
@@ -118,10 +124,8 @@ term_rows() {   # term_rows LABEL KITH_PROGRAM
   check "${P}TERM: the engine is gone" "! kill -0 $engine_pid 2>/dev/null"
   [ "$engine_pid" = 0 ] || kill -KILL "$engine_pid" 2>/dev/null || true
 }
-term_rows "" "$KITH"
-cp -R "$KERNEL" "$T/kernel-on"
-printf 'launch-exec\tlaunch-exec\n' >> "$T/kernel-on/lib/core-switched.txt"
-term_rows "launch-exec on: " "$T/kernel-on/bin/kith"
+term_rows "launch-exec on: " "$KITH"
+term_rows "launch-exec off: " "$T/off/kernel/bin/kith"
 
 # pi has no ACP path: engine-run exits 78 before it starts anything, and that is the final answer (no native run).
 printf -- '---\nname: echo\ndescription: test agent, pi\nharness: pi\n---\nYou echo.\n' > "$A/agent.md"
