@@ -27,7 +27,12 @@ public enum FeedAttachment: Equatable, Sendable {
             if case let .string(s)? = o[key] { s } else { nil }
         }
         switch string("type") {
-        case "file": self = file("file").map(Self.file) ?? .unknown
+        case "file":
+            // Older rows carried a routine's html as a plain file: it reads as a page, with no picture.
+            self = file("file").map { f in
+                let name = f.name.lowercased()
+                return name.hasSuffix(".html") || name.hasSuffix(".htm") ? .page(file: f, shot: nil, version: f.sha256) : .file(f)
+            } ?? .unknown
         case "video": self = file("file").map(Self.video) ?? .unknown
         case "page": self = .page(file: file("file"), shot: file("shot"), version: string("version"))
         case "number": self = number("value").map { .number(value: $0, unit: string("unit"), delta: number("delta")) } ?? .unknown
