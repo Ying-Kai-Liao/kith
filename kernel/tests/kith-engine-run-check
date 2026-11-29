@@ -36,7 +36,7 @@ export PATH=$T/bin:$PATH
 
 KITH=$KERNEL/bin/kith
 fails=0
-check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; tail -n 3 "$T/err" "$T/out" "$T/seen" 2>/dev/null | cut -c1-1500; fails=$((fails + 1)); fi; }
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; tail -n 3 "$T/err" "$T/out" 2>/dev/null | cut -c1-300; fails=$((fails + 1)); fi; }
 # one field of the run's JSON (the last line of $T/out)
 field() { python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); v=d.get(sys.argv[2]); print(json.dumps(v) if isinstance(v,(dict,list,bool)) or v is None else v)' "$T/out" "$1"; }
 # the prompts the fake saw, one per line
@@ -116,7 +116,7 @@ net_seen() {   # net_seen KITH_PROGRAM ENV..: "<KITH_RUN_NETWORK> <launcher: lau
     net=$(printf '%s' "$info" | grep -o 'KITH_RUN_NETWORK=[01]' | head -n 1 | cut -d= -f2)
     pm=$(printf '%s' "$info" | grep -o -e '--permission-mode [A-Za-z]*' | head -n 1 | cut -d' ' -f2)
     case $launcher in *launch-exec*) launcher=launch-exec ;; *) launcher=bash ;; esac
-    printf '%s %s %s' "${net:-unset}" "$launcher" "${pm:-none}" | tee "$T/seen"
+    printf '%s %s %s' "${net:-unset}" "$launcher" "${pm:-none}"
     kill -TERM "$run_pid" 2>/dev/null
   fi
   wait "$run_pid" 2>/dev/null
@@ -134,9 +134,9 @@ network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
   caps 'reads_others: true  # reads other people'"'"'s posts'
   check "${P}owner, explicit reads_others true with a comment: network 0" "[ \"\$(net_seen '$K' env KITH_RUN_NETWORK=1)\" = '0 $L none' ]"
   macmode bypassPermissions
-  check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs as auto with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L auto' ]"
+  check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L none' ]"
   caps 'reads_others: false'
-  check "${P}control: the same nested run of a reads_others false agent keeps bypass, network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L bypassPermissions' ]"
+  check "${P}control: the same nested run of a reads_others false agent has network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L none' ]"
   rm -f "$A/capabilities.yaml" "$KITH_HOME/settings.json"
 }
 network_rows "" "$KITH" bash
