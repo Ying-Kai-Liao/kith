@@ -14,12 +14,15 @@ const MAX_PAGE: i64 = 50;
 const DEFAULT_PAGE: i64 = 30;
 /// A ring above the Feed lasts this long after the agent's last entry.
 const STORY_MS: i64 = 3 * 3600 * 1000;
+/// The most open asks one `feedAsks` answers; the rest are counted in `more`.
+const MAX_ASKS: usize = 50;
 
 pub(super) fn call(hub: &Hub, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     Ok(ControlFlow::Break(match method {
         "feed" => feed(hub, &b)?,
         "hidePost" => hide(hub, &b)?,
         "stories" => stories(hub)?,
+        "feedAsks" => asks(hub),
         "likePost" => like(hub, &b)?,
         // Async, so api/mod.rs awaits `route` first; the arm keeps the method in this file for the router walk.
         "feedRoute" => return Err(anyhow!("feedRoute is answered by the async router")),
@@ -75,6 +78,33 @@ fn stories(hub: &Hub) -> Result<Value> {
         out.push(story);
     }
     Ok(json!({"stories": out}))
+}
+
+/// The open asks that wait on the owner, oldest first, shaped as the owner's stream shapes an entry. `rev` is read before
+/// the entries: an entry newer than it only makes the phone's own rev check win, while one older than the entries
+/// read could take back a later close (model-feed-asks, `revlate`). Reads only.
+fn asks(hub: &Hub) -> Value {
+    let rev = hub.store.current_rev();
+    let mut open = hub.store.open_owner_ask_entries().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "couldn't read the open asks");
+        vec![]
+    });
+    // A chat that is gone has no one to ask for.
+    open.retain(|e| hub.store.bot(&e.bot_id).ok().flatten().is_some_and(|r| !r.deleted));
+    let more = open.len().saturating_sub(MAX_ASKS);
+    open.truncate(MAX_ASKS);
+    let asks: Vec<Value> = open
+        .iter()
+        .map(|e| {
+            let mut v = json!(e);
+            crate::api::roles::mark_can_answer(&hub.store, None, &mut v);
+            if crate::chat::room_post::is_room(&hub.store, &e.bot_id) {
+                crate::chat::room_post::mark_hidden_event(&hub.store, &e.bot_id, &mut v);
+            }
+            v
+        })
+        .collect();
+    json!({"asks": asks, "rev": rev, "more": more})
 }
 
 #[cfg(test)]

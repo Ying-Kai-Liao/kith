@@ -456,6 +456,33 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// The pending Permission entries that wait on the owner now, oldest first (the Feed's "your turn"). Judged by the
+    /// card store, not only the entry: a `pending` entry whose card closed (older code, a crash) is not open. A card
+    /// row in `pending|live|parked` with nobody else named to answer it counts; an entry with no row counts only when
+    /// it is a limit or delegation card (those have none) with the owner as approver.
+    pub fn open_owner_ask_entries(&self) -> Result<Vec<super::Entry>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {} FROM entries WHERE kind = 'permission' AND json_extract(data, '$.status') = 'pending'
+             ORDER BY created_at, seq",
+            super::entries::ENTRY_COLS
+        ))?;
+        let pending = st.query_map([], super::entries::row_entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut open = Vec::new();
+        for e in pending {
+            let card = list(&c, "WHERE entry_id = ?1 ORDER BY created_at DESC LIMIT 1", [&e.id])?.pop();
+            let owner = !matches!(e.data["approver"].as_str(), Some(a) if a != "owner");
+            let keep = match card {
+                Some(card) => card.state.open() && card.answerable_by.is_none(),
+                None => owner && (e.data["limit"].is_object() || e.data["delegation"].is_object()),
+            };
+            if keep {
+                open.push(e);
+            }
+        }
+        Ok(open)
+    }
+
     /// One card's asker is gone with it open: it parks (C6).
     pub fn card_park(&self, id: &str) -> Result<bool> {
         Ok(self

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "9995a4f4afae40cfce54bf0f28d6649d6e9dd4ac47ee09942e40b3bb735b9bd1";
+pub const CONTRACT_SHA256: &str = "719e0ecf133c00f54bd7eea7bf17aa1d0d951099b00ac7abf561f4198893c33e";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1491,6 +1491,15 @@ pub struct Stories {
     pub stories: Vec<Story>,
 }
 
+/// The owner's open asks: Permission entries that wait on the owner now, oldest first, at most 50, shaped as the owner's event stream shapes them (canAnswer set). rev is the host rev read before the entries; more counts the asks past the 50. The app applies the entry events it gets on top, by rev.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedAsks {
+    pub asks: Vec<Entry>,
+    pub rev: i64,
+    pub more: i64,
+}
+
 /// The agent the text fits best, why, and up to two others to pick instead.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2078,6 +2087,10 @@ pub struct HidePostParams {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct StoriesParams {}
 
+/// What `feedAsks` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct FeedAsksParams {}
+
 /// What `feedRoute` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2217,12 +2230,14 @@ pub mod method {
     pub const HIDE_POST: &str = "hidePost";
     /// The owner's chats with an agent entry in the last three hours. Computed from the entries; there is no event, so an app asks again when the Feed appears.
     pub const STORIES: &str = "stories";
+    /// The owner's open asks for the Feed's "your turn" cards: pending cards the owner answers, oldest first, at most 50, with the host rev they were read at. There is no event of its own: entry events keep the list current. A host from before the your-turn package refuses it.
+    pub const FEED_ASKS: &str = "feedAsks";
     /// Which agent the text fits best, for the Feed's box with no tag. A host from before the route package refuses it.
     pub const FEED_ROUTE: &str = "feedRoute";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ROUTE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM];
@@ -2340,6 +2355,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PostAnswer", fields: &[("post", "Post")], may_omit: &[] },
         crate::check::TypeSchema { name: "Story", fields: &[("chat", "string"), ("agent", "string?"), ("lastAt", "int"), ("lastEntryId", "string"), ("unread", "int")], may_omit: &["agent"] },
         crate::check::TypeSchema { name: "Stories", fields: &[("stories", "[Story]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "FeedAsks", fields: &[("asks", "[Entry]"), ("rev", "int"), ("more", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
@@ -2406,6 +2422,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "LikePostParams", fields: &[("id", "string"), ("liked", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "HidePostParams", fields: &[("id", "string"), ("hidden", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "StoriesParams", fields: &[], may_omit: &[] },
+        crate::check::TypeSchema { name: "FeedAsksParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRouteParams", fields: &[("text", "string")], may_omit: &[] },
     ],
     methods: &[
@@ -2474,6 +2491,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "likePost", who: &["owner"], params: "LikePostParams", result: "PostAnswer" },
         crate::check::MethodSchema { name: "hidePost", who: &["owner"], params: "HidePostParams", result: "PostAnswer" },
         crate::check::MethodSchema { name: "stories", who: &["owner"], params: "StoriesParams", result: "Stories" },
+        crate::check::MethodSchema { name: "feedAsks", who: &["owner"], params: "FeedAsksParams", result: "FeedAsks" },
         crate::check::MethodSchema { name: "feedRoute", who: &["owner"], params: "FeedRouteParams", result: "FeedRoute" },
     ],
 };
@@ -2559,6 +2577,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PostAnswer" => serde_json::from_value::<PostAnswer>(value).map(drop),
         "Story" => serde_json::from_value::<Story>(value).map(drop),
         "Stories" => serde_json::from_value::<Stories>(value).map(drop),
+        "FeedAsks" => serde_json::from_value::<FeedAsks>(value).map(drop),
         "FeedRoute" => serde_json::from_value::<FeedRoute>(value).map(drop),
         "HelloParams" => serde_json::from_value::<HelloParams>(value).map(drop),
         "KithInfoParams" => serde_json::from_value::<KithInfoParams>(value).map(drop),
@@ -2625,6 +2644,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "LikePostParams" => serde_json::from_value::<LikePostParams>(value).map(drop),
         "HidePostParams" => serde_json::from_value::<HidePostParams>(value).map(drop),
         "StoriesParams" => serde_json::from_value::<StoriesParams>(value).map(drop),
+        "FeedAsksParams" => serde_json::from_value::<FeedAsksParams>(value).map(drop),
         "FeedRouteParams" => serde_json::from_value::<FeedRouteParams>(value).map(drop),
         _ => return None,
     })
