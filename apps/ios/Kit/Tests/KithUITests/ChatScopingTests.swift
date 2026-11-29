@@ -74,7 +74,7 @@ private func entry(_ id: String, bot: String, seq: Int64) -> Entry {
     store.upsert(entry("h0", bot: "h", seq: 4))
 
     let board = Fires(), prompts = Fires()
-    board.watch { _ = BoardComputer(store: store, guestPrompts: []).entries }
+    board.watch { _ = store.entries.chats(store.roster.map(\.id)) }
     prompts.watch { _ = store.guestPrompts(isOwner: true) }
 
     store.upsert(entry("h1", bot: "h", seq: 5))   // a chat the roster hides
