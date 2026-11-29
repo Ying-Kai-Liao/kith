@@ -3,7 +3,7 @@ import KithUI
 import PhotosUI
 import SwiftUI
 
-/// The top bar of both places, as the mock's tabTop(): your picture (the profile menu) on the left, the Crew | Feed
+/// The top bar of both places, as the mock's tabTop(): your picture (the profile menu) on the left, the Crew | Feed | Work
 /// switch in the middle, and whatever the place needs on the right.
 struct HomeTopBar<Trailing: View>: View {
     @Binding var tab: HomeTab
@@ -198,5 +198,56 @@ private struct FeedSheets: ViewModifier {
 private struct FeedDemoScreen: View {
     @State private var parts = FeedDemo.make()
     var body: some View { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
+}
+#endif
+
+/// The Work place: its own navigation stack under the shared sky and top bar, showing what moves on every computer you own.
+struct HomeWorkStack: View {
+    @Binding var tab: HomeTab
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+
+    private var ownedStores: [BotStore] {
+        accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
+    private static var isDemo: Bool {
+        #if DEBUG
+        DemoScreens.name == "work"
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .top) {
+                SkyBackground(.home)
+                if Self.isDemo {
+                    #if DEBUG
+                    WorkDemoScreen()
+                    #endif
+                } else {
+                    WorkView(stores: ownedStores) { computer, chat, entry in
+                        guard let store = accounts.store(for: computer) else { return }
+                        store.focusEntry = entry.map { .init(chat: chat, entry: $0) }
+                        app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HomeTopBar(tab: $tab) { Color.clear.frame(width: 44, height: 44) }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .tint(Palette.text)
+    }
+}
+
+#if DEBUG
+/// `-kithDemoScreens work`: Work over invented items.
+private struct WorkDemoScreen: View {
+    @State private var source = WorkDemo.make()
+    var body: some View { WorkView(sources: [source]) { _, _, _ in } }
 }
 #endif
