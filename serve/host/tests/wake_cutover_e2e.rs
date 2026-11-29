@@ -775,7 +775,8 @@ async fn e5_a_rollback_while_a_wake_runs_hands_the_run_to_kith_wake_with_its_pro
         let drained = lab.wake(&["drain"]);
         let out = lab.wake(&["status", "run:5"]);
         let how = text(&out);
-        if how.trim() == "recovered" || how.trim() == "answered" {
+        // `kith-wake status` says the state, then the run that carried it.
+        if matches!(how.split_whitespace().next(), Some("recovered" | "answered")) {
             break;
         }
         let queue = std::fs::read_dir(lab.state.join("sessions/queue"))
