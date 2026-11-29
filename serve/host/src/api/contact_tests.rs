@@ -138,6 +138,8 @@ async fn a_binding_is_stamped_with_the_contact_epoch_new_or_from_before_contacts
     assert_eq!(r.hub.store.membership_epoch("mem_sam").unwrap(), Some(3), "stamped with the contact's current epoch");
 
     // From before contacts: bound with no epoch, taken as current at its first sync with a contact, and not ended.
+    // The first rig holds the one-at-a-time guard: a second would wait for it for ever.
+    drop(r);
     let r = Rig::new().await;
     joined(&r).await;
     assert_eq!(r.hub.store.membership_epoch("mem_sam").unwrap(), None);
