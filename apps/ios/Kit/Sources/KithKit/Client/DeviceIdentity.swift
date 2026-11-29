@@ -12,16 +12,23 @@ public struct DeviceIdentity: Sendable {
     public let pushKey: String
     let signing: Curve25519.Signing.PrivateKey
     let push: Curve25519.KeyAgreement.PrivateKey
+    /// X25519, b64url: the key person chats are sealed to. Nil only for an identity built without one (tests).
+    public let boxKey: String?
+    let box: Curve25519.KeyAgreement.PrivateKey?
 
-    init(signing: Curve25519.Signing.PrivateKey, push: Curve25519.KeyAgreement.PrivateKey) {
+    init(signing: Curve25519.Signing.PrivateKey, push: Curve25519.KeyAgreement.PrivateKey, box: Curve25519.KeyAgreement.PrivateKey? = nil) {
         self.signing = signing
         self.push = push
+        self.box = box
+        boxKey = box?.publicKey.rawRepresentation.base64URL
         publicKey = signing.publicKey.rawRepresentation.base64URL
         pushKey = push.publicKey.rawRepresentation.base64URL
     }
 
     static let deviceService = "com.yingkailiao.kith.device-key"
     static let pushService = "com.yingkailiao.kith.push-key"
+    /// In the shared Keychain group like the others, so a Notification Service Extension can open person-chat pushes.
+    static let boxService = "com.yingkailiao.kith.box-key"
 
     /// Loads this context's keys, creating whichever is missing.
     public static func load(context: SharedStore.Context) throws -> DeviceIdentity {
@@ -31,13 +38,24 @@ public struct DeviceIdentity: Sendable {
         let push = try Keychain.read(service: pushService, account: context.id)
             .map { try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
             ?? Keychain.create(service: pushService, account: context.id) { Curve25519.KeyAgreement.PrivateKey() }
-        return DeviceIdentity(signing: signing, push: push)
+        let box = try Keychain.read(service: boxService, account: context.id)
+            .map { try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+            ?? Keychain.create(service: boxService, account: context.id) { Curve25519.KeyAgreement.PrivateKey() }
+        return DeviceIdentity(signing: signing, push: push, box: box)
+    }
+
+    /// `boxKey` and `boxSig` for `registerDevice`: the device key vouches for the box key under this account (§1.1).
+    public func boxRegistration(userId: String) throws -> (boxKey: String, boxSig: String)? {
+        guard let box else { return nil }
+        let pub = box.publicKey.rawRepresentation
+        return (pub.base64URL, try PersonChatCrypto.makeBoxSig(signing: signing, userId: userId, boxPub: pub).base64URL)
     }
 
     /// Signing out or removing an account: hosts and the cloud can no longer tie anything to it.
     public static func delete(context: SharedStore.Context) {
         Keychain.delete(service: deviceService, account: context.id)
         Keychain.delete(service: pushService, account: context.id)
+        Keychain.delete(service: boxService, account: context.id)
     }
 
     var deviceKey: Data { signing.publicKey.rawRepresentation }

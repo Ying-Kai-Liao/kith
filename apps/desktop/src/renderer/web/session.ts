@@ -1,5 +1,6 @@
 import type { InviteLink } from '../../shared/invite.ts'
 import type { Unsupported } from './detect.ts'
+import type { PersonChat } from './person-chat.ts'
 
 /**
  * What the web screens need beyond `window.kith`. bridge.ts provides it when the web entry loads; this module has no
@@ -16,6 +17,8 @@ export interface WebSession {
   discardPending(): Promise<void>
   /** "Sign in again": ends the Clerk session only. The key and the kept invite stay, so nothing is proven twice. */
   signInAgain(): Promise<void>
+  /** Person-to-person chat through the cloud; null in a browser that cannot hold the device key. */
+  personChat(): PersonChat | null
 }
 
 let current: WebSession | null = null
@@ -33,4 +36,5 @@ export const webSession: WebSession = {
   pendingLink: () => need().pendingLink(),
   discardPending: () => need().discardPending(),
   signInAgain: () => need().signInAgain(),
+  personChat: () => need().personChat(),
 }

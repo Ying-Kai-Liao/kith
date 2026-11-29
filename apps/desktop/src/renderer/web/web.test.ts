@@ -82,7 +82,7 @@ test('missing WebCrypto, an insecure page or missing IndexedDB each name what is
 // ---- the key store ----
 
 function memoryKv() {
-  const data = new Map<Store, Map<string, unknown>>([['keys', new Map()], ['wrap', new Map()], ['invites', new Map()]])
+  const data = new Map<Store, Map<string, unknown>>([['keys', new Map()], ['wrap', new Map()], ['invites', new Map()], ['pc', new Map()]])
   const kv: Kv = {
     get: async (s, k) => data.get(s)!.get(k),
     put: async (s, k, v) => void data.get(s)!.set(k, v),

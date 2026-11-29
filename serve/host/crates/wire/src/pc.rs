@@ -216,17 +216,23 @@ pub fn seal(
 
 /// Checks directory, rhash and sig, then unwraps `K` and opens the body. `directory` is the sender account's device
 /// `sign_pub` keys (base64url) from the contact's directory; `r` is the key this device was sealed under.
+///
+/// The rhash is the envelope's own (the inbox's `recipientsHash`) and the signature is verified over it. An inbox row
+/// carries only this device's entry, so the list can't always be recomputed: when the envelope carries more than one
+/// entry it is recomputed and must match (badRhash), and a lone entry rests on the signed rhash alone.
 pub fn open(r: &str, box_secret: &StaticSecret, env: &Envelope, directory: &[String]) -> Result<Vec<u8>, PcError> {
     if !directory.contains(&env.sender_key) {
         return Err(PcError::NotInDirectory);
     }
-    if rhash_of(&env.recipients) != env.rhash {
+    if env.recipients.len() > 1 && rhash_of(&env.recipients) != env.rhash {
         return Err(PcError::BadRhash);
     }
     let input = sig_input(&env.contact_id, env.epoch, &env.msg_id, &env.sender_key, &env.rhash, &env.ct);
     let sender_pub: [u8; 32] = unb64_n(&env.sender_key).map_err(|_| PcError::BadSignature)?;
     verify(&sender_pub, &input, &env.sig).map_err(|_| PcError::BadSignature)?;
     let mine = env.recipients.iter().find(|x| x.r == r).ok_or(PcError::NotRecipient)?;
+    // Own entry needs no binding beyond the signed rhash: the wrap is AEAD-bound to msg_id||R, and K only opens the
+    // signed ct.
     let ss = x25519(box_secret, &mine.epk).map_err(|_| PcError::ZeroSharedSecret)?;
     let key = wrap_key(&env.msg_id, &mine.r, &mine.epk, &ss);
     let k = decrypt(&key, &wrap_aad(&env.msg_id, &mine.r), &mine.wrap).ok_or(PcError::BadWrap)?;
@@ -328,6 +334,19 @@ mod tests {
                 code => assert_eq!(got.unwrap_err().code(), code, "{name}"),
             }
         }
+    }
+
+    #[test]
+    fn an_inbox_row_with_a_lone_entry_opens_only_under_the_signed_rhash() {
+        let v = vectors();
+        let c = v["open"].as_array().unwrap().iter().find(|c| s(&c["name"]).contains("inbox row")).unwrap();
+        let dir: Vec<String> = c["directory"].as_array().unwrap().iter().map(|k| s(k).to_string()).collect();
+        let secret = StaticSecret::from(raw::<32>(&c["box_secret"]));
+        let mut env = envelope_of(&c["envelope"]);
+        assert_eq!(env.recipients.len(), 1);
+        assert!(open(s(&c["r"]), &secret, &env, &dir).is_ok());
+        env.rhash[0] ^= 1;
+        assert_eq!(open(s(&c["r"]), &secret, &env, &dir).unwrap_err(), PcError::BadSignature);
     }
 
     #[test]
