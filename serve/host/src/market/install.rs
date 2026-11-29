@@ -338,7 +338,13 @@ async fn custom(name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
 /// Installed MCP servers, then the apps connected through Composio.
 pub fn list_connectors(store: &crate::store::Store) -> Result<Value> {
     let mut items: Vec<Value> = catalog::entries(store)?.iter().map(catalog::Entry::public).collect();
-    items.extend(composio::connections(store)?.iter().filter(|c| c.active()).map(|c| {
+    // Composio rows live in the vault until F12 moves them to the catalog. With the core stopped they are left out of
+    // the list rather than failing it: the MCP connectors above must still answer.
+    let apps = composio::connections(store).unwrap_or_else(|error| {
+        tracing::debug!(error = format!("{error:#}"), "composio apps left out of the connector list");
+        Vec::new()
+    });
+    items.extend(apps.iter().filter(|c| c.active()).map(|c| {
         json!({
             "id": format!("{}{}", composio::PREFIX, c.toolkit),
             "name": c.name,

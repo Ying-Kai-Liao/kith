@@ -34,6 +34,9 @@ pub struct Entry {
     pub registry_name: Option<String>,
     /// "local" or "remote".
     pub kind: String,
+    /// The pinned version, once connectors record one (F4); room for it now so the row shape does not change then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The program name only, as `Connector::public` shows it.
     #[serde(default)]
     pub command: Option<String>,
@@ -61,6 +64,7 @@ impl From<&Connector> for Entry {
             description: c.description.clone(),
             registry_name: c.registry_name.clone(),
             kind: public["kind"].as_str().unwrap_or("remote").to_owned(),
+            version: None,
             command: c.command.clone(),
             keys,
             auth: public["auth"].as_str().unwrap_or("none").to_owned(),
@@ -78,6 +82,7 @@ impl Entry {
             "description": self.description,
             "registryName": self.registry_name,
             "kind": self.kind,
+            "version": self.version,
             "command": self.command,
             "url": null,
             "keys": self.keys.iter().map(|k| &k.name).collect::<Vec<_>>(),
@@ -223,6 +228,20 @@ mod tests {
         save_connectors(&store, &[connector("files", false), connector("b", true)]).unwrap();
         rebuild(&store).unwrap();
         assert_eq!(read(&store).unwrap().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_list_answers_with_the_core_stopped() {
+        let (store, link) = store();
+        update_connectors(&store, |all| {
+            all.push(connector("files", false));
+            Ok(())
+        })
+        .unwrap();
+        *link.refuse.locked() = Some("the core is not running".into());
+        let list = crate::market::list_connectors(&store).unwrap();
+        assert_eq!(list["items"][0]["id"], "files");
+        assert!(!list.to_string().contains("ENVSECRET"));
     }
 
     #[test]
