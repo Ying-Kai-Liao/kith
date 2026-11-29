@@ -21,7 +21,7 @@ public struct WorkSource: Identifiable {
     }
 
     var snapshot: WorkSnapshot {
-        WorkSnapshot(computerId: id, items: Array(work.items.values), doneThisWeek: work.doneThisWeek, earlier: work.earlier)
+        WorkSnapshot(computerId: id, topics: Array(work.items.values), counts: work.counts)
     }
 
     /// The agent's chat bot: by bot id, else by the crew name it carries.
@@ -31,113 +31,84 @@ public struct WorkSource: Identifiable {
     }
 
     /// What a tap opens: the ask's chat, else the last agent's.
-    func chat(for item: WorkItem) -> String? {
+    func chat(for item: WorkTopic) -> String? {
         if let ask = item.ask { return ask.chat }
         return item.agents.last.flatMap { bot($0)?.id }
     }
 }
 
-/// A row of Work (the prototype's wrow): a picture, the title, one state line, and how long ago.
+/// A row of Work in the MarketRow shape (Page style): the last agent's face, the title, one line, and the time in the
+/// 60 pt trailing slot.
 struct WorkRow: View {
     let entry: WorkEntry
     let source: WorkSource
     let showsHost: Bool
-    /// A project page shows a finished item's date instead of "how long ago".
-    var finishedDate = false
     let onOpen: (ComputerID, String, String?) -> Void
 
-    private var item: WorkItem { entry.item }
-    private var chat: String? { source.chat(for: item) }
-    private var lastAgent: String? { item.agents.last }
-    private var agentName: String { lastAgent.flatMap { source.bot($0)?.name } ?? lastAgent ?? "" }
+    private var topic: WorkTopic { entry.topic }
+    private var chat: String? { source.chat(for: topic) }
+    private var lastAgent: String? { topic.agents.last }
+    private var time: String { WorkTime.ago(topic.updatedAt) }
 
     var body: some View {
         Button {
-            if let chat { onOpen(entry.computerId, chat, item.ask?.entryId) }
+            if let chat { onOpen(entry.computerId, chat, topic.ask?.entryId) }
         } label: {
-            HStack(spacing: 12) {
-                picture
+            HStack(spacing: 14) {
+                picture.frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
-                    stateLine
-                    if showsHost { Text(source.hostName).kithText(.label).foregroundStyle(Palette.faint) }
+                    Text(topic.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                    detail
+                    if showsHost { Text(source.hostName).font(.caption).foregroundStyle(Palette.tertiary) }
                 }
                 Spacer(minLength: 8)
-                if let time { Text(time).kithText(.secondary).foregroundStyle(Palette.muted) }
+                Text(time).font(.caption).foregroundStyle(Palette.tertiary).frame(width: 60, alignment: .trailing)
             }
-            .padding(.horizontal, KithSpacing.gutter)
-            .padding(.vertical, KithSpacing.rowV)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkRowPressStyle())
         .disabled(chat == nil)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(item.title), \(spoken), \(time ?? "")"))
+        .accessibilityLabel(Text("\(topic.title), \(spoken), \(time)"))
         .accessibilityHint(chat == nil ? "" : "Opens the chat")
     }
 
-    private var time: String? {
-        if item.state.isFinished { return finishedDate ? nil : WorkTime.ago(item.doneAt ?? item.updatedAt) }
-        return WorkTime.ago(item.updatedAt)
-    }
-
+    /// A face straight on the row, no tile.
     @ViewBuilder private var picture: some View {
-        let size: CGFloat = 44
-        if let thumb = item.thumb, let url = URL(string: thumb), url.scheme?.hasPrefix("http") == true {
-            AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { Palette.surface }
-                .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        } else if let agent = lastAgent {
+        if let agent = lastAgent {
             if let bot = source.bot(agent) {
-                BotAvatar(bot: bot, size: size)
+                BotAvatar(bot: bot, size: 46)
             } else {
-                BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: size)
+                BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: 46)
             }
         } else {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface).frame(width: size, height: size)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.bubbleAgent)
         }
     }
 
-    /// The text a row reads aloud and shows under the title.
-    private var spoken: String {
-        switch item.state {
-        case .yourTurn: item.line
-        case .moving: agentName.isEmpty ? item.line : "\(agentName), \(item.line)"
-        case .waiting: "Waiting on \(item.waitingOn ?? item.line)"
-        case .quiet: item.line
-        case .done, .dropped: finishedLine
+    /// "N PRs · N merged" for a PR topic, else "<project> · N messages".
+    private var plainLine: String {
+        if topic.kind == .pr, !topic.stops.isEmpty {
+            return "\(topic.stops.count) PRs · \(topic.merged) merged"
         }
+        return [topic.project?.name ?? "No project", topic.msgCount == 1 ? "1 message" : "\(topic.msgCount) messages"]
+            .joined(separator: " · ")
     }
 
-    private var finishedLine: String {
-        let word = item.doneWord ?? (item.state == .dropped ? "Dropped" : "Done")
-        return "\(word) · \(WorkTime.day(item.doneAt ?? item.updatedAt))"
-    }
+    private var spoken: String { topic.ask?.text ?? plainLine }
 
-    @ViewBuilder private var stateLine: some View {
-        switch item.state {
-        case .yourTurn:
+    @ViewBuilder private var detail: some View {
+        if let ask = topic.ask {
             HStack(spacing: 6) {
                 Circle().fill(Palette.danger).frame(width: 7, height: 7)
-                Text(item.line).lineLimit(1)
+                Text(ask.text).lineLimit(1)
             }
-            .kithText(.secondary).foregroundStyle(Palette.ink2)
-        case .moving:
-            HStack(spacing: 6) {
-                ThinkingOrb(size: 13, color: Palette.secondary)
-                Text(agentName.isEmpty ? item.line : "\(agentName) · \(item.line)").lineLimit(1)
-            }
-            .kithText(.secondary).foregroundStyle(Palette.secondary)
-        case .waiting:
-            HStack(spacing: 6) {
-                Circle().strokeBorder(Palette.faint, lineWidth: 1.5).frame(width: 9, height: 9)
-                Text("Waiting on \(item.waitingOn ?? item.line)").lineLimit(1)
-            }
-            .kithText(.secondary).foregroundStyle(Palette.muted)
-        case .quiet:
-            Text(item.line).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1)
-        case .done, .dropped:
-            Text(finishedLine).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1)
+            .font(.subheadline).foregroundStyle(Palette.secondary)
+        } else {
+            Text(plainLine).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
         }
     }
 }
