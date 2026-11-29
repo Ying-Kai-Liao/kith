@@ -222,7 +222,7 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
     var theirs = card("p2", chat: "c", approver: "member")
     theirs.data.canAnswer = false
     #expect(GuestPrompt.waitingText(for: theirs, activity: "Waiting for Kai", isOwner: false) == "Waiting for Kai")
-    #expect(BoardModel.isWaiting(mine) && !BoardModel.isWaiting(theirs))
+    #expect(FeedAskCards.isWaiting(mine) && !FeedAskCards.isWaiting(theirs))
 }
 
 @MainActor @Test func aGuestsPromptMakesNoBotAndNoUnreadChatAndIsOnlyTheOwnersToAnswer() throws {
