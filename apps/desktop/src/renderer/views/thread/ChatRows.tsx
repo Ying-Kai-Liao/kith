@@ -1,5 +1,5 @@
 import { SharedFileView } from './SharedImage'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isGroup, isWorking, needsInput, type Bot, type Entry } from '@shared/models'
 import { BotAvatar } from '../../components/Avatar'
 import { BotAvatar as KithBot } from '../../components/kith'
@@ -44,6 +44,10 @@ import { lateOf } from '@shared/conversation'
 import { BotTag, LateTag } from './Tags'
 import { topicMenuItems } from './TopicPrompt'
 import { keepAgentMenuItems } from './KeepAgentPrompt'
+import { usePresence } from '../../components/Overlay'
+import { ownFold } from './own-fold'
+import { plainFirstLine } from '@shared/topics'
+import './others-fold.css'
 
 /** The first line of the message that opened the run a reply belongs to, for a late reply to quote; null when unknown. */
 export function lateQuoteOf(store: BotStore, entry: Entry): string | null {
@@ -57,10 +61,14 @@ export function reactionPick(store: BotStore, entry: Entry): ReactionPick {
 }
 
 /** One chat-visible entry in the flat chat, with what can be done to it. */
-export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuote = null }: {
+export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuote = null, prompt = false, focused = false }: {
   entry: Entry
   groupStart: boolean
   chat: Bot | null
+  /** Someone else's message inside an open run of theirs: one line. */
+  prompt?: boolean
+  /** A jump (search) lands on this message: a folded one opens. */
+  focused?: boolean
   /** A late reply's quote of the message that opened its run (the row can't follow the store itself). */
   lateQuote?: string | null
 }) {
@@ -92,9 +100,10 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
           </VStack>
         )
       }
+      if (prompt) return <PromptRow entry={entry} />
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
-          <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} />
+          <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
           {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
         </VStack>
@@ -289,9 +298,36 @@ export function TimeSeparator({ date }: { date: number }) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-export function UserBubble({ entry, botWorking, reply }: { entry: Entry; botWorking: boolean; reply?: () => void }) {
+/** Who sent a prompt that is not Kai's, in words: an agent by its name, the others by what they are. */
+function prompterName(store: BotStore, entry: Entry): string {
+  const p = entry.data.prompter
+  if (p?.kind === 'agent') return (p.name && store.bots.get(p.name)?.name) || 'Another agent'
+  if (p?.kind === 'schedule') return 'A schedule'
+  if (p?.kind === 'manager') return 'A manager'
+  return 'A guest'
+}
+
+/** What someone else sent, inside an open run: who in bold and what they said, on one line. */
+function PromptRow({ entry }: { entry: Entry }) {
+  const store = useStore()
+  return (
+    <div className="prompt-row" title={fullDate.format(entry.createdAt)}>
+      <b>{prompterName(store, entry)}</b>
+      <span>{plainFirstLine(entry.data.text) || 'Sent a message'}</span>
+    </div>
+  )
+}
+
+export function UserBubble({ entry, botWorking, reply, focused = false }: { entry: Entry; botWorking: boolean; reply?: () => void; focused?: boolean }) {
   const store = useStore()
   const [hovering, setHovering] = useState(false)
+  // A long message of yours is its gist until you open it; a jump to it opens it.
+  const folded = ownFold(entry.data.text)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    if (focused) setMore(true)
+  }, [focused])
+  const full = usePresence(more, 200)
   const status = entry.data.status
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
   return (
@@ -310,9 +346,20 @@ export function UserBubble({ entry, botWorking, reply }: { entry: Entry; botWork
               ...keepAgentMenuItems(store, entry),
             ]}
           >
-            {entry.data.text}
+            {folded ? (
+              <>
+                {more ? null : <span className="own-gist">{folded.gist}</span>}
+                {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
+              </>
+            ) : entry.data.text}
           </Bubble>
         ) : null}
+        {folded ? (
+          <button className="own-more press" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+            {more ? 'less' : <>more · <b>{folded.lines} lines</b></>}
+          </button>
+        ) : null}
+        {folded && entry.data.prompter?.kind === 'terminal' ? <span className="own-origin">in Claude Code, at your Mac</span> : null}
         {status && status !== 'sent' ? <UserStatus entry={entry} botWorking={botWorking} hovering={hovering} /> : null}
         {/* Beside the bubble, inside its hover region: showing them never changes the height. */}
         <MessageActions className="leading" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />

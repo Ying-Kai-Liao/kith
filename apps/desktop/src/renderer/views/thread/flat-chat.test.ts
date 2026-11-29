@@ -96,8 +96,8 @@ test('a topic folds its run into one card at its root, and the room goes on afte
     entry('after', 'agent', 5, { text: 'later', final: true }),
   ]
   const items = buildChat(entries).filter((i) => i.kind !== 'separator')
-  assert.deepEqual(items.map((i) => i.id), ['a', 'topic-root', 'after'])
-  const card = items[1]!
+  assert.deepEqual(items.map((i) => i.id), ['a', 'topicline-root', 'topic-root', 'after'])
+  const card = items[2]!
   assert.equal(card.kind === 'topic' && card.entries.length, 4)
   assert.deepEqual(card.kind === 'topic' && card.inner.map((i) => i.id), ['root', 'b', 'c'])
 })
