@@ -18,7 +18,6 @@ import {
   SkyPatch,
   StatusChip,
   TakeOverDialog,
-  ToolRow,
   TopBarTitle,
   TranscriptDivider,
   TranscriptTurn,
@@ -162,19 +161,9 @@ function Gallery() {
           <TranscriptTurn role="user" thread={thread({ writer: { working: true }, replies: 2, time: 'now', open: open, onToggle: () => setOpen(!open) })}
             replies={<>
               <TranscriptTurn role="agent">Adding the flag. Running the CLI tests first.</TranscriptTurn>
-              <ToolRow verb="Run tests" object="cli" result="running" state="running" />
             </>}>Add --resume to the kith CLI</TranscriptTurn>
           <TranscriptTurn role="user" thread={thread({ origin: 'discord', writer: { working: false }, place: { kind: 'project', name: 'a-rather-long-project-name-that-ellipsises' } })}>Ship the sleep notice fix</TranscriptTurn>
           <TranscriptTurn role="agent">Fixed and tested. The reconnect now takes under a second.</TranscriptTurn>
-        </div>
-      </Section>
-
-      <Section title="ToolRow" note="44px, radius 10. Click opens the sheet with command and output.">
-        <div style={{ ...col(360), display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <ToolRow verb="Edited" object="relay/socket.ts" result="+12 -3" detail={{ command: 'git diff relay/socket.ts', output: '@@ -10,3 +10,12 @@\n+  refreshToken()' }} />
-          <ToolRow verb="Run tests" object="relay" result="passed" />
-          <ToolRow verb="Run tests" object="cli" result="running" state="running" />
-          <ToolRow verb="Run tests" object="serve/host with a very long object name that will not fit" result="failed" state="error" detail={{ command: 'npm test', output: 'AssertionError: expected 1 to equal 2' }} />
         </div>
       </Section>
 
@@ -326,9 +315,7 @@ function GrantCardStates() {
   const card = { kind: 'permission' as const, pair: coderPair, title: 'Wants to run a command', subject: 'git push origin flow/grant-card', onAllow: () => {}, onDeny: () => {} }
   const removedAt = new Date(2026, 10, 2, 19, 5).getTime()
   return (
-    <Section title="Grant card · This session" note="1 asking · 2 allowed this session, Remove on the card and on the rows it let through (third row hovered) · 3 removed · 4 ended by the host.">
-      {/* Holds the third row's hover so the still image shows Remove. */}
-      <style>{'.force-hover .kc-tool-remove{opacity:1;pointer-events:auto}.force-hover .kc-tool-tag.removable{visibility:hidden}'}</style>
+    <Section title="Grant card · This session" note="1 asking · 2 allowed this session, Remove on the card · 3 removed · 4 ended by the host.">
       <div id="grant-states">
         <Row gap={24}>
           <div style={col(560)}>
@@ -338,9 +325,6 @@ function GrantCardStates() {
           <div style={{ ...col(400), display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="kith-text-label" style={{ ...h, marginBottom: 4 }}>2 · ALLOWED THIS SESSION</div>
             <DecisionCard {...card} outcome={sessionOutcome({ id: 'g', state: 'live' })} outcomeAction={{ label: 'Remove', run: () => {} }} />
-            <ToolRow verb="Ran" object="git push origin flow/grant-card" tag={{ label: 'this session', remove: () => {} }} />
-            <div className="force-hover"><ToolRow verb="Ran" object="git push origin flow/grant-card" tag={{ label: 'this session', remove: () => {} }} /></div>
-            <ToolRow verb="Ran" object="gh pr create --fill" result="#566" />
           </div>
           <div style={col(400)}>
             <div className="kith-text-label" style={h}>3 · REMOVED</div>
@@ -351,7 +335,6 @@ function GrantCardStates() {
             <DecisionCard {...card} subject="npm run typecheck" outcome={sessionOutcome({ id: 'g', state: 'ended', endReason: 'task' })} />
             <DecisionCard {...card} outcome={sessionOutcome({ id: 'g', state: 'ended', endReason: 'expired' })} />
             <DecisionCard {...card} subject="curl -s https://api.example.org" outcome={sessionOutcome({ id: 'g', state: 'ended', endReason: 'settings' })} />
-            <ToolRow verb="Ran" object="git push origin flow/grant-card" tag={{ label: 'this session' }} />
           </div>
         </Row>
       </div>

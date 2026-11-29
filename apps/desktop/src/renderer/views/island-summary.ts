@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { avatarImage, DEFAULT_IMAGE } from '@shared/crew'
 import type { IslandBot, IslandPermission, IslandSummary } from '@shared/island'
-import { folderName, isGroup, isWorking, type Bot, type Entry } from '@shared/models'
+import { folderName, isGroup, type Bot, type Entry } from '@shared/models'
 import { isSecretCard, secretSummary } from '@shared/secret-card'
 import { useModels } from '../lib/observable'
 import { refKey, type AppModel, type RosterItem } from '../store/app-model'
@@ -9,9 +9,6 @@ import type { BotStore } from '../store/bot-store'
 import { botDetail } from './tray-summary'
 import { permissionHeadline } from './thread/PermissionCard'
 import { optionLabel, sortedOptions } from './thread/permission-options.ts'
-
-/** Tool calls in the island's ticker. */
-const STEPS = 3
 
 let sent = ''
 let pending: ReturnType<typeof setTimeout> | null = null
@@ -57,9 +54,6 @@ function islandBot(store: BotStore, bot: Bot, ref: string, name: string): Island
     backend: store.backendName(bot.backend),
     folder: folderName(bot),
     detail: botDetail(bot),
-    steps: isWorking(bot)
-      ? entries.filter((e) => e.kind === 'tool').slice(-STEPS).map((e) => ({ title: e.data.title || 'Use a tool', kind: e.data.toolKind ?? 'other' }))
-      : [],
     error: bot.status === 'error' ? (lastError(entries) ?? null) : null,
   }
 }
