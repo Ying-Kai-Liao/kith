@@ -423,8 +423,15 @@ fn run_one(
     };
     let mut env = plan.env.clone();
     // The host's claim is this launch's to attach; the engine and a nested `kith` never see it.
+    // A claimed turn on the very session it resumes (a wake) continues it or does not run: the engine is told, as it never sees the
+    // turn's conversation.
+    let resume_only = !plan.resume.is_empty() && get(&env, "KITH_TURN_CONVERSATION") == plan.resume;
     for k in TURN_VARS {
         env.remove(k);
+    }
+    env.remove("KITH_RESUME_ONLY");
+    if resume_only {
+        env.insert("KITH_RESUME_ONLY".to_owned(), "1".to_owned());
     }
     if let Some(s) = sched
         && let Err(code) = s.attach(&taker, pid)
@@ -585,6 +592,14 @@ fn run_folder(plan: &plan::Plan, pid: i64) -> Result<PathBuf, String> {
 }
 
 /// Another harness: the same run, handed to `kernel engine-run` (prompt in a file, directories and MCP configs as lists).
+/// Always written, so an inherited `KITH_RUN_OWNER=1` never reaches a guest's engine.
+fn set_run_owner(env: &mut Env, owner: bool) {
+    env.insert(
+        "KITH_RUN_OWNER".to_owned(),
+        if owner { "1" } else { "0" }.to_owned(),
+    );
+}
+
 fn other_engine(
     plan: &plan::Plan,
     mut env: Env,
@@ -614,6 +629,8 @@ fn other_engine(
     );
     env.insert("KITH_RUN_DIRS".to_owned(), dirs.join("\n"));
     env.insert("KITH_RUN_MCP".to_owned(), mcp);
+    // Only the owner's own run gets network inside the engine's sandbox (`owner` is the plan's, as for the other owner-only rules).
+    set_run_owner(&mut env, plan.owner);
     // Global skills load unless the role turned them off.
     env.insert(
         "KITH_RUN_GLOBAL_SKILLS".to_owned(),
@@ -664,6 +681,16 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_run_owner_flag_follows_the_plan_not_the_inherited_env() {
+        let mut env = Env::new();
+        env.insert("KITH_RUN_OWNER".to_owned(), "1".to_owned());
+        set_run_owner(&mut env, false);
+        assert_eq!(env["KITH_RUN_OWNER"], "0");
+        set_run_owner(&mut env, true);
+        assert_eq!(env["KITH_RUN_OWNER"], "1");
     }
 
     #[test]

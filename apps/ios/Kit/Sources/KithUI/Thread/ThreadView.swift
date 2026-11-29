@@ -22,6 +22,8 @@ public struct ThreadView: View {
     @State var expandedSteps: Set<String> = []
     /// Topic cards opened inline, by card id. Not persisted: a topic starts folded.
     @State var expandedTopics: Set<String> = []
+    /// Runs others prompted that the reader opened (see `OthersRun`).
+    @State var expandedRuns: Set<String> = []
     /// The topic whose title is being asked for or changed.
     @State var titling: TopicTitling?
     @State var botChat: BotChatTarget?
@@ -36,6 +38,12 @@ public struct ThreadView: View {
     /// The reply whose time and context line is showing; scrolling closes it.
     @State var contextLineEntry: String?
     @State var loadingEarlier = false
+    /// Gist or Full for the whole chat, remembered app-wide: gist folds every long agent reply to its first sentence.
+    @AppStorage(GistSetting.key) var gistMode = false
+    /// Replies opened on their own while the chat is in Gist mode (or closed again after Full). Cleared when the mode changes.
+    @State var gistOpened: Set<String> = []
+    /// Counts the changes that resize rows in place; the list keeps the reader's place across each.
+    @State var foldEpoch = 0
     /// The task cards on screen, for the "working now" line over the box. Not read by the list, so a card scrolling in
     /// or out redraws the box only.
     @State var visibleTasks = VisibleTasks()
@@ -169,6 +177,8 @@ public struct ThreadView: View {
             topicRow(group)
         case .task(let root, let thread):
             taskCard(root: root, thread: thread)
+        case .othersRun(let group):
+            othersRunRow(group)
         case .steps(let run):
             StepsRow(run: run, expanded: expandedSteps.contains(run.id),
                      toggle: { toggleSteps(run.id) }, openTrace: { showTrace = true })
@@ -182,6 +192,26 @@ public struct ThreadView: View {
                 }.buttonStyle(.plain)
             } else {
                 entryRow(e, groupStart: groupStart, inTopic: inTopic)
+            }
+        }
+    }
+
+    /// A run someone else prompted: one line, and when opened its entries as ordinary rows. An ask inside it is its own
+    /// row under this one, so it shows either way.
+    func othersRunRow(_ group: OthersRunGroup) -> some View {
+        let open = expandedRuns.contains(group.id)
+            || model.focusEntry.map { $0.chat == botId && group.holds(entry: $0.entry) } == true
+        return VStack(alignment: .leading, spacing: 0) {
+            OthersRunLine(reason: group.reason, expanded: open) {
+                foldEpoch += 1
+                withAnimation(Motion.reduced(Motion.layout, reduceMotion)) {
+                    if !expandedRuns.insert(group.id).inserted { expandedRuns.remove(group.id) }
+                }
+            }
+            .padding(.top, 12)
+            if open {
+                // row -> othersRunRow -> row is a recursive opaque type; AnyView breaks the cycle.
+                ForEach(group.items) { inner in AnyView(row(inner)) }
             }
         }
     }
@@ -219,6 +249,20 @@ public struct ThreadView: View {
         }
     }
 
+    func toggleGist(_ id: String) {
+        foldEpoch += 1
+        if !gistOpened.insert(id).inserted { gistOpened.remove(id) }
+    }
+
+    /// The whole chat to Gist or Full (the pinch, and the ⋯ menu). Single replies opened by hand start over.
+    func setGist(_ on: Bool) {
+        guard on != gistMode else { return }
+        foldEpoch += 1
+        gistOpened = []
+        gistMode = on
+        UIAccessibility.post(notification: .announcement, argument: on ? "Long replies folded" : "Long replies opened")
+    }
+
     func toggleSteps(_ id: String) {
         withAnimation(Motion.reduced(Motion.layout, reduceMotion)) {
             if !expandedSteps.insert(id).inserted { expandedSteps.remove(id) }
@@ -233,7 +277,11 @@ public struct ThreadView: View {
         return ChatRow(entry: e, groupStart: groupStart, chat: bot, openTrace: { showTrace = true }, onReply: replyAction, onMakeTopic: topicAction,
                        showsContext: contextLineEntry == e.id,
                        toggleContext: { contextLineEntry = ContextLineToggle.tapped(e.id, open: contextLineEntry) },
-                       lateQuote: lateQuote(e))
+                       lateQuote: lateQuote(e),
+                       gistMode: gistMode,
+                       // A search result or jump lands on the reply itself, so it opens.
+                       gistOpened: gistOpened.contains(e.id) || model.focusEntry.map { $0.chat == botId && $0.entry == e.id } == true,
+                       toggleGist: { toggleGist(e.id) })
             .equatable()
             .task(id: missing) {
                 // Its thread's older replies are not here yet: bring them in, so the chat has them in order.
@@ -351,6 +399,9 @@ struct ChatItem: Identifiable {
         /// Main chat only: a task's first message and its thread (replies and tool calls, in time order) as one card
         /// at the place the task started (see `TaskCard`).
         case task(root: Entry, thread: [Entry])
+        /// An agent's own 1:1 chat only: a run someone else prompted, folded to one line. Made by `OthersRun.fold`
+        /// over the built items, never by `build`.
+        case othersRun(OthersRunGroup)
     }
 
     let id: String
@@ -475,6 +526,7 @@ struct ChatItem: Identifiable {
         case let .steps(run): run.steps.contains { $0.id == id }
         case let .topic(group): group.members.contains { $0.id == id || ThreadFeed.stableId($0) == id }
         case let .task(root, thread): ([root] + thread).contains { $0.id == id || ThreadFeed.stableId($0) == id }
+        case let .othersRun(group): group.holds(entry: id)
         case .exchanges, .separator: false
         }
     }
@@ -584,7 +636,9 @@ extension ThreadView {
     /// scrolls up; the chat follows the newest message until they scroll away, and a reply is
     /// revealed steadily as it's written.
     var transcript: some View {
-        let items = ChatItem.build(model.allEntries(botId), groupingExchanges: true)
+        var items = ChatItem.build(model.allEntries(botId), groupingExchanges: true)
+        // Only the owner's own 1:1 chat folds: a group, a guest chat and a member's view never carry who prompted.
+        if model.isOwner, let bot, !bot.isGroup, bot.botGuest == nil { items = OthersRun.fold(items, working: bot.isWorking) }
         var rows: [ConversationRow] = []
         if moreOnComputer {
             rows.append(ConversationRow("earlier") {
@@ -634,7 +688,8 @@ extension ThreadView {
         let focus = model.focusEntry.flatMap { $0.chat == botId ? $0.entry : nil }
             .flatMap { entry in items.first { $0.holds(entry: entry) }?.id }
         // Pull to refresh reconnects, like Reconnect in the computer menu, until the link is back.
-        return ConversationList(rows: rows, following: $following, onUserScroll: { contextLineEntry = nil }, focus: focus, focused: { model.focusEntry = nil }, nearTop: { showEarlier() }, refresh: {
+        return ConversationList(rows: rows, following: $following, onUserScroll: { contextLineEntry = nil }, keepPlace: foldEpoch,
+                                onPinch: { scale in if let on = GistSetting.mode(forPinchScale: scale, current: gistMode) { setGist(on) } }, focus: focus, focused: { if let f = model.focusEntry, f.chat == botId { gistOpened.insert(f.entry) }; model.focusEntry = nil }, nearTop: { showEarlier() }, refresh: {
             model.restartStream()
             _ = try? await model.ready()
         })
@@ -803,6 +858,8 @@ extension ThreadView {
             Button("Share access…", systemImage: "person.badge.plus", action: onShare)
         }
         if bot?.isReadOnly != true { Button("Details", systemImage: "info.circle", action: openDetails) }
+        Button(gistMode ? "Open every long reply" : "Fold long replies",
+               systemImage: gistMode ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") { setGist(!gistMode) }
         ForEach(menuItems) { item in
             if item.divider { Divider() }
             Button(role: item.destructive ? .destructive : nil, action: item.action) {
