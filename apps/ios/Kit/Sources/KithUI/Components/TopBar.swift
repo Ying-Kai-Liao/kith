@@ -1,13 +1,14 @@
 import KithKit
 import SwiftUI
 
-/// The two places the top bar switches between (Work is not a place).
+/// The places the top bar switches between.
 public enum HomeTab: String, CaseIterable, Sendable {
     case crew = "Crew"
     case feed = "Feed"
+    case work = "Work"
 }
 
-/// The segmented glass switch in the top bar: Crew | Feed.
+/// The segmented glass switch in the top bar: Crew | Feed | Work.
 public struct HomeTabSwitch: View {
     @Binding var selection: HomeTab
     @Namespace private var ns
