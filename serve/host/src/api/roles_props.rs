@@ -1692,12 +1692,12 @@ fn the_key_methods_are_on_no_guest_list() {
     }
 }
 
-/// The Feed is the owner's alone (api/feed.rs): its five methods are on no guest list, and a post event reaches no
+/// The Feed is the owner's alone (api/feed.rs): its six methods are on no guest list, and a post event reaches no
 /// person and no bot, however the post was written.
 #[test]
 fn the_feed_methods_are_on_no_guest_list_and_a_post_event_reaches_only_the_owner() {
     let routed = router_methods();
-    for m in ["feed", "likePost", "hidePost", "stories", "feedRoute"] {
+    for m in ["feed", "likePost", "hidePost", "stories", "feedAsks", "feedRoute"] {
         assert!(routed.iter().any(|r| r == m), "{m} is not found by the router walk");
         assert!(!MEMBER_METHODS.contains(&m), "{m} on MEMBER_METHODS");
         assert!(!roles::BOT_METHODS.contains(&m), "{m} on BOT_METHODS");
