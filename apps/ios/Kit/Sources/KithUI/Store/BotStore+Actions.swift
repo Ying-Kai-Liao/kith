@@ -193,7 +193,9 @@ extension BotStore {
         }
     }
 
-    public func respond(_ entry: Entry, option: String?) {
+    /// `fromFeed`: a refusal because the card closed meanwhile is no error there; the Feed reads its list again and the
+    /// card goes.
+    public func respond(_ entry: Entry, option: String?, fromFeed: Bool = false) {
         guard answering[entry.id] == nil else { return }
         Motion.animate { answering[entry.id] = option ?? "" }
         Task {
@@ -202,7 +204,12 @@ extension BotStore {
                 // The card's own update follows on the events stream; hold the spinner until then.
                 try? await Task.sleep(for: .seconds(2))
             } catch {
-                lastError = error.localizedDescription
+                if fromFeed {
+                    await feed.loadAsks()
+                    if feed.asks[entry.id] != nil { lastError = error.localizedDescription }
+                } else {
+                    lastError = error.localizedDescription
+                }
             }
             Motion.animate { answering[entry.id] = nil }
         }

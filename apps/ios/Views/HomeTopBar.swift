@@ -42,6 +42,11 @@ struct HomeFeedStack: View {
         accounts.computers.lazy.compactMap { accounts.store(for: $0.id) }.first { $0.isOwner }
     }
 
+    /// Every computer you own: the "your turn" cards come from all of them.
+    private var ownedStores: [BotStore] {
+        accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
     private static var isDemo: Bool {
         #if DEBUG
         DemoScreens.name == "feed"
@@ -65,7 +70,9 @@ struct HomeFeedStack: View {
                     FeedDemoScreen()
                     #endif
                 } else if let store = feedStore {
-                    FeedView(store: store, attach: attach(store)) { chat, entry in openChat(store, chat: chat, entry: entry) }
+                    FeedView(store: store, stores: ownedStores, attach: attach(store), onOpenAsk: { computer, chat, entry in
+                        if let asking = accounts.store(for: computer) { openChat(asking, chat: chat, entry: entry) }
+                    }) { chat, entry in openChat(store, chat: chat, entry: entry) }
                         .id(store.computer.id)
                 } else {
                     Text("Connect a computer to see the Feed.").foregroundStyle(Palette.secondary)
@@ -190,6 +197,6 @@ private struct FeedSheets: ViewModifier {
 /// `-kithDemoScreens feed`: the Feed over invented posts.
 private struct FeedDemoScreen: View {
     @State private var parts = FeedDemo.make()
-    var body: some View { FeedView(feed: parts.feed, composer: parts.composer) { _, _ in } }
+    var body: some View { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
 }
 #endif

@@ -1,5 +1,19 @@
 import Foundation
 
+/// `feedAsks`' answer with the app's own `Entry` (the contract's carries the card as untyped JSON): the open asks oldest
+/// first, the host rev they were read at, and how many more there are past the 50 sent.
+public struct FeedAsksAnswer: Decodable, Sendable {
+    public var asks: [Entry]
+    public var rev: Int64
+    public var more: Int64
+
+    public init(asks: [Entry], rev: Int64, more: Int64) {
+        self.asks = asks
+        self.rev = rev
+        self.more = more
+    }
+}
+
 /// What the Feed screen asks of the computer (serve/host/src/api/feed.rs, owner only). A host from before the Feed
 /// answers "unknown method" (`isUnknownMethod`); one before likes or the route answers "not yet".
 public protocol FeedHost: Sendable {
@@ -8,6 +22,8 @@ public protocol FeedHost: Sendable {
     func hidePost(id: String, hidden: Bool) async throws -> HostContract.Post
     func stories() async throws -> [HostContract.Story]
     func feedRoute(text: String) async throws -> HostContract.FeedRoute
+    /// The owner's open asks (an older host answers "unknown method").
+    func feedAsks() async throws -> FeedAsksAnswer
     /// The existing `send`, for a reply in a post's chat and thread and for the bottom box.
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws
     /// A shot's bytes (the file meta a post carries), read through the post's source entry.
@@ -36,6 +52,10 @@ public extension HostClient {
 
     func feedRoute(text: String) async throws -> HostContract.FeedRoute {
         try await call(.feedRoute, HostContract.FeedRouteParams(text: text))
+    }
+
+    func feedAsks() async throws -> FeedAsksAnswer {
+        try await call(.feedAsks, HostContract.FeedAsksParams())
     }
 
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws {

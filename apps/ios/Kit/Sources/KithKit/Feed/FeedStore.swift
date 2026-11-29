@@ -23,6 +23,14 @@ public final class FeedStore {
     public private(set) var replying: Set<String> = []
     /// A short line for an action that failed (never for "not yet").
     public var notice: String?
+    /// The owner's open asks on this computer, by entry id. Only `feedAsks` and the entry events write it.
+    public private(set) var asks: [String: Entry] = [:]
+    /// The host is from before `feedAsks`: the section stays out, with no error.
+    public private(set) var asksUnsupported = false
+    /// The newest `feedAsks` read applied so far (its host rev).
+    @ObservationIgnored private(set) var floor: Int64 = 0
+    /// The rev of the newest state seen per ask id above `floor`; at or below it, `floor` says it.
+    @ObservationIgnored private(set) var known: [String: Int64] = [:]
 
     @ObservationIgnored private var next: Int64?
     @ObservationIgnored private var likesPending: Set<String> = []
@@ -100,6 +108,67 @@ public final class FeedStore {
     public func liveStories(now: Date = .now) -> [HostContract.Story] {
         let ms = Int64(now.timeIntervalSince1970 * 1000)
         return stories.filter { $0.isLive(nowMs: ms) }
+    }
+
+    // MARK: asks (design: feed-your-turn.md section 2)
+
+    /// The open asks, oldest first.
+    public var openAsks: [Entry] {
+        asks.values.sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id < $1.id }
+    }
+
+    /// A card shows while it is a pending permission the owner answers.
+    static func isOpenAsk(_ e: Entry) -> Bool {
+        e.kind == "permission" && e.data.status == "pending" && (e.data.approver == nil || e.data.approver == "owner")
+    }
+
+    /// Reads the list from the computer and merges it by rev. An older host leaves the section out.
+    public func loadAsks() async {
+        guard let host = host() else { return }
+        do {
+            let answer = try await host.feedAsks()
+            asksUnsupported = false
+            applyAnswer(answer.asks, rev: answer.rev)
+        } catch {
+            if isUnknownMethod(error) || isNotYet(error) {
+                asksUnsupported = true
+                asks = [:]
+            }
+        }
+    }
+
+    /// A permission `entry` event, whatever the chat's window. Applies only when newer than what is known of the id.
+    public func askEvent(_ e: Entry) {
+        guard e.kind == "permission", e.rev > (known[e.id] ?? floor) else { return }
+        known[e.id] = e.rev
+        if Self.isOpenAsk(e) { asks[e.id] = e } else { asks[e.id] = nil }
+    }
+
+    /// The chat is gone: so are its asks.
+    public func dropAsks(chat: String) {
+        asks = asks.filter { $0.value.botId != chat }
+    }
+
+    /// The host's database changed: its revs mean nothing against ours.
+    public func resetAsks() {
+        asks = [:]
+        known = [:]
+        floor = 0
+    }
+
+    /// A `feedAsks` answer read at `rev`: an answer at or below `floor` is stale. Otherwise each id held or listed whose
+    /// newest state is not newer than `rev` takes the answer's state; the list is never replaced whole, so a read from
+    /// before a close can't bring that ask back.
+    func applyAnswer(_ listed: [Entry], rev w: Int64) {
+        guard w > floor else { return }
+        var byId: [String: Entry] = [:]
+        for e in listed where byId[e.id].map({ e.rev >= $0.rev }) ?? true { byId[e.id] = e }
+        for id in Set(asks.keys).union(byId.keys) where (known[id] ?? floor) <= w {
+            if let e = byId[id], Self.isOpenAsk(e) { asks[id] = e } else { asks[id] = nil }
+            known[id] = w
+        }
+        floor = w
+        known = known.filter { $0.value > floor }
     }
 
     // MARK: events
