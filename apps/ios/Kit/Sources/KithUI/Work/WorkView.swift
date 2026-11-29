@@ -44,7 +44,7 @@ public struct WorkView: View {
         } else if phases.allSatisfy({ $0 == .needsUpdate }) {
             note("Work shows here once your Mac's Kith is updated.", systemImage: "arrow.down.circle")
         } else if !phases.contains(.ready), phases.contains(where: { $0 == .idle || $0 == .loading }) {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            PageScroll { SkeletonGrid() }
         } else if !phases.contains(.ready), case .offline(let why)? = phases.first(where: { if case .offline = $0 { true } else { false } }) {
             note(why, systemImage: "wifi.slash")
         } else {
@@ -56,22 +56,25 @@ public struct WorkView: View {
         let snapshots = sources.map(\.snapshot)
         let sections = WorkBoard.home(snapshots)
         let notShown = WorkBoard.notShown(snapshots)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
-                ForEach(sections) { section in
-                    WorkSectionHeader(section: section)
-                    ForEach(section.entries) { entry in
-                        if let source = sources.first(where: { $0.id == entry.computerId }) {
-                            WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+        return PageScroll {
+            if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
+            ForEach(sections) { section in
+                MarketSection(title: section.name) {
+                    WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
+                } content: {
+                    ItemGrid {
+                        ForEach(section.entries) { entry in
+                            if let source = sources.first(where: { $0.id == entry.computerId }) {
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+                            }
                         }
                     }
                 }
-                if let notShown {
-                    WorkNotShownFooter(notShown: notShown)
-                }
             }
-            .padding(.vertical, 8)
+            if let notShown {
+                Text("Not shown: \(notShown.agentRuns) agent runs without you · \(notShown.smallChats) small chats")
+                    .font(.footnote).foregroundStyle(Palette.tertiary)
+            }
         }
         .refreshable { await load() }
     }
@@ -86,40 +89,24 @@ public struct WorkView: View {
     }
 }
 
-/// A project's name over its rows; a tap opens the project's page.
-struct WorkSectionHeader: View {
-    let section: WorkSection
+/// "N topics ›" at the right of a section title; a tap opens the project's page.
+struct WorkProjectLink: View {
+    let projectId: String
+    let name: String
+    let total: Int
 
     var body: some View {
-        NavigationLink(value: WorkProjectRoute(projectId: section.projectId)) {
-            HStack {
-                Text(section.name).kithText(.agentName).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                Spacer(minLength: 8)
-                Text(section.total == 1 ? "1 topic" : "\(section.total) topics").kithText(.secondary).foregroundStyle(Palette.muted)
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+        NavigationLink(value: WorkProjectRoute(projectId: projectId)) {
+            HStack(spacing: 4) {
+                Text(total == 1 ? "1 topic" : "\(total) topics")
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
             }
-            .padding(.horizontal, KithSpacing.gutter)
-            .padding(.top, 14).padding(.bottom, 4)
+            .font(.subheadline).foregroundStyle(Palette.secondary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("\(section.name), \(section.total) topics, project"))
-        .accessibilityAddTraits([.isHeader, .isButton])
-    }
-}
-
-/// "Not shown": what the host left out of Work.
-struct WorkNotShownFooter: View {
-    let notShown: WorkNotShown
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Not shown").kithText(.label).fontWeight(.semibold).foregroundStyle(Palette.muted)
-            Text("\(notShown.agentRuns) agent runs without you · \(notShown.smallChats) small chats")
-                .kithText(.secondary).foregroundStyle(Palette.muted)
-        }
-        .padding(.horizontal, KithSpacing.gutter).padding(.vertical, 16)
-        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(name), \(total) topics, project"))
+        .accessibilityAddTraits(.isButton)
     }
 }

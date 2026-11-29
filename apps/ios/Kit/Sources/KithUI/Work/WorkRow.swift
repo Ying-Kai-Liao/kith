@@ -37,7 +37,8 @@ public struct WorkSource: Identifiable {
     }
 }
 
-/// A row of Work (the design's topicRow): the last agent's picture, the title, one line, and how long ago.
+/// A row of Work in the MarketRow shape (Page style): the last agent's face, the title, one line, and the time in the
+/// 60 pt trailing slot.
 struct WorkRow: View {
     let entry: WorkEntry
     let source: WorkSource
@@ -53,46 +54,48 @@ struct WorkRow: View {
         Button {
             if let chat { onOpen(entry.computerId, chat, topic.ask?.entryId) }
         } label: {
-            HStack(spacing: 12) {
-                picture
+            HStack(spacing: 14) {
+                picture.frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(topic.title).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(topic.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                     detail
-                    if showsHost { Text(source.hostName).kithText(.label).foregroundStyle(Palette.faint) }
+                    if showsHost { Text(source.hostName).font(.caption).foregroundStyle(Palette.tertiary) }
                 }
                 Spacer(minLength: 8)
-                Text(time).kithText(.secondary).foregroundStyle(Palette.muted)
+                Text(time).font(.caption).foregroundStyle(Palette.tertiary).frame(width: 60, alignment: .trailing)
             }
-            .padding(.horizontal, KithSpacing.gutter)
-            .padding(.vertical, KithSpacing.rowV)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowPressStyle())
         .disabled(chat == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(topic.title), \(spoken), \(time)"))
         .accessibilityHint(chat == nil ? "" : "Opens the chat")
     }
 
+    /// A face straight on the row, no tile.
     @ViewBuilder private var picture: some View {
-        let size: CGFloat = 44
         if let agent = lastAgent {
             if let bot = source.bot(agent) {
-                BotAvatar(bot: bot, size: size)
+                BotAvatar(bot: bot, size: 46)
             } else {
-                BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: size)
+                BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: 46)
             }
         } else {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface).frame(width: size, height: size)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.bubbleAgent)
         }
     }
 
-    /// "<project> · N messages", with "N merged" for a PR that has landed steps.
+    /// "N PRs · N merged" for a PR topic, else "<project> · N messages".
     private var plainLine: String {
-        var parts = [topic.project?.name ?? "No project", topic.msgCount == 1 ? "1 message" : "\(topic.msgCount) messages"]
-        if topic.kind == .pr, topic.merged > 0 { parts.append("\(topic.merged) merged") }
-        return parts.joined(separator: " · ")
+        if topic.kind == .pr, !topic.stops.isEmpty {
+            return "\(topic.stops.count) PRs · \(topic.merged) merged"
+        }
+        return [topic.project?.name ?? "No project", topic.msgCount == 1 ? "1 message" : "\(topic.msgCount) messages"]
+            .joined(separator: " · ")
     }
 
     private var spoken: String { topic.ask?.text ?? plainLine }
@@ -103,9 +106,9 @@ struct WorkRow: View {
                 Circle().fill(Palette.danger).frame(width: 7, height: 7)
                 Text(ask.text).lineLimit(1)
             }
-            .kithText(.secondary).foregroundStyle(Palette.ink2)
+            .font(.subheadline).foregroundStyle(Palette.secondary)
         } else {
-            Text(plainLine).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1)
+            Text(plainLine).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
         }
     }
 }

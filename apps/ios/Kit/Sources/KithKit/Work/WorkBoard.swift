@@ -39,12 +39,15 @@ public struct WorkGroup: Identifiable, Sendable, Hashable {
         case yourTurn = "Your turn"
         case lastThreeDays = "Last 3 days"
         case earlier = "Earlier"
+        /// The one group a search leaves.
+        case matching = "Topics matching"
     }
 
     public var kind: Kind
     public var entries: [WorkEntry]
+    /// What the section is called: "Earlier · 4", "Topics matching “x”".
+    public var title: String
     public var id: String { kind.rawValue }
-    public var title: String { kind.rawValue }
 }
 
 /// A project page: its groups (empty ones left out).
@@ -53,6 +56,23 @@ public struct WorkProjectPage: Sendable, Hashable {
     public var name: String
     public var groups: [WorkGroup]
     public var total: Int
+
+    /// How many rows the groups hold together.
+    public var shown: Int { groups.reduce(0) { $0 + $1.entries.count } }
+
+    /// The first `limit` rows, in group order; a group left with none is dropped. Titles keep their full counts.
+    public func limited(_ limit: Int) -> WorkProjectPage {
+        var left = limit
+        var kept: [WorkGroup] = []
+        for var g in groups where left > 0 {
+            g.entries = Array(g.entries.prefix(left))
+            left -= g.entries.count
+            kept.append(g)
+        }
+        var page = self
+        page.groups = kept
+        return page
+    }
 }
 
 /// Home's footer: what the host left out, summed over every computer.
@@ -66,6 +86,8 @@ public struct WorkNotShown: Sendable, Hashable {
 public enum WorkBoard {
     public static let noProjectName = "Not in a project"
     public static let homeLimit = 6
+    /// Rows on a project page before "Load more topics", and how many each press adds.
+    public static let pageSize = 12
     static let day: Int64 = 86_400_000
 
     private static func entries(_ snapshots: [WorkSnapshot]) -> [WorkEntry] {
@@ -113,13 +135,22 @@ public enum WorkBoard {
     }
 
     /// The project's page: topics with an ask, then the rest from the last three days, then everything older. A stale
-    /// ask is not an ask.
-    public static func project(_ projectId: String, _ snapshots: [WorkSnapshot], now: Date = .now) -> WorkProjectPage {
+    /// ask is not an ask. A search keeps the topics whose title, ask or project name contain it, in one group.
+    public static func project(_ projectId: String, _ snapshots: [WorkSnapshot], now: Date = .now, query: String = "") -> WorkProjectPage {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let mine = entries(snapshots).filter { ($0.topic.project?.id ?? "") == projectId }
         let name = mine.compactMap(\.topic.project?.name).first ?? noProjectName
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            let hits = mine.filter { e in
+                [e.topic.title, e.topic.ask?.text ?? "", e.topic.project?.name ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }
+            }.sorted(by: askFirstNewest)
+            let groups = hits.isEmpty ? [] : [WorkGroup(kind: .matching, entries: hits, title: "Topics matching “\(q)”")]
+            return WorkProjectPage(projectId: projectId, name: name, groups: groups, total: mine.count)
+        }
         func group(_ kind: WorkGroup.Kind, _ keep: (WorkEntry) -> Bool) -> WorkGroup {
-            WorkGroup(kind: kind, entries: mine.filter(keep).sorted(by: askFirstNewest))
+            let held = mine.filter(keep).sorted(by: askFirstNewest)
+            return WorkGroup(kind: kind, entries: held, title: kind == .earlier ? "Earlier · \(held.count)" : kind.rawValue)
         }
         func recent(_ e: WorkEntry) -> Bool { nowMs - e.topic.updatedAt < 3 * day }
         let groups = [

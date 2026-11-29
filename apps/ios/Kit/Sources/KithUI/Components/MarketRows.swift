@@ -1,15 +1,26 @@
 import KithKit
 import SwiftUI
 
-struct MarketSection<Content: View>: View {
+struct MarketSection<Trailing: View, Content: View>: View {
     let title: String
+    @ViewBuilder let trailing: Trailing
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
+                Spacer(minLength: 8)
+                trailing
+            }
             content
         }
+    }
+}
+
+extension MarketSection where Trailing == EmptyView {
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.init(title: title, trailing: { EmptyView() }, content: content)
     }
 }
 
@@ -113,8 +124,6 @@ struct MarketRow<Icon: View>: View {
 
 /// Placeholder rows while a list loads, shaped like the real ones.
 struct SkeletonGrid: View {
-    @State private var dim = false
-
     var body: some View {
         ItemGrid {
             ForEach(0..<4, id: \.self) { _ in
@@ -131,9 +140,12 @@ struct SkeletonGrid: View {
                 .padding(.vertical, 10)
             }
         }
-        .opacity(dim ? 0.5 : 1)
-        .animation(.easeInOut(duration: 0.9).repeatForever(), value: dim)
-        .onAppear { dim = true }
+        // A phase animator, not a repeating animation on the container: that would repeat every layout change too.
+        .phaseAnimator([1.0, 0.5]) { content, opacity in
+            content.opacity(opacity)
+        } animation: { _ in
+            .easeInOut(duration: 0.9)
+        }
     }
 }
 

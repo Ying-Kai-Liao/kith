@@ -120,10 +120,41 @@ private final class WorkHostStub: WorkHost, @unchecked Sendable {
             topic("x", project: proj2),
         ])], now: now)
         #expect(page.name == "Harbour" && page.total == 6)
-        #expect(page.groups.map(\.title) == ["Your turn", "Last 3 days", "Earlier"])
+        #expect(page.groups.map(\.title) == ["Your turn", "Last 3 days", "Earlier · 2"])
         #expect(page.groups[0].entries.map(\.topic.id) == ["y"])
         #expect(page.groups[1].entries.map(\.topic.id) == ["r2", "stale", "r1"])
         #expect(page.groups[2].entries.map(\.topic.id) == ["e1", "e2"])
+    }
+
+    @Test func aSearchLeavesOneMatchingGroupAcrossTitleAskAndProject() {
+        let topics = [
+            WorkTopic(id: "t", title: "Tide table", project: proj, updatedAt: ago(5)),
+            WorkTopic(id: "a", title: "Other", project: proj, ask: .init(text: "Ship the TIDE fix?", entryId: "e", chat: "a"), updatedAt: ago(9)),
+            WorkTopic(id: "n", title: "Nothing", project: proj, updatedAt: ago(1)),
+        ]
+        let page = WorkBoard.project("p1", [snap("c", topics)], now: now, query: " tide ")
+        #expect(page.groups.map(\.title) == ["Topics matching “tide”"])
+        #expect(page.groups[0].entries.map(\.topic.id) == ["a", "t"])
+        let none = WorkBoard.project("p1", [snap("c", topics)], now: now, query: "zzz")
+        #expect(none.groups.isEmpty && none.total == 3)
+    }
+
+    @Test func aPageShowsTwelveRowsAndEachPressAddsTwelveMore() {
+        let topics = (0..<30).map { topic("t\($0)", at: nowMs - Int64($0) * 1000) }
+        let full = WorkBoard.project("p1", [snap("c", topics)], now: now)
+        #expect(full.shown == 30)
+        #expect(full.limited(WorkBoard.pageSize).shown == 12)
+        #expect(full.limited(2 * WorkBoard.pageSize).shown == 24)
+        #expect(full.limited(3 * WorkBoard.pageSize).shown == 30)
+    }
+
+    @Test func paginationCutsAcrossGroupsInOrderAndKeepsTheirTitles() {
+        let topics = [topic("y", at: ago(30), ask: true)] + (0..<5).map { topic("r\($0)", at: ago(0.1 + Double($0) / 100)) }
+            + (0..<4).map { topic("e\($0)", at: ago(10 + Double($0))) }
+        let page = WorkBoard.project("p1", [snap("c", topics)], now: now).limited(7)
+        #expect(page.groups.map(\.title) == ["Your turn", "Last 3 days", "Earlier · 4"])
+        #expect(page.groups.map { $0.entries.count } == [1, 5, 1])
+        #expect(page.shown == 7)
     }
 
     @Test func emptyGroupsAreHidden() {
