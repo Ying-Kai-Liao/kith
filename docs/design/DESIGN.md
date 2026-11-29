@@ -151,7 +151,7 @@ component name, never copy.
 ## Layout
 - **Home / Board**: top = your profile picture (left; until a photo is set, a piece of sky: a cloud from the Kith sky over a dawn, clear or dusk tone, seeded per account, no letter), Chat | Board switch (centre), new-chat (right). Middle = crew list.
   Bottom = the chat box (+ for files and images, field, mic) with a round call button to its right, floating glass; while you type the call button slides away and the box takes the full width (back when the text is cleared). No tab bar, no search bar, no title, no machine name.
-(- **Chat** list (the page was called Crew until 2026-11-30; code identifiers such as `CrewRow`, `CrewOrder` and `views/crew/` keep the old name): )one row per **room**, sorted needs-you → working → recent. A room is any place people talk: your 1:1
+- **Chat** list (formerly Crew until 2026-11-30; code identifiers such as `CrewRow`, `CrewOrder` and `views/crew/` keep the old name): one row per **room**, sorted needs-you → working → recent. A room is any place people talk: your 1:1
   with an agent, a team room (teammates + one default agent), a group (several agents + people, @names route). Your 1:1
   with coder and the room you share with Mia are two rows ("coder with Mia"). Agent row = bot (48, no tile), Nunito name,
   time or state, one sentence of status. Team row = the agent's face with the teammate's sky patch on its lower-left
