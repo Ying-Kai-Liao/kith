@@ -95,9 +95,6 @@ struct FeedAttachmentView: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(post.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-            if !post.line.isEmpty {
-                Text(post.line).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
-            }
             Text("Page").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

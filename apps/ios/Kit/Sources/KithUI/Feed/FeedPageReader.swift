@@ -186,7 +186,7 @@ private struct FeedPageWebView: UIViewRepresentable {
 
         static func allows(_ url: URL?) -> Bool {
             guard let scheme = url?.scheme?.lowercased() else { return false }
-            return ["http", "https", "file", "about"].contains(scheme)
+            return ["http", "https", "about"].contains(scheme)
         }
     }
 }
