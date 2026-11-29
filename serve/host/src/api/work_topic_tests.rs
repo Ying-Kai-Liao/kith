@@ -37,6 +37,7 @@ fn topic_of(r: &Rig, entry: &Value) -> Option<String> {
     r.hub.store.entry(entry["entry"]["id"].as_str().unwrap()).unwrap().topic_id
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_message_with_no_topic_is_plain_chat() {
     let r = Rig::new().await;
@@ -49,6 +50,7 @@ async fn a_message_with_no_topic_is_plain_chat() {
     assert!(r.hub.store.current_topic(&bot).is_none());
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_new_topic_makes_the_item_with_the_agent_in_it_and_the_agents_project() {
     let r = Rig::new().await;
@@ -71,6 +73,7 @@ async fn a_new_topic_makes_the_item_with_the_agent_in_it_and_the_agents_project(
     assert!(send(&r, &plain, json!({"topic": 7})).await.is_err());
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_long_title_is_cut_and_the_same_send_twice_makes_one_item() {
     let r = Rig::new().await;
@@ -87,6 +90,7 @@ async fn a_long_title_is_cut_and_the_same_send_twice_makes_one_item() {
     assert_eq!(all, 1);
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn sending_to_an_item_adds_the_agent_and_reopens_a_closed_one() {
     let r = Rig::new().await;
@@ -117,6 +121,7 @@ async fn sending_to_an_item_adds_the_agent_and_reopens_a_closed_one() {
     assert_eq!(r.hub.store.history(&house, i64::MAX, 100).unwrap().len(), before);
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn what_the_agent_writes_in_a_turn_takes_the_turns_topic_and_only_while_it_runs() {
     let r = Rig::new().await;
@@ -145,6 +150,7 @@ async fn what_the_agent_writes_in_a_turn_takes_the_turns_topic_and_only_while_it
     assert_eq!(payload["currentTopic"], json!({"id": id, "title": "Launch"}));
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn an_invited_person_cannot_set_a_topic() {
     let r = Rig::new().await;
