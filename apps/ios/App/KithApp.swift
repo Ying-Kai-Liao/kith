@@ -225,7 +225,7 @@ private struct DebugHooks: ViewModifier {
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "call", "incoming-call": agentScreen = screen
-                default: break // "crew" (also "chat"), "crew-typing" and "board" (BotListView opens its Board tab) are the root
+                default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
             await LiveActivities.shared.previewIfRequested()
@@ -413,6 +413,9 @@ final class AppStore {
         case "bot":
             guard let ref = storage.reference(from: url), accounts.store(for: ref.computerId) != nil else { return }
             openBot(ref)
+        case "crew", "chat":
+            // The Chat page is home: closing the open chat lands on it (the tab state lives in RootView).
+            accounts.selection = nil
         case "plugins":
             accounts.selection = nil
             marketplace = currentStore?.computer.id
