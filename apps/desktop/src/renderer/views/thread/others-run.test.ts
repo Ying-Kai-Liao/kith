@@ -64,8 +64,10 @@ test('a group chat keeps its rows', () => {
 })
 
 test('wake-ups are dropped, other notices stay', () => {
-  const wake = entry('w', 'notice', 2, 1, { text: '2 cards answered', style: 'info' })
-  assert.equal(isWake(wake), true)
+  const wake = entry('w', 'notice', 2, 1, { text: 'Sam allowed npm test once; go on.', style: 'info' })
+  const info = (text: string) => entry('n', 'notice', 2, 1, { text, style: 'info' })
+  for (const text of ['Sam allowed npm test once; go on.', 'It is no longer open; ask again if you still need it; go on.', '3 things happened while this session was idle:\n1. a', 'Saved the key. Use it through kith-auth exec; never print it.', '[kith wake run-5] x']) assert.equal(isWake(info(text)), true, text)
+  for (const text of ['Stopped.', 'The agent hit its output limit.', 'The agent hit its step limit for this turn.', 'Over the spend limit; running anyway.', "Couldn't switch to the call model", 'Stopping to start again with your correction.']) assert.equal(isWake(info(text)), false, text)
   assert.equal(isWake(entry('n', 'notice', 2, 1, { text: 'x', style: 'error' })), false)
   assert.equal(isWake(entry('n', 'notice', 2, 1, { text: 'x', routineId: 'r' })), false)
   assert.deepEqual(kinds([mine('u', 1, 1), wake, reply('a', 3, 1)]), ['entry', 'entry'])

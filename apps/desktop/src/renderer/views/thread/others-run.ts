@@ -9,15 +9,21 @@ export function promptedBy(e: Entry): 'mine' | 'other' | 'unknown' {
   return kind === 'app' || kind === 'terminal' ? 'mine' : 'other'
 }
 
+/** The words of a wake notice (host `cards/resume.rs`, its "[kith wake <run>] " head already stripped). */
+const WAKE_TEXT = [/; go on\.$/, /^\d+ things happened while this session was idle:/, /Use it through kith-auth exec; never print it\.$/, /^\[kith wake /]
+
 /**
- * A wake-up: the notice the host writes when cards or messages woke an idle session. It is a plain info notice (text and
- * style, nothing structured) and has no marker of its own, so any such notice reads as one. They never show.
+ * A wake-up: the notice the host writes when cards or messages woke an idle session. The host has no wake marker, so it
+ * is matched on its text, and only as a plain info notice (text and style, nothing structured): other plain info notices
+ * ("Stopped.", limit warnings) are for Kai. A host `wake: true` field would be the robust fix.
  */
 export function isWake(e: Entry): boolean {
   if (e.kind !== 'notice') return false
   const d = e.data
   if (d.style !== undefined && d.style !== 'info') return false
-  return Object.keys(d).every((k) => k === 'text' || k === 'style')
+  if (!Object.keys(d).every((k) => k === 'text' || k === 'style')) return false
+  const text = (d.text ?? '').trim()
+  return WAKE_TEXT.some((re) => re.test(text))
 }
 
 /** One thing in a run of others' work, oldest first: a prompt, an agent's reply, or bot-to-bot exchanges. */
