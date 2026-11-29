@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "8ebd055464b0a3c07a7fa36530d7a88ca2beb87d2131f00bdebee5785861972c"
+    public static let sha256 = "18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -949,6 +949,15 @@ public struct PcInboxItem: Codable, Hashable, Sendable {
     }
 }
 
+/// Body of PUT /v1/devices/push-ticket: the push relay ticket (audience kith-cloud) this phone wants person-chat pushes at; null stops them.
+public struct PushTicket: Codable, Hashable, Sendable {
+    public var ticket: String?
+
+    public init(ticket: String? = nil) {
+        self.ticket = ticket
+    }
+}
+
 /// Up to 100 rows; next is the cursor for the page after, null at the end.
 public struct PcInbox: Codable, Hashable, Sendable {
     public var messages: [PcInboxItem]
@@ -1039,6 +1048,7 @@ public enum CloudPath {
     public static let oauthKithDevCallback = "v1/oauth/callback/kith-dev"
     public static let me = "v1/me"
     public static let registerDevice = "v1/devices"
+    public static let putPushTicket = "v1/devices/push-ticket"
     public static let listDevices = "v1/devices"
     public static let retireDevice = "v1/devices/retire"
     public static func revokeDevice(_ deviceId: String) -> String { "v1/devices/\(deviceId)" }
@@ -1234,6 +1244,7 @@ extension CloudContract {
         case "PcSend": _ = try d.decode(PcSend.self, from: data)
         case "PcSent": _ = try d.decode(PcSent.self, from: data)
         case "PcInboxItem": _ = try d.decode(PcInboxItem.self, from: data)
+        case "PushTicket": _ = try d.decode(PushTicket.self, from: data)
         case "PcInbox": _ = try d.decode(PcInbox.self, from: data)
         case "PcAck": _ = try d.decode(PcAck.self, from: data)
         case "ContactEpoch": _ = try d.decode(ContactEpoch.self, from: data)

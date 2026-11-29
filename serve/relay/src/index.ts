@@ -19,6 +19,9 @@
 // A voip ticket is pushed with `voip` only (priority 10, expires in 60 s, `data` is the payload); an alert
 // ticket with `voip` is a 400.
 //
+// A second signer, the Kith cloud, pushes person-chat messages to phones: its public key is `CLOUD_PUSH_PUB`, and it may
+// use only tickets registered with `computerId: "kith-cloud"` (and a computer may not). Computers keep the rest.
+//
 // `mutableContent: true` sets `mutable-content: 1` so the Notification Service Extension can replace the
 // generic alert with the host's end-to-end encrypted title/body (`data.sealed`).
 
@@ -36,6 +39,9 @@ export interface Env {
   /** ISO date (wrangler.toml `[vars]`). Until then, tickets without a computer or expiry and unsigned pushes are
    * accepted, and `/register` without `computerId` mints such a ticket. Unset or invalid = already past. */
   LEGACY_TICKETS_UNTIL?: string;
+  /** base64url of the cloud's 32-byte Ed25519 public key (its private half is the cloud Worker's `PUSH_SIGN_KEY`).
+   * Unset = no cloud pushes. */
+  CLOUD_PUSH_PUB?: string;
 }
 
 type ApnsEnv = "sandbox" | "production";
@@ -47,6 +53,9 @@ type TicketPayload = ApnsTicket | FcmTicket;
 
 const BUNDLE_ID = "com.yingkailiao.kith.ios";
 const COMPUTER_ID = /^[A-Za-z0-9_-]{22}$/;
+/** The audience of tickets the cloud pushes with. A computer id is 22 characters, so no computer can be this. */
+export const CLOUD_AUDIENCE = "kith-cloud";
+const audienceOk = (id: unknown) => typeof id === "string" && (COMPUTER_ID.test(id) || id === CLOUD_AUDIENCE);
 /** Phones mint a fresh alert ticket every time they connect to the computer; activities live hours, not days. */
 export const TICKET_TTL: Record<Kind, number> = { alert: 90 * 86400, liveactivity: 7 * 86400, voip: 90 * 86400 };
 
@@ -148,7 +157,7 @@ async function register(req: Request, env: Env, now = Date.now()): Promise<Respo
   if (body.kind !== "alert" && body.kind !== "liveactivity" && body.kind !== "voip") return json({ error: "invalid kind" }, 400);
   if (body.bundleId !== undefined && body.bundleId !== BUNDLE_ID && body.bundleId !== `${BUNDLE_ID}.dev`) return json({ error: "invalid bundle identifier" }, 400);
   // Apps before computer-bound tickets don't send `computerId`; they get a legacy ticket while that's allowed.
-  if (body.computerId === undefined ? !legacyOpen(env, now) : typeof body.computerId !== "string" || !COMPUTER_ID.test(body.computerId)) {
+  if (body.computerId === undefined ? !legacyOpen(env, now) : !audienceOk(body.computerId)) {
     return json({ error: "invalid computerId" }, 400);
   }
   const e: ApnsEnv = body.env;
@@ -231,7 +240,7 @@ function b64urlBytes(s: string | undefined, len: number): Uint8Array | null {
 
 /** `{}` for an unsigned request (a host from before signed pushes), null for a signature that doesn't verify.
  * Replay inside the 5-minute window is not tracked: it needs the TLS traffic, and the rate limit still applies. */
-export async function pusherOf(req: Request, body: Uint8Array, now = Date.now()): Promise<Pusher | null> {
+export async function pusherOf(req: Request, body: Uint8Array, now = Date.now(), cloudPub?: string): Promise<Pusher | null> {
   const header = req.headers.get("Kith-Sig");
   if (!header) return {};
   const f = new Map<string, string>();
@@ -255,6 +264,7 @@ export async function pusherOf(req: Request, body: Uint8Array, now = Date.now())
   } catch {
     return null;
   }
+  if (cloudPub !== undefined && b64url(pub) === cloudPub) return { computerId: CLOUD_AUDIENCE };
   return { computerId: b64url((await sha256(pub)).subarray(0, 16)) };
 }
 
@@ -264,6 +274,10 @@ export function refusal(t: TicketPayload, who: Pusher, body: PushBody, env: Env,
   const legacy = legacyOpen(env, now);
   if (t.x === undefined ? !legacy : t.x * 1000 <= now) return json({ error: "ticket expired", gone: true }, 410);
   if (who.computerId === undefined && !legacy) return json({ error: "push must be signed" }, 403);
+  // The cloud pushes only its own tickets, and only it may use them (not even an unsigned legacy push naming it).
+  if ((t.h === CLOUD_AUDIENCE || who.computerId === CLOUD_AUDIENCE) && who.computerId !== t.h) {
+    return json({ error: "ticket belongs to another signer", gone: true }, 403);
+  }
   // Hosts from before signed pushes still say which computer they are in an alert's data.
   const claimed = who.computerId ?? body.data?.computerId;
   if (t.h !== undefined && claimed !== undefined && claimed !== t.h) return json({ error: "ticket belongs to another computer", gone: true }, 403);
@@ -296,7 +310,7 @@ async function readBody(req: Request): Promise<{ raw: Uint8Array; parsed: unknow
 
 async function push(req: Request, env: Env): Promise<Response> {
   const { raw, parsed } = await readBody(req);
-  const who = await pusherOf(req, raw);
+  const who = await pusherOf(req, raw, Date.now(), env.CLOUD_PUSH_PUB);
   if (!who) return json({ error: "invalid signature" }, 403);
   return pushOne(parsed as PushBody | null, who, env);
 }
@@ -409,7 +423,7 @@ export function fcmData(ticket: FcmTicket, body: PushBody): Record<string, strin
 
 export async function pushBatch(req: Request, env: Env, deliver = pushOne): Promise<Response> {
   const { raw, parsed } = await readBody(req);
-  const who = await pusherOf(req, raw);
+  const who = await pusherOf(req, raw, Date.now(), env.CLOUD_PUSH_PUB);
   if (!who) return json({ error: "invalid signature" }, 403);
   const body = parsed as { notifications?: PushBody[] } | null;
   const notifications = body?.notifications;
