@@ -770,11 +770,25 @@ async fn e5_a_rollback_while_a_wake_runs_hands_the_run_to_kith_wake_with_its_pro
     // The host (Files mode) ends the claim once the engine's group is gone; then a drain marks the request recovered.
     let host = lab.start_host().await;
     std::fs::remove_file(lab.dir.join("hold")).unwrap();
-    until("the request to be recovered by a drain", 120, || {
-        let _ = lab.wake(&["drain"]);
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let drained = lab.wake(&["drain"]);
         let out = lab.wake(&["status", "run:5"]);
-        text(&out).trim() == "recovered" || text(&out).trim() == "answered"
-    });
+        let how = text(&out);
+        if how.trim() == "recovered" || how.trim() == "answered" {
+            break;
+        }
+        let queue = std::fs::read_dir(lab.state.join("sessions/queue"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json") && e.file_name() != "answered.json")
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .collect::<Vec<_>>();
+        let last = format!("drain: {}\nstatus: {how}\nqueue: {queue:?}", text(&drained));
+        assert!(Instant::now() < end, "gave up waiting for the request to be recovered by a drain\n{last}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
     assert_eq!(lab.starts().len(), 1, "one engine start in total");
     lab.stop_host(host);
 }
