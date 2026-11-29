@@ -104,6 +104,9 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
             }
         }
+        // Every kith agent's schedules in one answer, for the You > Routines page: the per-agent `kithInfo` reads
+        // (cached, single-flight) fanned out, each job tagged with its agent and bot. Owner only.
+        "kithSchedules" => all_schedules(hub, b["refresh"] == true).await?,
         "kithMemoryFile" => {
             let name = kith_only(bot_agent(hub, str_arg(&b, "botId")?)?)?;
             let path = str_arg(&b, "path")?.to_owned();
@@ -163,6 +166,53 @@ pub(super) fn kith_only(agent: Agent) -> Result<String> {
         Agent::None => bail!("this bot isn't a kith agent"),
         Agent::Gone(name) => bail!("{name} is no longer one of kith's agents"),
     }
+}
+
+async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
+    let mut targets = Vec::new();
+    for row in hub.store.bots()?.into_iter().filter(|r| !r.deleted) {
+        if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.id) {
+            targets.push((row.id, name));
+        }
+    }
+    let reads = futures::future::join_all(targets.into_iter().map(|(bot_id, name)| async move {
+        let got = hq::info(&name, fresh).await;
+        (bot_id, name, got.info, got.fetched_at)
+    }))
+    .await;
+    Ok(merge_schedules(reads))
+}
+
+type Read = (String, String, Result<Value, String>, u64);
+
+/// The `kithSchedules` answer from what each agent's info read gave: jobs sorted by agent, then id.
+fn merge_schedules(reads: Vec<Read>) -> Value {
+    let mut jobs: Vec<(String, String, Value)> = Vec::new();
+    let mut errors = serde_json::Map::new();
+    let mut oldest: Option<u64> = None;
+    for (bot_id, name, info, at) in reads {
+        oldest = Some(oldest.map_or(at, |o| o.min(at)));
+        let info = match info {
+            Ok(info) => info,
+            Err(e) => {
+                errors.insert(bot_id, json!(e));
+                continue;
+            }
+        };
+        if let Some(e) = info["errors"]["schedules"].as_str() {
+            errors.insert(bot_id.clone(), json!(e));
+        }
+        for mut job in info["schedules"].as_array().cloned().unwrap_or_default() {
+            let Some(obj) = job.as_object_mut() else { continue };
+            obj.insert("agent".into(), json!(name));
+            obj.insert("botId".into(), json!(bot_id));
+            let id = obj.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            jobs.push((name.clone(), id, job));
+        }
+    }
+    jobs.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let jobs: Vec<Value> = jobs.into_iter().map(|j| j.2).collect();
+    json!({"schedules": jobs, "errors": errors, "fetchedAt": oldest.unwrap_or_else(now_ms)})
 }
 
 fn now_ms() -> u64 {
@@ -245,4 +295,47 @@ fn read_memory_file(dir: &Path, path: &str) -> Result<Value> {
         "path": path, "text": String::from_utf8_lossy(&bytes), "bytes": meta.len(),
         "modified": modified, "truncated": meta.len() > FILE_CAP,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(bot: &str, agent: &str, info: Result<Value, &str>, at: u64) -> Read {
+        (bot.into(), agent.into(), info.map_err(str::to_owned), at)
+    }
+
+    #[test]
+    fn schedules_are_tagged_sorted_and_failures_land_in_errors() {
+        let got = merge_schedules(vec![
+            read(
+                "b2",
+                "personal",
+                Ok(json!({"schedules": [{"id": "z", "paused": true}, {"id": "a", "last_run": null}]})),
+                50,
+            ),
+            read("b1", "architect", Ok(json!({"schedules": [{"id": "daily", "last_status": "running"}]})), 70),
+            read("b3", "devops", Err("kith is unwell"), 60),
+            read("b4", "marketing", Ok(json!({"schedules": [], "errors": {"schedules": "jobs.json unreadable"}})), 90),
+            read("b5", "product-lead", Ok(json!({"version": 1})), 80),
+        ]);
+        let ids: Vec<_> = got["schedules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| (j["agent"].as_str().unwrap(), j["id"].as_str().unwrap(), j["botId"].as_str().unwrap()))
+            .collect();
+        assert_eq!(ids, [("architect", "daily", "b1"), ("personal", "a", "b2"), ("personal", "z", "b2")]);
+        assert_eq!(got["schedules"][0]["last_status"], "running", "fields pass through");
+        assert_eq!(got["errors"], json!({"b3": "kith is unwell", "b4": "jobs.json unreadable"}));
+        assert_eq!(got["fetchedAt"], 50, "the oldest read");
+    }
+
+    #[test]
+    fn nothing_to_read_still_has_the_shape() {
+        let got = merge_schedules(vec![]);
+        assert_eq!(got["schedules"], json!([]));
+        assert_eq!(got["errors"], json!({}));
+        assert!(got["fetchedAt"].as_u64().unwrap() > 0);
+    }
 }
