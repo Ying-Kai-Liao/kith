@@ -153,9 +153,14 @@ struct RootView: View {
             NavigationStack(path: path) {
                 BotListView(tab: $homeTab)
                     .navigationDestination(for: BotReference.self) { ref in
-                        ChatScreen(ref: ref)
+                        if let contactId = PersonChatRoute.contactId(of: ref) {
+                            PersonChatScreen(contactId: contactId)
+                        } else {
+                            ChatScreen(ref: ref)
+                        }
                     }
             }
+            .personChats(app.personChats)
             .tint(Palette.text)
             .opacity(homeTab == .crew ? 1 : 0)
             .allowsHitTesting(homeTab == .crew)
