@@ -74,7 +74,7 @@ pub(crate) fn call_open(core: &mut Core, method: &str, params: &Value) -> Result
         state: folders.state.clone(),
         gh: None,
     };
-    let files = Files::of(&folders.home, &folders.machine, None);
+    let files = Files::of_process(&folders.machine, None);
     call_with(core, method, params, &sys, &files)
 }
 

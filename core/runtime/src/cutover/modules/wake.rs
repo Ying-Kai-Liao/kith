@@ -57,14 +57,18 @@ use crate::wake::{State, load};
 ///
 /// - [x] WK1-WK5 and WK4a/b/c, A2, S1, S2 and C3L are merged (the wake rows, `wake.tick`, the settle rule R4, the run door,
 ///   the channel door, the launch's attach and `end_gone`).
-/// - [ ] The lifecycle sweep runs after a tick (blocker B1: PR #1245; `wake_clock.rs` starts it through `kernel::launch_program()`,
-///   its proof is that PR's production-resolver row). After the switch `kith-wake drain` does nothing, so nothing else runs it.
-/// - [ ] A non-Claude agent's run-door wake runs (blocker B2: PR #1250; the `engine_gap` cancel in `wake_clock.rs` goes, the
-///   launch of S1/A2 runs the turn; its proof is #1250's real-launch rows, not `wake_clock_command_tests.rs`). Python's `deliver`
+/// - [x] The lifecycle sweep runs after a tick (blocker B1: PR #1245; `wake_clock.rs` starts it through `kernel::launch_program()`,
+///   proved by `lifecycle_command_tests` in `serve/host/src/cards/resume/wake_clock.rs`: `sweep_starts_the_launch_program_with_the_kernel_verb`,
+///   `sweep_passes_the_current_kernel_before_sweep`, `no_launch_program_means_no_sweep`). After the switch `kith-wake drain` does nothing, so nothing else runs it.
+/// - [x] A non-Claude agent's run-door wake runs (blocker B2: PR #1250; the `engine_gap` cancel in `wake_clock.rs` goes, the
+///   launch of S1/A2 runs the turn; its proof is #1250's real-launch rows in `serve/host/src/routines/wake_launch_tests.rs`, e.g. `a_wake_on_its_own_session_on_its_own_account_resumes_it_through_engine_run_and_is_answered_once`, not `wake_clock_command_tests.rs`). Python's `deliver`
 ///   never delivered a non-Claude wake, so this is no regression, but until then every such request is cancelled and, after five
 ///   tries, ends `failed`.
-/// - [ ] This PR's end-to-end rows pass in CI (`serve/host/tests/wake_cutover_e2e.rs`, E1 to E6, the "direct lock, schedules
+/// - [x] This PR's end-to-end rows pass in CI (`serve/host/tests/wake_cutover_e2e.rs`, E1 to E6, the "direct lock, schedules
 ///   cutover" host-checks row).
+///
+/// The checklist is complete and the constant stays false on purpose: Kai deferred the Python-to-Rust migration on 2026-11-30.
+/// Turning it on is the first step when wake migration resumes (then `wake_tests.rs` and `version_extras` expect true).
 pub(crate) const RUNS_WAKE_TURNS: bool = false;
 
 /// The build's answer. A debug build also reads `KITH_WAKE_GATE_OPEN=1`, so the end-to-end test can step a build whose gate is

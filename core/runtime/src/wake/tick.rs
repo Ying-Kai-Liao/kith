@@ -56,7 +56,7 @@ pub(crate) fn system() -> World {
                 state: folders.state.clone(),
                 gh: None,
             }),
-            Box::new(Files::of(&folders.home, &folders.machine, None)),
+            Box::new(Files::of_process(&folders.machine, None)),
         )
     })
 }
@@ -318,7 +318,7 @@ pub(crate) fn settle_only(core: &mut Core, folders: &Paths) -> Result<Vec<(Strin
             state: folders.state.clone(),
             gh: None,
         },
-        Files::of(&folders.home, &folders.machine, None),
+        Files::of_process(&folders.machine, None),
     );
     let now = out.now();
     let linked = {

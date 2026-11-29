@@ -1023,3 +1023,12 @@ fn enqueue_refuses_a_session_core_db_gives_to_another_agent() {
     );
     assert!(!state(&mut c).items.contains_key("s2"));
 }
+
+#[test]
+fn the_transcript_roots_of_a_call_are_the_users_home_not_the_kith_folder() {
+    // `Paths::home` is `~/kith`: looking for `.claude` there never finds a transcript, so a run whose prompt was delivered
+    // would be given back instead of recovered.
+    let machine = Path::new("/nonexistent/machine");
+    let roots = super::outside::Files::of_process(machine, None).roots;
+    assert_eq!(roots[0], kith_kernel::paths::process_home().join(".claude"));
+}

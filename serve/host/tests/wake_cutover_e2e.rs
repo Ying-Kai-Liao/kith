@@ -705,16 +705,22 @@ async fn e5_a_rollback_while_a_wake_runs_hands_the_run_to_kith_wake_with_its_pro
     let lab = Lab::new("e5");
     lab.step_dependencies();
     lab.enqueue(SID, "run:5", "run");
-    lab.enqueue("7d1c5a40-2b9e-4c61-8f3a-0a1b2c3d4e52", "run:stale", "run");
     lab.step_ok("wake");
-    // The core answers the other request after the switch: the file from before it is stale. It does so before the host's first
-    // tick, which takes every session that is owed and free at once: a request that already has a run is delivered, not withdrawn.
-    let said = lab.wake(&["withdraw", "7d1c5a40-2b9e-4c61-8f3a-0a1b2c3d4e52"]);
-    assert!(text(&said).contains("withdrew 1"), "{}", text(&said));
     std::fs::write(lab.dir.join("hold"), "").unwrap();
     let host = lab.start_host().await;
     until("the engine to start", 120, || !lab.starts().is_empty());
     until("the launch's claim to run", 30, || lab.run_claim(SID).is_some_and(|(_, s)| s == "running"));
+    // The core answers another request while the wake runs: enqueued and withdrawn in one go, because a tick takes every session
+    // that is owed and free, and a request that already has a run is delivered, not withdrawn.
+    let stale = "7d1c5a40-2b9e-4c61-8f3a-0a1b2c3d4e52";
+    let queued = lab
+        .owner(
+            "wake.enqueue",
+            &json!({"session": stale, "id": "run:stale", "agent": "house", "door": "run", "text": ["hello"]}),
+        )
+        .unwrap();
+    let said = lab.owner("wake.withdraw", &json!({"session": stale})).unwrap();
+    assert_eq!(said["count"], 1, "{queued} {said}");
     let (pid, _) = lab.run_claim(SID).unwrap();
     // A rollback with the host running is refused, whatever --force says.
     let refused = lab.cutover("rollback", "wake");
