@@ -35,7 +35,7 @@ public struct FeedView: View {
     public var body: some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if feed.phase != .needsUpdate { FeedDock(composer: composer, onOpenChat: onOpenChat, attach: attach) }
+                if feed.phase != .needsUpdate { FeedDock(composer: composer, feed: feed, onOpenChat: onOpenChat, attach: attach) }
             }
             .task { await load() }
             .fullScreenCover(item: $page) { route in
