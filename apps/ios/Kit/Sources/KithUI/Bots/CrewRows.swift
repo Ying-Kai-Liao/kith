@@ -18,7 +18,7 @@ public enum CrewRows {
         } else {
             shape = .agent(face)
         }
-        let waiting = BoardModel.waitingCount(in: store.entries[bot.id] ?? [])
+        let waiting = FeedAskCards.waitingCount(in: store.entries[bot.id] ?? [])
         let state: BotAvatarState = asleep ? .asleep : bot.needsInput ? .needsYou(max(waiting, 1)) : bot.isWorking ? .working : .idle
         // "Working" shows once, in the status line (and the avatar's state): the right edge stays a time.
         let trailing: String? = asleep ? "asleep" : bot.lastAt > 0 ? RelativeTime.day(Date(milliseconds: bot.lastAt)) : nil

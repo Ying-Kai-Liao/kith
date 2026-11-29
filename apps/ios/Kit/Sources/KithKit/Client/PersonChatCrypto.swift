@@ -160,7 +160,10 @@ public enum PersonChatCrypto {
     /// device sign_pub keys (base64url) from the contact's directory; `r` is the key this device was sealed under.
     public static func open(_ env: Envelope, as r: String, boxSecret: Curve25519.KeyAgreement.PrivateKey, directory: [String]) throws -> Data {
         guard directory.contains(env.senderKey) else { throw Failure.notInDirectory }
-        guard rhash(env.recipients) == env.rhash else { throw Failure.badRhash }
+        // The inbox hands a recipient only its own entry and the hash of everyone's, so it can't recompute it: the sig
+        // covers the hash it is given and the wrap is bound to (msgId, r), which is what it relies on instead. A full
+        // list (the vectors) is still checked against the hash.
+        if env.recipients.count > 1 { guard rhash(env.recipients) == env.rhash else { throw Failure.badRhash } }
         guard let raw = Data(base64URL: env.senderKey), raw.count == 32, let senderPub = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
               senderPub.isValidSignature(env.sig, for: sigInput(contactId: env.contactId, epoch: env.epoch, msgId: env.msgId,
                                                                senderKey: env.senderKey, rhash: env.rhash, ct: env.ct))

@@ -3,7 +3,7 @@ import KithUI
 import PhotosUI
 import SwiftUI
 
-/// The top bar of both places, as the mock's tabTop(): your picture (the profile menu) on the left, the Crew | Feed
+/// The top bar of both places, as the mock's tabTop(): your picture (the profile menu) on the left, the Crew | Feed | Work
 /// switch in the middle, and whatever the place needs on the right.
 struct HomeTopBar<Trailing: View>: View {
     @Binding var tab: HomeTab
@@ -42,6 +42,11 @@ struct HomeFeedStack: View {
         accounts.computers.lazy.compactMap { accounts.store(for: $0.id) }.first { $0.isOwner }
     }
 
+    /// Every computer you own: the "your turn" cards come from all of them.
+    private var ownedStores: [BotStore] {
+        accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
     private static var isDemo: Bool {
         #if DEBUG
         DemoScreens.name == "feed"
@@ -65,7 +70,9 @@ struct HomeFeedStack: View {
                     FeedDemoScreen()
                     #endif
                 } else if let store = feedStore {
-                    FeedView(store: store, attach: attach(store)) { chat, entry in openChat(store, chat: chat, entry: entry) }
+                    FeedView(store: store, stores: ownedStores, attach: attach(store), onOpenAsk: { computer, chat, entry in
+                        if let asking = accounts.store(for: computer) { openChat(asking, chat: chat, entry: entry) }
+                    }) { chat, entry in openChat(store, chat: chat, entry: entry) }
                         .id(store.computer.id)
                 } else {
                     Text("Connect a computer to see the Feed.").foregroundStyle(Palette.secondary)
@@ -190,6 +197,57 @@ private struct FeedSheets: ViewModifier {
 /// `-kithDemoScreens feed`: the Feed over invented posts.
 private struct FeedDemoScreen: View {
     @State private var parts = FeedDemo.make()
-    var body: some View { FeedView(feed: parts.feed, composer: parts.composer) { _, _ in } }
+    var body: some View { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
+}
+#endif
+
+/// The Work place: its own navigation stack under the shared sky and top bar, showing what moves on every computer you own.
+struct HomeWorkStack: View {
+    @Binding var tab: HomeTab
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+
+    private var ownedStores: [BotStore] {
+        accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
+    private static var isDemo: Bool {
+        #if DEBUG
+        DemoScreens.name == "work"
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .top) {
+                SkyBackground(.home)
+                if Self.isDemo {
+                    #if DEBUG
+                    WorkDemoScreen()
+                    #endif
+                } else {
+                    WorkView(stores: ownedStores) { computer, chat, entry in
+                        guard let store = accounts.store(for: computer) else { return }
+                        store.focusEntry = entry.map { .init(chat: chat, entry: $0) }
+                        app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HomeTopBar(tab: $tab) { Color.clear.frame(width: 44, height: 44) }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .tint(Palette.text)
+    }
+}
+
+#if DEBUG
+/// `-kithDemoScreens work`: Work over invented items.
+private struct WorkDemoScreen: View {
+    @State private var source = WorkDemo.make()
+    var body: some View { WorkView(sources: [source]) { _, _, _ in } }
 }
 #endif

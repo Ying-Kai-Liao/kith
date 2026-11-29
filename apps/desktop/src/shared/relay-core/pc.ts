@@ -177,7 +177,9 @@ async function agree(secret: Uint8Array | CryptoKey, epk: Uint8Array): Promise<U
 export async function open(i: OpenInput): Promise<Uint8Array> {
   const e = i.envelope
   if (!i.directory.includes(e.senderKey)) throw new PcError('notInDirectory')
-  if (!bytesEqual(rhashOf(e.recipients), e.rhash)) throw new PcError('badRhash')
+  // A recipient is handed only its own wrap and the hash of everyone's (the inbox), so the hash is taken as given: the
+  // signature below covers it, and its own wrap is bound to (msgId, R) by the AEAD. A full list still has to match.
+  if (e.recipients.length > 1 && !bytesEqual(rhashOf(e.recipients), e.rhash)) throw new PcError('badRhash')
   const senderPub = unb64url(e.senderKey)
   if (!senderPub || senderPub.length !== 32 || !verify(senderPub, e.sig, sigInput(e.contactId, e.epoch, e.msgId, e.senderKey, e.rhash, e.ct)))
     throw new PcError('badSignature')

@@ -1621,12 +1621,30 @@ jobs:
         # the pixel check, because this headless simulator returns blank web view snapshots.
         env:
           TEST_RUNNER_KITH_CI_SIMULATOR: "1"
-        run: >-
-          xcodebuild test
-          -scheme KithKit-Package
-          -derivedDataPath ../../../build/dd-kit
-          -destination 'platform=iOS Simulator,name=iPhone 17'
-          CODE_SIGNING_ALLOWED=NO
+        # The macos-26 images carry different simulators from run to run, so pick whichever iPhone is installed.
+        run: |
+          # The newest iOS runtime (by version number), then iPhone 17 if it is there, else its first iPhone.
+          PICK=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          runtimes = []
+          for key, devs in json.load(sys.stdin)["devices"].items():
+              m = re.search(r"iOS-([0-9-]+)$", key)
+              phones = [d for d in devs if d["name"].startswith("iPhone")]
+              if m and phones:
+                  runtimes.append((tuple(int(n) for n in m.group(1).split("-")), m.group(1).replace("-", "."), phones))
+          if runtimes:
+              _, os_version, phones = max(runtimes, key=lambda r: r[0])
+              d = next((p for p in phones if p["name"] == "iPhone 17"), phones[0])
+              print(d["udid"], d["name"], "iOS", os_version)
+          ')
+          [ -n "$PICK" ] || { echo "no iPhone simulator is installed on this runner" >&2; exit 1; }
+          echo "Simulator: $PICK"
+          UDID=${PICK%% *}
+          xcodebuild test \
+            -scheme KithKit-Package \
+            -derivedDataPath ../../../build/dd-kit \
+            -destination "id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO
       # The project is committed (xcodegen output), so there is nothing to generate.
       - name: Build iOS Dev for the simulator
         run: >-
