@@ -534,7 +534,15 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     let owner_uid = owner.as_ref().map(|o| o.user_id.clone());
     // Before the memberships: a membership the revoke cut then ends on a person already revoked (R6). A failure fails
     // the pull, so this host stays out of sync instead of serving on access it couldn't apply.
-    let changed = super::members::apply_revoked(hub, bin.as_deref(), state.revoked.as_deref()).await?;
+    // The contacts go with it: an ended contact is a revoke too, applied here, before the pull returns and the sync
+    // lease renews (§4.1), so `held = false` still means every end this pull listed is applied.
+    let changed = super::members::apply_revoked_and_contacts(
+        hub,
+        bin.as_deref(),
+        state.revoked.as_deref(),
+        state.contacts.as_deref(),
+    )
+    .await?;
     for person in changed.cut {
         crate::api::people::cut_off_held(hub, &person).await;
     }

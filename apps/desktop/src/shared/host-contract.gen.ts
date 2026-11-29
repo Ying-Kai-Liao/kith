@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '719e0ecf133c00f54bd7eea7bf17aa1d0d951099b00ac7abf561f4198893c33e'
+export const CONTRACT_SHA256 = '8c2d87a3cc88f51907e3e060a4aae29411d8865b53086371e00203da403926a0'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -815,6 +815,50 @@ export interface FeedRoute {
   others: string[]
 }
 
+/** Where a person's chat contact with the owner stands, as this computer last pulled it from the cloud. live is false once the contact is removed (ended); paused is a live contact whose person is revoked (the chat stays, the agents are cut); removed is an ended contact. epoch is the contact epoch a remove names and pgen the pause generation a pause or resume names; revokePerson and unrevokePerson send them from here. */
+export interface PersonContact {
+  userId: string
+  contactId: string
+  live: boolean
+  epoch: number
+  pgen: number
+  paused: boolean
+  removed: boolean
+}
+
+/** One device of an invited person, as this computer holds it. */
+export interface PersonDevice {
+  key: string
+  name: string
+  platform: string
+  lastSeenAt?: number | null
+  connected: boolean
+}
+
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. */
+export interface ListedPerson {
+  personId: string
+  name: string
+  agents: Record<string, string>
+  everyoneAgents: Record<string, string>
+  projects: string[]
+  joined: boolean
+  userId?: string | null
+  membershipId?: string | null
+  openInvites: number
+  devices: PersonDevice[]
+  createdAt?: number | null
+  autoBots: boolean
+  revoked: boolean
+  undoNote?: string | null
+  contact?: PersonContact | null
+}
+
+/** The invited people on this computer. */
+export interface ListedPeople {
+  people: ListedPerson[]
+}
+
 /** What `hello` takes. */
 export type HelloParams = Record<string, never>
 
@@ -1220,6 +1264,9 @@ export interface FeedRouteParams {
   text: string
 }
 
+/** What `people` takes. */
+export type PeopleParams = Record<string, never>
+
 export interface Types {
   Empty: Empty
   StoreHealth: StoreHealth
@@ -1301,6 +1348,10 @@ export interface Types {
   Stories: Stories
   FeedAsks: FeedAsks
   FeedRoute: FeedRoute
+  PersonContact: PersonContact
+  PersonDevice: PersonDevice
+  ListedPerson: ListedPerson
+  ListedPeople: ListedPeople
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
   StartChatParams: StartChatParams
@@ -1368,6 +1419,7 @@ export interface Types {
   StoriesParams: StoriesParams
   FeedAsksParams: FeedAsksParams
   FeedRouteParams: FeedRouteParams
+  PeopleParams: PeopleParams
 }
 export type TypeName = keyof Types
 
@@ -1459,6 +1511,7 @@ export const METHODS = {
   stories: { who: ['owner'], params: 'StoriesParams', result: 'Stories' },
   feedAsks: { who: ['owner'], params: 'FeedAsksParams', result: 'FeedAsks' },
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
+  people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -1531,6 +1584,7 @@ export interface Params {
   stories: StoriesParams
   feedAsks: FeedAsksParams
   feedRoute: FeedRouteParams
+  people: PeopleParams
 }
 
 /** What each method answers with. */
@@ -1602,10 +1656,11 @@ export interface Results {
   stories: Stories
   feedAsks: FeedAsks
   feedRoute: FeedRoute
+  people: ListedPeople
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom'] as const satisfies readonly MethodName[]
@@ -1737,6 +1792,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Stories: { fields: { stories: '[Story]' } },
     FeedAsks: { fields: { asks: '[Entry]', rev: 'int', more: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
+    PersonContact: { fields: { userId: 'string', contactId: 'string', live: 'bool', epoch: 'int', pgen: 'int', paused: 'bool', removed: 'bool' } },
+    PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
+    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?' }, mayOmit: ['contact'] },
+    ListedPeople: { fields: { people: '[ListedPerson]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
@@ -1804,6 +1863,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     StoriesParams: { fields: {} },
     FeedAsksParams: { fields: {} },
     FeedRouteParams: { fields: { text: 'string' } },
+    PeopleParams: { fields: {} },
   },
 }
 

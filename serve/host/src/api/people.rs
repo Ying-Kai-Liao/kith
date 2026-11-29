@@ -14,7 +14,7 @@ use crate::hub::Hub;
 use crate::remote::{account, cloud, crypto};
 use crate::store::{Invite, PersonRow, now_ms};
 use anyhow::{Context, Result, anyhow, bail};
-use kith_wire::cloud::{CreateInvite, PersonRevoke, path};
+use kith_wire::cloud::{ContactChange, CreateInvite, PersonRevoke, PersonRevokeMode, PersonRevoked, path};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -62,8 +62,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             hub.auth_changed();
             json!({})
         }
-        "revokePerson" => revoke_person(hub, str_arg(&b, "personId")?, true).await?,
-        "unrevokePerson" => revoke_person(hub, str_arg(&b, "personId")?, false).await?,
+        // `mode` is `pause` (the default, and what any word but `remove` means) or `remove`, which ends the person's chat
+        // contact too; the undo ignores it and undoes whichever the person's contact stands at (§2.4).
+        "revokePerson" => {
+            let mode = if b["mode"] == "remove" { PersonRevokeMode::Remove } else { PersonRevokeMode::Pause };
+            revoke_person(hub, str_arg(&b, "personId")?, true, mode).await?
+        }
+        "unrevokePerson" => revoke_person(hub, str_arg(&b, "personId")?, false, PersonRevokeMode::Pause).await?,
         "accessLedger" => json!({"grants": access_ledger(&b).await?}),
         "removeGrant" => remove_grant(str_arg(&b, "kind")?, str_arg(&b, "key")?).await?,
         "audit" => json!({"audit": hub.store.audit_list(b["since"].as_i64().unwrap_or(0), b["personId"].as_str())?}),
@@ -495,12 +500,28 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 "openInvites": waiting, "devices": devices, "createdAt": host.map(|p| p.created_at),
                 "autoBots": host.is_some_and(|p| p.auto_bots),
                 "revoked": a.revoked_at.is_some(),
+                // The person's chat contact as last pulled, so a client tells paused from removed; null with none.
+                "contact": contact_of(hub, a),
                 // Set while an undo could not give back everything it should: what to do is in the text.
                 "undoNote": undo_notes.get(&a.id),
             })
         })
         .collect();
     Ok(json!({"people": rows}))
+}
+
+/// The `contact` of a `people` row: where the person's chat contact stands, from the account they are bound to (the
+/// handle a revoked person keeps, as their binding waits in `suspended_*`). `removed` is an ended contact, `paused` a
+/// live one whose person is revoked. None for a person with no account or no contact row.
+fn contact_of(hub: &Hub, a: &crate::remote::members::AuthPerson) -> Option<Value> {
+    if a.kith.is_empty() {
+        return None;
+    }
+    let c = hub.store.contact_of_user(&a.kith)?;
+    Some(json!({
+        "userId": c.user_id, "contactId": c.contact_id, "live": c.live, "epoch": c.epoch, "pgen": c.pgen,
+        "paused": c.live && a.revoked_at.is_some(), "removed": !c.live,
+    }))
 }
 
 fn invited_person(hub: &Hub, id: &str) -> Result<PersonRow> {
@@ -645,8 +666,10 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
 /// through the cloud first, which holds it on every Mac of the owner and refuses their app there (R6, R7); when the
 /// cloud can't be reached the change is refused, never made here alone (R9). A person known only on this Mac (by a
 /// Telegram or Discord handle) is revoked here only. Also what `kith-auth person <id> --revoke` calls on a Mac linked
-/// to the cloud. Owner history (memory, threads, costs) is never touched (R3).
-async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool) -> Result<Value> {
+/// to the cloud. Owner history (memory, threads, costs) is never touched (R3). `revokePerson` takes a `mode`: `pause`
+/// (the default) keeps the person's chat contact, `remove` ends it (phase 4a, [`contact_request`]); here the person's
+/// access is cut the same either way.
+async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevokeMode) -> Result<Value> {
     let bin = auth_bin().await?;
     let who = match crate::remote::members::auth_person(&bin, id).await {
         Ok(who) => who.ok_or_else(|| {
@@ -688,12 +711,13 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool) -> Result<Value> 
     if everywhere {
         let (to, what) =
             if revoke { (path::HOST_REVOKE_PERSON, "revoked") } else { (path::HOST_UNREVOKE_PERSON, "restored") };
-        cloud::post(hub, to, &PersonRevoke { user_id: who.kith.clone(), ..Default::default() }).await.map_err(|e| {
+        let answered = cloud::post(hub, to, &contact_request(hub, &who.kith, revoke, mode)).await.map_err(|e| {
             anyhow!(
                 "{id} wasn't {what}: a change to someone's access has to reach your other computers through the Kith \
                  cloud, and it couldn't be reached ({e:#}). Try again once this computer is online."
             )
         })?;
+        settle_contact(hub, id, &who.kith, answered).await?;
     }
     let (core_updated, pending) = if who.kith.is_empty() {
         // Known only by a chat handle: the cloud knows nothing of them, so the owner's other computers hear it over Mac link.
@@ -709,6 +733,48 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool) -> Result<Value> 
         out["revokePending"] = pending.into();
     }
     Ok(out)
+}
+
+/// What the cloud is asked in a person's revoke or undo (§2.4, §2.6). A person with a contact this Mac has pulled is asked
+/// with the mode and the generation it saw: a pause names the pause generation, a remove the contact epoch, and an undo
+/// names what it undoes, the removal when the synced contact is ended and the pause (a resume) when it is live, never
+/// guessed by the cloud. A person with no contact row (an older cloud, or an account that never accepted) is asked as
+/// before 4a, with no mode, which the cloud reads as a pause that can't end a contact.
+fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
+    let plain = PersonRevoke { user_id: user_id.to_owned(), ..Default::default() };
+    let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
+    let remove = if revoke { mode == PersonRevokeMode::Remove } else { !c.live };
+    if remove {
+        PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain }
+    } else {
+        PersonRevoke { mode: Some(PersonRevokeMode::Pause), pgen: Some(c.pgen), ..plain }
+    }
+}
+
+/// Reads the cloud's answer to [`contact_request`]. A change it refused because the contact moved on (`staleEpoch`,
+/// `stalePause`, or `removed` for a pause of an ended contact) changes nothing here: this Mac pulls to see the contact as
+/// it is now and the owner is told to try again. A repeat of a change that stands (`alreadyEnded`, `alreadyLive`) is a
+/// success, and so is an answer from a cloud that says nothing of contacts. A success is kept as the contact's state
+/// until the next pull, so an undo straight after a remove names the epoch it ended.
+async fn settle_contact(hub: &Arc<Hub>, id: &str, user_id: &str, answered: Value) -> Result<()> {
+    let answer = serde_json::from_value::<PersonRevoked>(answered)
+        .unwrap_or_else(|_| PersonRevoked { ok: true, ..Default::default() });
+    let moved_on =
+        matches!(answer.status, Some(ContactChange::StaleEpoch | ContactChange::StalePause | ContactChange::Removed));
+    if moved_on || !answer.ok {
+        if let Some(base) = cloud::url(&hub.store)
+            && let Err(e) = cloud::pull(hub, &base).await
+        {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                person = id,
+                "couldn't pull after the cloud's contact had moved on"
+            );
+        }
+        bail!("Something changed, try again. Nothing was changed for {id}.");
+    }
+    hub.store.note_contact_answer(user_id, answer.epoch, answer.live, answer.pgen);
+    Ok(())
 }
 
 /// What the owner reads when the record of who is who can't be read at all: nothing was changed, and what to do. The
