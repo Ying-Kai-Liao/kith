@@ -301,6 +301,15 @@ stubhook "$T/ptarget/dev-app/kith" built
 fails=$(cat "$T/fails")
 rm -rf "$HOME/.kith" "$T/ptarget"
 
+# `kith serve mcp ...` (a connector's service file runs it) reaches the host binary untouched, and says so when it is missing.
+mkdir -p "$(dirname "$BIN")"
+printf '#!/bin/sh\necho "mcp-argv: $*" > "$STUB_LOG.mcp"\necho from-stub\n' > "$BIN"; chmod +x "$BIN"
+out=$("$SERVE" mcp local --connector x 2>&1); rc=$?
+check "serve mcp execs the host as: mcp local --connector x, stdout untouched, not an unknown command" "[ $rc = 0 ] && [ \"\$out\" = from-stub ] && [ \"\$(cat '$STUB_LOG.mcp')\" = 'mcp-argv: mcp local --connector x' ]"
+rm -f "$BIN"
+out=$("$SERVE" mcp local --connector x 2>&1); rc=$?
+check "serve mcp without the host installed: one line on stderr, non-zero" "[ $rc != 0 ] && [ \"\$out\" = 'kith serve: not installed' ]"
+
 # Nothing in this test may ever have reached launchctl (the stub host never calls it).
 check "no launchctl call was made" "[ ! -s '$T_LAUNCHCTL_LOG' ]"
 
