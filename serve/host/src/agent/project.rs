@@ -12,6 +12,22 @@ use crate::store::{Lane, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The projects hq knew when a turn last asked, so the store's insert (which can't ask) can name a new topic's project.
+static KNOWN: std::sync::Mutex<Vec<Project>> = std::sync::Mutex::new(Vec::new());
+
+/// Remembers the projects of the owner's hq (never an invitee's shared subset).
+pub fn remember(known: &[Project]) {
+    if let Ok(mut k) = KNOWN.lock() {
+        k.clone_from(&known.to_vec());
+    }
+}
+
+/// The first remembered project `text` mentions.
+pub fn guess(text: &str) -> Option<String> {
+    let known = KNOWN.lock().ok()?;
+    mentioned(&candidates(&known), text).into_iter().next()
+}
+
 /// A thread's current project set moves again (by inference) only after this many messages of staying.
 const COOLDOWN: u32 = 3;
 

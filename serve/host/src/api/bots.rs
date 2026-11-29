@@ -215,9 +215,6 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             if start_in.is_some() && row.config.is_group() {
                 bail!("A group has no folder; set it on a member");
             }
-            // `topic`: the work item the owner sends this to (absent: plain chat). Checked before anything is saved.
-            let choice = crate::chat::work_route::choice_of(&b)?;
-            crate::chat::work_route::check(hub, &row.config, &choice)?;
             // `threadId`: reply in the thread on that message of the main chat (threads are flat).
             let thread = match b["threadId"].as_str().filter(|t| !t.is_empty()) {
                 Some(root) => {
@@ -296,9 +293,8 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             } else {
                 None
             };
-            let topic = crate::chat::work_route::apply(hub, &row.config, &lane, choice)?;
             let e = hub
-                .add_owner_post_in(&lane, turn, &data, row.config.is_group(), topic)
+                .add_owner_post(&lane, turn, &data, row.config.is_group())
                 .ok_or_else(|| anyhow!("couldn't save the message"))?;
             // Before the turn starts, which launches with it.
             if let Some(engine) = engine

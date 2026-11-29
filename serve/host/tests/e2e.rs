@@ -152,7 +152,7 @@ async fn turn_with_approval_reaches_a_final_reply() {
     ignore = "the host execs the kernel stand-in tests/fixtures/kernel_agents.py directly and Windows cannot exec a .py (os error 193); returns with retire-python P1-12 (one run path, no Python kernel)"
 )]
 #[tokio::test]
-async fn a_turn_carries_the_topic_it_was_sent_to_and_the_next_one_does_not() {
+async fn a_turn_carries_the_topic_of_the_message_that_started_it() {
     if Command::new(common::python()).arg("--version").output().is_err() {
         eprintln!("skipping: Python not available");
         return;
@@ -160,27 +160,23 @@ async fn a_turn_carries_the_topic_it_was_sent_to_and_the_next_one_does_not() {
     let host = start_host().await;
     let bot = tester(&host).await;
 
-    let sent = host.call("send", json!({"botId": bot, "text": "go", "topic": {"new": "Launch"}})).await;
-    let topic = sent["entry"]["topicId"].as_str().unwrap().to_owned();
+    // The host decides the topic (the task thread's own); the turn's card and reply carry the message's.
+    let sent = host.call("send", json!({"botId": bot, "text": "go"})).await;
+    let topic = sent["entry"]["topicId"].clone();
     let card = host.wait_for(&bot, |e| e["kind"] == "permission" && e["data"]["status"] == "pending").await;
-    assert_eq!(card["topicId"], topic.as_str(), "a card raised in the turn: {card}");
+    assert_eq!(card["topicId"], topic, "a card raised in the turn: {card}");
     host.call("respondPermission", json!({"entryId": card["id"], "optionId": "allow"})).await;
     let reply = host.wait_for(&bot, |e| e["kind"] == "agent" && e["data"]["final"] == true).await;
-    assert_eq!(reply["topicId"], topic.as_str(), "the reply: {reply}");
-    let synced = common::snapshot(&host.base, &host.token).await;
-    assert_eq!(synced["bots"][0]["currentTopic"], json!({"id": topic, "title": "Launch"}));
+    assert_eq!(reply["topicId"], topic, "the reply: {reply}");
 
-    // Plain chat next: the first turn's topic is gone with it, and nothing it writes takes the old one.
-    let sent = host.call("send", json!({"botId": bot, "text": "again"})).await;
-    assert!(sent["entry"].get("topicId").is_none());
+    // A new task is a new turn with a topic of its own; the first turn's never stamps it.
+    let sent = host.call("send", json!({"botId": bot, "text": "again", "newTask": true})).await;
+    let second = sent["entry"]["topicId"].clone();
+    assert_ne!(second, topic, "a new task, a new topic");
     let card2 = host
         .wait_for(&bot, |e| e["kind"] == "permission" && e["data"]["status"] == "pending" && e["id"] != card["id"])
         .await;
-    assert!(card2.get("topicId").is_none(), "a plain-chat turn's card: {card2}");
-    host.call("respondPermission", json!({"entryId": card2["id"], "optionId": "allow"})).await;
-    let second =
-        host.wait_for(&bot, |e| e["kind"] == "agent" && e["data"]["final"] == true && e["id"] != reply["id"]).await;
-    assert!(second.get("topicId").is_none(), "the second reply: {second}");
+    assert_eq!(card2["topicId"], second, "the second turn's card: {card2}");
 }
 
 #[tokio::test]

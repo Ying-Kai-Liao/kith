@@ -201,6 +201,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         project_turn: None,
         turn: None,
         topic_lane: None,
+        next_topic: None,
         off_lane: None,
         off_turn: None,
         queue: VecDeque::new(),
@@ -406,6 +407,8 @@ struct Actor {
     turn: Option<i64>,
     /// The lane the running turn's work item is set under in the hub (`Hub::set_turn_topic`), so it is cleared with the turn.
     topic_lane: Option<Lane>,
+    /// The topic of the turn about to start when no message says it (a routine run's job), taken by `start_turn_inner`.
+    next_topic: Option<String>,
     /// Where the agent may start a turn of its own (see `offturn`): the lane of the last turn on `turn_session`, none
     /// when that was a room, an ask or a routine.
     off_lane: Option<Lane>,

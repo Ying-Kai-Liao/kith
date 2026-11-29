@@ -403,8 +403,6 @@ async fn member_call(
     }
     if let Some(o) = b.as_object_mut() {
         o.remove("asMember");
-        // Work items are the owner's: an invited person's message is always plain chat.
-        o.remove("topic");
     }
     // A call on a group room is the person's own, read and written by the room's rules (`chat::room_post`).
     if proven && roles::room_named(hub, method, &b).is_some() {

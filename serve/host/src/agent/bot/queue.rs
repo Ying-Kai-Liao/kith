@@ -357,6 +357,8 @@ impl Actor {
                     match self.hub.routines.begin(&self.hub, &self.cfg.id, &id) {
                         Ok(Some(prepared)) => {
                             self.routine_deadline = Some(Instant::now() + prepared.timeout);
+                            let agent = self.cfg.hq_agent.as_deref().unwrap_or(&self.cfg.id).to_owned();
+                            self.next_topic = self.hub.store.job_topic(&agent, &prepared.job, &prepared.name).ok();
                             let result = self.start_turn(prepared.lane, &[], &prepared.prompt, false, done_tx).await;
                             if let Err(error) = result {
                                 self.start_failed(&error);

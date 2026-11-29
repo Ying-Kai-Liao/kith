@@ -188,7 +188,7 @@ impl Actor {
         }
         self.turn = Some(turn);
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
-        let topic = self.topic_of(entry_ids).filter(|_| from_person);
+        let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
         self.start_turn_topic(&lane, topic);
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
@@ -415,6 +415,7 @@ impl Actor {
 
     /// The turn is over, however it ended: its topic must not stamp a later turn's lines.
     pub(super) fn end_turn_topic(&mut self) {
+        self.next_topic = None;
         if let Some(lane) = self.topic_lane.take() {
             self.hub.set_turn_topic(&lane, None);
         }

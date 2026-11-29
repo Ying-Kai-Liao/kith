@@ -573,7 +573,7 @@ impl Hub {
     }
 
     /// [`Self::add_entry_from`] naming the work item (`topic`) the line belongs to, written with the row.
-    pub fn add_entry_topic(
+    fn add_entry_topic(
         &self,
         lane: &Lane,
         kind: EntryKind,

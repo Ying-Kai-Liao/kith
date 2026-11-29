@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "96310097fd3ed1c39fcaae3c94f48637622206ed53388301639e9bf0465c2167"
+    public static let sha256 = "7a6df5fdcd187da8b2f4077476b9057ca82f500450b7d20307bb77b7ba1b5fd1"
 }
 
 extension HostContract {
@@ -445,17 +445,6 @@ extension HostContract {
         }
     }
 
-    /// A work item a chat is in: its id and title.
-    public struct TopicRef: Codable, Hashable, Sendable {
-        public var id: String
-        public var title: String
-
-        public init(id: String, title: String) {
-            self.id = id
-            self.title = title
-        }
-    }
-
     /// A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, "unsupported" and null so an older app hides its switch, and ignores a fastMode it is sent.
     public struct Bot: Codable, Hashable, Sendable {
         public var id: String
@@ -510,9 +499,8 @@ extension HostContract {
         public var lastSummary: String?
         public var lastAt: Int64
         public var botGuest: BotGuestRef?
-        public var currentTopic: TopicRef?
 
-        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil, currentTopic: TopicRef? = nil) {
+        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil) {
             self.id = id
             self.kind = kind
             self.members = members
@@ -565,7 +553,6 @@ extension HostContract {
             self.lastSummary = lastSummary
             self.lastAt = lastAt
             self.botGuest = botGuest
-            self.currentTopic = currentTopic
         }
     }
 
@@ -1680,9 +1667,8 @@ extension HostContract {
         public var stay: Int64?
         public var engine: String?
         public var engineModel: String?
-        public var topic: JSONValue?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil, topic: JSONValue? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -1698,7 +1684,6 @@ extension HostContract {
             self.stay = stay
             self.engine = engine
             self.engineModel = engineModel
-            self.topic = topic
         }
     }
 
@@ -2493,7 +2478,6 @@ extension HostContract {
         case "KithInfo": _ = try d.decode(KithInfo.self, from: data)
         case "WorkingLane": _ = try d.decode(WorkingLane.self, from: data)
         case "BotGuestRef": _ = try d.decode(BotGuestRef.self, from: data)
-        case "TopicRef": _ = try d.decode(TopicRef.self, from: data)
         case "Bot": _ = try d.decode(Bot.self, from: data)
         case "BotAnswer": _ = try d.decode(BotAnswer.self, from: data)
         case "Entry": _ = try d.decode(Entry.self, from: data)

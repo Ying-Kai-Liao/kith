@@ -335,7 +335,13 @@ impl Routines {
         if let Err(e) = hub.add_entry_once(&root, &Lane::main(bot), EntryKind::Notice, &notice) {
             return Some(Err(e));
         }
-        Some(Ok(Some(Prepared { lane: Lane::in_thread(bot, &root), prompt, timeout: item.timeout })))
+        Some(Ok(Some(Prepared {
+            lane: Lane::in_thread(bot, &root),
+            prompt,
+            timeout: item.timeout,
+            job: item.name.clone(),
+            name: item.name.clone(),
+        })))
     }
 
     /// [`Routines::mark_started`] for an item: `None` when `id` is not one.

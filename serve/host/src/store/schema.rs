@@ -42,8 +42,9 @@ const SCHEMA: i64 = 22;
 /// 20: the rooms an invite names (`invite_rooms`, with a done mark per room), so the cloud's invite format stays as it was.
 /// 21: the owner's Feed (`posts`, designs/2026-11-24-app-to-design/phase2-feed): one row per fold key, written only by
 /// `Store::put_post`; and `entries_kind_at`, for the stories row.
-/// 22: work items (designs/2026-11-29-work-topics): the owner's topics (`work_items`), the agents in each
-/// (`work_members`), and the topic an entry belongs to (`entries.topic_id`, NULL is just chat).
+/// 22: topics (designs/2026-11-29-work-topics, v52): the topic records (`topics`), which topic each thread is in
+/// (`thread_topics`), a PR topic's stops (`topic_prs`), and the topic an entry belongs to (`entries.topic_id`, NULL is
+/// not in Work).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -102,14 +103,19 @@ fn migrate_22(c: &Connection) -> Result<()> {
     }
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS entries_topic ON entries(topic_id, created_at) WHERE topic_id IS NOT NULL;
-         CREATE TABLE IF NOT EXISTS work_items(
-            id TEXT PRIMARY KEY, title TEXT NOT NULL, project_id TEXT,
-            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
-            waiting_on_name TEXT, waiting_on_since INTEGER, done_word TEXT,
-            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER);
-         CREATE TABLE IF NOT EXISTS work_members(
-            item TEXT NOT NULL, bot TEXT NOT NULL, \"by\" TEXT NOT NULL, joined_at INTEGER NOT NULL,
-            PRIMARY KEY(item, bot));
+         CREATE TABLE IF NOT EXISTS topics(
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('thread', 'pr', 'schedule', 'small')),
+            title TEXT NOT NULL,
+            title_src TEXT NOT NULL CHECK (title_src IN ('owner', 'summary', 'agent', 'prompt', 'fallback')),
+            project TEXT, key TEXT UNIQUE, merged_into TEXT,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS thread_topics(
+            bot TEXT NOT NULL, thread TEXT NOT NULL, topic TEXT NOT NULL, PRIMARY KEY(bot, thread));
+         CREATE TABLE IF NOT EXISTS topic_prs(
+            topic TEXT NOT NULL, repo TEXT NOT NULL, pr INTEGER NOT NULL, state TEXT, merged_at INTEGER,
+            PRIMARY KEY(topic, repo, pr));
+         DROP TABLE IF EXISTS work_items;
+         DROP TABLE IF EXISTS work_members;
          INSERT INTO kv(k, v) VALUES('schema', '22') ON CONFLICT(k) DO UPDATE SET v = '22';
          COMMIT;",
     )?;
@@ -589,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_twenty_two_adds_work_items_and_the_topic_column_to_a_v21_database() {
+    fn schema_twenty_two_adds_topics_and_the_topic_column_to_a_v21_database() {
         let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("t.db");
@@ -599,7 +605,7 @@ mod tests {
             let c = Connection::open(&db).unwrap();
             c.execute_batch(
                 "DROP INDEX entries_topic; ALTER TABLE entries DROP COLUMN topic_id;
-                 DROP TABLE work_items; DROP TABLE work_members; UPDATE kv SET v = '21' WHERE k = 'schema';
+                 DROP TABLE topics; DROP TABLE thread_topics; DROP TABLE topic_prs; UPDATE kv SET v = '21' WHERE k = 'schema';
                  INSERT INTO bots(id, rev, config) VALUES('b', 1, '{}');
                  INSERT INTO entries(id, bot_id, rev, kind, turn, data, created_at, updated_at)
                  VALUES('old', 'b', 2, 'user', 1, '{}', 1, 1);",
@@ -609,10 +615,9 @@ mod tests {
         let s = Store::open(&db).unwrap();
         assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
-        let item = s.create_work_item("Launch", None, "b", "owner").unwrap();
-        assert_eq!(s.work_members(&item.id), ["b"]);
+        let job = s.job_topic("b", "daily", "daily").unwrap();
         drop(s);
         let s = Store::open(&db).unwrap();
-        assert!(s.work_item(&item.id).is_some(), "reopening keeps the new tables");
+        assert!(s.topic(&job).is_some(), "reopening keeps the new tables");
     }
 }

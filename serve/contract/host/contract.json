@@ -162,10 +162,6 @@
         "ownerName": "string?"
       }
     },
-    "TopicRef": {
-      "doc": "A work item a chat is in: its id and title.",
-      "fields": { "id": "string", "title": "string" }
-    },
     "Bot": {
       "doc": "A roster row: an agent bot or a group. A member never gets cwd, command or folder (where it works on the owner's computer); a group has no folder, sharedMemory or memoryRev. Deprecated: fastMode, fastModeSupport and fastModeIssue. Fast mode is gone; the host always sends false, \"unsupported\" and null so an older app hides its switch, and ignores a fastMode it is sent.",
       "fields": {
@@ -220,10 +216,9 @@
         "lastMessage": "string?",
         "lastSummary": "string?",
         "lastAt": "int",
-        "botGuest": "BotGuestRef?",
-        "currentTopic": "TopicRef?"
+        "botGuest": "BotGuestRef?"
       },
-      "mayOmit": ["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "currentTopic"]
+      "mayOmit": ["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest"]
     },
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
@@ -681,7 +676,7 @@
       "result": "BotAnswer"
     },
     "send": {
-      "doc": "A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. topic is the owner's too and ignored for a member: a work item id, {\"new\": title}, or absent for plain chat; the entry and the turn's replies carry it as topicId.",
+      "doc": "A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else.",
       "who": ["member"],
       "params": {
         "botId": "string",
@@ -697,8 +692,7 @@
         "clear": "bool?",
         "budget": "int?", "stay": "int?",
         "engine": "string?",
-        "engineModel": "string?",
-        "topic": "json?"
+        "engineModel": "string?"
       },
       "result": "EntryAnswer"
     },
