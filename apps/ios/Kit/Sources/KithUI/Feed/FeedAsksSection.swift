@@ -96,7 +96,7 @@ struct FeedAsksSection: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(AgentTint.resolve(item.color).b.opacity(0.32), in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
+                .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
