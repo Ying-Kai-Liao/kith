@@ -9,6 +9,10 @@ import os
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         let info = request.content.userInfo
+        if info["pc"] != nil || info["contactId"] != nil {
+            contentHandler(Self.personChat(request.content, info: info))
+            return
+        }
         guard let sealed = info["sealed"] as? String,
               let computerId = info["computerId"] as? String,
               let ctx = info["ctx"] as? String,
@@ -26,6 +30,18 @@ final class NotificationService: UNNotificationServiceExtension {
         content.subtitle = alert.subtitle ?? ""
         content.body = alert.body
         contentHandler(Self.fromBot(content, alert: alert, botId: info["botId"] as? String, computerId: computerId, ctx: ctx))
+    }
+
+    /// A person-chat push: the generic alert stays unless the sealed row (`pc`) opens with this device's box key, then it
+    /// shows who it is from and what they said. The app collects and acks the message itself; nothing is acked here.
+    private static func personChat(_ original: UNNotificationContent, info: [AnyHashable: Any]) -> UNNotificationContent {
+        guard let pc = info["pc"] as? [AnyHashable: Any],
+              let contactId = info["contactId"] as? String ?? pc["contactId"] as? String,
+              let content = original.mutableCopy() as? UNMutableNotificationContent,
+              let body = PersonChatCodec.openPush(pc, contextID: SharedStore.activeContext.id) else { return original }
+        content.title = SharedStore.activeContext.personNames[contactId] ?? original.title
+        content.body = body.text
+        return content
     }
 
     /// A communication notification shows the bot's face in place of the app icon; a group

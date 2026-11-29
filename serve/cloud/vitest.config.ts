@@ -23,6 +23,8 @@ export default defineConfig(async () => ({
           WEB_ORIGINS: "https://web.test,https://web2.test",
           // Every JSON answer is checked against serve/contract/cloud/contract.json (src/index.ts strictProblems).
           KITH_CONTRACT_STRICT: "1",
+          // Signs person-chat pushes to the (faked) relay; the test reads it back to check the signature.
+          PUSH_SIGN_KEY: randomBytes(32).toString("base64url"),
           CLERK_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("base64")}`,
         },
       },

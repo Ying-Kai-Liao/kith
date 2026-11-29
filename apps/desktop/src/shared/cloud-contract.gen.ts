@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '8ebd055464b0a3c07a7fa36530d7a88ca2beb87d2131f00bdebee5785861972c'
+export const CONTRACT_SHA256 = '18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -490,6 +490,11 @@ export interface PcInboxItem {
   createdAt: number
 }
 
+/** Body of PUT /v1/devices/push-ticket: the push relay ticket (audience kith-cloud) this phone wants person-chat pushes at; null stops them. */
+export interface PushTicket {
+  ticket?: string | null
+}
+
 /** Up to 100 rows; next is the cursor for the page after, null at the end. */
 export interface PcInbox {
   messages: PcInboxItem[]
@@ -589,6 +594,7 @@ export interface Types {
   PcSend: PcSend
   PcSent: PcSent
   PcInboxItem: PcInboxItem
+  PushTicket: PushTicket
   PcInbox: PcInbox
   PcAck: PcAck
   ContactEpoch: ContactEpoch
@@ -625,6 +631,7 @@ export const ROUTES = {
   oauthKithDevCallback: { method: 'GET', path: 'v1/oauth/callback/kith-dev', pattern: /^\/v1\/oauth\/callback\/kith-dev$/, kind: 'redirect' },
   me: { method: 'GET', path: 'v1/me', pattern: /^\/v1\/me$/, kind: 'json', response: 'Me' },
   registerDevice: { method: 'POST', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', request: 'RegisterDevice', response: 'DeviceRegistered' },
+  putPushTicket: { method: 'PUT', path: 'v1/devices/push-ticket', pattern: /^\/v1\/devices\/push-ticket$/, kind: 'json', request: 'PushTicket', response: 'OkAnswer' },
   listDevices: { method: 'GET', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', response: 'DeviceList' },
   retireDevice: { method: 'POST', path: 'v1/devices/retire', pattern: /^\/v1\/devices\/retire$/, kind: 'json', response: 'EmptyAnswer' },
   revokeDevice: { method: 'DELETE', path: 'v1/devices/{deviceId}', pattern: /^\/v1\/devices\/([A-Za-z0-9_-]{1,64})$/, kind: 'json', response: 'EmptyAnswer' },
@@ -696,6 +703,7 @@ export interface Responses {
   health: Health
   me: Me
   registerDevice: DeviceRegistered
+  putPushTicket: OkAnswer
   listDevices: DeviceList
   retireDevice: EmptyAnswer
   revokeDevice: EmptyAnswer
@@ -750,6 +758,7 @@ export interface Responses {
 /** What each route with a body takes. */
 export interface Requests {
   registerDevice: RegisterDevice
+  putPushTicket: PushTicket
   completeClaim: CompleteClaim
   renameComputer: RenameComputer
   createAccessRequest: CreateAccessRequest
@@ -783,6 +792,7 @@ export const paths = {
   oauthKithDevCallback: () => `v1/oauth/callback/kith-dev`,
   me: () => `v1/me`,
   registerDevice: () => `v1/devices`,
+  putPushTicket: () => `v1/devices/push-ticket`,
   listDevices: () => `v1/devices`,
   retireDevice: () => `v1/devices/retire`,
   revokeDevice: (deviceId: string) => `v1/devices/${deviceId}`,
@@ -964,6 +974,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcSend: { fields: { msgId: 'string', epoch: 'int', ct: 'string', sig: 'string', recipients: '[PcRecipient]' } },
     PcSent: { fields: { status: 'PcSendStatus', msgId: 'string?', epoch: 'int?', directory: 'ContactDirectory?' }, mayOmit: ['directory'] },
     PcInboxItem: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', senderKey: 'string', ct: 'string', sig: 'string', epk: 'string', wrap: 'string', recipientsHash: 'string', createdAt: 'int' } },
+    PushTicket: { fields: { ticket: 'string?' } },
     PcInbox: { fields: { messages: '[PcInboxItem]', next: 'string?' } },
     PcAck: { fields: { msgIds: '[string]' } },
     ContactEpoch: { fields: { epoch: 'int' } },
