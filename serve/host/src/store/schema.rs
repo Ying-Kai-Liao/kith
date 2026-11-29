@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 21;
+const SCHEMA: i64 = 22;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -42,6 +42,8 @@ const SCHEMA: i64 = 21;
 /// 20: the rooms an invite names (`invite_rooms`, with a done mark per room), so the cloud's invite format stays as it was.
 /// 21: the owner's Feed (`posts`, designs/2026-11-24-app-to-design/phase2-feed): one row per fold key, written only by
 /// `Store::put_post`; and `entries_kind_at`, for the stories row.
+/// 22: work items (designs/2026-11-29-work-topics): the owner's topics (`work_items`), the agents in each
+/// (`work_members`), and the topic an entry belongs to (`entries.topic_id`, NULL is just chat).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -86,7 +88,32 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_18(c)?;
     migrate_19(c)?;
     migrate_20(c)?;
-    migrate_21(c)
+    migrate_21(c)?;
+    migrate_22(c)
+}
+
+fn migrate_22(c: &Connection) -> Result<()> {
+    // Run again by a test that sets the version back, so a column already there is left alone.
+    let has: i64 =
+        c.query_row("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = 'topic_id'", [], |r| r.get(0))?;
+    c.execute_batch("BEGIN;")?;
+    if has == 0 {
+        c.execute_batch("ALTER TABLE entries ADD COLUMN topic_id TEXT;")?;
+    }
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS entries_topic ON entries(topic_id, created_at) WHERE topic_id IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS work_items(
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, project_id TEXT,
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
+            waiting_on_name TEXT, waiting_on_since INTEGER, done_word TEXT,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER);
+         CREATE TABLE IF NOT EXISTS work_members(
+            item TEXT NOT NULL, bot TEXT NOT NULL, \"by\" TEXT NOT NULL, joined_at INTEGER NOT NULL,
+            PRIMARY KEY(item, bot));
+         INSERT INTO kv(k, v) VALUES('schema', '22') ON CONFLICT(k) DO UPDATE SET v = '22';
+         COMMIT;",
+    )?;
+    Ok(())
 }
 
 fn migrate_21(c: &Connection) -> Result<()> {

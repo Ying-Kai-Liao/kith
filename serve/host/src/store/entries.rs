@@ -21,10 +21,11 @@ pub(super) fn row_entry(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
         thread_id: r.get(9)?,
+        topic_id: r.get(10)?,
     })
 }
 
-pub(super) const ENTRY_COLS: &str = "seq, id, bot_id, rev, kind, turn, data, created_at, updated_at, thread_id";
+pub(super) const ENTRY_COLS: &str = "seq, id, bot_id, rev, kind, turn, data, created_at, updated_at, thread_id, topic_id";
 /// A bot still winding down after its deletion can't leave lines behind (`?2` is the chat).
 const LIVE_CHAT: &str = "WHERE NOT EXISTS (SELECT 1 FROM bots WHERE id = ?2 AND deleted = 1)";
 
@@ -39,6 +40,7 @@ pub(super) fn insert_entry_in(
     data: &Value,
     now: i64,
     origin_gen: Option<i64>,
+    topic_id: Option<&str>,
 ) -> Result<(Entry, bool)> {
     if let Some(e) =
         c.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?1"), [id], row_entry).optional()?
@@ -48,10 +50,10 @@ pub(super) fn insert_entry_in(
     let rev = next_rev(c)?;
     let added = c.execute(
         &format!(
-            "INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, origin_gen)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9 {LIVE_CHAT}"
+            "INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, origin_gen, topic_id)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10 {LIVE_CHAT}"
         ),
-        params![id, lane.chat, lane.thread, rev, kind.as_str(), turn, data.to_string(), now, origin_gen],
+        params![id, lane.chat, lane.thread, rev, kind.as_str(), turn, data.to_string(), now, origin_gen, topic_id],
     )?;
     ensure!(added == 1, "the chat was deleted");
     Ok((
@@ -66,6 +68,7 @@ pub(super) fn insert_entry_in(
             data: data.clone(),
             created_at: now,
             updated_at: now,
+            topic_id: topic_id.map(str::to_owned),
         },
         true,
     ))
@@ -95,10 +98,11 @@ impl Store {
         now: i64,
     ) -> Result<(Entry, bool)> {
         let c = self.db.locked();
-        insert_entry_in(&c, id, lane, kind, turn, data, now, None)
+        insert_entry_in(&c, id, lane, kind, turn, data, now, None, None)
     }
 
-    /// [`Self::insert_entry_as`] naming the room gen the line comes from (`origin_gen`), written with the row.
+    /// [`Self::insert_entry_as`] naming the room gen the line comes from (`origin_gen`) and the work item it belongs to
+    /// (`topic_id`), both written with the row and never changed after.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_entry_stamped(
         &self,
@@ -109,9 +113,10 @@ impl Store {
         data: &Value,
         now: i64,
         origin_gen: Option<i64>,
+        topic_id: Option<&str>,
     ) -> Result<(Entry, bool)> {
         let c = self.db.locked();
-        insert_entry_in(&c, id, lane, kind, turn, data, now, origin_gen)
+        insert_entry_in(&c, id, lane, kind, turn, data, now, origin_gen, topic_id)
     }
 
     /// [`Self::insert_entry_at`] naming the room gen the entry comes from (`origin_gen`): a person's post takes the gen
@@ -129,7 +134,7 @@ impl Store {
     ) -> Result<Entry> {
         let c = self.db.locked();
         let id = uuid::Uuid::new_v4().to_string();
-        insert_entry_in(&c, &id, lane, kind, turn, data, now, Some(origin_gen)).map(|(e, _)| e)
+        insert_entry_in(&c, &id, lane, kind, turn, data, now, Some(origin_gen), None).map(|(e, _)| e)
     }
 
     /// The room gen entry `id` came from; `None` for an entry that was never stamped (or no such entry). An unstamped

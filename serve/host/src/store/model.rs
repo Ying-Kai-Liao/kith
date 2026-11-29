@@ -375,6 +375,9 @@ pub struct Entry {
     pub data: Value,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The work item the entry belongs to; `None` is plain chat. Set when the entry is written, never changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_id: Option<String>,
 }
 
 /// The one test for "a person wrote this" (rule C1 of the agent-conversations plan): an entry of kind `user` without a

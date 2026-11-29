@@ -25,6 +25,7 @@ mod schema;
 mod session_grants;
 mod suspended;
 mod threads;
+mod work;
 
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
 pub use cards::{Answered, Card, CardState, NewCard, Opened};
@@ -44,6 +45,7 @@ pub use room_people::Stay;
 pub use room_secrets::{RoomSecret, SecretTo};
 pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
+pub use work::WorkItem;
 #[cfg(test)]
 pub use suspended::Moved;
 
