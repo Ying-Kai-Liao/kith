@@ -21,6 +21,8 @@ public struct PageKitGallery: View {
             SummaryRow(primary: "3 installed", secondary: "Connectors & skills", action: {}) {
                 ForEach(["Notion", "Linear", "GitHub"], id: \.self) { n in
                     ServiceLogo(website: nil, name: n, size: 26)
+                        .padding(2)
+                        .background(Circle().fill(Palette.background))
                 }
             }
             PageSection("Today", accessory: { PageSeeAll {} }) {
