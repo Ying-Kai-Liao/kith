@@ -66,6 +66,15 @@ const deviceView = (d: DeviceRow) => ({
   createdAt: d.created_at,
 });
 
+/** A phone's relay ticket for person-chat pushes (design §2.5); null stops them. The cloud can't read a ticket, so it only bounds it. */
+export async function putPushTicket(c: Ctx): Promise<Responses["putPushTicket"]> {
+  const u = await user(c);
+  const dev = await device(c, u.userId);
+  const ticket = optStr(body(c), "ticket", 2048);
+  await c.env.DB.prepare("UPDATE devices SET push_ticket = ? WHERE id = ? AND revoked_at IS NULL").bind(ticket, dev.id).run();
+  return { ok: true };
+}
+
 export async function registerDevice(c: Ctx): Promise<Responses["registerDevice"]> {
   const u = await user(c);
   const s = await signed(c);

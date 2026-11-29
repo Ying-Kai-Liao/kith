@@ -10,6 +10,7 @@
 import { b64url, concat, fromB64url, randomId, sha256, utf8, verifyEd25519 } from "../auth";
 import { ApiError, body, device, host, notify, str, user, type Ctx } from "./common";
 import type { Env } from "../index";
+import { pushPersonChat, type PushTarget } from "../push";
 import type {
   Contact,
   ContactChange,
@@ -183,6 +184,47 @@ async function notifyPc(env: Env, computerId: string): Promise<void> {
   }
 }
 
+/** Each recipient phone of a queued message that handed us a push ticket, with its own sealed row (the sender's own account is left out). */
+async function pushTargets(env: Env, msgId: string): Promise<PushTarget[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT d.sign_pub, d.push_ticket, m.contact_id, m.epoch, m.sender_user_id, m.sender_key, m.created_at,
+            hex(m.ct) AS ct, hex(m.sig) AS sig, hex(m.rhash) AS rhash, hex(r.epk) AS epk, hex(r.wrap) AS wrap
+     FROM pc_recipients r
+     JOIN pc_messages m ON m.msg_id = r.msg_id
+     JOIN devices d ON d.sign_pub = r.recipient_key AND d.owner_user_id = r.recipient_user_id
+     WHERE r.msg_id = ?1 AND r.recipient_user_id != m.sender_user_id AND d.revoked_at IS NULL AND d.push_ticket IS NOT NULL`,
+  )
+    .bind(msgId)
+    .all<{ sign_pub: string; push_ticket: string; contact_id: string; epoch: number; sender_user_id: string; sender_key: string; created_at: number; ct: string; sig: string; rhash: string; epk: string; wrap: string }>();
+  return results.map((r) => ({
+    signKey: r.sign_pub,
+    ticket: r.push_ticket,
+    row: {
+      msgId,
+      contactId: r.contact_id,
+      epoch: r.epoch,
+      senderUserId: r.sender_user_id,
+      senderKey: r.sender_key,
+      epk: hexToB64(r.epk),
+      wrap: hexToB64(r.wrap),
+      recipientsHash: hexToB64(r.rhash),
+      sig: hexToB64(r.sig),
+      createdAt: r.created_at,
+      ct: hexToB64(r.ct),
+    },
+  }));
+}
+
+/** After the response: a push that fails or never runs loses nothing, the phone collects on open. */
+async function pushRecipients(c: Ctx, msgId: string): Promise<void> {
+  if (!c.env.PUSH_SIGN_KEY) return;
+  try {
+    await pushPersonChat(c.env, await pushTargets(c.env, msgId), c.now);
+  } catch (e) {
+    console.error("person chat push failed", { error: String(e) });
+  }
+}
+
 /** A key that is live under an account outside this contact (or a computer nobody owns). */
 async function isStranger(env: Env, k: ContactRow, recipientKey: string): Promise<boolean> {
   const row = recipientKey.startsWith("computer:")
@@ -290,6 +332,7 @@ async function sendMessage(c: Ctx, contactId: string, from: Party): Promise<Resp
     await Promise.all(
       directory.computers.filter((m) => m.signKey !== from.signKey).map((m) => notifyPc(c.env, m.computerId)),
     );
+    c.exec.waitUntil(pushRecipients(c, msgId));
     return sent("ok", k, msgId);
   }
   // Nothing was queued: find out why from the rows as they are now.

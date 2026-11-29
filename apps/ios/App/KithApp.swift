@@ -481,7 +481,10 @@ final class AppStore {
     /// Person chats need the account's cloud and this device's keys; the local (signed-out) context has none.
     private static func makePersonChats(_ storage: SharedStore.Context, cloud: CloudClient?) -> PersonChatStore? {
         guard let cloud, let userId = storage.accountID, let identity = try? DeviceIdentity.load(context: storage) else { return nil }
-        return PersonChatStore(cloud: cloud, sealer: PersonChatCodec(identity: identity, userId: userId), disk: PersonChatFile(contextID: storage.id))
+        let store = PersonChatStore(cloud: cloud, sealer: PersonChatCodec(identity: identity, userId: userId), disk: PersonChatFile(contextID: storage.id))
+        // The notification extension can't ask the cloud who a message is from: it reads the name from here.
+        store.onContacts = { storage.personNames = Dictionary(uniqueKeysWithValues: $0.map { ($0.contactId, PersonChatNames.display($0)) }) }
+        return store
     }
 
     private static func makeAccounts(_ storage: SharedStore.Context, session: AccountSession) -> (AccountStore, CloudClient?) {
@@ -511,6 +514,7 @@ final class AppStore {
             Task { [weak accounts] in
                 do {
                     try await cloud.registerDevice(name: UIDevice.current.name, platform: .ios, userId: storage.accountID)
+                    await PushRegistrar.shared.syncCloud(cloud)
                 } catch let error as CloudError where !error.isTransient {
                     accounts?.lastError = error.localizedDescription
                 } catch {

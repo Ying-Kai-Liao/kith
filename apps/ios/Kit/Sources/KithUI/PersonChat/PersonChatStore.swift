@@ -49,6 +49,8 @@ public final class PersonChatStore {
     let pause: @Sendable (Duration) async -> Void
     var sending: Set<String> = []
     private var collecting = false
+    /// Told of every fresh contact list, so the notification extension can name a sender.
+    public var onContacts: (([Contact]) -> Void)?
 
     public init(cloud: any PersonChatCloud, sealer: any PersonChatSealer, disk: any PersonChatDisk,
                 now: @escaping @Sendable () -> Date = { .now },
@@ -131,6 +133,7 @@ public final class PersonChatStore {
             let fresh = try await cloud.listContacts()
             contacts = fresh
             contactsLoaded = true
+            onContacts?(fresh)
             for contact in fresh { reconcile(contact) }
             persist()
         } catch {

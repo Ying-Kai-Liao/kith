@@ -69,7 +69,33 @@ public struct PersonChatCodec: Sendable {
         let env = PersonChatCrypto.Envelope(contactId: item.contactId, epoch: UInt64(item.epoch), msgId: item.msgId, senderKey: item.senderKey,
                                             ct: ct, sig: sig, rhash: rhash, recipients: [.init(r: deviceKey, epk: epk, wrap: wrap)])
         let body = try PersonChatCrypto.open(env, as: deviceKey, boxSecret: box, directory: senders)
+        return try Self.decodeBody(body)
+    }
+
+    private static func decodeBody(_ body: Data) throws -> PersonChatBody {
         guard let plain = try? JSONDecoder().decode(Plain.self, from: body) else { throw Failure.badBody }
         return PersonChatBody(text: plain.text, ts: plain.ts)
+    }
+
+    /// For the Notification Service Extension: opens the inbox row a person-chat push carries (`data.pc`) with this
+    /// context's box key from the shared Keychain, with no network call. The extension has no directory, so the sender key
+    /// is taken as the row names it; the signature still has to verify under it and the wrap is bound to this device, and
+    /// the app opens and checks the same row against the real directory when it collects. Never creates keys; nil when
+    /// anything doesn't check out, and the generic alert stays.
+    public static func openPush(_ pc: [AnyHashable: Any], contextID: String) -> PersonChatBody? {
+        guard JSONSerialization.isValidJSONObject(pc), let json = try? JSONSerialization.data(withJSONObject: pc),
+              let item = try? JSONDecoder().decode(PcInboxItem.self, from: json),
+              let rawBox = try? Keychain.read(service: DeviceIdentity.boxService, account: contextID),
+              let box = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: rawBox),
+              let rawSign = try? Keychain.read(service: DeviceIdentity.deviceService, account: contextID),
+              let signing = try? Curve25519.Signing.PrivateKey(rawRepresentation: rawSign),
+              let ct = Data(base64URL: item.ct), let sig = Data(base64URL: item.sig), let epk = Data(base64URL: item.epk),
+              let wrap = Data(base64URL: item.wrap), let rhash = Data(base64URL: item.recipientsHash), item.epoch >= 0
+        else { return nil }
+        let me = signing.publicKey.rawRepresentation.base64URL
+        let env = PersonChatCrypto.Envelope(contactId: item.contactId, epoch: UInt64(item.epoch), msgId: item.msgId, senderKey: item.senderKey,
+                                            ct: ct, sig: sig, rhash: rhash, recipients: [.init(r: me, epk: epk, wrap: wrap)])
+        guard let body = try? PersonChatCrypto.open(env, as: me, boxSecret: box, directory: [item.senderKey]) else { return nil }
+        return try? decodeBody(body)
     }
 }

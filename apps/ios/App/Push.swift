@@ -31,6 +31,9 @@ private func relayTicket(token: Data, kind: String, computerId: ComputerID) asyn
     return ticket
 }
 
+/// The relay audience of tickets the cloud pushes person-chat messages with (serve/relay `CLOUD_AUDIENCE`).
+private let cloudAudience: ComputerID = "kith-cloud"
+
 /// Registers this phone for input, completion, and failure alerts with every computer it's connected to.
 /// Each ticket carries this context's push key so the computer can seal the alert text (spec §6.7).
 @MainActor
@@ -44,6 +47,10 @@ final class PushRegistrar {
     private var registrations: [ComputerID: Task<Void, Never>] = [:]
 
     private struct WeakStore { weak var store: BotStore? }
+
+    /// The signed-in account's cloud, once this phone is registered with it: where the person-chat ticket goes.
+    private var cloud: CloudClient?
+    private var cloudTicket: Task<Void, Never>?
 
     #if DEBUG
     /// Device acceptance checks can inspect only the explicitly selected test bot's notifications.
@@ -81,6 +88,9 @@ final class PushRegistrar {
     #endif
 
     func deactivate() {
+        cloudTicket?.cancel()
+        cloudTicket = nil
+        cloud = nil
         registrations.values.forEach { $0.cancel() }
         registrations = [:]
         stores = [:]
@@ -116,6 +126,36 @@ final class PushRegistrar {
 
     func resync() {
         for entry in stores.values { if let store = entry.store { syncDevice(with: store) } }
+        syncCloudTicket()
+    }
+
+    /// Called once the cloud knows this device (a ticket for an unknown one is refused).
+    func syncCloud(_ cloud: CloudClient) {
+        self.cloud = cloud
+        syncCloudTicket()
+    }
+
+    /// Gives the cloud a relay ticket for this phone, so a new person-chat message can reach it as a push (the
+    /// cloud pushes through the relay with its own key; it never sees the APNs token). Off in the app's switch: none.
+    private func syncCloudTicket() {
+        guard let cloud else { return }
+        cloudTicket?.cancel()
+        guard Self.enabled else {
+            cloudTicket = Task { _ = try? await cloud.putPushTicket(nil) }
+            return
+        }
+        guard let token = deviceToken else { return }
+        cloudTicket = Task {
+            do {
+                let ticket = try await relayTicket(token: token, kind: "alert", computerId: cloudAudience)
+                try Task.checkCancellation()
+                try await cloud.putPushTicket(ticket)
+            } catch is CancellationError {
+                return
+            } catch {
+                log.error("person chat push registration failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Sends our ticket to a computer whenever we have both a token and a connection to it.

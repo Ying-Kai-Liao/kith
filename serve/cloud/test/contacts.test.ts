@@ -3,7 +3,7 @@
 // held to serve/contract/cloud/contract.json. The cloud never opens a message: bodies here are random bytes sealed to
 // nobody, with a real Ed25519 signature over the sig input of the design (§3), written out again below on purpose.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { Webhook } from "svix";
 import { sweep } from "../src/api";
@@ -757,5 +757,115 @@ describe("the shared person-chat vectors", () => {
     const ct = fromB64url(e.ct)!;
     const input = sigInput(e.contact_id, e.epoch, e.msg_id, e.sender_key, rhash, sha256(ct));
     expect(hex(input)).toBe(V.seal.sig_input_hex);
+  });
+});
+
+// Person-chat pushes (phase 4a P6): a phone hands over a relay ticket; an accepted message pushes each recipient phone.
+describe("push to recipient phones", () => {
+  const relayCalls: { url: string; headers: Headers; body: Json }[] = [];
+  const relay = (answer: () => Response = () => Response.json({ ok: true })) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      relayCalls.push({ url: String(input instanceof Request ? input.url : input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+      return answer();
+    });
+  const putTicket = (u: User, ticket: string | null) =>
+    call("PUT", "/v1/devices/push-ticket", { token: u.token, key: u.dev.key, body: { ticket } });
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+  const ticketOf = async (u: User) => (await env.DB.prepare("SELECT push_ticket FROM devices WHERE sign_pub = ?").bind(u.dev.dk).first<Json>())?.push_ticket;
+
+  beforeEach(() => {
+    relayCalls.length = 0;
+    relay();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("pushes the recipient's phone, signed by the cloud, with its own sealed row; not the sender", async () => {
+    const { kai, jas, contactId } = await pair();
+    expect((await putTicket(jas, "ticket-jas")).body).toEqual({ ok: true });
+    expect((await putTicket(kai, "ticket-kai")).status).toBe(200);
+    const m = seal(contactId, 1, kai.dev.key, await directory(kai, contactId));
+    expect((await send(kai, contactId, m)).body.status).toBe("ok");
+    await vi.waitFor(() => expect(relayCalls).toHaveLength(1));
+    await settle();
+    expect(relayCalls).toHaveLength(1);
+    const [call1] = relayCalls;
+    expect(new URL(call1!.url).pathname).toBe("/push");
+    expect(call1!.body).toMatchObject({ ticket: "ticket-jas", alert: { title: "Kith", body: "New message" }, mutableContent: true, threadId: contactId });
+
+    // Signed with PUSH_SIGN_KEY, as the relay checks it.
+    const pub = ref.signKey(ref.unb64url(env.PUSH_SIGN_KEY!)).pub;
+    const f = new Map(call1!.headers.get("Kith-Sig")!.split(",").map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] as const));
+    expect(f.get("kid")).toBe(ref.b64url(pub));
+    const url = new URL(call1!.url);
+    const canonical = ref.sigCanonical("POST", url.host, url.pathname, Number(f.get("ts")), f.get("nonce")!, ref.enc.encode(JSON.stringify(call1!.body)));
+    expect(ref.verify(pub, ref.unb64url(f.get("sig")!), ref.enc.encode(canonical))).toBe(true);
+
+    // The row is exactly what the phone's inbox hands it.
+    const row = (await inbox(jas)).body.messages[0];
+    expect(call1!.body.data.pc).toEqual({
+      msgId: row.msgId, contactId, epoch: 1, senderUserId: kai.userId, senderKey: kai.dev.dk, epk: row.epk, wrap: row.wrap,
+      recipientsHash: row.recipientsHash, sig: row.sig, createdAt: row.createdAt, ct: row.ct,
+    });
+  });
+
+  it("keeps to the generic alert when the sealed row would not fit", async () => {
+    const { kai, jas, contactId } = await pair();
+    await putTicket(jas, "ticket-jas");
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, await directory(kai, contactId), { ctLen: 4000 }))).body.status).toBe("ok");
+    await vi.waitFor(() => expect(relayCalls).toHaveLength(1));
+    expect(relayCalls[0]!.body.data).toEqual({ contactId });
+    expect(relayCalls[0]!.body.alert.body).toBe("New message");
+  });
+
+  it("does not push a resend, a refused send, a phone without a ticket or one that cleared it", async () => {
+    const { kai, jas, contactId } = await pair();
+    const m = seal(contactId, 1, kai.dev.key, await directory(kai, contactId));
+    expect((await send(kai, contactId, m)).body.status).toBe("ok"); // Jas has no ticket yet
+    await settle();
+    expect(relayCalls).toHaveLength(0);
+
+    await putTicket(jas, "ticket-jas");
+    expect((await send(kai, contactId, m)).body.status).toBe("duplicate");
+    expect((await send(kai, contactId, seal(contactId, 9, kai.dev.key, await directory(kai, contactId)))).body.status).toBe("staleEpoch");
+    await putTicket(jas, null);
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, await directory(kai, contactId)))).body.status).toBe("ok");
+    expect(await ticketOf(jas)).toBeNull();
+    await settle();
+    expect(relayCalls).toHaveLength(0);
+
+    const dir = await directory(kai, contactId);
+    expect((await end(kai, contactId, 1)).body.status).toBe("ok");
+    await putTicket(jas, "ticket-jas");
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, dir))).body.status).toBe("contactEnded");
+    await settle();
+    expect(relayCalls).toHaveLength(0);
+  });
+
+  it("never fails the send: a relay that is down, or one that says the ticket is dead, which is then forgotten", async () => {
+    const { kai, jas, contactId } = await pair();
+    await putTicket(jas, "ticket-jas");
+    relay(() => new Response("down", { status: 503 }));
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, await directory(kai, contactId)))).body.status).toBe("ok");
+    await vi.waitFor(() => expect(relayCalls).toHaveLength(1));
+    await settle();
+    expect(await ticketOf(jas)).toBe("ticket-jas");
+
+    relay(() => Response.json({ error: "ticket expired", gone: true }, { status: 410 }));
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, await directory(kai, contactId)))).body.status).toBe("ok");
+    await vi.waitFor(async () => expect(await ticketOf(jas)).toBeNull());
+
+    relay(() => {
+      throw new Error("network");
+    });
+    await putTicket(jas, "ticket-jas-2");
+    expect((await send(kai, contactId, seal(contactId, 1, kai.dev.key, await directory(kai, contactId)))).status).toBe(200);
+  });
+
+  it("takes the ticket from a registered, live device only, and bounds it", async () => {
+    const { jas } = await pair();
+    expect((await call("PUT", "/v1/devices/push-ticket", { token: jas.token, body: { ticket: "x" } })).status).toBeGreaterThanOrEqual(400);
+    expect((await call("PUT", "/v1/devices/push-ticket", { token: jas.token, key: newDevice().key, body: { ticket: "x" } })).status).toBe(404);
+    expect((await putTicket(jas, "x".repeat(3000))).status).toBe(400);
+    expect((await call("PUT", "/v1/devices/push-ticket", { token: jas.token, key: jas.dev.key, body: {} })).status).toBe(200);
   });
 });
