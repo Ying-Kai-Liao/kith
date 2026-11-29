@@ -14,10 +14,11 @@ struct RootView: View {
     @State private var welcomed = false
     /// A call the person accepted, until its voice call ends.
     @State private var answered: AnsweredCall?
-    /// Crew or Feed: each keeps its own navigation stack.
+    /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
         if DemoScreens.name == "feed" { return .feed }
+        if DemoScreens.name == "work" { return .work }
         #endif
         return .crew
     }()
@@ -146,7 +147,7 @@ struct RootView: View {
         }
     }
 
-    /// Home is two places, each with its own stack: Crew, with a chat pushed over it, and Feed. Usage, Extensions,
+    /// Home is three places, each with its own stack: Crew, with a chat pushed over it, Feed and Work. Usage, Extensions,
     /// Computers and Settings are sheets from the profile menu; opening a bot (notification, widget, link) pushes its chat.
     private var tabs: some View {
         ZStack {
@@ -161,6 +162,7 @@ struct RootView: View {
             .allowsHitTesting(homeTab == .crew)
             .accessibilityHidden(homeTab != .crew)
             if homeTab == .feed { HomeFeedStack(tab: $homeTab) }
+            if homeTab == .work { HomeWorkStack(tab: $homeTab) }
         }
         // A chat opened from a notification, widget or link is in Crew.
         .onChange(of: accounts.selection) { _, new in if new != nil { homeTab = .crew } }

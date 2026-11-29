@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '9995a4f4afae40cfce54bf0f28d6649d6e9dd4ac47ee09942e40b3bb735b9bd1'
+export const CONTRACT_SHA256 = '719e0ecf133c00f54bd7eea7bf17aa1d0d951099b00ac7abf561f4198893c33e'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -801,6 +801,13 @@ export interface Stories {
   stories: Story[]
 }
 
+/** The owner's open asks: Permission entries that wait on the owner now, oldest first, at most 50, shaped as the owner's event stream shapes them (canAnswer set). rev is the host rev read before the entries; more counts the asks past the 50. The app applies the entry events it gets on top, by rev. */
+export interface FeedAsks {
+  asks: Entry[]
+  rev: number
+  more: number
+}
+
 /** The agent the text fits best, why, and up to two others to pick instead. */
 export interface FeedRoute {
   agent: string
@@ -1205,6 +1212,9 @@ export interface HidePostParams {
 /** What `stories` takes. */
 export type StoriesParams = Record<string, never>
 
+/** What `feedAsks` takes. */
+export type FeedAsksParams = Record<string, never>
+
 /** What `feedRoute` takes. */
 export interface FeedRouteParams {
   text: string
@@ -1289,6 +1299,7 @@ export interface Types {
   PostAnswer: PostAnswer
   Story: Story
   Stories: Stories
+  FeedAsks: FeedAsks
   FeedRoute: FeedRoute
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
@@ -1355,6 +1366,7 @@ export interface Types {
   LikePostParams: LikePostParams
   HidePostParams: HidePostParams
   StoriesParams: StoriesParams
+  FeedAsksParams: FeedAsksParams
   FeedRouteParams: FeedRouteParams
 }
 export type TypeName = keyof Types
@@ -1445,6 +1457,7 @@ export const METHODS = {
   likePost: { who: ['owner'], params: 'LikePostParams', result: 'PostAnswer' },
   hidePost: { who: ['owner'], params: 'HidePostParams', result: 'PostAnswer' },
   stories: { who: ['owner'], params: 'StoriesParams', result: 'Stories' },
+  feedAsks: { who: ['owner'], params: 'FeedAsksParams', result: 'FeedAsks' },
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
 } as const
 export type MethodName = keyof typeof METHODS
@@ -1516,6 +1529,7 @@ export interface Params {
   likePost: LikePostParams
   hidePost: HidePostParams
   stories: StoriesParams
+  feedAsks: FeedAsksParams
   feedRoute: FeedRouteParams
 }
 
@@ -1586,11 +1600,12 @@ export interface Results {
   likePost: PostAnswer
   hidePost: PostAnswer
   stories: Stories
+  feedAsks: FeedAsks
   feedRoute: FeedRoute
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedRoute'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom'] as const satisfies readonly MethodName[]
@@ -1720,6 +1735,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PostAnswer: { fields: { post: 'Post' } },
     Story: { fields: { chat: 'string', agent: 'string?', lastAt: 'int', lastEntryId: 'string', unread: 'int' }, mayOmit: ['agent'] },
     Stories: { fields: { stories: '[Story]' } },
+    FeedAsks: { fields: { asks: '[Entry]', rev: 'int', more: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
@@ -1786,6 +1802,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     LikePostParams: { fields: { id: 'string', liked: 'bool' } },
     HidePostParams: { fields: { id: 'string', hidden: 'bool' } },
     StoriesParams: { fields: {} },
+    FeedAsksParams: { fields: {} },
     FeedRouteParams: { fields: { text: 'string' } },
   },
 }

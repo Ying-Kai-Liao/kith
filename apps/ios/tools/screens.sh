@@ -43,6 +43,7 @@ modes=(
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
+  "demo-feed|-kithDemoScreens feed"
   "demo-chat|-kithDemoScreens chat"
   "demo-news|-kithDemoScreens news"
   "demo-fold|-kithDemoScreens fold"

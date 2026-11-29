@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "9995a4f4afae40cfce54bf0f28d6649d6e9dd4ac47ee09942e40b3bb735b9bd1"
+    public static let sha256 = "719e0ecf133c00f54bd7eea7bf17aa1d0d951099b00ac7abf561f4198893c33e"
 }
 
 extension HostContract {
@@ -1596,6 +1596,19 @@ extension HostContract {
         }
     }
 
+    /// The owner's open asks: Permission entries that wait on the owner now, oldest first, at most 50, shaped as the owner's event stream shapes them (canAnswer set). rev is the host rev read before the entries; more counts the asks past the 50. The app applies the entry events it gets on top, by rev.
+    public struct FeedAsks: Codable, Hashable, Sendable {
+        public var asks: [Entry]
+        public var rev: Int64
+        public var more: Int64
+
+        public init(asks: [Entry], rev: Int64, more: Int64) {
+            self.asks = asks
+            self.rev = rev
+            self.more = more
+        }
+    }
+
     /// The agent the text fits best, why, and up to two others to pick instead.
     public struct FeedRoute: Codable, Hashable, Sendable {
         public var agent: String
@@ -2347,6 +2360,12 @@ extension HostContract {
         }
     }
 
+    /// What `feedAsks` takes.
+    public struct FeedAsksParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
     /// What `feedRoute` takes.
     public struct FeedRouteParams: Codable, Hashable, Sendable {
         public var text: String
@@ -2423,11 +2442,12 @@ extension HostContract {
         case likePost
         case hidePost
         case stories
+        case feedAsks
         case feedRoute
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedRoute]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom]
@@ -2526,6 +2546,7 @@ extension HostContract {
         case "PostAnswer": _ = try d.decode(PostAnswer.self, from: data)
         case "Story": _ = try d.decode(Story.self, from: data)
         case "Stories": _ = try d.decode(Stories.self, from: data)
+        case "FeedAsks": _ = try d.decode(FeedAsks.self, from: data)
         case "FeedRoute": _ = try d.decode(FeedRoute.self, from: data)
         case "HelloParams": _ = try d.decode(HelloParams.self, from: data)
         case "KithInfoParams": _ = try d.decode(KithInfoParams.self, from: data)
@@ -2592,6 +2613,7 @@ extension HostContract {
         case "LikePostParams": _ = try d.decode(LikePostParams.self, from: data)
         case "HidePostParams": _ = try d.decode(HidePostParams.self, from: data)
         case "StoriesParams": _ = try d.decode(StoriesParams.self, from: data)
+        case "FeedAsksParams": _ = try d.decode(FeedAsksParams.self, from: data)
         case "FeedRouteParams": _ = try d.decode(FeedRouteParams.self, from: data)
         default: return false
         }
