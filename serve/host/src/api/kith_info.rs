@@ -171,8 +171,8 @@ pub(super) fn kith_only(agent: Agent) -> Result<String> {
 async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
     let mut targets = Vec::new();
     for row in hub.store.bots()?.into_iter().filter(|r| !r.deleted) {
-        if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.id) {
-            targets.push((row.id, name));
+        if let Ok(Agent::Kith(name)) = bot_agent(hub, &row.config.id) {
+            targets.push((row.config.id, name));
         }
     }
     let reads = futures::future::join_all(targets.into_iter().map(|(bot_id, name)| async move {
