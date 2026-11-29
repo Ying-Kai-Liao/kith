@@ -516,6 +516,32 @@
         ]
       },
       "expect": "zeroSharedSecret"
+    },
+    {
+      "name": "ok: from an inbox row (own entry only + rhash)",
+      "r": "l0O6nmjN_q14QFRDqCNUmzOl_zWc4RoAajFZKmg01fs",
+      "box_secret": "qHwGeVMHiva-meQo7CEs8gHQPlR5eozA2-BBQPjscII",
+      "directory": [
+        "9yiqNIIWHbCeeEAFSvB2AD6V5-Kko5SlI2AuVgWy3m8",
+        "jk7XLI8AKL6FEv3i0TajXA4lCWFyZXUWSQSe1elsCm8"
+      ],
+      "envelope": {
+        "contact_id": "ct_AAECAwQFBgcICQoLDA0ODw",
+        "epoch": 3,
+        "msg_id": "msg_01J0000000000000000000TEST",
+        "sender_key": "9yiqNIIWHbCeeEAFSvB2AD6V5-Kko5SlI2AuVgWy3m8",
+        "ct": "efHCFwJJD-9sfRa5cwokXqG2F8QykyPbiV03LyUhpAjy8V5gUkWjJenktsuLjqnsJ1eizpP3BYMqYI56jPns1AVdpdV5EFE7Yt42Dsox9ULgHKE8ExBx-Cs2R-grmPk072hPvwzpXDvmQ5wvDbIZz2XivPeDST7xNCTm9g",
+        "sig": "klqTtNgqznlOqOVf8imR2nPXp_fcpbMkM0vxvLg87yQE-OHgp_kBwZ9h0t1c3zsYiwRADWPsSONOhLCEYD1oCQ",
+        "rhash": "zNEXfg2a0LHrhl3QHOFzp4Ng_dgRx7jXg7-chY2WrvI",
+        "recipients": [
+          {
+            "r": "l0O6nmjN_q14QFRDqCNUmzOl_zWc4RoAajFZKmg01fs",
+            "epk": "KsH9RfDiGcBZCwur6ZX6HcfbID3hQ47p07QdDSy0gxg",
+            "wrap": "4LHiGjxZQ7OPe8_92K6oxzGve8102fp20w0kWSgmGCrdm3ZPxoVz6ecgsJhUMu6J"
+          }
+        ]
+      },
+      "expect": "ok"
     }
   ]
 }
