@@ -7,27 +7,49 @@ public struct FeedView: View {
     let feed: FeedStore
     let composer: FeedComposer
     let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let attach: FeedAttach?
+    /// "Your turn": the open asks of every owned computer, and where a key row opens.
+    let asks: [FeedAskSource]
+    let onOpenAsk: (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void
 
-    public init(feed: FeedStore, composer: FeedComposer, onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
+    public init(feed: FeedStore, composer: FeedComposer, attach: FeedAttach? = nil, asks: [FeedAskSource] = [],
+                onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void = { _, _, _ in },
+                onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
         self.feed = feed
         self.composer = composer
+        self.attach = attach
+        self.asks = asks
+        self.onOpenAsk = onOpenAsk
         self.onOpenChat = onOpenChat
     }
 
-    public init(store: BotStore, onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
-        self.init(feed: store.feed, composer: store.feedComposer, onOpenChat: onOpenChat)
+    /// `stores`: every computer this account owns; the Feed's posts come from `store`, the asks from all of them.
+    public init(store: BotStore, stores: [BotStore], attach: FeedAttach? = nil,
+                onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void,
+                onOpenChat: @escaping (_ chat: String, _ entry: String?) -> Void) {
+        self.init(feed: store.feed, composer: store.feedComposer, attach: attach, asks: stores.map { FeedAskSource(store: $0) },
+                  onOpenAsk: onOpenAsk, onOpenChat: onOpenChat)
     }
 
     public var body: some View {
         content
-            .background(Palette.background)
-            .safeAreaInset(edge: .bottom) {
-                if feed.phase != .needsUpdate { FeedComposerBar(composer: composer, onOpenChat: onOpenChat) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if feed.phase != .needsUpdate { FeedDock(composer: composer, onOpenChat: onOpenChat, attach: attach) }
             }
-            .task { await feed.load() }
+            .task { await load() }
             .alert("Feed", isPresented: Binding(get: { feed.notice != nil }, set: { if !$0 { feed.notice = nil } })) {
                 Button("OK") { feed.notice = nil }
             } message: { Text(feed.notice ?? "") }
+    }
+
+    /// The posts and every computer's asks, on appear and on pull to refresh.
+    @MainActor private func load() async {
+        let posts = feed
+        let owned = asks.map(\.feed)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await posts.load() }
+            for asking in owned { group.addTask { await asking.loadAsks() } }
+        }
     }
 
     @ViewBuilder
@@ -47,6 +69,7 @@ public struct FeedView: View {
     private var list: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                FeedAsksSection(sources: asks, onOpen: onOpenAsk)
                 FeedStoriesRow(feed: feed, onOpenChat: onOpenChat).padding(.bottom, 10)
                 if feed.posts.isEmpty {
                     note("Nothing new. Posts from your agents show up here.", systemImage: "sparkles")
@@ -59,7 +82,7 @@ public struct FeedView: View {
             }
             .padding(.vertical, 8)
         }
-        .refreshable { await feed.load() }
+        .refreshable { await load() }
         .scrollDismissesKeyboard(.interactively)
     }
 

@@ -51,14 +51,12 @@ private func bot(_ state: BotGuestState, id: String = "bg", owner: String? = "sa
     #expect(DecisionCardModel(botRequest: bot(.pending, owner: nil)).options.map(\.id) == ["allow", "deny"])
 }
 
-@Test func boardCountsPendingBots() {
-    let request = BoardComputer(id: "mac", hostName: "Mac", bots: [], entries: [:], botRequests: [bot(.pending)])
-    let model = BoardModel(computers: [request], now: now)
-    #expect(model.waiting == 1)
-    #expect(model.needsYou.first?.botRequest?.botId == "bg")
-    #expect(model.needsYou.first?.entry == nil)
-    // Nothing to open from the dock for it.
-    #expect(model.top == nil)
+@Test func yourTurnListsPendingBots() {
+    let request = FeedAskComputer(id: "mac", hostName: "Mac", bots: [:], asks: [], botRequests: [bot(.pending)])
+    let cards = FeedAskCards.cards(computers: [request])
+    #expect(cards.count == 1)
+    #expect(cards.first?.botRequest?.botId == "bg")
+    #expect(cards.first?.entry == nil)
 }
 
 private actor Calls {

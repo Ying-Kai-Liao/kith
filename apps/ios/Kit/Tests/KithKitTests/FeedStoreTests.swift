@@ -31,6 +31,7 @@ private final class FakeFeed: FeedHost, @unchecked Sendable {
         if let routeError { throw routeError }
         return routeAnswer
     }
+    func feedAsks() async throws -> FeedAsksAnswer { .init(asks: [], rev: 0, more: 0) }
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws { sent.append((botId, threadId, text)) }
     func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
 }
@@ -50,6 +51,11 @@ private func bot(_ id: String, group: [String] = []) -> Bot {
 @MainActor
 private func store(_ host: FakeFeed, chats: [Bot] = [], debounce: Duration = .milliseconds(20)) -> FeedStore {
     FeedStore(host: { host }, chats: { chats }, storyDebounce: debounce, pageSize: 2)
+}
+
+/// Polls until a debounced effect has happened; fixed sleeps flaked on the loaded CI simulator.
+@MainActor private func settle(_ until: () -> Bool) async throws {
+    for _ in 0..<500 where !until() { try await Task.sleep(for: .milliseconds(10)) }
 }
 
 @Suite @MainActor struct FeedStoreTests {
@@ -120,7 +126,9 @@ private func store(_ host: FakeFeed, chats: [Bot] = [], debounce: Duration = .mi
         await s.load()
         let base = host.storyCalls
         s.entryArrived(); s.entryArrived(); s.entryArrived()
-        try await Task.sleep(for: .milliseconds(150))
+        try await settle { host.storyCalls > base }
+        // Once it has fired, give a second refetch time to show up before checking there is none.
+        try await Task.sleep(for: .milliseconds(300))
         #expect(host.storyCalls == base + 1)
     }
 
@@ -195,7 +203,7 @@ private func store(_ host: FakeFeed, chats: [Bot] = [], debounce: Duration = .mi
         c.edit("book a table")
         await c.send()
         #expect(host.sent.isEmpty)
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle { c.target != nil }
         #expect(c.target == "otto")
         c.edit("book a table for two")
         #expect(c.target == nil)
@@ -206,7 +214,7 @@ private func store(_ host: FakeFeed, chats: [Bot] = [], debounce: Duration = .mi
         let host = FakeFeed()
         let c = composer(host, chats: [bot("main")])
         c.edit("hello")
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle { c.pick != nil }
         #expect(c.pick?.agent == "main" && c.pick?.fallback == true)
         #expect(c.canSend)
     }

@@ -93,8 +93,14 @@ private struct DebugHooks: ViewModifier {
     @State private var agentScreen: String?
     /// The share sheet demo shots (`share-sheet`, `share-link`).
     @State private var shareScreen: String?
+    /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
+    @State private var inviteScreen: String?
     /// The bot guest demo shots (`bots-people`, `bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
+    /// The person page demo shots (`person`, `person-paused`).
+    @State private var personScreen: String?
+    /// The You page demo shots (`you`, `usage`, `routines`): YouView opens the page itself.
+    @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
 
@@ -113,6 +119,21 @@ private struct DebugHooks: ViewModifier {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil)
+            }
+        }
+        .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
+            NavigationStack { YouView() }
+                .environment(app).environment(app.accounts).environment(app.account)
+        }
+        .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
+            if let screen = inviteScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                InviteSheet(store: store, people: PeopleStore.demo(), prefill: screen == "invite-agent" ? .agent("ada") : InvitePrefill(),
+                            created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
+            }
+        }
+        .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
+            if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                DemoPersonPage(store: store, paused: screen == "person-paused")
             }
         }
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
@@ -167,7 +188,7 @@ private struct DebugHooks: ViewModifier {
                     app.showSettings = true
                     try? await Task.sleep(for: .seconds(1.5))
                     app.openWidgets = true
-                case "chat", "mermaid", "news":
+                case "chat", "mermaid", "news", "fold":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
                     }
@@ -196,11 +217,14 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
+                case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
+                case "person", "person-paused": personScreen = screen
+                case "you", "usage", "routines": youScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
@@ -224,6 +248,8 @@ final class AppStore {
     private(set) var accounts: AccountStore
     /// The signed-in account's cloud; nil when signed out or the build has no cloud.
     private(set) var cloud: CloudClient?
+    /// This account's person chats; nil when signed out, without a cloud, or without a device key.
+    private(set) var personChats: PersonChatStore?
     private(set) var contextID: String
     /// Bumped by Start over so the whole UI is rebuilt, even though the local context keeps its id.
     private(set) var generation = 0
@@ -272,6 +298,7 @@ final class AppStore {
         }
         #endif
         (accounts, cloud) = Self.makeAccounts(storage, session: session)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
     }
 
     var storage: SharedStore.Context { accounts.storage }
@@ -300,6 +327,7 @@ final class AppStore {
         marketplace = nil
         guestPrompt = nil
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
         BotsWidgetFeed.reset()
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -314,6 +342,7 @@ final class AppStore {
         // Retire its stores first: a retiring store saves its cache one last time.
         switchAccount(to: account.userID)
         SharedStore.Context(accountID: userID).erase()
+        PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
     }
 
     /// Settings → Start over: signs out of every account and forgets every computer, key and cache
@@ -324,7 +353,10 @@ final class AppStore {
         accounts.retire()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
-        for id in userIDs { SharedStore.Context(accountID: id).erase() }
+        for id in userIDs {
+            SharedStore.Context(accountID: id).erase()
+            PersonChatFile.erase(contextID: SharedStore.Context(accountID: id).id)
+        }
         let storage = SharedStore.Context(accountID: nil)
         storage.erase()
         storage.bots = []
@@ -337,6 +369,7 @@ final class AppStore {
         marketplace = nil
         contextID = storage.id
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
         generation += 1
         BotsWidgetFeed.reset()
         WidgetCenter.shared.reloadAllTimelines()
@@ -445,6 +478,12 @@ final class AppStore {
         inviteJoin = nil
     }
 
+    /// Person chats need the account's cloud and this device's keys; the local (signed-out) context has none.
+    private static func makePersonChats(_ storage: SharedStore.Context, cloud: CloudClient?) -> PersonChatStore? {
+        guard let cloud, let userId = storage.accountID, let identity = try? DeviceIdentity.load(context: storage) else { return nil }
+        return PersonChatStore(cloud: cloud, sealer: PersonChatCodec(identity: identity, userId: userId), disk: PersonChatFile(contextID: storage.id))
+    }
+
     private static func makeAccounts(_ storage: SharedStore.Context, session: AccountSession) -> (AccountStore, CloudClient?) {
         let identity = storage.accountID == nil ? nil : try? DeviceIdentity.load(context: storage)
         let cloud = session.cloudClient(for: storage.accountID, identity: identity)
@@ -471,7 +510,7 @@ final class AppStore {
             // Signed in: make this iPhone known to the account, then list its computers.
             Task { [weak accounts] in
                 do {
-                    try await cloud.registerDevice(name: UIDevice.current.name, platform: .ios)
+                    try await cloud.registerDevice(name: UIDevice.current.name, platform: .ios, userId: storage.accountID)
                 } catch let error as CloudError where !error.isTransient {
                     accounts?.lastError = error.localizedDescription
                 } catch {

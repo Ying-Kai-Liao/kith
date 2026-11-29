@@ -645,6 +645,10 @@
       "doc": "The owner's chats with an agent entry in the last three hours, newest first.",
       "fields": { "stories": "[Story]" }
     },
+    "FeedAsks": {
+      "doc": "The owner's open asks: Permission entries that wait on the owner now, oldest first, at most 50, shaped as the owner's event stream shapes them (canAnswer set). rev is the host rev read before the entries; more counts the asks past the 50. The app applies the entry events it gets on top, by rev.",
+      "fields": { "asks": "[Entry]", "rev": "int", "more": "int" }
+    },
     "FeedRoute": {
       "doc": "The agent the text fits best, why, and up to two others to pick instead.",
       "fields": { "agent": "string", "why": "string", "others": "[string]" }
@@ -1086,6 +1090,12 @@
       "who": ["owner"],
       "params": {},
       "result": "Stories"
+    },
+    "feedAsks": {
+      "doc": "The owner's open asks for the Feed's \"your turn\" cards: pending cards the owner answers, oldest first, at most 50, with the host rev they were read at. There is no event of its own: entry events keep the list current. A host from before the your-turn package refuses it.",
+      "who": ["owner"],
+      "params": {},
+      "result": "FeedAsks"
     },
     "feedRoute": {
       "doc": "Which agent the text fits best, for the Feed's box with no tag. A host from before the route package refuses it.",

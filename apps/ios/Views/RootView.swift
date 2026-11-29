@@ -14,6 +14,14 @@ struct RootView: View {
     @State private var welcomed = false
     /// A call the person accepted, until its voice call ends.
     @State private var answered: AnsweredCall?
+    /// Crew, Feed or Work: each keeps its own navigation stack.
+    @State private var homeTab: HomeTab = {
+        #if DEBUG
+        if DemoScreens.name == "feed" { return .feed }
+        if DemoScreens.name == "work" { return .work }
+        #endif
+        return .crew
+    }()
 
     /// The open bot, as a NavigationStack path.
     private var path: Binding<[BotReference]> {
@@ -139,16 +147,30 @@ struct RootView: View {
         }
     }
 
-    /// Home is one stack: Crew, with a chat pushed over it. Usage, Extensions, Computers and Settings are sheets from
-    /// the profile menu; opening a bot (notification, widget, link) pushes its chat.
+    /// Home is three places, each with its own stack: Crew, with a chat pushed over it, Feed and Work. Usage, Extensions,
+    /// Computers and Settings are sheets from the profile menu; opening a bot (notification, widget, link) pushes its chat.
     private var tabs: some View {
-        NavigationStack(path: path) {
-            BotListView()
-                .navigationDestination(for: BotReference.self) { ref in
-                    ChatScreen(ref: ref)
-                }
+        ZStack {
+            NavigationStack(path: path) {
+                BotListView(tab: $homeTab)
+                    .navigationDestination(for: BotReference.self) { ref in
+                        if let contactId = PersonChatRoute.contactId(of: ref) {
+                            PersonChatScreen(contactId: contactId)
+                        } else {
+                            ChatScreen(ref: ref)
+                        }
+                    }
+            }
+            .personChats(app.personChats)
+            .tint(Palette.text)
+            .opacity(homeTab == .crew ? 1 : 0)
+            .allowsHitTesting(homeTab == .crew)
+            .accessibilityHidden(homeTab != .crew)
+            if homeTab == .feed { HomeFeedStack(tab: $homeTab) }
+            if homeTab == .work { HomeWorkStack(tab: $homeTab) }
         }
-        .tint(Palette.text)
+        // A chat opened from a notification, widget or link is in Crew.
+        .onChange(of: accounts.selection) { _, new in if new != nil { homeTab = .crew } }
     }
 
     // MARK: incoming calls
