@@ -516,7 +516,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -537,7 +537,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -560,7 +560,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -580,11 +580,39 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty(), "reopening keeps the new table");
+    }
+
+    #[test]
+    fn schema_twenty_two_adds_work_items_and_the_topic_column_to_a_v21_database() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let s = Store::open(&db).unwrap();
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(
+                "DROP INDEX entries_topic; ALTER TABLE entries DROP COLUMN topic_id;
+                 DROP TABLE work_items; DROP TABLE work_members; UPDATE kv SET v = '21' WHERE k = 'schema';
+                 INSERT INTO bots(id, rev, config) VALUES('b', 1, '{}');
+                 INSERT INTO entries(id, bot_id, rev, kind, turn, data, created_at, updated_at)
+                 VALUES('old', 'b', 2, 'user', 1, '{}', 1, 1);",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
+        assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
+        let item = s.create_work_item("Launch", None, "b", "owner").unwrap();
+        assert_eq!(s.work_members(&item.id), ["b"]);
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert!(s.work_item(&item.id).is_some(), "reopening keeps the new tables");
     }
 }

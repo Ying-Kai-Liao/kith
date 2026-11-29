@@ -78,6 +78,7 @@ impl Store {
         c.query_row(&format!("SELECT {COLS} FROM work_items WHERE id = ?1"), [id], row_item).optional().ok().flatten()
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "the reads package (workItems) calls it"))]
     /// The items named in `ids`, in one read; an unknown id is left out.
     pub fn work_items_by_ids(&self, ids: &[&str]) -> Vec<WorkItem> {
         let c = self.db.locked();
@@ -103,6 +104,7 @@ impl Store {
         Ok(added == 1)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "the reads package (workItems) calls it"))]
     /// The agents in the item, in the order they joined.
     pub fn work_members(&self, item: &str) -> Vec<String> {
         let c = self.db.locked();
@@ -143,5 +145,12 @@ impl Store {
         .optional()
         .ok()
         .flatten()
+    }
+
+    /// How many items exist, for tests.
+    #[cfg(test)]
+    pub fn work_item_count_for_test(&self) -> i64 {
+        let c = self.db.locked();
+        c.query_row("SELECT COUNT(*) FROM work_items", [], |r| r.get(0)).unwrap_or(-1)
     }
 }

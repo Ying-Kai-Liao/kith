@@ -20,3 +20,4 @@ pub mod status;
 pub mod tasks;
 pub mod topics;
 pub mod uploads;
+pub mod work_route;

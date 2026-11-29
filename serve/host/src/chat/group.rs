@@ -1031,6 +1031,7 @@ mod tests {
             data: json!({"text": text}),
             created_at: 0,
             updated_at: 0,
+            topic_id: None,
         }
     }
 

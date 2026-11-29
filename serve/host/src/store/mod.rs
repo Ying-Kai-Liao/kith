@@ -45,9 +45,9 @@ pub use room_people::Stay;
 pub use room_secrets::{RoomSecret, SecretTo};
 pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
-pub use work::WorkItem;
 #[cfg(test)]
 pub use suspended::Moved;
+pub use work::clean_title as clean_work_title;
 
 use crate::LockExt;
 use anyhow::Result;

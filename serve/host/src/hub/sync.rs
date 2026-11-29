@@ -57,6 +57,13 @@ impl Hub {
         });
         v["lastSummary"] = summary.map(|(t, _)| crate::agent::acp::truncate(&t, 280)).into();
         v["lastAt"] = last.map_or(cfg.created_at, |l| l.at).into();
+        // The work item the agent last spoke in (the owner's chip default); never on an invitee's chat or a room's row.
+        if cfg.person.is_none()
+            && !cfg.is_group()
+            && let Some(item) = self.store.current_topic(&cfg.id).and_then(|id| self.store.work_item(&id))
+        {
+            v["currentTopic"] = json!({"id": item.id, "title": item.title});
+        }
         // The chat of a bot guest: the apps tag it and show it read-only. Absent for every other row.
         if let Some(g) = cfg.person.as_deref().and_then(|p| self.store.bot_guest_of_person(p)) {
             let owner_name = g.owner_person.as_deref().and_then(|p| self.store.person(p)).map(|p| p.name);

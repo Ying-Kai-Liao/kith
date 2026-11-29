@@ -148,8 +148,17 @@ impl Store {
         let turn: i64 =
             tx.query_row("SELECT COALESCE(MAX(turn), 0) FROM entries WHERE bot_id = ?1", [room], |r| r.get(0))?;
         let id = uuid::Uuid::new_v4().to_string();
-        let (entry, _) =
-            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::User, turn + 1, data, now_ms(), Some(origin), None)?;
+        let (entry, _) = insert_entry_in(
+            &tx,
+            &id,
+            &Lane::main(room),
+            EntryKind::User,
+            turn + 1,
+            data,
+            now_ms(),
+            Some(origin),
+            None,
+        )?;
         tx.commit()?;
         Ok(Some(entry))
     }
@@ -247,7 +256,8 @@ impl Store {
             return Ok(None);
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let (entry, _) = insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
+        let (entry, _) =
+            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
         tx.execute(
             "INSERT INTO room_people(room, person, joined_gen, left_gen) VALUES(?1, ?2, ?3, NULL)",
             params![room, under, entry.seq],
@@ -281,7 +291,8 @@ impl Store {
             return Ok(None);
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let (entry, _) = insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
+        let (entry, _) =
+            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
         let ended = tx.execute(
             "UPDATE room_people SET left_gen = ?3 WHERE room = ?1 AND left_gen IS NULL
              AND person IN (SELECT value FROM json_each(?2))",
@@ -450,7 +461,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert!(s.join_room_person("r", "ben", &line("personJoined")).unwrap().is_some());
         let _ = std::fs::remove_dir_all(dir);
     }

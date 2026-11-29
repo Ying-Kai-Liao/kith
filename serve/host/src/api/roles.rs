@@ -375,6 +375,10 @@ pub fn may_see_summary(person: Option<&str>, audience: &str) -> bool {
 fn hide_foreign_summary(person: &str, e: &mut Value) {
     // Who prompted an entry is the owner's to see (`prompter`): every entry an invitee is shown comes through here.
     crate::prompter::strip(e);
+    // Work items are the owner's: which one an entry belongs to is not shown to an invitee.
+    if let Some(o) = e.as_object_mut() {
+        o.remove("topicId");
+    }
     let Some(thread) = e["data"]["thread"].as_object_mut() else { return };
     let audience = thread.remove("summaryAudience");
     if !audience.as_ref().and_then(Value::as_str).is_some_and(|a| may_see_summary(Some(person), a)) {

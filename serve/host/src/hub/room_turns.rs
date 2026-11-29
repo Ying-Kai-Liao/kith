@@ -26,13 +26,26 @@ impl Hub {
     /// The owner's own message in `lane`. In a group it is stamped with the room's gen, read under the membership lock in
     /// the same step as the append (as a person's post is, `commit_room_post`), so a turn later reads it by where it
     /// stands: written with people in the room or not (rule 3).
+    #[cfg(test)]
     pub fn add_owner_post(&self, lane: &Lane, turn: i64, data: &Value, group: bool) -> Option<Entry> {
+        self.add_owner_post_in(lane, turn, data, group, None)
+    }
+
+    /// [`Self::add_owner_post`] under the work item `topic` the owner chose (`None`: plain chat).
+    pub fn add_owner_post_in(
+        &self,
+        lane: &Lane,
+        turn: i64,
+        data: &Value,
+        group: bool,
+        topic: Option<String>,
+    ) -> Option<Entry> {
         if !group {
-            return self.add_entry(lane, EntryKind::User, turn, data);
+            return self.add_entry_topic(lane, EntryKind::User, turn, data, None, topic);
         }
         let _members = membership_lock();
         let room_gen = self.store.room_gen(&lane.chat);
-        self.add_entry_from(lane, EntryKind::User, turn, data, Some(room_gen))
+        self.add_entry_topic(lane, EntryKind::User, turn, data, Some(room_gen), topic)
     }
 
     /// Whether the actor `key` still has a turn in the registry (a revoke takes an ended one out first).
