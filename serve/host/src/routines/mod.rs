@@ -14,12 +14,18 @@ mod core_runs_tests;
 mod launch_turn_e2e_tests;
 pub(crate) mod run_door;
 mod runner;
+mod sched_launch;
+#[cfg(test)]
+#[cfg(unix)]
+mod sched_turn_e2e_tests;
 mod schedule;
 #[cfg(test)]
 mod schedule_golden;
 pub mod switch;
 #[cfg(test)]
 mod switch_tests;
+#[cfg(all(test, unix))]
+mod wake_launch_tests;
 pub use runner::start;
 pub use schedule::Trigger;
 

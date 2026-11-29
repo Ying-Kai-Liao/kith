@@ -72,6 +72,23 @@ pub fn for_chat(agent: &str, person: Option<&str>) -> Result<PathBuf> {
     make(&root().context("no home folder")?, agent, person)
 }
 
+/// The outbox of one scheduled run (`<machine>/outbox/sched-AGENT-JOB-NS/`), as `kith-sched`'s `run_outbox` made it: the run
+/// leaves what it sends with `kith-send` here and who it is for is in `<run>.json` beside it, out of the run's reach.
+pub fn for_schedule(agent: &str, job: &Value, person: Option<&str>) -> Result<PathBuf> {
+    let root = root().context("no home folder")?;
+    let id = job["id"].as_str().unwrap_or_default();
+    let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let run = clean(&format!("sched-{agent}-{id}-{ns}"));
+    let dir = root.join(&run);
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let meta = json!({"agent": agent, "person": person, "via": "schedule", "job": id, "cron": job["cron"], "at": at});
+    let tmp = root.join(format!(".{run}.json.tmp"));
+    std::fs::write(&tmp, meta.to_string())?;
+    std::fs::rename(&tmp, root.join(format!("{run}.json")))?;
+    Ok(dir)
+}
+
 fn make(root: &Path, agent: &str, person: Option<&str>) -> Result<PathBuf> {
     // A hash, so no two people's chats can ever share a folder however their ids are spelled.
     let who = files::digest_hex(&Sha256::digest(format!("{agent}\0{}", person.unwrap_or("\0owner"))));
@@ -281,8 +298,11 @@ fn post(
             {
                 data["richCard"] = card;
             }
-            hub.add_entry_once(&id, &Lane::main(chat), EntryKind::Agent, &data)?;
+            let (entry, added) = hub.add_entry_once(&id, &Lane::main(chat), EntryKind::Agent, &data)?;
             snapshots.iter_mut().for_each(files::Snapshot::commit);
+            if added {
+                feed_posts(hub, chat, meta, &entry, &id, &text, &data, &snapshots);
+            }
         }
     } else if chat.is_none() {
         tracing::info!(run, agent = meta.agent, "run outbox item dropped: the person has no app chat with the agent");
@@ -294,6 +314,52 @@ fn post(
     }
     std::fs::remove_file(&at)?;
     Ok(())
+}
+
+/// The Feed's side of an item that just landed: a scheduled run's text is its job's card, and each html file is a page.
+#[allow(clippy::too_many_arguments, reason = "one fact, as the entry and the item have it")]
+fn feed_posts(
+    hub: &Hub,
+    chat: &str,
+    meta: &Meta,
+    entry: &crate::store::Entry,
+    id: &str,
+    text: &str,
+    data: &Value,
+    snapshots: &[files::Snapshot],
+) {
+    let person = meta.person.as_deref();
+    if meta.via == "schedule"
+        && let Some(job) = &meta.job
+    {
+        let file = snapshots.first().map(|s| json!({"type": "file", "file": s.meta}));
+        let kind = if file.is_some() {
+            "file"
+        } else if data.get("richCard").is_some() {
+            "news"
+        } else {
+            "plain"
+        };
+        crate::feed::host::run_post(
+            hub,
+            crate::feed::host::RunFact {
+                chat,
+                person,
+                agent: Some(&meta.agent),
+                entry: Some(&entry.id),
+                key: format!("job:{job}"),
+                name: &rich_card::job_name(job),
+                text,
+                ok: true,
+                attachment: file,
+                kind: Some(kind),
+                fact_at: entry.created_at,
+                fact_id: id.to_owned(),
+            },
+        );
+    }
+    let shared: Vec<_> = snapshots.iter().map(|s| &s.meta).collect();
+    crate::feed::host::page_posts(hub, chat, person, Some(&meta.agent), &entry.id, &shared);
 }
 
 fn outbox(meta: &Meta, sender: &str) -> Value {
@@ -352,7 +418,7 @@ pub fn set_schedule_messages(store: &crate::store::Store, person: Option<&str>, 
     if on { store.kv_delete(&key) } else { store.kv_set(&key, "off") }
 }
 
-// Unix-only until windows-owner W2b: uses std::os::unix / UnixListener / libc.
+// Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;

@@ -71,7 +71,11 @@ pub fn caller_env() -> serde_json::Map<String, Value> {
 pub fn ask(folders: &Paths, method: &str, params: &Value) -> Option<Value> {
     match kith_core::reach(folders, method, params, true) {
         kith_core::Reached::Answered(answer) => Some(answer),
-        _ => None,
+        other => {
+            // A test that expected an answer shows why it got none.
+            eprintln!("core_front::ask {method}: {other:?}");
+            None
+        }
     }
 }
 
@@ -162,6 +166,12 @@ pub struct TestDaemon(kith_core::Daemon);
 impl TestDaemon {
     pub fn stop(self) {
         self.0.stop();
+    }
+
+    /// The `turns` rows of a conversation: (id, state). Unix only: its callers are the real-core wake tests (a Unix socket daemon).
+    #[cfg(unix)]
+    pub fn turns(&self, conversation: &str) -> Vec<(i64, String)> {
+        self.0.turns_of_for_test(conversation).expect("the turns")
     }
 
     /// The holder's first hello, for a test core that has none: the claims wait for it.

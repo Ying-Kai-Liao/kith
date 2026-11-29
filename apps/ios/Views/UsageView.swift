@@ -2,23 +2,27 @@ import KithKit
 import KithUI
 import SwiftUI
 
-/// Usage limits (opened from the State tab): one grouped card per provider, a row per limit with its own bar; then, for
-/// the computer's owner, what agents and your own sessions cost at API prices and each agent's monthly limit.
+/// Usage (You > Usage): plan meters first, one grouped card per provider with a row per limit; then, for the
+/// computer's owner, this calendar month's cost at API prices, Agents | People.
 struct UsageView: View {
     @Environment(BotStore.self) private var model
     @State private var collapsed: Set<String> = []
+    /// Each account's windows (host fact 0.1); nil until the host answers, or when it can't (older host, not the owner).
+    @State private var harness: [HarnessAccount]?
+    private var meters: PlanMeters { PlanMeters(model.usage, accounts: harness) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 22) {
-                    ForEach(model.usage.providers) { provider in
-                        ProviderCard(provider: provider, collapsed: Binding(
-                            get: { collapsed.contains(provider.id) },
-                            set: { if $0 { collapsed.insert(provider.id) } else { collapsed.remove(provider.id) } }
+                    // Plan meters first, one set per account.
+                    ForEach(meters.accounts) { account in
+                        ProviderCard(provider: account.provider, readAt: account.readAt, collapsed: Binding(
+                            get: { collapsed.contains(account.id) },
+                            set: { if $0 { collapsed.insert(account.id) } else { collapsed.remove(account.id) } }
                         ))
                     }
-                    if model.usage.providers.isEmpty {
+                    if meters.accounts.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "chart.bar").font(.system(size: 40)).foregroundStyle(Palette.tertiary)
                             Text(model.isOwner ? "No plan limits yet." : "No usage information yet.").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
@@ -40,12 +44,27 @@ struct UsageView: View {
             }
         }
         .background(Palette.background)
-        .refreshable { await model.refreshUsage() }
+        .task { await loadAccounts() }
+        .refreshable {
+            await model.refreshUsage()
+            await loadAccounts()
+        }
+    }
+}
+
+extension UsageView {
+    /// An answer that fails keeps what is shown: the provider sets stand in until the host reads the accounts.
+    private func loadAccounts() async {
+        if let demo = DemoScreens.meterAccounts { harness = demo; return }
+        guard model.isOwner, let client = model.client else { return }
+        if let answer = try? await client.accounts() { harness = answer.accounts }
     }
 }
 
 private struct ProviderCard: View {
     let provider: UsageProvider
+    /// When the host read this account's windows (per-account meters); nil for the provider-wide set.
+    var readAt: Date?
     @Binding var collapsed: Bool
     @AppStorage(SharedStore.usageIconStyleKey, store: UserDefaults(suiteName: SharedStore.appGroup))
     private var usageIconStyle = UsageIconStyle.character.rawValue
@@ -73,38 +92,30 @@ private struct ProviderCard: View {
                     if let top = provider.tightest { limitRow(top.label, top.percent, top.resetsShort()) }
                 } else {
                     ForEach(provider.windows) { w in limitRow(w.label, w.percent, w.resetsShort()) }
-                    infoRow("Source", source)
-                    infoRow("Updated", Date(milliseconds: provider.updatedAt).formatted(date: .abbreviated, time: .shortened))
+                    // One footer for every provider: when it was read, always relative.
+                    infoRow("Updated", PlanMeters.readLabel(readAt ?? Date(milliseconds: provider.updatedAt)))
                 }
             }
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
-    private var source: String {
-        switch provider.source {
-        case "claude": "Claude Code"
-        case "statusline": "Claude Code status line"
-        case "agent": "A running bot"
-        case "sessions": "Codex sessions"
-        default: provider.source
-        }
-    }
-
     /// The name, "NN% · resets …", and a 6 pt bar.
     private func limitRow(_ label: String, _ percent: Double, _ reset: String?) -> some View {
         let pct = Int(percent.rounded())
+        // Red always comes with a word (DESIGN.md): at 90% or more the bar turns red and the line says so.
+        let nearly = pct >= 90
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
                 Spacer(minLength: 8)
-                Text(reset.map { "\(pct)% · \($0)" } ?? "\(pct)%")
-                    .font(.footnote.monospacedDigit()).foregroundStyle(Palette.secondary)
+                Text([ "\(pct)%", nearly ? "almost used up" : nil, reset ].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(nearly ? Palette.danger : Palette.secondary)
             }
             Capsule().fill(Palette.accentDim).frame(height: 6)
                 .overlay(alignment: .leading) {
                     GeometryReader { geo in
-                        Capsule().fill(Palette.text).frame(width: geo.size.width * min(max(percent, 0), 100) / 100)
+                        Capsule().fill(nearly ? Palette.danger : Palette.text).frame(width: geo.size.width * min(max(percent, 0), 100) / 100)
                     }
                 }
         }

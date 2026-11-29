@@ -43,7 +43,10 @@ public struct KithSwitch: ToggleStyle {
                             Circle().fill(configuration.isOn && onTint == nil ? Palette.onAccent : .white).padding(2)
                         }
                 }
+                // A 44 pt hit area; the negative padding keeps the row's layout unchanged.
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
+                .padding(.vertical, -11)
                 .opacity(isEnabled ? 1 : 0.4)
             }
             .buttonStyle(.plain)
@@ -169,23 +172,28 @@ public extension ButtonStyle where Self == SecondaryButtonStyle {
 
 // MARK: - Spinner
 
-/// Loading indicator: a thin arc that turns.
+/// Loading indicator: one soft dot that slowly grows and shrinks.
 public struct Spinner: View {
     var size: CGFloat
-    @State private var turning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(size: CGFloat = 14) { self.size = size }
 
     public var body: some View {
-        Circle()
-            .trim(from: 0, to: 0.7)
-            .stroke(Palette.secondary, style: StrokeStyle(lineWidth: max(1.5, size / 9), lineCap: .round))
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(turning ? 360 : 0))
-            .animation(reduceMotion ? nil : .linear(duration: 0.8).repeatForever(autoreverses: false), value: turning)
-            .onAppear { turning = true }
-            .accessibilityLabel("Loading")
+        // Scale and opacity come from the clock, so no animation is attached to the view and
+        // layout changes around it can't make it slide.
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            // 0 to 1 and back over a 1.4 s loop, eased like a breath.
+            let breath = reduceMotion ? 1 : (1 - cos(t / 1.4 * 2 * .pi)) / 2
+            Circle()
+                .fill(Palette.secondary)
+                .frame(width: size * 0.6, height: size * 0.6)
+                .scaleEffect(0.65 + 0.35 * breath)
+                .opacity(reduceMotion ? 1 : 0.45 + 0.55 * breath)
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Loading")
     }
 }
 
@@ -384,10 +392,13 @@ public struct SegmentedChoice<ID: Hashable>: View {
                         .padding(.vertical, 8)
                         .background {
                             if on {
-                                Capsule().fill(Palette.background).matchedGeometryEffect(id: "thumb", in: thumb)
+                                Capsule().fill(Palette.raised).matchedGeometryEffect(id: "thumb", in: thumb)
                             }
                         }
-                        .contentShape(Capsule())
+                        // A 44 pt hit area around the thumb, without moving the track.
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -440,7 +451,10 @@ public struct TabChoice<ID: Hashable>: View {
                         .background {
                             if on { Capsule().fill(Palette.bubbleAgent).matchedGeometryEffect(id: "pill", in: pill) }
                         }
-                        .contentShape(Capsule())
+                        // A 44 pt hit area around the pill, without moving the row.
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -6)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -476,7 +490,9 @@ public struct ChoiceList<ID: Hashable>: View {
                             .foregroundStyle(Palette.text)
                             .opacity(option.id == selection ? 1 : 0)
                     }
+                    .padding(.vertical, 11)
                     .contentShape(Rectangle())
+                    .padding(.vertical, -11)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(option.id == selection ? .isSelected : [])
@@ -648,7 +664,11 @@ public struct SearchField: View {
             TextField(prompt, text: $text).textFieldStyle(.plain).plainTextInput()
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.tertiary)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Palette.tertiary)
+                        .padding(14)
+                        .contentShape(Rectangle())
+                        .padding(-14)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -687,7 +707,9 @@ public struct Disclosure<Label: View, Content: View>: View {
                         .foregroundStyle(Palette.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
+                .padding(.vertical, -11)
             }
             .buttonStyle(.plain)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")

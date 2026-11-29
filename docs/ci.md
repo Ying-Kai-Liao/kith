@@ -47,7 +47,7 @@ A PR gets one group per ref, so a re-push cancels its older run. Pushes to main 
 
 ## Windows clippy on a Mac
 
-The `windows` job used to clippy one crate per step, so the first failing crate hid the rest and each fix cost a CI round (about 40 minutes). `scripts/ci/windows-clippy.sh` now holds the whole Windows clippy list (the all-targets crates in one `cargo clippy -p ... --all-targets` call, `kith-serve --bins` in a second, both `--locked -D warnings`), runs both even when the first fails, and names every failed group. The job runs it as its first cargo step; the later steps only test and build. The script is the source of truth for the list: a new crate that CI builds on Windows is added there.
+The `windows` job used to clippy one crate per step, so the first failing crate hid the rest and each fix cost a CI round (about 40 minutes). `scripts/ci/windows-clippy.sh` now holds the whole Windows clippy list (the all-targets crates in one `cargo clippy -p ... --all-targets` call, `kith-serve --all-targets` in a second, both `--locked -D warnings`), runs both even when the first fails, and names every failed group. The job runs it as its first cargo step; the later steps only test and build. The script is the source of truth for the list: a new crate that CI builds on Windows is added there.
 
 **When:** any change to a Windows-built crate (kith-holder, kith-winsys, kith-core, kith-api, kith-kernel, kith-stub, kith-attach, kith-serve) or to a `cfg(windows)` / `cfg(not(unix))` path. Run it once before pushing; it replaces a CI round.
 
@@ -63,6 +63,10 @@ It cross-checks through `cargo xwin clippy` (C build scripts such as kith-core's
 - `cargo install --locked cargo-xwin`
 - `rustup target add x86_64-pc-windows-msvc` in `serve/` (the toolchain pinned by `serve/rust-toolchain.toml`)
 - the script sets `XWIN_ACCEPT_LICENSE=1` (accepts the Microsoft CRT/SDK license; approved) and `CC=/usr/bin/cc` for host build scripts.
+
+The `windows` path filter in `ci.yml` (second `filters: |` block) must cover every path that builds into those crates: each crate's source, its path dependencies (transitively), build scripts, `include_str!` targets outside the crate, the toolchain pin, the script and the workflow. `scripts/ci/windows-filter-check.sh` (a step in kernel shard 1) derives that set from `windows-clippy.sh --list-crates` and each `Cargo.toml`'s path dependencies, and fails naming any path the filter misses. When you add a Windows crate to the script or a path dependency to one, the check tells you which line to add to the filter.
+
+The same check also covers `windows-e2e.yml`: its `on.pull_request.paths` must include every crate `scripts/package-windows.sh` builds (the packages in `scripts/windows-exes.txt`; a pending one with no crate yet is skipped) and their path dependencies (transitively), plus the staging and packaging scripts and the toolchain pin. Otherwise a `core/runtime` PR would skip the e2e.
 
 Output goes to its own target dir, `serve/host/target-xwin` (override with `WINCLIPPY_TARGET_DIR`), so it never invalidates the Mac build cache. A second run reuses it.
 
