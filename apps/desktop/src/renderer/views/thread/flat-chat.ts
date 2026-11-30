@@ -4,7 +4,7 @@ import { isTask } from '../../../shared/tasks.ts'
 import { foldTopics } from '../../../shared/topics.ts'
 import type { Topic } from '../../../shared/topics.ts'
 import { groupExchanges, type BotExchange } from './bot-exchange.ts'
-import { groupOthers, isRun, isWake, type OthersRun } from './others-run.ts'
+import { classifyPrompt, groupOthers, isRun, isWake, type OthersRun } from './others-run.ts'
 
 export type ChatItem =
   | { id: string; kind: 'separator'; date: number }
@@ -107,7 +107,8 @@ export function buildChat(entries: Entry[], endings: Conversation[] = [], fold =
       continue
     }
     // In a group each bot is its own author.
-    const author = e.kind === 'user' ? (e.data.sender?.botId ? `bot:${e.data.sender.botId}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
+    const prompted = e.kind === 'user' ? classifyPrompt(e) : null
+    const author = e.kind === 'user' ? (e.data.sender?.botId ? `bot:${e.data.sender.botId}` : prompted?.by === 'other' ? `prompter:${prompted.who.kind}:${prompted.who.name ?? ''}` : 'user') : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind
     out.push({ id, kind: 'entry', entry: e, groupStart: author !== lastAuthor })
     lastAuthor = author === 'user' || e.kind === 'agent' || e.kind === 'user' ? author : null
     lastDate = at

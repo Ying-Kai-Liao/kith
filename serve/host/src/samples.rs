@@ -21,8 +21,9 @@ const JOB: &str = "sample-daily-brief";
 const BY_ENTRY: [&str; 5] =
     ["respondPermission", "provideSecret", "connectorRequestFinish", "editHandoff", "keepConversation"];
 /// Methods that change a chat's jobs, routines or settings by its id.
-const BY_CHAT: [&str; 8] = [
+const BY_CHAT: [&str; 9] = [
     "kithSchedule",
+    "kithScheduleSave",
     "routines",
     "saveRoutine",
     "setRoutineEnabled",

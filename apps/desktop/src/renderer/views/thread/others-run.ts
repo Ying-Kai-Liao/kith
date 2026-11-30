@@ -2,11 +2,42 @@ import type { Entry } from '../../../shared/models.ts'
 import { plainFirstLine } from '../../../shared/topics.ts'
 import { peerOf, type BotExchange, type ChatSlot } from './bot-exchange.ts'
 
-/** Who prompted a user message, for the fold: Kai himself (the app, a terminal at his Mac), someone else, or unknown (old data). */
+/** Someone other than Kai who prompted a user message; `name` is the job (schedule), the agent's id or the person. */
+export interface Prompter {
+  kind: 'manager' | 'schedule' | 'agent' | 'person'
+  name?: string
+}
+
+export type PromptedBy = { by: 'mine' } | { by: 'other'; who: Prompter } | { by: 'unknown' }
+
+const SCHEDULED = /^scheduled:\s*(.+)$/i
+
+/**
+ * Who prompted a user entry: Kai himself (the app, a terminal at his Mac), someone else, or unknown (old data). An
+ * entry from before the host stamped `prompter` falls back on its thread's `originLabel` ("scheduled: <job>").
+ */
+export function classifyPrompt(e: Entry): PromptedBy {
+  const p = e.data.prompter
+  if (p?.kind) {
+    if (p.kind === 'app' || p.kind === 'terminal') return { by: 'mine' }
+    const kind = (['manager', 'schedule', 'agent'].includes(p.kind) ? p.kind : 'person') as Prompter['kind']
+    return { by: 'other', who: { kind, name: p.name } }
+  }
+  const job = SCHEDULED.exec(e.data.thread?.originLabel?.trim() ?? '')?.[1]
+  return job ? { by: 'other', who: { kind: 'schedule', name: job.trim() } } : { by: 'unknown' }
+}
+
+/** Who prompted a user message, for the fold. */
 export function promptedBy(e: Entry): 'mine' | 'other' | 'unknown' {
-  const kind = e.data.prompter?.kind
-  if (!kind) return 'unknown'
-  return kind === 'app' || kind === 'terminal' ? 'mine' : 'other'
+  return classifyPrompt(e).by
+}
+
+/** Who started a message that is not Kai's, in words: an agent by its name (`agentName`), a schedule by its job. */
+export function prompterWords(who: Prompter, agentName?: string): string {
+  if (who.kind === 'agent') return agentName || 'Another agent'
+  if (who.kind === 'schedule') return who.name || 'A schedule'
+  if (who.kind === 'manager') return 'A flow manager'
+  return who.name || 'A guest'
 }
 
 /** The words of a wake notice (host `cards/resume.rs`, its "[kith wake <run>] " head already stripped). */
@@ -129,9 +160,9 @@ export function summarize(run: OthersRun): OthersSummary {
       replies++
       face = p.entry.data.author ?? p.entry.botId
     } else if (p.kind === 'prompt') {
-      const k = p.entry.data.prompter!
-      const kind = (['manager', 'schedule', 'agent'].includes(k.kind) ? k.kind : 'person') as Who['kind']
-      who.set(`${kind}:${k.name ?? ''}`, { kind, name: k.name })
+      const c = classifyPrompt(p.entry)
+      const k = c.by === 'other' ? c.who : { kind: 'person' as const, name: undefined }
+      who.set(`${k.kind}:${k.name ?? ''}`, { kind: k.kind, name: k.name })
       topic(topicOf(p.entry, p.entry.data.text))
     } else {
       for (const x of p.exchanges) {
