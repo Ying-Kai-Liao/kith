@@ -13,6 +13,7 @@ use super::card;
 use super::people_json;
 use super::requests;
 use super::revoke::{self, Life};
+use super::rooms;
 use super::secret_closing::{self, Target};
 use super::secret_writes;
 use super::store;
@@ -54,6 +55,8 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.clearTemp"
             | "people.retired"
             | "people.agentAccess"
+            | "people.roomGrant"
+            | "people.agentGroups"
             | "people.requests"
             | "people.approve"
             | "people.deny"
@@ -302,6 +305,7 @@ fn removal_only(method: &str, params: &Value) -> bool {
                 | "people.helper"
                 | "people.job"
                 | "people.agentAccess"
+                | "people.roomGrant"
                 | "people.secretShare"
         ))
 }
@@ -375,7 +379,10 @@ fn resolve(core: &mut Core, c: &Ctx, params: &Value) -> Result<Value> {
     let asked = |a: &Value| -> std::result::Result<_, Die> {
         let rules = Rules::new(c, a);
         let person = person_of(&rules);
-        let res = rules.resolve(agent, &person, via, false)?;
+        let res = match word(params, "room").filter(|r| !r.is_empty()) {
+            Some(room) => rules.resolve_room(agent, &person, room, via, false)?,
+            None => rules.resolve(agent, &person, via, false)?,
+        };
         let held = rules.bridge_held(&person);
         let wants = take && res.get("allowed") == Some(&Value::Bool(false)) && !held;
         Ok((res, held, wants))
@@ -415,6 +422,9 @@ pub(super) const VIEW_KEYS: &[&str] = &[
     "grants",
     "env",
     "agent_access",
+    // the group rooms' facts (`rooms.rs`): the rules read them for `resolve`'s room answer
+    "room_grants",
+    "agent_groups",
     // the connector accounts' bookkeeping (O2a), left out of the tables while empty: the revision of each grant row, the
     // incarnation of each profile, and the delete marks
     "grant_revs",
@@ -1043,6 +1053,22 @@ pub(super) fn write_in(
             let mut out = lines(write::bot_remove(a, need(params, "id")?)?);
             out["was"] = json!(was);
             out["lineage"] = json!(lineage);
+            Ok(out)
+        }
+        "people.roomGrant" => Ok(lines(rooms::room_grant(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            need(params, "room")?,
+            switch(params, "remove"),
+            word(params, "budget"),
+        )?)),
+        "people.agentGroups" => {
+            let (said, value) =
+                rooms::agent_groups(a, need(params, "agent")?, word(params, "value"))?;
+            let mut out = lines(said);
+            out["value"] = json!(value);
             Ok(out)
         }
         "people.agentAccess" => Ok(lines(write::agent_access(

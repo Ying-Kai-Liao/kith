@@ -25,6 +25,7 @@ mod guest;
 mod packages;
 mod requests;
 mod revoke;
+mod rooms;
 mod router;
 mod runs;
 #[cfg(unix)]

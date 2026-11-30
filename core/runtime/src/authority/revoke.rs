@@ -661,6 +661,10 @@ pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<Stri
         i += 1;
     }
     let person = people(auth).get(pid).cloned();
+    // A group room's grant is kept under their first id, one of the ids they went by.
+    let went_by: Vec<String> = std::iter::once(pid.to_owned())
+        .chain(person.iter().flat_map(|p| words(p.get("was"))))
+        .collect();
     if let Some(p) = person.filter(|p| !truthy(p.get("bot_of"))) {
         // bots are not retired: their ids are the cloud's, and the same bot may join again
         #[allow(clippy::cast_possible_truncation)]
@@ -675,6 +679,10 @@ pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<Stri
     }
     let ids: Vec<&str> = gone.iter().map(String::as_str).collect();
     forget(auth, &ids);
+    super::rooms::forget(
+        auth,
+        &went_by.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
     // What they keep is said after the commit (`KeptNote`): a removal never waits on a folder.
     let mut msg = format!("{pid} removed, with their memberships and grants");
     if gone.len() > 1 {
