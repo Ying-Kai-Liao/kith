@@ -106,41 +106,92 @@ struct AgentRoutinesSection: View {
     }
 }
 
-/// What the agent has: its MCP servers and skills as Extensions rows with the done mark. Kith keeps these, so
-/// there is no Add here; "See all ›" opens Extensions, and Advanced asks builder for a change.
+/// What the agent has: its connectors (from `kithTools`, with a status) and its skills, as Extensions rows. A connector row
+/// opens Remove; "Add" picks from the installed ones; "See all ›" opens Extensions to install more.
 struct AgentExtensionsSection: View {
     let info: KithInfo?
+    let tools: AgentToolsStore
+    let offline: Bool
     let seeAll: () -> Void
+    let add: () -> Void
+    let remove: (KithAgentConnector) -> Void
     private let cap = 6
 
     var body: some View {
-        PageSection("Connectors & skills", accessory: { PageSeeAll(action: seeAll) }) {
-            if let info {
-                let servers = info.errors["mcp_servers"] == nil ? info.mcpServers : []
-                let skills = info.errors["skills"] == nil ? info.skills : []
-                if servers.isEmpty && skills.isEmpty {
-                    PageEmptyLine(info.errors["mcp_servers"] != nil || info.errors["skills"] != nil
-                        ? "Couldn't read the connectors and skills from Kith." : "No connectors or skills yet.")
+        PageSection("Connectors & skills", accessory: {
+            HStack(spacing: 14) {
+                if case .loaded = tools.load { Button("Add", action: add).font(.subheadline.weight(.semibold)).disabled(offline) }
+                PageSeeAll(action: seeAll)
+            }
+        }) {
+            let skills = info.map { $0.errors["skills"] == nil ? $0.skills : [] } ?? []
+            switch tools.load {
+            case .loading:
+                PageSkeleton(rows: 2)
+            case .tooOld:
+                PageEmptyLine("This computer's Kith is too old to add connectors here.")
+            case .failed:
+                PageEmptyLine("Couldn't read the connectors from Kith.")
+            case .loaded:
+                if let why = tools.readError { PageEmptyLine("Couldn't read all the connectors: \(why)") }
+                if tools.connectors.isEmpty && skills.isEmpty && tools.readError == nil {
+                    PageEmptyLine("No connectors or skills yet. Add one here, or install more from Extensions.")
                 } else {
                     PageGrid {
-                        ForEach(servers.prefix(cap)) { server in
-                            PageRow(title: server.name, subtitle: Self.detail(server), trailing: .done(label: "Installed")) {
-                                ServiceLogo(website: nil, name: server.name)
+                        ForEach(tools.connectors.prefix(cap)) { c in
+                            PageRow(title: c.name, subtitle: c.isReady ? c.description : c.statusText,
+                                    trailing: tools.busy.contains(c.name) ? .busy : c.isReady ? .done(label: "Ready") : .text(c.statusWord),
+                                    open: offline ? nil : { remove(c) }) {
+                                ServiceLogo(website: nil, name: c.name)
                             }
                         }
-                        ForEach(skills.prefix(max(0, cap - servers.count))) { skill in
+                        ForEach(skills.prefix(max(0, cap - tools.connectors.count))) { skill in
                             PageRow(title: skill.name, subtitle: skill.description, trailing: .done(label: "Installed")) { SkillGlyph() }
                         }
                     }
                 }
-            } else {
-                PageSkeleton(rows: 2)
+            }
+            if let error = tools.changeError {
+                PageEmptyLine("Not changed: \(error)")
             }
         }
     }
+}
 
-    private static func detail(_ server: KithMCPServer) -> String {
-        if let host = server.url.flatMap({ URL(string: $0)?.host() }) { return host }
-        return server.kind ?? server.command ?? "Connector"
+/// The installed connectors this agent doesn't have yet; a tap gives it one.
+struct AddConnectorSheet: View {
+    let agentName: String
+    let tools: AgentToolsStore
+    let browse: () -> Void
+    @Environment(BotStore.self) private var model
+    @Environment(\.dismissModal) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader("Add to \(agentName)") {
+                IconButton("Done", systemImage: "checkmark") { dismiss() }
+            }
+            CardForm {
+                CardSection("Installed", footer: "Only your own chats use it.") {
+                    if tools.addable.isEmpty {
+                        SheetNote(text: tools.available.isEmpty ? "Nothing installed yet." : "\(agentName) has every installed connector.")
+                        Button("Browse Extensions") { dismiss(); browse() }.buttonStyle(.secondary)
+                    }
+                    ForEach(tools.addable) { c in
+                        Button { Task { await tools.connect(c.name, model) } } label: {
+                            SheetRow(icon: "plus.circle", title: c.title, detail: c.auth, accent: true) {
+                                if tools.busy.contains(c.name) { Spinner() }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.isOffline || tools.busy.contains(c.name))
+                    }
+                }
+                if let error = tools.changeError {
+                    CardSection { Text(error).foregroundStyle(Palette.danger) }
+                }
+            }
+        }
+        .background(Palette.background)
     }
 }
