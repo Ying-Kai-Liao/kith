@@ -382,9 +382,9 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
         return usage(format!("a {svc} grant takes {svc}/<account> profiles"));
     }
     // A stale connect names a profile the caller saw; one that is gone since (a delete finished and its mark with it) is
-    // not made again by it. Only a host connector's profile may be made here. `ifHave` callers (kith-auth today, which
-    // may name an account that is not there yet, as the file always let it) keep that; `ifRev` is the new path's.
-    if a.if_rev.is_some()
+    // not made again by it. Only a host connector's profile may be made here, by a checked write (`ifRev`, or `ifHave`
+    // from an older caller); a plain grant, which checks nothing, still makes a profile (`kith-auth grant`).
+    if (a.if_rev.is_some() || a.if_have.is_some())
         && let Some(p) = a.profiles.iter().find(|p| {
             **p != format!("{svc}/host")
                 && !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(**p))
