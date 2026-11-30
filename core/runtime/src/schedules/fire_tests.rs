@@ -2056,3 +2056,63 @@ fn an_interval_routine_stepped_again_after_a_rollback_fires_at_its_anchor() {
             .any(|row| row.0.starts_with("2026-11-03T09:30"))
     );
 }
+
+/// A job whose in-transaction plan disagrees with the tick's on every tick (here: another writer puts a timed row between the
+/// plan and the fire, as a second tick would) holds nothing: the cron job on the same Mac fires on time and the watermark
+/// moves; after `STUCK_TICKS` the slot gets a `skipped:error` row; the next tick plans from that row and fires.
+#[test]
+fn an_interval_that_disagrees_every_tick_holds_nothing_and_is_given_up_on() {
+    use crate::layout::Layout;
+    let mut r = Rig::new();
+    r.jobs("mel", &json!([daily("cron", "* * * * *"), every("iv", 60)]));
+    let db = Layout::new(&r.p.machine).db;
+    let armed = Cell::new(false);
+    let inject = |slot: i64| {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        c.execute(
+            "INSERT OR IGNORE INTO sched_fires (agent, job, slot, outcome, turn_id, at) VALUES ('mel', 'iv', ?1, 'skipped:injected', NULL, 0)",
+            [super::slot_of_ms(slot).unwrap()],
+        )
+        .unwrap();
+    };
+    let run = |r: &mut Rig, now: i64| {
+        let at_planned = |s: Step| {
+            if s == Step::Planned && armed.get() {
+                // The slot before the one the tick planned: the plan counted from the row before it.
+                inject(now - 60_000);
+            }
+            Ok(())
+        };
+        tick(&mut r.core, &r.p, &r.ctx, now, &at_planned).unwrap()
+    };
+    run(&mut r, at(2026, 11, 3, 8, 0));
+    armed.set(true);
+    for m in [2, 4, 6] {
+        let now = at(2026, 11, 3, 8, m);
+        let rep = run(&mut r, now);
+        assert!(
+            rep["problems"].to_string().contains("chain moved"),
+            "minute {m}: {rep}"
+        );
+        // The cron job went through on time and the watermark moved past the stuck interval.
+        assert_eq!(fired(&rep), ["cron"], "minute {m}: {rep}");
+        r.finish_all();
+        assert_eq!(r.wm(), Some(now), "minute {m}");
+    }
+    let rows = r.rows("iv");
+    assert!(
+        rows.iter()
+            .any(|(slot, out)| slot.starts_with("2026-11-03T08:06")
+                && out.starts_with("skipped:error")),
+        "{rows:?}"
+    );
+    // Given up on: the next tick counts from that row and fires its slot.
+    armed.set(false);
+    assert_eq!(fired(&r.tick(at(2026, 11, 3, 8, 8))), ["cron", "iv"]);
+    assert!(
+        r.rows("iv")
+            .iter()
+            .any(|(slot, out)| slot.starts_with("2026-11-03T08:08") && out == "fired")
+    );
+}

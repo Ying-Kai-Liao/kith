@@ -83,6 +83,8 @@ pub(super) fn kind_of(slot: &str) -> Kind {
 /// The steps of a fire a test can fail after (a crash between them must leave nothing).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Step {
+    /// The tick has planned every job and not started a transaction yet (a test changes the index here).
+    Planned,
     Row,
     Sweep,
     Enqueue,
@@ -872,6 +874,7 @@ pub(super) fn tick(
             }
         }
     }
+    after(Step::Planned)?;
     let mut report = Vec::new();
     // Fires that failed this tick, given up on or not once the whole tick is known: whether a failure is the job's own
     // depends on what else went through.
