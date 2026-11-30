@@ -43,8 +43,9 @@ if a not in (None, 'house'): bad("no agent '%s' (have: house)" % a)
 if method == 'schedule.jobs': out = {'jobs': [row(j) for j in db]}
 elif method == 'schedule.runs': out = {'runs': [dict(r, agent='house') for r in json.load(open(T + '/runs.json'))]}
 elif method == 'schedule.put':
-    if p["cron"] == "bogus": bad("cron needs 5 fields, got bogus")
-    job = {k: p[k] for k in ('cron', 'task', 'person', 'model', 'effort', 'harness') if k in p}
+    if p.get("cron") == "bogus": bad("cron needs 5 fields, got bogus")
+    if 'trigger' in p and 'cron' in p: bad("give cron or trigger, not both")
+    job = {k: p[k] for k in ('cron', 'trigger', 'tz', 'task', 'person', 'model', 'effort', 'harness', 'name', 'timeout') if k in p}
     job = dict({'id': p.get('id') or 'slugged'}, **job)
     had = any(j['id'] == job['id'] for j in db)
     db = [j for j in db if j['id'] != job['id']] + [job]; json.dump(db, open(T + '/core.json', 'w'))
@@ -88,16 +89,24 @@ printf '{"last": {"house/do-b": {"at": "2026-11-04T01:00", "why": "due 01:00", "
 K log house do-b >"$T/out" 2>&1
 check "kith-sched log: do-b does not prefix-match do-b-c" "grep -q THE-DO-B-LOG '$T/out' && ! grep -q THE-DO-B-C-LOG '$T/out'"
 
+for flag in '--trigger {"type":"interval","every":60}' '--tz UTC' '--name N' '--timeout 60'; do
+  K add house "0 9 * * *" "x" $flag >"$T/out" 2>&1; rc=$?
+  check "stepping: add $flag needs the core and writes nothing" "[[ \$rc == 1 && \$(calls) == 0 ]] && grep -q 'needs the schedules on the Kith core (kith migrate step schedules)' '$T/out' && [[ \"\$(cat '$J')\" == '[{\"id\": \"a\", \"cron\": \"0 8 * * *\", \"task\": \"do a\"}]' ]]"
+done
+K add house "x" --trigger '{"type":"interval","every":60}' --json >"$T/out" 2>&1; rc=$?
+check "stepping: add --trigger --json is the error object" "[[ \$rc == 1 && \"\$(jq_ \"d['ok']\")\" == False ]] && grep -q 'needs the schedules on the Kith core' '$T/out'"
+
 printf 'state=switched\nat=1\n' > "$SWITCH"
 # The Python state is a tombstone after the switch; the core path never reads it.
 printf '{"kith_tombstone": 1, "module": "schedules", "message": "moved", "rollback": "kith rollback schedules"}\n' > "$MACHINE/sched/state.json"
 
 K ls --json >"$T/out" 2>&1
-check "ls --json: the cron jobs in kith-sched's keys and order, ticking, routines left out" \
-  "[[ \"\$(jq_ \"list(d)\")\" == \"['jobs', 'ticking']\" && \"\$(jq_ \"[j['id'] for j in d['jobs']]\")\" == \"['a']\" && \"\$(jq_ \"list(d['jobs'][0])\")\" == \"['agent', 'id', 'cron', 'task', 'paused', 'next', 'last']\" && \"\$(jq_ \"d['jobs'][0]['last']\")\" == \"{'at': '2026-11-04T02:00', 'why': 'due 02:00', 'pid': None, 'log': '/l/a.log', 'running': False}\" ]]"
+check "ls --json: every job (a trigger job too), a cron job in kith-sched's keys and order, a trigger job with its trigger, ticking" \
+  "[[ \"\$(jq_ \"list(d)\")\" == \"['jobs', 'ticking']\" && \"\$(jq_ \"[j['id'] for j in d['jobs']]\")\" == \"['a', 'r1']\" && \"\$(jq_ \"list(d['jobs'][1])\")\" == \"['agent', 'id', 'cron', 'task', 'paused', 'trigger', 'next', 'last']\" && \"\$(jq_ \"list(d['jobs'][0])\")\" == \"['agent', 'id', 'cron', 'task', 'paused', 'next', 'last']\" && \"\$(jq_ \"d['jobs'][0]['last']\")\" == \"{'at': '2026-11-04T02:00', 'why': 'due 02:00', 'pid': None, 'log': '/l/a.log', 'running': False}\" ]]"
 K ls house >"$T/out" 2>&1
 WANT=$(python3 -I -c "print('%-10s %-18s %-16s next %-18s last %s' % ('house', 'a', '0 8 * * *', 'Wed 04 Nov 08:00', '2026-11-04T02:00'))")
 check "ls text is kith-sched's line" "grep -qxF \"\$WANT\" '$T/out'"
+check "ls text shows a trigger job by its trigger" "grep -q 'house  *r1  *every 60s' '$T/out'"
 K ls nobody --json >"$T/out" 2>&1; rc=$?
 check "an unknown agent is the error object, exit 1" "[[ \$rc == 1 && \"\$(jq_ \"d\")\" == \"{'ok': False, 'error': \\\"no agent 'nobody' (have: house)\\\"}\" ]]"
 
@@ -111,6 +120,21 @@ check "add (text) says when it runs next" "grep -q '^house/b: next run ' '$T/out
 K add house "bogus" "x" --json >"$T/out" 2>&1; rc=$?
 check "a core refusal is the error object with the core's words, exit 1" "[[ \$rc == 1 ]] && [[ \"\$(jq_ \"d['ok']\")\" == False ]]"
 
+# A timed trigger, a name and a timeout: they go to the core as the put's params, and come back in the row.
+K add house "task c" --trigger '{"type":"interval","every":900}' --name "Every 15" --timeout 600 --id c --json >"$T/out" 2>&1
+check "add --trigger --name --timeout --json: the job row carries them" "[[ \"\$(jq_ \"(d['ok'], d['job']['trigger'], d['job']['name'], d['job']['timeout'])\")\" == \"(True, {'type': 'interval', 'every': 900}, 'Every 15', 600)\" ]]"
+check "the put had a trigger object, a number timeout and no cron" "grep -q 'schedule.put {\"agent\": \"house\", \"id\": \"c\", \"name\": \"Every 15\", \"task\": \"task c\", \"timeout\": 600, \"trigger\": {\"every\": 900, \"type\": \"interval\"}}' '$T/calls'"
+K add house "0 9 * * *" "task d" --tz Asia/Taipei --id d >"$T/out" 2>&1
+check "add --tz is a put param" "grep -q 'schedule.put {\"agent\": \"house\", \"cron\": \"0 9 \* \* \*\", \"id\": \"d\", \"task\": \"task d\", \"tz\": \"Asia/Taipei\"}' '$T/calls'"
+K add house "task e" --trigger 'not json' >"$T/out" 2>&1; rc=$?
+check "a --trigger that is not JSON is refused before the core is asked" "[[ \$rc == 1 ]] && grep -q 'trigger must be JSON' '$T/out' && ! grep -q 'task e' '$T/calls'"
+K add house "task e" --trigger '{"type":"interval","every":60}' --timeout abc >"$T/out" 2>&1; rc=$?
+check "a --timeout that is not whole seconds is refused" "[[ \$rc == 1 ]] && grep -q 'whole seconds' '$T/out'"
+K add house "0 9 * * *" "task e" --trigger '{"type":"interval","every":60}' >"$T/out" 2>&1; rc=$?
+check "a trigger and a cron together is a usage error" "[[ \$rc == 1 ]] && grep -q '^kith-sched: usage: ' '$T/out'"
+K rm house c --json >"$T/out" 2>&1
+K rm house d --json >"$T/out" 2>&1
+
 K pause house a --json >"$T/out" 2>&1
 check "pause --json: ok, agent, id, changed" "[[ \"\$(jq_ \"d\")\" == \"{'ok': True, 'agent': 'house', 'id': 'a', 'changed': True}\" ]]"
 K pause house a >"$T/out" 2>&1
@@ -121,7 +145,7 @@ K rm house a --json >"$T/out" 2>&1
 check "rm --json" "[[ \"\$(jq_ \"d\")\" == \"{'ok': True, 'agent': 'house', 'id': 'a', 'changed': True}\" ]]"
 K rm house a --json >"$T/out" 2>&1; rc=$?
 check "rm of a job that is gone names the jobs there are" "[[ \$rc == 1 && \"\$(jq_ \"d['error']\")\" == \"house has no job 'a' (have: r1 b)\" ]]"
-check "every change reached the outbox, in order, with kith-sched's op words" "python3 -I -c \"import json,glob; ops=[json.load(open(f))['schedule']['op'] for f in sorted(glob.glob('$T/outbox/*.json'))]; assert ops == ['added','updated','paused','paused','resumed','removed'], ops\" >'$T/out' 2>&1"
+check "every change reached the outbox, in order, with kith-sched's op words" "python3 -I -c \"import json,glob; ops=[json.load(open(f))['schedule']['op'] for f in sorted(glob.glob('$T/outbox/*.json'))]; assert ops == ['added','updated','added','added','removed','removed','paused','paused','resumed','removed'], ops\" >'$T/out' 2>&1"
 
 K run house b --json >"$T/out" 2>&1
 check "run --json: queued, pid and log null, the turn" "[[ \"\$(jq_ \"d\")\" == \"{'ok': True, 'agent': 'house', 'id': 'b', 'pid': None, 'log': None, 'turn': '7', 'queued': True}\" ]]"
@@ -130,7 +154,7 @@ K run house b --json >"$T/out" 2>&1; rc=$?
 check "run on a busy job: ok false 'still running', exit 1" "[[ \$rc == 1 && \"\$(jq_ \"d['error']\")\" == 'house/b is still running' ]]"
 rm "$T/runnow"
 K run house nope --json >"$T/out" 2>&1; rc=$?
-check "run of an unknown job" "[[ \$rc == 1 && \"\$(jq_ \"d['error']\")\" == \"house has no job 'nope' (have: b)\" ]]"
+check "run of an unknown job" "[[ \$rc == 1 && \"\$(jq_ \"d['error']\")\" == \"house has no job 'nope' (have: r1 b)\" ]]"
 
 K log --json >"$T/out" 2>&1
 check "log --json: agent, id, runs" "[[ \"\$(jq_ \"list(d)\")\" == \"['agent', 'id', 'runs']\" && \"\$(jq_ \"d['runs'][0]['id']\")\" == a ]]"

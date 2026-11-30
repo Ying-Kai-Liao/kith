@@ -313,6 +313,8 @@ def core_schedules(name):
     runs = kith_sched_core.runs_of(name, timeout=max(1, CORE_WAIT - (time.monotonic() - t0)), **slow)
     out = []
     for j in jobs:
+        if j.get('cron') is None:   # the card has a cron column only: a job with just a trigger is not on it yet
+            continue
         run = runs.get((name, j['id']))
         state = (run.get('_state') or 'done') if run else None
         if state == 'running' and run.get('pid') and not run.get('running'):   # its process died: the core ends the turn soon

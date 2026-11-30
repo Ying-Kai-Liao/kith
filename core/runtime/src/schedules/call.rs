@@ -162,6 +162,12 @@ impl Ctx<'_> {
                 row.insert(k.into(), json!(v));
             }
         }
+        // A job only the core fires has no cron; its trigger, name and per-run time limit are shown as stored.
+        for k in ["trigger", "name", "timeout"] {
+            if let Some(v) = job.get(k).filter(|v| !v.is_null()) {
+                row.insert(k.into(), v.clone());
+            }
+        }
         let mut next = Value::Null;
         if !paused {
             let has_trigger = job.get("trigger").is_some();

@@ -795,3 +795,24 @@ fn the_launch_keys_person_is_required_in_the_contract() {
     assert!(req("person").as_bool().unwrap());
     assert!(!req("vars").as_bool().unwrap());
 }
+
+#[test]
+fn schedule_put_takes_a_cron_or_a_trigger_a_name_and_a_timeout() {
+    let m = method("schedule.put").unwrap();
+    let param = |n: &str| m.params.iter().find(|p| p.name == n).unwrap();
+    // Only the agent and the task are always needed; when it runs is one of `cron` and `trigger`, checked by the core.
+    for n in ["agent", "task"] {
+        assert!(param(n).required, "{n}");
+    }
+    for (n, ty) in [
+        ("cron", "string"),
+        ("tz", "string"),
+        ("trigger", "json"),
+        ("name", "string"),
+        ("timeout", "int"),
+    ] {
+        assert!(!param(n).required, "{n}");
+        assert_eq!(param(n).ty, ty, "{n}");
+    }
+    assert_eq!(m.principals, &[Principal::Owner]);
+}

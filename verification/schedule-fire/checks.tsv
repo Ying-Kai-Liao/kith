@@ -130,3 +130,13 @@ hr-dies	INVARIANT	PromptOnce	pass
 hr-dies	INVARIANT	NoLiveKill	pass
 hr-dies	INVARIANT	NoStuck	pass
 hr-dies	INVARIANT	FiredRuns	pass
+# --- row 1, interval triggers: int has the chain read inside the transaction (every 3, an edit may make it 2); int-stale reads the base and
+# the interval before the transaction and fires that plan with no re-check; int-no-unique is that without the unique row ---
+int	INVARIANT	AtMostOncePerSlot	pass
+int	INVARIANT	OncePerPeriod	pass
+int	INVARIANT	CrashSafe	pass
+int	PROPERTY	DueGetsRow	pass
+int	INVARIANT	NeverIntervalFired	fail
+int-stale	INVARIANT	OncePerPeriod	fail
+int-stale	INVARIANT	AtMostOncePerSlot	pass
+int-no-unique	INVARIANT	AtMostOncePerSlot	fail

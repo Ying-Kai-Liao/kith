@@ -3,6 +3,8 @@
 
   kith-sched ls [AGENT]                                  every job, when it runs next and how it last went
   kith-sched add AGENT "CRON" "task" [--id ID] [-m MODEL] [-e EFFORT] [-H HARNESS]   add a job (or replace the one with that id)
+  kith-sched add AGENT "CRON" "task" [--tz ZONE] [--name N] [--timeout SECS]   (schedules on the Kith core only)
+  kith-sched add AGENT "task" --trigger JSON [--name N] [--timeout SECS]        an interval, a one-time or a zone cron job (same)
   kith-sched rm AGENT ID                                 remove a job
   kith-sched pause|resume AGENT ID                       keep a job but stop or restart it
   kith-sched run AGENT ID                                run a job now, in the background
@@ -771,6 +773,16 @@ def log(agent=None, jid=None):
             print('\n' + runs[-1].read_text()[-3000:])
 
 
+# What only a job on the Kith core can have: kith-sched fires plain local-time cron, and skips a job with a `trigger`.
+CORE_ONLY_FLAGS = ('--trigger', '--tz', '--name', '--timeout')
+
+
+def refuse_core_only(rest):
+    used = [a for a in rest if a in CORE_ONLY_FLAGS]
+    if used:
+        sys.exit('kith-sched: %s needs the schedules on the Kith core (kith migrate step schedules)' % used[0])
+
+
 # --- --json -----------------------------------------------------------------------------------------------------------
 
 def job_row(agent, j, last, now):
@@ -822,6 +834,7 @@ def json_cmd(cmd, rest):
         if n: runs = runs[-int(n):]
         return {'agent': agent, 'id': jid, 'runs': runs}
     if cmd == 'add':
+        refuse_core_only(rest)
         opts, pos, i = {}, [], 0
         while i < len(rest):
             if rest[i] in ('--id', '-m', '--model', '-e', '--effort', '-H', '--harness'):
@@ -934,6 +947,7 @@ def main(argv):
     if cmd == 'ls': return ls(rest[0] if rest else None)
     if cmd == 'log': return log(*(rest[0].split('/', 1) if len(rest) == 1 and '/' in rest[0] else rest[:2]))
     if cmd == 'add':
+        refuse_core_only(rest)
         opts, pos, i = {}, [], 0
         while i < len(rest):
             if rest[i] in ('--id', '-m', '--model', '-e', '--effort', '-H', '--harness'):
