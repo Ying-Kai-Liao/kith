@@ -601,6 +601,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The profile, `<service>/<account>`.",
             ),
             caller("vars", "[string]", "The names of the variables stored."),
+            caller(
+                "opRefs",
+                "{string}",
+                "Variables that read a 1Password reference instead of a Keychain item: `{VAR: \"op://vault/item/field\"}`, recorded as `op:op://vault/item/field` (read by `op read` when a run starts, with the token of the profile `onepassword/default`). Each is `op://` and three or four non-empty parts with no whitespace, at most 512 bytes; a variable is in `vars` or here, not both, and `vars` may be empty when this is set. A pointer, not a value: nothing goes to the Keychain, and a variable that was a Keychain one leaves its item until the account is deleted. The incarnation rules of `inc` apply as for `vars`.",
+            ),
             flag(
                 "grant",
                 "string",

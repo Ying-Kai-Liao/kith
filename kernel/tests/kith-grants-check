@@ -198,6 +198,38 @@ OUT=$("$KITH" auth mcp-config mute); check "mcp-config: ... also the other one" 
 OUT=$("$KITH" connector accounts xconn --json); check "connector accounts: both accounts, the key names, who holds each" \
   "is \"[(a['account'], a['vars'], a['holders']) for a in d['accounts']]\" \"[('home', ['X_KEY'], ['mute']), ('work', ['X_KEY'], ['echo'])]\" && ! echo '$OUT' | grep -q -e work-secret -e home-secret"
 "$KITH" connector accounts xconn | grep -q 'work .*echo'; check "connector accounts: the text form" "[ $? = 0 ]"
+
+# --- op: references: `kith-auth set <profile> VAR --op op://...` (a pointer; nothing goes to the Keychain) ---------------
+cat > "$T/bin/op" <<'SH'
+#!/bin/sh
+# fake `op read --no-newline <ref>`: answers a value made of the reference and the token it was run with
+[ "$1 $2" = "read --no-newline" ] || exit 2
+printf 'v:%s:%s' "$3" "${OP_SERVICE_ACCOUNT_TOKEN:-none}"
+SH
+chmod +x "$T/bin/op"
+export KITH_OP_BIN=$T/bin/op
+items=$(cat "$T/keychain.json")
+"$KITH" auth set xconn/vault X_KEY --op op://vault/item/field >/dev/null; check "set --op: records the reference" \
+  "[ \"\$(auth \"d['profiles']['xconn/vault']['X_KEY']\")\" = 'op:op://vault/item/field' ]"
+check "set --op: nothing is written to the Keychain" "[ \"\$(cat '$T/keychain.json')\" = '$items' ]"
+"$KITH" auth set xconn/vault X_KEY --op 'op://vault/it em/field' >/dev/null 2>&1; check "set --op: a bad form is refused (exit 2) and changes nothing" \
+  "[ \$? = 2 ] && [ \"\$(auth \"d['profiles']['xconn/vault']['X_KEY']\")\" = 'op:op://vault/item/field' ]"
+"$KITH" auth set xconn/vault X_KEY --op op://vault/item >/dev/null 2>&1; check "set --op: too few parts is refused" "[ \$? = 2 ]"
+"$KITH" auth set xconn/vault NOPE --op op://vault/item/field >/dev/null 2>&1; check "set --op: a name the service does not declare is refused" "[ \$? != 0 ]"
+printf '{"X_KEY": {"op": "op://v/i/f"}}' | "$KITH" auth set xconn/stdin --stdin-json >/dev/null; check "set --stdin-json: {\"op\": ...} records the reference, no Keychain" \
+  "[ \"\$(auth \"d['profiles']['xconn/stdin']['X_KEY']\")\" = 'op:op://v/i/f' ] && [ \"\$(cat '$T/keychain.json')\" = '$items' ]"
+"$KITH" echo disconnect xconn >/dev/null 2>&1; "$KITH" echo connect xconn --profile xconn/vault >/dev/null
+check "exec: an agent connected to an op: account gets the value read by op" \
+  "[ \"\$(\"$KITH\" auth exec --for echo xconn -- sh -c 'printf %s \"\$X_KEY\"')\" = 'v:op://vault/item/field:none' ]"
+printf '{"OP_SERVICE_ACCOUNT_TOKEN": "tok-1"}' | "$KITH" auth set onepassword/default --stdin-json >/dev/null; check "onepassword/default: the token is a normal Keychain profile" \
+  "[ \"\$(auth \"d['profiles']['onepassword/default']['OP_SERVICE_ACCOUNT_TOKEN'].startswith('keychain:kith/onepassword/default#')\")\" = True ]"
+check "exec: op runs with the token of onepassword/default" \
+  "[ \"\$(\"$KITH\" auth exec --for echo xconn -- sh -c 'printf %s \"\$X_KEY\"')\" = 'v:op://vault/item/field:tok-1' ]"
+OUT=$("$KITH" auth mcp-config echo); check "mcp-config: the config names the server and holds no reference" \
+  "is \"sorted(d['mcpServers'])\" \"['xconn']\" && ! echo '$OUT' | grep -q 'op://'"
+# back to the accounts the checks below expect
+"$KITH" echo disconnect xconn >/dev/null; "$KITH" echo connect xconn --profile xconn/work >/dev/null
+unset KITH_OP_BIN
 OUT=$("$KITH" connector accounts xconn --rm work --json); check "connector accounts --rm: the account, its grant and its key are gone" \
   "is \"d['changed']\" True && [ \"\$(auth \"'xconn/work' in d['profiles'] or 'xconn' in d['grants'].get('echo', {})\")\" = False ] && ! grep -q work-secret '$T/keychain.json'"
 check "connector accounts --rm: the other account is untouched" "[ \"\$(\"$KITH\" auth exec --for mute xconn -- sh -c 'printf %s \"\$X_KEY\"')\" = home-secret ]"
