@@ -59,4 +59,5 @@ OUT=$(prune up --json); rc=$?
 check "second run: a no-op" "[ $rc = 0 ] && is \"d['pruned']\" '[]' && [ \"\$(grants)\" = '$AFTER' ]"
 OUT=$(prune up); check "text: summary line" "echo '$OUT' | grep -q 'pruned 0 grant(s)'"
 OUT=$(prune up extra 2>&1); rc=$?; check "a stray argument is a usage error" "[ $rc = 2 ]"
+OUT=$(KITH_PERSON=somebody prune up --json 2>&1); rc=$?; check "a guest run is refused, owner only" "[ $rc = 2 ] && [ -n \"\$OUT\" ] && ! echo \"\$OUT\" | grep -q 'catalog unknown' &&[ \"\$(grants)\" = '$AFTER' ]"
 exit $fails
