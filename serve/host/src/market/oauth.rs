@@ -53,6 +53,59 @@ impl OAuth {
     }
 }
 
+/// What one account holds of a sign-in. The connector row's own `access_token` and friends are the `<id>/host`
+/// account's, as before option B; every other account keeps its tokens in a vault slot of its own ([`slot_name`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+struct Tokens {
+    #[serde(default)]
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_at: Option<u64>,
+}
+
+impl Tokens {
+    fn of(o: &OAuth) -> Self {
+        Self { access_token: o.access_token.clone(), refresh_token: o.refresh_token.clone(), expires_at: o.expires_at }
+    }
+
+    fn signed_in(&self) -> bool {
+        !self.access_token.is_empty()
+    }
+
+    /// These tokens with what a token response says (a refresh that sends no new refresh token keeps the old one).
+    fn with(&self, v: &Value) -> Self {
+        Self {
+            access_token: text(&v["access_token"]).unwrap_or_default(),
+            refresh_token: text(&v["refresh_token"]).or_else(|| self.refresh_token.clone()),
+            expires_at: v["expires_in"].as_u64().map(|s| now() + s),
+        }
+    }
+}
+
+/// The vault slot of an account's tokens: `oauth:<id>/<account>@<inc>`, naming the one incarnation of the account they
+/// were made for (R-incRefs), so a deleted and re-made account never reads its predecessor's tokens. An account with no
+/// incarnation (`host`, or one made before incarnations) has none: `oauth:<id>/<account>`.
+pub fn slot_name(id: &str, account: &str, inc: Option<&str>) -> String {
+    inc.map_or_else(|| format!("oauth:{id}/{account}"), |i| format!("oauth:{id}/{account}@{i}"))
+}
+
+/// Where an account's tokens are: the connector row (the host account, until it signs in again into a slot), or a slot.
+enum Place {
+    Row,
+    Slot { slot: String, account: String },
+}
+
+/// An account name a sign-in may name: one word of `a-z 0-9 . _ -` (the same a kith-auth account takes).
+pub fn account_name(a: &str) -> Result<&str> {
+    let ok = !a.is_empty()
+        && a.len() <= 40
+        && a.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    if ok { Ok(a) } else { bail!("An account is named with a-z, 0-9, dots, dashes and underscores") }
+}
+
 /// Where the sign-in page sends the user back to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callback {
@@ -68,6 +121,8 @@ struct Pending {
     redirect_uri: String,
     resource: String,
     started: Instant,
+    /// The account this sign-in is for, and its incarnation when it started; None is the connector's own (host) account.
+    account: Option<(String, Option<String>)>,
 }
 
 static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
@@ -196,8 +251,16 @@ fn update(store: &Store, id: &str, f: impl FnOnce(&mut Connector)) -> Result<Con
     })
 }
 
-/// Starts signing in to connector `id`: the page to open.
-pub async fn start(store: &Store, port: u16, id: &str, callback: Callback) -> Result<Value> {
+/// Starts signing in to connector `id`: the page to open. `account`: an account of the connector other than its own
+/// (`host`); it must exist in kith-auth, and the tokens go to its slot.
+pub async fn start(store: &Store, port: u16, id: &str, callback: Callback, account: Option<&str>) -> Result<Value> {
+    let account = match account.filter(|a| !matches!(*a, "" | "host" | "default")) {
+        Some(a) => {
+            let held = market::access::account(id, account_name(a)?).await?;
+            Some((a.to_owned(), held.inc))
+        }
+        None => None,
+    };
     let c = market::connectors(store)?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("unknown connector"))?;
     let url = c.url.clone().ok_or_else(|| anyhow!("{} runs on this computer; it has nothing to sign in to", c.name))?;
     let app = app_uri(store);
@@ -274,7 +337,7 @@ pub async fn start(store: &Store, port: u16, id: &str, callback: Callback) -> Re
     map.retain(|_, p| p.started.elapsed() < PENDING_FOR);
     map.insert(
         state,
-        Pending { connector: id.to_owned(), verifier, redirect_uri, resource: url, started: Instant::now() },
+        Pending { connector: id.to_owned(), verifier, redirect_uri, resource: url, started: Instant::now(), account },
     );
     let callback = match callback {
         Callback::Host => "host",
@@ -299,7 +362,7 @@ pub async fn finish(store: &Store, state: &str, code: Option<&str>, error: Optio
         .into_iter()
         .find(|c| c.id == p.connector)
         .ok_or_else(|| anyhow!("unknown connector"))?;
-    let oauth = c.oauth.ok_or_else(|| anyhow!("unknown connector"))?;
+    let oauth = c.oauth.clone().ok_or_else(|| anyhow!("unknown connector"))?;
     let v = token_request(
         &oauth,
         &[
@@ -311,7 +374,18 @@ pub async fn finish(store: &Store, state: &str, code: Option<&str>, error: Optio
         ],
     )
     .await?;
-    update(store, &p.connector, |c| store_tokens(c, &v))
+    let Some((account, inc)) = &p.account else {
+        return update(store, &p.connector, |c| store_tokens(c, &v));
+    };
+    // The account may have been deleted, or deleted and made again, while the page was open: its tokens would sit in a slot
+    // nothing reads, or in the place of a newer account's. Look again and write only to the account that started this.
+    let now = market::access::account(&p.connector, account).await?;
+    if now.inc != *inc {
+        bail!("The account {account} was replaced while you signed in. Start again.");
+    }
+    let place = Place::Slot { slot: slot_name(&c.id, account, inc.as_deref()), account: account.clone() };
+    save(store, &c.id, &place, &v)?;
+    Ok(c)
 }
 
 async fn token_request(oauth: &OAuth, form: &[(&str, &str)]) -> Result<Value> {
@@ -366,8 +440,9 @@ fn sign_out(store: &Store, id: &str) -> Result<Connector> {
 }
 
 /// What the `remote` MCP proxy sends to connector `id`: its URL and headers, with a fresh token.
-/// `stale`: the server just said 401, so refresh even if the token looks valid.
-pub async fn target(store: &Store, id: &str, stale: bool) -> Result<Value> {
+/// `stale`: the server just said 401, so refresh even if the token looks valid. `held`: the account the caller's grant
+/// names (the caller has been checked, see `market::access`); the owner's terminal has none and gets the host account.
+pub async fn target(store: &Store, id: &str, stale: bool, held: &market::access::Held) -> Result<Value> {
     let c = market::connectors(store)?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("unknown connector"))?;
     let url = c.url.clone().ok_or_else(|| anyhow!("{} isn't a remote connector", c.name))?;
     let mut headers = std::collections::BTreeMap::new();
@@ -375,39 +450,92 @@ pub async fn target(store: &Store, id: &str, stale: bool) -> Result<Value> {
         headers.insert(k.clone(), market::passwords::resolve(store, v).await?);
     }
     if let Some(o) = &c.oauth {
-        let o = fresh(store, &c, o, stale).await?;
-        headers.insert("Authorization".into(), format!("Bearer {}", o.access_token));
+        let place = place_of(store, id, held)?;
+        let access = fresh(store, &c, o, &place, stale).await?;
+        headers.insert("Authorization".into(), format!("Bearer {access}"));
     }
     Ok(json!({"url": url, "headers": headers}))
 }
 
-async fn fresh(store: &Store, c: &Connector, o: &OAuth, stale: bool) -> Result<OAuth> {
-    let signed_out = || anyhow!("Sign in to {} in Extensions first.", c.name);
-    if !o.signed_in() {
+/// Where this account's tokens are. A non-host account has its slot. The host account has its slot once it has signed in
+/// into one; until then the connector row's tokens are its (the single slot of before, so nothing goes dark).
+fn place_of(store: &Store, id: &str, held: &market::access::Held) -> Result<Place> {
+    let Some(account) = held.account() else { return Ok(Place::Row) };
+    let slot = slot_name(id, account, held.inc.as_deref());
+    if held.is_host() && !market::vault::exists(store, &slot)? {
+        return Ok(Place::Row);
+    }
+    Ok(Place::Slot { slot, account: account.to_owned() })
+}
+
+fn load(store: &Store, id: &str, place: &Place) -> Result<Tokens> {
+    match place {
+        Place::Row => {
+            let c = market::connectors(store)?.into_iter().find(|c| c.id == id);
+            Ok(c.and_then(|c| c.oauth).map(|o| Tokens::of(&o)).unwrap_or_default())
+        }
+        Place::Slot { slot, .. } => match market::vault::read(store, slot)? {
+            Some(raw) => serde_json::from_str(&raw).context("a stored sign-in can't be read"),
+            None => Ok(Tokens::default()),
+        },
+    }
+}
+
+/// Stores a token response in `place`.
+fn save(store: &Store, id: &str, place: &Place, v: &Value) -> Result<Tokens> {
+    match place {
+        Place::Row => Ok(Tokens::of(&update(store, id, |c| store_tokens(c, v))?.oauth.unwrap_or_default())),
+        Place::Slot { slot, .. } => {
+            let _guard = store.connector_lock.locked();
+            let tokens = load(store, id, place)?.with(v);
+            market::vault::write(store, slot, &serde_json::to_string(&tokens)?)?;
+            Ok(tokens)
+        }
+    }
+}
+
+/// Forgets the tokens of `place` (a slot keeps an empty record, so the host account does not fall back to old tokens).
+fn clear(store: &Store, id: &str, place: &Place) -> Result<()> {
+    match place {
+        Place::Row => sign_out(store, id).map(drop),
+        Place::Slot { slot, .. } => {
+            let _guard = store.connector_lock.locked();
+            market::vault::write(store, slot, &serde_json::to_string(&Tokens::default())?)
+        }
+    }
+}
+
+/// The access token of `place`, refreshed when it is about to expire (or `stale`).
+async fn fresh(store: &Store, c: &Connector, o: &OAuth, place: &Place, stale: bool) -> Result<String> {
+    let signed_out = || match place {
+        Place::Slot { account, .. } if !matches!(account.as_str(), "host" | "default") => {
+            anyhow!("Sign in to {} for the account {account} in Extensions first.", c.name)
+        }
+        _ => anyhow!("Sign in to {} in Extensions first.", c.name),
+    };
+    let tokens = load(store, &c.id, place)?;
+    if !tokens.signed_in() {
         return Err(signed_out());
     }
-    let expiring = o.expires_at.is_some_and(|t| t <= now() + EARLY);
+    let expiring = tokens.expires_at.is_some_and(|t| t <= now() + EARLY);
     if !stale && !expiring {
-        return Ok(o.clone());
+        return Ok(tokens.access_token);
     }
     let _one = REFRESH.lock().await;
     // Someone else may have refreshed while we waited.
-    let current = market::connectors(store)?.into_iter().find(|x| x.id == c.id).and_then(|x| x.oauth);
-    if let Some(cur) = &current
-        && cur.access_token != o.access_token
-        && cur.signed_in()
-    {
-        return Ok(cur.clone());
+    let current = load(store, &c.id, place)?;
+    if current.access_token != tokens.access_token && current.signed_in() {
+        return Ok(current.access_token);
     }
-    let Some(refresh) = o.refresh_token.clone() else {
-        sign_out(store, &c.id)?;
+    let Some(refresh) = tokens.refresh_token.clone() else {
+        clear(store, &c.id, place)?;
         return Err(signed_out());
     };
     match token_request(o, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await {
-        Ok(v) => Ok(update(store, &c.id, |c| store_tokens(c, &v))?.oauth.unwrap_or_default()),
+        Ok(v) => Ok(save(store, &c.id, place, &v)?.access_token),
         Err(error) => {
             tracing::warn!(connector = %c.id, error = format!("{error:#}"), "token refresh failed");
-            sign_out(store, &c.id)?;
+            clear(store, &c.id, place)?;
             Err(signed_out())
         }
     }
@@ -461,6 +589,83 @@ mod tests {
         assert!(required(&lazy, &none).await);
         let key = std::collections::BTreeMap::from([("x-api-key".to_owned(), "k".to_owned())]);
         assert!(!required(&lazy, &key).await);
+    }
+
+    fn signed_in_store() -> Store {
+        let (store, _) = market::catalog::tests::store();
+        let linear = Connector {
+            id: "linear".into(),
+            name: "Linear".into(),
+            description: String::new(),
+            registry_name: None,
+            command: None,
+            args: vec![],
+            env: std::collections::BTreeMap::default(),
+            url: Some("https://mcp.example/mcp".into()),
+            headers: std::collections::BTreeMap::default(),
+            oauth: Some(OAuth {
+                client_id: "c".into(),
+                token_endpoint: "https://auth.example/token".into(),
+                access_token: "OLDTOKEN".into(),
+                expires_at: Some(now() + 3600),
+                ..OAuth::default()
+            }),
+        };
+        market::save_connectors(&store, &[linear]).unwrap();
+        store
+    }
+
+    fn bearer(v: &Value) -> String {
+        v["headers"]["Authorization"].as_str().unwrap().to_owned()
+    }
+
+    fn held(profile: &str, inc: Option<&str>) -> market::access::Held {
+        market::access::Held { profile: Some(profile.to_owned()), inc: inc.map(str::to_owned) }
+    }
+
+    #[tokio::test]
+    async fn an_old_single_slot_token_still_serves_the_host_account_and_the_owners_terminal() {
+        let store = signed_in_store();
+        let host = target(&store, "linear", false, &held("linear/host", None)).await.unwrap();
+        assert_eq!(bearer(&host), "Bearer OLDTOKEN");
+        let default = target(&store, "linear", false, &held("linear/default", None)).await.unwrap();
+        assert_eq!(bearer(&default), "Bearer OLDTOKEN");
+        let terminal = target(&store, "linear", false, &market::access::Held::default()).await.unwrap();
+        assert_eq!(bearer(&terminal), "Bearer OLDTOKEN");
+    }
+
+    #[tokio::test]
+    async fn another_account_reads_only_its_own_slot_of_its_own_incarnation() {
+        let store = signed_in_store();
+        let own = Tokens { access_token: "WORKTOKEN".into(), expires_at: Some(now() + 3600), ..Tokens::default() };
+        let name = slot_name("linear", "work", Some("ab12"));
+        assert_eq!(name, "oauth:linear/work@ab12");
+        market::vault::write(&store, &name, &serde_json::to_string(&own).unwrap()).unwrap();
+        let work = target(&store, "linear", false, &held("linear/work", Some("ab12"))).await.unwrap();
+        assert_eq!(bearer(&work), "Bearer WORKTOKEN");
+        // The account was deleted and made again: a new incarnation never reads the old one's tokens, and never falls
+        // back to the host account's.
+        let said = target(&store, "linear", false, &held("linear/work", Some("cd34"))).await.unwrap_err();
+        assert_eq!(said.to_string(), "Sign in to Linear for the account work in Extensions first.");
+        let said = target(&store, "linear", false, &held("linear/home", None)).await.unwrap_err();
+        assert!(said.to_string().contains("for the account home"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_host_account_signed_in_into_a_slot_does_not_fall_back_to_the_old_tokens() {
+        let store = signed_in_store();
+        let signed_out = serde_json::to_string(&Tokens::default()).unwrap();
+        market::vault::write(&store, &slot_name("linear", "host", None), &signed_out).unwrap();
+        let said = target(&store, "linear", false, &held("linear/host", None)).await.unwrap_err();
+        assert_eq!(said.to_string(), "Sign in to Linear in Extensions first.");
+    }
+
+    #[test]
+    fn account_names_are_one_plain_word() {
+        assert!(account_name("work-2").is_ok());
+        for bad in ["", "Work", "a b", "a/b", "-x", "a@b"] {
+            assert!(account_name(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

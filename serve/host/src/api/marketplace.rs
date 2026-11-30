@@ -61,6 +61,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
+            // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
+            market::access::check(id, &market::access::Who::from_body(&b)).await?;
             // Registry-backed packages may advance between background checks;
             // refresh just before launch so the new version applies next run.
             market::refresh_connector(&hub.store, id).await;
@@ -78,9 +80,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorRequestFinish" => market::requests::finish(hub, &b).await?,
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
+            let connector = str_arg(&b, "connector")?;
+            market::access::check(connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
-                str_arg(&b, "connector")?,
+                connector,
                 str_arg(&b, "name")?,
                 b.get("arguments").unwrap_or(&Value::Null),
             )
@@ -136,7 +140,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             } else {
                 market::oauth::Callback::App
             };
-            market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback).await?
+            market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback, b["account"].as_str()).await?
         }
         "connectorSignInFinish" => {
             let c = market::oauth::finish(&hub.store, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
@@ -144,7 +148,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             json!({"connector": c.public()})
         }
         "connectorTarget" => {
-            market::oauth::target(&hub.store, str_arg(&b, "id")?, b["stale"].as_bool().unwrap_or(false)).await?
+            let id = str_arg(&b, "id")?;
+            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            market::oauth::target(&hub.store, id, b["stale"].as_bool().unwrap_or(false), &held).await?
         }
         "removeConnector" => {
             let id = str_arg(&b, "id")?;

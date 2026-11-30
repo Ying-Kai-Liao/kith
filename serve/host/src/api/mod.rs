@@ -62,6 +62,9 @@ mod person_chats;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
 #[cfg(unix)]
+mod connector_access_tests;
+#[cfg(test)]
+#[cfg(unix)]
 mod contact_tests;
 #[cfg(test)]
 mod peers_tests;
