@@ -45,6 +45,10 @@
   kith-auth disconnect <agent> <connector> [--json]   take it away again (nothing connected: ok, changed false). Also an
                                           `agent@person` row or a retired agent's, when it holds the connector (the host's remove)
   kith-auth connectors [available] [--json] what this Mac can connect: kernel MCP services and the host's connectors
+  kith-auth connectors prune [--json]       owner's: takes back every grant (owner, agent@person, retired agents') of a host
+                                          connector that is gone: its profiles include <id>/host, no service file, and the
+                                          host's catalog was read and lacks it. {"pruned": [{agent, service, profiles}],
+                                          "skipped": null|"catalog unknown: why"}; host down: nothing pruned, exit 0. Repeats are no-ops
   kith-auth connectors <agent> [--json]     what the agent has: name, source (kernel|mac|agent), kind, profile, and whether a run
                                           starts it (ok, missing secrets, signed out, no such profile, unknown service, plus
                                           state: ready, signed out, needs a key or gone (what the app says; a connector's
@@ -1172,7 +1176,80 @@ def available_connectors(auth):
     return out
 
 
+def host_catalog():
+    """(ids, None) of the host's connectors, or (None, why). The host starts this verb before its local API answers, so a
+    refusal is retried a few times; an unknown catalog is never an empty one."""
+    why = 'no list'
+    for i in range(4):
+        ans, err = host_call('connectors', {})
+        items = ans.get('items') if isinstance(ans, dict) else None
+        if isinstance(items, list):
+            return {c['id'] for c in items if isinstance(c, dict) and c.get('id')}, None
+        why = err or why
+        if i < 3:
+            time.sleep(0.5)
+    return None, why
+
+
+def cmd_connectors_prune(args):
+    """`connectors prune [--json]`: takes back the grants of host connectors that are gone: a grant whose profiles include
+    <S>/host, with no service file for S, while the host's catalog was read and does not list S. Every row that holds it
+    (owner, `agent@person`, a retired agent's). Browser, login-kind and kernel services, and keyed profiles, stay."""
+    as_json = '--json' in args
+    if [a for a in args if a != '--json']:
+        jfail('connectors prune [--json]', as_json, 2)
+    seen = read_auth()   # read-only: a guest is refused before anything is asked of the host
+    if not is_owner(seen, acting(seen)):
+        die("connectors prune is the owner's", 2)
+    catalog, why = host_catalog()
+    if catalog is None:   # nothing to decide, and nothing may be created (a doctor run on an unmigrated home changes nothing)
+        print(json.dumps({'pruned': [], 'skipped': f'catalog unknown: {why}'}) if as_json
+              else f'nothing pruned: catalog unknown: {why}')
+        return
+    auth, in_core = load_for_write()
+    if not is_owner(auth, acting(auth)):
+        die("connectors prune is the owner's", 2)
+    pruned = []
+    skipped = None if catalog is not None else f'catalog unknown: {why}'
+    if catalog is not None:
+        for row in sorted(auth['grants']):
+            g = auth['grants'][row]
+            if not isinstance(g, dict):
+                continue
+            for svc in sorted(g):
+                have = grant_list(g[svc])
+                host = f'{svc}/host'
+                if host not in have or svc in catalog or service_file(svc):
+                    continue
+                pruned.append({'agent': row, 'service': svc, 'profiles': have})
+                params = {'agent': row, 'service': svc}
+                if have == [host]:
+                    g.pop(svc)
+                    params['dropHostProfiles'] = True
+                else:   # a keyed profile beside it is the owner's to keep
+                    g[svc] = [p for p in have if p != host]
+                    params['profile'] = host
+                if in_core:
+                    commit(auth, in_core, 'people.secretRevoke', params)
+            if not g:
+                auth['grants'].pop(row)
+        gone = {r['service'] for r in pruned}
+        for p in sorted(auth['profiles']):   # a host profile nobody holds any more goes too
+            if p.endswith('/host') and p[:-5] in gone and auth['profiles'][p] == HOST_STORE and not agents_granted(auth, p):
+                auth['profiles'].pop(p)
+        if pruned and not in_core:
+            save_auth(auth)
+    if as_json:
+        print(json.dumps({'pruned': pruned, 'skipped': skipped}))
+        return
+    for r in pruned:
+        print(f'{r["agent"]}: took back {r["service"]} (the host no longer has it)')
+    print(f'pruned {len(pruned)} grant(s)' if skipped is None else f'nothing pruned: {skipped}')
+
+
 def cmd_connectors(args):
+    if args[:1] == ['prune']:
+        return cmd_connectors_prune(args[1:])
     as_json = '--json' in args
     rest = [a for a in args if a != '--json']
     if rest[:1] == ['available']:
@@ -3749,7 +3826,7 @@ ROUTES = {'who': route_who, 'whois': route_whois, 'may': route_may_resolve('may'
           # start and sweep): all kith-auth's own code over the core's tables, so the answer is the file's byte for byte
           'mcp-names': route_secret_read('mcp-names', lambda args: len(args) == 1),
           'ls': route_secret_read('ls', lambda args: args in ([], ['--json'])),
-          'connectors': route_secret_read('connectors', lambda args: True),
+          'connectors': route_secret_read('connectors', lambda args: args[:1] != ['prune']),
           'accounts': route_secret_read('accounts', lambda args: '--rm' not in args),
           'door': route_secret_read('door', lambda args: 3 <= len(args) <= 6),   # [--basis a,b] [--json]
           # the card writes: one call of the core, which checks and writes in a single locked step

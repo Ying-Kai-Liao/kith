@@ -608,7 +608,7 @@ RUNTIME_FIX = {'npx': 'brew install node', 'node': 'brew install node', 'uvx': '
 
 def connectors():
     """The host's connectors against what this Mac holds: the mirror in <machine>/services against the host's catalog, the
-    runtime each local connector needs, and grants whose service file is gone. Only reads."""
+    runtime each local connector needs, and grants whose service file is gone. Takes back the grants of connectors the host dropped; the rest only reads."""
     section('Connectors')
     folder = P['KITH_MACHINE'] / 'services'
     mirrored = {}   # id -> its mirror file's connector block: only files with a `connector` key are the host's
@@ -636,6 +636,14 @@ def connectors():
             if c.get('kind') == 'local' and program and not shutil.which(program):
                 fix = RUNTIME_FIX.get(os.path.basename(program), f'install {program}')
                 warn(f'connectors: {c.get("name") or cid} needs {program}, which is not on PATH (checked with the PATH doctor runs with): {fix}')
+    # Grants of connectors the host no longer has go now (kith-auth decides; with the catalog unknown it removes nothing).
+    r = run(str(KITH / 'bin' / 'kith-auth'), 'connectors', 'prune', '--json')
+    try:
+        res = json.loads(r.stdout) if r.returncode == 0 else {}
+    except ValueError:
+        res = {}
+    for g in res.get('pruned') or [] if isinstance(res, dict) else []:
+        ok(f"{g.get('agent')}: took back {g.get('service')} (the host no longer has it)")
     gone = []   # (who, service, fix)
     r = run(str(KITH / 'bin' / 'kith-auth'), 'ls', '--json')
     try:
