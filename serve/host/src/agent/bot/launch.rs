@@ -148,6 +148,7 @@ pub(crate) async fn handshake(
         close: init["agentCapabilities"]["sessionCapabilities"]["close"].is_object(),
         system_prompt: init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object(),
         additional_directories: init["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"].is_object(),
+        mcp_http: init["agentCapabilities"]["mcpCapabilities"]["http"].as_bool().unwrap_or(false),
     };
     Ok(Conn {
         acp,

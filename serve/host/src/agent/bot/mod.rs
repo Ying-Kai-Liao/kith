@@ -272,6 +272,8 @@ struct SessionCaps {
     system_prompt: bool,
     /// ACP `additionalDirectories`: folders outside `cwd` the agent may work in, here the memory folders.
     additional_directories: bool,
+    /// `mcpCapabilities.http`: the agent takes `type: "http"` entries in `mcpServers`. ACP agents must take stdio ones.
+    mcp_http: bool,
 }
 
 /// How the bot's instructions (identity and memory) reach the agent.
