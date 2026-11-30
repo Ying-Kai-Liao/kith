@@ -32,7 +32,6 @@ extension AccountStore {
             "grantedAgents": shared.map { ["agent": $0.id, "name": $0.name, "role": $0.role] },
         ])
         store.bots = [:]
-        store.entries = [:]
         for (i, agent) in shared.enumerated() {
             let json: [String: Any] = [
                 "id": agent.id, "name": agent.name, "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
