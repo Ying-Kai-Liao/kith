@@ -73,7 +73,9 @@ impl Grants for AuthCli {
         let rows: Value = serde_json::from_str(out.trim()).context("kith-auth didn't print JSON")?;
         let rows = rows.as_array().ok_or_else(|| anyhow!("kith-auth didn't print a list"))?;
         rows.iter()
-            .map(|r| r["agent"].as_str().map(str::to_owned).ok_or_else(|| anyhow!("kith-auth printed a row with no agent")))
+            .map(|r| {
+                r["agent"].as_str().map(str::to_owned).ok_or_else(|| anyhow!("kith-auth printed a row with no agent"))
+            })
             .collect()
     }
 
@@ -127,7 +129,11 @@ async fn release_all(grants: &impl Grants, id: &str) -> Result<()> {
 async fn release_late(grants: &impl Grants, id: &str) -> Result<()> {
     let mut failed = Vec::new();
     for row in grants.holders(id).await? {
-        tracing::warn!(connector = id, agent = row, "a grant of a removed connector appeared meanwhile; disconnecting it");
+        tracing::warn!(
+            connector = id,
+            agent = row,
+            "a grant of a removed connector appeared meanwhile; disconnecting it"
+        );
         if let Err(e) = grants.disconnect(&row, id).await {
             failed.push(format!("{row}: {e:#}"));
         }
@@ -136,6 +142,7 @@ async fn release_late(grants: &impl Grants, id: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unused_async_trait_impl)] // the fake grants have nothing to wait for
 mod tests {
     use super::super::{Connector, add_connector, connector_id, save_connectors};
     use super::*;
@@ -143,7 +150,10 @@ mod tests {
     use std::sync::Mutex;
 
     fn store() -> Store {
-        Store::open(std::path::Path::new(":memory:")).expect("store")
+        let (vault, _) = crate::market::vault::memory::open_vault();
+        let mut store = Store::open(std::path::Path::new(":memory:")).expect("store");
+        store.vault = vault;
+        store
     }
 
     fn connector(id: &str, name: &str) -> Connector {
@@ -216,7 +226,7 @@ mod tests {
         remove(&store, &id, &grants).await.expect("removed");
         assert!(grants.of(&id).is_empty(), "no grant is left, retired agents' and agent@person rows included");
         assert_eq!(grants.of("other"), ["ghost"], "another connector's grants stay");
-        assert!(connectors(&store).unwrap().is_empty());
+        assert_eq!(connectors(&store).unwrap().len(), 0);
         assert_eq!(removed_ids(&store).unwrap(), [id]);
     }
 
@@ -229,10 +239,10 @@ mod tests {
         let again = install(&store, "Notion");
         assert_ne!(again, id, "a removed id is never used again");
         assert_eq!(again, "notion-2");
-        assert!(grants.of(&again).is_empty());
+        assert_eq!(grants.of(&again), Vec::<String>::new());
         // And a grant that landed late on the old id doesn't follow the reinstall.
         grants.held.lock().unwrap().push(("nova".into(), id.clone()));
-        assert!(grants.of(&again).is_empty());
+        assert_eq!(grants.of(&again), Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -289,5 +299,52 @@ mod tests {
         assert_eq!(removed_ids(&store).unwrap().len(), 2, "one entry per id");
         let all = connectors(&store).unwrap();
         assert_eq!(connector_id(&store, "Notion", &all).unwrap(), "notion-4");
+    }
+
+    #[test]
+    fn the_catalog_rebuild_leaves_the_tombstones_alone() {
+        let store = store();
+        tombstone(&store, "notion").unwrap();
+        let raw = store.kv_read(KEY).unwrap();
+        crate::market::catalog::rebuild(&store).unwrap();
+        assert_eq!(store.kv_read(KEY).unwrap(), raw, "rebuild neither rewrites nor drops the list");
+        save_connectors(&store, &[connector("files", "Files")]).unwrap();
+        crate::market::catalog::rebuild(&store).unwrap();
+        assert_eq!(removed_ids(&store).unwrap(), ["notion"]);
+    }
+
+    #[test]
+    fn a_tombstone_that_cant_be_read_refuses_an_id() {
+        let store = store();
+        store.kv_set(KEY, "not json").unwrap();
+        assert!(connector_id(&store, "Notion", &[]).is_err(), "no id is handed out on a guess");
+    }
+
+    #[tokio::test]
+    async fn the_custom_add_skips_a_removed_id() {
+        let store = store();
+        let id = install(&store, "Notion");
+        remove(&store, &id, &Fake::default()).await.expect("removed");
+        let body = serde_json::json!({"name": "Notion", "command": "npx", "args": ["x"]});
+        let added = crate::market::add_custom_connector(&store, &body).await.expect("added");
+        assert_eq!(added["id"], "notion-2");
+    }
+
+    #[tokio::test]
+    async fn an_import_skips_a_removed_id() {
+        let store = store();
+        let id = install(&store, "Notion");
+        remove(&store, &id, &Fake::default()).await.expect("removed");
+        let config = r#"{"mcpServers": {"Notion": {"command": "npx", "args": ["x"]}}}"#;
+        let added = crate::market::import_connectors(&store, config).await.expect("imported");
+        assert_eq!(added["items"][0]["id"], "notion-2", "{added}");
+    }
+
+    #[test]
+    fn the_registry_install_picks_its_id_through_connector_id() {
+        // `install_connector` calls `connector_id(store, title, all)`, the same function this checks; it needs the network.
+        let store = store();
+        tombstone(&store, "notion").unwrap();
+        assert_eq!(connector_id(&store, "Notion", &[]).unwrap(), "notion-2");
     }
 }
