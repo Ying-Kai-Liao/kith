@@ -262,7 +262,7 @@ impl Routines {
                 person: t["person"].as_str().unwrap_or_default().to_owned(),
                 prompt: t["prompt"].as_str().unwrap_or_default().to_owned(),
                 name,
-                timeout,
+                timeout: super::core_cron::settings_timeout(t).unwrap_or(timeout),
                 status: Status::Pending,
             };
             self.detached.pulled.locked().insert(item_id(turn), item);

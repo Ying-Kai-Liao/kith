@@ -1,0 +1,3 @@
+\* the broken order: the claim is ended and the turn failed before the group is gone
+Timeout = TRUE
+KillMode = "endfirst"
