@@ -113,6 +113,8 @@ mod room_turn_tests;
 #[cfg(test)]
 mod room_withdraw_tests;
 mod scratch;
+#[cfg(test)]
+mod work_topic_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]

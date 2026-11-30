@@ -187,6 +187,9 @@ impl Actor {
             crate::hqmem::summary::resume(&self.hub, &lane);
         }
         self.turn = Some(turn);
+        // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
+        let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
+        self.start_turn_topic(&lane, topic);
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
         // The opening turn of a call the agent placed (`calls::greet`) is the host's, not the person's words.
@@ -266,6 +269,7 @@ impl Actor {
             );
             self.release_turn_claim();
             self.turn = None;
+            self.end_turn_topic();
             if self.routine_completion.is_none() {
                 self.set_inflight(false);
             }
@@ -395,6 +399,26 @@ impl Actor {
             }
         }
         Ok(())
+    }
+
+    /// The work item the first of `entry_ids` that has one belongs to (what the owner chose when sending it).
+    pub(super) fn topic_of(&self, entry_ids: &[String]) -> Option<String> {
+        entry_ids.iter().find_map(|id| self.hub.store.entry(id).and_then(|e| e.topic_id))
+    }
+
+    /// The turn running in `lane` belongs to `topic` (`None`: plain chat) until [`Self::end_turn_topic`].
+    pub(super) fn start_turn_topic(&mut self, lane: &Lane, topic: Option<String>) {
+        self.end_turn_topic();
+        self.hub.set_turn_topic(lane, topic);
+        self.topic_lane = Some(lane.clone());
+    }
+
+    /// The turn is over, however it ended: its topic must not stamp a later turn's lines.
+    pub(super) fn end_turn_topic(&mut self) {
+        self.next_topic = None;
+        if let Some(lane) = self.topic_lane.take() {
+            self.hub.set_turn_topic(&lane, None);
+        }
     }
 
     pub(super) fn release_turn_claim(&mut self) {
@@ -555,6 +579,7 @@ impl Actor {
         }
         self.release_turn_claim();
         self.turn = None;
+        self.end_turn_topic();
         if self.routine_completion.is_none() {
             self.set_inflight(false);
         }
