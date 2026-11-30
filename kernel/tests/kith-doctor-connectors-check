@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# kith-doctor-connectors-check — the Connectors section: a catalog/mirror mismatch, a runtime missing from PATH, a grant on a
+# service whose file is gone (owner and agent@person rows), and the host being down. Doctor changes nothing.
+#
+#   kernel/tests/kith-doctor-connectors-check     a second or two; prints each check, exits 1 when one fails
+set -uo pipefail
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-connectors-check.XXXXXX")
+trap 'rm -rf "$T"' EXIT
+export KITH_HOME=$T/kith HOME=$T/home
+mkdir -p "$HOME" "$HOME/.config/kith/services" "$T/fakebin"
+echo '{"connector": {"id": "mirrored"}}' > "$HOME/.config/kith/services/mirrored.json"
+echo '{"description": "the owner wrote this"}' > "$HOME/.config/kith/services/ownerfile.json"
+
+cat > "$T/run.py" <<'PY'
+import importlib.machinery, importlib.util, json, os, subprocess, sys
+kernel, mode = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('kith_doctor', os.path.join(kernel, 'bin', 'kith-doctor'))
+doc = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_doctor', loader))
+sys.argv = ['kith-doctor']
+loader.exec_module(doc)
+ls = {'agents': [{'agent': 'house', 'services': [{'service': 'vanished', 'profile': 'vanished/kai', 'status': 'ok'},
+                                                   {'service': 'mirrored', 'profile': 'mirrored/kai', 'status': 'ok'}]}]}
+ledger = [{'kind': 'service', 'agent': 'house', 'person': 'jo', 'target': 'vanished/jo'}]
+def fake_run(*args, cwd=None, timeout=None):
+    out = ls if args[-2:] == ('ls', '--json') else ledger
+    return subprocess.CompletedProcess(args, 0, json.dumps(out), '')
+doc.run = fake_run
+if mode == 'down':
+    doc.host_connectors = lambda: (None, 'kith serve is not reachable (URLError)')
+else:
+    doc.host_connectors = lambda: ([{'id': 'mirrored', 'name': 'Mirrored', 'kind': 'local', 'command': 'npx'},
+                                    {'id': 'extra', 'name': 'Extra', 'kind': 'remote'}], None)
+doc.connectors()
+PY
+export PATH=$T/fakebin:/usr/bin:/bin   # no npx here
+fail=0
+check() { if eval "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+out() { python3 -I "$T/run.py" "$KERNEL" "$1" 2>&1; }
+check "host down says so and is not a failure" "out down | grep -q 'host not running: connectors not checked'"
+check "a mismatch names the ids on each side and the fix" "out up | grep -q \"host has \\['extra', 'mirrored'\\] but .* mirrors \\['mirrored'\\].*kith serve restart\""
+check "a runtime missing from PATH names connector, program and fix" "out up | grep -q 'Mirrored needs npx.*brew install node'"
+check "an owner-written file is not the host's" "! out up | grep -q ownerfile"
+check "a stale owner grant is reported with disconnect" "out up | grep -q 'house: vanished is granted but gone: kith house disconnect vanished'"
+check "a stale agent@person grant is reported" "out up | grep -q 'house@jo: vanished is granted but gone'"
+check "a grant on a mirrored service is fine" "! out up | grep -q 'mirrored is granted'"
+check "nothing was written" "[ ! -e $T/kith/services ]"
+exit $fail
