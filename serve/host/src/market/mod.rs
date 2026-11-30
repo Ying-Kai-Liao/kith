@@ -25,12 +25,14 @@ pub mod oauth;
 pub mod passwords;
 pub mod removal;
 pub mod requests;
+pub mod runtime;
 pub mod vault;
 pub mod verify;
 
 mod install;
 mod registry;
 mod skills;
+mod template;
 mod updates;
 
 pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors};
@@ -40,7 +42,7 @@ pub use skills::{
     slash_command, turn_on_installed_once,
 };
 
-pub use updates::{automatic_loop, refresh_connector};
+pub use updates::{automatic_loop, refresh_connector, update_connector};
 
 use crate::LockExt;
 use anyhow::{Result, bail};

@@ -546,6 +546,8 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     for person in changed.cut {
         crate::api::people::cut_off_held(hub, &person).await;
     }
+    // The agents the owner brought into a person chat that is no longer active stop with it.
+    crate::api::person_agents::reconcile(hub).await;
     // The give-back was done inside `apply_revoked`, in the undo's own locked section.
     // Before the grants: a member's device is kept only while its account is bound to its person.
     super::members::sync(hub, state.memberships.as_deref(), owner_uid.as_deref()).await?;

@@ -197,9 +197,13 @@ impl<'a> Authority<'a> {
         person: Option<&str>,
         via: Option<&str>,
         take_once: bool,
+        room: Option<&str>,
     ) -> R<Outcome> {
         let mut p = Map::new();
         p.insert("agent".to_owned(), agent.into());
+        if let Some(room) = room {
+            p.insert("room".to_owned(), room.into());
+        }
         p.insert("dies".to_owned(), true.into());
         if let Some(who) = person.filter(|p| !p.is_empty()) {
             p.insert("person".to_owned(), who.into());

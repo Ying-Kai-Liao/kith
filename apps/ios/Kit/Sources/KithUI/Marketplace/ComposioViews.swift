@@ -207,6 +207,8 @@ struct ComposioConnectSheet: View {
     @State private var plan: ComposioConnect?
     @State private var values: [String: String] = [:]
     @State private var connected = false
+    /// Set when the app is connected from Extensions (a setup card has its own approval), to pick who can use it.
+    @State private var grants: ConnectorGrantStore?
     @State private var waiting = false
     @State private var saving = false
     @State private var error: String?
@@ -225,9 +227,15 @@ struct ComposioConnectSheet: View {
                     }
                 }
             }
-            form
+            if let grants {
+                WhoCanUseIt(title: app.name, store: grants)
+            } else {
+                form
+            }
         }
         .background(Palette.background)
+        .task { await start() }
+        .onDisappear { values.removeAll(); if connected { done() } }
     }
 
     private var form: some View {
@@ -245,7 +253,7 @@ struct ComposioConnectSheet: View {
                 .padding(.vertical, 4)
             }
             if connected {
-                CardSection(footer: "Turn \(app.name) on for a bot in the bot's settings, under Connectors.") {
+                CardSection {
                     Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.added)
                 }
             } else if let plan, plan.status == "needsFields" {
@@ -290,8 +298,6 @@ struct ComposioConnectSheet: View {
             }
         }
         .textFieldStyle(.plain)
-        .task { await start() }
-        .onDisappear { values.removeAll(); if connected { done() } }
     }
 
     private func binding(_ name: String) -> Binding<String> {
@@ -327,6 +333,7 @@ struct ComposioConnectSheet: View {
                 }
                 values.removeAll()
                 connected = true
+                if requestId == nil { grants = ConnectorGrantStore(ids: ["composio-\(app.slug)"]) }
                 return
             case "failed", "expired":
                 error = "Signing in to \(app.name) didn't work (\(state.status)). Close and try again."
@@ -349,6 +356,7 @@ struct ComposioConnectSheet: View {
                     if let requestId { try await client.finishConnectionRequest(requestId, connectorId: "composio-\(app.slug)") }
                     values.removeAll()
                     connected = true
+                    if requestId == nil { grants = ConnectorGrantStore(ids: ["composio-\(app.slug)"]) }
                 } else {
                     error = "\(app.name) says the connection is \(state.status)."
                 }

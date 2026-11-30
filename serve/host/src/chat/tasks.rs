@@ -77,7 +77,12 @@ fn current(hub: &Hub, bot: &str) -> Option<Entry> {
 /// A task goes on while it works, and until it has been idle for [`IDLE_MS`].
 fn goes_on(root: &Entry, working: bool, now: i64) -> bool {
     let last = root.data["thread"]["lastAt"].as_i64().filter(|&at| at > 0).unwrap_or(root.created_at);
-    working || now - last < IDLE_MS
+    working || still_going(last, now)
+}
+
+/// Whether something last active at `last` is still going at `now`: idle for less than [`IDLE_MS`].
+pub fn still_going(last: i64, now: i64) -> bool {
+    now - last < IDLE_MS
 }
 
 #[cfg(test)]
@@ -101,6 +106,7 @@ mod tests {
             data,
             created_at,
             updated_at: created_at,
+            topic_id: None,
         }
     }
 

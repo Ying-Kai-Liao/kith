@@ -7,6 +7,7 @@ import SwiftUI
 public struct MarketplaceView: View {
     @Environment(BotStore.self) private var model
     @State private var search = ""
+    @State private var width: CGFloat = 0
     /// Bumped on each submitted search, so every section searches again.
     @State private var searchToken = 0
     @State private var connectors = MarketplacePage<MarketConnector>()
@@ -86,6 +87,9 @@ public struct MarketplaceView: View {
         .kithSheet(isPresented: $addingNode) { SetupTerminalView(backend: nil, step: .node) { addingNode = false } }
     }
 
+    /// The side gutter: 20 on a phone, 44 once the page is 700 pt wide or more.
+    private var gutter: CGFloat { width >= 700 ? 44 : 20 }
+
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -100,9 +104,9 @@ public struct MarketplaceView: View {
                             LazyHStack(spacing: 10) {
                                 ForEach(agents.prefix(agentLimit)) { b in agentCard(b).frame(width: 128) }
                             }
-                            .padding(.horizontal, 24)
+                            .padding(.horizontal, gutter)
                         }
-                        .padding(.horizontal, -24)
+                        .padding(.horizontal, -gutter)
                         if agents.count > agentLimit {
                             Button("Load more agents") {
                                 withAnimation(Motion.fade) { agentLimit += 10 }
@@ -183,11 +187,12 @@ public struct MarketplaceView: View {
                     .font(.footnote)
                     .foregroundStyle(Palette.tertiary)
             }
-            .padding(.horizontal, 44)
+            .padding(.horizontal, gutter)
             .padding(.vertical, 20)
             .frame(maxWidth: 980)
             .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Palette.background)
         .overlay(alignment: .topTrailing) {
             // dismissModal slides the sheet away; clearing the binding would cut it off.
