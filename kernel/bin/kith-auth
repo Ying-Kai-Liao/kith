@@ -15,9 +15,15 @@
                                           holders it may use itself (kith ask would refuse the rest)
   kith-auth set <profile> <VAR>             store a secret in the macOS Keychain (prompts; never echoed) and point
                                           the profile at it
+  kith-auth set <profile> <VAR> --op op://vault/item/field   point the variable at a 1Password reference instead
+                                          (recorded as `op:op://...`; nothing goes to the Keychain; a variable that was a
+                                          Keychain one leaves its item until the account is deleted). The token `op` runs
+                                          with is the profile onepassword/default, set as a normal key:
+                                          `kith-auth set onepassword/default OP_SERVICE_ACCOUNT_TOKEN`
   kith-auth set <profile> --stdin-json [--grant AGENT]   the host's route (a Key card): stdin is one JSON object
                                           {"VAR": "value", ...}; every VAR must be one the service declares in `secrets`
-                                          (values non-empty, no NUL, at most 1536 bytes: the `security -i` line limit).
+                                          (values non-empty, no NUL, at most 1536 bytes: the `security -i` line limit);
+                                          a value {"op": "op://vault/item/field"} records a 1Password reference instead.
                                           Written to the Keychain through `security -i` fed on a pipe, so a value is never
                                           on any argv or env, nor in output, auth.json or auth.log. --grant also lets
                                           AGENT use the service as that profile, besides any grants it already has.
@@ -1373,6 +1379,43 @@ def bad_value(value):
     return not isinstance(value, str) or not value or '\0' in value or len(value.encode()) > MAX_VALUE
 
 
+def op_ref_ok(ref):
+    """The form the resolvers read: op://<vault>/<item>[/<section>]/<field>, no whitespace or control character, bounded.
+    Strict on purpose: a reference that is not one is never stored (and never printed back)."""
+    parts = ref[5:].split('/') if isinstance(ref, str) and ref.startswith('op://') else []
+    return (3 <= len(parts) <= 4 and all(parts) and len(ref) <= 512 and '?' not in ref
+            and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in ref))
+
+
+def cmd_set_op(profile, var, ref):
+    """set <profile> VAR --op op://vault/item/field: records the 1Password reference. A pointer, not a value: nothing goes
+    to the Keychain. A variable that was a Keychain one leaves its item until the account is deleted."""
+    svc, _ = split_profile(profile)
+    if not VAR_RE.match(var) or var not in service(svc).get('secrets', []):
+        die(f'{svc} declares no secret by that name', 2)
+    if not op_ref_ok(ref):
+        die('refused: an op reference is op://<vault>/<item>/<field> (no spaces); nothing stored', 2)
+    record_op(profile, svc, [], {var: ref}, None)
+    print(f'{profile} {var} now reads a 1Password reference (op read, with the token of {OP_PROFILE} when it has one)')
+
+
+def record_op(profile, svc, names, ops, grant_agent):
+    """The write of op: references (with `names`, Keychain variables already stored): the core's, or auth.json's."""
+    core = core_store()
+    if core:
+        probe_core()
+        view = core_tables()
+        once_owner_only(view)
+        _, inc = account_kc(profile, view)
+        set_in_core(profile, names, grant_agent, inc, ops)
+        return
+    auth = load_auth(write=True)
+    refs = auth['profiles'].setdefault(profile, {})
+    for var, ref in ops.items():
+        refs[var] = f'op:{ref}'
+    save_auth(auth)
+
+
 def cmd_set(profile, var):
     svc, _ = split_profile(profile)
     if not VAR_RE.match(var) or var not in service(svc).get('secrets', []):
@@ -1419,10 +1462,15 @@ def cmd_set_stdin(profile, grant_agent):
     if not isinstance(values, dict) or not values:
         die('refused: stdin must be one JSON object of VAR: value; nothing stored', 2)
     declared = service(svc, grant_agent).get('secrets', [])
+    ops = {}
     for var, value in values.items():
         if not (VAR_RE.match(var) and var in declared):
             die(f'refused: a name is not one {svc} declares; nothing stored', 2)
-        if bad_value(value):
+        if isinstance(value, dict) and set(value) == {'op'}:   # {"VAR": {"op": "op://..."}}: a pointer, not a value
+            if not op_ref_ok(value['op']):
+                die('refused: an op reference is op://<vault>/<item>/<field> (no spaces); nothing stored', 2)
+            ops[var] = value['op']
+        elif bad_value(value):
             die(f'refused: each key is text, non-empty, no NUL, at most {MAX_VALUE} bytes; nothing stored', 2)
     core = core_store()
     view = None
@@ -1432,24 +1480,26 @@ def cmd_set_stdin(profile, grant_agent):
         once_owner_only(view)   # a guest's MCP server runs outside the box: the file's permissions stood in
     kc, inc = account_kc(profile, view)
     for var, value in values.items():
-        if not keychain_put(kc, var, value):
+        if var not in ops and not keychain_put(kc, var, value):
             die('the Keychain did not take the key; auth.json unchanged')
-    names = list(values)
+    names = [v for v in values if v not in ops]
     values = None
     if core:
-        set_in_core(profile, names, grant_agent, inc)
+        set_in_core(profile, names, grant_agent, inc, ops)
     else:
         auth = load_auth(write=True)
         refs = auth['profiles'].setdefault(profile, {})
         for var in names:
             refs[var] = f'keychain:{kc}#{var}'
+        for var, ref in ops.items():
+            refs[var] = f'op:{ref}'
         if grant_agent is not None:
             have = grant_list(auth['grants'].setdefault(grant_agent, {}).get(svc))
             if profile not in have:
                 have.append(profile)
             auth['grants'][grant_agent][svc] = have if len(have) > 1 else have[0]   # one profile stays the plain string
         save_auth(auth)
-    print(json.dumps({'profile': profile, 'service': svc, 'vars': names, 'granted': grant_agent}))
+    print(json.dumps({'profile': profile, 'service': svc, 'vars': names + list(ops), 'granted': grant_agent}))
 
 
 ONCE_ID_RE = re.compile(r'^rs_[0-9a-f]{16}$')
@@ -3568,11 +3618,13 @@ def commit(auth, in_core, method, params):
         save_auth(auth)
 
 
-def set_in_core(profile, names, grant_agent, inc=None):
+def set_in_core(profile, names, grant_agent, inc=None, ops=None):
     """The core half of `set`, after the Keychain took the values. The references are recorded in one transaction. A core
     that refuses or gives no answer leaves an orphan item (or a rotated value), never a grant without one; an answer that
     was lost is checked once against the core's tables, and `set` is the same call again, so the owner may retry."""
     params = {'profile': profile, 'vars': names, 'dies': True}
+    if ops:
+        params['opRefs'] = ops
     if grant_agent is not None:
         params['grant'] = grant_agent
     if inc:
@@ -3585,7 +3637,7 @@ def set_in_core(profile, names, grant_agent, inc=None):
         if ans.get('ok') is not True:
             route_fail('the answer has no usable ok')
         return
-    if code == 5 and core_has(profile, names, grant_agent, inc):
+    if code == 5 and core_has(profile, names, grant_agent, inc, ops):
         return   # the core took it and the answer was lost
     if code == 5:
         die('the key is in the Keychain, but the core did not say whether it took it; set it again', 5)
@@ -3593,7 +3645,7 @@ def set_in_core(profile, names, grant_agent, inc=None):
         code if code in (3, 4) else 3)
 
 
-def core_has(profile, names, grant_agent, inc=None):
+def core_has(profile, names, grant_agent, inc=None, ops=None):
     """Whether the core holds what `set` would have recorded (after a lost answer). Any doubt is no."""
     ans, _, _ = _core_call('people.secretsView', {})
     auth = ans.get('auth') if isinstance(ans, dict) else None
@@ -3602,6 +3654,8 @@ def core_has(profile, names, grant_agent, inc=None):
     refs = (auth.get('profiles') or {}).get(profile)
     kc = f'kith/{profile}@{inc}' if inc else f'kith/{profile}'   # the references name the incarnation they were written for
     if not isinstance(refs, dict) or any(refs.get(v) != f'keychain:{kc}#{v}' for v in names):
+        return False
+    if any(refs.get(v) != f'op:{r}' for v, r in (ops or {}).items()):
         return False
     if grant_agent is None:
         return True
@@ -3905,6 +3959,8 @@ def dispatch(cmd, rest):
         cmd_revoke(rest)
     elif cmd == 'set' and len(rest) == 2 and rest[1] != '--stdin-json':
         cmd_set(*rest)
+    elif cmd == 'set' and len(rest) == 4 and rest[2] == '--op':
+        cmd_set_op(rest[0], rest[1], rest[3])
     elif cmd == 'set' and len(rest) in (2, 4) and rest[1] == '--stdin-json' and (len(rest) == 2 or rest[2] == '--grant'):
         cmd_set_stdin(rest[0], rest[3] if len(rest) == 4 else None)
     elif cmd == 'account-state':
