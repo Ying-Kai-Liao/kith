@@ -8,11 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-<<<<<<< HEAD
-pub const CONTRACT_SHA256: &str = "7a6df5fdcd187da8b2f4077476b9057ca82f500450b7d20307bb77b7ba1b5fd1";
-=======
-pub const CONTRACT_SHA256: &str = "7b7989820ccb7a339538f482c9afa6ddaa17d8dae9b5356f8b593db73b968a4a";
->>>>>>> origin/main
+pub const CONTRACT_SHA256: &str = "a32fa1d8200ef75866fa493f96b4aa12a20055293a3d28740b2bc65b6f25c7e8";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

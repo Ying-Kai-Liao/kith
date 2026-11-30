@@ -2,11 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-<<<<<<< HEAD
-export const CONTRACT_SHA256 = '7a6df5fdcd187da8b2f4077476b9057ca82f500450b7d20307bb77b7ba1b5fd1'
-=======
-export const CONTRACT_SHA256 = '7b7989820ccb7a339538f482c9afa6ddaa17d8dae9b5356f8b593db73b968a4a'
->>>>>>> origin/main
+export const CONTRACT_SHA256 = 'a32fa1d8200ef75866fa493f96b4aa12a20055293a3d28740b2bc65b6f25c7e8'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
