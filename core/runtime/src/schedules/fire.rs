@@ -150,6 +150,10 @@ pub(super) enum Outcome {
     },
     /// Nothing to fire (a span that was only missed).
     Nothing,
+    /// A timed interval slot that is not the next point of the job's chain under the definition just synced: nothing was
+    /// written. Not the file's doing (`Stale`), and not worth holding the watermark: an interval counts from its own rows,
+    /// so the next tick plans it again.
+    OffChain,
     /// The `jobs.json` read is no longer the file's: nothing was written, read again and retry.
     Stale,
     /// A package fact the may check needed could not be read in time: nothing was written (no final row), so the slot stays
@@ -317,7 +321,7 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
         && let (Some(job), Some(slot_ms)) = (job.as_ref(), ms_of_slot(slot))
         && !chain::on_the_chain(tx, agent, f.job, &job.def, slot_ms, f.now)?
     {
-        return Ok(Outcome::Stale);
+        return Ok(Outcome::OffChain);
     }
     (f.after)(Step::Row)?;
 
@@ -473,7 +477,10 @@ pub(super) fn settings_of(def: &Value) -> Value {
 pub(super) fn fire(core: &mut Core, f: &Fire<'_>) -> Result<Outcome> {
     let tx = core.claim_tx()?;
     let out = fire_in(&tx, f)?;
-    if matches!(out, Outcome::Stale | Outcome::Unavailable) {
+    if matches!(
+        out,
+        Outcome::Stale | Outcome::Unavailable | Outcome::OffChain
+    ) {
         return Ok(out);
     }
     tx.commit()?;
@@ -484,7 +491,10 @@ pub(super) fn fire(core: &mut Core, f: &Fire<'_>) -> Result<Outcome> {
 pub(super) fn fire_event(core: &mut Core, f: &Fire<'_>, event: &Value) -> Result<Outcome> {
     let tx = core.claim_tx()?;
     let out = fire_with(&tx, f, Some(event))?;
-    if matches!(out, Outcome::Stale | Outcome::Unavailable) {
+    if matches!(
+        out,
+        Outcome::Stale | Outcome::Unavailable | Outcome::OffChain
+    ) {
         return Ok(out);
     }
     tx.commit()?;
@@ -867,6 +877,7 @@ pub(super) fn tick(
     // depends on what else went through.
     let mut failed: Vec<(usize, String)> = Vec::new();
     let mut went_through = false;
+    let mut off_chain = false;
     let mut need: Option<Error> = None;
     for (i, w) in work.iter().enumerate() {
         let a = &agents[w.agent];
@@ -900,6 +911,12 @@ pub(super) fn tick(
                 // The file changed after it was read: the next tick reads it again.
                 problems.push(json!({"agent": a.agent, "job": w.job, "error": "the jobs file changed while it was being fired; tried again next tick"}));
                 blocked = true;
+            }
+            Ok(Outcome::OffChain) => {
+                // Said, but it holds nothing: if the plan and the chain ever disagreed for good, every tick would say so
+                // and the watermark of every other job on this Mac would stand still.
+                off_chain = true;
+                problems.push(json!({"agent": a.agent, "job": w.job, "error": "the interval's chain moved while the slot was planned; planned again next tick"}));
             }
             Ok(Outcome::Unavailable) => {
                 problems.push(json!({"agent": a.agent, "job": w.job, "error": "package facts could not be read in time; tried again next tick"}));
@@ -951,7 +968,7 @@ pub(super) fn tick(
         }
     }
     // Also after fires that failed and were given up on: their rolled-back transaction held the move.
-    if !blocked && (work.is_empty() || had_failures) {
+    if !blocked && (work.is_empty() || had_failures || off_chain) {
         let tx = core.claim_tx()?;
         let seen = watermark_in(&tx, &mac)?;
         advance_in(&tx, &mac, nowf, seen, now)?;
@@ -998,6 +1015,10 @@ pub(super) fn outcome_json(agent: &str, job: &str, slot: Option<&str>, out: &Out
         Outcome::Nothing => o["outcome"] = json!("missed"),
         Outcome::Stale => {
             o["outcome"] = json!("stale");
+            o["retry"] = json!(true);
+        }
+        Outcome::OffChain => {
+            o["outcome"] = json!("offChain");
             o["retry"] = json!(true);
         }
         Outcome::Unavailable => {

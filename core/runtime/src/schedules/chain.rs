@@ -4,7 +4,7 @@
 //! The tick plans an interval slot before its transaction, from the job's newest timed row (or when the job was first
 //! indexed) and the interval it read. An edit of the interval, or another fire of the job, can land in between. The
 //! transaction therefore reads the newest timed row ONCE more, under the definition it just synced, and a slot that is not
-//! on the chain from it is stale: nothing is written, and the next tick plans again. Calls to the core are serialized
+//! on the chain from it is `Outcome::OffChain`: nothing is written, the watermark is not held, and the next tick plans again. Calls to the core are serialized
 //! today, so this cannot differ from the plan yet; it is what keeps the period if they stop being.
 
 use kith_kernel::schedule::{CATCH_UP_MS, Trigger};

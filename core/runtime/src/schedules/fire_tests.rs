@@ -1238,7 +1238,7 @@ fn an_interval_slot_off_the_chain_is_stale_and_writes_nothing() {
     let slot = |h, m| super::slot_of_ms(at(2026, 11, 3, h, m)).unwrap();
     // 08:07 is on no chain from 08:00 (08:05, 08:10).
     let out = r.fire("mel", "iv", &slot(8, 7), at(2026, 11, 3, 8, 7), None);
-    assert_eq!(out, Outcome::Stale);
+    assert_eq!(out, Outcome::OffChain);
     assert_eq!(r.n("SELECT count(*) FROM sched_fires"), 0);
     assert_eq!(r.n("SELECT count(*) FROM turns"), 0);
     let out = r.fire("mel", "iv", &slot(8, 5), at(2026, 11, 3, 8, 5), None);
@@ -1247,7 +1247,7 @@ fn an_interval_slot_off_the_chain_is_stale_and_writes_nothing() {
     r.finish_all();
     r.jobs("mel", &json!([every("iv", 180)]));
     let out = r.fire("mel", "iv", &slot(8, 10), at(2026, 11, 3, 8, 10), None);
-    assert_eq!(out, Outcome::Stale);
+    assert_eq!(out, Outcome::OffChain);
     assert_eq!(r.rows("iv").len(), 1, "only 08:05 has a row");
     let out = r.fire("mel", "iv", &slot(8, 8), at(2026, 11, 3, 8, 10), None);
     assert!(matches!(out, Outcome::Fired { .. }), "{out:?}");
