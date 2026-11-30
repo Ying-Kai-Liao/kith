@@ -304,3 +304,86 @@ fn a_keychain_reference_that_names_an_incarnation_resolves_like_any_other() {
     let (text, notes) = config(&h, &env, &Starter::Script);
     assert!(text.contains("\"svca\""), "{text} {notes:?}");
 }
+
+/// A stub `security` or `op` that runs this shell line.
+fn stub(h: &Home, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = h.0.join(name);
+    std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path_str(&f)
+}
+
+#[test]
+fn a_reference_of_another_incarnation_than_the_profile_has_is_refused() {
+    // O2b (R-incRefs): a re-made account never reads the Keychain items of the one it replaced
+    let (h, mut env) = home("stale-inc");
+    let mut t = tables();
+    t["profiles"]["p1"]["TOKEN"] = json!("keychain:kith/p1@abcd1234#TOKEN");
+    t["profile_incs"] = json!({"p1": "abcd1234"});
+    h.tables(&t);
+    env.insert(
+        "KITH_SECURITY_BIN".to_owned(),
+        stub(&h, "security", "echo value"),
+    );
+    let (text, _) = config(&h, &env, &Starter::Script);
+    assert!(text.contains("\"svca\""), "{text}");
+    // the core re-made the account: its incarnation is another one now
+    t["profile_incs"] = json!({"p1": "ffff0000"});
+    h.tables(&t);
+    let (text, notes) = config(&h, &env, &Starter::Script);
+    assert!(!text.contains("\"svca\""), "{text}");
+    assert_eq!(
+        notes,
+        [
+            "kith-auth: p1: TOKEN does not resolve (keychain:kith/p1@abcd1234#TOKEN; kith-auth set p1 TOKEN)"
+        ]
+    );
+    // a plain reference is incarnation 0: refused once the profile has one, fine while it has none
+    t["profiles"]["p1"]["TOKEN"] = json!("keychain:kith/p1#TOKEN");
+    h.tables(&t);
+    assert!(!config(&h, &env, &Starter::Script).0.contains("\"svca\""));
+    t.as_object_mut().unwrap().remove("profile_incs");
+    h.tables(&t);
+    assert!(config(&h, &env, &Starter::Script).0.contains("\"svca\""));
+    // a reference to someone else's item is not the profile's to date
+    t["profiles"]["p1"]["TOKEN"] = json!("keychain:other/thing@zzzz#TOKEN");
+    t["profile_incs"] = json!({"p1": "abcd1234"});
+    h.tables(&t);
+    assert!(config(&h, &env, &Starter::Script).0.contains("\"svca\""));
+}
+
+#[test]
+fn an_op_reference_is_read_by_op_with_the_service_account_token() {
+    let (h, mut env) = home("op-ref");
+    let mut t = tables();
+    t["profiles"]["p1"]["TOKEN"] = json!("op:op://vault/item/field");
+    h.tables(&t);
+    let op = stub(
+        &h,
+        "op",
+        "[ \"$1 $2 $3\" = \"read --no-newline op://vault/item/field\" ] && [ \"$OP_SERVICE_ACCOUNT_TOKEN\" = svc-token ] && printf value",
+    );
+    env.insert("KITH_OP_BIN".to_owned(), op);
+    // no token profile: op runs without one and refuses
+    assert!(!config(&h, &env, &Starter::Script).0.contains("\"svca\""));
+    t["profiles"]["onepassword/default"] = json!({"OP_SERVICE_ACCOUNT_TOKEN": "env:OP_TOKEN"});
+    h.tables(&t);
+    env.insert("OP_TOKEN".to_owned(), "svc-token".to_owned());
+    let (text, _) = config(&h, &env, &Starter::Script);
+    assert!(text.contains("\"svca\""), "{text}");
+    // anything but one op:// reference with no space is not run
+    for bad in [
+        "op:vault/item/field",
+        "op:op://a b",
+        "op:op://",
+        "op:--help",
+    ] {
+        t["profiles"]["p1"]["TOKEN"] = json!(bad);
+        h.tables(&t);
+        assert!(
+            !config(&h, &env, &Starter::Script).0.contains("\"svca\""),
+            "{bad}"
+        );
+    }
+}

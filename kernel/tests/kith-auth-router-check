@@ -823,7 +823,7 @@ assert s['profile'] == 'echo/sent' and s['vars'] == ['TOKEN'] and s['grant'] == 
 assert writes['people.secretEnv']['pairs'] == [['K', 'v']], writes['people.secretEnv']
 sg = [json.loads(b) for m, b in rows if m == 'people.secretGrant']
 assert sg[0]['agents'] == ['writer'] and sg[0]['profiles'] == ['echo/sent'] and 'ifHave' not in sg[0] and not sg[0]['knownOnly'], sg[0]
-assert sg[1]['agents'] == ['writer'] and sg[1]['profiles'] == ['echo/work'] and sg[1]['ifHave'] == {'writer': ['echo/sent']}, sg[1]
+assert sg[1]['agents'] == ['writer'] and sg[1]['profiles'] == ['echo/work'] and 'ifHave' not in sg[1] and list(sg[1]['ifRev']) == ['writer'] and isinstance(sg[1]['ifRev']['writer'], int), sg[1]   # the row's revision, not its value
 rv = [json.loads(b) for m, b in rows if m == 'people.secretRevoke']
 assert rv[0]['profile'] == 'echo/work' and 'dropHostProfiles' not in rv[0], rv[0]
 # `disconnect` sends a call only for a grant that is held: the one of helper's calendar (connected just before), with the

@@ -446,6 +446,23 @@ fn a_stale_connect_does_not_make_a_dropped_account_again() {
 }
 
 #[test]
+fn an_if_have_connect_makes_no_account_either() {
+    let mut rig = rig();
+    let before = rig.tables();
+    let mut p = grant(&["house"], "github", &["github/nowhere"]);
+    p["ifHave"] = json!({"house": []});
+    let (why, _) = died(&rig.call("people.secretGrant", &p).unwrap());
+    assert!(why.contains("github/nowhere does not exist"), "{why}");
+    assert_eq!(rig.tables(), before);
+    // the host profile of a connector is still made by it, and a plain grant (no check) still makes one
+    let mut host = grant(&["house"], "github", &["github/host"]);
+    host["ifHave"] = json!({"house": []});
+    assert_eq!(rig.call("people.secretGrant", &host).unwrap()["ok"], true);
+    let plain = grant(&["bridge"], "github", &["github/made"]);
+    assert_eq!(rig.call("people.secretGrant", &plain).unwrap()["ok"], true);
+}
+
+#[test]
 fn an_if_rev_names_every_agent_written() {
     let mut rig = rig();
     let mut p = grant(&["house", "bridge"], "github", &["github/work"]);
