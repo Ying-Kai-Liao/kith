@@ -109,6 +109,7 @@ async fn the_owners_at_runs_the_agent_once_at_ask_and_tells_the_chat_it_joined()
     // The grant: allowed for the chat's person, with the writing tools denied.
     assert!(r.allowed(&principal_of(CONTACT), "house"));
     assert!(deny_of(&r, "house").contains(&"Bash".to_owned()));
+    assert!(deny_of(&r, "house").contains(&"mcp__kithpermit__ask_helper".to_owned()), "no helper run at ask");
     assert!(!r.allowed(&principal_of(CONTACT), "money"), "an agent that wasn't asked in has nothing");
     // The join went to the chat as a system item of the owner's account.
     let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
@@ -163,7 +164,7 @@ async fn the_other_persons_at_runs_nothing() {
     assert_eq!(person_chat::collect(&r.hub).await.unwrap(), 1);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(r.hub.store.pc_run(MSG, "house").is_none());
-    assert!(r.hub.store.pc_agents_of(CONTACT).unwrap().is_empty());
+    assert_eq!(r.hub.store.pc_agents_of(CONTACT).unwrap(), []);
     assert!(!r.allowed(&principal_of(CONTACT), "house"));
 }
 
@@ -196,4 +197,83 @@ async fn an_ended_chat_gets_no_run_and_loses_its_grants() {
     person_agents::after_send(&r.hub, CONTACT, MSG3, "@house still there?");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(r.hub.store.pc_run(MSG3, "house").is_none(), "an ended chat starts no run");
+}
+
+fn replies(r: &Rig) -> usize {
+    r.posts().iter().filter(|(p, _)| p == "/v1/host/contacts/ct_sam/messages").count()
+}
+
+/// A run of `house` for `msg` as the host turn `turn` of the agent's chat `chat`, written the way `start_run` does, so a
+/// test ends it by hand and not through a model.
+fn running(r: &Rig, msg: &str, chat: &str, turn: i64) {
+    r.hub.store.pc_agent_join(CONTACT, "house", "ask", 1).unwrap();
+    assert!(r.hub.store.pc_run_claim(msg, "house", CONTACT, 2).unwrap());
+    r.hub.store.pc_run_started(msg, "house", chat, turn).unwrap();
+}
+
+#[tokio::test]
+async fn a_finished_turn_posts_one_reply_authored_by_the_agent_and_a_repeat_posts_nothing() {
+    let r = rig().await;
+    running(&r, MSG, "chat_house", 7);
+    let lane = crate::store::Lane::main("chat_house");
+    // Not this run's turn: nothing.
+    person_agents::turn_done(&r.hub, &lane, Some(8), Some("not mine"));
+    person_agents::turn_done(&r.hub, &lane, Some(7), Some("It is about two weeks of work."));
+    assert!(until(|| replies(&r) == 1).await, "one reply went out");
+    assert!(until(|| r.hub.store.pc_run(MSG, "house").is_some_and(|x| x.state == "done")).await);
+    let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
+    let m = page["messages"].as_array().unwrap().iter().find(|m| m["author"]["agent"] == "house").unwrap();
+    assert_eq!(m["text"], "It is about two weeks of work.");
+    assert_eq!((m["mine"].as_bool(), m["author"]["ofUser"].as_str()), (Some(true), Some("user_owner")));
+    assert!(m["author"]["name"].is_string());
+    // The turn ends again (a repeat): the run is closed, so nothing more is sent.
+    person_agents::turn_done(&r.hub, &lane, Some(7), Some("It is about two weeks of work."));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(replies(&r), 1);
+}
+
+#[tokio::test]
+async fn a_reply_to_a_chat_that_moved_to_a_new_epoch_is_dropped() {
+    let r = rig().await;
+    running(&r, MSG, "chat_house", 7);
+    r.fake
+        .answers
+        .lock()
+        .unwrap()
+        .insert("/v1/host/contacts/ct_sam/messages".into(), json!({"status": "staleEpoch", "epoch": 3}));
+    person_agents::turn_done(&r.hub, &crate::store::Lane::main("chat_house"), Some(7), Some("late"));
+    assert!(until(|| r.hub.store.pc_run(MSG, "house").is_some_and(|x| x.state == "failed")).await);
+    assert_eq!(replies(&r), 1, "tried once under the old epoch and not again under the new");
+    let page = call(&r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
+    assert!(page["messages"].as_array().unwrap().iter().all(|m| m["author"].is_null()), "nothing was kept");
+}
+
+#[tokio::test]
+async fn a_work_level_runs_permission_asks_are_the_owners_alone() {
+    let r = rig().await;
+    call(&r, "personChatSend", json!({"contactId": CONTACT, "text": "@house build it", "msgId": MSG})).await.unwrap();
+    assert!(until(|| started(&r, MSG, "house")).await);
+    call(&r, "personChatAgentLevel", json!({"contactId": CONTACT, "agent": "house", "level": "work"})).await.unwrap();
+    call(&r, "personChatSend", json!({"contactId": CONTACT, "text": "@house go on", "msgId": MSG2})).await.unwrap();
+    assert!(until(|| started(&r, MSG2, "house")).await);
+    let principal = principal_of(CONTACT);
+    for in_grants in [true, false] {
+        let req = crate::access::Request {
+            person: &principal,
+            agent: "house",
+            owner_run: false,
+            ask: crate::access::Ask::Tool { in_grants },
+        };
+        let by = crate::access::approver(&r.hub.store, &req).await;
+        assert_eq!(by, None, "the owner alone answers (in_grants={in_grants})");
+    }
+    // Not the invitee either, though she is a member of the agent: the chat's person is a guest, never a member.
+    r.auth(&["member", "house", "sam", "preset=member"]);
+    let req = crate::access::Request {
+        person: &principal,
+        agent: "house",
+        owner_run: false,
+        ask: crate::access::Ask::Tool { in_grants: true },
+    };
+    assert_eq!(crate::access::approver(&r.hub.store, &req).await, None);
 }

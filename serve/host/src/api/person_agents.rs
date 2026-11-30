@@ -35,8 +35,12 @@ use std::sync::Arc;
 const HISTORY: i64 = 20;
 /// The longest reply put in the chat (the sealed body is capped well above it).
 const MAX_REPLY: usize = 8_000;
-/// The tools an `ask` run is denied: what writes a file or runs a command. It reads, looks things up and answers.
-const ASK_DENY: &str = "Write,Edit,MultiEdit,NotebookEdit,Bash";
+/// The tools an `ask` run is denied: what writes a file or runs a command, and the two permit tools that act beyond the
+/// chat (`report_bug` files a report, `ask_helper` runs a helper). A guest run has no other MCP server (its config is the
+/// permit server alone, `--strict-mcp-config`), and the membership holds no helpers, so no connector or kith tool is
+/// reachable; `request_access` stays: it only asks the owner and changes nothing until the owner says yes. It reads, looks
+/// things up and answers.
+const ASK_DENY: &str = "Write,Edit,MultiEdit,NotebookEdit,Bash,mcp__kithpermit__report_bug,mcp__kithpermit__ask_helper";
 
 /// The kith-auth person every agent of this contact runs as.
 pub(crate) fn principal_of(contact_id: &str) -> String {
