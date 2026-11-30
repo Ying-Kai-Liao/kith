@@ -10,7 +10,9 @@ fallback to the files, which the core owns.
 
 Differences, because the core fires and the host runs: `run` queues the job's turn (the host starts it), so its answer has
 `pid` and `log` null and a `turn`; `ls` always says `ticking`. Jobs that carry a `trigger` (interval, one-time, a cron in a
-zone) are listed and added here (`add --trigger JSON`, `--tz`, `--name`, `--timeout`); kith-sched itself has no such jobs.
+zone, a webhook or an event) are listed and added here (`add --trigger JSON`, `--tz`, `--name`, `--timeout`); kith-sched itself
+has no such jobs. A webhook or event job has a `hook` (its URL id, shown in the row) and a key, which only `key AGENT ID
+[--rotate]` prints (rotating drops the deliveries the cloud queued under the old key).
 
 KITH_BIN names the kith program (else the one kith_paths finds). KITH_PERSON is the person whose run adds a job (none is
 the owner). Like kith-sched, a change to a job is told to the app through the run's outbox (the Schedule card)."""
@@ -27,7 +29,7 @@ import kith_paths  # noqa: E402
 
 KITH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 EXIT_BAD = 1
-VERBS = ('ls', 'add', 'rm', 'pause', 'resume', 'run', 'log')
+VERBS = ('ls', 'add', 'rm', 'pause', 'resume', 'run', 'log', 'key')
 tell_app = lambda agent, jid, op: None   # set by main(): kith-sched's, which leaves the card in the run's outbox
 # core-call: 0 answered, 3 nothing ran (no daemon), 4 the core refused, 5 lost after the call went out.
 NO_CORE = 'the Kith core is not answering, so nothing was done (is `kith serve` running?)'
@@ -136,7 +138,7 @@ def job_row(r, last=None):
     for k in ('person', 'model', 'effort', 'harness'):
         if r.get(k):
             row[k] = r[k]
-    for k in ('trigger', 'name', 'timeout'):   # only the jobs that have them: a plain cron job keeps kith-sched's row
+    for k in ('trigger', 'name', 'timeout', 'hook'):   # only the jobs that have them: a plain cron job keeps kith-sched's row
         if r.get(k) is not None:
             row[k] = r[k]
     if r.get('error'):
@@ -271,6 +273,31 @@ def cmd_add(rest, as_json):
     return None
 
 
+def cmd_key(rest, as_json):
+    """The webhook key of a job that takes deliveries (the one place a key is printed), minted when it has none.
+    `--rotate` replaces it for every job that shares the job's hook."""
+    rotate = '--rotate' in rest
+    pos = [a for a in rest if a != '--rotate']
+    if len(pos) != 2:
+        raise Fail('usage: kith-sched key AGENT ID [--rotate]')
+    params = {'agent': pos[0], 'id': pos[1]}
+    if rotate:
+        params['rotate'] = True
+    if os.environ.get('KITH_PERSON'):   # a guest's run: the core refuses, a key is the owner's
+        params['person'] = os.environ['KITH_PERSON']
+    ans = core('schedule.key', params)
+    out = {k: ans.get(k) for k in ('ok', 'agent', 'id', 'hook', 'key', 'rotated')}
+    if ans.get('note'):
+        out['note'] = ans['note']
+    if as_json:
+        return out
+    print('hook %s' % out['hook'])
+    print('key  %s' % out['key'])
+    if out.get('note'):
+        print(out['note'])
+    return None
+
+
 def resolve(agent, person):
     """kith-auth's answer for a run of agent for person, as kith-sched asks it."""
     return json.loads(subprocess.run([os.path.join(KITH, 'bin/kith-auth'), 'resolve', agent, '--person', person],
@@ -333,6 +360,8 @@ def main(argv, tell=None):
             out = cmd_log(rest, as_json)
         elif verb == 'add':
             out = cmd_add(rest, as_json)
+        elif verb == 'key':
+            out = cmd_key(rest, as_json)
         elif verb in ('rm', 'pause', 'resume', 'run') and len(rest) == 2:
             out = cmd_run(rest[0], rest[1], as_json) if verb == 'run' else cmd_edit(verb, rest[0], rest[1], as_json)
         else:

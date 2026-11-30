@@ -5,6 +5,7 @@
   kith-sched add AGENT "CRON" "task" [--id ID] [-m MODEL] [-e EFFORT] [-H HARNESS]   add a job (or replace the one with that id)
   kith-sched add AGENT "CRON" "task" [--tz ZONE] [--name N] [--timeout SECS]   (schedules on the Kith core only)
   kith-sched add AGENT "task" --trigger JSON [--name N] [--timeout SECS]        an interval, a one-time or a zone cron job (same)
+  kith-sched key AGENT ID [--rotate]                     a webhook or event job's key (schedules on the Kith core only)
   kith-sched rm AGENT ID                                 remove a job
   kith-sched pause|resume AGENT ID                       keep a job but stop or restart it
   kith-sched run AGENT ID                                run a job now, in the background
@@ -777,6 +778,11 @@ def log(agent=None, jid=None):
 CORE_ONLY_FLAGS = ('--trigger', '--tz', '--name', '--timeout')
 
 
+def refuse_key(cmd):
+    if cmd == 'key':
+        sys.exit('kith-sched: key needs the schedules on the Kith core (kith migrate step schedules)')
+
+
 def refuse_core_only(rest):
     used = [a for a in rest if a in CORE_ONLY_FLAGS]
     if used:
@@ -809,6 +815,7 @@ def job_row(agent, j, last, now):
 def json_cmd(cmd, rest):
     """The --json twin of a verb: returns the object to print. Failures arrive as SystemExit(message)."""
     now = clock()
+    refuse_key(cmd)
     if cmd == 'ls':
         if rest: need_agent(rest[0])
         last = machine().get('last', {})
@@ -939,6 +946,7 @@ def main(argv):
     if not argv or argv[0] in ('-h', '--help'):
         print(__doc__.strip()); return
     cmd, rest = argv[0], argv[1:]
+    refuse_key(cmd)
     if cmd == 'tick': return tick()
     if cmd == 'run-turn': return main_run_turn(rest)
     if cmd == 'prune': return prune(force=True)

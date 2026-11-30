@@ -150,3 +150,17 @@ int	INVARIANT	NeverIntervalFired	fail
 int-stale	INVARIANT	OncePerPeriod	fail
 int-stale	INVARIANT	AtMostOncePerSlot	pass
 int-no-unique	INVARIANT	AtMostOncePerSlot	fail
+# --- row 2, a job with only a webhook or event trigger (hook id and key, package C): hook-only has no timed slot and the ad hoc deadline is
+# the clock + TTL (3); hook-dl-slot counts it from the slot time (0); hook-rotate lets the key be rotated once, and a delivery queued under
+# the old key is refused for ever (unauthorized, no row): HookRuns fails and that is the documented rule, AnswerIsRecorded still holds ---
+hook-only	PROPERTY	FiredIsLive	pass
+hook-only	PROPERTY	DeadlineExpires	pass
+hook-only	PROPERTY	HookRuns	pass
+hook-only	PROPERTY	TurnsEnd	pass
+hook-only	PROPERTY	BusyWritesNoKey	pass
+hook-only	INVARIANT	AnswerIsRecorded	pass
+hook-dl-slot	PROPERTY	FiredIsLive	fail
+hook-rotate	PROPERTY	HookRuns	fail
+hook-rotate	INVARIANT	AnswerIsRecorded	pass
+hook-only	INVARIANT	NeverAdHocFired	fail
+hook-rotate	INVARIANT	NeverUnauthorized	fail

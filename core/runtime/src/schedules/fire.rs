@@ -59,6 +59,8 @@ pub(crate) fn serves_write(method: &str) -> bool {
             | "schedule.put"
             | "schedule.drop"
             | "schedule.setPaused"
+            | "schedule.key"
+            | "schedule.hooks"
     )
 }
 
@@ -1170,6 +1172,7 @@ pub(crate) fn call_write(core: &mut Core, method: &str, params: &Value) -> Resul
             run_now(core, &paths, &ctx, need("agent")?, need("id")?, &key, now)
         }
         "schedule.fire" => super::hooks::call(core, &paths, &ctx, params, now),
+        "schedule.key" | "schedule.hooks" => super::hook_keys::call(core, &paths, method, params),
         m if super::edit::serves(m) => super::edit::call(core, m, params, now),
         _ => Err(Error::NotServed(format!(
             "kith-core: {method} is not answered in the core yet"

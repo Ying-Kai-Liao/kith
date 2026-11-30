@@ -581,17 +581,6 @@ fn a_cron_that_never_fires_and_a_bad_shape_are_refused_before_anything_is_writte
     ] {
         r.err("schedule.put", &p);
     }
-    // Webhook and event kinds are not put yet.
-    for t in [
-        json!({"type": "webhook"}),
-        json!({"type": "event", "source": "github", "event": "push"}),
-    ] {
-        let e = r.err(
-            "schedule.put",
-            &json!({"agent": "mel", "task": "x", "trigger": t}),
-        );
-        assert!(e.contains("can't be put yet"), "{e}");
-    }
     assert!(!r.file("mel").exists());
 }
 
