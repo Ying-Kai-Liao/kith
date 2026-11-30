@@ -366,6 +366,17 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
     // A profile's incarnation (new on each create), and the delete marks, which a drop clears with the profile.
     let (old, new) = (table(before, "profile_incs"), table(after, "profile_incs"));
     for (name, inc) in new.iter().filter(|(k, v)| old.get(*k) != Some(v)) {
+        // an incarnation is given once, ever: a name made again never gets one it had
+        let fresh = conn.execute(
+            "INSERT OR IGNORE INTO secret_inc_used (inc, profile) VALUES (?1, ?2)",
+            params![inc.as_str(), name],
+        )?;
+        if fresh == 0 {
+            return Err(Error::Refused(format!(
+                "authority: the incarnation {} was used before; pick a new one for {name}",
+                inc.as_str().unwrap_or("")
+            )));
+        }
         conn.execute(
             "UPDATE secret_profiles SET inc = ?2 WHERE profile = ?1",
             params![name, inc.as_str()],

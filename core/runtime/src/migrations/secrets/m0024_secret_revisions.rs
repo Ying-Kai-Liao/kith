@@ -9,6 +9,9 @@
 //!   `service` (name the service, `inc` NULL). While a mark holds a grant, a re-point or a set refuses; the mark of a
 //!   profile goes with the profile.
 //!
+//! - `secret_inc_used`: every incarnation ever given to a profile, kept after the profile is gone, so a name that is
+//!   made again never gets one it had (a caller-picked incarnation is refused when it is in here).
+//!
 //! A database from before this step has none of the three, which says nothing wrong: no revision is 0, no incarnation is
 //! `0`, no mark is open. Nothing is marked stale and no read deletes anything.
 
@@ -30,6 +33,10 @@ pub(super) const MIGRATION: Migration = Migration {
             name TEXT NOT NULL,
             inc TEXT,
             PRIMARY KEY (kind, name)
+        ) WITHOUT ROWID;
+        CREATE TABLE secret_inc_used (
+            inc TEXT NOT NULL PRIMARY KEY,
+            profile TEXT NOT NULL
         ) WITHOUT ROWID;
     ",
 };

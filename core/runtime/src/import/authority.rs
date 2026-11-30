@@ -547,6 +547,12 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
             params![agent, service, profile, seq],
         )?;
     }
+    // the rows just written are new to anyone who read the old ones: their revisions move too
+    conn.execute(
+        "INSERT INTO secret_grant_revs (agent, service, rev) SELECT agent, service, 1 FROM secret_grants GROUP BY agent, service \
+         ON CONFLICT(agent, service) DO UPDATE SET rev = rev + 1",
+        [],
+    )?;
     for e in parse_env(auth)? {
         conn.execute(
             "INSERT INTO secret_env (agent, service, var, value, seq) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -705,7 +711,11 @@ pub(super) fn record_suspends(conn: &Connection, auth: &Value, now_ms: f64) -> R
 /// Empties the tables `insert_all` fills (a forced re-import). `authority_settings` keeps any key it does not own.
 pub(super) fn clear(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "DELETE FROM people; DELETE FROM memberships; DELETE FROM presets; DELETE FROM invites; DELETE FROM retired; DELETE FROM agent_access; \
+        // a revision never goes back: every grant row the replaced rows held moves, so a connect that read one before the
+        // import is refused after it (`ifRev`)
+        "INSERT INTO secret_grant_revs (agent, service, rev) SELECT agent, service, 1 FROM secret_grants GROUP BY agent, service \
+         ON CONFLICT(agent, service) DO UPDATE SET rev = rev + 1; \
+         DELETE FROM people; DELETE FROM memberships; DELETE FROM presets; DELETE FROM invites; DELETE FROM retired; DELETE FROM agent_access; \
          DELETE FROM secret_profiles; DELETE FROM secret_vars; DELETE FROM secret_grants; DELETE FROM secret_env; DELETE FROM secret_stale; DELETE FROM secret_closing; \
          DELETE FROM authority_settings WHERE key IN ('owner_bots_budget', 'handles_stale', 'helper_since_stale');",
     )?;

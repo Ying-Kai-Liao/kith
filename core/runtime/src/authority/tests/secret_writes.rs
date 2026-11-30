@@ -137,8 +137,8 @@ fn a_set_records_references_for_the_names_and_a_grant_when_asked() {
         .unwrap();
     assert_eq!(ans["ok"], true);
     assert_eq!(
-        ans["inc"], "c1",
-        "a new profile gets a minted incarnation, which the answer carries"
+        ans["inc"], "0",
+        "a set that names no incarnation is the plain, legacy one"
     );
     let t = rig.tables();
     assert_eq!(

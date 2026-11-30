@@ -376,7 +376,7 @@ fn dry(
             );
             Rows::Empty
         }
-        Some(c) => rows_state(&crate::authority::snapshot(c)?, desired),
+        Some(c) => rows_state(&crate::authority::snapshot_rows(c)?, desired),
     };
     match state {
         Rows::Same => rep.lines.push(format!(
@@ -459,7 +459,7 @@ fn real(
     };
     let (state, have) = {
         let tx = core.claim_tx()?;
-        let state = rows_state(&crate::authority::snapshot(&copy_out(&tx)?)?, desired);
+        let state = rows_state(&crate::authority::snapshot_rows(&copy_out(&tx)?)?, desired);
         if state == Rows::Differs && !opts.force {
             return Err(refuse_differs(&tx));
         }
@@ -502,7 +502,7 @@ fn real(
         // The authority reader opens its own read transaction, which cannot nest in this write one, so the rows just
         // written are read back raw into a scratch database and asked from there: same bytes, same answers.
         let back = copy_out(&tx)?;
-        if crate::authority::snapshot(&back)? != *desired {
+        if crate::authority::snapshot_rows(&back)? != *desired {
             return Err(Error::Refused(
                 "authority import: the stored rows do not read back as the file's; nothing was imported".into(),
             ));
@@ -607,7 +607,7 @@ pub(crate) fn same_answer(ctx: &Ctx, layout: &Layout, conn: &Connection) -> Resu
         return Ok(vec![why]);
     }
     let want = crate::authority::snapshot(&scratch_db(&auth, &services)?)?;
-    let have = crate::authority::snapshot(conn)?;
+    let have = crate::authority::snapshot_rows(conn)?;
     let (want_people, have_people) = (facts(&want), facts(&have));
     let mut out = Vec::new();
     for (id, w) in &want_people {

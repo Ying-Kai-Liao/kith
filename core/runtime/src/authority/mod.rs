@@ -163,6 +163,24 @@ pub(crate) fn snapshot(conn: &Connection) -> Result<Value> {
     snapshot_with(conn, &mut || {})
 }
 
+/// [`snapshot`] without the connector accounts' bookkeeping (revisions, incarnations, delete marks and the counter): the
+/// rows the import writes and compares. The import never writes those, so they are no part of "the same rows as the file".
+pub(crate) fn snapshot_rows(conn: &Connection) -> Result<Value> {
+    let mut v = snapshot(conn)?;
+    if let Some(o) = v.as_object_mut() {
+        for k in [
+            "grant_revs",
+            "profile_incs",
+            "closing_profiles",
+            "closing_services",
+            "inc_next",
+        ] {
+            o.remove(k);
+        }
+    }
+    Ok(v)
+}
+
 /// The tables as the rules read them, inside a transaction the caller holds and writes in (the doors decide in the
 /// transaction that writes the row, so the answer and the write cannot be split by a revoke).
 pub(crate) fn tables_within(tx: &Connection) -> Result<Value> {

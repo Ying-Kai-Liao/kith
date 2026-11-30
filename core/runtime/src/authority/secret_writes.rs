@@ -216,7 +216,9 @@ fn ensure_profile(
     } else {
         None
     };
-    if fresh {
+    // only a host connector's profile (it holds no values) gets one here; a profile with values is given one by the
+    // `set` that writes them, which names it (`inc`)
+    if fresh && profile == format!("{svc}/host") {
         give_inc(auth, profile, None);
     }
     let host = profile == format!("{svc}/host")
@@ -268,7 +270,18 @@ pub(crate) fn secret_set(
             "refused: a name is not one {svc} declares; nothing stored"
         ));
     }
-    let kc = format!("kith/{profile}");
+    // The references name the incarnation the values were written for (`keychain:kith/<profile>@<inc>#VAR`), so a
+    // re-made account never reads the Keychain items of the one it replaced. A caller that sends none writes the plain
+    // reference, as before, which is incarnation `0`; a profile that has one takes no such write.
+    if inc.is_none() && peek(auth, "profile_incs").is_some_and(|m| m.contains_key(profile)) {
+        return die(format!(
+            "{profile} has an incarnation: send it with the values (inc)"
+        ));
+    }
+    let kc = inc.map_or_else(
+        || format!("kith/{profile}"),
+        |i| format!("kith/{profile}@{i}"),
+    );
     check_inc(auth, profile, inc)?;
     ensure_owned(auth, c, life, svc, profile, inc)?;
     let refs = entry(top(auth, "profiles"), profile);
@@ -300,7 +313,9 @@ fn ensure_owned(
     if peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return Ok(());
     }
-    give_inc(auth, profile, wanted);
+    if let Some(w) = wanted {
+        give_inc(auth, profile, Some(w));
+    }
     let owner = if personal(c, life, svc)? {
         Some(secrets::owner(auth).unwrap_or_else(|| "the owner".to_owned()))
     } else {
@@ -366,6 +381,18 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
     {
         return usage(format!("a {svc} grant takes {svc}/<account> profiles"));
     }
+    // A stale connect names a profile the caller saw; one that is gone since (a delete finished and its mark with it) is
+    // not made again by it. Only a host connector's profile may be made here.
+    if (a.if_rev.is_some() || a.if_have.is_some())
+        && let Some(p) = a.profiles.iter().find(|p| {
+            **p != format!("{svc}/host")
+                && !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(**p))
+        })
+    {
+        return die(format!(
+            "{p} does not exist (it may have been deleted while this ran); look again and retry"
+        ));
+    }
     if let Some(seen) = a.if_have {
         for (agent, want) in seen {
             let now = grant_list(
@@ -388,6 +415,10 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
         }
     }
     if let Some(seen) = a.if_rev {
+        // the revision of every row written, not only of some of them
+        if let Some(n) = a.agents.iter().find(|n| !seen.contains_key(**n)) {
+            return usage(format!("ifRev must name every agent written, not {n}"));
+        }
         for (agent, want) in seen {
             let Some(want) = want.as_u64() else {
                 return usage("ifRev takes a revision number for each agent");

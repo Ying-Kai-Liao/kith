@@ -610,7 +610,7 @@ pub(super) const ROWS: &[Method] = &[
             caller(
                 "inc",
                 "string",
-                "The incarnation (8 to 64 lowercase hex digits) these values were written for. A profile that exists must still be that one, or the call is refused; a new profile takes it (none: the core mints one). The answer carries the profile's incarnation as `inc`.",
+                "The incarnation (8 to 64 lowercase hex digits, one the core has never seen) these values were written for. When sent, each reference is recorded as `keychain:kith/<profile>@<inc>#VAR`, so the caller wrote the Keychain item under that name. A profile that exists must still be that incarnation, or the call is refused; a new profile takes it. A set that sends none writes the plain reference (incarnation `0`) and is refused for a profile that has one. The answer carries the profile's incarnation as `inc`.",
             ),
             sw(
                 "dies",
@@ -626,7 +626,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     people(
         "people.secretGrant",
-        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` or `ifHave` a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
         &[
             caller("agents", "[string]", "The agents (or `agent@person`)."),
             pos("service", "string", true, "The service."),
@@ -786,6 +786,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The account, `<service>/<account>`.",
             ),
             flag("service", "string", &["--service"], "The connector."),
+            caller(
+                "accounts",
+                "{string}",
+                "With `service`: the accounts (profile to incarnation) the caller looked at. A connector whose accounts are others now (it was removed and reinstalled) is refused and nothing is marked.",
+            ),
             sw(
                 "dies",
                 &["--dies"],

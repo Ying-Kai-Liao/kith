@@ -171,7 +171,16 @@ fn named(target: Target<'_>) -> R<&str> {
 /// Step one of a delete (model: `DStart`, `R1`): mark, and drop every grant naming it, in this one step. Asking again
 /// for what is already marked changes nothing and answers the same, so a delete that crashed resumes here. An account
 /// that is not there is refused (`no profile`): a retry after the drop finished reads that as done.
-pub(crate) fn secret_close(auth: &mut Value, c: &Ctx, target: Target<'_>) -> R<Value> {
+///
+/// A connector's close may carry `expect`, the accounts (profile -> incarnation) the caller looked at: a connector that was
+/// removed and reinstalled since has other ones, and a replayed close of the old removal is refused instead of dropping the
+/// new connector's grants.
+pub(crate) fn secret_close(
+    auth: &mut Value,
+    c: &Ctx,
+    target: Target<'_>,
+    expect: Option<&Map<String, Value>>,
+) -> R<Value> {
     owner_only(c, auth)?;
     let name = named(target)?;
     match target {
@@ -191,6 +200,17 @@ pub(crate) fn secret_close(auth: &mut Value, c: &Ctx, target: Target<'_>) -> R<V
                 .filter(|p| service_of(p) == s && p.contains('/'))
                 .cloned()
                 .collect();
+            if let Some(want) = expect {
+                let now: Map<String, Value> = accounts
+                    .iter()
+                    .map(|p| (p.clone(), Value::String(inc_of(auth, p))))
+                    .collect();
+                if &now != want {
+                    return die(format!(
+                        "{s} changed since you looked (its accounts are not the ones named); nothing was marked"
+                    ));
+                }
+            }
             top(auth, "closing_services").insert(name.to_owned(), Value::Bool(true));
             let mut marked = Vec::new();
             for p in accounts {

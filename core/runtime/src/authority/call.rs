@@ -1164,7 +1164,12 @@ pub(super) fn write_in(
             switch(params, "dropHostProfiles"),
             params.get("ifRev").and_then(Value::as_u64),
         ),
-        "people.secretClose" => secret_closing::secret_close(a, c, closing_target(params)?),
+        "people.secretClose" => secret_closing::secret_close(
+            a,
+            c,
+            closing_target(params)?,
+            params.get("accounts").and_then(Value::as_object),
+        ),
         "people.secretDrop" => {
             secret_closing::secret_drop(a, c, closing_target(params)?, word(params, "inc"))
         }

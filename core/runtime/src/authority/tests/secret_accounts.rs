@@ -8,6 +8,12 @@ use serde_json::{Value, json};
 use super::secret_writes::{died, grant, rig, set, via};
 use super::writes::Rig;
 
+fn with_inc(profile: &str, inc: &str) -> Value {
+    let mut p = set(profile, &["GITHUB_TOKEN"], None);
+    p["inc"] = json!(inc);
+    p
+}
+
 fn rev(rig: &mut Rig, agent: &str, service: &str) -> u64 {
     rig.tables()["grant_revs"][agent][service]
         .as_u64()
@@ -235,13 +241,15 @@ fn a_delete_steps_only_while_its_mark_and_incarnation_hold_and_a_remade_account_
 
     // the name made again is a new incarnation with no mark and no grants
     let made = rig
-        .call(
-            "people.secretSet",
-            &set("github/work", &["GITHUB_TOKEN"], None),
-        )
+        .call("people.secretSet", &with_inc("github/work", "aaaaaaaa11"))
         .unwrap();
     let inc = made["inc"].as_str().unwrap().to_owned();
-    assert!(inc.starts_with('c') && inc != "0", "{inc}");
+    assert!(inc != "0", "{inc}");
+    assert_eq!(
+        rig.tables()["profiles"]["github/work"]["GITHUB_TOKEN"],
+        "keychain:kith/github/work@aaaaaaaa11#GITHUB_TOKEN",
+        "the reference names the incarnation the Keychain item was written for"
+    );
     let t = rig.tables();
     assert_eq!(t["profile_incs"]["github/work"], inc.as_str());
     assert!(t.get("closing_profiles").is_none());
@@ -411,4 +419,158 @@ fn the_view_and_the_digest_carry_the_new_tables_only_once_they_have_rows() {
     assert_eq!(view["auth"]["closing_profiles"]["github/work"], "0");
     assert_eq!(view["auth"]["grant_revs"]["house"]["github"], 1);
     assert_ne!(digest(&mut rig), d0, "a mark or a revision is a change");
+}
+
+#[test]
+fn a_stale_connect_does_not_make_a_dropped_account_again() {
+    // model: C2 under `live` needs the account to exist (nofix_live fails A4)
+    let mut rig = rig();
+    rig.call(
+        "people.secretGrant",
+        &grant(&["house"], "github", &["github/other"]),
+    )
+    .unwrap();
+    close(&mut rig, "profile", "github/other");
+    drop_it(&mut rig, json!({"profile": "github/other"}));
+    let before = rig.tables();
+    let mut stale = grant(&["house"], "github", &["github/other"]);
+    stale["ifRev"] = json!({"house": rev(&mut rig, "house", "github")});
+    let (why, _) = died(&rig.call("people.secretGrant", &stale).unwrap());
+    assert!(why.contains("github/other does not exist"), "{why}");
+    stale.as_object_mut().unwrap().remove("ifRev");
+    stale["ifHave"] = json!({"house": []});
+    let (why, _) = died(&rig.call("people.secretGrant", &stale).unwrap());
+    assert!(why.contains("does not exist"), "{why}");
+    assert_eq!(rig.tables(), before);
+    // a connector's host profile is the one a checked write may make
+    let mut host = grant(&["house"], "github", &["github/host"]);
+    host["ifRev"] = json!({"house": rev(&mut rig, "house", "github")});
+    assert_eq!(rig.call("people.secretGrant", &host).unwrap()["ok"], true);
+    assert!(rig.tables()["profile_incs"]["github/host"].is_string());
+}
+
+#[test]
+fn an_if_rev_names_every_agent_written() {
+    let mut rig = rig();
+    let mut p = grant(&["house", "bridge"], "github", &["github/work"]);
+    p["ifRev"] = json!({"house": 0});
+    let (why, code) = died(&rig.call("people.secretGrant", &p).unwrap());
+    assert!(why.contains("ifRev must name every agent written"), "{why}");
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn an_incarnation_is_never_given_twice() {
+    let mut rig = rig();
+    rig.call("people.secretSet", &with_inc("github/a", "aaaaaaaa11"))
+        .unwrap();
+    // a values write that names no incarnation is refused for a profile that has one
+    let (why, _) = died(
+        &rig.call(
+            "people.secretSet",
+            &set("github/a", &["GITHUB_TOKEN"], None),
+        )
+        .unwrap(),
+    );
+    assert!(why.contains("has an incarnation"), "{why}");
+    close(&mut rig, "profile", "github/a");
+    drop_it(&mut rig, json!({"profile": "github/a"}));
+    // the name made again may not take the one it had
+    let e = rig
+        .call("people.secretSet", &with_inc("github/a", "aaaaaaaa11"))
+        .unwrap_err();
+    assert!(e.contains("was used before"), "{e}");
+    let again = rig
+        .call("people.secretSet", &with_inc("github/a", "bbbbbbbb22"))
+        .unwrap();
+    assert_eq!(again["inc"], "bbbbbbbb22");
+}
+
+#[test]
+fn a_replayed_connector_close_after_a_reinstall_is_fenced_by_the_accounts_it_looked_at() {
+    let mut rig = rig();
+    let looked = json!({"github/work": "0"});
+    // a close that names other accounts than the connector has now marks nothing
+    let before = rig.tables();
+    let (why, _) = died(
+        &rig.call(
+            "people.secretClose",
+            &via(json!({"service": "github", "accounts": {"github/old": "0"}})),
+        )
+        .unwrap(),
+    );
+    assert!(why.contains("changed since you looked"), "{why}");
+    assert_eq!(rig.tables(), before);
+    // the accounts it did look at: marks and drops
+    let ans = rig
+        .call(
+            "people.secretClose",
+            &via(json!({"service": "github", "accounts": looked})),
+        )
+        .unwrap();
+    assert_eq!(ans["ok"], true);
+}
+
+#[test]
+fn removing_a_person_or_renaming_one_moves_the_revisions_of_their_grant_rows() {
+    let mut rig = rig();
+    rig.call(
+        "people.secretGrant",
+        &grant(&["house@sam"], "github", &["github/work"]),
+    )
+    .unwrap();
+    assert_eq!(rev(&mut rig, "house@sam", "github"), 1);
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "samuel"}))
+        .unwrap();
+    assert_eq!(rev(&mut rig, "house@sam", "github"), 2, "x@old moved");
+    assert_eq!(rev(&mut rig, "house@samuel", "github"), 1, "x@new moved");
+    rig.call("people.removePerson", &json!({"id": "samuel"}))
+        .unwrap();
+    assert_eq!(rev(&mut rig, "house@samuel", "github"), 2, "forget bumps");
+}
+
+#[test]
+fn a_member_or_a_guest_run_may_not_close_drop_or_reopen() {
+    let mut rig = rig();
+    rig.c.person = Some("sam".to_owned());
+    let before = rig.tables();
+    for (m, p) in [
+        ("people.secretClose", json!({"profile": "github/work"})),
+        ("people.secretDrop", json!({"profile": "github/work"})),
+        ("people.secretReopen", json!({"service": "github"})),
+    ] {
+        let (why, _) = died(&rig.call(m, &via(p)).unwrap());
+        assert_eq!(why, "refused: not available to this run", "{m}");
+    }
+    assert_eq!(rig.tables(), before);
+}
+
+#[test]
+fn reopening_a_connector_that_is_not_marked_changes_nothing() {
+    let mut rig = rig();
+    let before = rig.tables();
+    let ans = rig
+        .call("people.secretReopen", &via(json!({"service": "github"})))
+        .unwrap();
+    assert_eq!(ans["ok"], true);
+    assert_eq!(rig.tables(), before);
+}
+
+#[test]
+fn the_import_does_not_see_the_accounts_bookkeeping() {
+    let mut rig = rig();
+    close(&mut rig, "profile", "github/work");
+    let conn = rig.core.conn();
+    let full = crate::authority::snapshot(conn).unwrap();
+    let rows = crate::authority::snapshot_rows(conn).unwrap();
+    assert!(full.get("closing_profiles").is_some() && full.get("grant_revs").is_some());
+    for k in [
+        "grant_revs",
+        "profile_incs",
+        "closing_profiles",
+        "closing_services",
+        "inc_next",
+    ] {
+        assert!(rows.get(k).is_none(), "{k}");
+    }
 }
