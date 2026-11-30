@@ -1,6 +1,6 @@
 //! The ask kind of the run door through the REAL launch (architect's review of #1222, MUST 1 and 2): the real core (the claims
 //! stepped), the door's own command and environment, the built `kith` / `kernel/bin/kith` as the launch, and only the engine a
-//! stand-in (`routines/launch_turn_e2e_tests.rs` has the world). A bg ask's turn sits on the core's made-up conversation
+//! stand-in (`detached/launch_turn_e2e_tests.rs` has the world). A bg ask's turn sits on the core's made-up conversation
 //! `ask:<id>`; what is proved here is that the launch attaches the claim naming it (`KITH_TURN_CONVERSATION`, set by the door),
 //! that the claim is `running` on a process, that the task reaches the engine once, that a Claude callee's record keeps its real
 //! session (so `-c` continues it), and that a host restarted mid-run leaves the callee running.

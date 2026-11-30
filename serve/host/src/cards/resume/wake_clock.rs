@@ -11,7 +11,7 @@
 //!   thread still goes to its door as before (`handle`, `WK4c` moves those to the turn id). Every other turn is a run door turn,
 //!   the owner's session or a person's: its door checks answer the core (`wake.done` withdrawn when nothing is wanted or the
 //!   person's access ended, `wake.back` when access is unknown), and a turn that passes is claimed and started by the shared
-//!   detached-run module (`routines/run_door.rs`): `kith AGENT --resume SESSION NOTE` with `KITH_TURN_CLAIM` (and the person's
+//!   detached-run module (`detached/run_door.rs`): `kith AGENT --resume SESSION NOTE` with `KITH_TURN_CLAIM` (and the person's
 //!   `KITH_PERSON`), whose launch attaches to the claim. Nothing here says the turn is answered: the core's tick settles a run
 //!   by its turn (R4), so the host only reports how the process ended.
 //! - **A terminal holds the session**: the claim is refused as held and the turn stays where it is (the tick parks it, and
@@ -27,8 +27,8 @@ use super::channel_wake::Pull;
 use super::{
     Card, TAKEN, clear_held, give_up, handle, lock, rebuilt, set_held, spawn_with, state_of, unstarted, wake, wanted,
 };
+use crate::detached::run_door::{self, Launch, Run, Started};
 use crate::hub::Hub;
-use crate::routines::run_door::{self, Launch, Run, Started};
 use crate::terminal::core_holders::{Reader, Reading};
 use crate::terminal::core_writer::{CoreWriter, Mode};
 use serde_json::Value;

@@ -25,7 +25,7 @@ pub enum Refused {
     Busy,
     Invalid(String),
     /// The schedules are the core's now and it did not answer (or the host cannot tell whose they are yet): the sender,
-    /// or the cloud queue, tries again later. Only while the core owns the schedules (`routines::switch`).
+    /// or the cloud queue, tries again later. Only while the core owns the schedules (`detached::switch`).
     Held,
     /// The job belongs to another Mac's host: this one has nothing to run (the core's `not-here`).
     NotHere,

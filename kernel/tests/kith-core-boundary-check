@@ -81,8 +81,8 @@ RUST_USERS = {"serve/host/src/main.rs", "serve/host/src/core_front.rs", "serve/h
               # WK6: the wake cutover e2e steps and rolls back a temp core's wake queue and reads its turns and rows.
               "serve/host/tests/wake_cutover_e2e.rs",
               # WK6: host tests that run on a core whose wake queue is switched (kith_core::mark_wake_switched_for_test and nothing else).
-              "serve/host/src/wake/tests.rs", "serve/host/src/wake_cmd/tests.rs", "serve/host/src/routines/core_ask_tests.rs",
-              "serve/host/src/routines/launch_turn_e2e_tests.rs", "serve/host/src/cards/resume/wake_clock_core_tests.rs",
+              "serve/host/src/wake/tests.rs", "serve/host/src/wake_cmd/tests.rs", "serve/host/src/detached/core_ask_tests.rs",
+              "serve/host/src/detached/launch_turn_e2e_tests.rs", "serve/host/src/cards/resume/wake_clock_core_tests.rs",
               # WK6: `kith kernel version` appends kith_core::version_extras() (wake-runner).
               "core/kernel/src/lib.rs"};
 # Files that may say "core.db": docs, this check, and the protected-paths list (runtime-design 9b rules 1 and 2).

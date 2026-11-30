@@ -1,9 +1,9 @@
-//! The host's routines once the core owns the schedules (`routines::switch`): not switched is today's behaviour (every other
+//! The host's routines once the core owns the schedules (`detached::switch`): not switched is today's behaviour (every other
 //! test of this module), switched forwards, and a gate the host cannot read fires nothing.
-use super::hooks::{Headers, Refused};
 use super::switch::{Gate, Link, decide};
 use crate::core_front::Answer;
 use crate::hub::Hub;
+use crate::routines::hooks::{Headers, Refused};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -70,8 +70,8 @@ pub(super) fn switched(hub: &Hub, gate: Gate) -> Arc<Fake> {
         calls: Mutex::default(),
         script: Mutex::new(Box::new(|_, _| Answer::Done(json!({})))),
     });
-    hub.routines.use_link(fake.clone());
-    hub.routines.refresh_gate();
+    hub.routines.detached.use_link(fake.clone());
+    hub.routines.detached.refresh_gate();
     fake
 }
 

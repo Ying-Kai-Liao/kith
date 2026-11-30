@@ -43,10 +43,10 @@ private func chat() -> [Entry] {
     #expect(!items.contains { if case .topic = $0.kind { true } else { false } })
 }
 
-@Test func anExpandedTopicBuildsItsRowsWithoutFoldingAndKeepsTheStepsRow() throws {
+@Test func anExpandedTopicBuildsItsRowsWithoutFoldingAndShowsNoToolRow() throws {
     let group = try #require(Topics.groups(in: chat()).first)
     let items = ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false)
-    #expect(items.contains { if case .steps = $0.kind { true } else { false } })
+    #expect(items.allSatisfy { if case let .entry(e, _) = $0.kind { e.kind != "tool" } else { true } })
     #expect(!items.contains { if case .topic = $0.kind { true } else { false } })
 }
 
@@ -75,7 +75,7 @@ private func chat() -> [Entry] {
                 TopicCard(group: group, chat: store.bots["b"], expanded: open, toggle: {}, rename: {}, unfold: {})
                 if open {
                     ForEach(ChatItem.build(group.members, groupingExchanges: true, foldingTopics: false)) { item in
-                        if case .entry(let e, let start) = item.kind { ChatRow(entry: e, groupStart: start, chat: store.bots["b"], openTrace: {}) }
+                        if case .entry(let e, let start) = item.kind { ChatRow(entry: e, groupStart: start, chat: store.bots["b"]) }
                     }
                 }
             }
