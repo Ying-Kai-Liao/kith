@@ -18,7 +18,9 @@ import { useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { BotConversationView, BotMessageRow } from './BotConversation'
-import { TopicCard } from './TopicCard'
+import { TopicCard, TopicDivider } from './TopicCard'
+import { OthersFold } from './OthersFold'
+import { runIds } from './others-run'
 import { TaskCard } from './TaskCard'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
@@ -384,7 +386,8 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   // Rebuilt only when this chat changes: the store replaces a chat's list on every change.
   const entries = store.allEntries(botId)
   const endVersion = store.conversations.version
-  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId)), [entries, botId, endVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+  const group = !!bot && isGroup(bot)
+  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group), [entries, botId, endVersion, group]) // eslint-disable-line react-hooks/exhaustive-deps
   // The newest 40 items first; older pages come in near the top.
   const [firstShown, setFirstShown] = useState<string | null>(null)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
@@ -428,7 +431,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
     if (at === 0) {
       const anchor = list[0]?.id
       await store.loadOlder(botId)
-      list = buildChat(store.allEntries(botId), store.conversations.endedIn(botId))
+      list = buildChat(store.allEntries(botId), store.conversations.endedIn(botId), true, group)
       at = anchor ? Math.max(0, list.findIndex((i) => i.id === anchor)) : 0
     }
     if (at > 0) setFirstShown(list[Math.max(0, at - PAGE)]!.id)
@@ -452,7 +455,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   // A conversation opened from the bot detail or a notification: its first message into view, the chat left there.
   useLayoutEffect(() => {
     if (!focusId) return
-    const at = all.findIndex((i) => (i.kind === 'entry' && i.entry.id === focusId) || (i.kind === 'topic' && i.entries.some((e) => e.id === focusId)) || (i.kind === 'task' && (i.root.id === focusId || i.thread.some((e) => e.id === focusId))))
+    const at = all.findIndex((i) => (i.kind === 'entry' && i.entry.id === focusId) || (i.kind === 'topic' && i.entries.some((e) => e.id === focusId)) || (i.kind === 'others' && runIds(i.run).includes(focusId)) || (i.kind === 'task' && (i.root.id === focusId || i.thread.some((e) => e.id === focusId))))
     if (at < 0) {
       void store.loadThread(botId, focusId)
       return
@@ -618,6 +621,8 @@ function Row({ item, chat, focusId, openRoutine, openBotChat }: { item: ChatItem
   if (item.kind === 'exchanges') return <BotMessageRow exchanges={item.exchanges} open={openBotChat} />
   if (item.kind === 'task') return <TaskCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
   if (item.kind === 'topic') return <TopicCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
+  if (item.kind === 'others') return <OthersFold item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />} />
+  if (item.kind === 'topicDivider') return <TopicDivider topic={item.topic} />
   if (item.kind === 'ending') return chat ? <EndLine botId={chat.id} text={item.text} more={item.more} /> : null
   const e = item.entry
   if (e.kind === 'notice' && e.data.routineId) {
@@ -628,7 +633,7 @@ function Row({ item, chat, focusId, openRoutine, openBotChat }: { item: ChatItem
       </button>
     )
   }
-  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} lateQuote={lateQuoteOf(store, e)} />
+  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} lateQuote={lateQuoteOf(store, e)} prompt={item.prompt} focused={!!focusId && focusId === e.id} />
 }
 
 /** The start of an empty group chat: who's in it and how the room works. */

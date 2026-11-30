@@ -1,7 +1,7 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { isWorking, type Entry } from '@shared/models'
 import { avatarImage } from '@shared/crew'
-import { plainFirstLine } from '@shared/topics'
+import { plainFirstLine, type Topic } from '@shared/topics'
 import { BotAvatar, SkyPatch, pairOf } from '../../components/kith'
 import { pairStyle } from '../../components/kith/pair'
 import { Icon } from '../../components/Icon'
@@ -14,6 +14,7 @@ import { relativeTime } from './chat-items'
 import type { ChatItem } from './flat-chat'
 import { askRenameTopic } from './TopicPrompt'
 import './topic.css'
+import './others-fold.css'
 
 type TopicItem = Extract<ChatItem, { kind: 'topic' }>
 
@@ -37,6 +38,17 @@ function Face({ store, who }: { store: BotStore; who: ReturnType<typeof authorOf
 
 const firstLine = plainFirstLine
 
+const OPEN_TOPIC = 'kith:open-topic'
+
+/** The flow's topic change: the title between hairlines. A click opens the topic's card. */
+export function TopicDivider({ topic }: { topic: Topic }) {
+  return (
+    <button className="topic-divider press" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_TOPIC, { detail: topic.id }))} title="Open the topic">
+      <span>{topic.title}</span>
+    </button>
+  )
+}
+
 /**
  * A topic the owner split off: the run folds into this one card (the two faces, its title, the newest line, how many
  * messages, the time). A question inside that waits on the owner rises onto the card. Tap opens the rows as normal
@@ -52,6 +64,14 @@ export function TopicCard({ item, renderRow, focusId }: { item: TopicItem; rende
   useLayoutEffect(() => {
     if (holdsFocus) setOpen(true)
   }, [holdsFocus, focusId])
+  // The divider above the card, or anything else that opens this topic by its id.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === topic.id) setOpen(true)
+    }
+    window.addEventListener(OPEN_TOPIC, onOpen)
+    return () => window.removeEventListener(OPEN_TOPIC, onOpen)
+  }, [topic.id])
   const said = entries.filter((e) => e.kind === 'user' || e.kind === 'agent')
   const faces = new Map<string, ReturnType<typeof authorOf>>()
   for (const e of said) {

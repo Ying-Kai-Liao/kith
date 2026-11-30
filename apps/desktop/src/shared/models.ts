@@ -314,6 +314,8 @@ export interface EntryData {
   /** user: queued | sent | cancelled | failed · tool: pending | in_progress | completed | failed · permission: pending | answered | cancelled | expired */
   status?: string
   clientNonce?: string
+  /** user: who prompted it, as the host stamps it for the owner's views (absent on older data and for invitees): app | terminal (the owner) | manager | schedule | agent | person. `name` is an id. */
+  prompter?: { kind: string; name?: string }
   /** user, queued: what the message waits for. `terminal`: a terminal holds the thread and it goes out when it lets go. */
   waitsFor?: string
   title?: string
