@@ -168,3 +168,13 @@ fn a_started_run_whose_actor_is_gone_frees_its_bots_slot() {
     assert_eq!(hub.routines.pulled_items(), []);
     assert!(!hub.routines.active.locked().contains(&bot), "the slot is free for the next run");
 }
+
+#[test]
+fn a_pulled_routines_topic_job_is_its_id_and_not_its_name() {
+    let hub = hub();
+    let (bot, id) = routine(&hub, Some("mel"), &json!([{"type": "interval", "seconds": 60}]));
+    hub.routines.take(&hub, &[fired(1, "mel", &id)], &Fake::default());
+    let prepared = hub.routines.begin_pulled(&hub, &bot, "core-1").unwrap().unwrap().unwrap();
+    assert_eq!(prepared.job, id);
+    assert_ne!(prepared.name, id, "the topic key is the id, so a rename keeps the topic");
+}

@@ -342,7 +342,7 @@ impl Routines {
             lane: Lane::in_thread(bot, &root),
             prompt,
             timeout: item.timeout,
-            job: item.name.clone(),
+            job: item.job.clone(),
             name: item.name.clone(),
         })))
     }
