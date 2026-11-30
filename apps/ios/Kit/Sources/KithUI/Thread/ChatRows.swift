@@ -18,6 +18,8 @@ struct ChatRow: View {
     var onReply: ((Entry) -> Void)?
     /// "Make a topic from here" on this message; nil unless the owner may (see `ThreadView.canMakeTopic`).
     var onMakeTopic: ((Entry) -> Void)?
+    /// The thread this entry belongs to, when it is not its own: where an old entry's schedule is read from.
+    var promptThread: ThreadSummary?
     @Environment(BotStore.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A Result card folded back to the reply ("Show as text"), for this row.
@@ -47,6 +49,10 @@ struct ChatRow: View {
             // An outside bot someone brought into the room: its own face, name in Inter and the Bot tag.
             RoomBotRow(entry: entry, groupStart: groupStart, lateQuote: lateQuote)
                 .padding(.top, groupStart || entry.data.isLate ? 12 : 4)
+        case "user" where entry.promptSource(thread: promptThread) == .others:
+            // Someone or something else asked: not the owner's bubble. Who started it leads the line.
+            PromptLine(who: model.promptNames.label(entry.resolvedPrompter(thread: promptThread)), text: entry.data.text ?? "", lines: nil)
+                .padding(.top, groupStart ? 12 : 4)
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
                 UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction,

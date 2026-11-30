@@ -26,6 +26,8 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
     /// For the web content process to start and load the page: slow on a loaded or freshly booted device (a CI
     /// simulator needs close to a minute the first time), so long, but still bounded.
     var setupTimeout: Duration = .seconds(60)
+    /// For compiling the content rule list that blocks every request.
+    var rulesTimeout: Duration = .seconds(20)
 
     private let cache = NSCache<NSString, UIImage>()
     private var failed = Set<String>()
@@ -143,7 +145,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         if let webView { return webView }
         guard let url = Bundle.module.url(forResource: "mermaid.min", withExtension: "js"),
               let mermaid = try? String(contentsOf: url, encoding: .utf8),
-              let rules = await Self.bounded(.seconds(20), fallback: nil, {
+              let rules = await Self.bounded(rulesTimeout, fallback: nil, {
                   try? await WKContentRuleListStore.default().compileContentRuleList(
                       forIdentifier: "kith-mermaid-block-all", encodedContentRuleList: Self.blockEverything)
               })

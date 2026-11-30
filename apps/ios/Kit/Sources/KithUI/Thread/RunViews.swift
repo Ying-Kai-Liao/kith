@@ -54,13 +54,15 @@ struct OthersRunLine: View {
 struct PromptLine: View {
     let who: String
     let text: String
+    /// Lines shown; nil shows the whole message (a prompt that stands on its own in a thread).
+    var lines: Int? = 2
 
     var body: some View {
         let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         Text("\(Text(who).fontWeight(.semibold).foregroundStyle(Palette.ink)) \(flat)")
             .kithText(.secondary)
             .foregroundStyle(Palette.muted)
-            .lineLimit(2)
+            .lineLimit(lines)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
