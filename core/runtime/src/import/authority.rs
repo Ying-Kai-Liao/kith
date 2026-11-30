@@ -706,7 +706,7 @@ pub(super) fn record_suspends(conn: &Connection, auth: &Value, now_ms: f64) -> R
 pub(super) fn clear(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM people; DELETE FROM memberships; DELETE FROM presets; DELETE FROM invites; DELETE FROM retired; DELETE FROM agent_access; \
-         DELETE FROM secret_profiles; DELETE FROM secret_vars; DELETE FROM secret_grants; DELETE FROM secret_env; DELETE FROM secret_stale; \
+         DELETE FROM secret_profiles; DELETE FROM secret_vars; DELETE FROM secret_grants; DELETE FROM secret_env; DELETE FROM secret_stale; DELETE FROM secret_closing; \
          DELETE FROM authority_settings WHERE key IN ('owner_bots_budget', 'handles_stale', 'helper_since_stale');",
     )?;
     Ok(())

@@ -20,6 +20,7 @@ use kith_kernel::secrets::{self, Ctx, Die, Found, Rules};
 use serde_json::{Map, Value, json};
 
 use super::revoke::Life;
+use super::secret_closing::{check_inc, give_inc, inc_of, refuse_closing, rev_of};
 use super::write::{self, R, die, entry, need_person, truthy, usage};
 
 /// The keys of a profile that are not variables.
@@ -43,7 +44,7 @@ pub(super) fn is_host_store(p: &Value) -> bool {
     })
 }
 
-fn plain(s: &str) -> bool {
+pub(super) fn plain(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(char::is_control)
 }
 
@@ -75,18 +76,18 @@ fn is_agent(s: &str) -> bool {
 
 /// A top-level table of auth.json (`profiles`, `grants`, `env`): `load_auth` makes them, and the view leaves them out
 /// when empty.
-fn top<'a>(auth: &'a mut Value, name: &str) -> &'a mut Map<String, Value> {
+pub(super) fn top<'a>(auth: &'a mut Value, name: &str) -> &'a mut Map<String, Value> {
     write::tables(auth);
     let all = auth.as_object_mut().expect("tables() made an object");
     entry(all, name)
 }
 
-fn peek<'a>(auth: &'a Value, name: &str) -> Option<&'a Map<String, Value>> {
+pub(super) fn peek<'a>(auth: &'a Value, name: &str) -> Option<&'a Map<String, Value>> {
     auth.get(name).and_then(Value::as_object)
 }
 
 /// `grant_list`: the profiles of a grant, which is one name or a list of them.
-fn grant_list(g: Option<&Value>) -> Vec<String> {
+pub(super) fn grant_list(g: Option<&Value>) -> Vec<String> {
     match g {
         Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
         Some(Value::Array(l)) => l
@@ -99,7 +100,7 @@ fn grant_list(g: Option<&Value>) -> Vec<String> {
 }
 
 /// One profile stays the plain string, as `kith-auth` writes it.
-fn grant_value(list: &[String]) -> Value {
+pub(super) fn grant_value(list: &[String]) -> Value {
     if list.len() > 1 {
         json!(list)
     } else {
@@ -108,7 +109,7 @@ fn grant_value(list: &[String]) -> Value {
 }
 
 /// `once_owner_only`'s cousin: the secret writers are the owner's, and a guest's MCP server runs outside the box.
-fn owner_only(c: &Ctx, auth: &Value) -> R<()> {
+pub(super) fn owner_only(c: &Ctx, auth: &Value) -> R<()> {
     let me = Rules::new(c, auth).acting();
     if me == "-" || !secrets::is_owner(auth, &me) {
         return usage("refused: not available to this run");
@@ -208,12 +209,16 @@ fn ensure_profile(
     profile: &str,
     agent: Option<&str>,
 ) -> R<()> {
+    refuse_closing(auth, profile)?;
     let fresh = !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile));
     let owner = if fresh && personal(c, life, svc)? {
         Some(secrets::owner(auth).unwrap_or_else(|| "the owner".to_owned()))
     } else {
         None
     };
+    if fresh {
+        give_inc(auth, profile, None);
+    }
     let host = profile == format!("{svc}/host")
         && matches!(spec_of(c, life, svc, agent)?, Some((Origin::Mac, s)) if !truthy(s.get("secrets")));
     let prof = entry(top(auth, "profiles"), profile);
@@ -235,6 +240,7 @@ pub(crate) fn secret_set(
     profile: &str,
     vars: &[&str],
     grant: Option<&str>,
+    inc: Option<&str>,
 ) -> R<Value> {
     owner_only(c, auth)?;
     let (svc, account) = profile.split_once('/').unwrap_or((profile, ""));
@@ -263,7 +269,8 @@ pub(crate) fn secret_set(
         ));
     }
     let kc = format!("kith/{profile}");
-    ensure_owned(auth, c, life, svc, profile)?;
+    check_inc(auth, profile, inc)?;
+    ensure_owned(auth, c, life, svc, profile, inc)?;
     let refs = entry(top(auth, "profiles"), profile);
     for var in vars {
         refs.insert((*var).to_owned(), json!(format!("keychain:{kc}#{var}")));
@@ -276,14 +283,24 @@ pub(crate) fn secret_set(
         }
         by_service.insert(svc.to_owned(), grant_value(&have));
     }
-    Ok(json!({ "ok": true }))
+    Ok(json!({ "ok": true, "inc": inc_of(auth, profile) }))
 }
 
-/// A new profile gets its owner (see [`ensure_profile`]) without the host-store mark, which only a grant gives.
-fn ensure_owned(auth: &mut Value, c: &Ctx, life: &Life, svc: &str, profile: &str) -> R<()> {
+/// A new profile gets its owner (see [`ensure_profile`]) without the host-store mark, which only a grant gives, and its
+/// incarnation: the caller's (`wanted`, checked by `check_inc`) or a minted one. A profile that is being deleted is not set.
+fn ensure_owned(
+    auth: &mut Value,
+    c: &Ctx,
+    life: &Life,
+    svc: &str,
+    profile: &str,
+    wanted: Option<&str>,
+) -> R<()> {
+    refuse_closing(auth, profile)?;
     if peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return Ok(());
     }
+    give_inc(auth, profile, wanted);
     let owner = if personal(c, life, svc)? {
         Some(secrets::owner(auth).unwrap_or_else(|| "the owner".to_owned()))
     } else {
@@ -297,13 +314,15 @@ fn ensure_owned(auth: &mut Value, c: &Ctx, life: &Life, svc: &str, profile: &str
 }
 
 /// What `do_grant` is asked: agents (`agent` or `agent@person`), the service, the profiles, and (`connect`) the grants the
-/// caller saw, so a concurrent change is refused rather than overwritten.
+/// caller saw, so a concurrent change is refused rather than overwritten: by value (`if_have`) or, better, by the revision
+/// of the row (`if_rev`), which a disconnect and a reconnect to the same value still moves.
 pub(crate) struct GrantArgs<'a> {
     pub agents: &'a [&'a str],
     pub service: &'a str,
     pub profiles: &'a [&'a str],
     pub known_only: bool,
     pub if_have: Option<&'a Map<String, Value>>,
+    pub if_rev: Option<&'a Map<String, Value>>,
 }
 
 /// `do_grant` and `connect`'s write.
@@ -328,9 +347,16 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    // An `agent@person` row is written only while that person is not revoked or suspended, in this same transaction: a
+    // revoke that found no row to cut changes nothing a stale connect could see, so the check is made here.
     for n in a.agents {
         if let Some((_, person)) = n.split_once('@') {
             need_person(auth, person)?;
+            if secrets::cut_off(auth, &secrets::canonical(auth, person)) {
+                return die(format!(
+                    "{person} is revoked or suspended: nothing is granted to {n}"
+                ));
+            }
         }
     }
     if a.profiles.is_empty()
@@ -361,6 +387,18 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    if let Some(seen) = a.if_rev {
+        for (agent, want) in seen {
+            let Some(want) = want.as_u64() else {
+                return usage("ifRev takes a revision number for each agent");
+            };
+            if rev_of(auth, agent, svc) != want {
+                return die(format!(
+                    "{agent}'s {svc} grant changed while this ran; look again and retry"
+                ));
+            }
+        }
+    }
     let first = a.agents.first().map(|n| base(n));
     for p in a.profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
@@ -381,10 +419,16 @@ pub(crate) fn secret_revoke(
     svc: &str,
     profile: Option<&str>,
     drop_host: bool,
+    if_rev: Option<u64>,
 ) -> R<Value> {
     owner_only(c, auth)?;
     if !plain(agent) || !plain(svc) || profile.is_some_and(|p| !plain(p)) {
         return usage("a name may not be empty or hold a control character");
+    }
+    if if_rev.is_some_and(|r| rev_of(auth, agent, svc) != r) {
+        return die(format!(
+            "{agent}'s {svc} grant changed while this ran; look again and retry"
+        ));
     }
     let grants = top(auth, "grants");
     if let Some(p) = profile {
@@ -587,7 +631,7 @@ pub(crate) fn secret_browser(
     if account.is_empty() || account.contains(['/', '\\']) || account == "." || account == ".." {
         return usage(BROWSER_NAME);
     }
-    ensure_owned(auth, c, life, "browser", &name)?;
+    ensure_owned(auth, c, life, "browser", &name, None)?;
     if let Some(b) = browser {
         entry(top(auth, "profiles"), &name).insert("browser".to_owned(), json!(b));
     }

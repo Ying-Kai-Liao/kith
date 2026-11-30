@@ -66,6 +66,8 @@ impl Rig {
             "secret_grants",
             "secret_profiles",
             "secret_vars",
+            "secret_grant_revs",
+            "secret_closing",
         ] {
             self.core
                 .conn()
