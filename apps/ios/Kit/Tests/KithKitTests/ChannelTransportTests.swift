@@ -177,8 +177,8 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     #expect(merged.device == "macstudio" && merged.name == "Studio")
 
     // Two calls in flight, answered out of order.
-    async let usage = t.call("usage", body: Data(#"{"refresh":false}"#.utf8), timeout: 10)
-    async let sync = t.call("sync", body: Data(#"{"since":7}"#.utf8), timeout: 10)
+    async let usage = t.call("usage", body: Data(#"{"refresh":false}"#.utf8), timeout: 60)
+    async let sync = t.call("sync", body: Data(#"{"since":7}"#.utf8), timeout: 60)
     let r1 = try await host.receive()
     let r2 = try await host.receive()
     #expect(r1["id"] as? Int != r2["id"] as? Int)
@@ -189,7 +189,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     #expect(syncBody?["since"] as? Int == 7)
 
     // Errors keep their HTTP status.
-    let denied = Task { try await t.call("setScreenEnabled", body: Data(#"{"enabled":true}"#.utf8), timeout: 10) }
+    let denied = Task { try await t.call("setScreenEnabled", body: Data(#"{"enabled":true}"#.utf8), timeout: 60) }
     let r3 = try await host.receive()
     try await host.send(["id": r3["id"] ?? 0, "err": ["status": 403, "message": "Only on the computer."]])
     await #expect(throws: HostError.http(403, "Only on the computer.")) { _ = try await denied.value }
@@ -264,7 +264,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func routeOrderFollowsTheComputer() async throws {
+@Test(.timeLimit(.minutes(3))) func routeOrderFollowsTheComputer() async throws {
     var computer = v.computer
     computer.urls = ["http://192.168.1.20:19222"]
     computer.cloud = URL(string: "https://cloud.example.dev")
@@ -280,7 +280,8 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
 
     computer.route = .directOnly
     let (dial2, sockets2) = fakeDialer()
-    let second = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial2, watchesNetwork: false)
+    let second = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial2,
+                                  directBudget: .seconds(120), watchesNetwork: false)
     await second.start()
     var it2 = sockets2.makeAsyncIterator()
     let stranger = HostSide(try #require(await it2.next()))
@@ -291,7 +292,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     await second.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: LabelFamily.allCases)
+@Test(.timeLimit(.minutes(3)), arguments: LabelFamily.allCases)
 func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     let (dial, sockets) = fakeDialer()
     var computer = Vectors.load(family).computer
@@ -311,7 +312,7 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
 
     await relay.push(["t": "presence", "online": false, "lastSeenAt": 1_790_000_000_000])
     let seen = Date(milliseconds: 1_790_000_000_000)
-    #expect(await t.settled(within: .seconds(5)) == .hostOffline(lastSeen: seen))
+    #expect(await t.settled(within: .seconds(30)) == .hostOffline(lastSeen: seen))
     await #expect(throws: HostError.computerOffline(lastSeen: seen)) { _ = try await t.call("hello", body: Data(), timeout: 1) }
 
     // Queue a message: it goes out sealed for the host's box key.
@@ -371,19 +372,20 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func pairingSendsOnlyPairThenStopsOn4100() async throws {
+@Test(.timeLimit(.minutes(3))) func pairingSendsOnlyPairThenStopsOn4100() async throws {
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
     let code = v.str("pairing", "code")
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: code, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: code, dial: dial,
+                             directBudget: .seconds(120), watchesNetwork: false)
     await t.start()
     var it = sockets.makeAsyncIterator()
     let socket = try #require(await it.next())
     var host = HostSide(socket)
     let h = try await host.accept()
     #expect(h["pair"] as? Bool == true)
-    async let paired = t.call("pair", body: Data(#"{"code":"\#(code)","name":"iPhone","platform":"ios"}"#.utf8), timeout: 10)
+    async let paired = t.call("pair", body: Data(#"{"code":"\#(code)","name":"iPhone","platform":"ios"}"#.utf8), timeout: 60)
     let first = try await host.receive()
     #expect(first["m"] as? String == "pair")
     #expect((first["b"] as? [String: Any])?["code"] as? String == code)

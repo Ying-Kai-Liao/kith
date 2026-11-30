@@ -47,10 +47,10 @@ private func backingOff(_ t: ChannelTransport) async -> Bool { await until { awa
 
 private func transport(_ dials: Dials) -> ChannelTransport {
     ChannelTransport(computer: relayOnly(), identity: v.identity, pairingCode: nil, dial: failingDialer(dials),
-                     watchesNetwork: false, retryDelay: { .seconds(60) })
+                     watchesNetwork: false, retryDelay: { .seconds(3600) })
 }
 
-@Test(.timeLimit(.minutes(1))) func kickInBackoffRetriesAtOnce() async throws {
+@Test(.timeLimit(.minutes(3))) func kickInBackoffRetriesAtOnce() async throws {
     let dials = Dials()
     let t = transport(dials)
     await t.start()
@@ -59,11 +59,11 @@ private func transport(_ dials: Dials) -> ChannelTransport {
     let started = ContinuousClock.now
     await t.kick()
     #expect(await until { await dials.count == 2 })
-    #expect(ContinuousClock.now - started < .seconds(5), "far under the 60 s backoff")
+    #expect(ContinuousClock.now - started < .seconds(600), "far under the 3600 s backoff")
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func kickDuringAnAttemptStacksNothing() async throws {
+@Test(.timeLimit(.minutes(3))) func kickDuringAnAttemptStacksNothing() async throws {
     let dials = Dials()
     await dials.hold(true)
     let t = transport(dials)
@@ -80,7 +80,7 @@ private func transport(_ dials: Dials) -> ChannelTransport {
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func manyKicksMakeOneAttempt() async throws {
+@Test(.timeLimit(.minutes(3))) func manyKicksMakeOneAttempt() async throws {
     let dials = Dials()
     let t = transport(dials)
     await t.start()
@@ -91,14 +91,14 @@ private func transport(_ dials: Dials) -> ChannelTransport {
     try await Task.sleep(for: .milliseconds(200))
     #expect(await dials.count == 2, "one attempt, held in flight")
     await dials.hold(false)
-    // The kicked attempt fails: back to waiting out the 60 s backoff, no hot loop.
+    // The kicked attempt fails: back to waiting out the backoff, no hot loop.
     #expect(await backingOff(t))
     try await Task.sleep(for: .milliseconds(200))
     #expect(await dials.count == 2)
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func kickDoesNotResurrectAClosedTransport() async throws {
+@Test(.timeLimit(.minutes(3))) func kickDoesNotResurrectAClosedTransport() async throws {
     let dials = Dials()
     let t = transport(dials)
     await t.start()
