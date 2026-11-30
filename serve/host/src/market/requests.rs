@@ -193,17 +193,13 @@ pub async fn finish(hub: &Arc<Hub>, args: &Value) -> Result<Value> {
     super::verify::verify(&hub.store, connector_id, hub.port).await?;
     let bot = text(request, "botId")?;
     let row = hub.store.bot(bot)?.ok_or_else(|| anyhow!("Unknown bot"))?;
-    // A kith agent's connectors are `kith <agent> connect`'s, not host config; its error goes to the card.
-    if let Some(agent) = row.config.hq_agent.as_deref() {
-        crate::api::kith_tools::connect(agent, connector_id).await?;
-    } else {
-        let mut enabled = row.config.connectors;
-        if !enabled.iter().any(|s| s == connector_id) {
-            enabled.push(connector_id.to_owned());
-        }
-        hub.update_bot(&json!({"id":bot,"connectors":enabled}))?;
+    if row.config.is_group() {
+        bail!("A group can't be connected");
     }
-    hub.send_cmd(bot, Cmd::RefreshTools)?;
+    // A connector reaches a kith agent only through its grant (`kith <agent> connect`, idempotent); its error goes to
+    // the card. `BotConfig.connectors` is never written.
+    let agent = row.config.hq_agent.as_deref().ok_or_else(|| anyhow!("Only kith agents can be connected"))?;
+    crate::api::kith_tools::connect(agent, connector_id).await?;
     let note = format!(
         "[Connection setup completed: {}. Credentials were submitted securely and are not in this conversation. Continue the task.]",
         request["title"].as_str().unwrap_or("Connector")
@@ -292,9 +288,30 @@ mod tests {
         )
     }
 
+    /// Makes the fixture bot a kith agent on the stand-in kernel (its folder is `<dir>/bot`); hold the guard for the test.
+    async fn kith_bot(hub: &Hub, dir: &Path) -> tokio::sync::MutexGuard<'static, ()> {
+        let one = loop {
+            match crate::remote::account::ONE_AT_A_TIME.try_lock() {
+                Ok(guard) => break guard,
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        };
+        *crate::agent::hq::TEST_KERNEL_BIN.lock().unwrap() =
+            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kernel_agents.py"));
+        std::fs::create_dir_all(dir.join("bot")).unwrap();
+        let mut cfg = hub.store.bot("bot").unwrap().unwrap().config;
+        cfg.hq_agent =
+            Some(crate::store::AgentName::new(format!("{}.bot", dir.file_name().unwrap().to_string_lossy())).unwrap());
+        hub.store.save_bot(&cfg).unwrap();
+        hub.send_cmd("bot", Cmd::Reconfigure(Box::new(cfg))).unwrap();
+        one
+    }
+
+    #[cfg_attr(windows, ignore = "runs the Python fixtures/kernel_agents.py as the kernel")]
     #[tokio::test]
-    async fn secure_submission_enables_connector_and_resumes_only_once() {
+    async fn secure_submission_grants_connector_and_resumes_only_once() {
         let (hub, dir) = fixture();
+        let _one = kith_bot(&hub, &dir).await;
         let r = old_secret_card(
             &hub,
             &json!({"connectorId":"fixture","field":"API_KEY","location":"env","reason":"Connect the test service"}),
@@ -304,12 +321,31 @@ mod tests {
         let first = finish(&hub, &submitted).await.unwrap();
         assert_eq!(first["entry"]["data"]["connectionRequest"]["status"], "ready");
         assert!(!first.to_string().contains("test-private-key"));
-        assert!(hub.store.bot("bot").unwrap().unwrap().config.connectors.contains(&"fixture".to_owned()));
+        // The grant went through `kith <agent> connect`; the bot's own config is untouched.
+        let granted = std::fs::read_to_string(dir.join("bot/connected.log")).unwrap();
+        assert_eq!(granted.trim(), "fixture");
+        assert_eq!(hub.store.bot("bot").unwrap().unwrap().config.connectors.len(), 0);
         assert!(hub.store.kv_read("connectors").unwrap().is_none_or(|v| !v.contains("test-private-key")));
         finish(&hub, &submitted).await.unwrap();
         let history = hub.store.history("bot", i64::MAX, 100).unwrap();
         assert_eq!(history.iter().filter(|e| e.id == format!("connection-ack-{id}")).count(), 1);
         assert!(!serde_json::to_string(&history).unwrap().contains("test-private-key"));
+        hub.shutdown().await;
+        let _ = std::fs::remove_dir_all(dir);
+        *crate::agent::hq::TEST_KERNEL_BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    #[tokio::test]
+    async fn a_bot_that_is_not_a_kith_agent_is_refused_and_the_card_stays_open() {
+        let (hub, dir) = fixture();
+        let r = old_secret_card(
+            &hub,
+            &json!({"connectorId":"fixture","field":"API_KEY","location":"env","reason":"Connect the test service"}),
+        );
+        let id = r["requestId"].as_str().unwrap();
+        assert!(finish(&hub, &json!({"entryId":id,"value":"test-private-key"})).await.is_err());
+        assert_eq!(hub.store.entry(id).unwrap().data["connectionRequest"]["status"], "pending");
+        assert_eq!(hub.store.bot("bot").unwrap().unwrap().config.connectors.len(), 0);
         hub.shutdown().await;
         let _ = std::fs::remove_dir_all(dir);
     }
