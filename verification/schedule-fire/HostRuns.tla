@@ -37,6 +37,11 @@
 \*                          (cancel_waiting: a queued turn or a claimed one with no pid) and reports done/exit (claims.rs
 \*                          apply: `done` -> turn done; an external claim's bad exit -> turn failed, never requeued)
 \*   EndGoneC               claims.rs end_gone: an external claim whose process is gone ends, its turn failed
+\*   TimeoutC, GroupGoneC   run_door.rs wait_watching + stop_group (row 4): the deadline passed, the waiter signals the whole group
+\*                          (TERM, grace, KILL, reap the leader); the group is gone once killpg(pgid, 0) says ESRCH. ReportC then
+\*                          reports the turn failed ("timed out after N s"), never before. A host restart loses the waiter: no
+\*                          timeout is enforced after it (known gap, decisions.md)
+\*   TimeoutEndFirstC       the broken order (KillMode "endfirst"): the claim is ended and the turn failed while the group lives
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Runner,          \* the host pulls core-queued turns it did not begin
@@ -47,8 +52,11 @@ CONSTANTS Runner,          \* the host pulls core-queued turns it did not begin
           AttachCAS,       \* run-turn attaches with the check-and-set on its own claim (claim id, `claimed`, no pid);
                            \* FALSE: it attaches to the turn's current claim whatever it is (the break the CAS prevents)
           MaxC,            \* claims of "c" at most (bounds the model; one per host start and core restart is enough)
-          RunDies          \* a run-turn process may exit before it attaches while its claim is still its own (an error, a
+          RunDies,         \* a run-turn process may exit before it attaches while its claim is still its own (an error, a
                            \* kill, a failed exec): DieC
+          Timeout,         \* the run has a deadline (the turn's settings.timeout): TimeoutC or TimeoutEndFirstC may fire
+          KillMode         \* "group": the waiter kills the group, waits until it is gone, then reports (GroupGoneC, ReportC);
+                           \* "endfirst": it ends the claim and fails the turn first, the group still alive
 
 HTurns == {"f", "h"}
 Turns == IF Cron THEN HTurns \cup {"c"} ELSE HTurns
@@ -70,15 +78,16 @@ VARIABLES ts,       \* turn state: none, queued, claimed, running, done, cancell
           thr,      \* "c": the claim the live host's `over` thread waits on (0: none; a host restart loses it). One only:
                     \* where a newer claim spawns while an older `over` still waits (hr-no-keep), the older one drops
                     \* out of the model
-          pa        \* "c": the claim a run attached to (0: none)
+          pa,       \* "c": the claim a run attached to (0: none)
+          tk        \* "c": the waiter's deadline passed and it has signalled the run's group (a timeout of the current claim)
 
-vars == <<ts, cl, red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, sp, thr, pa>>
-cvars == <<cid, sp, thr, pa>>
+vars == <<ts, cl, red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, sp, thr, pa, tk>>
+cvars == <<cid, sp, thr, pa, tk>>
 
 Init == /\ ts = [t \in Turns |-> "none"] /\ cl = [t \in Turns |-> "none"] /\ red = [t \in Turns |-> FALSE]
         /\ sent = [t \in Turns |-> 0] /\ psent = [t \in Turns |-> FALSE] /\ eng = [t \in Turns |-> FALSE]
         /\ owner = [t \in Turns |-> "none"] /\ up = TRUE /\ crs = 1 /\ hrs = 1 /\ adopted = TRUE /\ ev = {}
-        /\ cid = 0 /\ sp = {} /\ thr = 0 /\ pa = 0
+        /\ cid = 0 /\ sp = {} /\ thr = 0 /\ pa = 0 /\ tk = FALSE
 
 U(x) == UNCHANGED x
 
@@ -147,7 +156,7 @@ EndGone(t) == cl[t] = "ending" /\ ~eng[t] /\ cl' = [cl EXCEPT ![t] = "ended"] /\
 \* The host goes down (its memory, the items it owned and its `over` threads, is lost; stubs, engines and run-turn
 \* processes live on) and comes back.
 HostDown == up /\ hrs > 0 /\ hrs' = hrs - 1 /\ up' = FALSE /\ owner' = [t \in Turns |-> "none"] /\ thr' = 0
-            /\ U(<<ts, cl, red, sent, psent, eng, crs, adopted, ev, cid, sp, pa>>)
+            /\ U(<<ts, cl, red, sent, psent, eng, crs, adopted, ev, cid, sp, pa, tk>>)
 HostUp == ~up /\ up' = TRUE /\ adopted' = FALSE /\ U(<<ts, cl, red, sent, psent, eng, owner, crs, hrs, ev, cvars>>)
 
 \* adopt (warm.rs, the first Writer begin): every host claim of an older instance: claimed -> ended + requeued,
@@ -174,13 +183,13 @@ FireC == Cron /\ ts["c"] = "none" /\ ts' = [ts EXCEPT !["c"] = "queued"]
 \* the spawn (a host that dies in between leaves the claim to the next host's adopt).
 ClaimC == Cron /\ Starts("c") /\ owner["c"] = "none" /\ cl["c"] \in {"none", "ended"} /\ cid < MaxC
           /\ ts' = [ts EXCEPT !["c"] = "claimed"] /\ cl' = [cl EXCEPT !["c"] = "claimed"]
-          /\ owner' = [owner EXCEPT !["c"] = "host"] /\ cid' = cid + 1
+          /\ owner' = [owner EXCEPT !["c"] = "host"] /\ cid' = cid + 1 /\ tk' = FALSE
           /\ U(<<red, sent, psent, eng, up, crs, hrs, adopted, ev, sp, thr, pa>>)
 
 \* The spawn (no check of the claim: it follows the claim at once); the host's `over` thread waits for the child.
 SpawnC == up /\ owner["c"] = "host"
           /\ sp' = sp \cup {cid} /\ thr' = cid /\ owner' = [owner EXCEPT !["c"] = "none"]
-          /\ U(<<ts, cl, red, sent, psent, eng, up, crs, hrs, adopted, ev, cid, pa>>)
+          /\ U(<<ts, cl, red, sent, psent, eng, up, crs, hrs, adopted, ev, cid, pa, tk>>)
 
 \* What claim.attach accepts from the process spawned for claim k.
 CASOk(k) == IF AttachCAS THEN k = cid /\ cl["c"] = "claimed" ELSE ts["c"] \in {"claimed", "running"}
@@ -191,7 +200,7 @@ AttachC == \E k \in sp : CASOk(k)
           /\ sp' = sp \ {k} /\ pa' = k
           /\ cl' = [cl EXCEPT !["c"] = "running"] /\ ts' = [ts EXCEPT !["c"] = "running"]
           /\ red' = [red EXCEPT !["c"] = TRUE] /\ eng' = [eng EXCEPT !["c"] = TRUE] /\ sent' = [sent EXCEPT !["c"] = @ + 1]
-          /\ U(<<psent, owner, up, crs, hrs, adopted, ev, cid, thr>>)
+          /\ U(<<psent, owner, up, crs, hrs, adopted, ev, cid, thr, tk>>)
 
 \* Refused (exit 4, nothing ran). The live host's thread for that claim cancels the turn if it is still waiting (cancel by
 \* turn: a queued turn, or a claimed one with no pid), then its report finds the claim gone.
@@ -202,16 +211,35 @@ LoseC == \E k \in sp : ~CASOk(k)
                     /\ cl' = [cl EXCEPT !["c"] = IF @ = "claimed" THEN "ended" ELSE @]
                ELSE U(<<ts, cl>>))
           /\ thr' = (IF thr = k THEN 0 ELSE thr)
-          /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, pa>>)
+          /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, pa, tk>>)
 
 \* The engine (the run-turn process itself, after its exec) exits.
 EndC == eng["c"] /\ eng' = [eng EXCEPT !["c"] = FALSE] /\ U(<<ts, cl, red, sent, psent, owner, up, crs, hrs, adopted, ev, cvars>>)
 
-\* The host's thread sees its child exit and reports done (a bad exit is `failed`; both final, only `done` is modelled).
+\* The host's thread sees its child exit and reports (a bad exit is `failed`, a clean one `done`; both final). After a timeout
+\* (tk) the end is a bad one however the engine went: the turn is failed, and only now, with the group gone (~eng).
 ReportC == up /\ thr # 0 /\ thr = pa /\ ~eng["c"] /\ thr' = 0
           /\ (IF cl["c"] = "running" /\ pa = cid
-                THEN cl' = [cl EXCEPT !["c"] = "ended"] /\ ts' = [ts EXCEPT !["c"] = "done"]
+                THEN cl' = [cl EXCEPT !["c"] = "ended"] /\ ts' = [ts EXCEPT !["c"] = IF tk THEN "failed" ELSE "done"]
                 ELSE U(<<ts, cl>>))
+          /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, sp, pa, tk>>)
+
+\* The deadline passes with the run attached and alive: the waiter signals the whole group (stop_group: TERM, grace, KILL).
+\* It keeps waiting; ReportC is not enabled until GroupGoneC. Kill once: tk guards a second signal.
+TimeoutC == Timeout /\ KillMode = "group" /\ up /\ thr # 0 /\ thr = pa /\ eng["c"] /\ ~tk /\ tk' = TRUE
+          /\ U(<<ts, cl, red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, sp, thr, pa>>)
+
+\* The group is gone (the leader reaped, killpg(pgid, 0) says ESRCH): the engine and everything it started is dead. Needs
+\* no live host: the signals were sent.
+GroupGoneC == tk /\ eng["c"] /\ eng' = [eng EXCEPT !["c"] = FALSE]
+          /\ U(<<ts, cl, red, sent, psent, owner, up, crs, hrs, adopted, ev, cvars>>)
+
+\* The broken order the architect ruled out: the deadline passes and the host ends the claim and fails the turn (cancel_told,
+\* run_over(clean=false)) before the group was stopped; the engine is still alive and nothing waits on it any more.
+TimeoutEndFirstC == Timeout /\ KillMode = "endfirst" /\ up /\ thr # 0 /\ thr = pa /\ eng["c"] /\ ~tk
+          /\ cl["c"] = "running" /\ pa = cid
+          /\ tk' = TRUE /\ thr' = 0
+          /\ cl' = [cl EXCEPT !["c"] = "ended"] /\ ts' = [ts EXCEPT !["c"] = "failed"]
           /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, ev, cid, sp, pa>>)
 
 \* end_gone: the attached run's process is gone and no report came (the host was restarted): the turn fails.
@@ -230,9 +258,10 @@ DieC == RunDies /\ \E k \in sp : CASOk(k)
                ELSE U(<<ts, cl>>))
           /\ thr' = (IF thr = k THEN 0 ELSE thr)
           /\ ev' = ev \cup {"died"}
-          /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, cid, pa>>)
+          /\ U(<<red, sent, psent, eng, owner, up, crs, hrs, adopted, cid, pa, tk>>)
 
-CronNext == Cron /\ (FireC \/ ClaimC \/ SpawnC \/ AttachC \/ LoseC \/ EndC \/ ReportC \/ EndGoneC \/ DieC)
+CronNext == Cron /\ (FireC \/ ClaimC \/ SpawnC \/ AttachC \/ LoseC \/ EndC \/ ReportC \/ EndGoneC \/ DieC
+                    \/ TimeoutC \/ GroupGoneC \/ TimeoutEndFirstC)
 
 Next == Fire \/ HostEnqueue \/ CoreRestart \/ HostDown \/ HostUp \/ Adopt \/ Strays \/ CronNext
         \/ (\E t \in Turns : SkipIt(t) \/ Kill(t) \/ EndGone(t) \/ Expire(t))
@@ -251,6 +280,9 @@ Quiet == ~ENABLED Next
 NoStuck == Quiet => \A t \in Turns : (ts[t] \in Final \cup {"none"}) /\ cl[t] \in {"none", "ended"}
 
 \* A fired turn the host was up to run, and that was never handed to an engine, is not expired or cancelled.
+\* A turn that timed out is not reported (final) while anything of its run still lives: the group is gone before the report.
+KilledBeforeReport == (tk /\ ts["c"] \in Final) => ~eng["c"]
+
 FiredRuns == ("died" \notin ev /\ Quiet) => \A t \in {"f", "c"} \cap Turns :
                         (ts[t] # "none" => ts[t] \in {"done", "expired", "failed"} \/ red[t])
 ====

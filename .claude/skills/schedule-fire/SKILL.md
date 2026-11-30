@@ -1,6 +1,6 @@
 ---
 name: schedule-fire
-description: Model-checks (TLA+/TLC) the schedule fire protocol, the rule that a scheduled run fires at most once per slot, never stacks on the job's previous turn, never fires for a paused job or a revoked person, expires at its deadline, leaves a row for every slot, and tells a run-now or webhook caller busy without taking its key. Use when a change touches core/runtime/src/schedules/ (the M4-3 tick, fire, run now and webhook entry), kernel/bin/kith-sched (tick, the catch-up window, the paused and "still running" skips), the sched_tick or sched_fires tables, or the deadline, parked and expire handling of turns (enqueue_turn with source 'schedule', M3-2 claim and expiry), who runs a fired turn (serve/host/src/routines/core_runs.rs and core_cron.rs, core/runtime/src/conversations/sched_run.rs claim_run and claim.attach, kith-sched run-turn, warm.rs adopt, reconcile.rs step 5, end_gone), or the M4-5 switch (core/runtime/src/cutover/modules/schedules*.rs: the step, the gate conditions, the rollback's hand-back; kith-sched's tick.lock). Also use to answer "can a schedule fire twice, stack up, run for a revoked person, or lose a slot or a webhook?", "can a host or core restart run a scheduled turn twice?" and "can an old kith-sched tick run a slot the core runs too?".
+description: Model-checks (TLA+/TLC) the schedule fire protocol, the rule that a scheduled run fires at most once per slot, never stacks on the job's previous turn, never fires for a paused job or a revoked person, expires at its deadline, leaves a row for every slot, and tells a run-now or webhook caller busy without taking its key. Use when a change touches core/runtime/src/schedules/ (the M4-3 tick, fire, run now and webhook entry), kernel/bin/kith-sched (tick, the catch-up window, the paused and "still running" skips), the sched_tick or sched_fires tables, or the deadline, parked and expire handling of turns (enqueue_turn with source 'schedule', M3-2 claim and expiry), who runs a fired turn (serve/host/src/routines/core_runs.rs, core_cron.rs and run_door.rs (the timeout and stop_group), core/runtime/src/conversations/sched_run.rs claim_run and claim.attach, kith-sched run-turn, warm.rs adopt, reconcile.rs step 5, end_gone), or the M4-5 switch (core/runtime/src/cutover/modules/schedules*.rs: the step, the gate conditions, the rollback's hand-back; kith-sched's tick.lock). Also use to answer "can a schedule fire twice, stack up, run for a revoked person, or lose a slot or a webhook?", "can a host or core restart run a scheduled turn twice?" and "can an old kith-sched tick run a slot the core runs too?".
 ---
 
 # Schedule fire: one transaction per fire, one turn per slot, a row for every slot
@@ -189,6 +189,7 @@ one host restart, at most `MaxC` = 3 claims of `c`. The model header maps each a
 | `NoLiveKill` | A core restart never kills a live host turn. | Every daemon update kills the person's in-flight turn. |
 | `NoStuck` | When nothing can happen, every turn is final and no claim is open. | A turn or claim waits for ever (and every later fire parks behind it). |
 | `FiredRuns` | When nothing can happen, a fired turn ran (or was handed to an engine), or expired, or failed. | A fired turn is cancelled or left without ever running. |
+| `KilledBeforeReport` | A turn that timed out is final only once nothing of its run lives. | The turn is reported (its claim freed) while the engine or a grandchild still runs: the next turn of the conversation starts beside it. |
 
 | Rule | Code | Row that fails without it |
 |---|---|---|
@@ -196,7 +197,20 @@ one host restart, at most `MaxC` = 3 claims of `c`. The model header maps each a
 | R: only unkeyed turns, never a redeemed one again | `hostclaim.queued`, `core_runs.rs` (`redeemedBefore` -> cancel "interrupted") | `hr-pull-any`, `hr-rerun-redeemed` (`PromptOnce`) |
 | K: step 5 keeps the host's live claims | `reconcile.rs` `release_unlisted` | `hr-no-keep`, `hr-today` (`NoLiveKill`) |
 | C: run-turn attaches with the check-and-set on its own claim before the engine starts | `sched_run::attach` (`claim.attach`), `kith-sched` run-turn exit 4 | `hr-no-cas` (`PromptOnce`: a run-turn spawned by the host before its restart attaches to the next host's claim, and the next host's run attaches too) |
+| T: a run past its deadline has its whole group stopped (`TimeoutC`), the waiter waits until the group is gone (`GroupGoneC`), and only then reports it failed (`ReportC` with `tk`) | `serve/host/src/routines/run_door.rs` `wait_watching`, `stop_group` (the one helper, also the claim-gone path); `core_cron.rs` `settings_timeout` (the turn's `settings.timeout`, whole seconds; none = no limit) | `hr-timeout-endfirst` (`KilledBeforeReport`: `TimeoutEndFirstC` ends the claim and fails the turn with the group alive) |
 | C: an attached run's claim is `external`: adopt and step 5 leave it, end_gone fails its turn when the process is gone | `warm.rs` adopt, `reconcile.rs`, `claims.rs` end_gone | no row; removing `EndGoneC` fails `hr-design NoStuck` (checked by hand at the re-sync) |
+
+Row 4 (timeout, `Timeout`, `KillMode`, variable `tk`): `stop_group` sends TERM to the group, waits a grace, sends KILL, reaps
+the leader and then polls `killpg(pgid, 0)` until ESRCH, with no limit (a line is logged after 60 s). The report to the core
+follows, so the core's `orphan_group` keeps the claim while the group lives and nothing is reported under a live process. The
+same helper serves the claim-gone path (`Watch`, the ask kind). `hr-timeout-endfirst` (`KillMode = "endfirst"`): TLC finds
+`KilledBeforeReport` violated (the turn is failed with `eng` alive) but `PromptOnce` and `NoStuck` still hold, against the
+architect's expectation: `EndC` stays enabled while the engine lives, so the run always winds down, and the single turn `c`
+is final after the failed report, so nothing runs it a second time. The harm of the wrong order the model shows is the first
+one only (a live process under a turn that is already reported, whose conversation is free); a second prompt would need a
+second turn of the same job, which the model does not have. The table records what TLC gives. Known gap (architect Q4,
+decisions.md, a follow-up): the deadline lives in the waiter thread, so a host restart loses it and a run that outlives the
+restart has no limit; `HostDown` clears `thr`, and `TimeoutC` needs it. Adopt or the tick should re-arm it by pid and start stamp.
 
 `hr-runner` is the architect's design row without the cron turn (830 states, as in his results). The model keeps one
 `over` thread (`thr`): where a newer claim spawns while an older thread still waits (only without rule K), the older one
@@ -274,6 +288,8 @@ J2 a host routine due every minute. The architect's first H4 fix (`next_run = ma
 | `h-old` | `OldTick = TRUE`: an old-code tick still running at the step, condition 6 waits it out | pass: `AtMostOnce`, `NoSilentLoss`, `NoStack` |
 | `h-old-nowait` | `OldTick = TRUE`, `OldWait = FALSE` | `AtMostOnce` |
 | `hr-design`, `hr-runner`, `hr-dies` | `HostRuns.tla` as designed, with and without the cron turn, and with run-turn dying before it attaches (`RunDies`) | pass: `PromptOnce`, `NoLiveKill`, `NoStuck`, `FiredRuns` |
+| `hr-timeout` | `Timeout = TRUE`: the run has a deadline, the group is stopped, then reported | pass: `PromptOnce`, `NoLiveKill`, `NoStuck`, `FiredRuns`, `KilledBeforeReport` |
+| `hr-timeout-endfirst` | `Timeout = TRUE`, `KillMode = "endfirst"`: the claim ended and the turn failed before the group is gone | `KilledBeforeReport` fails; `PromptOnce` and `NoStuck` pass (see row 4 above) |
 | `hr-today`, `hr-no-keep`, `hr-no-runner`, `hr-pull-any`, `hr-rerun-redeemed`, `hr-no-cas` | `Runner = FALSE` and `KeepLiveHost = FALSE`; `KeepLiveHost = FALSE`; `Runner = FALSE`; `PullOnlyUnkeyed = FALSE` and `SkipRedeemed = FALSE`; `SkipRedeemed = FALSE`; `AttachCAS = FALSE` | `NoLiveKill`; `NoLiveKill`; `NoStuck`; `PromptOnce`; `PromptOnce`; `PromptOnce` |
 | `h-no-lock`, `h-no-anchor`, `h-wm-back`, `h-no-h3`, `h-perjob-as-written`, `h-global-rewind`, `h-bare`, `h-nolast` | `TickLock = FALSE`; `Anchor = "wm"`; `Anchor = "wmback"`; `LiveSkip = FALSE`; `Rollback = "perjob"`, `"global"`, `"bare"`, `"perjobnolast"` | `AtMostOnce`; `AtMostOnce` and `NoSilentLoss`; `AtMostOnce`; `NoStack`; `AtMostOnce`; `AtMostOnce`; `NoSilentLoss`; `NoStack` |
 
@@ -339,3 +355,9 @@ row of the code table above is the second case. HostRuns' turn `c` is unchanged:
 to the claim (check-and-set) before the engine, exits 4 when the claim is gone and 5 when the core does not answer, and the host
 reports its end (`run_over`) or `end_gone` does. The launch truncates and heads the run's log only after its attach has won, as
 `run-turn` did. Drift read: no action of `Fire.tla`, `Handover.tla` or `HostRuns.tla` changed; SYNC not moved.
+
+## Timeout enforcement, P1 package D (2026-11-30)
+`routines/run_door.rs` is now covered by `drift.sh`. `HostRuns.tla` gained row 4 (`Timeout`, `KillMode`, `tk`; actions `TimeoutC`,
+`GroupGoneC`, `TimeoutEndFirstC`, `ReportC` with `tk`; property `KilledBeforeReport`; rows `hr-timeout`, `hr-timeout-endfirst`),
+with `Timeout = FALSE` in the base so every earlier row is unchanged. SYNC not moved: `drift.sh` lists many covered files changed
+since it that this package did not read.

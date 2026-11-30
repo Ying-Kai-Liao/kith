@@ -17,7 +17,7 @@
 //! value through, so a host started with it set runs the cron jobs the way `kith-sched` did with it set.
 
 use super::core_runs::Ops;
-use super::run_door::{Launch, Run, Started, detach, start};
+use super::run_door::{Launch, Run, Started, detach, start_timed};
 use super::sched_launch;
 use crate::hub::Hub;
 use crate::terminal::core_writer::{CoreWriter, Mode};
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 #[cfg(test)]
 use super::run_door::{Pace, over, until_told};
@@ -69,7 +70,7 @@ impl Ops for Live {
             on_fail: feed_failure(hub, agent, job, turn, spec_person.is_null()),
         };
         let outbox = std::cell::RefCell::new(None);
-        let started = start(&self.0, &run, |claim| {
+        let started = start_timed(&self.0, &run, settings_timeout(t), |claim| {
             let kernel = kernel_here().ok_or_else(|| "no kith kernel here to run the job".to_owned())?;
             if let Some(program) = &program {
                 let w = sched_launch::Which { agent, job, person: spec_person.as_str(), turn, claim };
@@ -90,6 +91,12 @@ impl Ops for Live {
         }
         started
     }
+}
+
+/// The limit the core captured into the turn at fire time (`settings.timeout`, whole seconds): past it the run's group is stopped
+/// and the turn ends failed. A turn queued before the field existed has none and runs unlimited, as before.
+pub(super) fn settings_timeout(t: &Value) -> Option<Duration> {
+    t["settings"]["timeout"].as_u64().filter(|s| *s > 0).map(Duration::from_secs)
 }
 
 /// Posts a failed cron job of the owner's to the Feed, when it ends. A guest's job shows nothing there.
