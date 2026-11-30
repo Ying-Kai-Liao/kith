@@ -96,14 +96,21 @@ pub(crate) async fn prune_with(bin: &Path) {
         Ok(out) => tracing::info!(report = out.trim(), "pruned grants of connectors that are gone"),
         Err(error) => {
             let said = format!("{error:#}");
-            let lower = said.to_lowercase();
-            if ["unknown", "usage", "unrecognized", "invalid choice", "no such"].iter().any(|w| lower.contains(w)) {
+            if verb_missing(&said) {
                 tracing::debug!(error = said, "kith-auth has no `connectors prune` yet");
             } else {
                 tracing::warn!(error = said, "couldn't prune connector grants");
             }
         }
     }
+}
+
+/// Whether kith-auth's failure means it has no `connectors prune`. The Rust kith-auth reads an unknown verb as an agent
+/// name ("no agent 'prune'") and may say nothing at all.
+fn verb_missing(said: &str) -> bool {
+    let lower = said.to_lowercase();
+    let missing = ["unknown", "usage", "unrecognized", "invalid choice", "no such", "no agent"];
+    lower.trim().is_empty() || missing.iter().any(|w| lower.contains(w))
 }
 
 #[cfg(test)]
@@ -191,6 +198,9 @@ mod tests {
             .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         prune_with(&bin).await;
+        assert!(verb_missing("kith-auth: no agent 'prune' (kith ls)"));
+        assert!(verb_missing(""));
+        assert!(!verb_missing("permission denied writing grants"));
         // A missing binary is a warning, not a panic.
         prune_with(&dir.join("absent")).await;
         std::fs::remove_dir_all(dir).unwrap();
