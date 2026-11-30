@@ -190,7 +190,7 @@ pub fn rebuild(store: &crate::store::Store) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::market::vault::memory::open_vault;
     use crate::market::{oauth, save_connectors, update_connectors};
