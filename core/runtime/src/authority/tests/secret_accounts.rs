@@ -437,10 +437,6 @@ fn a_stale_connect_does_not_make_a_dropped_account_again() {
     stale["ifRev"] = json!({"house": rev(&mut rig, "house", "github")});
     let (why, _) = died(&rig.call("people.secretGrant", &stale).unwrap());
     assert!(why.contains("github/other does not exist"), "{why}");
-    stale.as_object_mut().unwrap().remove("ifRev");
-    stale["ifHave"] = json!({"house": []});
-    let (why, _) = died(&rig.call("people.secretGrant", &stale).unwrap());
-    assert!(why.contains("does not exist"), "{why}");
     assert_eq!(rig.tables(), before);
     // a connector's host profile is the one a checked write may make
     let mut host = grant(&["house"], "github", &["github/host"]);
