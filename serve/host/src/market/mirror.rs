@@ -7,7 +7,8 @@
 //! their names count as taken when a connector gets its id. Composio apps are a separate mechanism (not `Connector`s),
 //! so they are not mirrored.
 
-use super::{Connector, slug};
+use super::catalog::{self, Entry};
+use super::slug;
 use crate::LockExt;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -28,12 +29,11 @@ static TARGET: OnceLock<Target> = OnceLock::new();
 static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The mirror of a connector, or None when its id can't be a file name.
-fn service(c: &Connector) -> Option<Value> {
+fn service(c: &Entry) -> Option<Value> {
     if slug(&c.id) != c.id {
         return None;
     }
-    let public = c.public();
-    let kind = public["kind"].clone();
+    let kind = json!(c.kind);
     let description =
         if c.description.is_empty() { format!("{} (MCP connector)", c.name) } else { c.description.clone() };
     Some(json!({
@@ -41,7 +41,7 @@ fn service(c: &Connector) -> Option<Value> {
         "kind": "mcp",
         "connector": {
             "id": c.id, "name": c.name, "kind": kind,
-            "registryName": c.registry_name, "auth": public["auth"],
+            "registryName": c.registry_name, "auth": c.auth,
         },
         "mcp": {
             "command": "kith",
@@ -91,7 +91,7 @@ fn write_atomic(path: &Path, value: &Value) -> Result<()> {
 
 /// Makes the folder match the connectors: writes what is missing or changed, deletes our files for connectors that
 /// are gone, leaves every other file alone.
-fn sync(target: &Target, all: &[Connector]) -> Result<()> {
+fn sync(target: &Target, all: &[Entry]) -> Result<()> {
     std::fs::create_dir_all(&target.services).with_context(|| format!("creating {}", target.services.display()))?;
     let kernel: HashSet<String> =
         target.kernel_services.as_deref().map(stems).unwrap_or_default().into_iter().collect();
@@ -122,7 +122,7 @@ fn sync(target: &Target, all: &[Connector]) -> Result<()> {
 }
 
 /// After every change to the connector list (called under the list's lock).
-pub(super) fn refresh(all: &[Connector]) {
+pub(super) fn refresh(all: &[Entry]) {
     if let Some(target) = TARGET.get()
         && let Err(error) = sync(target, all)
     {
@@ -130,7 +130,9 @@ pub(super) fn refresh(all: &[Connector]) {
     }
 }
 
-/// Host start-up: turns the mirror on and brings the folder in line with what is installed.
+/// Host start-up: turns the mirror on and brings the folder in line with the catalog. It never reads the vault, so it
+/// needs neither the key store nor the core. With no catalog yet it leaves the folder alone (unknown is not empty); the
+/// catalog is built, and the folder synced, when the vault first opens.
 pub fn start(store: &crate::store::Store) {
     let home = crate::service::home();
     let target = Target {
@@ -138,11 +140,22 @@ pub fn start(store: &crate::store::Store) {
         kernel_services: crate::kernel::current_kernel().map(|k| k.join("services")),
     };
     let _ = TARGET.set(target);
+    if let Some(target) = TARGET.get() {
+        sync_from_catalog(target, store);
+    }
+}
+
+fn sync_from_catalog(target: &Target, store: &crate::store::Store) {
     let _guard = store.connector_lock.locked();
-    match super::connectors(store) {
-        Ok(all) => refresh(&all),
+    match catalog::read(store) {
+        Ok(Some(all)) => {
+            if let Err(error) = sync(target, &all) {
+                tracing::warn!(error = format!("{error:#}"), "couldn't update the connector services");
+            }
+        }
+        Ok(None) => tracing::info!("connector catalog not built yet; it will be when the vault opens"),
         Err(error) => {
-            tracing::warn!(error = format!("{error:#}"), "couldn't read the connectors to offer to kith agents");
+            tracing::warn!(error = format!("{error:#}"), "couldn't read the connector catalog to offer to kith agents");
         }
     }
 }
@@ -150,10 +163,11 @@ pub fn start(store: &crate::store::Store) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::market::Connector;
     use std::collections::BTreeMap;
 
-    fn connector(id: &str, remote: bool) -> Connector {
-        Connector {
+    fn connector(id: &str, remote: bool) -> Entry {
+        Entry::from(&Connector {
             id: id.into(),
             name: id.to_uppercase(),
             description: String::new(),
@@ -164,7 +178,7 @@ mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
-        }
+        })
     }
 
     fn setup() -> (PathBuf, Target) {
@@ -225,6 +239,51 @@ mod tests {
         let taken = taken_in(&target);
         assert!(taken.contains(&"slack".to_owned()) && taken.contains(&"mine".to_owned()));
         assert!(!taken.contains(&"ok".to_owned()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn memory_store() -> crate::store::Store {
+        // A sealed vault whose core is down: nothing here may need it.
+        let link = std::sync::Arc::new(crate::market::vault::memory::MemoryLink::default());
+        *link.refuse.locked() = Some("the core is not running".into());
+        let mut store = crate::store::Store::open(Path::new(":memory:")).unwrap();
+        store.vault = crate::market::vault::Vault::with_link(link, false);
+        store
+    }
+
+    #[test]
+    fn start_syncs_from_the_catalog_with_the_vault_locked() {
+        let (dir, target) = setup();
+        let store = memory_store();
+        let c = Connector {
+            id: "files".into(),
+            name: "Files".into(),
+            description: String::new(),
+            registry_name: None,
+            command: Some("npx".into()),
+            args: vec![],
+            env: BTreeMap::new(),
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+        };
+        catalog::write(&store, &[c]).unwrap();
+        sync_from_catalog(&target, &store);
+        assert!(target.services.join("files.json").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn start_without_a_catalog_deletes_nothing() {
+        let (dir, target) = setup();
+        sync(&target, &[connector("keep", true)]).unwrap();
+        let store = memory_store();
+        sync_from_catalog(&target, &store);
+        assert!(target.services.join("keep.json").is_file());
+        // A catalog that cannot be read is unknown too.
+        store.kv_set("connectors.catalog", "{broken").unwrap();
+        sync_from_catalog(&target, &store);
+        assert!(target.services.join("keep.json").is_file());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
