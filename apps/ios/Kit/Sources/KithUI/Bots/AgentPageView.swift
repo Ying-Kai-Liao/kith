@@ -41,6 +41,7 @@ struct AgentPageView: View {
     @State private var template: EditorRequest?
     @State private var sharing = false
     @State private var deleting: Bot?
+    @State private var browsingExtensions = false
 
     init(botId: String, request: DetailsRequest, call: CallAction?) {
         self.botId = botId
@@ -102,6 +103,7 @@ struct AgentPageView: View {
                 }
             }
         }
+        .kithSheet(isPresented: $browsingExtensions) { MarketplaceView() }
         .kithSheet(item: $template) { BotTemplateView(draft: $0.draft) }
         .kithSheet(isPresented: $sharing) { InviteSheet(store: model, prefill: .agent(agent)) }
         .deleteBotConfirmation($deleting) { dismiss() }
@@ -110,17 +112,19 @@ struct AgentPageView: View {
     // MARK: the page
 
     private var root: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                if let bot {
-                    face(bot)
-                    rows(bot)
+        PageScroll {
+            if let bot {
+                header(bot)
+                if offline {
+                    PageEmptyLine("\(model.hostName) is offline. Rows that need it are off until it's back.")
                 }
+                AgentGlance(usage: usage, usageFailed: usageFailed, usageEnabled: !offline && usage != nil,
+                            people: peopleList, peopleEnabled: access?.available != false, info: kith?.info,
+                            openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openMemory: { subpage = .memory })
+                AgentRoutinesSection(kith: kith) { subpage = .routines }
+                AgentExtensionsSection(info: kith?.info) { browsingExtensions = true }
+                settingsRows(bot)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
-            .environment(\.cardStyle, .outlined)
-            .environment(\.noteLines, 2)
         }
         .scrollDismissesKeyboard(.interactively)
         .modifier(KithRefresh(store: kith))
@@ -144,37 +148,31 @@ struct AgentPageView: View {
         .padding(.horizontal, 16)
     }
 
-    /// Avatar with the pencil, the name, one line about it, then Message, Call and Share.
-    private func face(_ bot: Bot) -> some View {
-        VStack(spacing: 4) {
-            CharacterAvatar(bot: bot, size: 76)
-                .padding(.bottom, 8)
+    /// The face with the pencil, the name, one line about it, then Message, Call and Share.
+    private func header(_ bot: Bot) -> some View {
+        IdentityHeader(name: bot.name) {
+            CharacterAvatar(bot: bot, size: 56)
                 .overlay(alignment: .bottomTrailing) {
                     Button { pickingLook = true } label: {
                         Image(systemName: "pencil")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Palette.ink)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 22, height: 22)
                             .background(Palette.panel, in: Circle())
                             .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
                     }
                     .buttonStyle(.plain)
-                    .offset(x: 6, y: -6)
+                    .offset(x: 4, y: 2)
                     .disabled(draft == nil)
                     .accessibilityLabel("Edit name and look")
                 }
-            Text(bot.name).kithText(.agentName).foregroundStyle(Palette.ink).multilineTextAlignment(.center)
-            if let line = oneLine(bot) {
-                Text(line)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
-            actions.padding(.top, 12)
+        } context: {
+            if let line = oneLine(bot) { PageContextLine(line) }
+        } actions: {
+            actions
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 64)
+        // Clear of the close button.
+        .padding(.trailing, 36)
     }
 
     /// What the agent is, in a line: kith's description, else the one on the bot.
@@ -184,7 +182,7 @@ struct AgentPageView: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 pill("Message", "bubble.left.fill") { dismiss() }
                 if let call {
@@ -195,74 +193,42 @@ struct AgentPageView: View {
                 }
             }
             if let reason = call?.blocked {
-                Text(reason).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
+                Text(reason).font(.caption).foregroundStyle(Palette.secondary)
             }
         }
     }
 
     private func pill(_ title: String, _ icon: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(Palette.panel, in: Capsule())
-                .opacity(enabled ? 1 : 0.4)
-        }
-        .buttonStyle(PressScale())
-        .disabled(!enabled)
+        PagePill(title: title, systemImage: icon, action: action)
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.4)
     }
 
-    // MARK: rows
+    // MARK: settings rows
 
-    @ViewBuilder private func rows(_ bot: Bot) -> some View {
-        if offline {
-            SheetNote(text: "\(model.hostName) is offline. Rows that need it are off until it's back.")
-        }
-        CardSection {
-            navRow("Usage", icon: "chart.bar", value: usageLine, enabled: !offline && usage != nil) { showingUsage = true }
-            instructionsRow
-            navRow("Asks before", icon: "checkmark.shield", value: AgentPermissions.askLabel(kith?.info) ?? "…",
-                   enabled: access?.available != false) { subpage = .permissions }
-            navRow("People", icon: "person.2", value: peopleValue, enabled: access?.available != false) { subpage = .people }
-            navRow("Limit", icon: "gauge.with.dots.needle.33percent", value: limitValue,
-                   enabled: !offline && usage != nil) { editingLimit = true }
-            navRow("Memory", icon: "brain", value: "What it knows") { subpage = .memory }
-            navRow("Routines", icon: "clock", value: routinesValue) { subpage = .routines }
-        }
-        if let draft = Binding($draft) {
+    /// Advanced, then Hide and Delete: the settings look (`CardSection`) at the end of the page. There is no
+    /// pause for an agent today, so there is no Pause row.
+    @ViewBuilder private func settingsRows(_ bot: Bot) -> some View {
+        VStack(spacing: 22) {
             CardSection {
-                SwitchRow("Notifications", detail: "When it needs you or finishes",
-                          isOn: Binding(get: { draft.wrappedValue.notify ?? true }, set: { draft.wrappedValue.notify = $0 }))
-                if model.screen != nil {
-                    SwitchRow("Use the computer", detail: useComputerDetail,
-                              isOn: Binding(get: { draft.wrappedValue.computer ?? false }, set: { draft.wrappedValue.computer = $0 }))
+                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model, limits, keys") { subpage = .advanced }
+            }
+            CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
+                Button { model.setHidden(bot, !bot.hidden) } label: {
+                    SheetRow(icon: bot.hidden ? "eye" : "eye.slash", title: bot.hidden ? "Show in Chat" : "Hide from Chat")
                 }
+                .buttonStyle(.plain)
+                .disabled(offline)
+                Button { deleting = bot } label: {
+                    SheetRow(icon: "trash", title: "Delete \(bot.name)")
+                }
+                .buttonStyle(.plain)
+                .disabled(offline)
             }
         }
-        CardSection {
-            navRow("Advanced", icon: "slider.horizontal.3", value: "Model, routines") { subpage = .advanced }
-        }
-        CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
-            Button { template = EditorRequest(BotDraft(bot)) } label: {
-                SheetRow(icon: "square.on.square", title: "Create template", chevron: true)
-            }
-            .buttonStyle(.plain)
-            Button { model.setHidden(bot, !bot.hidden) } label: {
-                SheetRow(icon: bot.hidden ? "eye" : "eye.slash", title: bot.hidden ? "Show in Chat" : "Hide from Chat")
-            }
-            .buttonStyle(.plain)
-            .disabled(offline)
-            Button { deleting = bot } label: {
-                SheetRow(icon: "trash", title: "Delete \(bot.name)")
-            }
-            .buttonStyle(.plain)
-            .disabled(offline)
-        }
-        if let saveError {
-            Text(saveError).font(.footnote).foregroundStyle(Palette.danger).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .environment(\.cardStyle, .outlined)
+        .environment(\.noteLines, 2)
+        if let saveError { PageErrorLine(saveError) }
     }
 
     private func navRow(_ title: String, icon: String, value: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
@@ -275,46 +241,15 @@ struct AgentPageView: View {
         .opacity(enabled || !offline ? 1 : 0.5)
     }
 
-    /// kith's role prompt opens in place; an agent with none gets the standing instructions editor.
-    @ViewBuilder private var instructionsRow: some View {
-        if let prompt = kith?.info?.role?.prompt, !shown.instructions {
-            KithInstructionsRow(text: prompt)
-        } else {
-            Button { editingInstructions = true } label: {
-                SheetRow(icon: "doc.text", title: "Instructions",
-                         detail: (draft?.description.isEmpty ?? true) ? "Rules that always apply" : String(draft?.description.prefix(90) ?? ""),
-                         chevron: true)
-            }
-            .buttonStyle(.plain)
-            .disabled(draft == nil)
-        }
-    }
-
-    private var usageLine: String {
-        guard let usage else { return usageFailed ? "Unavailable" : "…" }
-        return "\(Spend.money(usage.month)) · \(usage.monthLabel)"
-    }
-
     private var limitValue: String {
         guard let usage else { return usageFailed ? "Unavailable" : "…" }
         return usage.limit.map { Spend.money($0) } ?? "None"
     }
 
-    private var routinesValue: String {
-        let count = kith?.info?.schedules.count ?? 0
-        return count == 0 ? "" : "\(count) from kith"
-    }
-
-    private var peopleValue: String {
-        guard case .loaded(let grants) = access?.ledger else { return "" }
-        let n = AccessTab.people(grants).count
-        return n == 0 ? "Only you" : n == 1 ? "1 person" : "\(n) people"
-    }
-
-    private var useComputerDetail: String {
-        model.screen?.controlReady != true
-            ? "Set up Computer access in Kith on that computer first."
-            : "Let it see the screen and use the mouse and keyboard."
+    /// Who may use it, for the People card; nil while the ledger loads.
+    private var peopleList: [AccessTab.Person]? {
+        guard case .loaded(let grants) = access?.ledger else { return nil }
+        return AccessTab.people(grants)
     }
 
     // MARK: subpages
@@ -346,7 +281,13 @@ struct AgentPageView: View {
         case .advanced:
             if let draft = Binding($draft) {
                 AgentAdvancedPage(name: name, draft: draft, kith: kith, access: access, shown: shown,
-                                  open: { self.subpage = $0 }, askBuilder: builderAsk, askAgent: { ask(botId, $0) })
+                                  open: { self.subpage = $0 }, askBuilder: builderAsk, askAgent: { ask(botId, $0) },
+                                  rules: AgentAdvancedRules(
+                                      asksBefore: AgentPermissions.askLabel(kith?.info) ?? "…", limit: limitValue,
+                                      limitEnabled: !offline && usage != nil, rolePrompt: shown.instructions ? nil : kith?.info?.role?.prompt,
+                                      editInstructions: { editingInstructions = true }, editLimit: { editingLimit = true },
+                                      makeTemplate: { if let bot { template = EditorRequest(BotDraft(bot)) } })
+                )
             }
         case .keys:
             if let access { AgentKeysPage(store: access) }

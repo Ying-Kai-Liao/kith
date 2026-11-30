@@ -28,7 +28,12 @@ public enum DemoAgent {
         }
     }
 
-    static var usage: AgentUsage? { nil }
+    /// Made-up spend for the glance card and the Limit row.
+    static var usage: AgentUsage? {
+        let json: [String: Any] = ["agent": "coder", "period": "month", "label": "November", "cost": 4.12, "runs": 212, "perRun": 0.02,
+                                   "month": 4.12, "monthLabel": "November", "limit": 20, "at": "ask"]
+        return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(AgentUsage.self, from: $0) }
+    }
 
     static func response(for botId: String) -> KithInfoResponse? {
         guard DemoScreens.active, botId == Self.botId else { return nil }
@@ -49,6 +54,10 @@ public enum DemoAgent {
                            ["name": "flow", "description": "Runs workers in worktrees", "source": "package"]],
                 "tools": ["Bash", "Edit", "Read", "gh"],
                 "plugins": ["github", "context7"],
+                "mcp_servers": [["name": "GitHub", "kind": "remote", "url": "https://api.githubcopilot.com/mcp"],
+                                ["name": "Context7", "kind": "local", "command": "npx -y @upstash/context7-mcp"]],
+                "memory": ["files": [["path": "MEMORY.md", "bytes": 900], ["path": "repos.md", "bytes": 2100], ["path": "style.md", "bytes": 700]],
+                           "total_bytes": 3700],
                 "projects": [["id": "kith", "files": 41, "modified": now - 3_600_000],
                              ["id": "peace-guardian", "files": 12, "modified": now - 86_400_000]],
                 "schedules": schedules,
