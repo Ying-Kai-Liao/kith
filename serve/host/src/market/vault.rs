@@ -193,6 +193,14 @@ async fn unlock_with(
     };
     joined??;
     hub.store.vault.open.store(true, Ordering::Release);
+    // The first open (and every later one) puts the public connector list in step with the vault rows and syncs the
+    // mirror. A failure here must not fail the unlock; the next open tries again.
+    let store = hub.clone();
+    match tokio::task::spawn_blocking(move || super::catalog::rebuild(&store.store)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(error = format!("{error:#}"), "couldn't build the connector catalog"),
+        Err(error) => tracing::warn!(%error, "the connector catalog build did not finish"),
+    }
     Ok(())
 }
 
