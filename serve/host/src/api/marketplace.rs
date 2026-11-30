@@ -154,7 +154,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     super::kith_tools::disconnect_everywhere(id).await?;
                     market::composio::disconnect(&hub.store, toolkit).await?;
                 }
-                None => market::remove_connector(&hub.store, id)?,
+                None => market::removal::remove(&hub.store, id, &market::removal::AuthCli).await?,
             }
             json!({})
         }
