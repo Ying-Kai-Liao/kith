@@ -66,6 +66,8 @@ impl Rig {
             "secret_grants",
             "secret_profiles",
             "secret_vars",
+            "secret_grant_revs",
+            "secret_closing",
         ] {
             self.core
                 .conn()
@@ -1531,7 +1533,7 @@ fn forget_also_clears_grants_and_profiles() {
     );
     db("INSERT INTO secret_vars VALUES ('p1', 'TOKEN', 'keychain'), ('p2', 'TOKEN', 'keychain')");
     db(
-        "INSERT INTO secret_profiles VALUES ('p1', 'kai', '[\"bot-a\",\"amy\"]', NULL), \
+        "INSERT INTO secret_profiles (profile, person, lent, browser) VALUES ('p1', 'kai', '[\"bot-a\",\"amy\"]', NULL), \
         ('p2', 'kai', '[\"bot-a\"]', NULL), ('p3', 'bot-a', NULL, 'br'), ('p4', 'kai', '[\"amy\"]', NULL)",
     );
     rig.lines("people.removeBot", &json!({"id": "bot-a"}))
