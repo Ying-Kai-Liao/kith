@@ -46,7 +46,10 @@ fn without_a_grant_she_is_refused_and_the_reader_answer_is_offered() {
     assert_eq!(a["room"]["reader"]["access"]["read"], json!([]));
     // without --room nothing changes
     let plain = rig
-        .call("people.resolve", &json!({"agent": "coder", "person": "jas"}))
+        .call(
+            "people.resolve",
+            &json!({"agent": "coder", "person": "jas"}),
+        )
         .unwrap();
     assert!(plain.get("room").is_none() && plain["allowed"] == json!(false));
     // a member is answered as before, with no room object
@@ -66,8 +69,20 @@ fn a_grant_makes_her_the_reader_in_that_room_only() {
     assert_eq!(a["allowed"], json!(true));
     assert_eq!(a["room"]["granted"], json!(true));
     assert_eq!(
-        (&a["mode"], &a["trusted"], &a["helpers"], &a["doors"], &a["jobs"]),
-        (&json!("default"), &json!(false), &json!([]), &json!([]), &json!([]))
+        (
+            &a["mode"],
+            &a["trusted"],
+            &a["helpers"],
+            &a["doors"],
+            &a["jobs"]
+        ),
+        (
+            &json!("default"),
+            &json!(false),
+            &json!([]),
+            &json!([]),
+            &json!([])
+        )
     );
     // not in another room, not for another agent, and no `may`
     let other = rig
@@ -105,20 +120,26 @@ fn a_revoke_ends_the_grant_first_and_an_undo_restores_it_exactly() {
     rig.lines("people.suspend", &json!({"id": "jas"})).unwrap();
     let a = room(&mut rig, "coder", "jas");
     assert_eq!(a["allowed"], json!(false));
-    assert!(a.get("room").is_none(), "a revoked person gets no room answer");
+    assert!(
+        a.get("room").is_none(),
+        "a revoked person gets no room answer"
+    );
     rig.lines("people.undo", &json!({"id": "jas"})).unwrap();
     assert_eq!(rig.tables()["room_grants"], before);
     assert_eq!(room(&mut rig, "coder", "jas")["allowed"], json!(true));
 }
 
 #[test]
-fn a_rename_moves_the_grant_and_a_removal_forgets_it() {
+fn a_rename_leaves_the_grant_where_it_is_and_a_removal_forgets_it() {
     let mut rig = Rig::new(&world());
     grant(&mut rig, "jas", false).unwrap();
-    rig.lines("people.renamePerson", &json!({"id": "jas", "to": "jasmine"}))
-        .unwrap();
+    rig.lines(
+        "people.renamePerson",
+        &json!({"id": "jas", "to": "jasmine"}),
+    )
+    .unwrap();
     assert_eq!(room(&mut rig, "coder", "jas")["allowed"], json!(true));
-    assert!(rig.tables()["room_grants"]["coder"]["grp1"]["jasmine"].is_object());
+    assert!(rig.tables()["room_grants"]["coder"]["grp1"]["jas"].is_object());
     rig.lines("people.removePerson", &json!({"id": "jasmine"}))
         .unwrap();
     assert!(rig.tables().get("room_grants").is_none());
@@ -133,15 +154,48 @@ fn the_agent_setting_defaults_to_keep_and_is_read_and_set() {
             .clone()
     };
     assert_eq!(get(&mut rig), json!("keep"));
-    rig.call("people.agentGroups", &json!({"agent": "coder", "value": "drop"}))
-        .unwrap();
+    rig.call(
+        "people.agentGroups",
+        &json!({"agent": "coder", "value": "drop"}),
+    )
+    .unwrap();
     assert_eq!(get(&mut rig), json!("drop"));
     assert_eq!(room(&mut rig, "coder", "jas")["room"]["drop"], json!(true));
-    rig.call("people.agentGroups", &json!({"agent": "coder", "value": "keep"}))
-        .unwrap();
+    rig.call(
+        "people.agentGroups",
+        &json!({"agent": "coder", "value": "keep"}),
+    )
+    .unwrap();
     assert!(rig.tables().get("agent_groups").is_none());
     assert!(
-        rig.call("people.agentGroups", &json!({"agent": "coder", "value": "maybe"}))
-            .is_err()
+        rig.call(
+            "people.agentGroups",
+            &json!({"agent": "coder", "value": "maybe"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn her_spending_is_held_to_the_limit_given_with_the_grant_and_to_nothing_without_one() {
+    let mut rig = Rig::new(&world());
+    grant(&mut rig, "jas", false).unwrap();
+    let a = room(&mut rig, "coder", "jas");
+    assert_eq!(
+        (&a["budget"], &a["budget_agent"]),
+        (&json!("0"), &json!("coder"))
+    );
+    rig.lines(
+        "people.roomGrant",
+        &json!({"agent": "coder", "person": "jas", "room": "grp1", "budget": "5"}),
+    )
+    .unwrap();
+    assert_eq!(room(&mut rig, "coder", "jas")["budget"], json!("5"));
+    assert!(
+        rig.lines(
+            "people.roomGrant",
+            &json!({"agent": "coder", "person": "jas", "room": "grp1", "budget": "lots"}),
+        )
+        .is_err()
     );
 }

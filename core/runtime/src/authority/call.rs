@@ -1062,6 +1062,7 @@ pub(super) fn write_in(
             need(params, "person")?,
             need(params, "room")?,
             switch(params, "remove"),
+            word(params, "budget"),
         )?)),
         "people.agentGroups" => {
             let (said, value) =

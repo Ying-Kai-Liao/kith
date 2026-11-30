@@ -7118,6 +7118,14 @@
           }
         },
         {
+          "name": "budget",
+          "summary": "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
           "name": "kernel",
           "summary": "The kernel folder (default: the one this program finds).",
           "required": false,
@@ -7186,6 +7194,12 @@
             "kind": "switch",
             "spellings": [
               "--rm"
+            ]
+          },
+          "budget": {
+            "kind": "flag",
+            "spellings": [
+              "--budget"
             ]
           },
           "kernel": {

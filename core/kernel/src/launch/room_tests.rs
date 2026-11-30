@@ -312,7 +312,9 @@ fn lacking(id: &str, drop: bool) -> Value {
 fn given(id: &str) -> Value {
     let mut a = lacking(id, false);
     let reader = a["room"]["reader"].clone();
-    a.as_object_mut().unwrap().extend(reader.as_object().unwrap().clone());
+    a.as_object_mut()
+        .unwrap()
+        .extend(reader.as_object().unwrap().clone());
     a["allowed"] = json!(true);
     a["room"]["granted"] = json!(true);
     a
@@ -326,10 +328,21 @@ fn the_owners_turn_keeps_their_level_under_keep() {
     assert!(g.trusted && g.env.is_empty() && g.jobs.is_empty() && g.doors.is_empty());
     assert!(g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty());
     // with a person who has the agent, only theirs narrows, and the one who lacks it adds nothing
-    let sam = guest("sam", "default", &["WebFetch"], &["h"], &["/p"], &[], &["a.com"]);
+    let sam = guest(
+        "sam",
+        "default",
+        &["WebFetch"],
+        &["h"],
+        &["/p"],
+        &[],
+        &["a.com"],
+    );
     let g = room_grant_in("scout", &[lacking("jas", false), sam.clone()], "").unwrap();
     let alone = room_grant("scout", &[sam]).unwrap();
-    assert_eq!((g.mode.as_str(), &g.deny, &g.read), (alone.mode.as_str(), &alone.deny, &alone.read));
+    assert_eq!(
+        (g.mode.as_str(), &g.deny, &g.read),
+        (alone.mode.as_str(), &alone.deny, &alone.read)
+    );
     // no job or door is listed while someone is left out of the meet: a door start asks her too
     assert!(g.jobs.is_empty() && g.doors.is_empty());
     assert!(!alone.jobs.is_empty() && !alone.doors.is_empty());
@@ -337,11 +350,21 @@ fn the_owners_turn_keeps_their_level_under_keep() {
 
 #[test]
 fn the_owners_turn_drops_to_theirs_under_drop() {
-    let sam = guest("sam", "acceptEdits", &[], &["h"], &["/p"], &["/p/w"], &["a.com"]);
+    let sam = guest(
+        "sam",
+        "acceptEdits",
+        &[],
+        &["h"],
+        &["/p"],
+        &["/p/w"],
+        &["a.com"],
+    );
     let g = room_grant_in("scout", &[lacking("jas", true), sam], "").unwrap();
     assert_eq!(g.mode, "default");
     assert!(!g.trusted);
-    assert!(g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty() && g.domains.is_empty());
+    assert!(
+        g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty() && g.domains.is_empty()
+    );
     assert!(g.jobs.is_empty() && g.doors.is_empty() && g.env.is_empty());
     let g = room_grant_in("scout", &[lacking("jas", true)], "").unwrap();
     assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
@@ -350,7 +373,11 @@ fn the_owners_turn_drops_to_theirs_under_drop() {
 #[test]
 fn her_own_turn_needs_the_grant_and_is_narrowed_with_it() {
     let err = room_grant_in("scout", &[lacking("jas", false)], "jas").unwrap_err();
-    assert!(err.to_string().contains("not given this agent in this room"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("not given this agent in this room"),
+        "{err}"
+    );
     // even when someone else who has the agent is seated
     let sam = guest("sam", "acceptEdits", &[], &[], &[], &[], &[]);
     assert!(room_grant_in("scout", &[sam.clone(), lacking("jas", true)], "jas").is_err());

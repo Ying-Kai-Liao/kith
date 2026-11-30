@@ -8,12 +8,15 @@
 //! - on the agent (a row, the `*` row or the owner): the answer `resolve` gives, untouched.
 //! - not on the agent, but the owner gave them the agent in THIS room (`room_grants`, kept by `authority::rooms`): `allowed`,
 //!   and the answer is the reader's: default mode, nothing read or written beyond the box (the room's own folder is the box's),
-//!   no helpers, jobs, doors, domains or env, untrusted. The grant gives a person a turn in the room, never a row.
+//!   no helpers, jobs, doors, domains or env, untrusted. The grant gives a person a turn in the room, never a row. Her spending
+//!   is held to the monthly limit given with the grant, and to nothing at all when it has none.
 //! - not on the agent and no grant: not allowed (the refusal `resolve` gave, which is the answer for her own turn), with the
 //!   same reader answer under `room.reader` for the launch to narrow an owner's turn by, when the agent's setting says drop.
 //! - revoked, held, a bot, a built-in agent, no such person: `resolve`'s refusal, untouched, before any row (a suspension is
 //!   one fact on the person: the grant is never looked at, and an undo brings it back as it was).
 
+// The same glob the rules use for the module's helpers.
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use serde_json::json;
 
@@ -55,8 +58,11 @@ impl Rules<'_> {
         if !candidate {
             return Ok(res);
         }
-        let granted =
-            get(get(get(get(self.auth, "room_grants"), agent), room), &person).is_object();
+        let grant = get(
+            get(get(get(self.auth, "room_grants"), agent), room),
+            &first_id(self.auth, &person),
+        );
+        let granted = grant.is_object();
         let drops = get(get(self.auth, "agent_groups"), agent).as_str() == Some("drop");
         let mut room_says = Map::new();
         room_says.insert("granted".to_owned(), granted.into());
@@ -67,6 +73,16 @@ impl Rules<'_> {
             res.insert("allowed".to_owned(), true.into());
             res.insert("why".to_owned(), "member in this room".into());
             res.extend(reader());
+            // Her turns spend the owner's account: the monthly limit the owner gave with the grant holds for her, and with
+            // none she may not spend at all ("0" stops the launch). (A `*` row would make her a member, not a grant's case.)
+            let given = get(grant, "budget");
+            let budget = if truthy(given) {
+                given.clone()
+            } else {
+                Value::from("0")
+            };
+            res.insert("budget".to_owned(), budget);
+            res.insert("budget_agent".to_owned(), agent.into());
             res.insert(
                 "was".to_owned(),
                 get_or(me, "was", Value::Array(Vec::new())),

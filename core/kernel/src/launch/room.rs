@@ -393,7 +393,8 @@ pub fn launch_answer(
     } else {
         let mut c = sctx.clone();
         c.person = Some(author.to_owned());
-        let o = secrets::run(&c, "resolve", &[agent.to_owned()]);
+        let args = [agent.to_owned(), "--room".to_owned(), room.to_owned()];
+        let o = secrets::run(&c, "resolve", &args);
         let a = (o.code == 0)
             .then(|| serde_json::from_str::<Value>(&o.stdout).ok())
             .flatten()

@@ -500,6 +500,12 @@ pub(super) const ROWS: &[Method] = &[
             pos("person", "string", true, "The person."),
             pos("room", "string", true, "The room."),
             sw("remove", &["--rm"], "No longer."),
+            flag(
+                "budget",
+                "string",
+                &["--budget"],
+                "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+            ),
             KERNEL,
             HOME,
             ENV,

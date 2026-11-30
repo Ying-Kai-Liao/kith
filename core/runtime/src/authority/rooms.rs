@@ -3,8 +3,8 @@
 //!
 //! - `room_grants`: `{agent: {room: {person: {by, since}}}}`, "person P may use agent A in room R". It lets P start a turn of A
 //!   in R and seats P's reader answer in it; it gives P nothing outside that room, and no row of the agent (so no `may`).
-//!   Kept under the person's id as the tables know it now, found through `canonical`, so any id they went by finds it; a
-//!   rename moves it with their rows and a removal forgets it. A suspension does not touch it (it is ONE fact on the person,
+//!   Kept under the person's FIRST id (`first_id`: their oldest `was`, else their id), so any id they go by finds it, a rename has
+//!   nothing to move and cannot race a revoke or an undo, and a removal forgets it. A suspension does not touch it (it is ONE fact on the person,
 //!   see `revoke.rs`): the readers refuse a revoked person before they look at it, so a revoke ends it at once and an undo
 //!   gives it back as it was.
 //! - `agent_groups`: `{agent: "drop"}`, what the owner's turn of the agent does in a group with someone who lacks it: absent is
@@ -55,8 +55,12 @@ pub(crate) fn room_grant(
     person: &str,
     room: &str,
     remove: bool,
+    budget: Option<&str>,
 ) -> R<Vec<String>> {
-    if [agent, person, room].iter().any(|s| s.chars().any(char::is_control)) {
+    if [agent, person, room]
+        .iter()
+        .any(|s| s.chars().any(char::is_control))
+    {
         return usage("an agent, person or room may not hold a newline or other control character");
     }
     if !is_agent_name(agent) {
@@ -65,13 +69,14 @@ pub(crate) fn room_grant(
     if room.is_empty() || room.len() > ROOM_MAX {
         return usage(format!("a room id is 1 to {ROOM_MAX} characters"));
     }
-    let pid = secrets::canonical(auth, person);
-    need_person(auth, &pid)?;
-    if secrets::is_owner(auth, &pid) {
+    let current = secrets::canonical(auth, person);
+    need_person(auth, &current)?;
+    let pid = secrets::first_id(auth, &current);
+    if secrets::is_owner(auth, &current) {
         return die("the owner uses every agent in every room already");
     }
-    if is_bot(auth, &pid) {
-        return die(format!("{pid} is a bot: a bot is not given a room"));
+    if is_bot(auth, &current) {
+        return die(format!("{current} is a bot: a bot is not given a room"));
     }
     let grants = table(auth, "room_grants");
     if remove {
@@ -92,6 +97,17 @@ pub(crate) fn room_grant(
         #[allow(clippy::cast_possible_truncation)]
         let at = c.now_ms as i64;
         people.insert(pid.clone(), json!({"by": null, "since": at}));
+    }
+    // Dollars a calendar month of her turns of the agent, as `budget=` of a membership; none means she may not spend.
+    if let Some(b) = budget {
+        let row = entry(people, &pid);
+        if b.is_empty() {
+            row.remove("budget");
+        } else if b.parse::<f64>().is_ok_and(|f| f.is_finite() && f >= 0.0) {
+            row.insert("budget".to_owned(), json!(b));
+        } else {
+            return usage("a budget is dollars a month, e.g. 5");
+        }
     }
     Ok(vec![format!("{pid} may use {agent} in {room}")])
 }
@@ -130,7 +146,10 @@ pub(crate) fn agent_groups(
         Some(_) => return usage("agent-groups <agent> [keep|drop]"),
     }
     let now = groups_of(auth, agent);
-    Ok((vec![format!("{agent} in a group with people who lack it: {now}")], now))
+    Ok((
+        vec![format!("{agent} in a group with people who lack it: {now}")],
+        now,
+    ))
 }
 
 /// Whether `person` (an id as the tables know it now) may use `agent` in `room`.
@@ -155,18 +174,4 @@ pub(super) fn forget(auth: &mut Value, ids: &[&str]) {
     }
     grants.retain(|_, r| r.as_object().is_some_and(|r| !r.is_empty()));
     tidy(auth, "room_grants");
-}
-
-/// A rename: what was kept under the old id is kept under the new one.
-pub(super) fn rename(auth: &mut Value, old: &str, new: &str) {
-    let Some(grants) = auth.get_mut("room_grants").and_then(Value::as_object_mut) else {
-        return;
-    };
-    for rooms in grants.values_mut().filter_map(Value::as_object_mut) {
-        for people in rooms.values_mut().filter_map(Value::as_object_mut) {
-            if let Some(g) = people.shift_remove(old) {
-                people.insert(new.to_owned(), g);
-            }
-        }
-    }
 }

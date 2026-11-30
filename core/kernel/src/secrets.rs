@@ -415,7 +415,13 @@ fn command(c: &Ctx, verb: &str, args: &[String]) -> R<Outcome> {
                 .filter(|p| !p.is_empty())
                 .or(c.person.as_ref());
             let room = opts.get("--room").filter(|r| !r.is_empty());
-            return authority.resolve(rest[0], person.map(String::as_str), via, once, room.map(String::as_str));
+            return authority.resolve(
+                rest[0],
+                person.map(String::as_str),
+                via,
+                once,
+                room.map(String::as_str),
+            );
         }
         return Err(Die {
             msg: format!("{verb}: see kith-auth --help"),
