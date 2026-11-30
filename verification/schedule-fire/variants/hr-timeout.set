@@ -1,0 +1,2 @@
+\* the run has a deadline: the waiter kills the whole group, waits until it is gone, then reports it failed (run_door.rs stop_group)
+Timeout = TRUE

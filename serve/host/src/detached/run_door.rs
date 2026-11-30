@@ -29,7 +29,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What [`start`] came to.
 #[derive(Debug, PartialEq, Eq)]
@@ -99,7 +99,18 @@ pub(crate) fn start(
     run: &Run<'_>,
     launch: impl FnOnce(i64) -> Result<Launch, String>,
 ) -> Started {
-    start_with(writer, run, |claim| launch(claim).map(|l| (l, None)))
+    start_timed(writer, run, None, launch)
+}
+
+/// [`start`] for a run with a limit: past `timeout` the waiter stops the run's whole group, waits until it is gone and only then
+/// reports it failed ("timed out after N s"). `None` is [`start`]: no limit.
+pub(crate) fn start_timed(
+    writer: &Arc<CoreWriter>,
+    run: &Run<'_>,
+    timeout: Option<Duration>,
+    launch: impl FnOnce(i64) -> Result<Launch, String>,
+) -> Started {
+    start_inner(writer, run, timeout, |claim| launch(claim).map(|l| (l, None)))
 }
 
 /// [`start`] for a kind that also gives the waiter a [`Watch`]. One start, whatever the kind: the claim, the spawn and the report
@@ -107,6 +118,15 @@ pub(crate) fn start(
 pub(crate) fn start_with(
     writer: &Arc<CoreWriter>,
     run: &Run<'_>,
+    launch: impl FnOnce(i64) -> Result<(Launch, Option<Watch>), String>,
+) -> Started {
+    start_inner(writer, run, None, launch)
+}
+
+fn start_inner(
+    writer: &Arc<CoreWriter>,
+    run: &Run<'_>,
+    timeout: Option<Duration>,
     launch: impl FnOnce(i64) -> Result<(Launch, Option<Watch>), String>,
 ) -> Started {
     let claim = match writer.claim_run_as(run.kind, run.conversation, run.person, run.turn) {
@@ -129,7 +149,7 @@ pub(crate) fn start_with(
             let (writer, turn, ended, on_fail) = (writer.clone(), run.turn, run.ended, run.on_fail.clone());
             std::thread::spawn(move || {
                 let failed = match watch {
-                    None => over_with(&writer, child, claim, turn, &Pace::LIVE, err_file.as_deref(), ended),
+                    None => over_with(&writer, child, claim, turn, &Pace::LIVE, err_file.as_deref(), ended, timeout),
                     Some(Watch { every, ended: gone, after }) => {
                         let pace = &Pace::LIVE;
                         let failed = over_watching(
@@ -141,6 +161,7 @@ pub(crate) fn start_with(
                             err_file.as_deref(),
                             ended,
                             Some((every, &*gone)),
+                            timeout,
                         );
                         after();
                         failed
@@ -244,10 +265,12 @@ pub(crate) fn detach(cmd: &mut Command) {
 /// take hours.
 #[cfg(test)]
 pub(crate) fn over(writer: &CoreWriter, child: Child, claim: i64, turn: i64, pace: &Pace) {
-    over_with(writer, child, claim, turn, pace, None, "the scheduled run");
+    over_with(writer, child, claim, turn, pace, None, "the scheduled run", None);
 }
 
-/// [`over`] for a run whose stderr may be a file (`err_file`): the reason is the last line of what the run said.
+/// [`over`] for a run whose stderr may be a file (`err_file`): the reason is the last line of what the run said. `timeout`: see
+/// [`over_watching`].
+#[allow(clippy::too_many_arguments, reason = "over_watching's own, minus the watch")]
 pub(crate) fn over_with(
     writer: &CoreWriter,
     child: Child,
@@ -256,12 +279,14 @@ pub(crate) fn over_with(
     pace: &Pace,
     err_file: Option<&Path>,
     ended: &str,
+    timeout: Option<Duration>,
 ) -> Option<String> {
-    over_watching(writer, child, claim, turn, pace, err_file, ended, None)
+    over_watching(writer, child, claim, turn, pace, err_file, ended, None, timeout)
 }
 
 /// [`over_with`] for a run whose claim the core may end under it: with `watch` (how often to look, and the question) the child is
-/// stopped when the claim is gone, by this waiter, the one that holds it.
+/// stopped when the claim is gone, by this waiter, the one that holds it. With `timeout` the child is stopped the same way once it
+/// has run that long, and the end is reported as a timeout, never before the group is gone.
 #[allow(clippy::too_many_arguments, reason = "over_with's own, plus the watch")]
 pub(crate) fn over_watching(
     writer: &CoreWriter,
@@ -272,27 +297,48 @@ pub(crate) fn over_watching(
     err_file: Option<&Path>,
     ended: &str,
     watch: Option<(Duration, &(dyn Fn() -> bool + Send))>,
+    timeout: Option<Duration>,
 ) -> Option<String> {
     let pid = child.id();
-    // Until the run is the engine, stderr is its refusal; the engine's own output goes to its log, so this is EOF by then.
+    let deadline = timeout.map(|t| Instant::now() + t);
+    // Until the run is the engine, stderr is its refusal; the engine's own output goes to its log, so this is EOF by then. A run
+    // with a limit or a watched claim is read on a thread of its own: a child that holds stderr open must not hold the deadline
+    // or the claim check.
     let mut said = String::new();
+    let mut reading = None;
     if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut said);
+        if deadline.is_some() || watch.is_some() {
+            reading = Some(std::thread::spawn(move || {
+                let mut said = String::new();
+                let _ = err.read_to_string(&mut said);
+                said
+            }));
+        } else {
+            let _ = err.read_to_string(&mut said);
+        }
     }
-    let status = match watch {
-        Some((every, gone)) => wait_watching(&mut child, every, gone),
-        None => child.wait(),
+    let (status, timed_out) = if watch.is_none() && deadline.is_none() {
+        (child.wait(), false)
+    } else {
+        wait_watching(&mut child, watch, deadline)
     };
+    if let Some(reading) = reading {
+        said = reading.join().unwrap_or_default();
+    }
     if said.is_empty()
         && let Some(file) = err_file
     {
         said = std::fs::read_to_string(file).unwrap_or_default();
     }
-    let clean = status.as_ref().is_ok_and(std::process::ExitStatus::success);
-    let why = said.lines().rev().find(|l| !l.is_empty()).map_or_else(
-        || format!("{ended} ended with {}", status.map_or_else(|e| e.to_string(), |s| s.to_string())),
-        str::to_owned,
-    );
+    let clean = !timed_out && status.as_ref().is_ok_and(std::process::ExitStatus::success);
+    let why = if timed_out {
+        format!("timed out after {} s", timeout.map_or(0, |t| t.as_secs()))
+    } else {
+        said.lines().rev().find(|l| !l.is_empty()).map_or_else(
+            || format!("{ended} ended with {}", status.map_or_else(|e| e.to_string(), |s| s.to_string())),
+            str::to_owned,
+        )
+    };
     // A run that never attached has its turn cancelled first (a no-op for one that did); both are asked until the core answers.
     if !clean {
         until_told("cancel", turn, pace, || writer.cancel_told(turn, &why));
@@ -301,48 +347,106 @@ pub(crate) fn over_watching(
     (!clean).then_some(why)
 }
 
-/// Waits for the child, asking `gone` every `every`: when the core ended the run's claim, the child is stopped (its group first, so
-/// the engine and its tools go with it) and its end is read as any other.
+/// Waits for the child, asking `gone` every `every` when there is a watch, and until `deadline` when there is one: when the core
+/// ended the run's claim or the deadline is past, the child's group is stopped ([`stop_group`], once) and its end is read as any
+/// other. The flag says the deadline did it.
 fn wait_watching(
     child: &mut Child,
-    every: Duration,
-    gone: &(dyn Fn() -> bool + Send),
-) -> std::io::Result<std::process::ExitStatus> {
+    watch: Option<(Duration, &(dyn Fn() -> bool + Send))>,
+    deadline: Option<Instant>,
+) -> (std::io::Result<std::process::ExitStatus>, bool) {
+    let every = watch.map_or(Duration::MAX, |(every, _)| every);
     let step = every.min(Duration::from_millis(100));
     let mut since = Duration::ZERO;
     loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
+        match child.try_wait() {
+            Ok(Some(status)) => return (Ok(status), false),
+            Ok(None) => {}
+            Err(e) => return (Err(e), false),
         }
-        if since >= every {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return (stop_group(child, GRACE), true);
+        }
+        if let Some((_, gone)) = watch
+            && since >= every
+        {
             since = Duration::ZERO;
             if gone() {
-                stop_group(child);
-                return child.wait();
+                return (stop_group(child, GRACE), false);
             }
         }
         std::thread::sleep(step);
-        since += step;
+        since = since.saturating_add(step);
     }
 }
 
-/// Ends the child and its group: a TERM, then a KILL if it is still there after a grace. Windows has no group to signal by pid:
-/// the child alone is killed (the launch's job object, windows-owner, takes the tree).
-fn stop_group(child: &mut Child) {
+/// How long a group has to end on a TERM before it is `KILL`ed.
+const GRACE: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(5) };
+
+/// How long [`stop_group`] waits for a group that will not go before it says so in the log (it goes on waiting).
+const SLOW: Duration = Duration::from_secs(60);
+
+/// The one way a run's group is ended, for a timeout and for a claim the core ended alike: TERM to the group, a `grace` for it to
+/// end, KILL, the leader reaped, then a wait with no limit until no process of the group is left (`killpg(pgid, 0)` says ESRCH).
+/// It returns only then, so nothing is reported while a grandchild still runs: the core keeps the claim while the group lives
+/// (`orphan_group`) and a report ahead of it would end the turn under a live process. Windows has no group to signal by pid: the
+/// child alone is killed (the launch's job object, windows-owner, takes the tree).
+pub(crate) fn stop_group(child: &mut Child, grace: Duration) -> std::io::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     {
-        if let Ok(group) = i32::try_from(child.id()) {
-            // SAFETY: killpg only sends a signal; the group is the one `detach` made for this child.
-            unsafe { libc::killpg(group, libc::SIGTERM) };
-            for _ in 0..50 {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+        let Ok(group) = i32::try_from(child.id()) else { return child.kill().and_then(|()| child.wait()) };
+        // SAFETY: killpg with signal 0 only asks; the group is the one `detach` made for this child.
+        let alive = || unsafe { libc::killpg(group, 0) } == 0;
+        // SAFETY: killpg only sends a signal; the group is the one `detach` made for this child.
+        unsafe { libc::killpg(group, libc::SIGTERM) };
+        let step = Duration::from_millis(20);
+        let mut status = None;
+        let mut waited = Duration::ZERO;
+        while waited < grace {
+            if status.is_none() {
+                status = child.try_wait()?;
             }
+            if let Some(status) = status
+                && !alive()
+            {
+                return Ok(status);
+            }
+            std::thread::sleep(step);
+            waited += step;
+        }
+        // SAFETY: as above.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+        let status = match status {
+            Some(status) => status,
+            None => child.wait()?,
+        };
+        let mut waited = Duration::ZERO;
+        let mut said = false;
+        while alive() {
+            // The KILL goes again each round: a straggler may have forked while the first was being delivered.
             // SAFETY: as above.
             unsafe { libc::killpg(group, libc::SIGKILL) };
+            if waited >= SLOW && !std::mem::replace(&mut said, true) {
+                tracing::warn!(
+                    group,
+                    "routines: a stopped run's group is still there after 60 s; waiting for it to be gone"
+                );
+            }
+            std::thread::sleep(step);
+            waited += step;
         }
+        Ok(status)
     }
-    let _ = child.kill();
+    #[cfg(not(unix))]
+    {
+        let _ = grace;
+        child.kill()?;
+        child.wait()
+    }
 }
+
+// Unix-only: the fixture is a scripted core on a Unix socket and the runs are `sh` groups.
+#[cfg(test)]
+#[cfg(unix)]
+#[path = "run_door_tests.rs"]
+mod tests;
