@@ -33,7 +33,7 @@ skill, or the covered code; by hand, only this job: `gh workflow run ci.yml --re
 expected. Tools are the same pinned, sha256-checked `tla2tools.jar` v1.7.4 and Temurin JRE as the holder-lease and
 writer-lock skills (`run.sh` is a copy of their harness). `fixed` (the design) has 639,988 distinct states, `rev` (the design
 with one revoke per person and no edit) 6,364,984, `h-design` 341,602, `h-old` 939,514, `hr-design` 18,414; a row takes from a
-second to a few minutes, the whole table (106 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
+second to a few minutes, the whole table (114 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
 (the CI schedule-fire job runs the whole table, not --smoke, when any covered path or this folder changes). A failing row stops at its first counterexample. A row that changes (a finding fixed, a new break)
 exits 1: read this skill, do not edit the table to fit.
 
@@ -92,10 +92,33 @@ version assumed finitely many crashes; the review showed that hid slots missed w
 | `FiredIsLive` | A new turn's deadline is after the clock its fire read. | A run-now or catch-up turn dead on arrival. |
 | `SkipIsJustified` | A skip is recorded only when a live turn exists (not a parked turn past its deadline). | A slot lost to a dead turn. |
 | `BusyWritesNoKey` | A busy answer to a run-now / webhook writes no `sched_fires` row. | Every retry is a silent no-op for ever. |
+| `OncePerPeriod` (interval mode: `int` rows) | Two fires of an interval job are at least one interval apart, the interval of the later one's definition (stored on the row as `ev`). | An edit of the interval, or another tick, lets a stale plan fire an extra run. |
 | `DueGetsRow` (liveness) | Once time is over the last slot has a row, with the core crashing and time running while it is down. | A slot missed while the core was down vanishes. |
 | `TurnsEnd` (liveness) | A turn whose deadline is inside the model ends, with any number of crashes. | A turn stuck forever. |
 | `HookRuns` (liveness) | A webhook delivery retried until accepted gets its turn (no revoke, no pause, no hold). | A busy webhook is never run. |
-| `Never*` | Each step happens (fire, skip kinds incl. missed, busy, catch-up, park, expire, done, cancel, crash): the invariant FAILS. | A property passing because nothing happens. |
+| `Never*` | Each step happens (fire, skip kinds incl. missed, busy, catch-up, park, expire, done, cancel, crash; `NeverIntervalFired`: two interval fires): the invariant FAILS. | A property passing because nothing happens. |
+
+## Row 1: interval triggers (`schedule.put` with a timed trigger; `IntervalMode`)
+
+`schedule.put` (and `kith schedule add --trigger`) can now write `interval`, `once` and IANA-zone cron triggers as a `trigger`
+object; the core already fired them. An interval counts from the job's newest timed row (any outcome) else from when the job
+was first indexed, so its slots are a chain, and the plan reads that base before the transaction. `IntervalMode` models it:
+slots are the minutes 1..MaxNow (`P` 1, `NS` 4), `every` is part of the definition (an edit may change it: `Every` 3 at the
+start, 2 or 3 after) and is stored on each row. The tick fires the latest chain point due and writes ONE `skipped:missed` row
+for the latest of the others (`IPlan`).
+
+| Variant | Meaning | Rows |
+|---|---|---|
+| `int` | The base and the interval are read inside the fire's transaction (`IntervalRead = "txn"`: the code with `chain.rs`). | `AtMostOncePerSlot`, `OncePerPeriod`, `CrashSafe`, `DueGetsRow` pass; `NeverIntervalFired` fails (non-vacuity: two fires happen) |
+| `int-stale` | Read before the transaction, fired later with no re-check (`"before"`: two plans may be pending). | `OncePerPeriod` fails (plan at every 3, edit to 2, another tick fires, the stale plan fires too close); `AtMostOncePerSlot` passes |
+| `int-no-unique` | `int-stale` without the unique `(job, slot)` row. | `AtMostOncePerSlot` fails (two plans of one slot both fire it) |
+
+Architect Q3: the code is "one read of the chain inside `claim_tx`", not a read before plus a re-check. Core calls are serialized
+(`with_core`) today, so the stale case cannot happen yet; the row guards the day they are not. The model's "txn" tick plans in
+the transaction, the effect of `Stale` followed by the next tick's plan. Window and missed rows follow the grid rows (`Window`,
+`MissedRows`); `WatermarkRows` is not a property of interval mode. Not modelled: `once` (one slot; the refusal of a past one is
+a unit test), the anchor of an imported routine's first plan (`chain.rs` does not look at it), the interval's rounding up to the
+minute tick.
 
 ## M4-3 requirements (the architect's list; the row that fails without each)
 
@@ -158,6 +181,7 @@ M4-3 is `core/runtime/src/schedules/fire.rs` (with `sync.rs`, the index). The ta
 | Model action | Code |
 |---|---|
 | `TickFresh`, `TickStale` | `schedules::fire::tick`: reads the clock and the watermark, settles each agent's index, plans each job (`plan`: the latest due slot in the window fires, the rest are one `missed` span), fires, moves the watermark in the last fire's transaction. A clock read before the transaction is the stale case |
+| `IntervalTick`, `PlanRead`, `FirePlan` (interval mode) | `fire::counts_from` (an interval counts from the job's newest timed row, else `first_seen`) and `plan` before the transaction; in `fire_with`, `chain::on_the_chain` reads the chain ONCE, inside `claim_tx`, under the definition `sync_in` just wrote, and a timed interval slot that is not the next point of it is `Outcome::Stale` (nothing written, the next tick plans again). `IntervalRead = "txn"` is that; `"before"` is the code without `chain.rs` (a plan made before the transaction fires with no re-check) |
 | `FireOne` | `fire::fire` / `fire_in`: one `claim_tx` over `sched_fires` (unique per agent, job, slot) and the turn, steps 1-7 in the module header |
 | `AdHocFire` | `fire::run_now` and the webhook entry, `manual:<id>` / `event:<id>` slots, the answer to the caller (`Outcome::Busy` writes no key) |
 | `Edit`, `CancelPaused` | `sync::sync_in` (re-index on a hash change, `cancel_in` on every write with `paused`), `index` / `read_jobs` in `schedules/mod.rs` |

@@ -1228,6 +1228,43 @@ fn a_five_minute_interval_fires_at_minute_five_and_leaves_rows() {
     assert_eq!(r.rows("iv").len(), 2);
 }
 
+/// Row 1 of the model (`int-stale`): a timed interval slot that is not the next point of the chain from the newest timed
+/// row, under the definition just synced, is stale: nothing is written, whoever planned it.
+#[test]
+fn an_interval_slot_off_the_chain_is_stale_and_writes_nothing() {
+    let mut r = Rig::new();
+    r.jobs("mel", &json!([every("iv", 300)]));
+    r.tick(at(2026, 11, 3, 8, 0));
+    let slot = |h, m| super::slot_of_ms(at(2026, 11, 3, h, m)).unwrap();
+    // 08:07 is on no chain from 08:00 (08:05, 08:10).
+    let out = r.fire("mel", "iv", &slot(8, 7), at(2026, 11, 3, 8, 7), None);
+    assert_eq!(out, Outcome::Stale);
+    assert_eq!(r.n("SELECT count(*) FROM sched_fires"), 0);
+    assert_eq!(r.n("SELECT count(*) FROM turns"), 0);
+    let out = r.fire("mel", "iv", &slot(8, 5), at(2026, 11, 3, 8, 5), None);
+    assert!(matches!(out, Outcome::Fired { .. }), "{out:?}");
+    // Edited to three minutes after the plan for 08:10 (five): that slot is stale now, and 08:08 is the next.
+    r.finish_all();
+    r.jobs("mel", &json!([every("iv", 180)]));
+    let out = r.fire("mel", "iv", &slot(8, 10), at(2026, 11, 3, 8, 10), None);
+    assert_eq!(out, Outcome::Stale);
+    assert_eq!(r.rows("iv").len(), 1, "only 08:05 has a row");
+    let out = r.fire("mel", "iv", &slot(8, 8), at(2026, 11, 3, 8, 10), None);
+    assert!(matches!(out, Outcome::Fired { .. }), "{out:?}");
+}
+
+#[test]
+fn an_interval_that_slept_through_slots_fires_the_latest_and_is_still_on_the_chain() {
+    let mut r = Rig::new();
+    r.jobs("mel", &json!([every("iv", 300)]));
+    r.tick(at(2026, 11, 3, 8, 0));
+    assert_eq!(fired(&r.tick(at(2026, 11, 3, 8, 31))), ["iv"]);
+    let rows = r.rows("iv");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].1.starts_with("skipped:missed"), "{rows:?}");
+    assert!(rows[1].0.starts_with("2026-11-03T08:30"), "{rows:?}");
+}
+
 #[test]
 fn an_agent_whose_file_cannot_be_read_is_planned_from_its_index_row() {
     let mut r = Rig::new();
@@ -1974,4 +2011,15 @@ fn an_anchor_is_ignored_once_the_trigger_it_was_read_for_is_edited() {
     r.jobs("mel", &json!([job]));
     r.set_wm(at(2026, 11, 3, 8, 0));
     assert_eq!(fired(&r.tick(at(2026, 11, 3, 9, 1))), ["w"]);
+}
+
+#[test]
+fn the_runs_time_limit_is_the_jobs_own_else_the_imported_routines() {
+    let own =
+        json!({"id": "a", "cron": "0 8 * * *", "timeout": 90, "routine": {"timeoutSeconds": 600}});
+    assert_eq!(super::fire::settings_of(&own)["timeout"], 90);
+    let imported = json!({"id": "a", "cron": "0 8 * * *", "routine": {"timeoutSeconds": 600}});
+    assert_eq!(super::fire::settings_of(&imported)["timeout"], 600);
+    let none = json!({"id": "a", "cron": "0 8 * * *"});
+    assert!(super::fire::settings_of(&none).get("timeout").is_none());
 }

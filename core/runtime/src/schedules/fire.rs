@@ -32,6 +32,7 @@ use kith_kernel::secrets::{self, Ctx};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
+use super::chain;
 use super::sync::{self, Read, Synced};
 use super::{
     AgentJobs, index, mac_id, ms_of_slot, names_other_mac, not_on_this_mac, slot_of_local,
@@ -310,6 +311,14 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
             turn: turn.and_then(|t| t.parse().ok()),
         });
     }
+    // A timed interval slot must still be the next point of the chain under the definition just synced (one read of the
+    // chain, here, not a read before and a re-check): otherwise the plan was made for an interval or a history that is gone.
+    if kind == Kind::Timed
+        && let (Some(job), Some(slot_ms)) = (job.as_ref(), ms_of_slot(slot))
+        && !chain::on_the_chain(tx, agent, f.job, &job.def, slot_ms, f.now)?
+    {
+        return Ok(Outcome::Stale);
+    }
     (f.after)(Step::Row)?;
 
     // 3. The sweep: this job's turns past their deadline stop counting as unfinished.
@@ -434,7 +443,7 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
     Ok(Outcome::Fired { turn })
 }
 
-/// The job settings a run is started with, as the job holds them when the turn is made: `{model, effort, harness, person}`, each only
+/// The job settings a run is started with, as the job holds them when the turn is made: `{model, effort, harness, person, timeout}`, each only
 /// when set (`kith-sched`s `start()` reads the same four). Stored on the fire row; a turn fired before this column existed has
 /// none, and its run falls back to the job's current values.
 pub(super) fn settings_of(def: &Value) -> Value {
@@ -447,6 +456,15 @@ pub(super) fn settings_of(def: &Value) -> Value {
         {
             out.insert(key.to_owned(), Value::String(v.to_owned()));
         }
+    }
+    // The run's time limit in whole seconds: the job's own, else the one an imported routine carried.
+    let timeout = def
+        .get("timeout")
+        .or_else(|| def.get("routine").and_then(|r| r.get("timeoutSeconds")))
+        .and_then(Value::as_u64)
+        .filter(|t| *t > 0);
+    if let Some(t) = timeout {
+        out.insert("timeout".to_owned(), json!(t));
     }
     Value::Object(out)
 }
