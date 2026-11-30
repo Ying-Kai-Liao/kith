@@ -168,3 +168,30 @@ fn a_started_run_whose_actor_is_gone_frees_its_bots_slot() {
     assert_eq!(hub.routines.pulled_items(), []);
     assert!(!hub.routines.active.locked().contains(&bot), "the slot is free for the next run");
 }
+
+#[test]
+fn a_pulled_routines_topic_job_is_its_id_and_not_its_name() {
+    let hub = hub();
+    let (bot, id) = routine(&hub, Some("mel"), &json!([{"type": "interval", "seconds": 60}]));
+    hub.routines.take(&hub, &[fired(1, "mel", &id)], &Fake::default());
+    let prepared = hub.routines.begin_pulled(&hub, &bot, "core-1").unwrap().unwrap().unwrap();
+    assert_eq!(prepared.job, id);
+    assert_ne!(prepared.name, id, "the topic key is the id, so a rename keeps the topic");
+}
+
+#[test]
+fn a_routine_of_two_triggers_is_one_topic_from_the_core_and_from_the_host_runner() {
+    let hub = hub();
+    let (bot, id) =
+        routine(&hub, Some("mel"), &json!([{"type": "interval", "seconds": 60}, {"type": "interval", "seconds": 120}]));
+    let ops = Fake::default();
+    // The core names the jobs `<id>-1` and `<id>-2`; each is pulled as its own turn.
+    hub.routines.take(&hub, &[fired(1, "mel", &format!("{id}-1")), fired(2, "mel", &format!("{id}-2"))], &ops);
+    let topic = |item: &str| {
+        let p = hub.routines.begin_pulled(&hub, &bot, item).unwrap().unwrap().unwrap();
+        hub.store.job_topic("mel", &p.job, &p.name).unwrap()
+    };
+    let (a, b) = (topic("core-1"), topic("core-2"));
+    assert_eq!(a, b, "one topic per routine, not per trigger");
+    assert_eq!(hub.store.job_topic("mel", &id, "x").unwrap(), a, "the host runner keys on the routine id");
+}

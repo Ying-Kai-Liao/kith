@@ -166,7 +166,11 @@ impl Actor {
         // Only projects the asker may know of: an invitee's are those shared with them, a bot guest's none.
         let person = self.cfg.person.clone();
         let shared = person.as_deref().and_then(|p| self.hub.store.person(p)).map(|p| p.projects).unwrap_or_default();
-        let known = project::allowed(hq::projects_soon().await, person.as_deref(), &shared);
+        let all = hq::projects_soon().await;
+        if person.is_none() {
+            project::remember(&all);
+        }
+        let known = project::allowed(all, person.as_deref(), &shared);
         let recent = self.recent_user_texts(lane, entry_ids);
         let (hub, lane, text) = (self.hub.clone(), lane.clone(), text.to_owned());
         let entry = entry_ids.last().cloned().unwrap_or_default();

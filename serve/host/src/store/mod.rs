@@ -28,6 +28,10 @@ mod schema;
 mod session_grants;
 mod suspended;
 mod threads;
+mod topic_assign;
+#[cfg(test)]
+mod topic_assign_tests;
+mod topics;
 
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
 pub use cards::{Answered, Card, CardState, NewCard, Opened};

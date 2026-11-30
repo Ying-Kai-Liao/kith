@@ -220,6 +220,7 @@ async fn nobody_answers_a_post_that_mentions_nobody_when_people_are_in_the_room(
         data: json!({"text": text}),
         created_at: 0,
         updated_at: 0,
+        topic_id: None,
     };
     let who = |text: &str, people: bool| crate::chat::group::responders(&members, &[msg(text)], people).len();
     assert_eq!(who("hello everyone", false), 1, "today's rooms: no mention means all");

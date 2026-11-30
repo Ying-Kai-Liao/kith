@@ -240,8 +240,10 @@
         "turn": "int",
         "data": "json",
         "createdAt": "int",
-        "updatedAt": "int"
-      }
+        "updatedAt": "int",
+        "topicId": "string?"
+      },
+      "mayOmit": ["topicId"]
     },
     "Entries": {
       "doc": "A page of a chat or a thread. folder is where it works on this computer: the owner's alone. conversation is the room conversation of that lane (the chat's main lane, or the thread) that was opened last, so a reconnecting app can draw the live line; null when the lane never had one. A host from before it leaves the field out.",

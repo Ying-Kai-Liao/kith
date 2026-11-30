@@ -38,6 +38,7 @@ src/api/person_agents_tests.rs	api::person_agents_tests::
 src/api/person_chat_tests.rs	api::person_chat_tests::
 src/api/revoke_tests.rs	api::revoke_tests::
 src/api/roles_tests.rs	api::roles_tests::
+src/api/work_topic_tests.rs	api::work_topic_tests::
 src/api/room_points_props.rs	api::room_points_props::
 src/api/peers_tests.rs	api::peers_tests::
 src/api/people_tests.rs	api::people_tests::
