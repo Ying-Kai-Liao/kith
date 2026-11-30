@@ -1,5 +1,5 @@
 //! B's end (design 2026-11-24-ask-ledger §9, D2, D3): the four peer methods a paired computer calls here, answered from the core's
-//! rows. B runs the callee as this computer's owner through the run door (`routines/core_ask.rs`, A2); nothing here starts a process.
+//! rows. B runs the callee as this computer's owner through the run door (`detached/core_ask.rs`, A2); nothing here starts a process.
 //!
 //! - `peerAsk` opens an ordinary `bg` ask carrying where it came from (`ask.open` with the origin), answers from the row, and
 //!   answers the same row to a send that is made again (the origin key is unique). Every refusal is a row.

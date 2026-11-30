@@ -38,7 +38,7 @@ impl Real {
         std::fs::create_dir_all(home.join(".kith")).expect("home");
         let folders = crate::kernel::folders(&home);
         // The launch's own rows (`claim.external`, `claim.attach`) answer only a switched `claims` module: the real step, as
-        // `routines::launch_turn_e2e_tests` runs it. It wants a start stub to exist (nothing here runs it).
+        // `detached::launch_turn_e2e_tests` runs it. It wants a start stub to exist (nothing here runs it).
         let stub = PathBuf::from("/tmp").join(format!("kwk-stub-{}", std::process::id()));
         std::fs::write(&stub, "#!/bin/sh\n").expect("stub");
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("stub mode");

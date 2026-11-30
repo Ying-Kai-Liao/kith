@@ -2,7 +2,7 @@ import KithKit
 import SwiftUI
 
 /// A glance card: a top view (a number, faces, a sparkline), a title and a status.
-struct GlanceCard<Top: View>: View {
+public struct GlanceCard<Top: View>: View {
     let title: String
     let status: String
     /// 128 in a carousel; nil shares the row's width.
@@ -11,7 +11,15 @@ struct GlanceCard<Top: View>: View {
     @ViewBuilder let top: Top
     @State private var hovering = false
 
-    var body: some View {
+    public init(title: String, status: String, width: CGFloat? = nil, action: @escaping () -> Void, @ViewBuilder top: () -> Top) {
+        self.title = title
+        self.status = status
+        self.width = width
+        self.action = action
+        self.top = top()
+    }
+
+    public var body: some View {
         Button(action: action) {
             VStack(spacing: 12) {
                 top
@@ -33,20 +41,24 @@ struct GlanceCard<Top: View>: View {
 }
 
 /// Three or fewer cards share the width equally and don't scroll.
-struct GlanceCards<Content: View>: View {
+public struct GlanceCards<Content: View>: View {
     @ViewBuilder let content: Content
 
-    var body: some View {
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: some View {
         HStack(alignment: .top, spacing: 10) { content }
     }
 }
 
 /// More than three cards: a horizontal scroller, bled into the gutter so cards start on the text edge.
-struct PageCardCarousel<Content: View>: View {
+public struct PageCardCarousel<Content: View>: View {
     @Environment(\.pageGutter) private var gutter
     @ViewBuilder let content: Content
 
-    var body: some View {
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 10) { content }
                 .padding(.horizontal, gutter)
@@ -57,5 +69,5 @@ struct PageCardCarousel<Content: View>: View {
 
 extension PageLayout {
     /// A card's width inside a `PageCardCarousel`.
-    static let carouselCardWidth: CGFloat = 128
+    public static let carouselCardWidth: CGFloat = 128
 }

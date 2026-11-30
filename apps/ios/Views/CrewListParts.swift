@@ -55,3 +55,12 @@ struct EmptyRoster: View {
         .padding(.vertical, 40)
     }
 }
+
+/// The Chat tab's row press: the page style's pressed fill, plus the PressScale shrink. Nothing else from the page style.
+struct ChatRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PageRowPressStyle().makeBody(configuration: configuration)
+            .scaleEffect(configuration.isPressed ? Motion.pressScale : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}

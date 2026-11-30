@@ -14,7 +14,6 @@ struct ChatRow: View {
     let groupStart: Bool
     /// The bot or group the chat belongs to.
     let chat: Bot?
-    let openTrace: () -> Void
     /// Reply to this message (a quote over the composer); nil where nothing is sent (read-only chats).
     var onReply: ((Entry) -> Void)?
     /// "Make a topic from here" on this message; nil unless the owner may (see `ThreadView.canMakeTopic`).
@@ -50,7 +49,8 @@ struct ChatRow: View {
                 .padding(.top, groupStart || entry.data.isLate ? 12 : 4)
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
-                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction)
+                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction,
+                           fold: gistMode ? OwnGist.folded(entry.data.text ?? "") : nil, opened: gistOpened, toggleFold: toggleGist)
                 ReactionsRow(entry: entry)
                 if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
             }
@@ -70,7 +70,7 @@ struct ChatRow: View {
                         ScheduleCard(entry: entry, card: card)
                     }
                 } else {
-                    AgentBubble(entry: entry, openTrace: openTrace, reply: reply, makeTopic: topicAction, late: entry.data.isLate, lateQuote: lateQuote,
+                    AgentBubble(entry: entry, reply: reply, makeTopic: topicAction, late: entry.data.isLate, lateQuote: lateQuote,
                                 fold: ReplyFold.reason(for: entry, gistMode: gistMode), opened: gistOpened, toggleFold: toggleGist) {
                         withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { toggleContext() }
                     }
@@ -102,7 +102,7 @@ struct ChatRow: View {
                 if chat?.isGroup == true { AuthorLabel(botId: entry.data.author) }
                 if entry.data.room != nil, chat?.isGroup != true { CardOrigin(entry: entry) }
                 if let fold = CardFold.of(entry) {
-                    FoldedCard(fold: fold, time: Self.clock(entry.date)) { permissionBody(tint: tint) }
+                    FoldedCard(fold: fold, pill: AskPill.of(entry), time: Self.clock(entry.date)) { permissionBody(tint: tint) }
                 } else {
                     permissionBody(tint: tint)
                 }
@@ -218,6 +218,10 @@ struct UserBubble: View {
     let botWorking: Bool
     var reply: (() -> Void)?
     var makeTopic: (() -> Void)?
+    /// Set while the chat is in Gist mode and the message is long (see `OwnGist`): the gist unless `opened`.
+    var fold: (gist: String, lines: Int)?
+    var opened = false
+    var toggleFold: () -> Void = {}
     @State private var selecting = false
     @Environment(BotStore.self) private var model
 
@@ -234,10 +238,18 @@ struct UserBubble: View {
     }
 
     private var text: some View {
-            Text(entry.data.text ?? "")
-                .kithText(.body)
-                .foregroundStyle(Palette.ink)
-                .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 4) {
+            if OwnGist.isTerminal(entry) {
+                Text(OwnGist.terminalTag).font(.caption2.italic()).foregroundStyle(Palette.muted)
+            }
+            if let fold, !opened {
+                Text(fold.gist).kithText(.body).foregroundStyle(Palette.ink).transition(.opacity)
+                GistToggle(title: OwnGist.moreTitle(lines: fold.lines), hint: "Shows the whole message", action: toggleFold)
+            } else {
+                Text(entry.data.text ?? "").kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled).transition(.opacity)
+                if fold != nil { GistToggle(title: "less", hint: "Shows only the first sentence", action: toggleFold) }
+            }
+        }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Palette.bubbleUser, in: RoundedRectangle(cornerRadius: KithRadius.card + 4, style: .continuous))
@@ -299,7 +311,6 @@ struct UserBubble: View {
 
 struct AgentBubble: View {
     let entry: Entry
-    let openTrace: () -> Void
     var reply: (() -> Void)?
     var makeTopic: (() -> Void)?
     /// A late reply: outlined, with the line it answers when that is known.
@@ -352,7 +363,6 @@ struct AgentBubble: View {
                     var items = [
                         MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(entry.data.text) },
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
-                        MenuItem("Show what it did", icon: "list.bullet", action: openTrace),
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
                     if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
@@ -477,7 +487,7 @@ struct NoticeRow: View {
 }
 
 /// The bot's live activity line: a turning orb, what it's doing and for how long. Tapping it
-/// unfolds what the bot is thinking right now (the whole trace stays in "Full conversation").
+/// unfolds what the bot is thinking right now.
 struct WorkingIndicator: View {
     let bot: Bot
     /// The running turn's latest thinking, if the agent shares it.

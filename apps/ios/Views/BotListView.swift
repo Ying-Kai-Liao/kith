@@ -144,7 +144,9 @@ struct BotListView: View {
     }
 
     /// Person rows of the shown computers. Pending invites are not people.
-    private var people: [CrewPerson] { crewPeople.rows(shown: shownIDs) }
+    private var people: [CrewPerson] {
+        PersonChatMatch.distinct(crewPeople.rows(shown: shownIDs), contacts: chats?.ready == true ? chats?.contacts ?? [] : [])
+    }
 
     /// Every shown computer's rooms, together as one crew.
     private var rooms: [Room] {
@@ -437,7 +439,7 @@ struct BotListView: View {
 
     private func chatListRow(_ chat: PersonChatRow) -> some View {
         Button { accounts.selection = PersonChatRoute.ref(chat.contactId) } label: { CrewRow(chatModel(chat)) }
-            .buttonStyle(.plain)
+            .buttonStyle(ChatRowPressStyle())
             .alignmentGuide(.listRowSeparatorLeading) { _ in KithSpacing.gutter + 48 + 14 }
             .listRowSeparator(.visible)
             .listRowSeparatorTint(Palette.ink.opacity(0.08))
@@ -453,7 +455,7 @@ struct BotListView: View {
         } label: {
             CrewRow(chat.map { chatModel($0, base: person.rowModel) } ?? person.rowModel)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
         .contextMenu {
             if chat != nil { Button("Open \(person.person.name)'s page", systemImage: "person.crop.circle", action: page) }
         }
@@ -472,7 +474,7 @@ struct BotListView: View {
         return Button { open(item.ref, focus: message?.id) } label: {
             CrewRow(rowModel(room, found: message))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
         .background(lifted == room.id ? Palette.surface : .clear, in: card)
         .contentShape([.dragPreview, .contextMenuPreview], card)
         .modifier(LiftIfReorderable(reorderable: draggable) { lift(room.id) })

@@ -5,6 +5,8 @@ import SwiftUI
 /// read-only card (`full`); tapping the pill line again closes it.
 struct FoldedCard<Full: View>: View {
     let fold: CardFold
+    /// The words of the pill ("**answer** · question"); without it the fold's own text.
+    var pill: AskPill?
     let time: String
     @ViewBuilder let full: () -> Full
     @State private var open = false
@@ -18,9 +20,7 @@ struct FoldedCard<Full: View>: View {
                 HStack(spacing: 8) {
                     Image(systemName: fold.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(fold.ok ? Palette.positive : Palette.negative)
-                    Text(fold.text)
-                        .kithText(.secondary)
-                        .foregroundStyle(Palette.ink)
+                    label
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 8)
@@ -32,9 +32,20 @@ struct FoldedCard<Full: View>: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(PressScale())
-            .accessibilityLabel("\(fold.ok ? "Done" : "Not done"): \(fold.text), \(time)")
+            .accessibilityLabel("\(fold.ok ? "Done" : "Not done"): \(pill?.text ?? fold.text), \(time)")
             .accessibilityHint(open ? "Hides the card" : "Shows the card")
             if open { full() }
+        }
+    }
+
+    /// "**Allowed** · npm test", the answer in bold; "No answer" muted.
+    @ViewBuilder private var label: some View {
+        if let pill {
+            let answer = Text(pill.answer).fontWeight(.semibold)
+            let question = pill.question.isEmpty ? Text("") : Text(" · \(pill.question)").foregroundStyle(Palette.secondary)
+            Text("\(answer)\(question)").kithText(.secondary).foregroundStyle(pill.muted ? Palette.muted : Palette.ink)
+        } else {
+            Text(fold.text).kithText(.secondary).foregroundStyle(Palette.ink)
         }
     }
 }

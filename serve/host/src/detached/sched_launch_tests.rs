@@ -7,11 +7,11 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::core_front::Answer;
-use crate::routines::core_cron::{Live, TEST_KERNEL};
-use crate::routines::core_runs::Ops;
-use crate::routines::run_door::Started;
-use crate::routines::sched_launch::TEST_PROGRAM;
-use crate::routines::switch_tests::hub;
+use crate::detached::core_cron::{Live, TEST_KERNEL};
+use crate::detached::core_runs::Ops;
+use crate::detached::run_door::Started;
+use crate::detached::sched_launch::TEST_PROGRAM;
+use crate::detached::switch_tests::hub;
 use crate::terminal::core_claims::tests::{Fake, register};
 use crate::terminal::core_writer::CoreWriter;
 use kith_kernel::paths::Paths;

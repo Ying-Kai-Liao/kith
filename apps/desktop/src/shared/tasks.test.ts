@@ -66,7 +66,7 @@ test('the flat chat finds where its turn runs, in a thread or in the chat itself
   assert.equal(workingThreadIn(normalizeBot({ id: 'b', workingLanes: [] }), 'b'), undefined)
 })
 
-test('a folded card shows the last reply and counts only what it hides', () => {
+test('a folded card shows the last reply and counts the messages it hides', () => {
   const t = (id: string, kind: Entry['kind'], data: Entry['data']) => entry(id, kind, data, 'r')
   const thread = [
     t('a1', 'agent', { text: 'looking', final: true }),
@@ -78,11 +78,11 @@ test('a folded card shows the last reply and counts only what it hides', () => {
   ]
   const fold = taskFold(thread)
   assert.equal(fold.last?.id, 'a2')
-  assert.deepEqual([fold.messages, fold.steps], [2, 2], 'a1 and u2, two tools; the shown reply and a partial are not counted')
-  assert.equal(foldLine(fold.messages, fold.steps), '2 messages · 2 steps')
-  assert.equal(foldLine(0, 1), '1 step')
-  assert.equal(foldLine(0, 0), null, 'nothing hidden: no fold line')
-  assert.deepEqual(taskFold([t('s', 'tool', {})], () => false), { last: null, messages: 0, steps: 0 }, 'a delivery is no step')
+  assert.equal(fold.messages, 2, 'a1 and u2; tools, the shown reply and a partial are not counted')
+  assert.equal(foldLine(fold.messages), '2 messages')
+  assert.equal(foldLine(1), '1 message')
+  assert.equal(foldLine(0), null, 'nothing hidden: no fold line, never "0 messages"')
+  assert.deepEqual(taskFold([t('s', 'tool', {})]), { last: null, messages: 0 }, 'tools alone hide nothing')
 })
 
 test('a task card is open while it works, folds when it stops, and the user\'s choice wins', () => {

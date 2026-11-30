@@ -25,7 +25,7 @@
 //!
 //! An item that ends without its turn having finished (its start failed) cancels the turn: nothing pulls it again.
 
-use super::runner::Prepared;
+use super::Prepared;
 use super::{EntryKind, Hub, Lane, LockExt, Result, Routines, Status, Value, default_timeout, json};
 use crate::agent::bot::Pulled;
 use crate::terminal::core_writer::Mode;
@@ -116,17 +116,17 @@ impl Routines {
     /// Pulls once when due (every [`PULL_EVERY_MS`], or `now` right after a tick). Blocking; one pull at a time.
     pub(crate) fn pull_due(&self, hub: &Arc<Hub>, now: i64, after_tick: bool) {
         {
-            let mut last = self.last_pull.locked();
+            let mut last = self.detached.last_pull.locked();
             if !after_tick && now - *last < PULL_EVERY_MS {
                 return;
             }
             *last = now;
         }
-        if self.pulling.swap(true, Ordering::AcqRel) {
+        if self.detached.pulling.swap(true, Ordering::AcqRel) {
             return;
         }
         self.pull(hub);
-        self.pulling.store(false, Ordering::Release);
+        self.detached.pulling.store(false, Ordering::Release);
     }
 
     /// One pull: only in Writer mode (the runner's turns run on the core's claims and nowhere else).
@@ -182,10 +182,11 @@ impl Routines {
     pub(super) fn take(&self, hub: &Hub, turns: &[Value], ops: &dyn Ops) {
         let listed: Vec<i64> = turns.iter().filter_map(|t| t["turn"].as_i64()).collect();
         // A pending item whose turn is no longer waiting (expired, cancelled) is gone; one that started is the actor's.
-        self.pulled.locked().retain(|_, i| i.status != Status::Pending || listed.contains(&i.turn));
+        self.detached.pulled.locked().retain(|_, i| i.status != Status::Pending || listed.contains(&i.turn));
         // One that started on an actor that is gone has no one to end it: it would hold the bot's routine slot until a host restart.
         // Dropped, the slot freed; its turn, if the core put it back, is pulled again.
         let orphans: Vec<String> = self
+            .detached
             .pulled
             .locked()
             .extract_if(|_, i| i.status != Status::Pending && !hub.has_actor(&i.bot))
@@ -197,7 +198,7 @@ impl Routines {
         }
         for t in turns {
             let Some(turn) = t["turn"].as_i64() else { continue };
-            if self.pulled.locked().contains_key(&item_id(turn)) {
+            if self.detached.pulled.locked().contains_key(&item_id(turn)) {
                 // Ours (a requeue after a usage limit, a park): the actor begins it again by its id.
                 continue;
             }
@@ -264,7 +265,7 @@ impl Routines {
                 timeout: super::core_cron::settings_timeout(t).unwrap_or(timeout),
                 status: Status::Pending,
             };
-            self.pulled.locked().insert(item_id(turn), item);
+            self.detached.pulled.locked().insert(item_id(turn), item);
         }
     }
 
@@ -287,6 +288,7 @@ impl Routines {
     /// Hands each pending item to its bot's actor, one routine run per bot at a time.
     fn dispatch_pulled(&self, hub: &Arc<Hub>) {
         let pending: Vec<(String, String)> = self
+            .detached
             .pulled
             .locked()
             .iter()
@@ -297,13 +299,13 @@ impl Routines {
             if !self.active.locked().insert(bot.clone()) {
                 continue;
             }
-            if let Some(i) = self.pulled.locked().get_mut(&id) {
+            if let Some(i) = self.detached.pulled.locked().get_mut(&id) {
                 i.status = Status::Starting;
             }
             if let Err(error) = hub.send_cmd(&bot, crate::agent::bot::Cmd::Routine(id.clone())) {
                 tracing::warn!(error = format!("{error:#}"), "routines: couldn't hand a scheduled run to its bot");
                 // Pulled again on the next pass.
-                self.pulled.locked().remove(&id);
+                self.detached.pulled.locked().remove(&id);
                 self.release(&bot);
             }
         }
@@ -311,17 +313,18 @@ impl Routines {
 
     /// The turn and its begin for an item the actor was sent (`writer::Accept::pulled`); `None` for a serve.db run.
     pub(crate) fn pulled_of(&self, id: &str) -> Option<(i64, Pulled)> {
-        self.pulled
+        self.detached
+            .pulled
             .locked()
             .get(id)
             .map(|i| (i.turn, Pulled { conversation: i.conversation.clone(), person: i.person.clone() }))
     }
 
     /// [`Routines::begin`] for an item: `None` when `id` is not one; `Some(None)` when it is no longer runnable.
-    pub(super) fn begin_pulled(&self, hub: &Hub, bot: &str, id: &str) -> Option<Result<Option<Prepared>>> {
-        let item = self.pulled.locked().get(id).cloned()?;
+    pub(crate) fn begin_pulled(&self, hub: &Hub, bot: &str, id: &str) -> Option<Result<Option<Prepared>>> {
+        let item = self.detached.pulled.locked().get(id).cloned()?;
         if self.stopping() || item.bot != bot {
-            self.pulled.locked().remove(id);
+            self.detached.pulled.locked().remove(id);
             self.release(bot);
             return Some(Ok(None));
         }
@@ -339,8 +342,8 @@ impl Routines {
     }
 
     /// [`Routines::mark_started`] for an item: `None` when `id` is not one.
-    pub(super) fn mark_pulled(&self, id: &str) -> Option<Result<()>> {
-        let mut all = self.pulled.locked();
+    pub(crate) fn mark_pulled(&self, id: &str) -> Option<Result<()>> {
+        let mut all = self.detached.pulled.locked();
         let item = all.get_mut(id)?;
         Some(if matches!(item.status, Status::Starting | Status::Running) {
             item.status = Status::Running;
@@ -351,13 +354,13 @@ impl Routines {
     }
 
     /// The timeout of an item, if `id` is one.
-    pub(super) fn pulled_timeout(&self, id: &str) -> Option<Duration> {
-        self.pulled.locked().get(id).map(|i| i.timeout)
+    pub(crate) fn pulled_timeout(&self, id: &str) -> Option<Duration> {
+        self.detached.pulled.locked().get(id).map(|i| i.timeout)
     }
 
     /// [`Routines::complete`] for an item: the result goes to the chat, the item is forgotten, and a turn that did not
     /// finish is cancelled (nothing pulls it again). `None` when `id` is not one.
-    pub(super) fn complete_pulled(
+    pub(crate) fn complete_pulled(
         &self,
         hub: &Hub,
         id: &str,
@@ -365,7 +368,7 @@ impl Routines {
         detail: Option<&str>,
         text: Option<String>,
     ) -> Option<Result<()>> {
-        let item = self.pulled.locked().remove(id)?;
+        let item = self.detached.pulled.locked().remove(id)?;
         self.release(&item.bot);
         if status != Status::Succeeded
             && let Some(core) = crate::agent::bot::writer_core(hub)
@@ -408,9 +411,14 @@ impl Routines {
 
     /// Tests: the items held now, `(turn, bot, pending)`.
     #[cfg(test)]
-    pub(super) fn pulled_items(&self) -> Vec<(i64, String, bool)> {
-        let mut v: Vec<_> =
-            self.pulled.locked().values().map(|i| (i.turn, i.bot.clone(), i.status == Status::Pending)).collect();
+    pub(crate) fn pulled_items(&self) -> Vec<(i64, String, bool)> {
+        let mut v: Vec<_> = self
+            .detached
+            .pulled
+            .locked()
+            .values()
+            .map(|i| (i.turn, i.bot.clone(), i.status == Status::Pending))
+            .collect();
         v.sort_by_key(|i| i.0);
         v
     }

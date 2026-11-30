@@ -255,9 +255,12 @@ public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
     /// `running`, `done` or nil.
     public var lastStatus: String?
     public var nextRun: KithDate?
+    /// Only in the cross-agent `kithSchedules` listing: the agent's kith name and the host's bot id.
+    public var agent: String?
+    public var botId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, cron, task, paused
+        case id, cron, task, paused, agent, botId
         case lastRun = "last_run", lastStatus = "last_status", nextRun = "next_run"
     }
 
@@ -270,6 +273,14 @@ public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
         lastRun = c.value(.lastRun)
         lastStatus = c.value(.lastStatus)
         nextRun = c.value(.nextRun)
+        agent = c.value(.agent)
+        botId = c.value(.botId)
+    }
+
+    /// The job id said as a name: `weekly-opportunities` is "Weekly opportunities".
+    public var title: String {
+        let words = id.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     public var isRunning: Bool { lastStatus == "running" }

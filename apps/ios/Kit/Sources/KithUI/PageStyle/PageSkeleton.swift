@@ -3,10 +3,12 @@ import SwiftUI
 
 /// Placeholder rows while a list loads, shaped like `PageRow`. The pulse is a phase animation on the content,
 /// never a repeating animation on a container (the Spinner bug).
-struct PageSkeleton: View {
+public struct PageSkeleton: View {
     var rows = 4
 
-    var body: some View {
+    public init(rows: Int = 4) { self.rows = rows }
+
+    public var body: some View {
         PageGrid {
             ForEach(0..<rows, id: \.self) { _ in
                 HStack(spacing: 14) {

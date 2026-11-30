@@ -7,6 +7,15 @@ export interface Fold {
   /** A green check; false is a red x (denied, not now, expired). */
   ok: boolean
   text: string
+  /** Nobody answered: the pill reads muted. */
+  muted?: boolean
+}
+
+/** A pill's words as the bold answer and the rest: "Allowed" + " npm test", or the part before " · " ("Yes" + " · Ship it?"). */
+export function foldParts(text: string): { lead: string; rest: string } {
+  const dot = text.indexOf(' · ')
+  const at = dot >= 0 ? dot : text.indexOf(' ')
+  return at > 0 ? { lead: text.slice(0, at), rest: text.slice(at) } : { lead: text, rest: '' }
 }
 
 /** The one pill line an answered or finished card shrinks to ("Allowed npm test"); null while it is pending. */
@@ -38,6 +47,7 @@ export function foldOf(entry: Entry): Fold | null {
         return { ok: false, text: `Never allowed ${what}`.trim() }
     }
   }
+  if (d.status !== 'answered') return { ok: false, muted: true, text: what ? `No answer · ${what}` : 'No answer' }
   const outcome = permissionOutcome(entry)
-  return { ok: d.status === 'answered', text: what ? `${outcome} · ${what}` : outcome }
+  return { ok: true, text: what ? `${outcome} · ${what}` : outcome }
 }

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import type { Entry } from '@shared/models'
 import { foldLine, taskFold, taskHead, taskOpen, taskStatus } from '@shared/tasks'
-import { isDeliveryTool } from '@shared/thread-feed'
 import { isBusyInTerminal, isHeldByTerminal, threadWriterMessage } from '@shared/thread-writer'
 import { Icon } from '../../components/Icon'
 import { LiveDot, pairOf, TakeOverDialog, WriterBanner } from '../../components/kith'
@@ -16,7 +15,6 @@ import './task-card.css'
 type TaskItem = Extract<ChatItem, { kind: 'task' }>
 
 const row = (entry: Entry): ChatItem => ({ id: entry.id, kind: 'entry', entry, groupStart: true })
-const isStep = (e: Entry) => !isDeliveryTool(e)
 
 /**
  * A task in the flat chat: its first message and its thread as one card. While it works the card is open, with a
@@ -36,8 +34,8 @@ export function TaskCard({ item, renderRow, focusId }: { item: TaskItem; renderR
   }, [holdsFocus, focusId])
   const open = taskOpen(status, choice)
   const head = taskHead(status, root.data.thread, store.hostName)
-  const fold = taskFold(thread, isStep)
-  const line = foldLine(fold.messages, fold.steps)
+  const fold = taskFold(thread)
+  const line = foldLine(fold.messages)
   const waiting = thread.filter((e) => e.kind === 'permission' && e.data.status === 'pending')
   const asker = waiting[0] ? store.bots.get(waiting[0].data.author ?? waiting[0].botId) : undefined
   const pair = pairOf(bot?.avatarColor)

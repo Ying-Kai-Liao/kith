@@ -161,7 +161,7 @@ fn a_run_with_no_timeout_is_left_alone_and_one_that_ends_inside_its_limit_is_rep
 
 #[test]
 fn the_timeout_is_the_turns_settings_and_nothing_else() {
-    use crate::routines::core_cron::settings_timeout;
+    use crate::detached::core_cron::settings_timeout;
     assert_eq!(settings_timeout(&json!({"settings": {"timeout": 90}})), Some(Duration::from_secs(90)));
     assert_eq!(settings_timeout(&json!({"settings": {"model": "m"}})), None, "queued before the field: unlimited");
     assert_eq!(settings_timeout(&json!({"settings": null})), None);

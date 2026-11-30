@@ -54,6 +54,7 @@ extension BotStore {
             await refreshPlugins()
             if installedConnectors.first(where: { $0.id == id })?.needsSignIn == false { return }
         }
+        throw SignInTimedOut()
     }
 
     public func removeConnector(_ id: String) async throws {
@@ -85,4 +86,8 @@ extension BotStore {
         guard let client, let backends = try? await client.refreshBackends() else { return }
         hello?.backends = backends
     }
+}
+
+struct SignInTimedOut: LocalizedError {
+    var errorDescription: String? { "Sign-in didn't finish in time. Try again." }
 }

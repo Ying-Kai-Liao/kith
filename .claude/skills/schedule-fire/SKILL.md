@@ -1,6 +1,6 @@
 ---
 name: schedule-fire
-description: Model-checks (TLA+/TLC) the schedule fire protocol, the rule that a scheduled run fires at most once per slot, never stacks on the job's previous turn, never fires for a paused job or a revoked person, expires at its deadline, leaves a row for every slot, and tells a run-now or webhook caller busy without taking its key. Use when a change touches core/runtime/src/schedules/ (the M4-3 tick, fire, run now and webhook entry), kernel/bin/kith-sched (tick, the catch-up window, the paused and "still running" skips), the sched_tick or sched_fires tables, or the deadline, parked and expire handling of turns (enqueue_turn with source 'schedule', M3-2 claim and expiry), who runs a fired turn (serve/host/src/routines/core_runs.rs, core_cron.rs and run_door.rs (the timeout and stop_group), core/runtime/src/conversations/sched_run.rs claim_run and claim.attach, kith-sched run-turn, warm.rs adopt, reconcile.rs step 5, end_gone), or the M4-5 switch (core/runtime/src/cutover/modules/schedules*.rs: the step, the gate conditions, the rollback's hand-back; kith-sched's tick.lock). Also use to answer "can a schedule fire twice, stack up, run for a revoked person, or lose a slot or a webhook?", "can a host or core restart run a scheduled turn twice?" and "can an old kith-sched tick run a slot the core runs too?".
+description: Model-checks (TLA+/TLC) the schedule fire protocol, the rule that a scheduled run fires at most once per slot, never stacks on the job's previous turn, never fires for a paused job or a revoked person, expires at its deadline, leaves a row for every slot, and tells a run-now or webhook caller busy without taking its key. Use when a change touches core/runtime/src/schedules/ (the M4-3 tick, fire, run now and webhook entry), kernel/bin/kith-sched (tick, the catch-up window, the paused and "still running" skips), the sched_tick or sched_fires tables, or the deadline, parked and expire handling of turns (enqueue_turn with source 'schedule', M3-2 claim and expiry), who runs a fired turn (serve/host/src/detached/core_runs.rs, core_cron.rs and run_door.rs (the timeout and stop_group), core/runtime/src/conversations/sched_run.rs claim_run and claim.attach, kith-sched run-turn, warm.rs adopt, reconcile.rs step 5, end_gone), or the M4-5 switch (core/runtime/src/cutover/modules/schedules*.rs: the step, the gate conditions, the rollback's hand-back; kith-sched's tick.lock). Also use to answer "can a schedule fire twice, stack up, run for a revoked person, or lose a slot or a webhook?", "can a host or core restart run a scheduled turn twice?" and "can an old kith-sched tick run a slot the core runs too?".
 ---
 
 # Schedule fire: one transaction per fire, one turn per slot, a row for every slot
@@ -33,7 +33,7 @@ skill, or the covered code; by hand, only this job: `gh workflow run ci.yml --re
 expected. Tools are the same pinned, sha256-checked `tla2tools.jar` v1.7.4 and Temurin JRE as the holder-lease and
 writer-lock skills (`run.sh` is a copy of their harness). `fixed` (the design) has 639,988 distinct states, `rev` (the design
 with one revoke per person and no edit) 6,364,984, `h-design` 341,602, `h-old` 939,514, `hr-design` 18,414; a row takes from a
-second to a few minutes, the whole table (106 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
+second to a few minutes, the whole table (114 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
 (the CI schedule-fire job runs the whole table, not --smoke, when any covered path or this folder changes). A failing row stops at its first counterexample. A row that changes (a finding fixed, a new break)
 exits 1: read this skill, do not edit the table to fit.
 
@@ -92,10 +92,33 @@ version assumed finitely many crashes; the review showed that hid slots missed w
 | `FiredIsLive` | A new turn's deadline is after the clock its fire read. | A run-now or catch-up turn dead on arrival. |
 | `SkipIsJustified` | A skip is recorded only when a live turn exists (not a parked turn past its deadline). | A slot lost to a dead turn. |
 | `BusyWritesNoKey` | A busy answer to a run-now / webhook writes no `sched_fires` row. | Every retry is a silent no-op for ever. |
+| `OncePerPeriod` (interval mode: `int` rows) | Two fires of an interval job are at least one interval apart, the interval of the later one's definition (stored on the row as `ev`). | An edit of the interval, or another tick, lets a stale plan fire an extra run. |
 | `DueGetsRow` (liveness) | Once time is over the last slot has a row, with the core crashing and time running while it is down. | A slot missed while the core was down vanishes. |
 | `TurnsEnd` (liveness) | A turn whose deadline is inside the model ends, with any number of crashes. | A turn stuck forever. |
 | `HookRuns` (liveness) | A webhook delivery retried until accepted gets its turn (no revoke, no pause, no hold). | A busy webhook is never run. |
-| `Never*` | Each step happens (fire, skip kinds incl. missed, busy, catch-up, park, expire, done, cancel, crash): the invariant FAILS. | A property passing because nothing happens. |
+| `Never*` | Each step happens (fire, skip kinds incl. missed, busy, catch-up, park, expire, done, cancel, crash; `NeverIntervalFired`: two interval fires): the invariant FAILS. | A property passing because nothing happens. |
+
+## Row 1: interval triggers (`schedule.put` with a timed trigger; `IntervalMode`)
+
+`schedule.put` (and `kith schedule add --trigger`) can now write `interval`, `once` and IANA-zone cron triggers as a `trigger`
+object; the core already fired them. An interval counts from the job's newest timed row (any outcome) else from when the job
+was first indexed, so its slots are a chain, and the plan reads that base before the transaction. `IntervalMode` models it:
+slots are the minutes 1..MaxNow (`P` 1, `NS` 4), `every` is part of the definition (an edit may change it: `Every` 3 at the
+start, 2 or 3 after) and is stored on each row. The tick fires the latest chain point due and writes ONE `skipped:missed` row
+for the latest of the others (`IPlan`).
+
+| Variant | Meaning | Rows |
+|---|---|---|
+| `int` | The base and the interval are read inside the fire's transaction (`IntervalRead = "txn"`: the code with `chain.rs`). | `AtMostOncePerSlot`, `OncePerPeriod`, `CrashSafe`, `DueGetsRow` pass; `NeverIntervalFired` fails (non-vacuity: two fires happen) |
+| `int-stale` | Read before the transaction, fired later with no re-check (`"before"`: two plans may be pending). | `OncePerPeriod` fails (plan at every 3, edit to 2, another tick fires, the stale plan fires too close); `AtMostOncePerSlot` passes |
+| `int-no-unique` | `int-stale` without the unique `(job, slot)` row. | `AtMostOncePerSlot` fails (two plans of one slot both fire it) |
+
+Architect Q3: the code is "one read of the chain inside `claim_tx`", not a read before plus a re-check. Core calls are serialized
+(`with_core`) today, so the stale case cannot happen yet; the row guards the day they are not. The model's "txn" tick plans in
+the transaction, the effect of `OffChain` followed by the next tick's plan. That equivalence covers the safety rows (`OncePerPeriod`, `AtMostOncePerSlot`); for liveness (`DueGetsRow`) it rests on the code being the planner itself (tests `an_interval_routine_stepped_again_after_a_rollback_fires_at_its_anchor`, `an_interval_slot_off_the_chain_is_stale_and_writes_nothing`). Window and missed rows follow the grid rows (`Window`,
+`MissedRows`); `WatermarkRows` is not a property of interval mode. Not modelled: `once` (one slot; the refusal of a past one is
+a unit test), the interval's rounding up to the
+minute tick.
 
 ## M4-3 requirements (the architect's list; the row that fails without each)
 
@@ -158,6 +181,7 @@ M4-3 is `core/runtime/src/schedules/fire.rs` (with `sync.rs`, the index). The ta
 | Model action | Code |
 |---|---|
 | `TickFresh`, `TickStale` | `schedules::fire::tick`: reads the clock and the watermark, settles each agent's index, plans each job (`plan`: the latest due slot in the window fires, the rest are one `missed` span), fires, moves the watermark in the last fire's transaction. A clock read before the transaction is the stale case |
+| `IntervalTick`, `PlanRead`, `FirePlan` (interval mode) | `fire::counts_from` (an interval counts from an unused anchor, else the job's newest timed row of any outcome, else `first_seen`) and `plan` before the transaction; in `fire_with`, `chain::plan_agrees` runs the SAME `counts_from` and `plan` once more inside `claim_tx`, under the definition `sync_in` just wrote, before `record_missed`, and requires the same fire slot and missed span: otherwise `Outcome::OffChain` (nothing written, the watermark not held, counted through `note_failure` so after 3 ticks the slot gets a `skipped:error` row, which the chain counts from next). `IntervalRead = "txn"` is that; `"before"` is the code without `chain.rs` |
 | `FireOne` | `fire::fire` / `fire_in`: one `claim_tx` over `sched_fires` (unique per agent, job, slot) and the turn, steps 1-7 in the module header |
 | `AdHocFire` | `fire::run_now` and the webhook entry, `manual:<id>` / `event:<id>` slots, the answer to the caller (`Outcome::Busy` writes no key) |
 | `Edit`, `CancelPaused` | `sync::sync_in` (re-index on a hash change, `cancel_in` on every write with `paused`), `index` / `read_jobs` in `schedules/mod.rs` |
@@ -170,11 +194,11 @@ M4-3 is `core/runtime/src/schedules/fire.rs` (with `sync.rs`, the index). The ta
 | `Start`, `Finish` | `redeem` (`:373`), `report` (`:415`) |
 | `Crash`, `Restart` | the core restarting: `reconcile` (`conversations/reconcile.rs`: step 5 keeps the host's live claims, rule K of design 2026-11-16-core-queued-runner). Turns are left as they are |
 | `HostAdopt` | the host's own restart: `hostclaim.adopt` (`hostclaim.rs:219`) -> `conversations/warm.rs` `adopt` (`:247`): a `claimed` claim with no pid ends (`host_changed`) and its turn is queued again; one with a pid goes to `ending`, its turn is queued again and the process is killed. Package C of M4-5 changed it for a cron job's run (`AdoptMode "c"`): its claim is kind `turn` with no process until the run attaches itself (`claim.attach`, `conversations/sched_run.rs`: kind `external`, `running`, pid + start); adopt requeues a claim with no pid (the same code as today), leaves an attached one alone, and `end_gone` ends one whose process is gone with its turn `failed`, never requeued. `requeue_turn` cancels a paused job's turn instead |
-| `Claim` scoped to a bot | the host's runner (`routines/core_runs.rs`) begins a routine's turn through its owner's bot; a cron job's turn (any person, bot or none) is claimed (`sched_run::claim_run`) and run by `kith-sched run-turn` (`routines/core_cron.rs`); a turn the host cannot place is cancelled with a reason and a notice |
+| `Claim` scoped to a bot | the host's runner (`detached/core_runs.rs`) begins a routine's turn through its owner's bot; a cron job's turn (any person, bot or none) is claimed (`sched_run::claim_run`) and run by `kith-sched run-turn` (`detached/core_cron.rs`); a turn the host cannot place is cancelled with a reason and a notice |
 | `Claim` paused check (`ClaimPausedCheck`) | `claims::fence_in` -> `held_in` -> `sched_run::paused_in` (`Fence::Paused`, scoped to `source = 'schedule'`): a claim of a paused job's turn cancels it; `cancel_fenced` writes the cancel |
 | `OutOfUsage`, `Rebegin` (`KeepRebegin`) | the exit report with `out_of_usage` (`claims.rs` `apply` -> `requeue_turn`) and the actor's claim by id (`core_runs.rs`: "a requeue after a usage limit"); `requeue_turn` cancels a paused job's turn, the claim's paused check catches the rest |
 | the turn row | `enqueue_turn_in` (`fire_in`, step 5), source `schedule` |
-| who runs the turn (not in `Fire.tla`: `HostRuns.tla`, below) | the host's runner: `hostclaim.queued` (`hostclaim.rs`, unkeyed `schedule` turns, `redeemedBefore`, `settings`), `serve/host/src/routines/core_runs.rs` (pull after each `schedule.tick` and every 2 s in Writer mode; a turn redeemed before is cancelled "interrupted", a routine's turn begins by its id through the bot's actor, never enqueued, a cron job's goes to `core_cron.rs`). `RUNS_FIRED_TURNS` is off since #1035 (architect MUST 1); package F turns it on with the temp-home e2e, and this re-sync (HostRuns here, the old-tick rows) is F's MUST 6 |
+| who runs the turn (not in `Fire.tla`: `HostRuns.tla`, below) | the host's runner: `hostclaim.queued` (`hostclaim.rs`, unkeyed `schedule` turns, `redeemedBefore`, `settings`), `serve/host/src/detached/core_runs.rs` (pull after each `schedule.tick` and every 2 s in Writer mode; a turn redeemed before is cancelled "interrupted", a routine's turn begins by its id through the bot's actor, never enqueued, a cron job's goes to `core_cron.rs`). `RUNS_FIRED_TURNS` is off since #1035 (architect MUST 1); package F turns it on with the temp-home e2e, and this re-sync (HostRuns here, the old-tick rows) is F's MUST 6 |
 
 ## Who runs a fired turn (`HostRuns.tla`)
 
@@ -197,7 +221,7 @@ one host restart, at most `MaxC` = 3 claims of `c`. The model header maps each a
 | R: only unkeyed turns, never a redeemed one again | `hostclaim.queued`, `core_runs.rs` (`redeemedBefore` -> cancel "interrupted") | `hr-pull-any`, `hr-rerun-redeemed` (`PromptOnce`) |
 | K: step 5 keeps the host's live claims | `reconcile.rs` `release_unlisted` | `hr-no-keep`, `hr-today` (`NoLiveKill`) |
 | C: run-turn attaches with the check-and-set on its own claim before the engine starts | `sched_run::attach` (`claim.attach`), `kith-sched` run-turn exit 4 | `hr-no-cas` (`PromptOnce`: a run-turn spawned by the host before its restart attaches to the next host's claim, and the next host's run attaches too) |
-| T: a run past its deadline has its whole group stopped (`TimeoutC`), the waiter waits until the group is gone (`GroupGoneC`), and only then reports it failed (`ReportC` with `tk`) | `serve/host/src/routines/run_door.rs` `wait_watching`, `stop_group` (the one helper, also the claim-gone path); `core_cron.rs` `settings_timeout` (the turn's `settings.timeout`, whole seconds; none = no limit) | `hr-timeout-endfirst` (`KilledBeforeReport`: `TimeoutEndFirstC` ends the claim and fails the turn with the group alive) |
+| T: a run past its deadline has its whole group stopped (`TimeoutC`), the waiter waits until the group is gone (`GroupGoneC`), and only then reports it failed (`ReportC` with `tk`) | `serve/host/src/detached/run_door.rs` `wait_watching`, `stop_group` (the one helper, also the claim-gone path); `core_cron.rs` `settings_timeout` (the turn's `settings.timeout`, whole seconds; none = no limit) | `hr-timeout-endfirst` (`KilledBeforeReport`: `TimeoutEndFirstC` ends the claim and fails the turn with the group alive) |
 | C: an attached run's claim is `external`: adopt and step 5 leave it, end_gone fails its turn when the process is gone | `warm.rs` adopt, `reconcile.rs`, `claims.rs` end_gone | no row; removing `EndGoneC` fails `hr-design NoStuck` (checked by hand at the re-sync) |
 
 Row 4 (timeout, `Timeout`, `KillMode`, variable `tk`): `stop_group` sends TERM to the group, waits a grace, sends KILL, reaps
@@ -233,6 +257,7 @@ The rules, each with the `h-*` row that fails without it:
 | H2 anchor | J2 (a host routine) counts from its imported `next_run` (the anchor) until its first core plan, never from the watermark; the once row is the anchor too | `schedules/anchor.rs`, the step's import (#1039) | `h-no-anchor` (`AtMostOnce`, `NoSilentLoss`), `h-wm-back` (`AtMostOnce`) |
 | H3 live old run | an imported kith-sched run that is still live counts as unfinished for the core's skip rule | the import writes `last` into `sched_runs`; `schedules/running.rs` (#1039) | `h-no-h3` (`NoStack`) |
 | H4 per-job rollback | a rollback rewinds only the job it concerns: its next run counts from where it would next count (the anchor until used, never below anchor - 1), the core's cancelled runs leave a `skipped:rollback` row, a running core run is written into `state.json`'s `last` last | `cutover/modules/schedules_back.rs` (#1042) | `h-perjob-as-written` (`AtMostOnce`), `h-global-rewind` (`AtMostOnce`), `h-bare` (`NoSilentLoss`), `h-nolast` (`NoStack`) |
+| rollback refuses core-only jobs | a Switched rollback refuses, changing nothing, while this Mac has a job only the core can fire: `trigger` without `routine`, any `hook`, `timeout` or `tz`, or an imported job whose `trigger` no longer equals `routine.anchorTrigger` (kith-sched would never run it, the host cannot hold it). Only `Switched` refuses: a Stepping rollback still cancels and a RollingBack left by a crash finishes. Only a precondition of the rollback action, so the model is unchanged; the edit.rs refusals (H4) stay until the write-back is retired | `cutover/modules/schedules_back.rs` `core_only_jobs`, called from `schedules.rs` `rollback_refusal` | none (precondition only; unit tests in `schedules_back_tests.rs`) |
 | condition 6: old ticks | an old-code tick (no `tick.lock`) that launchd started before the update moved `cli/current` may still be running when the step takes the lock; right after taking it, the step lists this home's tick processes and waits until each is gone (refuses at `TICK_WAIT`, changing nothing) | package F: `schedules_switch::hold_both`, right after `tick.lock`, for the step (the rollback only notes old ticks) | `h-old-nowait` (`AtMostOnce`: the old tick passed its tombstone check before the step's import; the step's sha check (`ShaCheck`, below) still matches, the step tombstones, then the old tick renames over the tombstone and runs the slot the core runs too); `h-old` passes |
 | condition 7: holder | the host launchd starts has a `kith-holder` program to start (its plist's `KITH_HOLDER_BIN`, else beside its kith), because without one the fired cron turns stay queued; it checks the program is there, not that a holder is connected or compatible (`kith doctor` shows that) | `schedules_gate.rs` `launchd_has_holder`, the same lookup as the daemon (`holder_link::holder_exe`) | none: liveness (turns waiting), not a safety row |
 | sha check | the import records state.json's sha; just before the tombstone the step refuses, tombstoning nothing, when the file changed (a writer that did not take the lock); the operator runs it again | `schedules.rs` `before_tombstone` | none alone: it catches an old tick's write between the import and the check, not one after the tombstone, which is why condition 6 is needed |
@@ -326,7 +351,7 @@ The two "cancel in a second transaction" variants, run against every property (n
 - *Fairness of `RunnerCancelAny` (`RunnerCancel`, `RunnerGiveUp`):* it has none. `TurnsEnd` holds through `Expire`'s strong fairness, but nothing checks that a redeemed turn is cancelled rather than expired.
 - *Not modelled (adopt):* core reconcile step 5's requeue of a claim whose process is gone (`HostAdopt`'s any-time requeue over-approximates it). The out-of-usage keep path re-begins a running turn by the same id inside the actor, so a paused job's running turn can continue on the backup account; deliberate per rule 5.
 
-**Sync commit:** `9ef9e01c75c8591f5254a34553526753c1702743` (#1052's last code commit, the architect-review fixes, after #1047 and #1044; its later commits only move this line and merge rust-rebuild; M4-5 re-sync, architect MUST 6 of
+**Sync commit (routines P1 package B):** `4f49d6b12bab94fb9d70d1fb0099a2f3469954f4`: adds `schedules/chain.rs` (interval chain read in `claim_tx`), `settings_of` timeout, `schedule.put` triggers; `Fire.tla` row 1 (`IntervalMode`), rows `int*`; the old table is unchanged (smoke rows as before, `fixed` 639,988 states). Previous sync: `9ef9e01c75c8591f5254a34553526753c1702743` (#1052's last code commit, the architect-review fixes, after #1047 and #1044; its later commits only move this line and merge rust-rebuild; M4-5 re-sync, architect MUST 6 of
 package F. Read: #1033 (kith-sched `tick.lock`), #1039 (the step: host.lock, tick.lock, anchor, live run), #1042 (per-job
 rollback hand-back), #1043 (gate condition 5), #1044 (cron turns as `kith-sched run-turn` with `claim.attach`).
 `Fire.tla`: the base job is a cron job (`Cron`): its turns are claimed for any person, the keep path is a routine's only,
@@ -349,15 +374,15 @@ NoStuck`. Condition 6 itself lands in package F; re-check `OldWait` against its 
 - `checks.tsv`: the table `run.sh` enforces. `run.sh`: pinned tools and the table. `drift.sh`: sync commit and covered files.
 
 ## Sched-turn S2 (2026-11-26) - prose only, no model row
-`routines/core_cron.rs` runs a cron job's turn as `kith kernel launch AGENT --exec --kernel K --turn N --claim C`
-(`routines/sched_launch.rs`) when the program lists `sched-turn`, and as `kith-sched run-turn` otherwise; the `kith-sched run-turn`
+`detached/core_cron.rs` runs a cron job's turn as `kith kernel launch AGENT --exec --kernel K --turn N --claim C`
+(`detached/sched_launch.rs`) when the program lists `sched-turn`, and as `kith-sched run-turn` otherwise; the `kith-sched run-turn`
 row of the code table above is the second case. HostRuns' turn `c` is unchanged: the process the host starts attaches its own pid
 to the claim (check-and-set) before the engine, exits 4 when the claim is gone and 5 when the core does not answer, and the host
 reports its end (`run_over`) or `end_gone` does. The launch truncates and heads the run's log only after its attach has won, as
 `run-turn` did. Drift read: no action of `Fire.tla`, `Handover.tla` or `HostRuns.tla` changed; SYNC not moved.
 
 ## Timeout enforcement, P1 package D (2026-11-30)
-`routines/run_door.rs` is now covered by `drift.sh`. `HostRuns.tla` gained row 4 (`Timeout`, `KillMode`, `tk`; actions `TimeoutC`,
+`detached/run_door.rs` is now covered by `drift.sh`. `HostRuns.tla` gained row 4 (`Timeout`, `KillMode`, `tk`; actions `TimeoutC`,
 `GroupGoneC`, `TimeoutEndFirstC`, `ReportC` with `tk`; property `KilledBeforeReport`; rows `hr-timeout`, `hr-timeout-endfirst`),
 with `Timeout = FALSE` in the base so every earlier row is unchanged. SYNC not moved: `drift.sh` lists many covered files changed
 since it that this package did not read.

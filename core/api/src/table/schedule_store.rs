@@ -83,12 +83,16 @@ pub(super) const ROWS: &[Method] = &[
     .no_cli(),
     act(
         "schedule.put",
-        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). The cron is checked as the fire reads it; `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
+        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once, ...}` as `schedule.preview` takes it; webhook and event triggers are not put yet). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
         &[
             pos("agent", "string", true, "The agent."),
-            pos("cron", "string", true, "Five cron fields, or @hourly, @daily, @weekly, @monthly."),
+            pos("cron", "string", false, "Five cron fields, or @hourly, @daily, @weekly, @monthly. Give this or `trigger`."),
+            pos("tz", "string", false, "With `cron`: an IANA zone, or `local` (the default) to follow the Mac."),
+            pos("trigger", "json", false, "Instead of `cron`: `{type: cron, expr, tz?}`, `{type: interval, every}` (seconds) or `{type: once, at}` (ms since the epoch, in the future)."),
             pos("task", "string", true, "What the run is asked to do."),
             pos("id", "string", false, "The job's id."),
+            pos("name", "string", false, "A label for the job (at most 200 characters)."),
+            pos("timeout", "int", false, "The most a run may take, in whole seconds (1 to 86400)."),
             pos("model", "string", false, "The model."),
             pos("effort", "string", false, "The effort."),
             pos("harness", "string", false, "The engine."),

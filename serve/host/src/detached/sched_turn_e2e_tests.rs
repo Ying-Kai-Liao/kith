@@ -12,11 +12,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::routines::core_cron::{Live, TEST_KERNEL};
-use crate::routines::core_runs::Ops;
-use crate::routines::run_door::Started;
-use crate::routines::sched_launch::{SPAWNED, TEST_ENV, TEST_PROGRAM};
-use crate::routines::switch_tests::hub;
+use crate::detached::core_cron::{Live, TEST_KERNEL};
+use crate::detached::core_runs::Ops;
+use crate::detached::run_door::Started;
+use crate::detached::sched_launch::{SPAWNED, TEST_ENV, TEST_PROGRAM};
+use crate::detached::switch_tests::hub;
 use crate::terminal::core_writer::CoreWriter;
 use kith_kernel::paths::Paths;
 use serde_json::{Value, json};
@@ -362,8 +362,8 @@ fn a_guests_job_runs_directly_as_the_guest_with_its_own_outbox() {
 
 #[test]
 fn a_host_restarted_mid_run_leaves_the_run_writing_its_log_and_the_core_ends_the_claim_once_it_is_gone() {
-    use crate::routines::run_door::spawn_cmd;
-    use crate::routines::sched_launch::{Which, build};
+    use crate::detached::run_door::spawn_cmd;
+    use crate::detached::sched_launch::{Which, build};
     use crate::terminal::core_writer::RunClaim;
     let w = World::start(&json!([{"id": "slow", "cron": "0 8 * * *", "task": "do the slow one"}]));
     w.set_child_env(&[]);
