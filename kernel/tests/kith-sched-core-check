@@ -48,8 +48,16 @@ elif method == 'schedule.put':
     job = {k: p[k] for k in ('cron', 'trigger', 'tz', 'task', 'person', 'model', 'effort', 'harness', 'name', 'timeout') if k in p}
     job = dict({'id': p.get('id') or 'slugged'}, **job)
     had = any(j['id'] == job['id'] for j in db)
+    if (p.get('trigger') or {}).get('type') in ('webhook', 'event'): job['hook'] = 'hstub'
     db = [j for j in db if j['id'] != job['id']] + [job]; json.dump(db, open(T + '/core.json', 'w'))
     out = {'ok': True, 'replaced': had, 'job': row(job)}
+elif method == 'schedule.key':
+    j = next((j for j in db if j['id'] == p['id']), None)
+    if j is None: bad("house has no job '%s'" % p['id'])
+    if 'hook' not in j: bad("house/%s has no webhook or event trigger, so it has no key" % p['id'])
+    if p.get('person'): bad("a job's webhook key is the owner's; it is not given to a person's run")
+    out = {'ok': True, 'agent': 'house', 'id': p['id'], 'hook': j['hook'], 'key': 'stubkey-' + ('2' if p.get('rotate') else '1'), 'rotated': bool(p.get('rotate'))}
+    if p.get('rotate'): out['note'] = 'rotated: deliveries the cloud queued under the old key are dropped'
 elif method in ('schedule.drop', 'schedule.setPaused'):
     j = next((j for j in db if j['id'] == p['id']), None)
     if j is None: bad("house has no job '%s' (have: %s)" % (p['id'], ' '.join(x['id'] for x in db) or 'none'))
@@ -76,6 +84,10 @@ calls() { cat "$T/calls" 2>/dev/null | wc -l | tr -d ' '; }
 # Not switched: the Python answers and the core is not asked. `stepping` is not switched either.
 K ls house >"$T/out" 2>&1
 check "unswitched: kith-sched answers itself, the core is not asked" "[[ \$(calls) == 0 ]] && grep -q 'do a' '$T/out'"
+K key house a >"$T/out" 2>&1; rc=$?
+check "unswitched: key needs the core and the core is not asked" "[[ \$rc == 1 && \$(calls) == 0 ]] && grep -q 'key needs the schedules on the Kith core (kith migrate step schedules)' '$T/out'"
+K key house a --json >"$T/out" 2>&1; rc=$?
+check "unswitched: key --json is the error object" "[[ \$rc == 1 && \$(calls) == 0 && \"\$(jq_ \"d['ok']\")\" == False ]] && grep -q 'key needs the schedules on the Kith core' '$T/out'"
 printf 'state=stepping\n' > "$SWITCH"
 K ls house >"$T/out" 2>&1
 check "stepping is not switched" "[[ \$(calls) == 0 ]] && grep -q 'do a' '$T/out'"
@@ -178,6 +190,29 @@ printf '[{"id": "do-b", "at": "2026-11-04T03:00", "why": "due 03:00", "pid": nul
 K log house do-b >"$T/out" 2>&1
 check "a failed run with no log of its own shows -, not the previous run's" "grep -q 'failed *-\$' '$T/out'"
 printf '[{"id": "a", "at": "2026-11-04T02:00", "why": "due 02:00", "pid": null, "log": "/l/a.log", "running": false}]\n' > "$T/runs.json"
+
+# A webhook job: put with the trigger, its row carries the hook, and only `key` prints the key.
+K add house "task w" --trigger '{"type":"webhook"}' --id w --json >"$T/out" 2>&1
+check "add --trigger webhook: the row carries the hook and no key" "[[ \"\$(jq_ \"(d['ok'], d['job']['trigger'], d['job']['hook'])\")\" == \"(True, {'type': 'webhook'}, 'hstub')\" ]] && ! grep -q stubkey '$T/out'"
+K ls house >"$T/out" 2>&1
+check "ls text shows a webhook job by its trigger and no key" "grep -q 'house  *w  *webhook' '$T/out' && ! grep -q stubkey '$T/out'"
+K ls house --json >"$T/out" 2>&1
+check "ls --json carries the hook and no key" "[[ \"\$(jq_ \"[j['hook'] for j in d['jobs'] if j['id'] == 'w']\")\" == \"['hstub']\" ]] && ! grep -q stubkey '$T/out'"
+K key house w >"$T/out" 2>&1
+check "key prints the hook and the key" "grep -q '^hook hstub\$' '$T/out' && grep -q '^key  stubkey-1\$' '$T/out'"
+K key house w --json >"$T/out" 2>&1
+check "key --json: the answer" "[[ \"\$(jq_ \"(d['ok'], d['agent'], d['id'], d['hook'], d['key'], d['rotated'])\")\" == \"(True, 'house', 'w', 'hstub', 'stubkey-1', False)\" ]]"
+K key house w --rotate >"$T/out" 2>&1
+check "key --rotate asks for a rotation and says what it drops" "grep -q 'schedule.key {\"agent\": \"house\", \"id\": \"w\", \"rotate\": true}' '$T/calls' && grep -q 'stubkey-2' '$T/out' && grep -q 'deliveries the cloud queued under the old key are dropped' '$T/out'"
+K add house "0 9 * * *" "task n" --id n >"$T/out" 2>&1
+K key house n >"$T/out" 2>&1; rc=$?
+check "key of a job that takes no deliveries is the core's refusal" "[[ \$rc == 1 ]] && grep -q 'has no webhook or event trigger' '$T/out'"
+KITH_PERSON=sam K key house w >"$T/out" 2>&1; rc=$?
+check "a person's run is refused by the core and prints no key" "[[ \$rc == 1 ]] && grep -q 'schedule.key {\"agent\": \"house\", \"id\": \"w\", \"person\": \"sam\"}' '$T/calls' && ! grep -q stubkey '$T/out'"
+K key house >"$T/out" 2>&1; rc=$?
+check "key without a job is a usage error" "[[ \$rc == 1 ]] && grep -q '^kith-sched: usage: kith-sched key' '$T/out'"
+K rm house w >"$T/out" 2>&1
+K rm house n >"$T/out" 2>&1
 
 # Pausing one trigger of a routine: the core's warning is printed, and kept in --json.
 touch "$T/warn"

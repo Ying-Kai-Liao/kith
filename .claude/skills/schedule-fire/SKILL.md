@@ -33,7 +33,7 @@ skill, or the covered code; by hand, only this job: `gh workflow run ci.yml --re
 expected. Tools are the same pinned, sha256-checked `tla2tools.jar` v1.7.4 and Temurin JRE as the holder-lease and
 writer-lock skills (`run.sh` is a copy of their harness). `fixed` (the design) has 639,988 distinct states, `rev` (the design
 with one revoke per person and no edit) 6,364,984, `h-design` 341,602, `h-old` 939,514, `hr-design` 18,414; a row takes from a
-second to a few minutes, the whole table (114 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
+second to a few minutes, the whole table (125 rows) about 35 minutes on a Mac one row at a time, about 30 minutes on CI (four workers)
 (the CI schedule-fire job runs the whole table, not --smoke, when any covered path or this folder changes). A failing row stops at its first counterexample. A row that changes (a finding fixed, a new break)
 exits 1: read this skill, do not edit the table to fit.
 
@@ -61,7 +61,7 @@ Not modelled: which process (the core's reconcile, the host's adopt, a holder) e
 (a `running` turn is one state), `Crash` and `HostAdopt` at every point of a transaction (a transaction is atomic),
 cron arithmetic, a webhook's payload, today's 6 h "still running" window (a turn is unfinished until it
 ends or expires), the delivery of output, claim fencing (M3-2's model), several jobs (independent: the key is (agent,
-job, slot)), a second core, the run-now / webhook TTL (their deadline is the next slot after the clock only), the
+job, slot)), a second core, the run-now / webhook TTL outside row 2 (there the base TTL, MaxNow + P, is never reached: their deadline is the next slot after the clock), the
 `jobs.json` hash compare (requirement 3), the watermark as a UTC instant in ms and never moving back (requirement 10).
 
 Fairness: time, restart and the second half of a split fire are weakly fair; ticks, claim, expire, start and finish are
@@ -92,6 +92,7 @@ version assumed finitely many crashes; the review showed that hid slots missed w
 | `FiredIsLive` | A new turn's deadline is after the clock its fire read. | A run-now or catch-up turn dead on arrival. |
 | `SkipIsJustified` | A skip is recorded only when a live turn exists (not a parked turn past its deadline). | A slot lost to a dead turn. |
 | `BusyWritesNoKey` | A busy answer to a run-now / webhook writes no `sched_fires` row. | Every retry is a silent no-op for ever. |
+| `AnswerIsRecorded` (row 2: `unauthorized`) | As above, and a delivery under a key since rotated is answered `unauthorized`, final, with no row: that answer is not one the table records, so it is excluded. | A refused delivery would look decided. |
 | `OncePerPeriod` (interval mode: `int` rows) | Two fires of an interval job are at least one interval apart, the interval of the later one's definition (stored on the row as `ev`). | An edit of the interval, or another tick, lets a stale plan fire an extra run. |
 | `DueGetsRow` (liveness) | Once time is over the last slot has a row, with the core crashing and time running while it is down. | A slot missed while the core was down vanishes. |
 | `TurnsEnd` (liveness) | A turn whose deadline is inside the model ends, with any number of crashes. | A turn stuck forever. |
@@ -119,6 +120,40 @@ the transaction, the effect of `OffChain` followed by the next tick's plan. That
 `MissedRows`); `WatermarkRows` is not a property of interval mode. Not modelled: `once` (one slot; the refusal of a past one is
 a unit test), the interval's rounding up to the
 minute tick.
+
+## Row 2: a job with only a webhook or event trigger (`schedule.put`, `schedule.key`, `schedule.hooks`; `NoTimed`, `TTL`, `Rotate`)
+
+`schedule.put` now takes a `webhook` or `event` trigger: the core mints the job a `hook` (`h` + 26 base32 characters, kept when the job is
+replaced) and a key (`routine-webhook/<agent>/<job>`, 32 random bytes as hex), `schedule.key` prints, mints or rotates it, and
+`schedule.hooks` lists what the cloud must know. `schedule.fire` also takes `{hook, headers, body, caller}` (`hooks.rs call`: the jobs
+the hook names in file order, the first answer that is not `ignored`; a hook found in two agents is `unauthorized`). Code:
+`schedules/hook_keys.rs`, `hooks.rs`, `fire.rs deadline_of` (a Manual or Event fire gets the earlier of the next slot after now and
+now + TTL; a job with no timed trigger gets now + TTL).
+
+Fire.tla models the deadline and the key, not the lookup of the hook. `NoTimed`: the job has no timed slot (`Timed` is empty), a tick
+fires nothing and only moves the watermark. `TTL` (0 = the base `MaxNow + P`, which is never reached, so every earlier row is as it was; the
+`fixed` row still has 639,988 distinct states): the ad hoc deadline is `Min(NextSlot(b), b + TTL)`, or `b + TTL` with `NoTimed`, where
+`b` is the clock read. `TtlFromSlot` counts it from the slot time (0) instead. `Rotate`: the key version `kv` may move 0 -> 1 once
+(`schedule.key --rotate`); `kv` is ONE key on one job. That every job sharing a hook holds one key (architect MUST 2: `group_key` writes them in ONE
+transaction, repair copies the first job's key) is checked by unit tests in `hook_keys_tests.rs`, not by the model. The ad hoc slot is a
+delivery the cloud queued under key 0, so after the rotation it is answered `unauthorized` (`deliver` refuses before the fire) with no row,
+however often it is retried. With `Redeliver` that includes a delivery that already fired: after a rotation its redelivery is answered
+`unauthorized`, so the sender sees a final failure for a run that did happen (the code checks the key before the duplicate check, the right order).
+
+| Variant | Meaning | Rows |
+|---|---|---|
+| `hook-only` | `hook` + `NoTimed`, `TTL = 3` | `FiredIsLive`, `DeadlineExpires`, `HookRuns`, `TurnsEnd`, `BusyWritesNoKey`, `AnswerIsRecorded` pass (1,576 distinct states); `NeverAdHocFired` fails (non-vacuity) |
+| `hook-dl-slot` | `hook-only` with `TtlFromSlot` | `FiredIsLive` fails (a webhook at time 3 or later gets deadline 3: dead on arrival) |
+| `hook-rotate` | `hook-only` with `Rotate` | `HookRuns` fails (the delivery queued under the old key is never run: the documented rule that rotating drops queued deliveries, which `kith schedule key --rotate` says), `AnswerIsRecorded` passes; `NeverUnauthorized` fails (non-vacuity) |
+
+Not modelled: the proof itself (`authorized`: Bearer or HMAC), the hook lookup and the scan for a hook in two agents (unit tests in
+`hook_keys_tests.rs`), the `rev` digest of `schedule.hooks`, and the cloud's queue.
+
+`schedule.hooks`: `rev` hashes the sealed record of EVERY job of a hook (not only the first), so drift or a missing record always changes `rev`
+when it appears; the drift `problems` (they need key reads) are listed only on a `changed` answer. Every error of the call (an unreadable
+jobs.json, an unmounted folder, a closed vault, a failed read) starts `unknown:`; the relay keeps its last list on any error. The daemon reads the
+master key for it only when a `routine-webhook/` record exists (it is polled every minute). `schedule.fire` by hook tries only this Mac's jobs, in file
+order, and passes over a paused one like an ignored one (`paused` is the answer only when every job that answered was paused).
 
 ## M4-3 requirements (the architect's list; the row that fails without each)
 
@@ -148,8 +183,9 @@ minute tick.
    `claim-no-may` (passes: `RevokedNeverStarts` holds without the claim's may check).
 6. **Deadline:** a timed slot gets its next slot; a run-now or webhook fire gets the earlier of the job's next slot
    after now and now + TTL (a job with no timed trigger gets the TTL); the deadline is checked at the claim only
-   (`claims.rs:350`). The model has no TTL: its ad hoc deadline is the next slot after the clock. Rows: `dl-from-slot`
-   (`FiredIsLive`: a run-now at time 2 gets deadline 2), `no-deadline` (`DeadlineExpires`).
+   (`claims.rs:350`). The base model's TTL (`MaxNow + P`) is never reached, so its ad hoc deadline is the next slot after the clock; row 2
+   has a real one. Rows: `dl-from-slot` (`FiredIsLive`: a run-now at time 2 gets deadline 2), `no-deadline` (`DeadlineExpires`),
+   `hook-dl-slot` (`FiredIsLive` with no timed trigger).
 7. **Rows:** every timed decision keeps a row with its reason, and a slot missed past the window (or passed by a
    later catch-up) gets `skipped:missed`, per slot or as one span row. Rows: `no-record` (`DueGetsRow`), `no-missed`
    (`WatermarkRows`), `no-missed-live` (`DueGetsRow`: the core is down from 0 to 6 and neither slot gets a row).
@@ -351,7 +387,8 @@ The two "cancel in a second transaction" variants, run against every property (n
 - *Fairness of `RunnerCancelAny` (`RunnerCancel`, `RunnerGiveUp`):* it has none. `TurnsEnd` holds through `Expire`'s strong fairness, but nothing checks that a redeemed turn is cancelled rather than expired.
 - *Not modelled (adopt):* core reconcile step 5's requeue of a claim whose process is gone (`HostAdopt`'s any-time requeue over-approximates it). The out-of-usage keep path re-begins a running turn by the same id inside the actor, so a paused job's running turn can continue on the backup account; deliberate per rule 5.
 
-**Sync commit (routines P1 package B):** `4f49d6b12bab94fb9d70d1fb0099a2f3469954f4`: adds `schedules/chain.rs` (interval chain read in `claim_tx`), `settings_of` timeout, `schedule.put` triggers; `Fire.tla` row 1 (`IntervalMode`), rows `int*`; the old table is unchanged (smoke rows as before, `fixed` 639,988 states). Previous sync: `9ef9e01c75c8591f5254a34553526753c1702743` (#1052's last code commit, the architect-review fixes, after #1047 and #1044; its later commits only move this line and merge rust-rebuild; M4-5 re-sync, architect MUST 6 of
+**Sync commit (routines P1 package C):** `fa89dc2f512d4867203fbed82903ddeeec8b7492` (its later commits only move this line and fix CI). Adds `schedules/hook_keys.rs` (the hook id, `schedule.key`, `schedule.hooks`, the hook lookup), `hooks.rs` `call` by hook, `edit.rs` mint and delete of keys. `Fire.tla` row 2 (`NoTimed`, `TTL`, `TtlFromSlot`, `Rotate`, the variable `kv`, `Rotation`, an `unauthorized` answer), rows `hook-only`, `hook-dl-slot`, `hook-rotate` and their two non-vacuity rows; the old table is unchanged (`fixed` 639,988 states, `int` 84,430, `hook` 30,722, `hook-busy-row` 37,698; the whole table runs on CI). The drift list needs no new file: `hook_keys.rs` is under `core/runtime/src/schedules`.
+Previous sync (package B): `4f49d6b12bab94fb9d70d1fb0099a2f3469954f4`: adds `schedules/chain.rs` (interval chain read in `claim_tx`), `settings_of` timeout, `schedule.put` triggers; `Fire.tla` row 1 (`IntervalMode`), rows `int*`; the old table is unchanged (smoke rows as before, `fixed` 639,988 states). Previous sync: `9ef9e01c75c8591f5254a34553526753c1702743` (#1052's last code commit, the architect-review fixes, after #1047 and #1044; its later commits only move this line and merge rust-rebuild; M4-5 re-sync, architect MUST 6 of
 package F. Read: #1033 (kith-sched `tick.lock`), #1039 (the step: host.lock, tick.lock, anchor, live run), #1042 (per-job
 rollback hand-back), #1043 (gate condition 5), #1044 (cron turns as `kith-sched run-turn` with `claim.attach`).
 `Fire.tla`: the base job is a cron job (`Cron`): its turns are claimed for any person, the keep path is a routine's only,
