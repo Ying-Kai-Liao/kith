@@ -88,6 +88,9 @@ pub mod roles;
 mod roles_props;
 #[cfg(test)]
 mod roles_tests;
+mod member_reads;
+#[cfg(test)]
+mod member_reads_tests;
 mod room_member;
 #[cfg(test)]
 mod room_member_tests;
@@ -364,6 +367,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match room_member::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match member_reads::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

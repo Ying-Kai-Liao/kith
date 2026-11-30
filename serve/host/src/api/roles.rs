@@ -246,7 +246,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         // Checked by their own handlers, or about no chat at all.
         "hello" | "projects" | "linkCode" | "scheduleMessages" | "startChat" | "callAccept" | "callDecline"
         | "callGreet" | "createBotInvite" | "revokeBotInvite" | "revokeBot" | "myBots" | "setBotLimits"
-        | "resolveCitation" | "myRooms" | "leaveRoom" => {}
+        | "resolveCitation" | "myRooms" | "leaveRoom" | "memberFeed" | "agentCard" | "myUsage" => {}
         // A card or message names its chat only through the entry.
         "respondPermission" | "react" | "editHandoff" | "keepConversation" => {
             let id = b["entryId"].as_str().unwrap_or_default();
@@ -372,7 +372,7 @@ pub fn may_see_summary(person: Option<&str>, audience: &str) -> bool {
 
 /// Drops the thread summary from the row of entry `e` (an entry as JSON) unless `person` may see it; the audience
 /// itself is never sent to an invited person.
-fn hide_foreign_summary(person: &str, e: &mut Value) {
+pub(super) fn hide_foreign_summary(person: &str, e: &mut Value) {
     // Who prompted an entry is the owner's to see (`prompter`): every entry an invitee is shown comes through here.
     crate::prompter::strip(e);
     let Some(thread) = e["data"]["thread"].as_object_mut() else { return };
@@ -448,6 +448,12 @@ fn was_approver(e: &Value, me: &str) -> bool {
     e["kind"] == "permission" && e["data"]["formerApprovers"].as_array().is_some_and(|l| l.iter().any(|p| p == me))
 }
 
+/// Whether the permission entry `e` names `me` to answer it, now or before its approver changed: the one rule behind the
+/// events a card sends its named person and the "Your turn" asks of `memberFeed` (`api/member_reads.rs`).
+pub(super) fn names_to_answer(store: &Store, me: &str, e: &Value) -> bool {
+    was_approver(e, me) || card_of(store, e).is_some_and(|c| c.answerable_by.as_deref() == Some(me))
+}
+
 /// The group room an event is about, when it is one's.
 fn room_of_event(store: &Store, kind: &str, v: &Value) -> Option<String> {
     let id = match kind {
@@ -501,8 +507,7 @@ fn route(access: &dyn Authority, store: &Store, who: Option<&str>, ids: &[String
     // (who then can't answer it, so it leaves their Needs-you list).
     if let Some(me) = who
         && kind == "entry"
-        && (was_approver(&v["entry"], me)
-            || card_of(store, &v["entry"]).is_some_and(|c| c.answerable_by.as_deref() == Some(me)))
+        && names_to_answer(store, me, &v["entry"])
     {
         let mut v = shape_bot(v);
         hide_foreign_summary(me, &mut v["entry"]);
