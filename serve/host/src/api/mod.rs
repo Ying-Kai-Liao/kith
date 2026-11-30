@@ -58,6 +58,7 @@ pub(crate) mod native_export;
 #[cfg(unix)]
 mod native_guard_tests;
 mod peers;
+pub(crate) mod person_agents;
 mod person_chats;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
@@ -69,6 +70,9 @@ mod peers_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod person_agents_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod person_chat_tests;

@@ -16,6 +16,7 @@ mod devices;
 mod entries;
 mod memory;
 mod model;
+mod pc_agents;
 mod peers;
 mod people;
 mod person_chats;
@@ -30,6 +31,7 @@ mod threads;
 
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
 pub use cards::{Answered, Card, CardState, NewCard, Opened};
+pub use contacts::PcContact;
 #[cfg(test)]
 pub use conversations::RoomQueue;
 pub use conversations::{Charge, ConvState, Conversation, EndedWhy};
@@ -38,6 +40,7 @@ pub use devices::{Device, DeviceSource, PushTicket, Scope};
 pub use model::{AgentName, Permission};
 pub use model::{BotConfig, BotKind, BotRow, Entry, EntryKind, Lane, ReadScope, is_person_message, lane_key};
 pub use model::{native_ids, native_refusal};
+pub use pc_agents::{ASK as PC_ASK, PcAgent, PcRun, WORK as PC_WORK};
 pub use peers::{PeerIn, PeerOut};
 pub use people::{Invite, Membership, PersonRow};
 pub use person_chats::{BAD as PC_BAD, OK as PC_OK, PcMessage};

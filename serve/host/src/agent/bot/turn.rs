@@ -549,6 +549,14 @@ impl Actor {
         } else {
             Ok(final_text.clone())
         });
+        // The reply of a run an @ started in a person chat goes there (`api::person_agents`): the model's own final text,
+        // not a files summary, and only when the turn ended well.
+        crate::api::person_agents::turn_done(
+            &self.hub,
+            &self.lane,
+            self.turn,
+            final_text.as_deref().filter(|_| !stopped && !failed && stop_reason == "end_turn"),
+        );
         self.hub.set_task_status(&self.lane, TaskState::after_turn(stopped, failed, &stop_reason));
         if done.is_err() {
             self.writer_prompt_failed();
