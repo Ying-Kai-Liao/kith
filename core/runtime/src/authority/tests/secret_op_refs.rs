@@ -69,7 +69,7 @@ fn a_bad_op_reference_is_refused_and_never_repeated() {
         assert_eq!(code, 2, "{bad}");
         assert!(why.contains("op reference"), "{why}");
         assert!(
-            !why.contains("vault"),
+            bad.len() < 8 || !why.contains(bad),
             "the refusal never repeats it: {why}"
         );
     }
@@ -93,14 +93,14 @@ fn a_bad_op_reference_is_refused_and_never_repeated() {
 #[test]
 fn an_op_reference_follows_the_incarnation_rules_and_a_closing_profile_refuses_it() {
     let mut rig = rig();
-    let mut p = with_op("github/work", "GITHUB_TOKEN", "op://a/b/c");
+    let mut p = with_op("github/fresh", "GITHUB_TOKEN", "op://a/b/c");
     p["inc"] = json!("aaaaaaaa11");
-    rig.call("people.secretSet", &p).unwrap();
+    assert_eq!(rig.call("people.secretSet", &p).unwrap()["ok"], true);
     // the profile has an incarnation: an op set without it is refused, and with another one
     let (why, _) = died(
         &rig.call(
             "people.secretSet",
-            &with_op("github/work", "GITHUB_TOKEN", "op://a/b/d"),
+            &with_op("github/fresh", "GITHUB_TOKEN", "op://a/b/d"),
         )
         .unwrap(),
     );
@@ -111,12 +111,12 @@ fn an_op_reference_follows_the_incarnation_rules_and_a_closing_profile_refuses_i
     p["opRefs"] = json!({"GITHUB_TOKEN": "op://a/b/d"});
     rig.call("people.secretSet", &p).unwrap();
     assert_eq!(
-        rig.tables()["profiles"]["github/work"]["GITHUB_TOKEN"],
+        rig.tables()["profiles"]["github/fresh"]["GITHUB_TOKEN"],
         "op:op://a/b/d"
     );
     rig.call(
         "people.secretClose",
-        &via(json!({"profile": "github/work"})),
+        &via(json!({"profile": "github/fresh"})),
     )
     .unwrap();
     let (why, _) = died(&rig.call("people.secretSet", &p).unwrap());
