@@ -1122,6 +1122,10 @@ def cmd_connectors_prune(args):
     if [a for a in args if a != '--json']:
         jfail('connectors prune [--json]', as_json, 2)
     catalog, why = host_catalog()
+    if catalog is None:   # nothing to decide, and nothing may be created (a doctor run on an unmigrated home changes nothing)
+        print(json.dumps({'pruned': [], 'skipped': f'catalog unknown: {why}'}) if as_json
+              else f'nothing pruned: catalog unknown: {why}')
+        return
     auth, in_core = load_for_write()
     if not is_owner(auth, acting(auth)):
         die("connectors prune is the owner's", 2)
