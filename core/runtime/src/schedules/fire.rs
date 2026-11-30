@@ -276,6 +276,14 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
         // Nothing was written yet: the caller drops the transaction and reads the file again.
         return Ok(Outcome::Stale);
     }
+    // A timed interval slot must still be what the planner says under the definition just synced (one read, here, with the
+    // planner's own starting point): otherwise the plan was made for an interval or a history that is gone.
+    if let (Some(slot), Some(job)) = (f.slot, sync::job_in(tx, agent, f.job)?)
+        && kind_of(slot) == Kind::Timed
+        && !chain::plan_agrees(tx, f, &job.def, slot, seen)?
+    {
+        return Ok(Outcome::OffChain);
+    }
     if let Some(m) = f.missed {
         record_missed(tx, f, m)?;
     }
@@ -314,14 +322,6 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
             outcome,
             turn: turn.and_then(|t| t.parse().ok()),
         });
-    }
-    // A timed interval slot must still be the next point of the chain under the definition just synced (one read of the
-    // chain, here, not a read before and a re-check): otherwise the plan was made for an interval or a history that is gone.
-    if kind == Kind::Timed
-        && let (Some(job), Some(slot_ms)) = (job.as_ref(), ms_of_slot(slot))
-        && !chain::on_the_chain(tx, agent, f.job, &job.def, slot_ms, f.now)?
-    {
-        return Ok(Outcome::OffChain);
     }
     (f.after)(Step::Row)?;
 
@@ -502,14 +502,14 @@ pub(super) fn fire_event(core: &mut Core, f: &Fire<'_>, event: &Value) -> Result
 }
 
 /// What the tick works out for one job before any transaction.
-struct Plan {
-    fire: Option<i64>,
-    missed: Option<Missed>,
+pub(super) struct Plan {
+    pub fire: Option<i64>,
+    pub missed: Option<Missed>,
 }
 
 /// Rule 9: of the slots due in `(wm, now]`, only the latest inside the catch-up window fires; the others, and any older
 /// than the window, are one `missed` span. Cut to whole minutes by the caller.
-fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
+pub(super) fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
     let window = now - CATCH_UP_MS;
     let (mut count, mut first, mut last, mut more) = (0usize, 0i64, 0i64, false);
     let mut note = |slot: i64| {
@@ -560,7 +560,7 @@ fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
     Plan { fire, missed }
 }
 
-fn floor_minute(ms: i64) -> i64 {
+pub(super) fn floor_minute(ms: i64) -> i64 {
     ms.div_euclid(TICK_MS) * TICK_MS
 }
 
@@ -630,7 +630,7 @@ pub(super) fn settle(
 /// Where a trigger counts from: a cron from the watermark of this Mac; an interval from its job's last timed slot (any
 /// row, whatever it decided) or, for one that never had a slot, from when the job itself was first indexed. The watermark
 /// moves a tick at a time, so an interval counted from it would never come due.
-fn counts_from(
+pub(super) fn counts_from(
     conn: &rusqlite::Connection,
     a: &str,
     job: &str,
@@ -916,6 +916,19 @@ pub(super) fn tick(
                 // Said, but it holds nothing: if the plan and the chain ever disagreed for good, every tick would say so
                 // and the watermark of every other job on this Mac would stand still.
                 off_chain = true;
+                // Counted as a failing tick like any other: after STUCK_TICKS the slot gets a `skipped:error` row, which is
+                // where the chain counts from next. Whatever it answers, it holds nothing.
+                if let Err(e) = note_failure(
+                    core,
+                    &a.agent,
+                    &w.job,
+                    w,
+                    "the interval's chain moved while the slot was planned",
+                    now,
+                    STUCK_TICKS,
+                ) {
+                    problems.push(json!({"agent": a.agent, "job": w.job, "error": e.to_string()}));
+                }
                 problems.push(json!({"agent": a.agent, "job": w.job, "error": "the interval's chain moved while the slot was planned; planned again next tick"}));
             }
             Ok(Outcome::Unavailable) => {

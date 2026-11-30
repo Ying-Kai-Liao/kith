@@ -2023,3 +2023,36 @@ fn the_runs_time_limit_is_the_jobs_own_else_the_imported_routines() {
     let none = json!({"id": "a", "cron": "0 8 * * *"});
     assert!(super::fire::settings_of(&none).get("timeout").is_none());
 }
+
+/// Rollback then step again: the rollback leaves the job's older timed rows, and the re-import writes a fresh anchor. The plan
+/// counts from the anchor; the check in the transaction runs the same planner, so the anchor slot fires and is not off a
+/// chain counted from the old row.
+#[test]
+fn an_interval_routine_stepped_again_after_a_rollback_fires_at_its_anchor() {
+    let mut r = Rig::new();
+    let next = at(2026, 11, 3, 9, 30);
+    r.jobs(
+        "mel",
+        &json!([routine_job(
+            "every",
+            &json!({"type": "interval", "every": 3600}),
+            Some(next)
+        )]),
+    );
+    r.tick(at(2026, 11, 3, 8, 0));
+    // An older row of the first life of the job, off the anchor's chain (08:17 + k hours never reaches 09:30).
+    r.core
+        .conn()
+        .execute(
+            "INSERT INTO sched_fires (agent, job, slot, outcome, turn_id, at) VALUES ('mel', 'every', ?1, 'skipped:old', NULL, 0)",
+            [super::slot_of_ms(at(2026, 11, 3, 7, 17)).unwrap()],
+        )
+        .unwrap();
+    r.set_wm(at(2026, 11, 3, 8, 0));
+    assert_eq!(fired(&r.tick(next)), ["every"]);
+    assert!(
+        r.rows("every")
+            .iter()
+            .any(|row| row.0.starts_with("2026-11-03T09:30"))
+    );
+}

@@ -115,9 +115,9 @@ for the latest of the others (`IPlan`).
 
 Architect Q3: the code is "one read of the chain inside `claim_tx`", not a read before plus a re-check. Core calls are serialized
 (`with_core`) today, so the stale case cannot happen yet; the row guards the day they are not. The model's "txn" tick plans in
-the transaction, the effect of `Stale` followed by the next tick's plan. Window and missed rows follow the grid rows (`Window`,
+the transaction, the effect of `OffChain` followed by the next tick's plan. That equivalence covers the safety rows (`OncePerPeriod`, `AtMostOncePerSlot`); for liveness (`DueGetsRow`) it rests on the code being the planner itself (tests `an_interval_routine_stepped_again_after_a_rollback_fires_at_its_anchor`, `an_interval_slot_off_the_chain_is_stale_and_writes_nothing`). Window and missed rows follow the grid rows (`Window`,
 `MissedRows`); `WatermarkRows` is not a property of interval mode. Not modelled: `once` (one slot; the refusal of a past one is
-a unit test), the anchor of an imported routine's first plan (`chain.rs` does not look at it), the interval's rounding up to the
+a unit test), the interval's rounding up to the
 minute tick.
 
 ## M4-3 requirements (the architect's list; the row that fails without each)
@@ -181,7 +181,7 @@ M4-3 is `core/runtime/src/schedules/fire.rs` (with `sync.rs`, the index). The ta
 | Model action | Code |
 |---|---|
 | `TickFresh`, `TickStale` | `schedules::fire::tick`: reads the clock and the watermark, settles each agent's index, plans each job (`plan`: the latest due slot in the window fires, the rest are one `missed` span), fires, moves the watermark in the last fire's transaction. A clock read before the transaction is the stale case |
-| `IntervalTick`, `PlanRead`, `FirePlan` (interval mode) | `fire::counts_from` (an interval counts from the job's newest timed row, else `first_seen`) and `plan` before the transaction; in `fire_with`, `chain::on_the_chain` reads the chain ONCE, inside `claim_tx`, under the definition `sync_in` just wrote, and a timed interval slot that is not the next point of it is `Outcome::OffChain` (nothing written, the watermark is not held, the next tick plans again). `IntervalRead = "txn"` is that; `"before"` is the code without `chain.rs` (a plan made before the transaction fires with no re-check) |
+| `IntervalTick`, `PlanRead`, `FirePlan` (interval mode) | `fire::counts_from` (an interval counts from an unused anchor, else the job's newest timed row of any outcome, else `first_seen`) and `plan` before the transaction; in `fire_with`, `chain::plan_agrees` runs the SAME `counts_from` and `plan` once more inside `claim_tx`, under the definition `sync_in` just wrote, before `record_missed`, and requires the same fire slot and missed span: otherwise `Outcome::OffChain` (nothing written, the watermark not held, counted through `note_failure` so after 3 ticks the slot gets a `skipped:error` row, which the chain counts from next). `IntervalRead = "txn"` is that; `"before"` is the code without `chain.rs` |
 | `FireOne` | `fire::fire` / `fire_in`: one `claim_tx` over `sched_fires` (unique per agent, job, slot) and the turn, steps 1-7 in the module header |
 | `AdHocFire` | `fire::run_now` and the webhook entry, `manual:<id>` / `event:<id>` slots, the answer to the caller (`Outcome::Busy` writes no key) |
 | `Edit`, `CancelPaused` | `sync::sync_in` (re-index on a hash change, `cancel_in` on every write with `paused`), `index` / `read_jobs` in `schedules/mod.rs` |
