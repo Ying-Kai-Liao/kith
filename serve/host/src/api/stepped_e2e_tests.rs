@@ -637,7 +637,14 @@ async fn a_stepped_mac_with_the_switch_off_works_from_invite_to_rollback() {
     .await
     .unwrap();
     assert_eq!(done["saved"]["profile"], "grok/home", "{done}");
-    assert_eq!(w.keychain()["kith/grok/home#GROK_WEBHOOK_KEY"], json!(value), "the stand-in Keychain has the key");
+    // a new account's items carry its incarnation: kith/grok/home@<inc>
+    let kc = w.keychain();
+    let item = kc
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| k.starts_with("kith/grok/home@") && k.ends_with("#GROK_WEBHOOK_KEY"));
+    assert_eq!(item.map(|(_, v)| v.clone()), Some(json!(value)), "the stand-in Keychain has the key");
     let keys = call(r, &Caller::Local, "listKeys", json!({})).await.unwrap().to_string();
     assert!(keys.contains("grok/home") && keys.contains("grok/work"), "{keys}");
     assert!(!keys.contains(&value), "the list carries no value");
