@@ -142,6 +142,10 @@ extension AccountStore {
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if DemoScreens.isInvitee {
+            seedInvitee(accounts, store, now: now)
+            return accounts
+        }
         func bot(_ id: String, _ name: String, kind: String = "agent", status: String = "idle", unread: Int = 0,
                  last: String? = nil, minutesAgo: Int64 = 5, members: [String] = [], pinned: Bool = false,
                  avatar: String = "auto", lanes: [String] = []) -> Bot? {

@@ -67,6 +67,7 @@ enum ThreadFeed {
     /// not the owner's (the host stores it as a user entry).
     static func authorKey(_ e: Entry) -> String {
         if e.isRoomBotPost { return "bot:\(e.data.roomBot?.botId ?? "")" }
+        if e.promptSource() == .others { return "prompt:\(e.resolvedPrompter()?.name ?? e.resolvedPrompter()?.kind ?? "")" }
         return e.kind == "user" ? "user" : e.kind == "agent" ? "agent:\(e.data.author ?? "")" : e.kind
     }
 

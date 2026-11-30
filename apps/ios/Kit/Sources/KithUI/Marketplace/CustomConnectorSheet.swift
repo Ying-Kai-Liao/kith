@@ -16,6 +16,9 @@ struct CustomConnectorSheet: View {
     @State private var config = ""
     @State private var saving = false
     @State private var error: String?
+    /// Set once the connectors are added (and signed in), so the owner picks who uses them.
+    @State private var grants: ConnectorGrantStore?
+    @State private var addedTitle = ""
 
     private var ready: Bool {
         mode == .config
@@ -26,14 +29,20 @@ struct CustomConnectorSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             ModalHeader("Custom connector") {
-                if saving {
+                if grants != nil {
+                    IconButton("Done", systemImage: "checkmark") { dismiss() }
+                } else if saving {
                     Spinner()
                 } else {
                     IconButton("Add", systemImage: "plus") { save() }
                         .disabled(!ready)
                 }
             }
-            form
+            if let grants {
+                WhoCanUseIt(title: addedTitle, store: grants)
+            } else {
+                form
+            }
         }
         .background(Palette.background)
     }
@@ -78,7 +87,10 @@ struct CustomConnectorSheet: View {
                 }
             }
             if let error {
-                CardSection { Text(error).foregroundStyle(Palette.danger) }
+                CardSection {
+                    Text(error).foregroundStyle(Palette.danger)
+                    if !saving { Button("Retry") { save() }.buttonStyle(.secondary) }
+                }
             }
         }
         .textFieldStyle(.plain)
@@ -106,7 +118,9 @@ struct CustomConnectorSheet: View {
                 for c in added where c.needsSignIn {
                     try await signIn.signIn(c.id)
                 }
-                dismiss()
+                await model.refreshPlugins()
+                addedTitle = added.count == 1 ? added[0].name : "These connectors"
+                grants = ConnectorGrantStore(ids: added.map(\.id))
             } catch {
                 self.error = error.localizedDescription
             }

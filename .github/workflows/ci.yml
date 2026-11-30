@@ -592,6 +592,7 @@ jobs:
               Schedules tick.lock check (kith-sched holds sched/tick.lock across read, decide, record, save; a held lock starts nothing)|kernel/tests/kith-sched-tick-lock-check
               Schedules run-turn check (kith-sched run-turn: start()'s env, the claim's check-and-set before the engine, no state.json, no tick.lock)|kernel/tests/kith-sched-run-turn-check
               Grants check (connectors and skills as grants on an agent)|kernel/tests/kith-grants-check
+              Prune check (kith-auth connectors prune takes back grants of connectors the host dropped, never on an unknown catalog)|kernel/tests/kith-auth-prune-check
               Agent allow check|kernel/tests/kith-agent-allow-check
               Agent deny secrets check|kernel/tests/kith-agent-deny-secrets-check
               Trusted allow check|kernel/tests/kith-trusted-allow-check

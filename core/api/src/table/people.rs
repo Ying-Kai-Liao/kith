@@ -214,6 +214,12 @@ pub(super) const ROWS: &[Method] = &[
                 &["--via"],
                 "The agent whose membership the run rides on (a helper call).",
             ),
+            flag(
+                "room",
+                "string",
+                &["--room"],
+                "A group room the person sits in: one who is not on the agent is answered as the room's reader when the owner gave them the agent there (`people.roomGrant`), else refused with `room.reader` for a turn the owner started.",
+            ),
             sw(
                 "takeOnce",
                 &["--take-once"],
@@ -487,6 +493,40 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "agent-access"],
     ),
     people(
+        "people.roomGrant",
+        "Let a person use an agent in one group room (or, with --rm, no longer): they may start a turn of it there, answered as the room's reader, and get nothing of it anywhere else. Owner only; a revoke of the person ends it at once and an undo gives it back. Adding twice and removing what is not there change nothing; the owner and a bot are refused.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("person", "string", true, "The person."),
+            pos("room", "string", true, "The room."),
+            sw("remove", &["--rm"], "No longer."),
+            flag(
+                "budget",
+                "string",
+                &["--budget"],
+                "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "room-grant"],
+    ),
+    people(
+        "people.agentGroups",
+        "What the owner's turn of an agent does in a group with someone who lacks the agent: `keep` (the default) runs it at the owner's level, shaped as a room's turn, `drop` narrows it to the room's reader answer. With no value, says what it is now. Owner only.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("value", "string", false, "`keep` or `drop`."),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "agent-groups"],
+    ),
+    people(
         "people.budgets",
         "A monthly budget in dollars for each person on an agent, as `kith-auth budgets AGENT --json` has them (null for none; the `*` row is left out). A budget is set or cleared with `people.grant --budget` (an empty one clears it).",
         &[
@@ -601,6 +641,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The profile, `<service>/<account>`.",
             ),
             caller("vars", "[string]", "The names of the variables stored."),
+            caller(
+                "opRefs",
+                "{string}",
+                "Variables that read a 1Password reference instead of a Keychain item: `{VAR: \"op://vault/item/field\"}`, recorded as `op:op://vault/item/field` (read by `op read` when a run starts, with the token of the profile `onepassword/default`). Each is `op://` and three or four non-empty parts with no whitespace, at most 512 bytes; a variable is in `vars` or here, not both, and `vars` may be empty when this is set. A pointer, not a value: nothing goes to the Keychain, and a variable that was a Keychain one leaves its item until the account is deleted. The incarnation rules of `inc` apply as for `vars`.",
+            ),
             flag(
                 "grant",
                 "string",

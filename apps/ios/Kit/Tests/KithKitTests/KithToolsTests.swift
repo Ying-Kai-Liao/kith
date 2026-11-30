@@ -36,3 +36,16 @@ import Testing
     #expect(rows[0].connected == ["coder"])
     #expect(rows[1].connected.isEmpty)
 }
+
+@Test func aStatusIsOneWordForTheRowAndHoldersComeFromTheAvailableList() throws {
+    let json = """
+    {"connectors":[{"name":"a","status":"ok"},{"name":"b","status":"signed out"},
+      {"name":"c","status":"missing secrets","missing":["K"]},{"name":"d","status":"no such profile"}]}
+    """
+    let tools = try JSONDecoder().decode(KithAgentTools.self, from: Data(json.utf8))
+    #expect(tools.connectors.map(\.statusWord) == ["Ready", "Signed out", "Needs a key", "Gone"])
+    let rows = [KithAvailableConnector(name: "notion", connected: ["coder", "nova"]), KithAvailableConnector(name: "x")]
+    #expect(rows.holders(of: "notion") == ["coder", "nova"])
+    #expect(rows.holders(of: "x").isEmpty)
+    #expect(rows.holders(of: "missing").isEmpty)
+}

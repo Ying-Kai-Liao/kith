@@ -146,6 +146,8 @@ enum Queued {
         text: String,
         /// A different subject: goes as a turn of its own instead of joining the messages around it.
         alone: bool,
+        /// The work item the owner sent it to; messages to different items are different turns.
+        topic: Option<String>,
         acc: writer::Accept,
     },
     Group(GroupTurn, writer::Accept),
@@ -197,6 +199,8 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         start_entries: Vec::new(),
         project_turn: None,
         turn: None,
+        topic_lane: None,
+        next_topic: None,
         off_lane: None,
         off_turn: None,
         queue: VecDeque::new(),
@@ -402,6 +406,10 @@ struct Actor {
     /// for a turn that isn't a person's message to an hq agent.
     project_turn: Option<hq::ProjectTurn>,
     turn: Option<i64>,
+    /// The lane the running turn's work item is set under in the hub (`Hub::set_turn_topic`), so it is cleared with the turn.
+    topic_lane: Option<Lane>,
+    /// The topic of the turn about to start when no message says it (a routine run's job), taken by `start_turn_inner`.
+    next_topic: Option<String>,
     /// Where the agent may start a turn of its own (see `offturn`): the lane of the last turn on `turn_session`, none
     /// when that was a room, an ask or a routine.
     off_lane: Option<Lane>,
@@ -602,6 +610,7 @@ impl Actor {
             self.tend_room();
         }
         self.files.cancel();
+        self.end_turn_topic();
         self.complete_group(Err(anyhow!("bot shut down")));
         if let Some(c) = self.conn.take() {
             c.acp.kill().await;

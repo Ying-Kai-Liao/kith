@@ -12,6 +12,43 @@ use crate::store::{Lane, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The projects hq knew when a turn last asked, so the store's insert (which can't ask) can name a new topic's project.
+static KNOWN: std::sync::Mutex<Vec<Project>> = std::sync::Mutex::new(Vec::new());
+
+/// Remembers the projects of the owner's hq (never an invitee's shared subset).
+pub fn remember(known: &[Project]) {
+    if let Ok(mut k) = KNOWN.lock() {
+        k.clone_from(&known.to_vec());
+    }
+}
+
+/// The first remembered project `text` mentions.
+pub fn guess(text: &str) -> Option<String> {
+    let known = KNOWN.lock().ok()?;
+    mentioned(&candidates(&known), text).into_iter().next()
+}
+
+/// Fills the remembered list from hq at host start, so a topic made before the first owner turn still names its project.
+pub async fn prime() {
+    remember(&crate::agent::hq::projects_soon().await);
+}
+
+/// The `owner/repo` of the project's GitHub remote, when hq knows the project and it has one.
+pub fn repo_of(id: &str) -> Option<String> {
+    let known = KNOWN.lock().ok()?;
+    known.iter().find(|p| p.id == id).and_then(|p| p.remotes.iter().find_map(|r| github_repo(r)))
+}
+
+/// `owner/repo` of a GitHub remote, ssh (`git@github.com:o/r.git`) or https.
+fn github_repo(remote: &str) -> Option<String> {
+    let rest = remote.split_once("github.com").map(|(_, r)| r.trim_start_matches([':', '/']))?;
+    let mut parts = rest.trim_end_matches('/').splitn(3, '/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    // GitHub names are case-insensitive: a pasted URL and the clone's remote key one topic.
+    (!owner.is_empty() && !repo.is_empty()).then(|| format!("{owner}/{repo}").to_lowercase())
+}
+
 /// A thread's current project set moves again (by inference) only after this many messages of staying.
 const COOLDOWN: u32 = 3;
 
@@ -300,6 +337,22 @@ pub fn correct(store: &Store, lane: &Lane, projects: Vec<String>) -> (State, Opt
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_known_projects_are_filled_from_hq_before_any_owner_turn() {
+        let site = Project {
+            id: "primed-site".into(),
+            remotes: vec!["https://github.com/acme/primed.git".into()],
+            ..Project::default()
+        };
+        crate::agent::hq::remember_projects(&[site]);
+        prime().await;
+        assert_eq!(guess("work on primed-site today").as_deref(), Some("primed-site"));
+        assert_eq!(repo_of("primed-site").as_deref(), Some("acme/primed"));
+        assert_eq!(github_repo("git@github.com:acme/site.git").as_deref(), Some("acme/site"));
+        assert_eq!(github_repo("https://github.com/Acme/Site").as_deref(), Some("acme/site"));
+        assert_eq!(github_repo("https://example.com/x/y"), None);
+    }
+
     use super::*;
 
     fn project(id: &str, paths: &[&str]) -> Project {
