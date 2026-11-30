@@ -580,7 +580,7 @@ pub async fn set_setting(agent: &str, setting: &str, value: &str, extra: &[&str]
     }
 }
 
-/// The argv of `set_setting`: exactly the line a person types, `kith <agent> set <setting> <value> [--model M] --json`.
+/// The words of `set_setting`: exactly the line a person types, `kith <agent> set <setting> <value> [--model M] --json`.
 fn set_setting_args<'a>(agent: &'a str, setting: &'a str, value: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec![agent, "set", setting, value];
     args.extend_from_slice(extra);
@@ -663,6 +663,53 @@ pub async fn schedule(agent: &str, id: &str, op: &str) -> Result<InfoRun> {
     let person = job["person"].as_str().filter(|p| !p.is_empty());
     run_as(&bin, &["schedule", op, agent, id], None, LIST_TIMEOUT, person).await?;
     Ok(refill(agent, true).await)
+}
+
+/// `kith schedule add <agent> <args…> --json`: creates a job, or with `id` replaces that one (a missing id is created).
+/// `args` is everything after the agent but the id and `--json` (the caller built and validated it). The person is
+/// never the caller's: a new job runs as the owner, an edit keeps the job's own person as kith-info reads it now.
+/// Returns the saved job's id (as kith-sched printed it) and the info read back from hq.
+pub async fn schedule_add(agent: &str, args: &[String], id: Option<&str>) -> Result<(Option<String>, InfoRun)> {
+    let Some(bin) = tokio::task::spawn_blocking(bin).await? else {
+        bail!("{}", missing());
+    };
+    let mut person = None;
+    if let Some(id) = id {
+        let info = refill(agent, true).await.info.map_err(|e| anyhow!("can't read {agent}'s schedules: {e}"))?;
+        person = info["schedules"]
+            .as_array()
+            .and_then(|jobs| jobs.iter().find(|j| j["id"].as_str() == Some(id)))
+            .and_then(|job| job["person"].as_str())
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned);
+    }
+    let mut words: Vec<&str> = vec!["schedule", "add", agent];
+    words.extend(args.iter().map(String::as_str));
+    if let Some(id) = id {
+        words.extend(["--id", id]);
+    }
+    words.push("--json");
+    let out = run_as(&bin, &words, None, LIST_TIMEOUT, person.as_deref()).await?;
+    let saved = serde_json::from_str::<Value>(out.trim())
+        .ok()
+        .and_then(|v| v["job"]["id"].as_str().map(str::to_owned))
+        .or_else(|| id.map(str::to_owned));
+    Ok((saved, refill(agent, true).await))
+}
+
+/// `kith schedule log <agent>[/<id>] --json`: the `runs` list as kith-sched printed it, the last `limit` of it.
+pub async fn schedule_log(agent: &str, id: Option<&str>, limit: usize) -> Result<Vec<Value>> {
+    let Some(bin) = tokio::task::spawn_blocking(bin).await? else {
+        bail!("{}", missing());
+    };
+    let target = id.map_or_else(|| agent.to_owned(), |id| format!("{agent}/{id}"));
+    let out = run(&bin, &["schedule", "log", &target, "--json"], None, LIST_TIMEOUT).await?;
+    let v: Value = serde_json::from_str(out.trim()).with_context(|| "`kith schedule log` didn't print JSON")?;
+    let mut runs = v["runs"].as_array().cloned().unwrap_or_default();
+    if runs.len() > limit {
+        runs.drain(..runs.len() - limit);
+    }
+    Ok(runs)
 }
 
 /// Runs kith for `agent`. A caller that finds a run in flight waits for it and takes its answer (a refresh asked

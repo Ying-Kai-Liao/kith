@@ -116,6 +116,28 @@ that is not a kith agent and one whose agent kith no longer lists add nothing.
 Sorted by agent, then job id. `errors` names a bot whose info failed or whose info has `errors.schedules` (`{}` when
 none); `fetchedAt` is the oldest read. Pause, resume, run and remove stay `kithSchedule`.
 
+## `kithScheduleSave { botId, id?, task, cron?, tz?, draft?, name?, timeout?, model?, effort?, harness? }`
+
+Creates or edits one Kith schedule: `kith schedule add <agent> ... --json`, nothing else writes the job. Owner only.
+Exactly one of `cron` (five fields, `tz` optional) or `draft` (the editor's `ScheduleDraft`, converted to the core's
+trigger: cron, interval or once). A draft with a webhook or event trigger, or more than one trigger, is refused
+("webhook routines come in a later update"). `task` is 1 to 4000 characters and does not start with `-`; `id` is
+`[a-z0-9-]{1,64}`; `name` at most 80; `timeout` 60 to 86400 seconds; `model`, `effort` and `harness` one word each.
+A one-time trigger in the past is refused.
+
+`person` is never read from the request: a new job runs as the owner, an edit keeps the job's own person.
+Send an `id` to edit (an id that does not exist yet is created with it, so the app should send one of its own on a
+create: two creates without an id are two jobs). The core may refuse an edit of an imported job; its text comes back
+as the error, as is. While schedules run on the host's own runner only a plain `cron` works (a `tz`, `draft`, `name`
+or `timeout` is refused with a message); while they are switching every save is refused ("try again shortly").
+
+Answers like `kithSchedule`: `{ "info": ..., "fetchedAt": ..., "id": "<saved id>" }` (or `"error"` in place of `info`).
+
+## `kithScheduleRuns { botId, id?, limit? }`
+
+`kith schedule log <agent>[/<id>] --json`: `{ "runs": [ ... ] }` as kith-sched prints them, the last `limit` (default
+20, at most 100). Owner only. Without `id` it is every job of the agent.
+
 Calls: an app sends `send { ..., via: "call" }` for a message spoken in a call (an older host ignores it, an older
 app never sends it). The host adds a short voice note to that turn's prompt (spoken sentences, no markdown, send files
 to the chat; the chat keeps only the spoken words) and, for a kith bot on its own Claude account, switches the live

@@ -285,6 +285,25 @@ elif args[:3] == ["house", "set", "call-model"] and len(args) == 4:
             os.remove(path)
     else:
         open(path, "w", encoding="utf-8").write(args[3])
+elif args[:2] == ["schedule", "add"] and len(args) > 3:
+    # `schedule add AGENT ... --json`: a job into `schedules.json` (an edit of an id keeps its person), kith-sched's
+    # `{"ok", "replaced", "job"}` printed. The calls.jsonl line has the argv and the person it ran as.
+    jobs = schedules()
+    rest = [a for a in args[3:] if a != "--json"]
+    flags = {}
+    while len(rest) >= 2 and rest[-2].startswith("-") and rest[-2] in ("--id", "--name", "--timeout", "--tz", "--trigger", "-m", "-e", "-H"):
+        flags[rest[-2]] = rest[-1]
+        rest = rest[:-2]
+    job_id = flags.get("--id") or f"job-{len(jobs) + 1}"
+    old = next((j for j in jobs if j["id"] == job_id), None)
+    job = {"id": job_id, "person": old.get("person") if old else None, "paused": False, "task": rest[-1], "args": rest}
+    jobs = [j for j in jobs if j["id"] != job_id] + [job]
+    json.dump(jobs, open(os.path.join(home, "schedules.json"), "w", encoding="utf-8"))
+    print(json.dumps({"ok": True, "replaced": old is not None, "job": {"id": job_id}}))
+elif args[:2] == ["schedule", "log"] and len(args) == 4:
+    # `schedule log AGENT[/ID] --json`: `runs.json` there, `{"runs": [...]}`.
+    path = os.path.join(home, "runs.json")
+    print(json.dumps({"runs": json.load(open(path, encoding="utf-8")) if os.path.exists(path) else []}))
 elif args[:1] == ["schedule"] and len(args) == 4 and args[1] in ("pause", "resume", "rm", "run"):
     # kith-sched's own edits of `schedules.json`; `run` marks the job running.
     jobs = schedules()

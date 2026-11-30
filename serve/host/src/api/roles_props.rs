@@ -539,6 +539,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("folders.rs"),
         include_str!("backups.rs"),
         include_str!("kith_info.rs"),
+        include_str!("kith_schedules.rs"),
         include_str!("kith_new.rs"),
         include_str!("native_export.rs"),
         include_str!("marketplace.rs"),
