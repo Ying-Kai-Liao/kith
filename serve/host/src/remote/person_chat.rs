@@ -256,6 +256,20 @@ fn valid_msg_id(id: &str) -> bool {
 /// Sends `text` to the contact from this computer, and keeps it in the history once the cloud has it. A repeat with the
 /// same `msg_id` that was kept answers as sent without sending again.
 pub async fn send(hub: &Arc<Hub>, contact_id: &str, text: &str, msg_id: &str) -> Result<Value> {
+    send_with(hub, contact_id, text, msg_id, &Value::Null, None).await
+}
+
+/// [`send`] with more of the sealed body: `extra`'s keys (an agent's `author`, a `system` item) go beside `text`, and
+/// `pinned` fixes the contact epoch the message is sent under (an agent's reply goes under the epoch of the message it
+/// answers: a chat that has moved on takes nothing, and the send is not tried under the new one).
+pub async fn send_with(
+    hub: &Arc<Hub>,
+    contact_id: &str,
+    text: &str,
+    msg_id: &str,
+    extra: &Value,
+    pinned: Option<i64>,
+) -> Result<Value> {
     if !valid_msg_id(msg_id) {
         bail!("`msgId` must look like pm_ and 22 letters or digits");
     }
@@ -274,12 +288,16 @@ pub async fn send(hub: &Arc<Hub>, contact_id: &str, text: &str, msg_id: &str) ->
         return Err(UserError("This chat has ended, so nothing was sent.".into()).into());
     }
     let now = now_ms();
-    let plaintext = serde_json::to_string(&json!({"v": 1, "text": text, "ts": now}))?;
+    let mut body = json!({"v": 1, "text": text, "ts": now});
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        body[k] = v.clone();
+    }
+    let plaintext = serde_json::to_string(&body)?;
     if plaintext.len() > MAX_PLAINTEXT {
         return Err(UserError("That message is too long to send.".into()).into());
     }
     let base = cloud::base(hub)?;
-    let mut epoch = contact.epoch;
+    let mut epoch = pinned.unwrap_or(contact.epoch);
     let mut directory = hub.store.contact_meta(contact_id).directory;
     if directory.is_none() {
         refresh_directories(hub).await?;
@@ -339,6 +357,10 @@ pub async fn send(hub: &Arc<Hub>, contact_id: &str, text: &str, msg_id: &str) ->
                 directory = Some(fresh);
             }
             PcSendStatus::StaleEpoch => {
+                if pinned.is_some() {
+                    return Err(UserError("This chat moved on since the message was asked, so nothing was sent.".into())
+                        .into());
+                }
                 // The contact moved on (an undo) since this Mac pulled: compose again under its epoch.
                 epoch = sent.epoch.ok_or_else(|| anyhow!("the cloud's answer had no epoch"))?;
                 hub.store.note_contact_answer(&contact.user_id, Some(epoch), None, None);
