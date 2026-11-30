@@ -1,6 +1,18 @@
 import KithKit
 import SwiftUI
 
+/// What the agent page used to show on its own page and Advanced now holds: how it is limited and what it is told.
+struct AgentAdvancedRules {
+    let asksBefore: String
+    let limit: String
+    let limitEnabled: Bool
+    /// kith's role prompt, which opens in place; nil gets the standing instructions editor.
+    let rolePrompt: String?
+    let editInstructions: () -> Void
+    let editLimit: () -> Void
+    let makeTemplate: () -> Void
+}
+
 /// The agent page's Advanced page (mock agadv:): how it thinks, where it works, accounts and keys, routines, and what it
 /// is made of. Model, effort, engine and call model are written through to kith and show kith's answer, not the pick.
 /// Skills, tools and MCP servers are view only: changes go through builder.
@@ -15,13 +27,15 @@ struct AgentAdvancedPage: View {
     let askBuilder: ((String) -> Void)?
     /// Puts a draft in this agent's own chat; nothing is sent.
     let askAgent: (String) -> Void
+    let rules: AgentAdvancedRules
     @Environment(BotStore.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
+            limits
             CardSection(footer: "Say it in your words. \(name) shows the change and waits for your Allow.") {
                 Button { askAgent("I want to change how you work: ") } label: {
-                    SheetRow(icon: "sparkles", title: "Ask \(name) to change these", chevron: true, accent: true)
+                    SheetRow(icon: "sparkles", title: "Ask \(name) to change these", chevron: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -56,7 +70,7 @@ struct AgentAdvancedPage: View {
                 CardSection(footer: "Skills and tools change through builder. It shows the change and waits for your Allow.") {
                     Button { askBuilder?("I want to change \(name)'s skills or tools: ") } label: {
                         SheetRow(icon: "sparkles", title: "Ask builder", detail: askBuilder == nil ? "builder isn't on this computer" : nil,
-                                 chevron: true, accent: askBuilder != nil)
+                                 chevron: true)
                     }
                     .buttonStyle(.plain)
                     .disabled(askBuilder == nil)
@@ -65,6 +79,47 @@ struct AgentAdvancedPage: View {
                     HStack { KithIdentityLine(agent: agent, store: kith); Spacer(minLength: 0) }
                 }
             }
+        }
+    }
+
+    /// Instructions, asks before and limit, the switches, and the template: all of it reachable from here.
+    @ViewBuilder private var limits: some View {
+        CardSection {
+            if let prompt = rules.rolePrompt {
+                KithInstructionsRow(text: prompt)
+            } else {
+                Button(action: rules.editInstructions) {
+                    SheetRow(icon: "doc.text", title: "Instructions",
+                             detail: draft.description.isEmpty ? "Rules that always apply" : String(draft.description.prefix(90)), chevron: true)
+                }
+                .buttonStyle(.plain)
+            }
+            Button { open(.permissions) } label: {
+                SheetRow(icon: "checkmark.shield", title: "Asks before", value: rules.asksBefore, chevron: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(access?.available == false)
+            Button(action: rules.editLimit) {
+                SheetRow(icon: "gauge.with.dots.needle.33percent", title: "Limit", value: rules.limit, chevron: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(!rules.limitEnabled)
+        }
+        CardSection {
+            SwitchRow("Notifications", detail: "When it needs you or finishes",
+                      isOn: Binding(get: { draft.notify ?? true }, set: { draft.notify = $0 }))
+            if model.screen != nil {
+                SwitchRow("Use the computer", detail: model.screen?.controlReady != true
+                              ? "Set up Computer access in Kith on that computer first."
+                              : "Let it see the screen and use the mouse and keyboard.",
+                          isOn: Binding(get: { draft.computer ?? false }, set: { draft.computer = $0 }))
+            }
+        }
+        CardSection {
+            Button(action: rules.makeTemplate) {
+                SheetRow(icon: "square.on.square", title: "Create template", chevron: true)
+            }
+            .buttonStyle(.plain)
         }
     }
 
