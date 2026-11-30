@@ -119,6 +119,30 @@ async fn a_schedule_button_runs_kith_sched_as_the_jobs_person() {
     assert!(!ok, "not a kith agent");
 }
 
+/// The Routines page's one call: only kith agents' jobs (a bot that is not one adds nothing), each with its agent
+/// and bot, and a failing agent in `errors`.
+#[tokio::test]
+async fn kith_schedules_lists_the_kith_agents_jobs_with_agent_and_bot() {
+    let mut s = start().await;
+    let jobs = json!([{"id": "news", "person": null, "paused": false}, {"id": "a", "paused": true, "last_run": null}]);
+    std::fs::write(s.home.join("schedules.json"), jobs.to_string()).unwrap();
+    s.host.native_row("plain").await;
+    let got = s.host.call("kithSchedules", json!({})).await;
+    let list = got["schedules"].as_array().unwrap();
+    assert_eq!(list.len(), 2, "{got}");
+    assert_eq!(list[0]["id"], "a", "sorted by id");
+    assert_eq!(list[0]["agent"], "house");
+    assert_eq!(list[0]["botId"], s.id);
+    assert_eq!(list[1]["id"], "news");
+    assert_eq!(got["errors"], json!({}));
+    assert!(got["fetchedAt"].as_u64().unwrap() > 0);
+
+    std::fs::write(s.home.join("info_fail"), "kith is unwell").unwrap();
+    let got = s.host.call("kithSchedules", json!({"refresh": true})).await;
+    assert_eq!(got["schedules"], json!([]));
+    assert!(got["errors"][&s.id].as_str().unwrap().contains("kith is unwell"), "{got}");
+}
+
 #[tokio::test]
 async fn kith_failing_is_an_error_field_not_an_error_status() {
     let s = start().await;

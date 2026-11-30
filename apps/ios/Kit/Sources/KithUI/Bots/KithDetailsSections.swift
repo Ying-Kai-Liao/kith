@@ -59,7 +59,7 @@ struct KithDetailsSections<About: View, Routines: View>: View {
     let store: KithInfoStore
     let tint: AgentTint
     let about: About
-    /// The routines list, given kith's schedules to show as read-only rows and whether it couldn't read them.
+    /// The routines list, given kith's routines and whether it couldn't read them.
     let routines: ([KithSchedule], Bool) -> Routines
     @State private var period = CostPeriod.month
 
@@ -188,26 +188,5 @@ struct KithInstructionsRow: View {
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             if open { MarkdownText(text).padding(.leading, 29) }
         }
-    }
-}
-
-/// One kith schedule as a read-only row: the task, when it runs, and how the last run went.
-struct KithScheduleRow: View {
-    let job: KithSchedule
-    @State private var open = false
-
-    var body: some View {
-        Button { withAnimation(Motion.layout) { open.toggle() } } label: {
-            SheetRow(icon: "clock", title: job.task, detail: detail, chevron: true)
-                .lineLimit(open ? nil : 1)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var detail: String {
-        var parts = ["kith schedule", job.plainCron + (job.paused ? " (paused)" : "")]
-        if job.isRunning { parts.append("running") } else if let last = job.lastRun { parts.append("last run \(kithAgo(last.date))") } else { parts.append("never run") }
-        if !job.paused, let next = job.nextRun, next.date > .now { parts.append("next in \(RelativeTime.until(next.date))") }
-        return parts.joined(separator: " · ") + " · read-only"
     }
 }

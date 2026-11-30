@@ -3,13 +3,20 @@ import SwiftUI
 
 /// The big identity header of a hub page: picture, name, context line, optional action pills.
 /// It scrolls with the page; it is not a navigation title. The caller sizes `picture` (agent face 56, no tile).
-struct IdentityHeader<Picture: View, Context: View, Actions: View>: View {
+public struct IdentityHeader<Picture: View, Context: View, Actions: View>: View {
     let name: String
     @ViewBuilder let picture: Picture
     @ViewBuilder let context: Context
     @ViewBuilder let actions: Actions
 
-    var body: some View {
+    public init(name: String, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context, @ViewBuilder actions: () -> Actions) {
+        self.name = name
+        self.picture = picture()
+        self.context = context()
+        self.actions = actions()
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 picture
@@ -26,27 +33,32 @@ struct IdentityHeader<Picture: View, Context: View, Actions: View>: View {
 }
 
 extension IdentityHeader where Actions == EmptyView {
-    init(name: String, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context) {
+    public init(name: String, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context) {
         self.init(name: name, picture: picture, context: context, actions: { EmptyView() })
     }
 }
 
 /// The header's context line.
-struct PageContextLine: View {
+public struct PageContextLine: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    public init(_ text: String) { self.text = text }
 
-    var body: some View {
+    public var body: some View {
         Text(text).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
     }
 }
 
 /// The context line as a menu: the text and a small chevron.
-struct PageContextMenu<MenuContent: View>: View {
+public struct PageContextMenu<MenuContent: View>: View {
     let text: String
     @ViewBuilder let menu: MenuContent
 
-    var body: some View {
+    public init(text: String, @ViewBuilder menu: () -> MenuContent) {
+        self.text = text
+        self.menu = menu()
+    }
+
+    public var body: some View {
         Menu {
             menu
         } label: {
@@ -61,12 +73,18 @@ struct PageContextMenu<MenuContent: View>: View {
 }
 
 /// An action pill: ink text on a panel capsule, with an optional SF Symbol.
-struct PagePill: View {
+public struct PagePill: View {
     let title: String
     var systemImage: String?
     let action: () -> Void
 
-    var body: some View {
+    public init(title: String, systemImage: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemImage { Image(systemName: systemImage) }
@@ -85,13 +103,20 @@ struct PagePill: View {
 
 /// The summary row under the header: up to three faces or logos (26 pt each, passed in) overlapping by 8,
 /// two lines, a chevron. The whole row is the button.
-struct SummaryRow<Faces: View>: View {
+public struct SummaryRow<Faces: View>: View {
     let primary: String
     let secondary: String
     let action: () -> Void
     @ViewBuilder let faces: Faces
 
-    var body: some View {
+    public init(primary: String, secondary: String, action: @escaping () -> Void, @ViewBuilder faces: () -> Faces) {
+        self.primary = primary
+        self.secondary = secondary
+        self.action = action
+        self.faces = faces()
+    }
+
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 HStack(spacing: -8) { faces }
