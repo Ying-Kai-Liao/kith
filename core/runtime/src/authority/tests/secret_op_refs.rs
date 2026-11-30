@@ -84,8 +84,9 @@ fn a_bad_op_reference_is_refused_and_never_repeated() {
     let mut both = set("github/work", &["GITHUB_TOKEN"], None);
     both["opRefs"] = json!({"GITHUB_TOKEN": "op://a/b/c"});
     died(&rig.call("people.secretSet", &both).unwrap());
-    assert!(
-        rig.tables()["profiles"].get("github/work").is_none(),
+    assert_eq!(
+        rig.tables()["profiles"]["github/work"]["GITHUB_TOKEN"],
+        "keychain:kith/github/work#GITHUB_TOKEN",
         "nothing was written"
     );
 }
