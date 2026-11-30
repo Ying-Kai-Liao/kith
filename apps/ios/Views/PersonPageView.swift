@@ -36,52 +36,42 @@ struct PersonPageView: View {
     private var displayName: String { person?.name ?? contact.map(PersonChatNames.display) ?? "" }
 
     var body: some View {
-        Group {
+        PageScroll {
             if let contact, !contact.live {
-                CardForm {
-                    header(name: displayName, state: "Removed", danger: false, contact: contact)
-                    removedNote
-                    removedCard(contact)
-                }
+                header(name: displayName, state: "Removed", danger: false, contact: contact)
+                if let error = chats?.error { PageErrorLine(error) }
+                removedCard(contact)
             } else if let person {
-                CardForm {
-                    header(name: person.name, state: PersonState(person) == .paused ? "Paused" : PersonState(person) == .invited ? "Invited, not joined" : "Active",
-                           danger: PersonState(person) == .paused, contact: contact)
-                    offlineNote
-                    if let error = people.error ?? chats?.error {
-                        Text(error).font(.footnote).foregroundStyle(Palette.danger)
-                    }
-                    switch PersonState(person) {
-                    case .invited:
-                        invited
-                        removeSection(person)
-                    case .paused:
-                        paused(person)
-                        memory(person)
-                    case .active:
-                        agentsSection(person)
-                        memory(person)
+                let state = PersonState(person)
+                header(name: person.name, state: state == .paused ? "Paused" : state == .invited ? "Invited, not joined" : "Active",
+                       danger: state == .paused, contact: contact)
+                offlineNote
+                if let error = people.error ?? chats?.error { PageErrorLine(error) }
+                switch state {
+                case .invited:
+                    invited
+                    endSection(person)
+                case .paused, .active:
+                    agentsSection(person)
+                    if state == .active {
+                        accessSection(person)
                         PersonRoomsSection(person: person, people: people, disabled: disabled)
                         PersonBotsSection(person: person, people: people, store: store)
-                        pauseSection(person)
-                        removeSection(person)
                     }
+                    endSection(person)
                 }
             } else if let contact {
                 // The host's list can't say who this is (the Mac is asleep, or the list is older): the contact is enough
                 // to message them and to remove them.
-                CardForm {
-                    header(name: displayName, state: contact.paused == true ? "Paused" : "Active", danger: contact.paused == true, contact: contact)
-                    offlineNote
-                    if let error = chats?.error { Text(error).font(.footnote).foregroundStyle(Palette.danger) }
-                    removeSection(name: displayName, contact: contact)
-                }
-            } else {
-                Color.clear
+                header(name: displayName, state: contact.paused == true ? "Paused" : "Active", danger: contact.paused == true, contact: contact)
+                offlineNote
+                if let error = chats?.error { PageErrorLine(error) }
+                endSection(name: displayName, person: nil, contact: contact)
             }
         }
         .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(displayName) }
+        // The big header carries the name; the bar is only the way out.
+        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("") }
         .refreshable { await people.load() }
         // Reload on appear: another device may have changed them.
         .task { await people.load(); await people.loadProjects(); await store.refreshAllRoomPeople() }
@@ -112,18 +102,9 @@ struct PersonPageView: View {
             .compactMap { $0 }.joined(separator: " ")
     }
 
-    private var offlineNote: some View {
-        Group {
-            if store.isOffline {
-                Text("\(store.hostName) is offline. \(displayName)'s agents and rooms can change when it's back.")
-                    .font(.footnote).foregroundStyle(Palette.secondary)
-            }
-        }
-    }
-
-    private var removedNote: some View {
-        Group {
-            if let error = chats?.error { Text(error).font(.footnote).foregroundStyle(Palette.danger) }
+    @ViewBuilder private var offlineNote: some View {
+        if store.isOffline {
+            PageEmptyLine("\(store.hostName) is offline. \(displayName)'s agents and rooms can change when it's back.")
         }
     }
 
@@ -133,8 +114,8 @@ struct PersonPageView: View {
             HStack {
                 Text(day.isEmpty ? "Removed" : "Removed on \(day)").foregroundStyle(Palette.text)
                 Spacer()
-                Button("Undo") { confirm = .undo }
-                    .fontWeight(.semibold).foregroundStyle(Palette.accent)
+                Button("Add back") { confirm = .undo }
+                    .fontWeight(.semibold).foregroundStyle(Palette.text)
                     .disabled(working)
             }
         }
@@ -163,25 +144,13 @@ struct PersonPageView: View {
     }
 
     private func header(name: String, state: String, danger: Bool, contact: Contact?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.fill").font(.system(size: 40)).foregroundStyle(Palette.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.title3.weight(.semibold))
-                    Text(state).font(.subheadline).foregroundStyle(danger ? Palette.danger : Palette.secondary)
-                }
-                Spacer()
-            }
-            .accessibilityElement(children: .combine)
-            if let contact {
-                Button { openChat(contact) } label: {
-                    Label("Message", systemImage: "bubble.left").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Palette.background)
-                        .padding(.horizontal, 18).padding(.vertical, 9)
-                        .background(Palette.ink, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+        IdentityHeader(name: name) {
+            PersonFace(name: name, id: contact?.contactId ?? personId, size: 56, faded: contact?.live == false)
+        } context: {
+            // Danger colour only ever sits on its word.
+            Text(state).font(.subheadline).foregroundStyle(danger ? Palette.danger : Palette.secondary).lineLimit(1)
+        } actions: {
+            if let contact, contact.live { PagePill(title: "Message", systemImage: "bubble.left") { openChat(contact) } }
         }
     }
 
@@ -193,70 +162,67 @@ struct PersonPageView: View {
     }
 
     private var invited: some View {
-        CardSection(footer: "They have not accepted yet. Cancel their link from Sharing if you changed your mind.") {
-            Text("Invited, not joined").foregroundStyle(Palette.text)
-        }
+        PageFooter("They have not accepted yet. Cancel their link from Sharing if you changed your mind.")
     }
 
+    /// Who they hold, with what each agent remembers about them; a row opens those notes.
     private func agentsSection(_ person: HostPerson) -> some View {
         let held = person.agents.keys.sorted()
-        return CardSection("Agents", footer: held.isEmpty ? "No agents yet. Share one from the Sharing screen." : nil) {
-            ForEach(held, id: \.self) { agent in
-                PersonAgentCard(person: person, agent: agent, people: people, store: store, disabled: disabled)
+        return PageSection("Agents") {
+            if held.isEmpty {
+                PageEmptyLine("No agents yet. Share one from the Sharing screen.")
+            } else {
+                PersonAgentRows(personName: person.name, personId: person.personId,
+                                agents: held.map { ($0, person.agents[$0] ?? .guest) }, store: store, demo: memoryDemo)
             }
         }
     }
 
-    /// What each agent keeps about them: still there, and still forgettable, while they are paused.
-    private func memory(_ person: HostPerson) -> some View {
-        PersonMemorySection(personName: person.name, personId: person.personId, agents: person.agents.keys.sorted(),
-                            store: store, demo: memoryDemo)
-    }
-
-    private func pauseSection(_ person: HostPerson) -> some View {
-        CardSection(footer: "Pause stops their access, their bots and room seats. Resume brings it back.") {
-            Button { confirm = .pause } label: {
-                Label("Pause \(person.name)", systemImage: "pause.circle")
-                    .foregroundStyle(Palette.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+    /// Each agent's level and monthly limit, in the settings look: these are controls, not things to browse.
+    @ViewBuilder private func accessSection(_ person: HostPerson) -> some View {
+        let held = person.agents.keys.sorted()
+        if !held.isEmpty {
+            CardSection("Access") {
+                ForEach(held, id: \.self) { agent in
+                    PersonAgentCard(person: person, agent: agent, people: people, store: store, disabled: disabled)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(disabled)
         }
     }
 
-    private func paused(_ person: HostPerson) -> some View {
-        CardSection(footer: "\(person.name) can't use this computer, and neither can their bots. Their chats and memory stay.") {
-            Button { run { await people.restore(personId) } } label: {
-                Label("Resume \(person.name)", systemImage: "play.circle")
-                    .foregroundStyle(Palette.accent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(disabled)
-        }
+    private func endSection(_ person: HostPerson) -> some View {
+        endSection(name: person.name, person: person, contact: contact)
     }
 
-    private func removeSection(_ person: HostPerson) -> some View {
-        removeSection(name: person.name, contact: contact)
-    }
-
-    private func removeSection(name: String, contact: Contact?) -> some View {
+    /// Pause (or Resume) and Remove together at the end, with one footer.
+    private func endSection(name: String, person: HostPerson?, contact: Contact?) -> some View {
         // A removal through the cloud doesn't need the Mac; the old host path does.
         let blocked = contact == nil ? disabled : working
-        return CardSection(footer: contact == nil ? "Removes their access. You can undo this."
-                           : "\(name) loses your agents and can't message you. You can undo this.") {
-            Button { confirm = .remove } label: {
-                Label("Remove \(name)", systemImage: "person.badge.minus")
-                    .foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+        let paused = person.map { PersonState($0) == .paused } ?? false
+        let canPause = person.map { PersonState($0) == .active } ?? false
+        let footer = paused ? "\(name) can't use this computer, and neither can their bots. Their chats and memory stay. Remove ends their access; you can undo it."
+            : canPause ? "Pause stops their access, their bots and room seats; Resume brings it back. Remove ends it; you can undo that."
+            : contact == nil ? "Removes their access. You can undo this."
+            : "\(name) loses your agents and can't message you. You can undo this."
+        return CardSection(footer: footer) {
+            if paused {
+                row("Resume \(name)", icon: "play.circle", color: Palette.text, off: disabled) { run { await people.restore(personId) } }
+            } else if canPause {
+                row("Pause \(name)", icon: "pause.circle", color: Palette.text, off: disabled) { confirm = .pause }
             }
-            .buttonStyle(.plain)
-            .disabled(blocked)
+            row("Remove \(name)", icon: "person.badge.minus", color: Palette.danger, off: blocked) { confirm = .remove }
         }
+    }
+
+    private func row(_ title: String, icon: String, color: Color, off: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(off)
     }
 }
 
@@ -265,6 +231,7 @@ private struct PersonAgentCard: View {
     let person: HostPerson
     let agent: String
     let people: PeopleStore
+    let store: BotStore
     let disabled: Bool
     @State private var spend: PeopleSpend
 
@@ -272,6 +239,7 @@ private struct PersonAgentCard: View {
         self.person = person
         self.agent = agent
         self.people = people
+        self.store = store
         self.disabled = disabled
         _spend = State(initialValue: PeopleSpend(store: store, agent: agent))
     }
@@ -280,7 +248,7 @@ private struct PersonAgentCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(agent).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+            Text(store.bots.values.first { $0.hqAgent == agent }?.name ?? agent).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
             SegmentedChoice(selection: Binding(get: { role }, set: { set($0) }),
                             options: [InviteRole.guest, .member].map { ($0, $0.levelTitle) })
                 .disabled(disabled)
