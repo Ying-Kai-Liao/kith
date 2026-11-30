@@ -176,7 +176,7 @@ fn pr_named(c: &Connection, lane: &Lane, cfg: &BotConfig, text: &str) -> Option<
         if pull == "pull"
             && let Some(n) = leading_number(n)
         {
-            return Some((format!("{owner}/{repo}"), n));
+            return Some((format!("{owner}/{repo}").to_lowercase(), n));
         }
     }
     let n = number_after(text, "pull/")
