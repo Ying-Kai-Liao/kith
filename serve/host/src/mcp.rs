@@ -12,9 +12,17 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 #[derive(Clone, Copy)]
 pub enum Server {
     Files,
+    /// One Composio app (`composio-<toolkit>`): `search_tools`, `get_tool`, `execute`, all on that app.
+    Composio,
 }
 
-/// Serves MCP on stdio until the agent closes it.
+/// `kith serve mcp composio --connector <id>`: serves the connector's app. The connector id takes the place of the bot
+/// name in `serve`; there is no bot, the agent's grant on the connector is what let it start this.
+pub async fn serve_composio(connector: String, port: u16) -> Result<()> {
+    serve(connector, port, Server::Composio).await
+}
+
+/// Serves MCP on stdio until the agent closes it. For `Server::Composio`, `bot` is the connector id.
 pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
     let token = std::fs::read_to_string(crate::service::data_dir().join("token")).unwrap_or_default();
     let token: Arc<str> = token.trim().into();
@@ -42,6 +50,7 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
             files.push(crate::cards::secret::tool());
             ("kith-files", crate::chat::outbox::FILES_INSTRUCTIONS, Value::Array(files))
         }
+        Server::Composio => ("kith-composio", crate::market::composio::INSTRUCTIONS, crate::market::composio::tools()),
     };
     while let Some(line) = lines.next_line().await? {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
@@ -87,6 +96,9 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
 /// `actor`: the `--bot` this server was started with, the key of the bot's actor that runs it
 /// (see `agent::bot::actor_key`), so a call reaches the turn of the place it came from.
 async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Server) -> Value {
+    if matches!(server, Server::Composio) {
+        return call_composio(port, token, actor, params).await;
+    }
     let body = json!({
         "botId": crate::agent::bot::bot_of(actor),
         "actor": actor,
@@ -95,6 +107,7 @@ async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Serve
         "arguments": params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({})),
     });
     let (method, timeout) = match server {
+        Server::Composio => unreachable!("answered above"),
         Server::Files => (
             "chatCall",
             Duration::from_secs(if params["name"] == "send_file" {
@@ -107,6 +120,30 @@ async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Serve
     let res = crate::api::local::call(crate::service::data_dir(), port, token.to_owned(), method, &body, timeout).await;
     let error = match res {
         Ok((true, v)) => return json!({"content": [{"type": "text", "text": v.to_string()}]}),
+        Ok((false, v)) => v["error"].as_str().unwrap_or("the Kith host refused the call").to_owned(),
+        Err(e) => e,
+    };
+    json!({"content": [{"type": "text", "text": error}], "isError": true})
+}
+
+/// A tool call of the Composio server, through the host's local-only `composioCall`.
+async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) -> Value {
+    let body = json!({
+        "connector": connector,
+        "name": params["name"],
+        "arguments": params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({})),
+    });
+    let res = crate::api::local::call(
+        crate::service::data_dir(),
+        port,
+        token.to_owned(),
+        "composioCall",
+        &body,
+        Duration::from_secs(120),
+    )
+    .await;
+    let error = match res {
+        Ok((true, v)) => return json!({"content": [{"type": "text", "text": v["result"].to_string()}]}),
         Ok((false, v)) => v["error"].as_str().unwrap_or("the Kith host refused the call").to_owned(),
         Err(e) => e,
     };

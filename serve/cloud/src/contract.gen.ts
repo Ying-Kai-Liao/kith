@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '8ebd055464b0a3c07a7fa36530d7a88ca2beb87d2131f00bdebee5785861972c'
+export const CONTRACT_SHA256 = '98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -296,7 +296,7 @@ export interface HostState {
   contacts?: HostContact[] | null
 }
 
-/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. */
+/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it. */
 export interface HostContact {
   userId: string
   contactId: string
@@ -305,6 +305,8 @@ export interface HostContact {
   live: boolean
   pgen?: number | null
   endedBy?: string | null
+  mine?: boolean | null
+  directory?: ContactDirectory | null
 }
 
 /** Another computer of this computer's account, which it may ask to pair with (Mac link). */
@@ -490,6 +492,11 @@ export interface PcInboxItem {
   createdAt: number
 }
 
+/** Body of PUT /v1/devices/push-ticket: the push relay ticket (audience kith-cloud) this phone wants person-chat pushes at; null stops them. */
+export interface PushTicket {
+  ticket?: string | null
+}
+
 /** Up to 100 rows; next is the cursor for the page after, null at the end. */
 export interface PcInbox {
   messages: PcInboxItem[]
@@ -589,6 +596,7 @@ export interface Types {
   PcSend: PcSend
   PcSent: PcSent
   PcInboxItem: PcInboxItem
+  PushTicket: PushTicket
   PcInbox: PcInbox
   PcAck: PcAck
   ContactEpoch: ContactEpoch
@@ -625,6 +633,7 @@ export const ROUTES = {
   oauthKithDevCallback: { method: 'GET', path: 'v1/oauth/callback/kith-dev', pattern: /^\/v1\/oauth\/callback\/kith-dev$/, kind: 'redirect' },
   me: { method: 'GET', path: 'v1/me', pattern: /^\/v1\/me$/, kind: 'json', response: 'Me' },
   registerDevice: { method: 'POST', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', request: 'RegisterDevice', response: 'DeviceRegistered' },
+  putPushTicket: { method: 'PUT', path: 'v1/devices/push-ticket', pattern: /^\/v1\/devices\/push-ticket$/, kind: 'json', request: 'PushTicket', response: 'OkAnswer' },
   listDevices: { method: 'GET', path: 'v1/devices', pattern: /^\/v1\/devices$/, kind: 'json', response: 'DeviceList' },
   retireDevice: { method: 'POST', path: 'v1/devices/retire', pattern: /^\/v1\/devices\/retire$/, kind: 'json', response: 'EmptyAnswer' },
   revokeDevice: { method: 'DELETE', path: 'v1/devices/{deviceId}', pattern: /^\/v1\/devices\/([A-Za-z0-9_-]{1,64})$/, kind: 'json', response: 'EmptyAnswer' },
@@ -696,6 +705,7 @@ export interface Responses {
   health: Health
   me: Me
   registerDevice: DeviceRegistered
+  putPushTicket: OkAnswer
   listDevices: DeviceList
   retireDevice: EmptyAnswer
   revokeDevice: EmptyAnswer
@@ -750,6 +760,7 @@ export interface Responses {
 /** What each route with a body takes. */
 export interface Requests {
   registerDevice: RegisterDevice
+  putPushTicket: PushTicket
   completeClaim: CompleteClaim
   renameComputer: RenameComputer
   createAccessRequest: CreateAccessRequest
@@ -783,6 +794,7 @@ export const paths = {
   oauthKithDevCallback: () => `v1/oauth/callback/kith-dev`,
   me: () => `v1/me`,
   registerDevice: () => `v1/devices`,
+  putPushTicket: () => `v1/devices/push-ticket`,
   listDevices: () => `v1/devices`,
   retireDevice: () => `v1/devices/retire`,
   revokeDevice: (deviceId: string) => `v1/devices/${deviceId}`,
@@ -939,7 +951,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?' } },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
     HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
-    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?' } },
+    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', mine: 'bool?', directory: 'ContactDirectory?' } },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
     CreatePeerRequest: { fields: { computerId: 'string', deviceKey: 'string', commit: 'string' } },
@@ -964,6 +976,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcSend: { fields: { msgId: 'string', epoch: 'int', ct: 'string', sig: 'string', recipients: '[PcRecipient]' } },
     PcSent: { fields: { status: 'PcSendStatus', msgId: 'string?', epoch: 'int?', directory: 'ContactDirectory?' }, mayOmit: ['directory'] },
     PcInboxItem: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', senderKey: 'string', ct: 'string', sig: 'string', epk: 'string', wrap: 'string', recipientsHash: 'string', createdAt: 'int' } },
+    PushTicket: { fields: { ticket: 'string?' } },
     PcInbox: { fields: { messages: '[PcInboxItem]', next: 'string?' } },
     PcAck: { fields: { msgIds: '[string]' } },
     ContactEpoch: { fields: { epoch: 'int' } },

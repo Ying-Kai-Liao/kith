@@ -19,11 +19,7 @@ impl Actor {
         // behind background work. Only what the agent itself sends, and answers to its questions, go on inside it.
         if self.off_turn.is_some() {
             match &cmd {
-                Cmd::SendFile { .. }
-                | Cmd::Permission { .. }
-                | Cmd::IdleFor(_)
-                | Cmd::StopIdle(_)
-                | Cmd::RefreshTools => {}
+                Cmd::SendFile { .. } | Cmd::Permission { .. } | Cmd::IdleFor(_) | Cmd::StopIdle(_) => {}
                 Cmd::Stop => {
                     self.stop().await;
                     self.end_off_turn();
@@ -33,9 +29,6 @@ impl Actor {
             }
         }
         match cmd {
-            Cmd::RefreshTools => {
-                self.tools_changed = true;
-            }
             Cmd::Routine(id) => {
                 let acc = match self.hub.routines.pulled_of(&id) {
                     Some((turn, pulled)) => self.accept_pulled(turn, pulled).await,

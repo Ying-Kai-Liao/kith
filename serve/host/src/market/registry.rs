@@ -1,7 +1,7 @@
 //! Browsing the MCP Registry: featured servers, cached first page, searches and listings.
 
 use super::install::install_options;
-use super::{Connector, MCP_REGISTRY, SEARCH_TIMEOUT, connectors, get_json, get_json_within};
+use super::{Connector, MCP_REGISTRY, SEARCH_TIMEOUT, get_json, get_json_within};
 use crate::LockExt;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
@@ -73,6 +73,15 @@ fn title_from_name(name: &str) -> String {
 }
 
 pub(super) fn listing(server: &Value, installed: &[Connector]) -> Option<Value> {
+    listing_by(server, |name| installed.iter().any(|c| c.registry_name.as_deref() == Some(name)))
+}
+
+/// [`listing`] for readers that only have the catalog.
+fn listing_in(server: &Value, installed: &[super::catalog::Entry]) -> Option<Value> {
+    listing_by(server, |name| installed.iter().any(|c| c.registry_name.as_deref() == Some(name)))
+}
+
+fn listing_by(server: &Value, installed: impl Fn(&str) -> bool) -> Option<Value> {
     let name = server["name"].as_str()?;
     let options = install_options(server);
     if options.is_empty() {
@@ -85,7 +94,7 @@ pub(super) fn listing(server: &Value, installed: &[Connector]) -> Option<Value> 
         "description": server["description"],
         "version": server["version"],
         "website": server["websiteUrl"].as_str().or_else(|| server["repository"]["url"].as_str()),
-        "installed": installed.iter().any(|c| c.registry_name.as_deref() == Some(name)),
+        "installed": installed(name),
         "options": options,
     }))
 }
@@ -93,7 +102,7 @@ pub(super) fn listing(server: &Value, installed: &[Connector]) -> Option<Value> 
 /// Browse the whole MCP Registry a page at a time (featured connectors lead the first
 /// page of the unfiltered list), or search it. `nextCursor` fetches the following page.
 pub async fn browse_connectors(store: &crate::store::Store, search: &str, cursor: &str) -> Result<Value> {
-    let installed = connectors(store)?;
+    let installed = super::catalog::entries(store)?;
     let search = search.trim();
     let (servers, next) =
         if search.is_empty() && cursor.is_empty() { first_page().await? } else { later_page(search, cursor).await? };
@@ -101,7 +110,7 @@ pub async fn browse_connectors(store: &crate::store::Store, search: &str, cursor
     let items: Vec<Value> = servers
         .iter()
         .filter(|s| seen.insert(s["name"].as_str().unwrap_or_default().to_owned()))
-        .filter_map(|s| listing(s, &installed))
+        .filter_map(|s| listing_in(s, &installed))
         .collect();
     Ok(json!({"items": items, "nextCursor": next}))
 }
@@ -166,7 +175,7 @@ async fn later_page(search: &str, cursor: &str) -> Result<Page> {
 
 pub async fn connector_info(store: &crate::store::Store, name: &str) -> Result<Value> {
     let server = registry_server(name).await?;
-    listing(&server, &connectors(store)?).ok_or_else(|| anyhow!("No supported installation option"))
+    listing_in(&server, &super::catalog::entries(store)?).ok_or_else(|| anyhow!("No supported installation option"))
 }
 
 #[cfg(test)]

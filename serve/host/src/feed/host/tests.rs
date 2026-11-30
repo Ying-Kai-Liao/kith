@@ -107,3 +107,24 @@ fn an_html_file_makes_a_page_post_and_a_text_file_none() {
     assert_eq!(posts[0].kind, "page");
     assert_eq!(posts[0].fold_key, "page:ops:report.html");
 }
+
+#[test]
+fn a_routines_html_is_one_page_post_and_its_other_files_stay_files() {
+    let f = Fixture::new();
+    let (html, pdf) = (page("daily-review.html", "abc"), page("brief.pdf", "def"));
+    let (attachment, kind) = routine_file(&html);
+    assert_eq!(
+        (kind, attachment["type"].as_str(), attachment["version"].as_str()),
+        ("page", Some("page"), Some("abc"))
+    );
+    assert!(attachment["shot"].is_null());
+    // run_outbox leaves that html out of page_posts, so the routine's card is the only one.
+    run_post(
+        &f.hub,
+        RunFact { name: "Daily review", attachment: Some(attachment), kind: Some(kind), ..run("mine", "run-1", true) },
+    );
+    let posts = f.posts();
+    assert_eq!((posts.len(), posts[0].kind.as_str(), posts[0].title.as_str()), (1, "page", "Daily review"));
+    let (attachment, kind) = routine_file(&pdf);
+    assert_eq!((kind, attachment["type"].as_str()), ("file", Some("file")));
+}

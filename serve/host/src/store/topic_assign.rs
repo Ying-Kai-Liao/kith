@@ -55,6 +55,8 @@ fn bot_config(c: &Connection, bot: &str) -> Option<BotConfig> {
     serde_json::from_str(&config).ok()
 }
 
+/// The topic of a prompt, and the thread it opens or sits in made to say so: an imported terminal session has no actor
+/// turn, so its replies fall back to the thread's topic, which must be whatever its prompts got.
 fn prompt_topic(
     c: &Connection,
     id: &str,
@@ -63,6 +65,22 @@ fn prompt_topic(
     data: &Value,
     now: i64,
 ) -> Result<Option<String>> {
+    let topic = decide(c, id, lane, cfg, data, now)?;
+    if let Some(t) = &topic {
+        // A thread's id is its root's id: a main-lane prompt's own entry id when it has not got a thread yet.
+        let root = lane.thread.as_deref().unwrap_or(id);
+        if thread_topic_in(c, &lane.chat, root).as_deref() != Some(t.as_str()) {
+            c.execute(
+                "INSERT INTO thread_topics(bot, thread, topic) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(bot, thread) DO UPDATE SET topic = excluded.topic",
+                params![lane.chat, root, t],
+            )?;
+        }
+    }
+    Ok(topic)
+}
+
+fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, now: i64) -> Result<Option<String>> {
     // A line nobody stamped (an internal write) is in no topic.
     let Some(who) = data["prompter"]["kind"].as_str() else { return Ok(None) };
     let name = data["prompter"]["name"].as_str().unwrap_or_default();
@@ -84,15 +102,20 @@ fn prompt_topic(
         let topic = make(c, "pr", Some(&format!("pr:{repo}#{n}")), &format!("PR #{n}"), project().as_deref(), now)?;
         c.execute(
             "INSERT OR IGNORE INTO topic_prs(topic, repo, pr) VALUES(?1, ?2, ?3)",
-            params![topic, repo, n as i64],
+            params![topic, repo, i64::try_from(n).unwrap_or(i64::MAX)],
         )?;
         return Ok(Some(topic));
     }
     if let Some(thread) = thread {
-        if let Some(t) = current {
+        // The owner writing in a schedule's thread is a conversation of his own, not another run of the job.
+        let reusable = current.clone().filter(|t| !(owner && kind_of(c, t).as_deref() == Some("schedule")));
+        if let Some(t) = reusable {
             return Ok(Some(t));
         }
         let topic = make(c, "thread", None, "Chat", project().as_deref(), now)?;
+        if current.is_some() {
+            return Ok(Some(topic));
+        }
         c.execute(
             "INSERT OR IGNORE INTO thread_topics(bot, thread, topic) VALUES(?1, ?2, ?3)",
             params![lane.chat, thread, topic],
@@ -123,10 +146,16 @@ fn prompt_topic(
     make(c, "thread", None, "Chat", project().as_deref(), now).map(Some)
 }
 
-/// Whether the owner (app or terminal) wrote in topic `t`: a thread they started is theirs, a PR number in it moves nothing.
+fn kind_of(c: &Connection, topic: &str) -> Option<String> {
+    c.query_row("SELECT kind FROM topics WHERE id = ?1", [topic], |r| r.get(0)).optional().ok().flatten()
+}
+
+/// Whether the owner (app or terminal) wrote in topic `t`, or in one merged into it: a thread they started is theirs, a
+/// PR number in it moves nothing.
 fn owner_wrote_in(c: &Connection, t: &str) -> bool {
     c.query_row(
-        "SELECT 1 FROM entries WHERE topic_id = ?1 AND kind = 'user'
+        "SELECT 1 FROM entries WHERE topic_id IN (SELECT id FROM topics WHERE id = ?1 OR merged_into = ?1)
+           AND kind = 'user'
            AND json_extract(data, '$.prompter.kind') IN ('app', 'terminal') LIMIT 1",
         [t],
         |_| Ok(()),
@@ -138,7 +167,8 @@ fn owner_wrote_in(c: &Connection, t: &str) -> bool {
 }
 
 /// The PR a machine prompt names, as `(repo, number)`: the repo from a GitHub URL in the text, else the lane's project,
-/// else the agent's. No repo, no match.
+/// else the agent's, as the `owner/repo` of its remote when hq knows one (so a URL and a bare `#12` key one topic) and
+/// the project id when not. No repo, no match.
 fn pr_named(c: &Connection, lane: &Lane, cfg: &BotConfig, text: &str) -> Option<(String, u64)> {
     if let Some(i) = text.find("github.com/") {
         let mut parts = text[i + "github.com/".len()..].split('/');
@@ -152,7 +182,7 @@ fn pr_named(c: &Connection, lane: &Lane, cfg: &BotConfig, text: &str) -> Option<
     let n = number_after(text, "pull/")
         .or_else(|| number_after(&text.to_lowercase(), "pr #"))
         .or_else(|| number_after(&text.to_lowercase(), "pr "))
-        .or_else(|| number_after(text, "#"))?;
+        .or_else(|| number_after_min(text, "#", 3))?;
     let lane_project: Option<String> = c
         .query_row("SELECT v FROM kv WHERE k = ?1", [format!("thread-project:{}", lane.key())], |r| {
             r.get::<_, String>(0)
@@ -162,8 +192,8 @@ fn pr_named(c: &Connection, lane: &Lane, cfg: &BotConfig, text: &str) -> Option<
         .flatten()
         .and_then(|v| serde_json::from_str::<Value>(&v).ok())
         .and_then(|v| v["projects"][0].as_str().map(str::to_owned));
-    let repo = lane_project.or_else(|| cfg.project.clone())?;
-    Some((repo, n))
+    let project = lane_project.or_else(|| cfg.project.clone())?;
+    Some((crate::agent::project::repo_of(&project).unwrap_or(project), n))
 }
 
 fn leading_number(s: &str) -> Option<u64> {
@@ -172,5 +202,11 @@ fn leading_number(s: &str) -> Option<u64> {
 }
 
 fn number_after(text: &str, marker: &str) -> Option<u64> {
-    text.match_indices(marker).find_map(|(i, _)| leading_number(&text[i + marker.len()..]))
+    number_after_min(text, marker, 1)
+}
+
+/// The number after `marker` with at least `min` digits: a bare `#1 priority` is not a PR.
+fn number_after_min(text: &str, marker: &str, min: usize) -> Option<u64> {
+    text.match_indices(marker)
+        .find_map(|(i, _)| leading_number(&text[i + marker.len()..]).filter(|n| n.to_string().len() >= min))
 }

@@ -57,11 +57,20 @@ pub(crate) mod native_export;
 #[cfg(unix)]
 mod native_guard_tests;
 mod peers;
+mod person_chats;
+// Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
+#[cfg(test)]
+#[cfg(unix)]
+mod contact_tests;
 #[cfg(test)]
 mod peers_tests;
+// Unix-only like `contact_tests`, whose rig it shares.
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
 mod remote;
@@ -270,17 +279,24 @@ async fn run_dispatch(hub: &Arc<Hub>, caller: &Caller, method: &str, mut b: Valu
     result
 }
 
+/// Methods that only read the public connector list.
+const CATALOG_READS: [&str; 4] = ["connectors", "marketConnectors", "connectorInfo", "kithConnectorsAvailable"];
+
 async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Result<Value> {
     crate::samples::refuse(hub, method, &b)?;
-    if method.contains("onnector")
+    let needs_vault = method.contains("onnector")
         || method.starts_with("composio")
         || method == "setComposioKey"
         || method.starts_with("credential")
         // The on-computer voice needs no key.
         || (method.starts_with("voice") && !method.starts_with("voiceLocal"))
         || method == "setVoiceKey"
-        || matches!(method, "agentAuth" | "agentAuthenticate" | "setAgentEnv")
-    {
+        || matches!(method, "agentAuth" | "agentAuthenticate" | "setAgentEnv");
+    // Reading the public connector list needs no secret: it answers from the catalog in serve.db, with the core
+    // stopped. Only until the catalog exists (the first start after an upgrade) does it still open the vault, which
+    // builds it. Anything that writes or reads a secret is not on this list and unlocks as before.
+    let from_catalog = CATALOG_READS.contains(&method) && market::catalog::read(&hub.store).is_ok_and(|c| c.is_some());
+    if needs_vault && !from_catalog {
         market::vault::unlock(hub.clone()).await?;
     }
     if method == "readFile" {
@@ -302,6 +318,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match work::call(hub, method, b)? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match person_chats::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

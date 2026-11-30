@@ -316,16 +316,21 @@ public struct ActivityCompactLabel: View {
         Group {
             if state.phase == .needsInput {
                 Text("Needs you").font(WidgetStyle.label(12, .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: 46, alignment: .trailing)
             } else if let since = state.elapsedStart(startedAt) {
+                // A .timer Text reserves the width of its longest string (h:mm:ss) and stretches the
+                // island, so pin it to "mm:ss" and scale down past an hour rather than widen.
                 Text(since, style: .timer).font(WidgetStyle.mono(12)).monospacedDigit()
                     .foregroundStyle(.white).multilineTextAlignment(.trailing)
+                    .frame(width: 36, alignment: .trailing)
             } else {
                 Text(state.title)
                     .font(WidgetStyle.label(12, .semibold))
                     .foregroundStyle(state.phase == .failed ? Palette.negative : state.phase == .completed ? Palette.positive : Color(hex: 0xB4BAC4))
+                    .frame(maxWidth: 46, alignment: .trailing)
             }
         }
-        .lineLimit(1)
+        .lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 

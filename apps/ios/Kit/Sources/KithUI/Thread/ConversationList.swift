@@ -29,8 +29,9 @@ struct ConversationList: View {
     var onUserScroll: (() -> Void)?
     /// Changes when rows change height in place (a reply folding or opening): the list keeps the first visible row where it is.
     var keepPlace = 0
-    /// A pinch ended with this scale (below 1 pinching in, above 1 spreading). Never begins while the list is scrolling.
-    var onPinch: ((CGFloat) -> Void)?
+    /// A pinch ended with this scale (below 1 pinching in, above 1 spreading); the answer says what it did, so the list
+    /// can settle (or bounce at a limit). Never begins while the list is scrolling.
+    var onPinch: ((CGFloat) -> GistSetting.Pinch)?
     /// A row to scroll to and flash once (a search result's message); `focused` is called when it has.
     var focus: String?
     var focused: (() -> Void)?
@@ -70,7 +71,7 @@ private struct ConversationCollection: UIViewRepresentable {
     @Binding var following: Bool
     let onUserScroll: (() -> Void)?
     let keepPlace: Int
-    let onPinch: ((CGFloat) -> Void)?
+    let onPinch: ((CGFloat) -> GistSetting.Pinch)?
     let focus: String?
     let focused: (() -> Void)?
     let nearTop: (() -> Void)?
@@ -104,6 +105,8 @@ private struct ConversationCollection: UIViewRepresentable {
         private var lastOffset: CGFloat = 0
         private var reduceMotion = false
         private var keptPlace = 0
+        /// Where the fingers are (content coordinates): the row under them stays put while folds change height.
+        private var pinchAnchorY: CGFloat?
 
         func makeView() -> ConversationCollectionView {
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(80))
@@ -189,7 +192,7 @@ private struct ConversationCollection: UIViewRepresentable {
             keptPlace = parent.keepPlace
 
             if resized, !first, !jump, !sent, !view.scrollingToEnd {
-                applyKeepingPlace(snapshot)
+                applyResizing(snapshot)
             } else if old == ids || first || view.scrollingToEnd || jump || sent {
                 dataSource.apply(snapshot, animatingDifferences: false)
             } else if view.following, !reduceMotion {
@@ -225,9 +228,40 @@ private struct ConversationCollection: UIViewRepresentable {
             }
         }
 
+        /// The chat follows the fingers with a slight scale (`FoldMotion.liveScale`); letting go commits, and it settles
+        /// with a spring (a bounce at a limit). A new pinch takes over from wherever the settling is.
         @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-            guard pinch.state == .ended else { return }
-            parent?.onPinch?(pinch.scale)
+            switch pinch.state {
+            case .began:
+                let current = view.layer.presentation()?.transform.m11 ?? view.transform.a
+                view.layer.removeAllAnimations()
+                view.transform = CGAffineTransform(scaleX: current, y: current)
+                pinchAnchorY = pinch.location(in: view).y
+            case .changed:
+                guard !reduceMotion else { return }
+                let s = FoldMotion.liveScale(pinch.scale)
+                view.transform = CGAffineTransform(scaleX: s, y: s)
+            case .ended:
+                let outcome = parent?.onPinch?(pinch.scale) ?? .none
+                settleScale(after: outcome)
+                // No fold changed: nothing will use the anchor.
+                if outcome == .none || outcome == .atFoldLimit || outcome == .atOpenLimit { pinchAnchorY = nil }
+            default:
+                settleScale(after: .none)
+                pinchAnchorY = nil
+            }
+        }
+
+        private func settleScale(after outcome: GistSetting.Pinch) {
+            guard !reduceMotion else {
+                view.transform = .identity
+                return
+            }
+            let limit = outcome == .atFoldLimit || outcome == .atOpenLimit
+            UIView.animate(withDuration: limit ? 0.55 : 0.45, delay: 0, usingSpringWithDamping: limit ? 0.35 : 0.85,
+                           initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { [view] in
+                view?.transform = .identity
+            }
         }
 
         /// The pinch does not begin while the list is being dragged or coasting, and runs beside the scroll's own pan.
@@ -238,9 +272,30 @@ private struct ConversationCollection: UIViewRepresentable {
 
         func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { true }
 
-        /// Rows going in or out above: the first row on screen stays where it is.
+        /// Folds opened or closed: the heights change with a spring while the row under the fingers (or the first one on
+        /// screen) stays where it is. Reduce Motion: a crossfade.
+        private func applyResizing(_ snapshot: NSDiffableDataSourceSnapshot<Int, String>) {
+            if reduceMotion {
+                UIView.transition(with: view, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                    self.applyKeepingPlace(snapshot)
+                }
+            } else {
+                UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
+                               options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.applyKeepingPlace(snapshot)
+                    // The rows measure themselves here, inside the animation, so their heights move with it. Following
+                    // the end, nothing else would lay the list out before the animation is over.
+                    self.view.collectionViewLayout.invalidateLayout()
+                    self.view.layoutIfNeeded()
+                }
+            }
+            pinchAnchorY = nil
+        }
+
+        /// Rows going in or out above: the anchor row (the one under the fingers, else the first on screen) stays where it is.
         private func applyKeepingPlace(_ snapshot: NSDiffableDataSourceSnapshot<Int, String>) {
-            let anchor = view.indexPathsForVisibleItems.min().flatMap { path in
+            let underFingers = pinchAnchorY.flatMap { view.indexPathForItem(at: CGPoint(x: view.bounds.midX, y: $0)) }
+            let anchor = (underFingers ?? view.indexPathsForVisibleItems.min()).flatMap { path in
                 dataSource.itemIdentifier(for: path).map { ($0, (view.layoutAttributesForItem(at: path)?.frame.minY ?? 0) - view.contentOffset.y) }
             }
             dataSource.apply(snapshot, animatingDifferences: false)

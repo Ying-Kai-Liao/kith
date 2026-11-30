@@ -19,6 +19,7 @@ import type { Unsupported } from './detect'
 import { InvitePreviewCard, useInvitePreview } from './InvitePreview'
 import { pickDoneTarget } from './invite-preview-logic'
 import { emptyAccountText, noticeFor } from './notice'
+import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatViews'
 import { webSession } from './session'
 import { SharedWithYou } from './SharedWithYou'
 import './web.css'
@@ -209,6 +210,9 @@ function MemberApp() {
   const [states, setStates] = useState<Record<string, RelayState>>({})
   const [newChat, setNewChat] = useState<string | null>(null)
   const [menu, setMenu] = useState(false)
+  const personChat = webSession.personChat()
+  usePersonChatSync(personChat)
+  const [personOpen, setPersonOpen] = useState<string | null>(null)
   const [confirmOut, setConfirmOut] = useState(false)
 
   useEffect(() => window.kith.relay.onState((id, s) => setStates((prev) => ({ ...prev, [id]: s }))), [])
@@ -237,7 +241,13 @@ function MemberApp() {
   const shared = macs.computers.filter((c) => c.role === 'member')
   const selected = app.selection
   const selectedStore = app.selectedStore
-  const showThread = !!(selected && selectedStore && selectedStore.bots.get(selected.botId))
+  const showAgentThread = !!(selected && selectedStore && selectedStore.bots.get(selected.botId))
+  const personShown = personOpen !== null && !!personChat?.contact(personOpen)
+  const showThread = showAgentThread || personShown
+  // One chat at a time: picking an agent's chat closes the person's, and the other way round.
+  useEffect(() => {
+    if (selected) setPersonOpen(null)
+  }, [selected])
 
   if (join.link !== null) return <Shell>{<JoinPanel />}</Shell>
   if (offer) {
@@ -265,7 +275,7 @@ function MemberApp() {
       header={
         <header className="web-top">
           {showThread ? (
-            <button className="web-back" onClick={() => app.select(null)} aria-label="Back to chats">
+            <button className="web-back" onClick={() => { app.select(null); setPersonOpen(null) }} aria-label="Back to chats">
               <Icon name="chevron.left" size={16} weight="semibold" />
               <span>Chats</span>
             </button>
@@ -286,8 +296,9 @@ function MemberApp() {
     >
       <div className="web-main" data-view={showThread ? 'thread' : 'list'}>
         <nav className="web-list" aria-label="Chats">
+          {personChat ? <PeopleSection chat={personChat} selected={personOpen} onOpen={(id) => { app.select(null); setPersonOpen(id) }} /> : null}
           {!macs.loaded ? <div className="web-pad"><Spinner size={16} /></div> : null}
-          {macs.loaded && shared.length === 0 ? (
+          {macs.loaded && shared.length === 0 && !personChat?.visible ? (
             <div className="web-pad">
               <p className="web-text" data-screen="empty-account">{macs.error ?? emptyAccountText(macs.computers)}</p>
               <Button kind="secondary" onClick={() => setConfirmOut(true)}>Sign out</Button>
@@ -343,7 +354,9 @@ function MemberApp() {
           })}
         </nav>
         <section className="web-thread" aria-label="Conversation">
-          {showThread && selected && selectedStore ? (
+          {personShown && personChat && personOpen ? (
+            <PersonChatView key={personOpen} chat={personChat} contactId={personOpen} />
+          ) : showAgentThread && selected && selectedStore ? (
             <StoreContext.Provider value={selectedStore}>
               <ThreadView key={refKey(selected)} botId={selected.botId} />
             </StoreContext.Provider>

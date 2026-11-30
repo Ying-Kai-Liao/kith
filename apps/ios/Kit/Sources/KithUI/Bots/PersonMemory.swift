@@ -93,12 +93,12 @@ public final class PersonMemoryModel {
     }
 }
 
-/// "Memory" on the person page: for each agent they hold, the notes it keeps about them.
-/// "Memory" on the person page: one row per agent they hold ("3 notes"), each opening that agent's notes about them.
-public struct PersonMemorySection: View {
+/// The person page's "Agents" rows (Page style): each agent they hold, its face, their level, and what it remembers
+/// about them. A row opens that agent's notes about them.
+public struct PersonAgentRows: View {
     let personName: String
     let personId: String
-    let agents: [String]
+    let agents: [(agent: String, role: InviteRole)]
     let store: BotStore
     /// Debug demos: made-up notes per agent, no host.
     let demo: [String: [String]]?
@@ -106,7 +106,7 @@ public struct PersonMemorySection: View {
     @State private var memories: [String: HqMemoryStore] = [:]
     @State private var open: String?
 
-    public init(personName: String, personId: String, agents: [String], store: BotStore, demo: [String: [String]]? = nil) {
+    public init(personName: String, personId: String, agents: [(agent: String, role: InviteRole)], store: BotStore, demo: [String: [String]]? = nil) {
         self.personName = personName
         self.personId = personId
         self.agents = agents
@@ -119,33 +119,40 @@ public struct PersonMemorySection: View {
     private func title(_ agent: String) -> String { bot(agent)?.name ?? agent }
 
     /// Reloads when any of these agents' memory changes.
-    private var revs: String { agents.map { "\($0)\(bot($0)?.memoryRev ?? 0)" }.joined(separator: ",") }
+    private var revs: String { agents.map { "\($0.agent)\(bot($0.agent)?.memoryRev ?? 0)" }.joined(separator: ",") }
+
+    /// "Remembers 3 notes"; empty until the host has answered. The level is in the Access card below, which keeps this
+    /// to one line at phone width.
+    private func subtitle(_ agent: String) -> String {
+        guard store.isOwner, let model = shown(agent) else { return "" }
+        let count = model.files.count
+        return count == 0 ? "Remembers nothing yet" : count == 1 ? "Remembers 1 note" : "Remembers \(count) notes"
+    }
+
+    @ViewBuilder private func face(_ agent: String) -> some View {
+        if let bot = bot(agent) {
+            CharacterAvatar(bot: bot, size: 46, animated: false)
+        } else {
+            PersonFace(name: agent, id: agent, size: 46)
+        }
+    }
 
     public var body: some View {
-        // A container that always exists, so the load below runs while the section is still hidden.
-        ZStack {
-            if store.isOwner, agents.contains(where: { shown($0) != nil }) {
-                CardSection("Memory", footer: "What each agent has written about \(personName). Tap one to read or forget it.") {
-                    ForEach(agents.filter { shown($0) != nil }, id: \.self) { agent in
-                        if let model = shown(agent) {
-                            Button { open = agent } label: {
-                                SheetRow(title: title(agent),
-                                         detail: model.files.isEmpty ? "Nothing yet" : countLine(model.files.count),
-                                         chevron: !model.files.isEmpty)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.files.isEmpty)
-                        }
-                    }
+        PageGrid {
+            ForEach(agents, id: \.agent) { item in
+                let model = shown(item.agent)
+                let openable = store.isOwner && !(model?.files.isEmpty ?? true)
+                PageRow(title: title(item.agent), subtitle: subtitle(item.agent),
+                        trailing: openable ? .chevron : .none, open: openable ? { open = item.agent } : nil) {
+                    face(item.agent)
                 }
             }
         }
         .task(id: revs) {
             guard store.isOwner else { return }
-            for agent in agents {
-                let model = models[agent] ?? makeModel(agent)
-                models[agent] = model
+            for item in agents {
+                let model = models[item.agent] ?? makeModel(item.agent)
+                models[item.agent] = model
                 await model.load()
             }
         }
@@ -158,8 +165,6 @@ public struct PersonMemorySection: View {
     }
 
     private struct Opened: Identifiable { let agent: String; var id: String { agent } }
-
-    private func countLine(_ n: Int) -> String { n == 1 ? "1 note" : "\(n) notes" }
 
     private func makeModel(_ agent: String) -> PersonMemoryModel {
         #if DEBUG

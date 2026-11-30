@@ -113,7 +113,13 @@ struct InstallConnectorSheet: View {
                     values.removeAll()
                 }
                 if c.needsSignIn {
-                    try await ConnectorSignInFlow(model: model, webAuthenticationSession: webAuthenticationSession, openURL: openURL).signIn(c.id)
+                    let signedIn = try await ConnectorSignInFlow(model: model, webAuthenticationSession: webAuthenticationSession, openURL: openURL).signIn(c.id)
+                    // Cancelled: it stays installed and signed out, which the Installed list shows.
+                    if !signedIn {
+                        await model.refreshPlugins()
+                        saving = false
+                        return
+                    }
                 }
                 if let requestId {
                     try await client.finishConnectionRequest(requestId, connectorId: c.id)

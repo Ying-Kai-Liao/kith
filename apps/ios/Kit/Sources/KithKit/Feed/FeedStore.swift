@@ -266,6 +266,11 @@ public final class FeedStore {
         guard let entry = post.source.entry, let host = host() else { return nil }
         return await host.shotBytes(entryId: entry, file: file)
     }
+
+    /// A page's html, read the same way as a shot: through the post's source entry, cached under caches.
+    public func pageBytes(for post: HostContract.Post, file: SharedFile) async -> Data? {
+        await shot(for: post, file: file)
+    }
 }
 
 /// The host's answer from before a method has its body.

@@ -1,0 +1,11 @@
+\* Row 2: a job with only a webhook or event trigger (no timed slot); the ad hoc deadline is the clock + 3 (TTL)
+TickGuard = TRUE
+MaxTurns = 3
+MaxEdits = 0
+MaxRevs = 0
+Holds = FALSE
+AdHocLate = TRUE
+Redeliver = TRUE
+KeepRebegin = FALSE
+NoTimed = TRUE
+TTL = 3

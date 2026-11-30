@@ -15,6 +15,8 @@
 
 pub(crate) mod anchor;
 mod call;
+#[cfg(unix)]
+mod chain;
 pub(crate) mod jobs_io;
 // The fire decides with the authority tables, which are Unix only for now.
 #[cfg(unix)]
@@ -27,6 +29,10 @@ mod fire;
 pub(crate) use fire::{owner_in, watermark_in};
 #[cfg(all(test, unix))]
 mod fire_tests;
+#[cfg(unix)]
+mod hook_keys;
+#[cfg(all(test, unix))]
+mod hook_keys_tests;
 #[cfg(unix)]
 mod hooks;
 #[cfg(all(test, unix))]
@@ -51,6 +57,8 @@ pub(crate) use call::call_with;
 pub(crate) use call::{call, serves};
 #[cfg(unix)]
 pub(crate) use fire::{call_write, serves_write};
+#[cfg(unix)]
+pub(crate) use hook_keys::{any_hook_records, fire_key_exists, hook_of, wants_key};
 #[cfg(unix)]
 pub(crate) use hooks::key_name as hook_key_name;
 

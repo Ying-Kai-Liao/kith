@@ -486,3 +486,197 @@ fn a_job_the_routine_import_made_is_not_replaced_by_put() {
     .unwrap();
     assert_eq!(out["changed"], true);
 }
+
+fn jobs_of(r: &Rig, agent: &str) -> Vec<Value> {
+    serde_json::from_str(&r.text(agent)).unwrap()
+}
+
+#[test]
+fn a_cron_in_a_zone_is_stored_as_a_trigger_object_with_this_macs_stamp() {
+    let mut r = Rig::new();
+    let out = r.put(&json!({
+        "agent": "mel", "id": "tp", "cron": "0 9 * * *", "tz": "Asia/Taipei", "task": "x"
+    }));
+    let job = jobs_of(&r, "mel").remove(0);
+    assert_eq!(
+        job["trigger"],
+        json!({"type": "cron", "expr": "0 9 * * *", "tz": "Asia/Taipei"})
+    );
+    assert!(
+        job.get("cron").is_none(),
+        "kith-sched must not read it as a local cron"
+    );
+    assert_eq!(job["mac"], json!(mac_id(&r.p.machine).unwrap()));
+    assert_eq!(out["job"]["trigger"], job["trigger"]);
+    assert!(out["job"]["next"].is_string(), "{out}");
+    // 09:00 in Taipei is 01:00Z; the next one after NOW (08:00Z) is the day after.
+    let t = super::trigger_of(&job).unwrap();
+    assert_eq!(t.next_after(NOW), Some(NOW + 17 * 3_600_000));
+    // `tz: local` (and none) is the plain cron of a kith-sched job, with no stamp.
+    r.put(&json!({"agent": "mel", "id": "l1", "cron": "0 9 * * *", "tz": "local", "task": "x"}));
+    r.put(&json!({
+        "agent": "mel", "id": "l2", "task": "x", "trigger": {"type": "cron", "expr": "0 9 * * *", "tz": "local"}
+    }));
+    for j in &jobs_of(&r, "mel")[1..] {
+        assert_eq!(j["cron"], "0 9 * * *");
+        assert!(j.get("trigger").is_none() && j.get("mac").is_none(), "{j}");
+    }
+}
+
+#[test]
+fn an_unknown_zone_is_refused_and_the_file_is_unchanged() {
+    let mut r = Rig::new();
+    r.put(&json!({"agent": "mel", "id": "a", "cron": "0 8 * * *", "task": "one"}));
+    let before = r.text("mel");
+    let e = r.err(
+        "schedule.put",
+        &json!({"agent": "mel", "cron": "0 9 * * *", "tz": "Mars/Base", "task": "x"}),
+    );
+    assert!(e.contains("unknown time zone"), "{e}");
+    let e = r.err(
+        "schedule.put",
+        &json!({"agent": "mel", "task": "x", "trigger": {"type": "cron", "expr": "0 9 * * *", "tz": "Mars/Base"}}),
+    );
+    assert!(e.contains("Mars/Base"), "{e}");
+    assert_eq!(r.text("mel"), before);
+}
+
+#[test]
+fn a_one_time_trigger_must_be_in_the_future_and_an_interval_is_stored() {
+    let mut r = Rig::new();
+    for at in [NOW - 1, NOW] {
+        let e = r.err(
+            "schedule.put",
+            &json!({"agent": "mel", "task": "x", "trigger": {"type": "once", "at": at}}),
+        );
+        assert!(e.contains("one-time trigger must be in the future"), "{e}");
+    }
+    assert!(!r.file("mel").exists());
+    let out = r.put(&json!({
+        "agent": "mel", "id": "once", "task": "x", "trigger": {"type": "once", "at": NOW + 3_600_000}
+    }));
+    assert_eq!(out["job"]["trigger"]["type"], "once");
+    let out = r.put(&json!({
+        "agent": "mel", "id": "iv", "task": "x", "trigger": {"type": "interval", "every": 900}
+    }));
+    assert_eq!(
+        out["job"]["trigger"],
+        json!({"type": "interval", "every": 900})
+    );
+    for j in jobs_of(&r, "mel") {
+        assert_eq!(j["mac"], json!(mac_id(&r.p.machine).unwrap()), "{j}");
+    }
+}
+
+#[test]
+fn a_cron_that_never_fires_and_a_bad_shape_are_refused_before_anything_is_written() {
+    let mut r = Rig::new();
+    for p in [
+        json!({"agent": "mel", "task": "x", "cron": "0 0 31 2 *"}),
+        json!({"agent": "mel", "task": "x"}),
+        json!({"agent": "mel", "task": "x", "cron": "0 8 * * *", "trigger": {"type": "interval", "every": 60}}),
+        json!({"agent": "mel", "task": "x", "tz": "UTC", "trigger": {"type": "interval", "every": 60}}),
+        json!({"agent": "mel", "task": "x", "trigger": {"type": "interval", "every": 0}}),
+        json!({"agent": "mel", "task": "x", "trigger": {"type": "nope"}}),
+    ] {
+        r.err("schedule.put", &p);
+    }
+    assert!(!r.file("mel").exists());
+}
+
+#[test]
+fn name_and_timeout_round_trip_and_are_checked() {
+    let mut r = Rig::new();
+    let out = r.put(&json!({
+        "agent": "mel", "id": "a", "cron": "0 8 * * *", "task": "x", "name": "Morning digest", "timeout": 600
+    }));
+    assert_eq!(out["job"]["name"], "Morning digest");
+    assert_eq!(out["job"]["timeout"], 600);
+    let job = jobs_of(&r, "mel").remove(0);
+    assert_eq!(job["name"], "Morning digest");
+    assert_eq!(job["timeout"], 600);
+    let long = "n".repeat(201);
+    for (k, v) in [
+        ("timeout", json!(0)),
+        ("timeout", json!(86_401)),
+        ("timeout", json!(1.5)),
+        ("timeout", json!("60")),
+        ("name", json!(long)),
+        ("name", json!("")),
+        ("name", json!(7)),
+    ] {
+        let mut p = json!({"agent": "mel", "id": "b", "cron": "0 8 * * *", "task": "x"});
+        p[k] = v;
+        let e = r.err("schedule.put", &p);
+        assert!(e.contains(k), "{e}");
+    }
+    assert_eq!(jobs_of(&r, "mel").len(), 1);
+    let ok = r.put(&json!({
+        "agent": "mel", "id": "b", "cron": "0 8 * * *", "task": "x", "name": "n".repeat(200), "timeout": 86_400
+    }));
+    assert_eq!(ok["job"]["timeout"], 86_400);
+}
+
+#[test]
+fn put_refuses_to_replace_a_job_stamped_for_another_mac() {
+    let mut r = Rig::new();
+    std::fs::write(
+        r.file("mel"),
+        json!([{"id": "theirs", "task": "t", "trigger": {"type": "interval", "every": 600},
+                "mac": "0123456789abcdef0123456789abcdef"}])
+        .to_string(),
+    )
+    .unwrap();
+    let before = r.text("mel");
+    let e = r.err(
+        "schedule.put",
+        &json!({"agent": "mel", "id": "theirs", "cron": "0 8 * * *", "task": "x"}),
+    );
+    assert!(e.contains("another Mac"), "{e}");
+    assert_eq!(r.text("mel"), before);
+}
+
+#[test]
+fn putting_the_same_job_twice_replaces_it_and_queues_nothing_twice() {
+    let mut r = Rig::new();
+    let p = json!({"agent": "mel", "id": "iv", "task": "x", "trigger": {"type": "interval", "every": 900}});
+    assert_eq!(r.put(&p)["replaced"], false);
+    assert_eq!(r.put(&p)["replaced"], true);
+    assert_eq!(jobs_of(&r, "mel").len(), 1);
+    assert_eq!(r.n("SELECT count(*) FROM sched_jobs WHERE job = 'iv'"), 1);
+    assert_eq!(r.n("SELECT count(*) FROM turns"), 0);
+}
+
+#[test]
+fn a_put_trigger_job_is_indexed_and_pausing_it_is_indexed_too() {
+    let mut r = Rig::new();
+    r.put(&json!({"agent": "mel", "id": "iv", "task": "x", "trigger": {"type": "interval", "every": 900}}));
+    assert_eq!(r.n("SELECT paused FROM sched_jobs WHERE job = 'iv'"), 0);
+    let out = set_paused(&mut r, "mel", "iv", true);
+    assert_eq!(out["indexed"], true, "{out}");
+    assert_eq!(r.n("SELECT paused FROM sched_jobs WHERE job = 'iv'"), 1);
+}
+
+#[test]
+fn the_refusals_of_an_imported_routine_say_how_to_pause_it_and_its_siblings() {
+    let mut r = Rig::new();
+    routine_jobs(&r, &["t1", "t2"]);
+    let e = r.err(
+        "schedule.put",
+        &json!({"agent": "mel", "id": "t1", "cron": "0 9 * * *", "task": "x"}),
+    );
+    assert!(
+        e.contains("can't be replaced while the schedules can still be rolled back")
+            && e.contains("kith schedule pause"),
+        "{e}"
+    );
+    let e = r.err("schedule.drop", &json!({"agent": "mel", "id": "t1"}));
+    assert!(
+        e.contains("kith schedule pause") && e.contains("sibling jobs (t2)"),
+        "{e}"
+    );
+    assert!(!e.contains("in the app"), "{e}");
+    let out = set_paused(&mut r, "mel", "t1", true);
+    let w = out["warning"].as_str().unwrap();
+    assert!(!w.contains("in the app") && w.contains("t1, t2"), "{out}");
+}

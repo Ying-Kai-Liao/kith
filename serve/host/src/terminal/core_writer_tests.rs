@@ -696,7 +696,7 @@ fn writer_mode_is_off_unless_the_core_says_the_module_is_switched() {
         Mode::Files,
         "never switched and no core: files, as on a Mac without one"
     );
-    // An unclear answer is never Writer (the rule of `routines/switch.rs`): only `ok: true` is.
+    // An unclear answer is never Writer (the rule of `detached/switch.rs`): only `ok: true` is.
     assert_eq!(Mode::decide(&warned, true, false), Mode::Held);
     assert_eq!(Mode::decide(&warned, true, true), Mode::Held, "held beats the shadow flag");
     assert_eq!(Mode::decide(&warned, false, false), Mode::Files);

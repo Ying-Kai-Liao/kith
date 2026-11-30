@@ -23,7 +23,7 @@ fn run(
         model: model.to_owned(),
         effort: effort.to_owned(),
         bypass,
-        owner: false,
+        network: false,
         global_skills,
     }
 }
@@ -150,9 +150,9 @@ fn codex_bypass_with_every_kind_of_server_and_global_skills() {
 }
 
 #[test]
-fn codex_owner_sandbox_gets_network_and_nobody_else_does() {
+fn codex_sandbox_gets_network_only_when_the_launcher_said_so() {
     let owner_run = RunInputs {
-        owner: true,
+        network: true,
         ..run(&["/private/tmp"], &json!({}), "", "", false, false)
     };
     let owner = tui_argv("codex", &owner_run).unwrap();
@@ -176,7 +176,7 @@ fn codex_owner_sandbox_gets_network_and_nobody_else_does() {
             "/private/tmp",
         ])
     );
-    // A guest's run (owner unset) has no network key, and neither does the owner's bypass run, which has no sandbox at all.
+    // A run without the flag has no network key, and neither does a bypass run, which has no sandbox at all.
     let guest = tui_argv(
         "codex",
         &run(&["/private/tmp"], &json!({}), "", "", false, false),
@@ -184,7 +184,7 @@ fn codex_owner_sandbox_gets_network_and_nobody_else_does() {
     .unwrap();
     assert!(!guest.argv.iter().any(|a| a.contains("network_access")));
     let owner_bypass = RunInputs {
-        owner: true,
+        network: true,
         ..run(&["/private/tmp"], &json!({}), "", "", true, false)
     };
     let bypass = tui_argv("codex", &owner_bypass).unwrap();
@@ -245,6 +245,77 @@ fn hermes_plain_and_with_everything() {
     assert_eq!(
         t.notes,
         ["hermes takes no MCP servers per run; this run is without a (Claude Code runs have them)"]
+    );
+}
+
+/// A run granted a local and a remote connector (`kith serve mcp local|remote --connector <id>` under `kernel secrets exec`,
+/// as `kith-auth mcp-config` makes them). Both are stdio commands to the engine.
+fn connectors() -> Value {
+    let server = |id: &str, kind: &str| {
+        json!({
+            "command": "/p/kith",
+            "args": ["kernel", "secrets", "exec", "--for", "echo", id, "--", "/k/bin/kith",
+                     "serve", "mcp", kind, "--connector", id],
+            "env": {}
+        })
+    };
+    json!({"gmail": server("gmail", "remote"), "notes": server("notes", "local")})
+}
+
+#[test]
+fn codex_gets_each_granted_connector_as_a_stdio_mcp_server_line() {
+    let t = tui_argv("codex", &run(&["/w"], &connectors(), "", "", true, false)).unwrap();
+    for (id, kind) in [("gmail", "remote"), ("notes", "local")] {
+        let at = t
+            .argv
+            .iter()
+            .position(|a| a.starts_with(&format!("mcp_servers.{id}=")))
+            .unwrap_or_else(|| panic!("no mcp_servers.{id} line in {:?}", t.argv));
+        let line = &t.argv[at];
+        assert_eq!(t.argv[at - 1], "-c");
+        assert!(line.contains("\"command\" = \"/p/kith\""), "{line}");
+        let args = format!(
+            "\"args\" = [\"kernel\", \"secrets\", \"exec\", \"--for\", \"echo\", \"{id}\", \"--\", \"/k/bin/kith\", \"serve\", \"mcp\", \"{kind}\", \"--connector\", \"{id}\"]"
+        );
+        assert!(line.contains(&args), "{line}");
+        // an empty env is left out, and a stdio server has no url
+        assert!(
+            !line.contains("\"env\"") && !line.contains("\"url\""),
+            "{line}"
+        );
+        assert!(
+            line.contains("\"default_tools_approval_mode\" = \"approve\""),
+            "{line}"
+        );
+    }
+    // the owner's merged config has no permit server (the Claude launch adds it itself), so codex has none
+    assert!(
+        !t.argv.iter().any(|a| a.contains("kithpermit")),
+        "{:?}",
+        t.argv
+    );
+    assert_eq!(t.notes.len(), 0);
+
+    // nothing granted: no mcp_servers line at all
+    let t = tui_argv("codex", &run(&["/w"], &json!({}), "", "", true, false)).unwrap();
+    assert!(
+        !t.argv.iter().any(|a| a.starts_with("mcp_servers.")),
+        "{:?}",
+        t.argv
+    );
+}
+
+/// Pins today's truth: `hermes chat` takes no MCP servers per run in the terminal, so connectors are left off with a note.
+/// The day this passes servers (a config file, or `hermes acp`), this fails and docs/plans/connectors-engine-mcp.md changes.
+#[test]
+fn hermes_takes_no_connectors_in_the_terminal_and_says_so() {
+    let t = tui_argv("hermes", &run(&["/w"], &connectors(), "", "", true, false)).unwrap();
+    assert_eq!(t.argv, strs(&["hermes", "chat", "--yolo"]));
+    assert_eq!(
+        t.notes,
+        [
+            "hermes takes no MCP servers per run; this run is without gmail, notes (Claude Code runs have them)"
+        ]
     );
 }
 

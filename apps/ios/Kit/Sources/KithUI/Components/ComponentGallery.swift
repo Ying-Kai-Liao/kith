@@ -99,15 +99,12 @@ public struct KithComponentGallery: View {
 
     private var thread: some View {
         let tint = AgentTint.resolve(coder.color)
-        return block("Transcript turns, thread chips, tool rows") {
+        return block("Transcript turns, thread chips") {
             VStack(spacing: 14) {
                 TranscriptTurn(.you, text: "Why is swap so high on the mini?", thread: .init(face: coder, replies: 2, time: "8:14", place: .folder("kith"), tint: tint))
                 TranscriptTurn(.you, text: "Add the waits section to Board", thread: .init(face: coder, replies: 5, newReplies: 1, time: "8:52", place: .project("kith-app"), tint: tint))
                 TranscriptTurn(.you, text: "The sleep notice fires twice, fix it", thread: .init(face: coder, replies: 3, time: "now", place: .project("kith · serve/host"), tint: tint), isOpen: open, onToggle: { open.toggle() }) {
                     TranscriptTurn(.agent, text: "Found it: the sweep and the wake hook both post the notice. The hook now skips if the sweep sent one.")
-                    ToolCallRow(.init(verb: "Edited", object: "kith-sessions.py", result: .text("+6  -2"), command: "edit kith-sessions.py", output: "ok"))
-                    ToolCallRow(.init(verb: "Ran", object: "swift test"))
-                    ToolCallRow(.init(verb: "Ran", object: "cargo build --release", result: .error("failed")))
                 }
                 TranscriptTurn(.you, text: "Which icon set?", thread: .init(face: designer, replies: 1, time: "9:40", yourTurn: true, tint: AgentTint.resolve(designer.color)))
             }.padding(.horizontal, 16)

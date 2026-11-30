@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "ef6e6a68e74454061ae0c1c04a9f02454c19385d9b12469f6de901b1a58ee7fe"
+    public static let sha256 = "f3806eae83ec29ece473798922f300d359ba6310f9b58b4617310c2d5f65c015"
 }
 
 extension HostContract {
@@ -1731,6 +1731,199 @@ extension HostContract {
         }
     }
 
+    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+    public struct PersonChatMessage: Codable, Hashable, Sendable {
+        public var msgId: String
+        public var contactId: String
+        public var epoch: Int64
+        public var senderUserId: String
+        public var mine: Bool
+        public var senderDevice: String?
+        public var text: String?
+        public var state: String
+        public var sentAt: Int64
+        public var receivedAt: Int64
+
+        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64) {
+            self.msgId = msgId
+            self.contactId = contactId
+            self.epoch = epoch
+            self.senderUserId = senderUserId
+            self.mine = mine
+            self.senderDevice = senderDevice
+            self.text = text
+            self.state = state
+            self.sentAt = sentAt
+            self.receivedAt = receivedAt
+        }
+    }
+
+    /// A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'.
+    public struct PersonChatDevice: Codable, Hashable, Sendable {
+        public var key: String
+        public var name: String
+        public var platform: String
+        public var addedAt: Int64
+
+        public init(key: String, name: String, platform: String, addedAt: Int64) {
+            self.key = key
+            self.name = name
+            self.platform = platform
+            self.addedAt = addedAt
+        }
+    }
+
+    /// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began.
+    public struct PersonChatContact: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var userId: String
+        public var personId: String?
+        public var live: Bool
+        public var mine: Bool
+        public var epoch: Int64
+        public var endedBy: String?
+        public var lastMessage: PersonChatMessage?
+        public var unread: Int64
+        public var devicesAdded: [PersonChatDevice]
+
+        public init(contactId: String, userId: String, personId: String? = nil, live: Bool, mine: Bool, epoch: Int64, endedBy: String? = nil, lastMessage: PersonChatMessage? = nil, unread: Int64, devicesAdded: [PersonChatDevice]) {
+            self.contactId = contactId
+            self.userId = userId
+            self.personId = personId
+            self.live = live
+            self.mine = mine
+            self.epoch = epoch
+            self.endedBy = endedBy
+            self.lastMessage = lastMessage
+            self.unread = unread
+            self.devicesAdded = devicesAdded
+        }
+    }
+
+    public struct PersonChats: Codable, Hashable, Sendable {
+        public var contacts: [PersonChatContact]
+
+        public init(contacts: [PersonChatContact]) {
+            self.contacts = contacts
+        }
+    }
+
+    /// Messages oldest first; more is true when older ones remain (ask again with before = the first message's msgId).
+    public struct PersonChatPage: Codable, Hashable, Sendable {
+        public var messages: [PersonChatMessage]
+        public var more: Bool
+
+        public init(messages: [PersonChatMessage], more: Bool) {
+            self.messages = messages
+            self.more = more
+        }
+    }
+
+    /// status is ok, or duplicate when this msgId was already sent and kept.
+    public struct PersonChatSent: Codable, Hashable, Sendable {
+        public var msgId: String
+        public var status: String
+        public var sentAt: Int64
+
+        public init(msgId: String, status: String, sentAt: Int64) {
+            self.msgId = msgId
+            self.status = status
+            self.sentAt = sentAt
+        }
+    }
+
+    public struct PersonChatReadThrough: Codable, Hashable, Sendable {
+        public var readThrough: Int64
+
+        public init(readThrough: Int64) {
+            self.readThrough = readThrough
+        }
+    }
+
+    /// Where a person's chat contact with the owner stands, as this computer last pulled it from the cloud. live is false once the contact is removed (ended); paused is a live contact whose person is revoked (the chat stays, the agents are cut); removed is an ended contact. epoch is the contact epoch a remove names and pgen the pause generation a pause or resume names; revokePerson and unrevokePerson send them from here.
+    public struct PersonContact: Codable, Hashable, Sendable {
+        public var userId: String
+        public var contactId: String
+        public var live: Bool
+        public var epoch: Int64
+        public var pgen: Int64
+        public var paused: Bool
+        public var removed: Bool
+
+        public init(userId: String, contactId: String, live: Bool, epoch: Int64, pgen: Int64, paused: Bool, removed: Bool) {
+            self.userId = userId
+            self.contactId = contactId
+            self.live = live
+            self.epoch = epoch
+            self.pgen = pgen
+            self.paused = paused
+            self.removed = removed
+        }
+    }
+
+    /// One device of an invited person, as this computer holds it.
+    public struct PersonDevice: Codable, Hashable, Sendable {
+        public var key: String
+        public var name: String
+        public var platform: String
+        public var lastSeenAt: Int64?
+        public var connected: Bool
+
+        public init(key: String, name: String, platform: String, lastSeenAt: Int64? = nil, connected: Bool) {
+            self.key = key
+            self.name = name
+            self.platform = platform
+            self.lastSeenAt = lastSeenAt
+            self.connected = connected
+        }
+    }
+
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
+    public struct ListedPerson: Codable, Hashable, Sendable {
+        public var personId: String
+        public var name: String
+        public var agents: [String: String]
+        public var everyoneAgents: [String: String]
+        public var projects: [String]
+        public var joined: Bool
+        public var userId: String?
+        public var membershipId: String?
+        public var openInvites: Int64
+        public var devices: [PersonDevice]
+        public var createdAt: Int64?
+        public var autoBots: Bool
+        public var revoked: Bool
+        public var undoNote: String?
+        public var contact: PersonContact?
+
+        public init(personId: String, name: String, agents: [String: String], everyoneAgents: [String: String], projects: [String], joined: Bool, userId: String? = nil, membershipId: String? = nil, openInvites: Int64, devices: [PersonDevice], createdAt: Int64? = nil, autoBots: Bool, revoked: Bool, undoNote: String? = nil, contact: PersonContact? = nil) {
+            self.personId = personId
+            self.name = name
+            self.agents = agents
+            self.everyoneAgents = everyoneAgents
+            self.projects = projects
+            self.joined = joined
+            self.userId = userId
+            self.membershipId = membershipId
+            self.openInvites = openInvites
+            self.devices = devices
+            self.createdAt = createdAt
+            self.autoBots = autoBots
+            self.revoked = revoked
+            self.undoNote = undoNote
+            self.contact = contact
+        }
+    }
+
+    /// The invited people on this computer.
+    public struct ListedPeople: Codable, Hashable, Sendable {
+        public var people: [ListedPerson]
+
+        public init(people: [ListedPerson]) {
+            self.people = people
+        }
+    }
+
     /// What `hello` takes.
     public struct HelloParams: Codable, Hashable, Sendable {
         public init() {
@@ -2508,6 +2701,55 @@ extension HostContract {
         }
     }
 
+    /// What `personChats` takes.
+    public struct PersonChatsParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
+    /// What `personChatHistory` takes.
+    public struct PersonChatHistoryParams: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var before: String?
+        public var limit: Int64?
+
+        public init(contactId: String, before: String? = nil, limit: Int64? = nil) {
+            self.contactId = contactId
+            self.before = before
+            self.limit = limit
+        }
+    }
+
+    /// What `personChatSend` takes.
+    public struct PersonChatSendParams: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var text: String
+        public var msgId: String
+
+        public init(contactId: String, text: String, msgId: String) {
+            self.contactId = contactId
+            self.text = text
+            self.msgId = msgId
+        }
+    }
+
+    /// What `personChatRead` takes.
+    public struct PersonChatReadParams: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var through: Int64
+
+        public init(contactId: String, through: Int64) {
+            self.contactId = contactId
+            self.through = through
+        }
+    }
+
+    /// What `people` takes.
+    public struct PeopleParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
     /// Each method's name, as called.
     public enum Method: String, CaseIterable, Sendable {
         case hello
@@ -2579,10 +2821,15 @@ extension HostContract {
         case feedRoute
         case workItems
         case topicEntries
+        case personChats
+        case personChatHistory
+        case personChatSend
+        case personChatRead
+        case people
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatRead, .people]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom]
@@ -2690,6 +2937,17 @@ extension HostContract {
         case "WorkCounts": _ = try d.decode(WorkCounts.self, from: data)
         case "WorkAnswer": _ = try d.decode(WorkAnswer.self, from: data)
         case "FeedRoute": _ = try d.decode(FeedRoute.self, from: data)
+        case "PersonChatMessage": _ = try d.decode(PersonChatMessage.self, from: data)
+        case "PersonChatDevice": _ = try d.decode(PersonChatDevice.self, from: data)
+        case "PersonChatContact": _ = try d.decode(PersonChatContact.self, from: data)
+        case "PersonChats": _ = try d.decode(PersonChats.self, from: data)
+        case "PersonChatPage": _ = try d.decode(PersonChatPage.self, from: data)
+        case "PersonChatSent": _ = try d.decode(PersonChatSent.self, from: data)
+        case "PersonChatReadThrough": _ = try d.decode(PersonChatReadThrough.self, from: data)
+        case "PersonContact": _ = try d.decode(PersonContact.self, from: data)
+        case "PersonDevice": _ = try d.decode(PersonDevice.self, from: data)
+        case "ListedPerson": _ = try d.decode(ListedPerson.self, from: data)
+        case "ListedPeople": _ = try d.decode(ListedPeople.self, from: data)
         case "HelloParams": _ = try d.decode(HelloParams.self, from: data)
         case "KithInfoParams": _ = try d.decode(KithInfoParams.self, from: data)
         case "StartChatParams": _ = try d.decode(StartChatParams.self, from: data)
@@ -2759,6 +3017,11 @@ extension HostContract {
         case "FeedRouteParams": _ = try d.decode(FeedRouteParams.self, from: data)
         case "WorkItemsParams": _ = try d.decode(WorkItemsParams.self, from: data)
         case "TopicEntriesParams": _ = try d.decode(TopicEntriesParams.self, from: data)
+        case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)
+        case "PersonChatHistoryParams": _ = try d.decode(PersonChatHistoryParams.self, from: data)
+        case "PersonChatSendParams": _ = try d.decode(PersonChatSendParams.self, from: data)
+        case "PersonChatReadParams": _ = try d.decode(PersonChatReadParams.self, from: data)
+        case "PeopleParams": _ = try d.decode(PeopleParams.self, from: data)
         default: return false
         }
         return true

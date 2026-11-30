@@ -11,7 +11,7 @@ set -euo pipefail
 # The commit at which the models were confirmed to describe the files below: origin/rust-rebuild after M4-5 packages A1
 # (#1033), B (#1042), E (#1043) and C (#1044), with the code tables in the skill and the model headers checked. The commit
 # is #1052's last code commit (the architect-review fixes); its later commits only moved this line and merged rust-rebuild.
-SYNC=9ef9e01c75c8591f5254a34553526753c1702743
+SYNC=fa89dc2f512d4867203fbed82903ddeeec8b7492
 
 FILES=(
   core/runtime/src/conversations/warm.rs  # adopt: the host's claims after a host restart (HostAdopt; package C changes it)
@@ -29,8 +29,9 @@ FILES=(
   core/runtime/src/migrations/schedules  # sched_tick, sched_fires, sched_runs (unique keys)
   core/runtime/src/conversations/claims.rs  # enqueue_turn, claim, park, unpark_ready, expire_parked, revoke_person
   core/runtime/src/conversations/reconcile.rs  # Restart: step 5 (rule K keeps the host's live claims)
-  serve/host/src/routines/core_runs.rs  # who runs a fired turn: the host's runner (hostclaim.queued, cancel a redeemed one)
-  serve/host/src/routines/core_cron.rs  # a cron job's turn: claim it, start `kith-sched run-turn` detached, report its end (package C)
+  serve/host/src/detached/core_runs.rs  # who runs a fired turn: the host's runner (hostclaim.queued, cancel a redeemed one)
+  serve/host/src/detached/core_cron.rs  # a cron job's turn: claim it, start `kith-sched run-turn` detached, report its end (package C)
+  serve/host/src/detached/run_door.rs  # the detached run's waiter: the deadline, stop_group (TERM, KILL, wait until the group is gone), the report (HostRuns row 4)
   core/runtime/src/conversations/sched_run.rs  # the cron run's claim: claim_run, attach (the check-and-set), paused_in (package C)
 )
 paths=()

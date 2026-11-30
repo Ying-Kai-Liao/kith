@@ -55,8 +55,17 @@ public struct CloudClient: Sendable {
 
 
     /// Registers this device key with the account (Clerk + proof of the key).
-    public func registerDevice(name: String, platform: DevicePlatform) async throws {
-        let _: DeviceRegistered = try await request("POST", CloudPath.registerDevice, body: RegisterDevice(name: name, platform: platform), signed: true)
+    /// With `userId` the device also registers its person-chat box key (once; an existing device adds it on its next launch).
+    public func registerDevice(name: String, platform: DevicePlatform, userId: String? = nil) async throws {
+        let box = try userId.flatMap { try identity?.boxRegistration(userId: $0) }
+        let body = RegisterDevice(name: name, platform: platform, boxKey: box?.boxKey, boxSig: box?.boxSig)
+        let _: DeviceRegistered = try await request("POST", CloudPath.registerDevice, body: body, signed: true)
+    }
+
+    /// Hands the cloud this phone's push-relay ticket (audience `kith-cloud`) so it can announce person-chat messages;
+    /// nil stops them. Only a registered device may.
+    public func putPushTicket(_ ticket: String?) async throws {
+        try await send("PUT", CloudPath.putPushTicket, body: PushTicket(ticket: ticket), signed: true)
     }
 
     public func devices() async throws -> [CloudDevice] {
@@ -149,7 +158,7 @@ public struct CloudClient: Sendable {
 
     // MARK: plumbing
 
-    private struct NoBody: Encodable {}
+    struct NoBody: Encodable {}
     private struct Failure: Decodable {
         struct Detail: Decodable { var code: String; var message: String? }
         var error: Detail

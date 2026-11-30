@@ -431,7 +431,7 @@ const PROJECTS_FRESH: Duration = Duration::from_secs(5);
 type Cached = Option<(Instant, Vec<Project>)>;
 static PROJECTS: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
 
-fn remember_projects(list: &[Project]) {
+pub(crate) fn remember_projects(list: &[Project]) {
     *PROJECTS.locked() = Some((Instant::now(), list.to_vec()));
 }
 

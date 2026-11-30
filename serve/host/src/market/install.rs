@@ -2,7 +2,7 @@
 //! servers, listing and removal.
 
 use super::registry::{listing, registry_server};
-use super::{Connector, add_connector, composio, connector_id, connectors, oauth, update_connectors};
+use super::{Connector, add_connector, catalog, connector_id, connectors, oauth, update_connectors};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -335,22 +335,10 @@ async fn custom(name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
     Ok(c)
 }
 
-/// Installed MCP servers, then the apps connected through Composio.
+/// Installed MCP servers and the apps connected through Composio, all from the catalog (no vault, so the core can be
+/// stopped).
 pub fn list_connectors(store: &crate::store::Store) -> Result<Value> {
-    let mut items: Vec<Value> = connectors(store)?.iter().map(Connector::public).collect();
-    items.extend(composio::connections(store)?.iter().filter(|c| c.active()).map(|c| {
-        json!({
-            "id": format!("{}{}", composio::PREFIX, c.toolkit),
-            "name": c.name,
-            "description": format!("{} through Composio", c.name),
-            "registryName": null,
-            "kind": "composio",
-            "command": null,
-            "url": null,
-            "keys": [],
-            "logo": c.logo,
-        })
-    }));
+    let items: Vec<Value> = catalog::entries(store)?.iter().map(catalog::Entry::public).collect();
     Ok(json!({"items": items}))
 }
 

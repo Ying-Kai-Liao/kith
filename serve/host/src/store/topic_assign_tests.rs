@@ -1,6 +1,6 @@
 //! `topic_assign`: which topic each writer's line gets, by rule (designs/2026-11-29-work-topics, v52).
 
-#![allow(clippy::unwrap_used, clippy::too_many_arguments)]
+#![allow(clippy::unwrap_used, clippy::too_many_arguments, clippy::needless_pass_by_value)]
 
 use super::{Entry, EntryKind, Lane, Store};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ fn store() -> Store {
     for (id, extra) in [
         ("b", ""),
         ("proj", r#","project":"kith""#),
+        ("sp", r#","project":"site-proj""#),
         ("sam", r#","person":"sam""#),
         ("room", r#","kind":"group","members":["b"]"#),
     ] {
@@ -180,4 +181,70 @@ fn invitee_and_room_chats_never_get_a_topic() {
         assert_eq!(put(&s, &format!("a-{bot}"), &t, EntryKind::Agent, json!({}), 2, Some("any")).topic_id, None);
     }
     assert_eq!(s.topic_count_for_test(), 0);
+}
+
+/// What hq knows, always the same list, so tests that read it can run side by side.
+fn seed_projects() {
+    let site = kith_wire::kernel::Project {
+        id: "site-proj".into(),
+        remotes: vec!["git@github.com:acme/site.git".into()],
+        ..Default::default()
+    };
+    crate::agent::project::remember(&[site]);
+}
+
+#[test]
+fn an_imported_threads_replies_and_later_briefs_stay_in_the_prs_topic() {
+    let s = store();
+    let brief = from_manager("review https://github.com/acme/site/pull/12");
+    let pr = put(&s, "p1", &Lane::main("b"), EntryKind::User, brief, 1, None).topic_id.unwrap();
+    let t = Lane::in_thread("b", "p1");
+    // No actor turn here, so no hint: the reply falls back to the thread's topic.
+    assert_eq!(
+        put(&s, "a1", &t, EntryKind::Agent, json!({"text": "ok"}), 2, None).topic_id.as_deref(),
+        Some(pr.as_str())
+    );
+    // A follow-up that names no PR is still the PR's.
+    let more = put(&s, "p2", &t, EntryKind::User, from_manager("and the tests?"), 3, None);
+    assert_eq!(more.topic_id.as_deref(), Some(pr.as_str()));
+    assert_eq!(s.topic_count_for_test(), 1);
+}
+
+#[test]
+fn a_schedule_threads_replies_are_the_jobs_and_the_owners_words_there_start_his_own_topic() {
+    let s = store();
+    let d = json!({"text": "run", "prompter": {"kind": "schedule", "name": "nightly-1"}});
+    let job = put(&s, "s1", &Lane::main("b"), EntryKind::User, d, 1, None).topic_id.unwrap();
+    let t = Lane::in_thread("b", "s1");
+    assert_eq!(put(&s, "a1", &t, EntryKind::Agent, json!({}), 2, None).topic_id.as_deref(), Some(job.as_str()));
+    let kai = put(&s, "k1", &t, EntryKind::User, says("app", "why?"), 3, None).topic_id.unwrap();
+    assert_ne!(kai, job);
+    // The thread is his from here on, and what the agent says next with it.
+    assert_eq!(put(&s, "a2", &t, EntryKind::Agent, json!({}), 4, None).topic_id.as_deref(), Some(kai.as_str()));
+    // A routine whose id is not its name is one topic whichever way it starts.
+    assert_eq!(s.job_topic("b", "nightly-1", "Nightly").unwrap(), job);
+}
+
+#[test]
+fn a_pr_named_by_url_and_by_number_is_one_topic() {
+    seed_projects();
+    let s = store();
+    let url = from_manager("see https://github.com/acme/site/pull/12");
+    let a = put(&s, "p1", &Lane::main("b"), EntryKind::User, url, 1, None).topic_id.unwrap();
+    // Another sender, so it is the PR rule and not the last topic going on.
+    let by_number = put(&s, "p2", &Lane::main("sp"), EntryKind::User, from_manager("review PR #12"), 2, None);
+    assert_eq!(by_number.topic_id.as_deref(), Some(a.as_str()));
+    assert_eq!(s.topic(&a).unwrap().key.as_deref(), Some("pr:acme/site#12"));
+}
+
+#[test]
+fn a_bare_hash_with_a_small_number_is_not_a_pr() {
+    seed_projects();
+    let s = store();
+    let d = from_manager("#1 priority: the build");
+    let t = put(&s, "p1", &Lane::main("sp"), EntryKind::User, d, 1, None).topic_id.unwrap();
+    assert_eq!(s.topic(&t).unwrap().kind, "thread");
+
+    let t = put(&s, "p2", &Lane::main("sp"), EntryKind::User, says("agent", "fix #123"), 2, None);
+    assert_eq!(s.topic(t.topic_id.as_deref().unwrap()).unwrap().kind, "pr");
 }

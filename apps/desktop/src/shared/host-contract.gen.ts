@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'ef6e6a68e74454061ae0c1c04a9f02454c19385d9b12469f6de901b1a58ee7fe'
+export const CONTRACT_SHA256 = 'f3806eae83ec29ece473798922f300d359ba6310f9b58b4617310c2d5f65c015'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -873,6 +873,107 @@ export interface FeedRoute {
   others: string[]
 }
 
+/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. */
+export interface PersonChatMessage {
+  msgId: string
+  contactId: string
+  epoch: number
+  senderUserId: string
+  mine: boolean
+  senderDevice?: string | null
+  text?: string | null
+  state: string
+  sentAt: number
+  receivedAt: number
+}
+
+/** A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'. */
+export interface PersonChatDevice {
+  key: string
+  name: string
+  platform: string
+  addedAt: number
+}
+
+/** One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began. */
+export interface PersonChatContact {
+  contactId: string
+  userId: string
+  personId?: string | null
+  live: boolean
+  mine: boolean
+  epoch: number
+  endedBy?: string | null
+  lastMessage?: PersonChatMessage | null
+  unread: number
+  devicesAdded: PersonChatDevice[]
+}
+
+export interface PersonChats {
+  contacts: PersonChatContact[]
+}
+
+/** Messages oldest first; more is true when older ones remain (ask again with before = the first message's msgId). */
+export interface PersonChatPage {
+  messages: PersonChatMessage[]
+  more: boolean
+}
+
+/** status is ok, or duplicate when this msgId was already sent and kept. */
+export interface PersonChatSent {
+  msgId: string
+  status: string
+  sentAt: number
+}
+
+export interface PersonChatReadThrough {
+  readThrough: number
+}
+
+/** Where a person's chat contact with the owner stands, as this computer last pulled it from the cloud. live is false once the contact is removed (ended); paused is a live contact whose person is revoked (the chat stays, the agents are cut); removed is an ended contact. epoch is the contact epoch a remove names and pgen the pause generation a pause or resume names; revokePerson and unrevokePerson send them from here. */
+export interface PersonContact {
+  userId: string
+  contactId: string
+  live: boolean
+  epoch: number
+  pgen: number
+  paused: boolean
+  removed: boolean
+}
+
+/** One device of an invited person, as this computer holds it. */
+export interface PersonDevice {
+  key: string
+  name: string
+  platform: string
+  lastSeenAt?: number | null
+  connected: boolean
+}
+
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. */
+export interface ListedPerson {
+  personId: string
+  name: string
+  agents: Record<string, string>
+  everyoneAgents: Record<string, string>
+  projects: string[]
+  joined: boolean
+  userId?: string | null
+  membershipId?: string | null
+  openInvites: number
+  devices: PersonDevice[]
+  createdAt?: number | null
+  autoBots: boolean
+  revoked: boolean
+  undoNote?: string | null
+  contact?: PersonContact | null
+}
+
+/** The invited people on this computer. */
+export interface ListedPeople {
+  people: ListedPerson[]
+}
+
 /** What `hello` takes. */
 export type HelloParams = Record<string, never>
 
@@ -1291,6 +1392,32 @@ export interface TopicEntriesParams {
   limit?: number | null
 }
 
+/** What `personChats` takes. */
+export type PersonChatsParams = Record<string, never>
+
+/** What `personChatHistory` takes. */
+export interface PersonChatHistoryParams {
+  contactId: string
+  before?: string | null
+  limit?: number | null
+}
+
+/** What `personChatSend` takes. */
+export interface PersonChatSendParams {
+  contactId: string
+  text: string
+  msgId: string
+}
+
+/** What `personChatRead` takes. */
+export interface PersonChatReadParams {
+  contactId: string
+  through: number
+}
+
+/** What `people` takes. */
+export type PeopleParams = Record<string, never>
+
 export interface Types {
   Empty: Empty
   StoreHealth: StoreHealth
@@ -1379,6 +1506,17 @@ export interface Types {
   WorkCounts: WorkCounts
   WorkAnswer: WorkAnswer
   FeedRoute: FeedRoute
+  PersonChatMessage: PersonChatMessage
+  PersonChatDevice: PersonChatDevice
+  PersonChatContact: PersonChatContact
+  PersonChats: PersonChats
+  PersonChatPage: PersonChatPage
+  PersonChatSent: PersonChatSent
+  PersonChatReadThrough: PersonChatReadThrough
+  PersonContact: PersonContact
+  PersonDevice: PersonDevice
+  ListedPerson: ListedPerson
+  ListedPeople: ListedPeople
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
   StartChatParams: StartChatParams
@@ -1448,6 +1586,11 @@ export interface Types {
   FeedRouteParams: FeedRouteParams
   WorkItemsParams: WorkItemsParams
   TopicEntriesParams: TopicEntriesParams
+  PersonChatsParams: PersonChatsParams
+  PersonChatHistoryParams: PersonChatHistoryParams
+  PersonChatSendParams: PersonChatSendParams
+  PersonChatReadParams: PersonChatReadParams
+  PeopleParams: PeopleParams
 }
 export type TypeName = keyof Types
 
@@ -1541,6 +1684,11 @@ export const METHODS = {
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
   workItems: { who: ['owner'], params: 'WorkItemsParams', result: 'WorkAnswer' },
   topicEntries: { who: ['owner'], params: 'TopicEntriesParams', result: 'Entries' },
+  personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
+  personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
+  personChatSend: { who: ['owner'], params: 'PersonChatSendParams', result: 'PersonChatSent' },
+  personChatRead: { who: ['owner'], params: 'PersonChatReadParams', result: 'PersonChatReadThrough' },
+  people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -1615,6 +1763,11 @@ export interface Params {
   feedRoute: FeedRouteParams
   workItems: WorkItemsParams
   topicEntries: TopicEntriesParams
+  personChats: PersonChatsParams
+  personChatHistory: PersonChatHistoryParams
+  personChatSend: PersonChatSendParams
+  personChatRead: PersonChatReadParams
+  people: PeopleParams
 }
 
 /** What each method answers with. */
@@ -1688,10 +1841,15 @@ export interface Results {
   feedRoute: FeedRoute
   workItems: WorkAnswer
   topicEntries: Entries
+  personChats: PersonChats
+  personChatHistory: PersonChatPage
+  personChatSend: PersonChatSent
+  personChatRead: PersonChatReadThrough
+  people: ListedPeople
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom'] as const satisfies readonly MethodName[]
@@ -1830,6 +1988,17 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int' } },
+    PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
+    PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
+    PersonChats: { fields: { contacts: '[PersonChatContact]' } },
+    PersonChatPage: { fields: { messages: '[PersonChatMessage]', more: 'bool' } },
+    PersonChatSent: { fields: { msgId: 'string', status: 'string', sentAt: 'int' } },
+    PersonChatReadThrough: { fields: { readThrough: 'int' } },
+    PersonContact: { fields: { userId: 'string', contactId: 'string', live: 'bool', epoch: 'int', pgen: 'int', paused: 'bool', removed: 'bool' } },
+    PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
+    ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?' }, mayOmit: ['contact'] },
+    ListedPeople: { fields: { people: '[ListedPerson]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
@@ -1899,6 +2068,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     FeedRouteParams: { fields: { text: 'string' } },
     WorkItemsParams: { fields: { project: 'string?', agent: 'string?' } },
     TopicEntriesParams: { fields: { topicId: 'string', before: 'int?', limit: 'int?' } },
+    PersonChatsParams: { fields: {} },
+    PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
+    PersonChatSendParams: { fields: { contactId: 'string', text: 'string', msgId: 'string' } },
+    PersonChatReadParams: { fields: { contactId: 'string', through: 'int' } },
+    PeopleParams: { fields: {} },
   },
 }
 

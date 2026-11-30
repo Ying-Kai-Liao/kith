@@ -165,7 +165,6 @@ impl Hub {
                 crate::cards::resume::stopped_bot(self, bot_id);
                 self.each_actor(bot_id, |_| true, || Cmd::Stop)
             }
-            Cmd::RefreshTools => self.each_actor(bot_id, |_| true, || Cmd::RefreshTools),
             Cmd::Shutdown => self.each_actor(bot_id, |_| true, || Cmd::Shutdown),
             Cmd::Reconfigure(cfg) => self.each_actor(bot_id, |_| true, || Cmd::Reconfigure(cfg.clone())),
             // The folder of a place changed: its actor, and the bot's own chat's when that holds the place's session.

@@ -252,7 +252,7 @@ struct LegacyBotDetailsView: View {
     }
 
     private func routines(_ schedules: [KithSchedule], _ unreadable: Bool) -> some View {
-        RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules,
+        RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: schedules, kith: kith,
                      schedulesUnreadable: unreadable, botName: bot?.name ?? "the bot")
     }
 

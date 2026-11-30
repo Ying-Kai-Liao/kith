@@ -317,11 +317,25 @@ def core_schedules(name):
         state = (run.get('_state') or 'done') if run else None
         if state == 'running' and run.get('pid') and not run.get('running'):   # its process died: the core ends the turn soon
             state = 'done'
-        out.append({'id': j.get('id'), 'cron': j.get('cron'), 'task': j.get('task') or '', 'paused': bool(j.get('paused')),
+        row = ({'id': j.get('id'), 'cron': j.get('cron'), 'task': j.get('task') or '', 'paused': bool(j.get('paused')),
                     'last_run': local_iso(run['at']) if run and run.get('at') else None,
                     'last_status': state,
                     'next_run': None if j.get('paused') else local_iso(j.get('next')), 'source': 'kith',
                     'person': j.get('person')})
+        out.append(row)
+        trig = j.get('trigger')
+        tz = j.get('tz')
+        if isinstance(trig, dict):   # interval, once, a zoned cron or a hook: the trigger says when, cron only if it is one
+            if row['cron'] is None and trig.get('type') == 'cron':
+                row['cron'] = trig.get('expr')
+            # never a webhook key: the opaque hook id (`hook`) may pass, a key in the trigger does not
+            row['trigger'] = {k: v for k, v in trig.items() if k not in ('webhook', 'key', 'secret', 'token')}
+            tz = tz or trig.get('tz')
+        if tz and tz != 'local':
+            row['tz'] = tz
+        for k in ('name', 'timeout', 'hook'):
+            if j.get(k) is not None:
+                row[k] = j[k]
     return out
 
 

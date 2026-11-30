@@ -12,6 +12,9 @@ struct BotListView: View {
     @Binding var tab: HomeTab
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
+    /// Person chats; nil until the account has a cloud, a box key and an answer from `listContacts`.
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var editing: EditTarget?
     @State private var editingGroup: GroupTarget?
     @State private var confirmDelete: RosterItem?
@@ -141,7 +144,9 @@ struct BotListView: View {
     }
 
     /// Person rows of the shown computers. Pending invites are not people.
-    private var people: [CrewPerson] { crewPeople.rows(shown: shownIDs) }
+    private var people: [CrewPerson] {
+        PersonChatMatch.distinct(crewPeople.rows(shown: shownIDs), contacts: chats?.ready == true ? chats?.contacts ?? [] : [])
+    }
 
     /// Every shown computer's rooms, together as one crew.
     private var rooms: [Room] {
@@ -157,8 +162,15 @@ struct BotListView: View {
 
     private var frozen: Bool { touching || scrolling || lifted != nil }
 
+    /// A person with a chat sorts by their last message, not by when they were last seen.
+    private func personOrderItem(_ person: CrewPerson) -> CrewOrderItem {
+        var item = person.orderItem
+        if let at = chatRow(for: person)?.at, at > 0 { item.lastAt = at }
+        return item
+    }
+
     private var computedOrder: [String] {
-        let items = rooms.map { CrewRows.orderItem($0.item, computerIndex: computerIndex($0.item.ref.computerId)) } + people.map(\.orderItem)
+        let items = rooms.map { CrewRows.orderItem($0.item, computerIndex: computerIndex($0.item.ref.computerId)) } + people.map(personOrderItem)
         return CrewOrder.sorted(items, mode: mode)
     }
 
@@ -262,6 +274,8 @@ struct BotListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: peopleKey) { await crewPeople.load(allStores) }
+        .task { await chats?.refresh() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
         .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
         .onChange(of: frozen) { _, _ in syncOrder() }
@@ -298,6 +312,7 @@ struct BotListView: View {
                                     create: newBot, showComputers: { app.showComputers = true })
                     }
                     needsYourOK
+                    if filter == .all || filter == .people { ForEach(unmatchedChats) { chatListRow($0) } }
                 }
                 if !searching && !all.isEmpty && shown.isEmpty {
                     Text(filter == .people ? "Nobody here yet." : "Nothing here yet.")
@@ -352,6 +367,7 @@ struct BotListView: View {
             for computer in accounts.computers { accounts.store(for: computer.id)?.restartStream() }
             await crewPeople.load(allStores)
             await accounts.refreshCloud()
+            await chats?.refresh()
         }
     }
 
@@ -396,12 +412,53 @@ struct BotListView: View {
         }
     }
 
-    /// A person opens their sheet (`CrewPersonDestination`); the person page replaces it there.
+    // MARK: person chats
+
+    /// The chat with a listed person, when the cloud knows them as a contact.
+    private func chatRow(for person: CrewPerson) -> PersonChatRow? {
+        guard let chats, chats.ready, let contact = PersonChatMatch.contact(for: person.person, in: chats.contacts) else { return nil }
+        return chats.row(for: contact, person: person.person)
+    }
+
+    /// Contacts no listed person claims, such as Kai in an invited person's Crew, or everyone while the Mac's list can't load.
+    /// Invited people's chats come first (the one who invited you is pinned), then the newest.
+    private var unmatchedChats: [PersonChatRow] {
+        guard let chats, chats.ready else { return [] }
+        let unclaimed = Set(PersonChatMatch.unmatched(chats.contacts, people: people.map(\.person)).map(\.contactId))
+        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
+    }
+
+    private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
+        var model = base ?? CrewRowModel(id: "chat/\(chat.contactId)", shape: .person(personId: chat.contactId, name: chat.name), name: chat.name)
+        model.status = chat.line
+        model.trailing = chat.at > 0 ? PersonChatTime.rowLabel(for: chat.at) : nil
+        model.count = chat.unread
+        model.dimmed = model.dimmed || chat.removed
+        return model
+    }
+
+    private func chatListRow(_ chat: PersonChatRow) -> some View {
+        Button { accounts.selection = PersonChatRoute.ref(chat.contactId) } label: { CrewRow(chatModel(chat)) }
+            .buttonStyle(ChatRowPressStyle())
+            .alignmentGuide(.listRowSeparatorLeading) { _ in KithSpacing.gutter + 48 + 14 }
+            .listRowSeparator(.visible)
+            .listRowSeparatorTint(Palette.ink.opacity(0.08))
+    }
+
+    /// A person with a chat opens it (the page is one tap further, from its header or a long press); one without opens
+    /// their sheet (`CrewPersonDestination`).
     private func personRow(_ person: CrewPerson) -> some View {
-        Button { personTarget = CrewPersonTarget(computerId: person.computerId, personId: person.person.personId) } label: {
-            CrewRow(person.rowModel)
+        let chat = chatRow(for: person)
+        let page = { personTarget = CrewPersonTarget(computerId: person.computerId, personId: person.person.personId) }
+        return Button {
+            if let chat { accounts.selection = PersonChatRoute.ref(chat.contactId) } else { page() }
+        } label: {
+            CrewRow(chat.map { chatModel($0, base: person.rowModel) } ?? person.rowModel)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
+        .contextMenu {
+            if chat != nil { Button("Open \(person.person.name)'s page", systemImage: "person.crop.circle", action: page) }
+        }
         .alignmentGuide(.listRowSeparatorLeading) { _ in KithSpacing.gutter + 48 + 14 }
         .listRowSeparator(.visible)
         .listRowSeparatorTint(Palette.ink.opacity(0.08))
@@ -417,7 +474,7 @@ struct BotListView: View {
         return Button { open(item.ref, focus: message?.id) } label: {
             CrewRow(rowModel(room, found: message))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
         .background(lifted == room.id ? Palette.surface : .clear, in: card)
         .contentShape([.dragPreview, .contextMenuPreview], card)
         .modifier(LiftIfReorderable(reorderable: draggable) { lift(room.id) })

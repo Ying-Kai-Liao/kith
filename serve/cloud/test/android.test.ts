@@ -38,8 +38,8 @@ describe("Android devices", () => {
     const after = await Promise.all(tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()));
     // Later migrations add columns (devices.clerk_sid, box_pub, box_sig): what existed is kept, the new columns start empty.
     const [devices, ...rest] = after.map(result => result.results);
-    const withoutSid = (devices as { clerk_sid: unknown; box_pub: unknown; box_sig: unknown }[]).map(({ clerk_sid, box_pub, box_sig, ...d }) => {
-      expect([clerk_sid, box_pub, box_sig]).toEqual([null, null, null]);
+    const withoutSid = (devices as { clerk_sid: unknown; box_pub: unknown; box_sig: unknown; push_ticket: unknown }[]).map(({ clerk_sid, box_pub, box_sig, push_ticket, ...d }) => {
+      expect([clerk_sid, box_pub, box_sig, push_ticket]).toEqual([null, null, null, null]);
       return d;
     });
     expect(withoutSid).toEqual(before[0]!.results);
