@@ -149,7 +149,7 @@ test('classifyPrompt: own, others and unknown; a pre-prompter task root falls ba
 
 test('prompterWords names the job, the manager, the agent or the person', () => {
   assert.equal(prompterWords({ kind: 'schedule', name: 'nightly' }), 'nightly')
-  assert.equal(prompterWords({ kind: 'manager' }), 'A manager')
+  assert.equal(prompterWords({ kind: 'manager' }), 'A flow manager')
   assert.equal(prompterWords({ kind: 'agent', name: 'x' }, 'Egan'), 'Egan')
   assert.equal(prompterWords({ kind: 'person' }), 'A guest')
 })

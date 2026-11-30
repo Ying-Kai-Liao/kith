@@ -36,7 +36,7 @@ export function promptedBy(e: Entry): 'mine' | 'other' | 'unknown' {
 export function prompterWords(who: Prompter, agentName?: string): string {
   if (who.kind === 'agent') return agentName || 'Another agent'
   if (who.kind === 'schedule') return who.name || 'A schedule'
-  if (who.kind === 'manager') return 'A manager'
+  if (who.kind === 'manager') return 'A flow manager'
   return who.name || 'A guest'
 }
 
