@@ -100,6 +100,20 @@ Same answer and errors as `kithSetPermission`. The Schedule card's buttons for o
 stays the only writer of jobs.json and its own rule for `run` holds. A job `info.schedules` doesn't list is a 400.
 The owner's only: no member contract lists it.
 
+## `kithSchedules {}` or `{ refresh: true }`
+
+Every kith agent's schedules in one call (the You > Routines page). Owner only. Fans `kithInfo`'s read (same 30 s
+cache, one run per agent at a time; `refresh` forces a fresh read of each) over every live kith bot; a group, a bot
+that is not a kith agent and one whose agent kith no longer lists add nothing.
+
+```json
+{ "schedules": [ { /* an entry of that agent's info.schedules, as is */, "agent": "personal", "botId": "..." } ],
+  "errors": { "<botId>": "reason" }, "fetchedAt": 1764500000000 }
+```
+
+Sorted by agent, then job id. `errors` names a bot whose info failed or whose info has `errors.schedules` (`{}` when
+none); `fetchedAt` is the oldest read. Pause, resume, run and remove stay `kithSchedule`.
+
 Calls: an app sends `send { ..., via: "call" }` for a message spoken in a call (an older host ignores it, an older
 app never sends it). The host adds a short voice note to that turn's prompt (spoken sentences, no markdown, send files
 to the chat; the chat keeps only the spoken words) and, for a kith bot on its own Claude account, switches the live
