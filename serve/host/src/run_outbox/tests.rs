@@ -99,6 +99,13 @@ fn only_plain_files_inside_the_box_are_shared() {
     assert_eq!(files[0]["name"], "chart.txt");
     assert_eq!(files[0]["size"], 7);
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), "the owner's");
+
+    // The app opens it like any file message, though an outbox item names no author.
+    let entry = r.hub.store.history("sam", i64::MAX, 10).unwrap().pop().unwrap();
+    let body = json!({"entryId": entry.id, "fileId": files[0]["id"], "offset": 0});
+    let read = tokio::runtime::Runtime::new().unwrap().block_on(crate::api::files::read(&r.hub, &body)).unwrap();
+    use base64::Engine as _;
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(read["data"].as_str().unwrap()).unwrap(), b"a chart");
 }
 
 #[test]
