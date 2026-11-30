@@ -11,7 +11,7 @@ set -euo pipefail
 # The commit at which the models were confirmed to describe the files below: origin/rust-rebuild after M4-5 packages A1
 # (#1033), B (#1042), E (#1043) and C (#1044), with the code tables in the skill and the model headers checked. The commit
 # is #1052's last code commit (the architect-review fixes); its later commits only moved this line and merged rust-rebuild.
-SYNC=e0f0486767ef91cfef2aaacc23766e0c29f588ba
+SYNC=4f49d6b12bab94fb9d70d1fb0099a2f3469954f4
 
 FILES=(
   core/runtime/src/conversations/warm.rs  # adopt: the host's claims after a host restart (HostAdopt; package C changes it)
