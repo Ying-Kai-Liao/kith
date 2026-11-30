@@ -13,7 +13,7 @@
 //! - `schedule.hooks {since?}` answers `{rev, changed, hooks?, problems}`. `rev` is a digest of the hook, whether it is on, and
 //!   the sealed bytes of every member's record (never the key), so a rotation, a pause or a drift changes it without a
 //!   vault read, and `since == rev` reads no key at all. Where the answer cannot be trusted (the vault is closed, the
-//!   agents folder is not mounted, a jobs.json cannot be read) it refuses (`unknown`) instead of answering a shorter list:
+//!   agents folder is not mounted, a jobs.json cannot be read, any other error) it refuses with a message that starts `unknown:` (`unknown`) instead of answering a shorter list:
 //!   the host would unpublish every hook, and each delivery would be a 401.
 
 use std::collections::BTreeMap;
@@ -163,6 +163,19 @@ pub(super) fn drop_key(core: &Core, agent: &str, job: &str) -> Result<()> {
     Envelope::delete(core.conn(), &key_name(agent, job)).map(drop)
 }
 
+/// Whether any job's key record exists. `schedule.hooks` is polled every minute: with none it must not reach the OS key store.
+pub(crate) fn any_hook_records(core: &Core) -> Result<bool> {
+    Ok(core
+        .conn()
+        .query_row(
+            "SELECT 1 FROM secret_records WHERE name LIKE 'routine-webhook/%' LIMIT 1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some())
+}
+
 /// Whether the delivery named by `params` finds a key record, so the daemon reads the master key only for a delivery
 /// that can use it (a stranger's must not reach the OS key store). A delivery by `hook` is resolved first.
 pub(crate) fn fire_key_exists(core: &Core, params: &Value) -> Result<bool> {
@@ -186,7 +199,7 @@ pub(crate) fn fire_key_exists(core: &Core, params: &Value) -> Result<bool> {
 /// that takes deliveries (it mints a key).
 pub(crate) fn wants_key(method: &str, params: &Value) -> bool {
     match method {
-        "schedule.key" | "schedule.hooks" => true,
+        "schedule.key" => true,
         "schedule.put" => matches!(
             params
                 .get("trigger")
@@ -231,7 +244,10 @@ pub(super) fn resolve_hook(paths: &Paths, hook: &str) -> Option<Vec<(String, Str
     let mut found: Vec<(String, String)> = Vec::new();
     for a in &idx.agents {
         for def in &a.jobs {
-            if hook_of(def).as_deref() == Some(hook) {
+            // The jobs `schedule.hooks` publishes: this Mac's only (another Mac's answer `not-here` and would stop the loop).
+            if hook_of(def).as_deref() == Some(hook)
+                && !not_on_this_mac(def, &paths.machine).unwrap_or(true)
+            {
                 found.push((a.agent.clone(), sync::job_id(def)));
             }
         }
@@ -245,7 +261,7 @@ type Shared = zeroize::Zeroizing<String>;
 
 /// The one key of the jobs `names`, written to all of them in ONE transaction. With `rotate` a new key replaces
 /// every record. Without it the first record that holds a key (file order) wins and is copied to the jobs that differ
-/// or have none; with no key anywhere one is minted. Answers the key and whether anything was written.
+/// or have none; with no key anywhere one is minted. Answers the key and whether it was rotated.
 fn group_key(core: &Core, names: &[String], rotate: bool) -> Result<(Shared, bool)> {
     with_envelope(core, |env, conn| {
         let mut have: Vec<Option<Shared>> = Vec::new();
@@ -384,7 +400,7 @@ fn hooks_call(core: &Core, paths: &Paths, params: &Value) -> Result<Value> {
     // The hooks to publish: one agent's, with a record for the first job (the one whose key is published).
     let mut publish: Vec<(String, Vec<Hooked>, bool)> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
-    for (hook, members) in by_hook(&idx, &paths.machine)? {
+    for (hook, members) in by_hook(&idx, &paths.machine).map_err(unknown)? {
         if members.iter().any(|m| m.agent != members[0].agent) {
             problems.push(format!(
                 "hook {hook} is used by more than one agent ({}); deliveries to it are refused until one job gets a new hook",
@@ -398,7 +414,7 @@ fn hooks_call(core: &Core, paths: &Paths, params: &Value) -> Result<Value> {
         }
         let mut digests = Vec::new();
         for m in &members {
-            let d = record_digest(core.conn(), &key_name(&m.agent, &m.job))?;
+            let d = record_digest(core.conn(), &key_name(&m.agent, &m.job)).map_err(unknown)?;
             if d.is_none() {
                 problems.push(format!(
                     "{}/{} has no key; run kith schedule key {} {}",

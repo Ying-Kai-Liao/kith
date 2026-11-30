@@ -213,7 +213,8 @@ fn an_imported_job_has_its_routine_id_for_a_hook_and_a_cron_job_has_none() {
 fn which_calls_need_the_master_key_first() {
     let t = |ty: &str| json!({"trigger": {"type": ty}});
     assert!(wants_key("schedule.key", &json!({})));
-    assert!(wants_key("schedule.hooks", &json!({})));
+    // `schedule.hooks` is polled: the daemon reads the key only when a record exists (any_hook_records).
+    assert!(!wants_key("schedule.hooks", &json!({})));
     assert!(wants_key("schedule.put", &t("webhook")));
     assert!(wants_key("schedule.put", &t("event")));
     assert!(!wants_key("schedule.put", &t("interval")));
@@ -661,4 +662,55 @@ fn the_daemon_resolves_the_hook_before_asking_whether_a_key_exists() {
     assert!(!hook_keys::fire_key_exists(&r.core, &json!({"hook": "hnone"})).unwrap());
     // By job, as before.
     assert!(hook_keys::fire_key_exists(&r.core, &json!({"agent": "mel", "id": "r1-1"})).unwrap());
+}
+
+#[test]
+fn a_paused_first_job_does_not_stop_the_hook_and_all_paused_says_paused() {
+    let mut r = Rig::new();
+    r.imported("mel", "r1", &[webhook(), webhook()]);
+    let key = r.key(&json!({"agent": "mel", "id": "r1-1"})).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    r.call(
+        "schedule.setPaused",
+        &json!({"agent": "mel", "id": "r1-1", "paused": true}),
+    )
+    .unwrap();
+    let v = r.fire("r1", &key, "{}");
+    assert_eq!(v["outcome"], "fired", "{v}");
+    assert_eq!(
+        r.n("SELECT count(*) FROM sched_fires WHERE job = 'r1-2' AND outcome = 'fired'"),
+        1
+    );
+    r.call(
+        "schedule.setPaused",
+        &json!({"agent": "mel", "id": "r1-2", "paused": true}),
+    )
+    .unwrap();
+    let v = r.fire("r1", &key, "{}");
+    assert_eq!(
+        (v["outcome"].as_str(), v["code"].as_str()),
+        (Some("refused"), Some("paused")),
+        "{v}"
+    );
+}
+
+#[test]
+fn another_macs_job_of_the_hook_is_not_the_fires_to_try_or_count() {
+    let mut r = Rig::new();
+    r.write_jobs(
+        "mel",
+        &json!([
+            {"id": "theirs", "trigger": webhook(), "task": "t", "mac": OTHER_MAC, "hook": "hshared"},
+            {"id": "mine", "trigger": webhook(), "task": "t", "mac": r.mac, "hook": "hshared"},
+        ]),
+    );
+    r.write_jobs(
+        "ops",
+        &json!([{"id": "x", "trigger": webhook(), "task": "t", "mac": OTHER_MAC, "hook": "hshared"}]),
+    );
+    r.set_secret("mel", "mine", &k('a'));
+    let v = r.fire("hshared", &k('a'), "{}");
+    assert_eq!(v["outcome"], "fired", "{v}");
 }

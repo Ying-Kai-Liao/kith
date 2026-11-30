@@ -333,6 +333,7 @@ pub(super) fn call(
         let Some(jobs) = super::hook_keys::resolve_hook(paths, hook) else {
             return Ok(refused(&Refused::Unauthorized, caller));
         };
+        let mut paused = false;
         for (agent, job) in jobs {
             let v = deliver(
                 core,
@@ -345,9 +346,15 @@ pub(super) fn call(
                 caller,
                 now,
             )?;
-            if v["outcome"] != "ignored" {
+            // A paused job is passed over like an ignored one: another job of the hook may be on.
+            if v["outcome"] == "refused" && v["code"] == "paused" {
+                paused = true;
+            } else if v["outcome"] != "ignored" {
                 return Ok(v);
             }
+        }
+        if paused {
+            return Ok(refused(&Refused::Paused, caller));
         }
         return Ok(
             json!({"outcome": "ignored", "reason": "event does not match this routine", "caller": caller}),

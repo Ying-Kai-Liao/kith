@@ -652,6 +652,8 @@ impl Shared {
                 // The key and hooks rows and a put of a delivery job (which mints a key) always need it.
                 let key = if crate::schedules::wants_key(method, params)
                     || (method == "schedule.fire" && self.hook_key_exists(params)?)
+                    || (method == "schedule.hooks"
+                        && self.with_core(|c| crate::schedules::any_hook_records(c))?)
                 {
                     self.master_key()?
                 } else {

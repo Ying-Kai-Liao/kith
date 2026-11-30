@@ -134,9 +134,11 @@ Fire.tla models the deadline and the key, not the lookup of the hook. `NoTimed`:
 fires nothing and only moves the watermark. `TTL` (0 = the base `MaxNow + P`, which is never reached, so every earlier row is as it was; the
 `fixed` row still has 639,988 distinct states): the ad hoc deadline is `Min(NextSlot(b), b + TTL)`, or `b + TTL` with `NoTimed`, where
 `b` is the clock read. `TtlFromSlot` counts it from the slot time (0) instead. `Rotate`: the key version `kv` may move 0 -> 1 once
-(`schedule.key --rotate`; every job that shares a hook is written in ONE transaction, `group_key`, architect MUST 2); the ad hoc slot is a
+(`schedule.key --rotate`); `kv` is ONE key on one job. That every job sharing a hook holds one key (architect MUST 2: `group_key` writes them in ONE
+transaction, repair copies the first job's key) is checked by unit tests in `hook_keys_tests.rs`, not by the model. The ad hoc slot is a
 delivery the cloud queued under key 0, so after the rotation it is answered `unauthorized` (`deliver` refuses before the fire) with no row,
-however often it is retried.
+however often it is retried. With `Redeliver` that includes a delivery that already fired: after a rotation its redelivery is answered
+`unauthorized`, so the sender sees a final failure for a run that did happen (the code checks the key before the duplicate check, the right order).
 
 | Variant | Meaning | Rows |
 |---|---|---|
@@ -146,6 +148,12 @@ however often it is retried.
 
 Not modelled: the proof itself (`authorized`: Bearer or HMAC), the hook lookup and the scan for a hook in two agents (unit tests in
 `hook_keys_tests.rs`), the `rev` digest of `schedule.hooks`, and the cloud's queue.
+
+`schedule.hooks`: `rev` hashes the sealed record of EVERY job of a hook (not only the first), so drift or a missing record always changes `rev`
+when it appears; the drift `problems` (they need key reads) are listed only on a `changed` answer. Every error of the call (an unreadable
+jobs.json, an unmounted folder, a closed vault, a failed read) starts `unknown:`; the relay keeps its last list on any error. The daemon reads the
+master key for it only when a `routine-webhook/` record exists (it is polled every minute). `schedule.fire` by hook tries only this Mac's jobs, in file
+order, and passes over a paused one like an ignored one (`paused` is the answer only when every job that answered was paused).
 
 ## M4-3 requirements (the architect's list; the row that fails without each)
 
