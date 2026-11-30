@@ -69,6 +69,11 @@ jobs:
         run: cd serve/host && cargo build --release --locked -p kith-stub --target ${{ matrix.target }}
       - name: Build kith-holder (the process holder Writer mode connects to)
         run: cd serve/host && cargo build --release --locked -p kith-holder --target ${{ matrix.target }}
+      - name: Build kith-shoot (the Feed's page pictures; one thin binary per CPU)
+        run: |
+          swift build -c release --package-path serve/packaging/shoot --triple ${{ matrix.arch }}-apple-macosx
+          bin=$(swift build -c release --package-path serve/packaging/shoot --triple ${{ matrix.arch }}-apple-macosx --show-bin-path)
+          echo "KITH_SHOOT_BIN=$bin/kith-shoot" >> "$GITHUB_ENV"
       - name: Pack
         env:
           KITH_STUB_BIN: serve/host/target/${{ matrix.target }}/release/kith-stub
@@ -78,13 +83,20 @@ jobs:
       - name: The packed bin folder has every helper (both CPUs)
         run: |
           mkdir smoke && tar -C smoke -xzf dist/*.tar.gz
-          scripts/check-bin-dir.sh smoke/kith-*/bin
+          scripts/check-bin-dir.sh smoke/kith-*/bin kith-shoot
       - name: Smoke test (arm64 runs natively)
         if: matrix.arch == 'arm64'
+        timeout-minutes: 3
         run: |
           smoke/kith-*/bin/kith --version
           smoke/kith-*/bin/kith serve install --help >/dev/null
           smoke/kith-*/bin/kith-holder --version
+          # The packed page-picture helper turns a tiny page into a png (it needs a window server; the hosted macOS
+          # runner has a GUI session, and if this ever fails there the existence check above is what remains).
+          printf '<html><body style="background:#39c"><h1>kith</h1></body></html>' > smoke/page.html
+          smoke/kith-*/bin/kith-shoot "$PWD/smoke/page.html" "$PWD/smoke/page.png"
+          test -s smoke/page.png
+          [ "$(head -c 8 smoke/page.png | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]
           # The packed stub must lock and launch a trivial command (KITH_REQUIRE_STUB is read by kernel/bin/kith, not by the stub).
           mkdir smoke/locks
           smoke/kith-*/bin/kith-stub --lock-dir "$PWD/smoke/locks" --key smoke -- true

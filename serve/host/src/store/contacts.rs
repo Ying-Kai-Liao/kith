@@ -22,6 +22,9 @@ pub struct PcContact {
     pub pgen: i64,
     pub ended_by: Option<String>,
     pub pulled_at: i64,
+    /// The owner invited this account (`HostContact::mine`); true when the cloud doesn't say. Read from the person-chat
+    /// meta, not the row: [`Store::all_contacts`] and [`Store::contact_of_user`] fill it.
+    pub mine: bool,
 }
 
 const COLS: &str = "user_id, contact_id, epoch, base, live, pgen, ended_by, pulled_at";
@@ -36,6 +39,7 @@ fn row_contact(r: &rusqlite::Row) -> rusqlite::Result<PcContact> {
         pgen: r.get(5)?,
         ended_by: r.get(6)?,
         pulled_at: r.get(7)?,
+        mine: true,
     })
 }
 
@@ -64,8 +68,16 @@ impl Store {
         for gone in stored.iter().filter(|u| !kept.contains(&u.as_str())) {
             tx.execute("DELETE FROM pc_contacts WHERE user_id = ?1", [gone])?;
         }
+        Self::put_meta(&tx, listed)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Every contact row, `mine` still true: [`Store::all_contacts`] reads it from the meta.
+    pub(super) fn pc_contacts_rows(&self) -> Result<Vec<PcContact>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!("SELECT {COLS} FROM pc_contacts ORDER BY pulled_at, contact_id"))?;
+        Ok(st.query_map([], row_contact)?.collect::<rusqlite::Result<_>>()?)
     }
 
     #[cfg(test)]
@@ -81,7 +93,10 @@ impl Store {
         let row = c
             .query_row(&format!("SELECT {COLS} FROM pc_contacts WHERE user_id = ?1"), [user_id], row_contact)
             .optional();
-        logged("contact", row).flatten()
+        drop(c);
+        let mut found = logged("contact", row).flatten()?;
+        found.mine = self.contact_meta(&found.contact_id).mine;
+        Some(found)
     }
 
     /// What the cloud said a change left the contact as (its answer to a pause, resume, remove or undo), so the next
@@ -155,6 +170,7 @@ mod tests {
             live,
             pgen: Some(2),
             ended_by: (!live).then(|| "owner:user_owner".to_owned()),
+            ..Default::default()
         }
     }
 

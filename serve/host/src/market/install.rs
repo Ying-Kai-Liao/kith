@@ -2,7 +2,7 @@
 //! servers, listing and removal.
 
 use super::registry::{listing, registry_server};
-use super::{Connector, add_connector, catalog, composio, connector_id, connectors, oauth, update_connectors};
+use super::{Connector, add_connector, catalog, connector_id, connectors, oauth, update_connectors};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -158,7 +158,7 @@ pub async fn install_connector(store: &crate::store::Store, name: &str, option: 
     let title =
         listing(&server, &all).and_then(|l| l["title"].as_str().map(str::to_owned)).unwrap_or_else(|| name.into());
     let mut c = Connector {
-        id: connector_id(&title, &all),
+        id: connector_id(store, &title, &all)?,
         name: title,
         description: server["description"].as_str().unwrap_or_default().to_owned(),
         registry_name: Some(name.to_owned()),
@@ -241,7 +241,7 @@ pub async fn add_custom_connector(store: &crate::store::Store, b: &Value) -> Res
     let name =
         b["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("`name` is required"))?;
     let all = connectors(store)?;
-    let c = custom(name, b, &all).await?;
+    let c = custom(store, name, b, &all).await?;
     add_connector(store, c)
 }
 
@@ -256,12 +256,12 @@ pub async fn import_connectors(store: &crate::store::Store, config: &str) -> Res
     let all = connectors(store)?;
     let mut pending = vec![];
     for (name, entry) in servers {
-        pending.push(custom(&name, &entry, &all).await.with_context(|| name.clone())?);
+        pending.push(custom(store, &name, &entry, &all).await.with_context(|| name.clone())?);
     }
     update_connectors(store, |all| {
         let mut added = vec![];
         for mut c in pending {
-            c.id = connector_id(&c.name, all);
+            c.id = connector_id(store, &c.name, all)?;
             added.push(c.public());
             all.push(c);
         }
@@ -289,12 +289,12 @@ fn config_servers(v: &Value) -> Vec<(String, Value)> {
 
 /// A connector from `{command, args?, env?}` or `{url, headers?}`. A command without
 /// `args` is split like a shell would (quotes work).
-async fn custom(name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
+async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
     let map = |v: &Value| -> BTreeMap<String, String> {
         v.as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()
     };
     let mut c = Connector {
-        id: connector_id(name, all),
+        id: connector_id(store, name, all)?,
         name: name.to_owned(),
         description: b["description"].as_str().unwrap_or_default().to_owned(),
         registry_name: None,
@@ -335,36 +335,11 @@ async fn custom(name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
     Ok(c)
 }
 
-/// Installed MCP servers, then the apps connected through Composio.
+/// Installed MCP servers and the apps connected through Composio, all from the catalog (no vault, so the core can be
+/// stopped).
 pub fn list_connectors(store: &crate::store::Store) -> Result<Value> {
-    let mut items: Vec<Value> = catalog::entries(store)?.iter().map(catalog::Entry::public).collect();
-    // Composio rows live in the vault until F12 moves them to the catalog. With the core stopped they are left out of
-    // the list rather than failing it: the MCP connectors above must still answer.
-    let apps = composio::connections(store).unwrap_or_else(|error| {
-        tracing::debug!(error = format!("{error:#}"), "composio apps left out of the connector list");
-        Vec::new()
-    });
-    items.extend(apps.iter().filter(|c| c.active()).map(|c| {
-        json!({
-            "id": format!("{}{}", composio::PREFIX, c.toolkit),
-            "name": c.name,
-            "description": format!("{} through Composio", c.name),
-            "registryName": null,
-            "kind": "composio",
-            "command": null,
-            "url": null,
-            "keys": [],
-            "logo": c.logo,
-        })
-    }));
+    let items: Vec<Value> = catalog::entries(store)?.iter().map(catalog::Entry::public).collect();
     Ok(json!({"items": items}))
-}
-
-pub fn remove_connector(store: &crate::store::Store, id: &str) -> Result<()> {
-    update_connectors(store, |all| {
-        all.retain(|c| c.id != id);
-        Ok(())
-    })
 }
 
 #[cfg(test)]

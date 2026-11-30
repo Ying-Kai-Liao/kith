@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { isGroup, isWorking, type Bot } from '@shared/models'
 import { AgentIcon } from '../../components/AgentIcon'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
@@ -113,7 +112,8 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
 
 /** Details: about, cost, schedules and routines, projects, harness, skills. An hq bot's Kith details lead; without them the form's About card and the routines stand alone. */
 function DetailsBody({ botId, routineId, kith }: { botId: string; routineId: string | null; kith: KithInfoStore | null }) {
-  const routines = (extra?: ReactNode) => <RoutinesView botId={botId} initialId={routineId} extra={extra} />
+  // One list of routines: the Kith schedules rows KithDetails offers as `extra` would repeat them.
+  const routines = () => <RoutinesView botId={botId} initialId={routineId} />
   if (kith && !kith.unsupported && kith.info) {
     return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={routines} />
   }

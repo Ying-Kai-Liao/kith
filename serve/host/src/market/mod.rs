@@ -16,12 +16,14 @@
 //! they're reduced to a safe slug first. Secret values (API keys, tokens) stay
 //! on this computer; listings only say which keys are set.
 
+pub mod backfill;
 pub mod catalog;
 pub mod composio;
 pub mod logins;
 pub mod mirror;
 pub mod oauth;
 pub mod passwords;
+pub mod removal;
 pub mod requests;
 pub mod vault;
 pub mod verify;
@@ -31,7 +33,7 @@ mod registry;
 mod skills;
 mod updates;
 
-pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors, remove_connector};
+pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors};
 pub use registry::{browse_connectors, connector_info, refresh_first_page};
 pub use skills::{
     add_custom_skill, browse_skills, expand_command, install_skill, list_skills, remove_skill, skill_details,
@@ -194,18 +196,20 @@ fn add_connector(store: &crate::store::Store, mut c: Connector) -> Result<Value>
         {
             return Ok(existing.public());
         }
-        c.id = connector_id(&c.name, all);
+        c.id = connector_id(store, &c.name, all)?;
         let public = c.public();
         all.push(c);
         Ok(public)
     })
 }
 
-/// An id for a new connector: unlike any installed one and any service name it would shadow.
-fn connector_id(name: &str, all: &[Connector]) -> String {
+/// An id for a new connector: unlike any installed one, any removed one (a removed id is never used again, so no grant
+/// left behind can reach a newcomer: see `removal`) and any service name it would shadow.
+fn connector_id(store: &crate::store::Store, name: &str, all: &[Connector]) -> Result<String> {
     let mut taken: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+    taken.extend(removal::removed_ids(store)?);
     taken.extend(mirror::taken_names());
-    unique_id(name, &taken)
+    Ok(unique_id(name, &taken))
 }
 
 fn unique_id(base: &str, taken: &[String]) -> String {

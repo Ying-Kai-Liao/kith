@@ -9,6 +9,7 @@
 //! never an empty list, so the mirror keeps its files until the vault opens and the catalog is built from it.
 
 use super::Connector;
+use super::composio::{self, Connection};
 use crate::LockExt;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,13 @@ pub struct Entry {
     /// A newer pinned version, once a later change records it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<String>,
+    /// The app's logo, for a Composio app (a public URL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
 }
+
+/// `kind` of a Composio app's row.
+pub const COMPOSIO: &str = "composio";
 
 impl From<&Connector> for Entry {
     fn from(c: &Connector) -> Self {
@@ -69,8 +76,35 @@ impl From<&Connector> for Entry {
             keys,
             auth: public["auth"].as_str().unwrap_or("none").to_owned(),
             available: None,
+            logo: None,
         }
     }
+}
+
+impl Entry {
+    /// A connected Composio app as a connector `composio-<toolkit>`: name, logo and that it is signed in, nothing else.
+    /// The key and the account ids stay in the vault.
+    fn composio(c: &Connection) -> Self {
+        Entry {
+            id: format!("{}{}", composio::PREFIX, c.toolkit),
+            name: c.name.clone(),
+            description: format!("{} through Composio", c.name),
+            registry_name: None,
+            kind: COMPOSIO.to_owned(),
+            version: None,
+            command: None,
+            keys: vec![],
+            auth: "signedIn".to_owned(),
+            available: None,
+            logo: c.logo.clone(),
+        }
+    }
+}
+
+/// The catalog rows of the connected apps: the active ones, one per toolkit however many accounts it has.
+pub fn composio_entries(connections: &[Connection]) -> Vec<Entry> {
+    let mut seen = std::collections::HashSet::new();
+    connections.iter().filter(|c| c.active() && seen.insert(c.toolkit.clone())).map(Entry::composio).collect()
 }
 
 impl Entry {
@@ -87,6 +121,7 @@ impl Entry {
             "url": null,
             "keys": self.keys.iter().map(|k| &k.name).collect::<Vec<_>>(),
             "auth": self.auth,
+            "logo": self.logo,
         })
     }
 }
@@ -97,7 +132,14 @@ pub fn read(store: &crate::store::Store) -> Result<Option<Vec<Entry>>> {
 }
 
 pub fn write(store: &crate::store::Store, all: &[Connector]) -> Result<Vec<Entry>> {
-    let entries: Vec<Entry> = all.iter().map(Entry::from).collect();
+    let mut entries: Vec<Entry> = all.iter().map(Entry::from).collect();
+    // The app rows are written by `write_composio`; a connector change keeps them as they are. A row that doesn't parse
+    // has none to keep: the rebuild puts them back from the vault right after (a store error still fails).
+    if let Some(raw) = store.kv_read(KEY)?
+        && let Ok(old) = serde_json::from_str::<Vec<Entry>>(&raw)
+    {
+        entries.extend(old.into_iter().filter(|e| e.kind == COMPOSIO));
+    }
     let text = serde_json::to_string(&entries)?;
     if store.kv_read(KEY)?.as_deref() != Some(text.as_str()) {
         store.kv_set(KEY, &text)?;
@@ -105,13 +147,29 @@ pub fn write(store: &crate::store::Store, all: &[Connector]) -> Result<Vec<Entry
     Ok(entries)
 }
 
+/// Puts the connected apps' rows in the catalog, keeping the connector rows. With no catalog yet it does nothing
+/// (unknown is not empty: the mirror would then delete every connector file); the first vault open builds it. Call it
+/// under the connector lock, after the vault write.
+pub fn write_composio(store: &crate::store::Store, apps: Vec<Entry>) -> Result<Option<Vec<Entry>>> {
+    let Some(old) = read(store)? else { return Ok(None) };
+    let mut entries: Vec<Entry> = old.into_iter().filter(|e| e.kind != COMPOSIO).collect();
+    entries.extend(apps);
+    let text = serde_json::to_string(&entries)?;
+    if store.kv_read(KEY)?.as_deref() != Some(text.as_str()) {
+        store.kv_set(KEY, &text)?;
+    }
+    Ok(Some(entries))
+}
+
 /// The catalog for readers that don't need secrets. With none yet it falls back to the vault rows (which needs the vault
 /// open), so an upgraded host answers the first call too; it never invents an empty list.
 pub fn entries(store: &crate::store::Store) -> Result<Vec<Entry>> {
-    match read(store)? {
-        Some(all) => Ok(all),
-        None => Ok(super::connectors(store)?.iter().map(Entry::from).collect()),
+    if let Some(all) = read(store)? {
+        return Ok(all);
     }
+    let mut all: Vec<Entry> = super::connectors(store)?.iter().map(Entry::from).collect();
+    all.extend(composio::connections(store).map(|c| composio_entries(&c)).unwrap_or_default());
+    Ok(all)
 }
 
 /// Builds the catalog from the vault rows and brings the mirror in line. Runs when the vault opens, so a catalog that a
@@ -119,13 +177,23 @@ pub fn entries(store: &crate::store::Store) -> Result<Vec<Entry>> {
 pub fn rebuild(store: &crate::store::Store) -> Result<()> {
     let _guard = store.connector_lock.locked();
     let all = super::connectors(store)?;
-    let entries = write(store, &all)?;
+    let apps = composio::connections(store);
+    let mut entries = write(store, &all)?;
+    // Apps connected before the catalog carried them appear here. A vault read that fails keeps the rows as they are.
+    match apps {
+        Ok(apps) => {
+            if let Some(with_apps) = write_composio(store, composio_entries(&apps))? {
+                entries = with_apps;
+            }
+        }
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps for the catalog"),
+    }
     super::mirror::refresh(&entries);
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::market::vault::memory::open_vault;
     use crate::market::{oauth, save_connectors, update_connectors};
@@ -198,6 +266,48 @@ mod tests {
         .unwrap();
         let ids: Vec<String> = read(&store).unwrap().unwrap().into_iter().map(|e| e.id).collect();
         assert_eq!(ids, ["linear"]);
+    }
+
+    fn gmail(status: &str) -> Connection {
+        Connection {
+            id: "ca_SECRETACCOUNT".into(),
+            toolkit: "gmail".into(),
+            name: "Gmail".into(),
+            logo: Some("https://logos/g.png".into()),
+            status: status.into(),
+        }
+    }
+
+    #[test]
+    fn composio_apps_are_one_public_row_each_and_survive_a_connector_change() {
+        let (store, _) = store();
+        update_connectors(&store, |all| {
+            all.push(connector("files", false));
+            Ok(())
+        })
+        .unwrap();
+        let second = Connection { id: "ca_other".into(), ..gmail("active") };
+        let list = [gmail("active"), second, Connection { toolkit: "slack".into(), ..gmail("expired") }];
+        write_composio(&store, composio_entries(&list)).unwrap();
+        let raw = store.kv_read(KEY).unwrap().unwrap();
+        assert!(!raw.contains("SECRETACCOUNT") && !raw.contains("ca_other"));
+        let ids = |s: &Store| read(s).unwrap().unwrap().into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids(&store), ["files", "composio-gmail"], "one row per app, active only");
+        update_connectors(&store, |all| {
+            all.push(connector("b", true));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ids(&store), ["files", "b", "composio-gmail"]);
+        write_composio(&store, vec![]).unwrap();
+        assert_eq!(ids(&store), ["files", "b"]);
+    }
+
+    #[test]
+    fn composio_apps_do_not_build_a_catalog_by_themselves() {
+        let (store, _) = store();
+        assert!(write_composio(&store, composio_entries(&[gmail("active")])).unwrap().is_none());
+        assert_eq!(read(&store).unwrap(), None);
     }
 
     #[test]

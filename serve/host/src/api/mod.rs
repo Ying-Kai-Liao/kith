@@ -48,6 +48,7 @@ mod http;
 mod invite_rooms_tests;
 mod kith_info;
 mod kith_new;
+mod kith_schedules;
 pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;
@@ -57,15 +58,20 @@ pub(crate) mod native_export;
 #[cfg(unix)]
 mod native_guard_tests;
 mod peers;
+mod person_chats;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
 #[cfg(unix)]
 mod contact_tests;
 #[cfg(test)]
 mod peers_tests;
+// Unix-only like `contact_tests`, whose rig it shares.
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
 mod remote;
@@ -309,6 +315,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match person_chats::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match folders::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
@@ -326,6 +336,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match kith_info::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match kith_schedules::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

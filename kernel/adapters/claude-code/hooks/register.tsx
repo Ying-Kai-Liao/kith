@@ -115,6 +115,15 @@ async function projectContext($: EngineInterface, kith: string, cwd: string): Pr
 
 const q = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`
 
+// Who a run's memory belongs to: '' for the owner (KITH_OWNER decides; KITH_PERSON can name the owner too, and without
+// either the run is the owner's), else the person's id. A KITH_PERSON that is no valid id yields null: no memory at all.
+async function runPerson($: EngineInterface): Promise<string | null> {
+  const flag = await $.env.get('KITH_OWNER')
+  const person = (await $.env.get('KITH_PERSON')) ?? ''
+  if (flag !== undefined && flag !== '' ? flag === '1' : !person) return ''
+  return /^[a-z][a-z0-9-]*$/.test(person) ? person : null
+}
+
 // A helper shares its caller's MCP servers, so every helper checks a kith service's tool against its own grant
 // (kith-auth helper-mcp): without one, `ask` in the owner's session (a role limit the owner can pass), `deny` in anyone else's.
 function mcpGate(kith: string, name: string, decision: 'ask' | 'deny') {
@@ -165,14 +174,6 @@ export const register: Register = (on, options) => {
       ? { mem: `${life}/memory/people/${person}`, files: `${life}/files/people/${person}`,
           personFile: `${state || kith}/people/${person}.md`, shared: `${life}/memory/shared` }
       : { mem: `${life}/memory`, files: `${life}/files`, personFile: `${state || kith}/user.md`, shared: `${life}/memory/shared` }
-  }
-  // Who a run's memory belongs to: '' for the owner (KITH_OWNER decides; KITH_PERSON can name the owner too, and without
-  // either the run is the owner's), else the person's id. A KITH_PERSON that is no valid id yields null: no memory at all.
-  const runPerson = async ($: any): Promise<string | null> => {
-    const flag = await $.env.get('KITH_OWNER')
-    const person = (await $.env.get('KITH_PERSON')) ?? ''
-    if (flag !== undefined && flag !== '' ? flag === '1' : !person) return ''
-    return /^[a-z][a-z0-9-]*$/.test(person) ? person : null
   }
   let runWho: string | null = ''
   const fill = (text: string, kith: string, agent: string, agentDir = installed[agent] ?? `${kith}/agents/${agent}`) => {

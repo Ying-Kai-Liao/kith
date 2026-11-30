@@ -103,6 +103,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("folders.rs"),
         include_str!("backups.rs"),
         include_str!("kith_info.rs"),
+        include_str!("kith_schedules.rs"),
         include_str!("kith_new.rs"),
         include_str!("native_export.rs"),
         include_str!("marketplace.rs"),
@@ -115,6 +116,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("kith_tools.rs"),
         include_str!("scratch.rs"),
         include_str!("feed.rs"),
+        include_str!("person_chats.rs"),
     ];
     let mut out = BTreeSet::new();
     for src in sources {

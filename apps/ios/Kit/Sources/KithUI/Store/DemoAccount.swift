@@ -72,8 +72,9 @@ public enum DemoScreens {
         guard active else { return nil }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         func job(_ id: String, _ bot: String, _ cron: String, _ task: String, paused: Bool = false,
-                 last: Int64? = nil, status: String? = nil, next: Int64? = nil) -> [String: Any] {
-            var r: [String: Any] = ["id": id, "cron": cron, "task": task, "paused": paused, "agent": bot, "botId": bot]
+                 last: Int64? = nil, status: String? = nil, next: Int64? = nil, trigger: [String: Any]? = nil) -> [String: Any] {
+            var r: [String: Any] = ["id": id, "task": task, "paused": paused, "agent": bot, "botId": bot]
+            if let trigger { r["trigger"] = trigger } else { r["cron"] = cron }
             if let last { r["last_run"] = last }
             if let status { r["last_status"] = status }
             if let next { r["next_run"] = next }
@@ -86,6 +87,10 @@ public enum DemoScreens {
                 job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: now - 4 * 86_400_000, status: "done"),
                 job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
                 job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
+                job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
+                    trigger: ["type": "interval", "every": 7_200]),
+                job("send-invoice", "pip", "", "Send the March invoice.", next: now + 3 * 86_400_000,
+                    trigger: ["type": "once", "at": now + 3 * 86_400_000]),
             ],
             "errors": ["zed": "kith didn't answer"],
             "fetchedAt": now,

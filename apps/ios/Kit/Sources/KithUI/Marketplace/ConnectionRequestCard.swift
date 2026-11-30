@@ -190,7 +190,6 @@ struct CredentialsView: View {
                     Text("Values stay hidden. Select a connection to replace its credentials.")
                         .font(.caption).foregroundStyle(Palette.secondary)
                 }
-                LoginsSection()
                 CardSection("1Password", footer: "Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.") {
                     Text(status?.onePasswordConnected == true ? "Connected" : "Connect a shared vault")
                     CredentialFieldRow("Service account token") {
@@ -226,75 +225,6 @@ struct CredentialsView: View {
             defer { busy = false }
             do { status = try await client.setOnePasswordToken(value); token = "" }
             catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-/// Website and app logins bots type through the computer tool; passwords stay hidden.
-private struct LoginsSection: View {
-    @Environment(BotStore.self) private var model
-    @State private var logins: [SavedLogin] = []
-    @State private var site = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        CardSection("Sign-ins", footer: "Bots type these into the matching website or app and never see the password. You can use an op:// reference.") {
-            ForEach(logins) { login in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(login.site)
-                        if !login.username.isEmpty { Text(login.username).font(.caption).foregroundStyle(Palette.secondary) }
-                    }
-                    Spacer()
-                    IconButton("Remove", systemImage: "trash") { remove(login) }
-                }
-            }
-            CredentialFieldRow("Website or app") {
-                TextField("github.com", text: $site).plainTextInput()
-            }
-            CredentialFieldRow("Username or email") {
-                TextField("name@example.com", text: $username).plainTextInput()
-            }
-            CredentialFieldRow("Password") {
-                SecureField("Password or op:// reference", text: $password).plainTextInput()
-            }
-            Button("Save sign-in") { save() }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(busy || site.isEmpty || password.isEmpty)
-            if let error { Text(error).font(.footnote).foregroundStyle(Palette.danger) }
-        }
-        .task { await load() }
-        .onDisappear { password = "" }
-    }
-
-    private func load() async {
-        do { logins = try await model.client?.logins() ?? [] } catch { self.error = error.localizedDescription }
-    }
-
-    private func save() {
-        guard let client = model.client else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                try await client.saveLogin(site: site, username: username, password: password)
-                site = ""; username = ""; password = ""
-                await load()
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func remove(_ login: SavedLogin) {
-        guard let client = model.client else { return }
-        Task {
-            do {
-                try await client.removeLogin(login.id)
-                withAnimation(Motion.layout) { logins.removeAll { $0.id == login.id } }
-            } catch { self.error = error.localizedDescription }
         }
     }
 }

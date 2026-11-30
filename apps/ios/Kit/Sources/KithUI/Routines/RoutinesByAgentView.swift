@@ -2,7 +2,7 @@ import KithKit
 import SwiftUI
 
 /// You > Routines: every routine of the computer's agents, one section per agent, each with an on/off switch and Run
-/// now. One call reads them all (`kithSchedules`); it runs on appearing, on pull to refresh, when the app comes back
+/// now; a row's title opens the editor, and New routine asks which agent first. One call reads them all (`kithSchedules`); it runs on appearing, on pull to refresh, when the app comes back
 /// to the front and after its own changes; nothing polls.
 public struct RoutinesByAgentView: View {
     let store: BotStore
@@ -14,6 +14,7 @@ public struct RoutinesByAgentView: View {
     @State private var error: String?
     /// Routines whose switch or Run now is in flight, as `botId/jobId`: their controls are off until the host answers.
     @State private var busy: Set<String> = []
+    @State private var sheet: RoutineSheet?
 
     public init(store: BotStore) { self.store = store }
 
@@ -22,9 +23,23 @@ public struct RoutinesByAgentView: View {
         store.bots.values.filter { !$0.isGroup }.reduce(into: [:]) { $0[$1.id] = $1.name }
     }
 
+    /// The computer's kith agents, by name (every agent when none says it is one).
+    private var agents: [Bot] {
+        let all = store.bots.values.filter { !$0.isGroup }
+        let kith = all.filter { $0.hqAgent != nil }
+        return (kith.isEmpty ? all : kith).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     public var body: some View {
         let groups = KithScheduleGroup.group(listing, names: names)
         CardForm {
+            CardSection {
+                Button { sheet = RoutineSheet(step: .pick) } label: {
+                    SheetRow(icon: "plus", title: "New routine", accent: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isOffline || agents.isEmpty)
+            }
             if listing.schedules.isEmpty {
                 CardSection {
                     Text(loaded ? "No routines yet. Ask an agent in its chat for one." : "Loading routines…")
@@ -41,6 +56,15 @@ public struct RoutinesByAgentView: View {
             if let error { SheetNote(text: error, danger: true) }
         }
         .foregroundStyle(Palette.text)
+        .kithSheet(item: $sheet) { target in
+            switch target.step {
+            case .pick:
+                RoutineAgentPicker(agents: agents) { sheet = RoutineSheet(step: .edit(botId: $0.id, job: nil)) }
+            case let .edit(botId, job):
+                RoutineEditorView(botId: botId, job: job, changed: { Task { await load(refresh: true) } })
+                    .environment(store)
+            }
+        }
         .task(id: names.keys.sorted()) { await load() }
         .refreshable { await load(refresh: true) }
         .onChange(of: scenePhase) { _, phase in
@@ -51,6 +75,7 @@ public struct RoutinesByAgentView: View {
     private func row(_ job: KithSchedule, in group: KithScheduleGroup) -> some View {
         let key = "\(group.id)/\(job.id)"
         return KithRoutineRow(job: job, busy: busy.contains(key), offline: store.isOffline,
+                              edit: { sheet = RoutineSheet(step: .edit(botId: group.id, job: job)) },
                               setPaused: { act(job, group.id, $0 ? .pause : .resume) }, runNow: { act(job, group.id, .run) })
     }
 
@@ -98,5 +123,34 @@ public struct RoutinesByAgentView: View {
             loadError = error.localizedDescription
         }
         loaded = true
+    }
+}
+
+/// What the sheet over You > Routines shows: the agent picker, then the editor for the pick (or for a row's routine).
+private struct RoutineSheet: Identifiable {
+    enum Step { case pick, edit(botId: String, job: KithSchedule?) }
+    let id = UUID()
+    var step: Step
+}
+
+/// New routine from You: which agent is it for.
+private struct RoutineAgentPicker: View {
+    let agents: [Bot]
+    let pick: (Bot) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader("Which agent?")
+            CardForm {
+                CardSection {
+                    ForEach(agents) { bot in
+                        Button { pick(bot) } label: { SheetRow(icon: "person", title: bot.name, chevron: true) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .background(Palette.background)
+        .foregroundStyle(Palette.text)
     }
 }

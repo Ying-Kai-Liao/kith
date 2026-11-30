@@ -81,6 +81,8 @@ OUT=$("$KITH" auth account-state echo gmail --json); check "account-state: no mi
 "$KITH" echo connect notes >/dev/null; OUT=$("$KITH" echo connectors --json)
 check "connectors <agent>: source, kind, profile, status (signed out will not start)" \
   "is \"[(r['name'], r['source'], r['kind'], r['profile'], r['status']) for r in d]\" \"[('gmail', 'mac', 'mcp', 'gmail/host', 'ok'), ('notes', 'mac', 'mcp', 'notes/host', 'signed out')]\""
+check "connectors <agent>: state says ready / signed out like the app" \
+  "is \"[(r['name'], r['state']) for r in d]\" \"[('gmail', 'ready'), ('notes', 'signed out')]\""
 
 # --- the session: mcp-config / mcp-names carry what the agent is granted, not only its needs -----------------------
 OUT=$("$KITH" auth mcp-config echo 2>"$T/err"); check "mcp-config: granted connectors are servers" \
@@ -95,6 +97,24 @@ check "a granted service whose file is gone is skipped with a note, not a failur
   "[ $rc = 0 ] && is \"sorted(d['mcpServers'])\" \"['gmail']\" && grep -q 'notes is granted but its service file is gone' '$T/err'"
 OUT=$("$KITH" echo connectors --json); check "connectors <agent>: the vanished one reads 'unknown service'" \
   "is \"[r['status'] for r in d if r['name']=='notes'][0]\" 'unknown service'"
+check "connectors <agent>: ...and its state is gone, with the disconnect fix" \
+  "is \"[(r['state'], r['fix']) for r in d if r['name']=='notes'][0]\" \"('gone', 'kith echo disconnect notes')\""
+"$KITH" echo connectors | grep -q 'notes .*gone .*kith echo disconnect notes'; check "connectors <agent>: text form says gone and the fix" "[ \$? = 0 ]"
+cat > "$M/services/keyed.json" <<'EOF2'
+{"description": "Keyed", "kind": "mcp",
+ "connector": {"id": "keyed", "name": "Keyed", "kind": "remote", "registryName": null, "auth": "signedIn",
+               "keys": [{"name": "KEYED_TOKEN", "set": false}, {"name": "KEYED_OTHER", "set": true}]},
+ "mcp": {"command": "kith", "args": ["serve", "mcp", "remote", "--connector", "keyed"]}, "secrets": []}
+EOF2
+"$KITH" echo connect keyed >/dev/null; OUT=$("$KITH" echo connectors --json)
+check "connectors <agent>: an unset key reads needs a key, naming it" \
+  "is \"[(r['state'], r['missing']) for r in d if r['name']=='keyed'][0]\" \"('needs a key', ['KEYED_TOKEN'])\""
+check "connectors <agent>: a ready one is ready, a signed-in older mirror (no keys) too" \
+  "is \"[r['state'] for r in d if r['name']=='gmail'][0]\" ready"
+OUT=$("$KITH" connectors --json)
+check "connectors available: state, missing and connected" \
+  "is \"[(r['state'], r['missing'], r['connected']) for r in d if r['name']=='keyed'][0]\" \"('needs a key', ['KEYED_TOKEN'], ['echo'])\" && is \"[r['state'] for r in d if r['name']=='gmail'][0]\" ready"
+"$KITH" echo disconnect keyed >/dev/null; rm "$M/services/keyed.json"
 "$KITH" auth ls >/dev/null 2>&1; check "ls survives a granted service with no file" "[ $? = 0 ]"
 
 OUT=$(KITH_PERSON=somebody "$KITH" auth mcp-names echo); check "a guest's run gets the agent's needs only, not the owner's connects" "is \"d['mcpServers']\" '{}'"

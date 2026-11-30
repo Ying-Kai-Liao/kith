@@ -164,3 +164,4 @@ kernel/lib/kith_people_access.py
 kernel/lib/kith-core.sh
 serve/host/src/core_front.rs
 serve/host/src/launch_cmd.rs
+serve/host/src/detached/run_door.rs

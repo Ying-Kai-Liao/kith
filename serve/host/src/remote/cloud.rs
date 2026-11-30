@@ -548,7 +548,7 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
     }
     // The give-back was done inside `apply_revoked`, in the undo's own locked section.
     // Before the grants: a member's device is kept only while its account is bound to its person.
-    super::members::sync(hub, state.memberships.as_deref(), owner_uid.as_deref()).await;
+    super::members::sync(hub, state.memberships.as_deref(), owner_uid.as_deref()).await?;
     super::botsync::sync(hub, state.bot_devices.as_deref()).await;
     if held {
         revoke_ungranted(hub, &state.grants)?;

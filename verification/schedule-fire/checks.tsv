@@ -130,6 +130,16 @@ hr-dies	INVARIANT	PromptOnce	pass
 hr-dies	INVARIANT	NoLiveKill	pass
 hr-dies	INVARIANT	NoStuck	pass
 hr-dies	INVARIANT	FiredRuns	pass
+# --- hr-timeout (P1 package D, design row 4): the run has a deadline; past it the waiter signals the whole group, waits until it is gone and
+# only then reports the turn failed. hr-timeout-endfirst is the order ruled out: the claim ended and the turn failed first ---
+hr-timeout	INVARIANT	PromptOnce	pass
+hr-timeout	INVARIANT	NoLiveKill	pass
+hr-timeout	INVARIANT	NoStuck	pass
+hr-timeout	INVARIANT	FiredRuns	pass
+hr-timeout	INVARIANT	KilledBeforeReport	pass
+hr-timeout-endfirst	INVARIANT	PromptOnce	pass
+hr-timeout-endfirst	INVARIANT	NoStuck	pass
+hr-timeout-endfirst	INVARIANT	KilledBeforeReport	fail
 # --- row 1, interval triggers: int has the chain read inside the transaction (every 3, an edit may make it 2); int-stale reads the base and
 # the interval before the transaction and fires that plan with no re-check; int-no-unique is that without the unique row ---
 int	INVARIANT	AtMostOncePerSlot	pass
@@ -140,3 +150,17 @@ int	INVARIANT	NeverIntervalFired	fail
 int-stale	INVARIANT	OncePerPeriod	fail
 int-stale	INVARIANT	AtMostOncePerSlot	pass
 int-no-unique	INVARIANT	AtMostOncePerSlot	fail
+# --- row 2, a job with only a webhook or event trigger (hook id and key, package C): hook-only has no timed slot and the ad hoc deadline is
+# the clock + TTL (3); hook-dl-slot counts it from the slot time (0); hook-rotate lets the key be rotated once, and a delivery queued under
+# the old key is refused for ever (unauthorized, no row): HookRuns fails and that is the documented rule, AnswerIsRecorded still holds ---
+hook-only	PROPERTY	FiredIsLive	pass
+hook-only	PROPERTY	DeadlineExpires	pass
+hook-only	PROPERTY	HookRuns	pass
+hook-only	PROPERTY	TurnsEnd	pass
+hook-only	PROPERTY	BusyWritesNoKey	pass
+hook-only	INVARIANT	AnswerIsRecorded	pass
+hook-dl-slot	PROPERTY	FiredIsLive	fail
+hook-rotate	PROPERTY	HookRuns	fail
+hook-rotate	INVARIANT	AnswerIsRecorded	pass
+hook-only	INVARIANT	NeverAdHocFired	fail
+hook-rotate	INVARIANT	NeverUnauthorized	fail

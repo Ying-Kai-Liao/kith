@@ -1,0 +1,12 @@
+\* Row 2: the key may be rotated once; a delivery queued under the old key is refused for ever (documented: rotating drops queued deliveries)
+TickGuard = TRUE
+MaxTurns = 3
+MaxEdits = 0
+MaxRevs = 0
+Holds = FALSE
+AdHocLate = TRUE
+Redeliver = TRUE
+KeepRebegin = FALSE
+NoTimed = TRUE
+TTL = 3
+Rotate = TRUE
