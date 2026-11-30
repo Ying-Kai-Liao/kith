@@ -44,7 +44,7 @@ struct YouView: View {
         CardForm {
             if ownerThings, let store = app.currentStore {
                 YouGlance(store: store, stores: ownedStores, openPeople: { showPeople = true }, openUsage: { showUsage = true },
-                          openAsk: openAsk)
+                          openAsk: openAsk, openFeed: { dismissModal() })
             }
 
             if ownerThings {
@@ -213,18 +213,21 @@ private struct YouGlance: View {
     let openPeople: () -> Void
     let openUsage: () -> Void
     let openAsk: (BotStore, Entry) -> Void
+    /// Join requests are approved on the Feed's Your turn cards, so with only requests waiting the card closes You onto it.
+    let openFeed: () -> Void
 
     @State private var people: PeopleStore
     @State private var spend: Double?
     @State private var spendFailed = false
 
     init(store: BotStore, stores: [BotStore], openPeople: @escaping () -> Void, openUsage: @escaping () -> Void,
-         openAsk: @escaping (BotStore, Entry) -> Void) {
+         openAsk: @escaping (BotStore, Entry) -> Void, openFeed: @escaping () -> Void) {
         self.store = store
         self.stores = stores
         self.openPeople = openPeople
         self.openUsage = openUsage
         self.openAsk = openAsk
+        self.openFeed = openFeed
         #if DEBUG
         _people = State(initialValue: DemoScreens.active ? PeopleStore.demo() : PeopleStore(store: store))
         #else
@@ -251,7 +254,7 @@ private struct YouGlance: View {
             GlanceCard(title: "People", status: peopleStatus, action: openPeople) { faces }
             GlanceCard(title: "Usage", status: "This month", action: openUsage) { big(spendText) }
             GlanceCard(title: "Asks", status: askCount == 0 ? "Nothing waiting" : "Your turn", action: {
-                if let first = asks.first { openAsk(first.store, first.entry) }
+                if let first = asks.first { openAsk(first.store, first.entry) } else if askCount > 0 { openFeed() }
             }) { big(String(askCount)) }
         }
         .task(id: store.computer.id) { await load() }
