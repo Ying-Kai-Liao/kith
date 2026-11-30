@@ -2,8 +2,10 @@ import KithKit
 import SwiftUI
 
 /// Pressed or hovered fill for a row: panel at 60%, corner 16. Chat adopts this plus `PressScale` only.
-struct PageRowPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct PageRowPressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         PressFill(configuration: configuration)
     }
 
@@ -25,7 +27,7 @@ struct PageRowPressStyle: ButtonStyle {
 }
 
 /// What sits in a row's 60 pt trailing slot.
-enum PageRowTrailing {
+public enum PageRowTrailing {
     case none
     /// An action pill ("Add", "New"). With no `open` on the row, the whole row does this too.
     case pill(String, action: () -> Void)
@@ -39,7 +41,7 @@ enum PageRowTrailing {
 
 /// A browsable row: picture 46, title and subtitle, one trailing slot. The picture is a `ServiceLogo`, a `TileIcon`
 /// or a bot face with no tile behind it.
-struct PageRow<Picture: View>: View {
+public struct PageRow<Picture: View>: View {
     let title: String
     let subtitle: String
     var trailing: PageRowTrailing = .none
@@ -47,13 +49,21 @@ struct PageRow<Picture: View>: View {
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
+    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing
+        self.open = open
+        self.picture = picture()
+    }
+
     private var rowAction: (() -> Void)? {
         if let open { return open }
         if case .pill(_, let action) = trailing { return action }
         return nil
     }
 
-    var body: some View {
+    public var body: some View {
         if let rowAction {
             Button(action: rowAction) { content }.buttonStyle(PageRowPressStyle())
         } else {
