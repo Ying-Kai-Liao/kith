@@ -741,10 +741,12 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
 /// with the mode and the generation it saw: a pause names the pause generation, a remove the contact epoch, and an undo
 /// names what it undoes, the removal when the synced contact is ended and the pause (a resume) when it is live, never
 /// guessed by the cloud. A person with no contact row (an older cloud, or an account that never accepted) is asked as
-/// before 4a, with no mode, which the cloud reads as a pause that can't end a contact.
+/// before 4a, with no mode, which the cloud reads as a pause that can't end a contact. So is a person who invited the
+/// owner first: that contact is hers, the owner's Remove must never be sent as an end of it (the cloud would run a remove
+/// of someone else's contact as a pause), and its undo is not the owner's to name an epoch for.
 fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
     let plain = PersonRevoke { user_id: user_id.to_owned(), ..Default::default() };
-    let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
+    let Some(c) = hub.store.contact_of_user(user_id).filter(|c| c.mine) else { return plain };
     // A pause of a contact this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
     let remove = if revoke { mode == PersonRevokeMode::Remove || !c.live } else { !c.live };
     if remove {

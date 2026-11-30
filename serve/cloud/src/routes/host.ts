@@ -2,6 +2,7 @@
 
 import { b64url, computerIdFor, fromB64url, randomId, sha256 } from "../auth";
 import { activeBotDevices } from "./botguests";
+import { directoryOf } from "./contacts";
 import { revokedOf } from "./invites";
 import { peerState } from "./peers";
 import {
@@ -184,20 +185,27 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
 async function hostContacts(c: Ctx, ownerUserId: string | null): Promise<Responses["hostState"]["contacts"]> {
   if (!ownerUserId) return [];
   const { results } = await c.env.DB.prepare(
-    `SELECT contact_id, CASE WHEN user_lo = ?1 THEN user_hi ELSE user_lo END AS other, epoch, base, live, ended_by, pgen
+    `SELECT *, CASE WHEN user_lo = ?1 THEN user_hi ELSE user_lo END AS other
      FROM contacts WHERE user_lo = ?1 OR user_hi = ?1 ORDER BY created_at, contact_id`,
   )
     .bind(ownerUserId)
-    .all<{ contact_id: string; other: string; epoch: number; base: number; live: number; ended_by: string | null; pgen: number }>();
-  return results.map((k) => ({
-    userId: k.other,
-    contactId: k.contact_id,
-    epoch: k.epoch,
-    base: k.base,
-    live: k.live === 1,
-    pgen: k.pgen,
-    endedBy: k.live ? null : k.ended_by,
-  }));
+    .all<Parameters<typeof directoryOf>[1] & { contact_id: string; other: string; epoch: number; base: number; live: number; ended_by: string | null; pgen: number; inviter_user_id: string }>();
+  return Promise.all(
+    results.map(async (k) => ({
+      userId: k.other,
+      contactId: k.contact_id,
+      epoch: k.epoch,
+      base: k.base,
+      live: k.live === 1,
+      pgen: k.pgen,
+      endedBy: k.live ? null : k.ended_by,
+      // Whether the owner invited the other account: only then is the owner's remove of the person the owner's own
+      // end of the contact. The other direction's end by her is hers, never the owner's to revoke or undo.
+      mine: k.inviter_user_id === ownerUserId,
+      // The Mac seals to it and checks a sender against it; there is no host route to read it by.
+      directory: k.live ? await directoryOf(c.env, k) : null,
+    })),
+  );
 }
 
 async function hostRequest(c: Ctx, computerId: string, id: string): Promise<RequestRow> {

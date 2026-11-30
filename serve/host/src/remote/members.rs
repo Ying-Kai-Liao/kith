@@ -20,9 +20,10 @@ const PENDING_REVOKES: &str = "membership_revokes";
 /// One active membership of `GET /v1/host/state`: the cloud contract's `Membership`.
 pub use kith_wire::cloud::Membership as Listed;
 
-/// Applies the cloud's membership list. `None` (an older cloud that doesn't list them) changes nothing. Never fails
-/// the pull: a problem is logged and the next pull tries again.
-pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>) {
+/// Applies the cloud's membership list. `None` (an older cloud that doesn't list them) changes nothing. A problem with
+/// the list is logged and the next pull tries again; a binding that could not be stamped with its contact's epoch fails
+/// the pull, so this host stays out of sync instead of serving a lend it cannot date against the contact's base.
+pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>) -> Result<()> {
     let bin = account::bin().await;
     if let Some(listed) = listed
         && let Err(e) = apply(hub, bin.as_deref(), listed, owner_uid).await
@@ -31,14 +32,12 @@ pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>)
     }
     // Every pass, even from a cloud that lists no memberships: a binding made under no epoch (new, or from before
     // contacts) takes its contact's current one, which `apply_revoked_and_contacts` has just written (§4.1).
-    if let Err(e) = hub.store.stamp_memberships() {
-        tracing::warn!(error = format!("{e:#}"), "couldn't stamp account bindings with their contact's epoch");
-    }
+    hub.store.stamp_memberships().context("couldn't stamp account bindings with their contact's epoch")?;
     // Every pass, whatever changed (or whether the cloud lists memberships at all): a request of a person with no
     // membership here is dead.
     super::cloud::deny_without_membership(hub).await;
     if listed.is_none() {
-        return;
+        return Ok(());
     }
     if let Some(bin) = bin.as_deref() {
         forget_removed(hub, bin).await;
@@ -47,6 +46,7 @@ pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>)
     if let Err(e) = hub.store.audit_prune(now_ms()) {
         tracing::warn!(error = format!("{e:#}"), "couldn't prune the audit log");
     }
+    Ok(())
 }
 
 /// A person removed while revoked (kith-auth `--rm`, or the owner dropping them from the list) no longer exists to be
@@ -359,11 +359,14 @@ pub async fn apply_revoked(hub: &Hub, bin: Option<&Path>, listed: Option<&[Strin
 
 /// The accounts to hold revoked: what the cloud lists as revoked, plus every account whose contact with the owner has
 /// ended. Today the two agree (an ended contact always has its revocation row, C-R); the union keeps this Mac right if a
-/// contact ever ends another way (an account deleted). `None` when the cloud lists no revoked accounts (one that predates
-/// revoking): nothing is changed then.
+/// contact ever ends another way (an account deleted). Only the owner's OWN contacts count (the owner invited the other
+/// account): a contact the other person made with the owner is hers, and her ending it is not the owner revoking her
+/// agents' access, which is what the union applies. A contact the cloud doesn't say it of (`mine` absent) is the
+/// owner's, as before. `None` when the cloud lists no revoked accounts (one that predates revoking): nothing is changed
+/// then.
 pub fn effective_revoked(listed: Option<&[String]>, contacts: Option<&[HostContact]>) -> Option<Vec<String>> {
     let mut all = listed?.to_vec();
-    for c in contacts.unwrap_or_default().iter().filter(|c| !c.live) {
+    for c in contacts.unwrap_or_default().iter().filter(|c| !c.live && c.mine.unwrap_or(true)) {
         if !all.contains(&c.user_id) {
             all.push(c.user_id.clone());
         }
