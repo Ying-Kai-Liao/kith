@@ -48,7 +48,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
     { id: 'cron', label: 'Schedule' },
   ]
   const limit = timeout.trim() === '' ? null : Number(timeout)
-  const limitOk = limit === null || (Number.isInteger(limit) && limit >= 1 && limit <= 86_400)
+  const limitOk = limit === null || (Number.isInteger(limit) && limit >= 60 && limit <= 86_400)
   const canSave = !!name.trim() && !!instruction.trim() && !!agentBot && limitOk && !store.isOffline && !busy && loaded && sameDraft(checkedSchedule, schedule) && previewError === null
 
   const loadSchedule = async () => {
@@ -244,7 +244,7 @@ export function RoutineEditorView({ botId, routine, saved }: {
                 <Field label="Time limit (seconds, optional)">
                   <input className="routine-input" value={timeout} placeholder="No limit set" inputMode="numeric" onChange={(e) => setTimeoutText(e.target.value)} />
                 </Field>
-                <Text size="caption" tone={limitOk ? 'secondary' : 'danger'} className="routine-caption">A run is stopped after this long. 1 second to 24 hours.</Text>
+                <Text size="caption" tone={limitOk ? 'secondary' : 'danger'} className="routine-caption">{limitOk ? 'A run is stopped after this long.' : 'Enter a whole number of seconds from 60 to 86400.'}</Text>
               </VStack>
             ) : null}
           </VStack>

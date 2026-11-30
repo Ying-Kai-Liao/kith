@@ -4,7 +4,7 @@
 
 export type RoutineTriggerSpec =
   | { type: 'cron'; expr: string; tz: string | null }
-  | { type: 'interval'; every: number | string }
+  | { type: 'interval'; every: number }
   | { type: 'once'; at: number }
 
 /** One routine of one agent. `cron` is null for a trigger-only job, which carries `trigger`. */
@@ -55,7 +55,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 function parseTrigger(raw: unknown): RoutineTriggerSpec | null {
   if (!isObject(raw)) return null
   if (raw.type === 'cron' && str(raw.expr)) return { type: 'cron', expr: str(raw.expr)!, tz: str(raw.tz) }
-  if (raw.type === 'interval' && (num(raw.every) !== null || str(raw.every))) return { type: 'interval', every: (num(raw.every) ?? str(raw.every))! }
+  if (raw.type === 'interval' && num(raw.every) !== null && num(raw.every)! > 0) return { type: 'interval', every: num(raw.every)! }
   if (raw.type === 'once' && num(raw.at) !== null) return { type: 'once', at: num(raw.at)! }
   return null
 }
@@ -120,16 +120,6 @@ export const routineTitle = (r: KithRoutine) => r.name ?? humaniseId(r.id)
 
 const UNITS: [string, number][] = [['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]]
 
-/** An interval as seconds: a number is seconds; "2h", "90m", "30s", "1d" are read; anything else is null. */
-export function intervalSeconds(every: number | string): number | null {
-  if (typeof every === 'number') return every > 0 ? every : null
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([smhd])?/i.exec(every)
-  if (!m) return null
-  const scale = { s: 1, m: 60, h: 3600, d: 86400 }[(m[2] ?? 's').toLowerCase() as 's' | 'm' | 'h' | 'd']
-  const seconds = Number(m[1]) * scale
-  return seconds > 0 ? seconds : null
-}
-
 function everyWords(seconds: number): string {
   for (const [name, size] of UNITS) {
     if (seconds % size === 0) {
@@ -171,8 +161,7 @@ export function cadenceWords(r: KithRoutine): string {
   if (!t) return 'No schedule'
   if (t.type === 'cron') return cronWords(t.expr)
   if (t.type === 'interval') {
-    const s = intervalSeconds(t.every)
-    return s ? everyWords(s) : `Every ${t.every}`
+    return everyWords(t.every)
   }
   return `Once, ${onceWords(t.at)}`
 }
@@ -184,8 +173,7 @@ export function draftTriggers(r: KithRoutine, zone: string): Record<string, unkn
   if (!t) return []
   if (t.type === 'cron') return [{ type: 'cron', expression: t.expr, timeZone: t.tz ?? r.tz ?? zone }]
   if (t.type === 'interval') {
-    const s = intervalSeconds(t.every)
-    return s ? [{ type: 'interval', seconds: Math.round(s) }] : []
+    return [{ type: 'interval', seconds: Math.round(t.every) }]
   }
   return [{ type: 'once', at: t.at }]
 }

@@ -65,7 +65,7 @@ test('a routine says its cadence in words', async () => {
   const job = (extra: object) => parseKithRoutine({ id: 'a-b', task: 't', ...extra })!
   assert.equal(cadenceWords(job({ cron: '0 9 * * 1-5' })), 'Weekdays at 09:00')
   assert.equal(cadenceWords(job({ trigger: { type: 'interval', every: 7200 } })), 'Every 2 hours')
-  assert.equal(cadenceWords(job({ trigger: { type: 'interval', every: '1h' } })), 'Every hour')
+  assert.equal(cadenceWords(job({ trigger: { type: 'interval', every: 3600 } })), 'Every hour')
   assert.match(cadenceWords(job({ trigger: { type: 'once', at: Date.UTC(2026, 11, 3, 9) } })), /^Once, \d+ Dec \d\d:\d\d$/)
   assert.equal(newRoutineId('Morning summary!', 'ab12'), 'morning-summary-ab12')
 })
