@@ -72,7 +72,7 @@ pub enum Mode {
     Writer,
     /// The gate cannot be read (stepping, rolling back, a marker that does not match, a refused question, a core that is
     /// down) and the switch file exists, so the core might be the writer: nothing runs and no `hostclaim.*` call is made until
-    /// the gate answers clearly. The same rule as `routines/switch.rs` `decide` (`Gate::Held`).
+    /// the gate answers clearly. The same rule as `detached/switch.rs` `decide` (`Gate::Held`).
     Held,
 }
 
@@ -452,7 +452,7 @@ impl CoreWriter {
     }
 
     /// `hostclaim.queued`: the turns the core queued that no host began (a schedule's fire), for the host's runner
-    /// (`routines/core_runs.rs`). `Err(why)`: the core did not answer.
+    /// (`detached/core_runs.rs`). `Err(why)`: the core did not answer.
     pub fn queued(&self) -> Result<Vec<Value>, String> {
         self.queued_from(&["schedule"])
     }

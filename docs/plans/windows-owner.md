@@ -140,7 +140,7 @@ flowchart LR
   - **No Task Scheduler jobs.** The launchd jobs become timers inside the host:
     - cost sync (retire-python P1-10 already names "the host's own timer")
     - backup (after P4-14)
-    - the schedule tick, which the host already runs: `routines/switch.rs:151`, `runner.rs:289`
+    - the schedule tick, which the host already runs: `detached/switch.rs:151`, `runner.rs:289`
     - wake drain and ask sweep (after P2-2 and P2-3, in the daemon)
   - Devops' monitor and uptime become agent routines (core schedules), not OS jobs.
 - **D4. Secrets.** The envelope master key goes in Windows Credential Manager (one generic credential).
@@ -265,7 +265,7 @@ small PR after R5. That PR changes the difftest goldens.
   - Closed by W8 (in-process launch), W12 (stop through a job), P3-1 (people in process), and the Windows environment list
     (`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATHEXT`, `ComSpec`, `TEMP`) in W8.
 - **Schedules.** The core fires the job (`core/runtime/src/schedules/fire.rs:758`). Then the host runs Python
-  `kith-sched run-turn` (`serve/host/src/routines/core_cron.rs:195-215`), which relies on `os.execve` so that "the pid IS the
+  `kith-sched run-turn` (`serve/host/src/detached/core_cron.rs:195-215`), which relies on `os.execve` so that "the pid IS the
   run" (`kernel/bin/kith-sched:43,507`). Windows has no exec, so this path can't be ported as it is.
   - **WAITS P2-4** (the host begins the core-fired turn itself), then W12 runs it as a normal host turn.
   - The `dev.kith.sched` tick also drains wake and ask (`kith-sched:650-655`): **WAITS P2-2, P2-3**, then a daemon timer (D3).

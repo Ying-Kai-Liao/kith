@@ -37,7 +37,7 @@
 \*                          goes to `ending` (its process is killed) and its turn is queued again (the runner then cancels it as
 \*                          redeemed). A cron job's attached run (Cron, AdoptMode "c": kind `external` since claim.attach) is
 \*                          left alone; end_gone fails its turn once the process is gone, never requeued
-\*   Claim                  who claims: the host's runner (serve/host/src/routines/core_runs.rs take). A routine's turn begins on
+\*   Claim                  who claims: the host's runner (serve/host/src/detached/core_runs.rs take). A routine's turn begins on
 \*                          the owner's bot (another person's is cancelled: RunnerGiveUp); a cron job's turn, any person's,
 \*                          is claimed by core_cron.rs (sched_run::claim_run) and Start is `kith-sched run-turn` attaching
 \*                          (claim.attach, the check-and-set: a claim a pause, revoke or adopt ended can never be attached,

@@ -160,7 +160,7 @@ fn a_started_run_whose_actor_is_gone_frees_its_bots_slot() {
     let ops = Fake::default();
     hub.routines.take(&hub, &[fired(1, "mel", &id)], &ops);
     hub.routines.active.locked().insert(bot.clone());
-    for item in hub.routines.pulled.locked().values_mut() {
+    for item in hub.routines.detached.pulled.locked().values_mut() {
         item.status = super::Status::Running;
     }
     // No actor runs for the bot (it was stopped or replaced): nothing would ever complete the item.
