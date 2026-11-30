@@ -515,6 +515,7 @@ fn router_methods() -> BTreeSet<String> {
         include_str!("folders.rs"),
         include_str!("backups.rs"),
         include_str!("kith_info.rs"),
+        include_str!("kith_schedules.rs"),
         include_str!("marketplace.rs"),
         include_str!("remote.rs"),
         include_str!("people.rs"),
