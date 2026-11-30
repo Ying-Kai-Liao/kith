@@ -147,7 +147,8 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     var computer = Vectors.load(family).computer
     computer.boxKey = nil
     computer.urls = ["http://127.0.0.1:1"]
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial,
+                             directBudget: .seconds(120), watchesNetwork: false)
     let a = t.states()
     let b = t.states()
     let updates = t.computerUpdates()
@@ -227,7 +228,8 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial,
+                             directBudget: .seconds(120), watchesNetwork: false)
     await t.start()
     var it = sockets.makeAsyncIterator()
     var host = HostSide(try #require(await it.next()))
