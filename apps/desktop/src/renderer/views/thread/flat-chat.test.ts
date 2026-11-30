@@ -22,7 +22,7 @@ test('a task\'s thread folds into one card at its first message; other threads i
   const card = buildChat(entries).find((i) => i.kind === 'task')!
   assert.ok(card.kind === 'task')
   assert.deepEqual(card.thread.map((e) => e.id), ['r1', 't1', 'r2'])
-  assert.deepEqual(card.inner.map((i) => i.id), ['r1', 'steps-t1', 'r2'], 'inside the card the thread reads as chat rows')
+  assert.deepEqual(card.inner.map((i) => i.id), ['r1', 'r2'], 'inside the card the thread reads as chat rows, with no tool rows')
 })
 
 test('an entry in the chat and in a thread fetch shows once, the newer revision', () => {
@@ -34,31 +34,14 @@ test('an entry in the chat and in a thread fetch shows once, the newer revision'
   assert.equal(shown[0]!.kind === 'entry' && shown[0]!.entry.data.text, 'new')
 })
 
-test('a run of tool calls is one steps item, with a stable id and every non-delivery entry', () => {
+test('tool calls make no item, in the chat or inside a task card', () => {
   const tools = Array.from({ length: 7 }, (_, i) => entry(`t${i}`, 'tool', 2 + i, {}, 'task'))
   const items = buildChat([entry('u', 'user', 1, { text: 'go' }), ...tools, entry('a', 'agent', 20, { final: true, text: 'done' })])
-  assert.deepEqual(items.filter((i) => i.kind !== 'separator').map((i) => i.kind), ['entry', 'steps', 'entry'])
-  const steps = items.find((i) => i.kind === 'steps')!
-  assert.equal(steps.id, 'steps-t0')
-  assert.equal(steps.kind === 'steps' && steps.entries.length, 7)
-  // The run grows: same id, so an open row stays open.
-  const more = buildChat([entry('u', 'user', 1, { text: 'go' }), ...tools, entry('t7', 'tool', 9, {}, 'task')])
-  assert.equal(more.find((i) => i.kind === 'steps')!.id, 'steps-t0')
+  assert.deepEqual(items.filter((i) => i.kind !== 'separator').map((i) => i.kind), ['entry', 'entry'])
+  assert.deepEqual(buildChat([entry('t', 'tool', 1, {})]), [])
 })
 
-test('file deliveries are dropped from a run; a run of only those shows nothing', () => {
-  const send = (id: string, at: number) => entry(id, 'tool', at, { title: 'mcp__kith-files__send_file', status: 'completed' })
-  const mixed = buildChat([entry('u', 'user', 1), entry('t0', 'tool', 2, { title: 'ls' }), send('s', 3), entry('a', 'agent', 4, { final: true })])
-  const steps = mixed.find((i) => i.kind === 'steps')!
-  assert.deepEqual(steps.kind === 'steps' && steps.entries.map((e) => e.id), ['t0'])
-  const only = buildChat([entry('u', 'user', 1), send('s1', 2), send('s2', 3), entry('a', 'agent', 4, { final: true })])
-  assert.ok(!only.some((i) => i.kind === 'steps'))
-  // Other kith-files tools are not deliveries.
-  const call = buildChat([entry('u', 'user', 1), entry('c', 'tool', 2, { title: 'mcp__kith-files__call_person' })])
-  assert.ok(call.some((i) => i.kind === 'steps'))
-})
-
-test('thinking and unfinished replies stay out; an agent reply after tool steps opens a new group', () => {
+test('thinking and unfinished replies stay out; tool calls between replies leave them one group', () => {
   const items = buildChat([
     entry('a1', 'agent', 1, { final: true, author: 'x' }),
     entry('th', 'thought', 2),
@@ -66,8 +49,8 @@ test('thinking and unfinished replies stay out; an agent reply after tool steps 
     entry('t', 'tool', 4),
     entry('a2', 'agent', 5, { final: true, author: 'x' }),
   ])
-  assert.deepEqual(items.filter((i) => i.kind !== 'separator').map((i) => i.id), ['a1', 'steps-t', 'a2'])
-  assert.deepEqual(items.filter((i) => i.kind === 'entry').map((i) => i.kind === 'entry' && i.groupStart), [true, true])
+  assert.deepEqual(items.filter((i) => i.kind !== 'separator').map((i) => i.id), ['a1', 'a2'])
+  assert.deepEqual(items.filter((i) => i.kind === 'entry').map((i) => i.kind === 'entry' && i.groupStart), [true, false])
 })
 
 test('author grouping and time separators', () => {
@@ -76,9 +59,9 @@ test('author grouping and time separators', () => {
   assert.deepEqual(items.filter((i) => i.kind === 'entry').map((i) => i.kind === 'entry' && i.groupStart), [true, false, true, true])
 })
 
-test('tools before a gap of over an hour stay above the next message\'s separator', () => {
+test('tool calls do not stand in for a gap of over an hour', () => {
   const items = buildChat([entry('a', 'agent', 1, { final: true, author: 'x' }), entry('t', 'tool', 2), entry('b', 'agent', 20_000, { final: true, author: 'x' })])
-  assert.deepEqual(items.map((i) => (i.kind === 'separator' ? 'sep' : i.id)), ['sep', 'a', 'steps-t', 'sep', 'b'])
+  assert.deepEqual(items.map((i) => (i.kind === 'separator' ? 'sep' : i.id)), ['sep', 'a', 'sep', 'b'])
 })
 
 const ended = (over: Record<string, unknown>) => parseConversation({ conversation: 'c1', chat: 'g', budget: 10, left: 4, state: 'ended', endedWhy: 'quiet', opening: 'u', ...over })!
@@ -113,10 +96,10 @@ test('a topic folds its run into one card at its root, and the room goes on afte
     entry('after', 'agent', 5, { text: 'later', final: true }),
   ]
   const items = buildChat(entries).filter((i) => i.kind !== 'separator')
-  assert.deepEqual(items.map((i) => i.id), ['a', 'topic-root', 'after'])
-  const card = items[1]!
+  assert.deepEqual(items.map((i) => i.id), ['a', 'topicline-root', 'topic-root', 'after'])
+  const card = items[2]!
   assert.equal(card.kind === 'topic' && card.entries.length, 4)
-  assert.deepEqual(card.kind === 'topic' && card.inner.map((i) => i.id), ['root', 'steps-tool', 'b', 'c'])
+  assert.deepEqual(card.kind === 'topic' && card.inner.map((i) => i.id), ['root', 'b', 'c'])
 })
 
 test('a topic whose root is not loaded leaves its rows in the room', () => {

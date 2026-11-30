@@ -246,36 +246,121 @@ public struct KithProject: Decodable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// A job's trigger as the core writes it (`{type, expr, tz}`, `{type, every}`, `{type, at}`); kith-info lists it when a
+/// job has no plain `cron`.
+public struct KithTrigger: Decodable, Hashable, Sendable {
+    /// `cron`, `interval`, `once`, `webhook` or `event`.
+    public var type: String
+    public var expr: String?
+    public var tz: String?
+    /// Interval, in seconds.
+    public var every: Int64?
+    public var at: KithDate?
+
+    public init(type: String, expr: String? = nil, tz: String? = nil, every: Int64? = nil, at: KithDate? = nil) {
+        self.type = type
+        self.expr = expr
+        self.tz = tz
+        self.every = every
+        self.at = at
+    }
+
+    private enum CodingKeys: String, CodingKey { case type, expr, tz, every, at }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = c.value(.type) ?? ""
+        expr = c.value(.expr)
+        tz = c.value(.tz)
+        every = c.value(.every)
+        at = c.value(.at)
+    }
+}
+
 public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
     public var id: String
-    public var cron: String
+    /// The 5-field cron; nil for a job that runs on an interval or once (see `trigger`).
+    public var cron: String?
+    public var trigger: KithTrigger?
+    public var name: String?
+    public var tz: String?
+    /// Run time limit, in seconds.
+    public var timeout: Int?
     public var task: String
     public var paused: Bool
     public var lastRun: KithDate?
     /// `running`, `done` or nil.
     public var lastStatus: String?
     public var nextRun: KithDate?
+    /// Only in the cross-agent `kithSchedules` listing: the agent's kith name and the host's bot id.
+    public var agent: String?
+    public var botId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, cron, task, paused
+        case id, cron, trigger, name, tz, timeout, task, paused, agent, botId
         case lastRun = "last_run", lastStatus = "last_status", nextRun = "next_run"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        cron = c.value(.cron) ?? ""
+        cron = c.value(.cron)
+        trigger = c.value(.trigger)
+        name = c.value(.name)
+        tz = c.value(.tz)
+        timeout = c.value(.timeout)
         task = c.value(.task) ?? ""
         paused = c.value(.paused) ?? false
         lastRun = c.value(.lastRun)
         lastStatus = c.value(.lastStatus)
         nextRun = c.value(.nextRun)
+        agent = c.value(.agent)
+        botId = c.value(.botId)
+    }
+
+    /// The job's name, or its id said as a name: `weekly-opportunities` is "Weekly opportunities".
+    public var title: String {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        let words = id.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     public var isRunning: Bool { lastStatus == "running" }
 
-    /// "Daily at 09:00", "Weekdays at 09:00", "Every 15 minutes", "Hourly"; the raw cron when it is anything else.
-    public var plainCron: String { KithSchedule.describe(cron) }
+    /// Webhook and event jobs: the app doesn't edit them yet.
+    public var isEditable: Bool { !["webhook", "event"].contains(trigger?.type ?? "") }
+
+    /// "Daily at 09:00", "Weekdays at 09:00", "Every 15 minutes", "Hourly", "Every 2 hours", "Once, 3 Dec 09:00"; the raw
+    /// cron when it is anything else, and "" for a job with no trigger at all.
+    public var plainCron: String {
+        if let cron, !cron.isEmpty { return KithSchedule.describe(cron) }
+        guard let trigger else { return "" }
+        switch trigger.type {
+        case "cron": return trigger.expr.map(KithSchedule.describe) ?? ""
+        case "interval": return trigger.every.map(KithSchedule.describeEvery) ?? "On an interval"
+        case "once": return trigger.at.map { "Once, " + KithSchedule.onceFormat.string(from: $0.date) } ?? "Once"
+        case "webhook": return "On a webhook"
+        case "event": return "On an event"
+        default: return ""
+        }
+    }
+
+    /// "Every 2 hours", "Every 90 seconds", "Every day".
+    static func describeEvery(_ seconds: Int64) -> String {
+        guard seconds > 0 else { return "On an interval" }
+        for (size, one, many) in [(86_400, "day", "days"), (3_600, "hour", "hours"), (60, "minute", "minutes")] as [(Int64, String, String)]
+        where seconds % size == 0 {
+            let n = seconds / size
+            return n == 1 ? "Every \(one)" : "Every \(n) \(many)"
+        }
+        return seconds == 1 ? "Every second" : "Every \(seconds) seconds"
+    }
+
+    private static var onceFormat: DateFormatter {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("d MMM HH:mm")
+        return f
+    }
 
     static func describe(_ cron: String) -> String {
         let f = cron.split(whereSeparator: \.isWhitespace).map(String.init)

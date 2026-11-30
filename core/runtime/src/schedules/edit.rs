@@ -12,11 +12,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use kith_kernel::paths::Paths;
+use kith_kernel::schedule::{Trigger, Zone};
 use serde_json::{Map, Value, json};
 
 use super::call::{known_agent, row_of};
+use super::hook_keys;
 use super::jobs_io::{lock_jobs, write_list};
-use super::{jobs_file, trigger_of};
+use super::{jobs_file, mac_id, not_on_this_mac};
 use crate::db::Core;
 use crate::error::{Error, Result};
 
@@ -57,12 +59,39 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
         ));
     }
     let mut put = None;
+    let mut key_note = None;
     let mut out = match method {
         "schedule.put" => {
-            let job = new_job(params)?;
+            let mut job = new_job(params, now)?;
+            // A job only the core fires (a `trigger` object: kith-sched skips it) belongs to this Mac, as an imported routine
+            // does, or every Mac that syncs the file would fire it.
+            if job.get("trigger").is_some() {
+                job["mac"] = json!(mac_id(&paths.machine)?);
+            }
             let id = text_of(&job, "id");
+            let delivery = hook_keys::is_delivery(&job);
+            if delivery {
+                // A guest's call carries `person`; a job's key is the owner's (defence in depth, the sandbox is the boundary).
+                if job.get("person").is_some() {
+                    return Err(Error::Refused(
+                        "kith-core: schedule: a webhook or event job can't be made for a person; its key is the owner's".into(),
+                    ));
+                }
+                // The key first, and before the jobs lock (it writes core.db, which the fire reads under that lock): a
+                // record left by a put that then refused is harmless, and the next put reuses it.
+                hook_keys::ensure_key(core, agent, &id)?;
+            }
+            let mut was_delivery = false;
             let out = edit(&paths, agent, |jobs| {
                 let replaced = jobs.iter().any(|j| text_of(j, "id") == id);
+                // Another Mac's job is that Mac's to change: a replace here would move it to this one.
+                for old in jobs.iter().filter(|j| text_of(j, "id") == id) {
+                    if not_on_this_mac(old, &paths.machine)? {
+                        return Err(Error::Refused(format!(
+                            "kith-core: schedule: {agent}/{id} belongs to another Mac; change it there, or give the new job another --id"
+                        )));
+                    }
+                }
                 // A job the routine import made is the routine's: replacing it would leave its webhook key behind and a
                 // rollback would bring the routine back over it. The import refuses the same collision.
                 if jobs
@@ -70,30 +99,62 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                     .any(|j| text_of(j, "id") == id && j.get("routine").is_some())
                 {
                     return Err(Error::Refused(format!(
-                        "kith-core: schedule: {agent}/{id} was imported from a routine; give the new job another --id (the routine is changed in the app)"
+                        "kith-core: schedule: {agent}/{id} was imported from a routine and can't be replaced while the schedules can still be rolled back; give the new job another --id, or pause this one with kith schedule pause"
                     )));
+                }
+                let old = jobs.iter().find(|j| text_of(j, "id") == id);
+                was_delivery = old.is_some_and(hook_keys::is_delivery);
+                if delivery {
+                    // The hook is the job's URL: kept across an edit.
+                    let kept = old
+                        .and_then(|j| j.get("hook"))
+                        .and_then(Value::as_str)
+                        .filter(|h| !h.is_empty())
+                        .map(str::to_owned);
+                    job["hook"] = json!(match kept {
+                        Some(h) => h,
+                        None => hook_keys::mint_hook()?,
+                    });
                 }
                 jobs.retain(|j| text_of(j, "id") != id);
                 jobs.push(job.clone());
                 Ok(json!({"replaced": replaced}))
             })?;
+            // No longer takes deliveries: its key goes with the trigger.
+            if was_delivery
+                && !delivery
+                && let Err(e) = hook_keys::drop_key(core, agent, &id)
+            {
+                key_note = Some(e.to_string());
+            }
             put = Some(job);
             out
         }
         "schedule.drop" => {
             let id = need("id")?;
-            edit(&paths, agent, |jobs| {
+            let out = edit(&paths, agent, |jobs| {
                 let at = find(jobs, agent, id)?;
                 // A rollback rebuilds the routines from the jobs still in the files: a dropped one would stay enabled in
                 // serve.db and run again, its webhook key left behind. Pausing is the way to stop it.
                 if jobs[at].get("routine").is_some() {
+                    let siblings = sibling_ids(jobs, at);
                     return Err(Error::Refused(format!(
-                        "kith-core: schedule: {agent}/{id} was imported from a routine; pause it instead (a routine with several triggers is paused in the app, a pause of one trigger is lost on rollback)"
+                        "kith-core: schedule: {agent}/{id} was imported from a routine and can't be removed while the schedules can still be rolled back; pause it{} with kith schedule pause",
+                        if siblings.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", and its sibling jobs ({siblings})")
+                        }
                     )));
                 }
                 jobs.remove(at);
                 Ok(json!({"changed": true}))
-            })?
+            })?;
+            // The job's key goes with it.
+            if let Err(e) = hook_keys::drop_key(core, agent, id) {
+                key_note = Some(e.to_string());
+            }
+            out
         }
         _ => {
             let id = need("id")?;
@@ -127,6 +188,9 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
     if let Some(why) = indexed {
         out["indexNote"] = json!(why);
     }
+    if let Some(why) = key_note {
+        out["keyNote"] = json!(why);
+    }
     out["ok"] = json!(true);
     out["agent"] = json!(agent);
     match put {
@@ -159,35 +223,127 @@ pub(super) fn slug(task: &str) -> String {
     if cut.is_empty() { "job".into() } else { cut }
 }
 
-/// The job `schedule.put` writes, in the order `kith-sched` writes its keys.
-fn new_job(params: &Value) -> Result<Value> {
+/// The job `schedule.put` writes, in the order `kith-sched` writes its keys. A cron that follows the Mac is written as the
+/// plain `cron` of a kith-sched job; every other trigger as a `trigger` object, which kith-sched on an unswitched Mac skips.
+fn new_job(params: &Value, now: i64) -> Result<Value> {
     let text = |k: &str| {
         params
             .get(k)
             .and_then(Value::as_str)
             .filter(|v| !v.is_empty())
     };
-    let cron = text("cron").ok_or_else(|| bad("cron is required"))?;
     let task = text("task").ok_or_else(|| bad("task is required"))?;
-    trigger_of(&json!({"cron": cron})).map_err(bad)?;
+    let trigger = trigger_param(params, now)?;
     if let Some(e) = text("effort")
         && !EFFORTS.contains(&e)
     {
         return Err(bad(format!("effort must be one of {}", EFFORTS.join(", "))));
     }
+    let name = match params.get("name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(n)) if !n.is_empty() && n.chars().count() <= MAX_NAME => Some(n),
+        Some(_) => return Err(bad(format!("name must be 1 to {MAX_NAME} characters"))),
+    };
+    let timeout = match params.get("timeout") {
+        None | Some(Value::Null) => None,
+        Some(t) => match t.as_u64() {
+            Some(s) if (1..=MAX_TIMEOUT).contains(&s) => Some(s),
+            _ => {
+                return Err(bad(format!(
+                    "timeout must be whole seconds, 1 to {MAX_TIMEOUT}"
+                )));
+            }
+        },
+    };
     let mut job = Map::new();
     job.insert(
         "id".into(),
         json!(text("id").map_or_else(|| slug(task), str::to_owned)),
     );
-    job.insert("cron".into(), json!(cron));
+    match &trigger {
+        Trigger::Cron {
+            expr,
+            tz: Zone::Local,
+        } => job.insert("cron".into(), json!(expr)),
+        t => job.insert("trigger".into(), serde_json::to_value(t).map_err(bad)?),
+    };
     job.insert("task".into(), json!(task));
     for k in ["person", "model", "effort", "harness"] {
         if let Some(v) = text(k) {
             job.insert(k.into(), json!(v));
         }
     }
+    if let Some(n) = name {
+        job.insert("name".into(), json!(n));
+    }
+    if let Some(t) = timeout {
+        job.insert("timeout".into(), json!(t));
+    }
     Ok(Value::Object(job))
+}
+
+/// The trigger the params name: `cron` (with an optional `tz`) or `trigger`, one of them. Refused here, before anything is
+/// written: a shape or zone that is wrong, a one-time trigger not in the future, and a cron that never fires.
+fn trigger_param(params: &Value, now: i64) -> Result<Trigger> {
+    let text = |k: &str| {
+        params
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    let raw = params.get("trigger").filter(|v| !v.is_null());
+    let trigger = match (text("cron"), raw) {
+        (Some(_), Some(_)) => return Err(bad("give cron or trigger, not both")),
+        (None, None) => return Err(bad("cron or trigger is required")),
+        (Some(expr), None) => Trigger::Cron {
+            expr: expr.to_owned(),
+            tz: match text("tz") {
+                Some(z) => Zone::parse(z).map_err(|e| bad(e.0))?,
+                None => Zone::Local,
+            },
+        },
+        (None, Some(t)) => {
+            if text("tz").is_some() {
+                return Err(bad("tz goes with cron; put the zone in the trigger"));
+            }
+            serde_json::from_value::<Trigger>(t.clone())
+                .map_err(|e| bad(format!("trigger: {e}")))?
+        }
+    };
+    trigger.validate().map_err(|e| bad(e.0))?;
+    match &trigger {
+        Trigger::Once { at } if *at <= now => {
+            return Err(bad("one-time trigger must be in the future"));
+        }
+        Trigger::Cron { expr, .. } if trigger.next_after(now).is_none() => {
+            return Err(bad(format!("the cron {expr:?} never fires")));
+        }
+        _ => {}
+    }
+    Ok(trigger)
+}
+
+/// The most characters of a job's `name`.
+const MAX_NAME: usize = 200;
+/// The longest a run may take, in seconds (the host's range for a routine's timeout).
+const MAX_TIMEOUT: u64 = 86_400;
+
+/// The other jobs of the routine job `at` was imported from, by id, joined for a message.
+fn sibling_ids(jobs: &[Value], at: usize) -> String {
+    let Some(routine) = jobs[at].get("routine") else {
+        return String::new();
+    };
+    jobs.iter()
+        .enumerate()
+        .filter(|(i, j)| {
+            *i != at
+                && j.get("routine").is_some_and(|r| {
+                    r.get("id") == routine.get("id") && r.get("bot") == routine.get("bot")
+                })
+        })
+        .map(|(_, j)| text_of(j, "id"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The import made one job per trigger of a routine, and a rollback of the schedules module rebuilds the routine from them:
@@ -216,9 +372,10 @@ fn mixed_triggers(jobs: &[Value], at: usize) -> Option<String> {
             .join(", ")
     };
     Some(format!(
-        "this routine has several triggers and they now differ (paused: {}; on: {}); rolling back the schedules module makes the routine one thing again, enabled while any trigger is on, so this is lost there (pause or resume the routine in the app)",
+        "this routine has several triggers and they now differ (paused: {}; on: {}); rolling back the schedules module makes the routine one thing again, enabled while any trigger is on, so this is lost there (pause or resume all of its jobs together: {})",
         names(&off),
-        names(&on)
+        names(&on),
+        names(&all)
     ))
 }
 

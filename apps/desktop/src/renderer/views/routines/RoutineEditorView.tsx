@@ -5,23 +5,31 @@ import { Dialog, ModalHeader } from '../../components/Overlay'
 import { HStack, Spacer, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
-import { emptyDraft, errorText, sameDraft, type Routine, type RoutineScheduleDraft, type RoutineSchedulePreview } from './routine'
+import { isUnsupportedHost } from '@shared/kith-info'
+import { emptyDraft, errorText, sameDraft, type RoutineScheduleDraft, type RoutineSchedulePreview } from './routine'
+import { draftTriggers, newRoutineId, routineTitle, runResult, whenWords, type KithRoutine, type KithRoutineRun } from './kith-routines'
 import { Field } from '../bots/parts'
-import { RoutineWebhookPanel } from './RoutineWebhookPanel'
 import './routines.css'
 
+const UPDATE_KITH = 'Update Kith on your Mac to edit routines.'
+
 export function RoutineEditorView({ botId, routine, saved }: {
+  /** The agent a new routine starts on (it can pick another); an edited routine keeps its own. */
   botId: string
-  routine: Routine | null
-  /** Called after a save (the routine) or a delete (null). */
-  saved: (routine: Routine | null) => void
+  routine: KithRoutine | null
+  /** Called after a save or a remove. */
+  saved: () => void
 }) {
   const store = useStore()
-  const [name, setName] = useState(routine?.name ?? '')
-  const [instruction, setInstruction] = useState(routine?.instruction ?? '')
+  const [agentBot, setAgentBot] = useState(routine?.botId || botId)
+  const [name, setName] = useState(routine ? routineTitle(routine) : '')
+  const [instruction, setInstruction] = useState(routine?.task ?? '')
   const [schedule, setSchedule] = useState<RoutineScheduleDraft>(emptyDraft)
-  const [timeout, setTimeoutText] = useState(String(routine?.timeoutSeconds ?? 3600))
+  const [timeout, setTimeoutText] = useState(routine?.timeout ? String(routine.timeout) : '')
+  const [runs, setRuns] = useState<KithRoutineRun[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const agents = [...store.bots.values()].filter((b) => b.hqAgent)
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -33,24 +41,25 @@ export function RoutineEditorView({ botId, routine, saved }: {
   const latest = useRef(schedule)
   latest.current = schedule
 
-  // Anything the bot set up (a one-off time, an interval, events, several triggers) stays as it is until replaced.
-  const keepsOriginal = routine ? (routine.triggers.length === 1 ? !['cron', 'webhook'].includes(routine.triggers[0]!.type) : routine.triggers.length > 0) : false
+  // A one-off time or an interval stays as it is until replaced by a schedule.
+  const keepsOriginal = !!routine && !routine.cron && routine.trigger?.type !== 'cron' && draftTriggers(routine, '').length > 0
   const options = [
-    ...(routine && keepsOriginal ? [{ id: 'keep', label: routine.triggerDescriptions.join(' · ') }] : []),
+    ...(keepsOriginal ? [{ id: 'keep', label: 'Current' }] : []),
     { id: 'cron', label: 'Schedule' },
-    { id: 'webhook', label: 'Webhook' },
   ]
-  const canSave = !!name.trim() && !!instruction.trim() && !store.isOffline && !busy && loaded && sameDraft(checkedSchedule, schedule) && previewError === null
+  const limit = timeout.trim() === '' ? null : Number(timeout)
+  const limitOk = limit === null || (Number.isInteger(limit) && limit >= 60 && limit <= 86_400)
+  const canSave = !!name.trim() && !!instruction.trim() && !!agentBot && limitOk && !store.isOffline && !busy && loaded && sameDraft(checkedSchedule, schedule) && previewError === null
 
   const loadSchedule = async () => {
     try {
       const client = await store.ready()
       const result = await client.call<RoutineSchedulePreview>('routineSchedule', {
-        triggers: routine?.triggers ?? [],
+        triggers: routine ? draftTriggers(routine, Intl.DateTimeFormat().resolvedOptions().timeZone) : [],
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       })
       const draft = { ...result.draft, calendarStyle: 'custom' }
-      if (!['cron', 'webhook'].includes(draft.kind)) draft.kind = 'keep'
+      if (draft.kind !== 'cron') draft.kind = 'keep'
       setSchedule(draft)
       setPreview(result)
       setCheckedSchedule(result.draft)
@@ -89,28 +98,41 @@ export function RoutineEditorView({ botId, routine, saved }: {
   }, [schedule])
 
   const save = async () => {
-    if (!canSave) return
-    // Saving ends editing (a new webhook routine stays open on its URL and key).
+    if (!canSave || saving.current) return
+    saving.current = true
     ;(document.activeElement as HTMLElement | null)?.blur()
     setBusy(true)
     setError(null)
     try {
       const client = await store.ready()
-      const result = await client.call<{ routine: Routine }>('saveRoutine', {
-        botId,
-        id: routine?.id ?? null,
-        name,
-        instruction,
-        schedule,
-        timeoutSeconds: timeout,
+      const result = await client.kithScheduleSave({
+        botId: agentBot,
+        id: routine?.id ?? newRoutineId(name),
+        task: instruction.trim(),
+        draft: schedule,
+        name: name.trim(),
+        ...(limit !== null ? { timeout: limit } : {}),
       })
-      saved(result.routine)
+      // A refusal (an imported routine the core won't edit) says why, and the editor stays open.
+      if (result.error) setError(result.error)
+      else saved()
     } catch (e) {
-      setError(errorText(e))
+      setError(isUnsupportedHost(e) ? UPDATE_KITH : errorText(e))
     } finally {
+      saving.current = false
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (!routine) return
+    let live = true
+    void store.ready().then((c) => c.kithScheduleRuns(routine.botId, routine.id, 5)).then(
+      (r) => { if (live) setRuns(r) },
+      () => { if (live) setRuns([]) },
+    )
+    return () => { live = false }
+  }, [])
 
   // ⌘S saves.
   const saveRef = useRef(save)
@@ -168,14 +190,8 @@ export function RoutineEditorView({ botId, routine, saved }: {
             </div>
           </VStack>
         )
-      case 'webhook':
-        return routine && routine.triggers.some((t) => t.type === 'webhook' || t.type === 'event') ? (
-          <RoutineWebhookPanel botId={botId} routineId={routine.id} />
-        ) : (
-          <Text size="caption" tone="secondary" className="routine-caption">Runs each time something is posted to its URL. Save to get the URL and key.</Text>
-        )
       default:
-        return <Text size="caption" tone="secondary" className="routine-caption">Set up by the bot. Pick Schedule or Webhook to replace it.</Text>
+        return <Text size="caption" tone="secondary" className="routine-caption">Set up by the agent. Pick Schedule to replace it.</Text>
     }
   }
 
@@ -189,8 +205,16 @@ export function RoutineEditorView({ botId, routine, saved }: {
             <Field label="Name">
               <input className="routine-input" value={name} placeholder="e.g. Morning summary" onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Field label="Instruction">
-              <textarea className="routine-input" value={instruction} placeholder="Describe what this bot should do each time it runs." onChange={(e) => setInstruction(e.target.value)} />
+            {!routine ? (
+              <Field label="Agent">
+                <select className="routine-input" value={agentBot} onChange={(e) => setAgentBot(e.target.value)}>
+                  {agents.some((b) => b.id === agentBot) ? null : <option value={agentBot}>{store.bots.get(agentBot)?.name ?? agentBot}</option>}
+                  {agents.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </Field>
+            ) : null}
+            <Field label="Task">
+              <textarea className="routine-input" value={instruction} placeholder="Describe what this agent should do each time it runs." onChange={(e) => setInstruction(e.target.value)} />
             </Field>
           </VStack>
           <VStack gap={14}>
@@ -213,19 +237,32 @@ export function RoutineEditorView({ botId, routine, saved }: {
                 <Icon name="chevron.down" size={10} weight="semibold" />
               </span>
               <Spacer />
-              {!advanced ? <Text tone="tertiary">Timeout {timeout}s</Text> : null}
+              {!advanced && timeout ? <Text tone="tertiary">Time limit {timeout}s</Text> : null}
             </button>
             {advanced ? (
               <VStack gap={12} className="routine-fade">
-                <Field label="Timeout (seconds)">
-                  <input className="routine-input" value={timeout} placeholder="3600" onChange={(e) => setTimeoutText(e.target.value)} />
+                <Field label="Time limit (seconds, optional)">
+                  <input className="routine-input" value={timeout} placeholder="No limit set" inputMode="numeric" onChange={(e) => setTimeoutText(e.target.value)} />
                 </Field>
-                <Text size="caption" tone="secondary" className="routine-caption">A run is stopped after this long. 1 second to 24 hours.</Text>
+                <Text size="caption" tone={limitOk ? 'secondary' : 'danger'} className="routine-caption">{limitOk ? 'A run is stopped after this long.' : 'Enter a whole number of seconds from 60 to 86400.'}</Text>
               </VStack>
             ) : null}
           </VStack>
         </VStack>
       </fieldset>
+
+      {routine ? (
+        <VStack gap={4} className="routine-runs">
+          <Text size="caption" tone="secondary">Recent runs</Text>
+          {runs === null ? <Text size="caption" tone="tertiary">Loading…</Text> : runs.length === 0 ? <Text size="caption" tone="tertiary">No runs yet.</Text> : runs.map((run) => (
+            <HStack key={run.id} gap={8}>
+              <Text size="caption">{run.at !== null ? whenWords(run.at) : 'Unknown time'}</Text>
+              <Spacer />
+              <Text size="caption" tone={run.status === 'failed' ? 'danger' : 'secondary'}>{runResult(run.status)}</Text>
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
 
       <VStack gap={12} className="routine-editor-footer">
         {previewError !== null ? (
@@ -254,17 +291,18 @@ export function RoutineEditorView({ botId, routine, saved }: {
         <HStack gap={16}>
           {routine ? (
             <>
-              <IconButton title="Delete routine" icon="trash" onClick={() => setConfirmDelete(true)} />
+              <IconButton title="Remove routine" icon="trash" disabled={store.isOffline || busy} onClick={() => setConfirmDelete(true)} />
               <IconButton
-                title={started ? 'Started' : 'Test run'}
+                title={started ? 'Started' : 'Run now'}
                 icon={started ? 'checkmark' : 'play.circle'}
                 disabled={started || store.isOffline}
                 onClick={async () => {
                   try {
-                    await (await store.ready()).call('runRoutine', { botId, id: routine.id })
-                    setStarted(true)
+                    const result = await (await store.ready()).kithRoutine(routine.botId, routine.id, 'run')
+                    if (result.error) setError(result.error)
+                    else setStarted(true)
                   } catch (e) {
-                    setError(errorText(e))
+                    setError(isUnsupportedHost(e) ? UPDATE_KITH : errorText(e))
                   }
                 }}
               />
@@ -280,19 +318,20 @@ export function RoutineEditorView({ botId, routine, saved }: {
 
       <Dialog
         open={confirmDelete}
-        title="Delete routine?"
-        message="This deletes the routine and stops its future runs. This can't be undone."
+        title="Remove routine?"
+        message="This removes the routine and stops its future runs. This can't be undone."
         actions={[
           {
-            title: 'Delete routine',
+            title: 'Remove routine',
             destructive: true,
             action: async () => {
               if (!routine) return
               try {
-                await (await store.ready()).call('deleteRoutine', { botId, id: routine.id })
-                saved(null)
+                const result = await (await store.ready()).kithRoutine(routine.botId, routine.id, 'remove')
+                if (result.error) setError(result.error)
+                else saved()
               } catch (e) {
-                setError(errorText(e))
+                setError(isUnsupportedHost(e) ? UPDATE_KITH : errorText(e))
               }
             },
           },

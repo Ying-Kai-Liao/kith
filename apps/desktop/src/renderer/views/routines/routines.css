@@ -181,3 +181,12 @@ textarea.routine-input {
 .routine-fade {
   animation: fade-in var(--hover) both;
 }
+
+.routines-group {
+  padding: 10px 0 0;
+  text-transform: capitalize;
+}
+
+.routine-runs {
+  padding: 0 24px 12px;
+}

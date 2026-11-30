@@ -1,0 +1,83 @@
+import KithKit
+import Observation
+import SwiftUI
+
+/// Who has the connectors just installed. An install only puts a connector on the computer; an agent can use it once
+/// it is connected (`kithConnect`). Reads `kithConnectorsAvailable` again after every tap, never patches it here.
+@MainActor @Observable
+final class ConnectorGrantStore {
+    /// The connectors installed in this flow (one, or every server of an imported config).
+    let ids: [String]
+    private(set) var available: [KithAvailableConnector] = []
+    /// Bot ids whose connect is running, so a double tap does nothing.
+    private(set) var busy: Set<String> = []
+    private(set) var error: String?
+
+    init(ids: [String]) { self.ids = ids }
+
+    /// Done when the agent holds every connector of this install.
+    func isGranted(_ agent: String) -> Bool {
+        !ids.isEmpty && ids.allSatisfy { available.holders(of: $0).contains(agent) }
+    }
+
+    func refresh(_ model: BotStore) async {
+        do { available = try await model.ready().kithConnectorsAvailable() } catch { self.error = error.localizedDescription }
+    }
+
+    func grant(_ bot: Bot, _ model: BotStore) async {
+        guard let agent = bot.hqAgent, !busy.contains(bot.id), !isGranted(agent) else { return }
+        busy.insert(bot.id)
+        error = nil
+        do {
+            let client = try await model.ready()
+            for id in ids where !available.holders(of: id).contains(agent) { try await client.kithConnect(botId: bot.id, connector: id) }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        await refresh(model)
+        busy.remove(bot.id)
+    }
+}
+
+/// "Who can use it?" after an install: the owner's kith agents, a tap gives one the connector. Skipping is fine.
+struct WhoCanUseIt: View {
+    let title: String
+    let store: ConnectorGrantStore
+    @Environment(BotStore.self) private var model
+
+    private var agents: [Bot] {
+        model.bots.values.filter { ($0.hqAgent ?? "").isEmpty == false && !$0.isGroup }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        CardForm {
+            CardSection(footer: "Only your own chats use it. You can add \(title) later from an agent's page.") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Who can use it?").font(.title3.weight(.semibold))
+                    Text("\(title) is installed. Pick the agents that should have it.").foregroundStyle(Palette.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            CardSection("Agents") {
+                if agents.isEmpty {
+                    SheetNote(text: "No agents yet. Make one from the chats list, then add \(title) on its page.")
+                }
+                ForEach(agents) { bot in
+                    let granted = bot.hqAgent.map(store.isGranted) ?? false
+                    Button { Task { await store.grant(bot, model) } } label: {
+                        SheetRow(icon: granted ? "checkmark.circle.fill" : "circle", title: bot.name, accent: granted) {
+                            if store.busy.contains(bot.id) { Spinner() }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(granted || store.busy.contains(bot.id) || model.isOffline)
+                    .accessibilityValue(granted ? "Can use it" : "Not yet")
+                }
+            }
+            if let error = store.error {
+                CardSection { Text(error).foregroundStyle(Palette.danger) }
+            }
+        }
+        .task { await store.refresh(model) }
+    }
+}

@@ -31,7 +31,7 @@ struct PickAgentSheet: View {
             ModalHeader(title)
             if choices.isEmpty {
                 EmptyState(title: "No agents to pick", systemImage: "person.crop.circle.badge.plus",
-                           message: "Group rooms can't be called or started from here. Open one from Crew, or create an agent from the new-chat button.")
+                           message: "Group rooms can't be called or started from here. Open one from Chat, or create an agent from the new-chat button.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {

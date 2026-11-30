@@ -70,3 +70,49 @@ fn apply_latest_preserves_credentials() {
     assert_eq!(after.args, ["-y", "github-mcp@1.1.0"]);
     assert_eq!(after.env, before.env);
 }
+
+fn lookup_ok(version: &'static str) -> impl AsyncFn(&str) -> Result<Value> {
+    async move |_| Ok(server("npm", "github-mcp", Some(version)))
+}
+
+fn stored(args: &[&str]) -> Store {
+    let store = Store::open(std::path::Path::new(":memory:")).expect("store");
+    save_connectors(&store, &[connector("npx", args)]).expect("save");
+    store
+}
+
+#[tokio::test]
+async fn update_check_lists_the_newer_version_and_writes_nothing() {
+    let store = stored(&["-y", "github-mcp@1.0.0"]);
+    let items = update_connector_with(&store, None, true, lookup_ok("1.1.0")).await.expect("items");
+    let expected =
+        UpdateItem { id: "github".into(), from: "1.0.0".into(), to: "1.1.0".into(), applied: false, error: None };
+    assert_eq!(items, [expected]);
+    assert_eq!(connectors(&store).expect("read")[0].args, ["-y", "github-mcp@1.0.0"]);
+}
+
+#[tokio::test]
+async fn update_apply_changes_the_row_and_current_ones_are_not_applied() {
+    let store = stored(&["-y", "github-mcp@1.0.0"]);
+    let items = update_connector_with(&store, Some("github"), false, lookup_ok("1.1.0")).await.expect("items");
+    assert!(items[0].applied && items[0].to == "1.1.0");
+    assert_eq!(connectors(&store).expect("read")[0].args, ["-y", "github-mcp@1.1.0"]);
+    let again = update_connector_with(&store, None, false, lookup_ok("1.1.0")).await.expect("items");
+    assert!(!again[0].applied && again[0].from == again[0].to);
+}
+
+#[tokio::test]
+async fn update_unknown_id_is_not_installed() {
+    let store = stored(&["-y", "github-mcp@1.0.0"]);
+    let error = update_connector_with(&store, Some("nope"), true, lookup_ok("1.1.0")).await.unwrap_err();
+    assert!(format!("{error}").contains("not installed"));
+}
+
+#[tokio::test]
+async fn update_registry_failure_is_that_items_error() {
+    let store = stored(&["-y", "github-mcp@1.0.0"]);
+    let items =
+        update_connector_with(&store, None, false, async |_: &str| Err(anyhow!("offline"))).await.expect("items");
+    assert_eq!(items[0].error.as_deref(), Some("offline"));
+    assert!(!items[0].applied);
+}

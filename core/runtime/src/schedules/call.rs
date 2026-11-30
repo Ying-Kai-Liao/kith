@@ -130,6 +130,17 @@ fn text(job: &Value, key: &str) -> Option<String> {
     job.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
+#[cfg(unix)]
+fn hook_text(job: &Value) -> Option<String> {
+    super::hook_of(job)
+}
+
+// The hooks are the Unix fire's.
+#[cfg(not(unix))]
+fn hook_text(_job: &Value) -> Option<String> {
+    None
+}
+
 fn job_id(job: &Value) -> String {
     match job.get("id") {
         Some(Value::String(s)) => s.clone(),
@@ -161,6 +172,16 @@ impl Ctx<'_> {
             if let Some(v) = text(job, k).filter(|v| !v.is_empty()) {
                 row.insert(k.into(), json!(v));
             }
+        }
+        // A job only the core fires has no cron; its trigger, name and per-run time limit are shown as stored.
+        for k in ["trigger", "name", "timeout"] {
+            if let Some(v) = job.get(k).filter(|v| !v.is_null()) {
+                row.insert(k.into(), v.clone());
+            }
+        }
+        // The job's URL id, never its key.
+        if let Some(h) = hook_text(job) {
+            row.insert("hook".into(), json!(h));
         }
         let mut next = Value::Null;
         if !paused {

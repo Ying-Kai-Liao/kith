@@ -216,12 +216,8 @@ struct ScheduleCard: View {
     }
 
     private func read() async {
-        if let routine = refString("routine") {
-            guard let bot = refString("bot"), let client = model.client,
-                  let listing = try? await client.routines(botId: bot), !Task.isCancelled else { return }
-            live = .some(ScheduleLive.routine(listing, id: routine))
-            return
-        }
+        // A card of an old host-native routine keeps its snapshot: routines are Kith schedules now.
+        if refString("routine") != nil { return }
         guard let id = refString("id"), let bot = jobBot else { return }
         let store = kithStore(bot)
         await store.load()
@@ -235,29 +231,11 @@ struct ScheduleCard: View {
     }
 
     private var canAct: Bool {
-        refString("routine") != nil ? refString("bot") != nil : refString("id") != nil && jobBot != nil
+        refString("routine") == nil && refString("id") != nil && jobBot != nil
     }
 
-    /// The owner's buttons: the routines API for a routine, kith-sched for a Kith job. The card then shows the job
-    /// read back, also after a failed call.
+    /// The owner's buttons: kith-sched for a Kith job. The card then shows the job read back, also after a failed call.
     private func act(_ op: ScheduleOp) async throws {
-        if let routine = refString("routine") {
-            guard let bot = refString("bot"), let client = model.client else { return }
-            let method = switch op {
-            case .pause, .resume: "setRoutineEnabled"
-            case .run: "runRoutine"
-            case .remove: "deleteRoutine"
-            }
-            do {
-                try await client.routineAction(method, botId: bot, id: routine,
-                                               enabled: op == .pause || op == .resume ? op == .resume : nil)
-            } catch {
-                await read()
-                throw error
-            }
-            await read()
-            return
-        }
         guard let id = refString("id"), let bot = jobBot else { return }
         let store = kithStore(bot)
         try await store.schedule(id, op: op)

@@ -214,6 +214,12 @@ pub(super) const ROWS: &[Method] = &[
                 &["--via"],
                 "The agent whose membership the run rides on (a helper call).",
             ),
+            flag(
+                "room",
+                "string",
+                &["--room"],
+                "A group room the person sits in: one who is not on the agent is answered as the room's reader when the owner gave them the agent there (`people.roomGrant`), else refused with `room.reader` for a turn the owner started.",
+            ),
             sw(
                 "takeOnce",
                 &["--take-once"],
@@ -487,6 +493,40 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "agent-access"],
     ),
     people(
+        "people.roomGrant",
+        "Let a person use an agent in one group room (or, with --rm, no longer): they may start a turn of it there, answered as the room's reader, and get nothing of it anywhere else. Owner only; a revoke of the person ends it at once and an undo gives it back. Adding twice and removing what is not there change nothing; the owner and a bot are refused.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("person", "string", true, "The person."),
+            pos("room", "string", true, "The room."),
+            sw("remove", &["--rm"], "No longer."),
+            flag(
+                "budget",
+                "string",
+                &["--budget"],
+                "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "room-grant"],
+    ),
+    people(
+        "people.agentGroups",
+        "What the owner's turn of an agent does in a group with someone who lacks the agent: `keep` (the default) runs it at the owner's level, shaped as a room's turn, `drop` narrows it to the room's reader answer. With no value, says what it is now. Owner only.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("value", "string", false, "`keep` or `drop`."),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "agent-groups"],
+    ),
+    people(
         "people.budgets",
         "A monthly budget in dollars for each person on an agent, as `kith-auth budgets AGENT --json` has them (null for none; the `*` row is left out). A budget is set or cleared with `people.grant --budget` (an empty one clears it).",
         &[
@@ -592,7 +632,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     people(
         "people.secretSet",
-        "Record that `kith-auth set` stored the keys of a profile in the Keychain: the profile `<service>/<account>` now reads each named variable from `keychain:kith/<profile>#VAR`, and with `--grant` the agent may use the profile. The core gets the variable NAMES only, never a value: the Keychain item is written first, so a crash leaves an orphan item and never a grant without one. A name the service does not declare, a profile that is not `<service>/<account>`, and a caller who is not the owner are refused. A new profile's owner is the owner's id for a personal service, none for a shared one; an existing profile keeps its owner, `*` and the people it is lent to. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        "Record that `kith-auth set` stored the keys of a profile in the Keychain: the profile `<service>/<account>` now reads each named variable from `keychain:kith/<profile>#VAR`, and with `--grant` the agent may use the profile. The core gets the variable NAMES only, never a value: the Keychain item is written first, so a crash leaves an orphan item and never a grant without one. A name the service does not declare, a profile that is not `<service>/<account>`, a profile (or its connector) that is being deleted (`people.secretClose`), and a caller who is not the owner are refused. A new profile's owner is the owner's id for a personal service, none for a shared one; an existing profile keeps its owner, `*` and the people it is lent to. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
         &[
             pos(
                 "profile",
@@ -601,11 +641,21 @@ pub(super) const ROWS: &[Method] = &[
                 "The profile, `<service>/<account>`.",
             ),
             caller("vars", "[string]", "The names of the variables stored."),
+            caller(
+                "opRefs",
+                "{string}",
+                "Variables that read a 1Password reference instead of a Keychain item: `{VAR: \"op://vault/item/field\"}`, recorded as `op:op://vault/item/field` (read by `op read` when a run starts, with the token of the profile `onepassword/default`). Each is `op://` and three or four non-empty parts with no whitespace, at most 512 bytes; a variable is in `vars` or here, not both, and `vars` may be empty when this is set. A pointer, not a value: nothing goes to the Keychain, and a variable that was a Keychain one leaves its item until the account is deleted. The incarnation rules of `inc` apply as for `vars`.",
+            ),
             flag(
                 "grant",
                 "string",
                 &["--grant"],
                 "Also let this agent use the profile for the service.",
+            ),
+            caller(
+                "inc",
+                "string",
+                "The incarnation (8 to 64 lowercase hex digits, one the core has never seen) these values were written for. When sent, each reference is recorded as `keychain:kith/<profile>@<inc>#VAR`, so the caller wrote the Keychain item under that name. A profile that exists must still be that incarnation, or the call is refused; a new profile takes it. A set that sends none writes the plain reference (incarnation `0`) and is refused for a profile that has one. The answer carries the profile's incarnation as `inc`.",
             ),
             sw(
                 "dies",
@@ -621,7 +671,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     people(
         "people.secretGrant",
-        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. With `ifHave` (what `connect` saw) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` (or `ifHave`, the older check) a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
         &[
             caller("agents", "[string]", "The agents (or `agent@person`)."),
             pos("service", "string", true, "The service."),
@@ -639,6 +689,11 @@ pub(super) const ROWS: &[Method] = &[
                 "ifHave",
                 "{[string]}",
                 "Per agent, the profiles it held for the service when the caller looked; a different answer now is refused.",
+            ),
+            caller(
+                "ifRev",
+                "{int}",
+                "Per agent, the revision of its grant row for the service when the caller looked (`grant_revs` of `people.secretsView`, 0 for a row never written); a different one now is refused.",
             ),
             sw(
                 "dies",
@@ -668,6 +723,11 @@ pub(super) const ROWS: &[Method] = &[
                 "dropHostProfiles",
                 &["--drop-host-profiles"],
                 "Drop a host profile nobody else holds.",
+            ),
+            caller(
+                "ifRev",
+                "int",
+                "The revision of the agent's grant row for the service when the caller looked; a different one now is refused.",
             ),
             sw(
                 "dies",
@@ -759,6 +819,79 @@ pub(super) const ROWS: &[Method] = &[
             VIA,
         ],
         &["people", "secret-browser"],
+    ),
+    people(
+        "people.secretClose",
+        "Step one of deleting a connector account or removing a connector (connectors plan, section 7.4): marks the account (`profile`, `<service>/<account>`) or the whole connector (`service`) closing and drops every grant naming it, in one transaction. While the mark holds, a grant, a re-point or a set on it is refused. The answer carries the incarnation marked (`inc`), or each account's (`accounts`). Asking again for what is marked answers the same, so a delete that crashed resumes here; an account that is gone is refused (`no profile`). It narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            flag(
+                "profile",
+                "string",
+                &["--profile"],
+                "The account, `<service>/<account>`.",
+            ),
+            flag("service", "string", &["--service"], "The connector."),
+            caller(
+                "accounts",
+                "{string}",
+                "With `service`: the accounts (profile to incarnation) the caller looked at. A connector whose accounts are others now (it was removed and reinstalled) is refused and nothing is marked.",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-close"],
+    ),
+    people(
+        "people.secretDrop",
+        "The later step of a delete (connectors plan, section 7.4), run after the caller has deleted the values (Keychain items, the sign-in slot): removes the account's refs (`profile`), or every account of the connector (`service`), and the grants naming them again. It acts only while the mark of `people.secretClose` holds, and for an account only while it is still the incarnation marked (`inc`, when named); otherwise nothing is dropped and the call is refused. An account's mark goes with it, so a re-made account is a new incarnation with no grants and no mark. A connector's mark stays until `people.secretReopen`. It narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            flag(
+                "profile",
+                "string",
+                &["--profile"],
+                "The account, `<service>/<account>`.",
+            ),
+            flag("service", "string", &["--service"], "The connector."),
+            caller(
+                "inc",
+                "string",
+                "The incarnation `people.secretClose` answered for the account; a different one now is refused.",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-drop"],
+    ),
+    people(
+        "people.secretReopen",
+        "Ends a connector's closing mark once its accounts are gone, for a reinstall (connectors plan, section 7.4). Refused while an account of the connector is left, so the order mark, drop, reopen cannot be skipped. Asking when no mark is there changes nothing. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            pos("service", "string", true, "The connector."),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-reopen"],
     ),
     people(
         "people.link",

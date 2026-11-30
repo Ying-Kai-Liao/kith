@@ -1,12 +1,9 @@
 import KithKit
 import SwiftUI
 
-/// Pure mapping from the store's entries onto the redesign's components: the thread chip, tool rows and the order
+/// Pure mapping from the store's entries onto the redesign's components: the thread chip and the order
 /// of an open thread. No views here, so it is tested.
 enum ThreadFeed {
-    /// An opened run of steps shows its newest this many; older ones sit under "N earlier steps" (a long task can run hundreds).
-    static let visibleSteps = 20
-
     // MARK: place
 
     static func place(_ folder: PlaceFolder?) -> ThreadChipModel.Place? {
@@ -70,6 +67,7 @@ enum ThreadFeed {
     /// not the owner's (the host stores it as a user entry).
     static func authorKey(_ e: Entry) -> String {
         if e.isRoomBotPost { return "bot:\(e.data.roomBot?.botId ?? "")" }
+        if e.promptSource() == .others { return "prompt:\(e.resolvedPrompter()?.name ?? e.resolvedPrompter()?.kind ?? "")" }
         return e.kind == "user" ? "user" : e.kind == "agent" ? "agent:\(e.data.author ?? "")" : e.kind
     }
 
@@ -89,133 +87,20 @@ enum ThreadFeed {
         return out
     }
 
-    // MARK: tool rows
-
-    private static let verbs = [
-        "read": "Read", "edit": "Edited", "delete": "Deleted", "move": "Moved", "search": "Searched",
-        "execute": "Ran", "think": "Thought", "fetch": "Fetched",
-    ]
-
-    /// Words a host title may open with per kind ("Read src/pace.js"); the row already has the verb.
-    private static let titleVerbs: [String: Set<String>] = [
-        "read": ["read", "reading"],
-        "edit": ["edit", "edited", "editing", "write", "wrote", "writing", "written"],
-        "delete": ["delete", "deleted", "deleting", "remove", "removed", "removing"],
-        "move": ["move", "moved", "moving", "rename", "renamed", "renaming"],
-        "search": ["search", "searched", "searching"],
-        "think": ["think", "thought", "thinking"],
-        "fetch": ["fetch", "fetched", "fetching"],
-    ]
-
-    /// "Read src/pace.js" -> "src/pace.js" for a read row; a title that is only the verb stays as it is.
-    static func withoutVerb(_ title: String, kind: String?) -> String {
-        guard let kind, let words = titleVerbs[kind], let space = title.firstIndex(of: " ") else { return title }
-        let rest = title[title.index(after: space)...].drop { $0 == " " }
-        guard !rest.isEmpty, words.contains(title[..<space].lowercased()) else { return title }
-        return String(rest)
-    }
-
-    /// `mcp__<server>__<tool>` out of a tool entry's title or command; the entry has no tool-name field of its own.
-    static func mcpName(_ entry: Entry) -> (server: String, tool: String)? {
-        for text in [entry.data.title, entry.data.command] {
-            guard let text, let start = text.range(of: "mcp__") else { continue }
-            let word = text[start.upperBound...].prefix { !$0.isWhitespace && $0 != "(" && $0 != "\"" && $0 != "'" }
-            guard let sep = word.range(of: "__"), sep.lowerBound > word.startIndex, sep.upperBound < word.endIndex else { continue }
-            return (String(word[..<sep.lowerBound]), String(word[sep.upperBound...]))
-        }
-        return nil
-    }
-
-    /// A tool whose result is the item it delivered to the chat (a file or image), so the step itself is noise.
-    static func isDelivery(_ entry: Entry) -> Bool {
-        guard let name = mcpName(entry) else { return false }
-        return name.server == "kith-files" && name.tool == "send_file"
-    }
-
-    /// "send_file" -> "Send file".
-    static func humanTool(_ tool: String) -> String {
-        let words = tool.map { $0 == "_" || $0 == "-" ? " " : $0 }
-        let text = String(words).split(separator: " ").joined(separator: " ")
-        return text.prefix(1).uppercased() + text.dropFirst()
-    }
-
-    private static let genericVerbs: Set<String> = ["used", "using", "use", "called", "calling", "call", "ran", "running"]
-
-    /// One tool entry as one row: "Edited kith-sessions.py  +6 -2". The sheet gets the command and what it printed.
-    static func toolRow(_ entry: Entry, patches withPatches: Bool = true) -> ToolCallRowModel {
-        let d = entry.data
-        let mcp = mcpName(entry)
-        let verb = mcp.map { humanTool($0.tool) } ?? verbs[d.toolKind ?? ""] ?? "Used"
-        let diffs = d.diffs ?? []
-        let object: String
-        if let first = diffs.first {
-            object = (first.path as NSString).lastPathComponent + (diffs.count > 1 ? " +\(diffs.count - 1)" : "")
-        } else {
-            let line = (d.title ?? "").split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            if mcp != nil {
-                // The verb is the tool; what is left of the title (without the raw name or "Used") is the object.
-                var words = line.split(separator: " ").filter { !$0.contains("mcp__") }
-                if let first = words.first, genericVerbs.contains(first.lowercased()) { words.removeFirst() }
-                object = words.joined(separator: " ")
-            } else {
-                object = withoutVerb(line, kind: d.toolKind)
-            }
-        }
-        let result: ToolCallRowModel.Result? = switch d.status {
-        case "completed": .text(diffs.isEmpty ? "done" : "+\(diffs.map(\.added).reduce(0, +)) -\(diffs.map(\.removed).reduce(0, +))")
-        case "failed": .error("failed")
-        default: nil
-        }
-        let command = d.command?.nilIfEmpty ?? (d.toolKind == "execute" ? d.title?.nilIfEmpty : nil)
-        let patches = withPatches ? diffs.map(\.patch).joined(separator: "\n") : ""
-        let output = [d.output?.nilIfEmpty, patches.nilIfEmpty].compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty
-        return ToolCallRowModel(verb: verb, object: object, result: result, command: command, output: output,
-                                askId: HandoffPeek.askId(command: command, output: output))
-    }
-
     // MARK: open thread
 
     /// What an open thread shows under its first message, in order.
     enum Reply: Identifiable, Equatable {
         case entry(Entry, groupStart: Bool)
-        /// A run of tool calls behind one collapsed "N steps" row.
-        case steps(StepsRun)
         /// A gap of more than an hour (thread screen only).
         case separator(Date, id: String)
 
         var id: String {
             switch self {
             case .entry(let e, _): ThreadFeed.stableId(e)
-            case .steps(let run): run.id
             case .separator(_, let id): id
             }
         }
-    }
-
-    /// One run of consecutive tool calls between two chat-visible items, as the single "N steps" row it becomes.
-    struct StepsRun: Identifiable, Equatable {
-        /// `steps-<first tool entry of the run, before filtering>`: stable while the run grows or is filtered.
-        let id: String
-        /// The run without delivery tools; never empty.
-        let steps: [Entry]
-        let failed: Int
-        let running: Int
-
-        /// nil when nothing is left after dropping delivery tools (the delivered item stands for them).
-        init?(_ run: [Entry]) {
-            guard let first = run.first else { return nil }
-            let steps = run.filter { !ThreadFeed.isDelivery($0) }
-            guard !steps.isEmpty else { return nil }
-            self.id = "steps-\(first.id)"
-            self.steps = steps
-            failed = steps.filter { $0.data.status == "failed" }.count
-            running = steps.filter { $0.data.status != "completed" && $0.data.status != "failed" }.count
-        }
-
-        var isRunning: Bool { running > 0 }
-        /// Steps past the cap that sit under "N earlier steps" once opened.
-        var hidden: Int { max(0, steps.count - ThreadFeed.visibleSteps) }
-        var shown: [Entry] { Array(steps.suffix(ThreadFeed.visibleSteps)) }
     }
 
     /// Your own message keeps its `user-<nonce>` id when the server confirms it, so the row doesn't redraw or jump
@@ -225,24 +110,14 @@ enum ThreadFeed {
         return e.id
     }
 
-    /// Chat-visible replies and tool calls. Thinking, plans and the like stay in "Full conversation".
+    /// Chat-visible replies. Tool calls, thinking and plans never show.
     static func replies(_ entries: [Entry], separators: Bool = false) -> [Reply] {
         var lastDate: Date?
         var out: [Reply] = []
-        var run: [Entry] = []
         var lastAuthor: String?
-        func flush() {
-            guard !run.isEmpty else { return }
-            if let steps = StepsRun(run) { out.append(.steps(steps)) }
-            run = []
-        }
         for e in entries {
-            if e.kind == "tool" {
-                run.append(e)
-                continue
-            }
+            // Tool entries are not chat: the thread never shows an agent's working steps.
             guard e.isChat else { continue }
-            flush()
             if separators {
                 if lastDate.map({ e.date.timeIntervalSince($0) > 3600 }) ?? true {
                     out.append(.separator(e.date, id: "sep-\(stableId(e))"))
@@ -254,7 +129,6 @@ enum ThreadFeed {
             out.append(.entry(e, groupStart: author != lastAuthor))
             lastAuthor = (e.kind == "user" || e.kind == "agent") ? author : nil
         }
-        flush()
         return out
     }
 
@@ -270,8 +144,4 @@ enum ThreadFeed {
     static func hasQuestion(_ replies: [Entry], held: Bool = false) -> Bool {
         !held && replies.contains { $0.kind == "permission" && $0.data.status == "pending" }
     }
-}
-
-fileprivate extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

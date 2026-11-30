@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """kith-connector — the connector catalog (MCP servers installed on this Mac), over the host's local API.
 
-  kith connector ls [--json]                      what is installed: id, name, kind, sign-in state (never a secret value)
+  kith connector ls [--json]                      what is installed: id, name, kind, sign-in state, and which agents hold it
+                                                  (names only, never a secret value)
   kith connector search [WORDS...] [--json]       the MCP registry (no words: the featured ones)
   kith connector info REGISTRY_NAME [--json]      how it installs: the options and the inputs each one asks for
   kith connector install REGISTRY_NAME --option ID [--input K=V ...] [--input-stdin-json] [--json]
                                                   install it. Secret inputs (API keys) never go in an argument: pipe a JSON
                                                   object on stdin with --input-stdin-json ({"API_KEY": "..."}).
-  kith connector remove ID [--json]               uninstall it
+  kith connector update [ID] [--check] [--json]   the newer pinned versions of installed connectors (no ID: all of them).
+                                                  --check only lists what is newer; without it the update is applied now.
+                                                  The host also applies them by itself in the background; this is the
+                                                  manual way. Composio and URL (remote) connectors are skipped.
+  kith connector remove ID [--json]               uninstall it. Every agent that held it loses it first.
+  kith connector accounts ID [--json]             the accounts of a connector (one per key set: ID/<account>): which keys are
+                                                  set (names only), and which agents hold each
+  kith connector accounts ID --rm ACCOUNT [--json]   delete an account: its grants, its keys, then its record. Run again
+                                                  to finish one that stopped part way
 
 An installed connector is a service called ID: `kith <agent> connect ID` lets an agent use it. Secrets and sign-in
 tokens stay in the host's vault; this command never reads them.
@@ -25,8 +34,9 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def host_call(method, body):
-    """The host's local API (owner token, over its local endpoint). The answer, or exit 1 with why not."""
+def host_call(method, body, if_unknown=None):
+    """The host's local API (owner token, over its local endpoint). The answer, or exit 1 with why not.
+    if_unknown: what to say when this host has no such method (it answers 404), for a verb newer than the host."""
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib')
     if lib not in sys.path:
         sys.path.insert(0, lib)
@@ -40,6 +50,8 @@ def host_call(method, body):
             return json.loads(payload)
         except ValueError:
             die('the host answered something that is not JSON')
+    if status == 404 and if_unknown:
+        die(if_unknown)
     try:
         why = json.loads(payload).get('error')
     except (ValueError, AttributeError):
@@ -58,8 +70,28 @@ def show(args, data, lines):
 
 def cmd_ls(args):
     items = host_call('connectors', {}).get('items', [])
+    held = {r.get('name'): r.get('connected') or [] for r in json.loads(kith_auth('connectors', '--json') or '[]')}
+    for c in items:
+        c['connected'] = held.get(c['id'], [])
     show(args, {'items': items}, [f"{c['id']}  {c['name']}  {c['kind']}" + (f"  {c['auth']}" if c.get('auth') not in (None, 'none') else '')
+                                  + (f"  held by: {', '.join(c['connected'])}" if c['connected'] else '')
                                   for c in items] or ['no connectors installed'])
+
+
+def cmd_update(args):
+    ans = host_call('updateConnector', {'id': args.id, 'check': args.check} if args.id else {'check': args.check},
+                    'this host has no connector update yet; update Kith')
+    lines = []
+    for i in ans.get('items', []):
+        if i.get('error'):
+            lines.append(f"{i['id']}  {i['error']}")
+        elif i.get('applied'):
+            lines.append(f"{i['id']}  {i['from']} -> {i['to']}  applied")
+        elif i.get('to') and i.get('to') != i.get('from'):
+            lines.append(f"{i['id']}  {i['from']} -> {i['to']}  newer available")
+        else:
+            lines.append(f"{i['id']}  up to date ({i.get('from')})")
+    show(args, ans, lines or ['no connectors to update'])
 
 
 def cmd_search(args):
@@ -106,6 +138,32 @@ def cmd_remove(args):
     show(args, {'removed': args.id}, [f'removed {args.id}'])
 
 
+def kith_auth(*args):
+    """kith-auth's own answer (its JSON on stdout): the accounts are its tables. Exit 1 with its words when it refuses."""
+    prog = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'kith-auth')
+    r = subprocess.run([sys.executable, prog, *args], capture_output=True, text=True)
+    out = r.stdout.strip()
+    if r.returncode != 0:
+        try:
+            why = json.loads(out).get('error') if out else None
+        except (ValueError, AttributeError):
+            why = None
+        die(why or r.stderr.strip().removeprefix('kith-auth: ') or f'kith-auth exited {r.returncode}')
+    return out
+
+
+def cmd_accounts(args):
+    if args.rm:
+        data = json.loads(kith_auth('accounts', args.id, '--rm', args.rm, '--json'))
+        show(args, data, [data.get('message', '')])
+        return
+    data = json.loads(kith_auth('accounts', args.id, '--json'))
+    lines = [f"{a['account']}  keys: {', '.join(a['vars']) or ('host' if a.get('host') else 'none')}  "
+             f"held by: {', '.join(a['holders']) or 'nobody'}" + ('  (being deleted)' if a.get('closing') else '')
+             for a in data['accounts']]
+    show(args, data, lines or [f"no accounts of {args.id}"])
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         if message.startswith('unrecognized arguments'):  # argparse would print them, and one may be a secret
@@ -120,7 +178,7 @@ def main():
         sys.exit(0 if argv else 2)
     ap = Parser(prog='kith connector')
     sub = ap.add_subparsers(dest='verb', required=True)
-    for verb in ('ls', 'search', 'info', 'install', 'remove'):
+    for verb in ('ls', 'search', 'info', 'install', 'remove', 'accounts', 'update'):
         p = sub.add_parser(verb)
         p.add_argument('--json', action='store_true')
         if verb == 'search':
@@ -131,10 +189,15 @@ def main():
             p.add_argument('--option', required=True)
             p.add_argument('--input', action='append', metavar='K=V')
             p.add_argument('--input-stdin-json', action='store_true')
-        if verb == 'remove':
+        if verb in ('remove', 'accounts'):
             p.add_argument('id')
+        if verb == 'update':
+            p.add_argument('id', nargs='?')
+            p.add_argument('--check', action='store_true')
+        if verb == 'accounts':
+            p.add_argument('--rm', metavar='ACCOUNT')
     args = ap.parse_args(argv)
-    {'ls': cmd_ls, 'search': cmd_search, 'info': cmd_info, 'install': cmd_install, 'remove': cmd_remove}[args.verb](args)
+    {'ls': cmd_ls, 'search': cmd_search, 'info': cmd_info, 'install': cmd_install, 'remove': cmd_remove, 'accounts': cmd_accounts, 'update': cmd_update}[args.verb](args)
 
 
 if __name__ == '__main__':

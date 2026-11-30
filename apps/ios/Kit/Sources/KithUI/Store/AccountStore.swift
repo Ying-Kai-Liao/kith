@@ -91,6 +91,11 @@ public final class AccountStore {
 
     public func store(for id: ComputerID) -> BotStore? { stores[id] }
 
+    #if DEBUG
+    /// The invitee demos: the demo computer is Kai's, and this account was invited to it.
+    func demoMarkMember(_ id: ComputerID) { memberComputers.insert(id) }
+    #endif
+
     /// What this account is on a computer. Owner unless the cloud or a kept invite token says member.
     public func role(for id: ComputerID) -> ComputerRole {
         // A role this version doesn't know already reads as member (the contract's ComputerRole): nothing owner-only shows.

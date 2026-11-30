@@ -593,13 +593,95 @@ def core():
             note(f'holder: {state}')
 
 
+def host_connectors():
+    """(items, None) from the running host's `connectors` call (its local endpoint, the token the CLI already uses), or
+    (None, why) when it cannot be asked."""
+    import kith_hostlocal
+    ans, why = kith_hostlocal.call('connectors', {}, 8)
+    items = ans.get('items') if isinstance(ans, dict) else None
+    return (items, None) if isinstance(items, list) else (None, why or 'no list')
+
+
+RUNTIME_FIX = {'npx': 'brew install node', 'node': 'brew install node', 'uvx': 'brew install uv', 'uv': 'brew install uv',
+               'docker': 'install Docker Desktop', 'dnx': 'install the .NET SDK (brew install dotnet)'}
+
+
+def connectors():
+    """The host's connectors against what this Mac holds: the mirror in <machine>/services against the host's catalog, the
+    runtime each local connector needs, and grants whose service file is gone. Takes back the grants of connectors the host dropped; the rest only reads."""
+    section('Connectors')
+    folder = P['KITH_MACHINE'] / 'services'
+    mirrored = {}   # id -> its mirror file's connector block: only files with a `connector` key are the host's
+    for f in sorted(folder.glob('*.json')) if folder.is_dir() else []:
+        try:
+            c = json.loads(f.read_text()).get('connector')
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(c, dict):
+            mirrored[f.stem] = c
+    items, why = host_connectors()
+    if items is None:
+        note('host not running: connectors not checked' + (f' ({why})' if why else ''))
+    else:
+        catalog = {c['id']: c for c in items if isinstance(c, dict) and c.get('id')}
+        if set(catalog) == set(mirrored):
+            ok(f'{len(catalog)} connector(s): catalog and {folder} agree' if catalog else 'no connectors installed')
+        else:
+            warn(f'connectors: the host has {sorted(catalog)} but {folder} mirrors {sorted(mirrored)}: '
+                 'restart the host from the app (kith serve restart)')
+        # The PATH is this command's own: a launch's is the agent's, which a terminal start shares, but a launchd-started
+        # host can differ.
+        for cid, c in sorted(catalog.items()):
+            program = c.get('command')
+            if c.get('kind') == 'local' and program and not shutil.which(program):
+                fix = RUNTIME_FIX.get(os.path.basename(program), f'install {program}')
+                warn(f'connectors: {c.get("name") or cid} needs {program}, which is not on PATH (checked with the PATH doctor runs with): {fix}')
+    # Grants of connectors the host no longer has go now (kith-auth decides; with the catalog unknown it removes nothing).
+    r = run(str(KITH / 'bin' / 'kith-auth'), 'connectors', 'prune', '--json')
+    try:
+        res = json.loads(r.stdout) if r.returncode == 0 else {}
+    except ValueError:
+        res = {}
+    for g in res.get('pruned') or [] if isinstance(res, dict) else []:
+        ok(f"{g.get('agent')}: took back {g.get('service')} (the host no longer has it)")
+    gone = []   # (who, service, fix)
+    r = run(str(KITH / 'bin' / 'kith-auth'), 'ls', '--json')
+    try:
+        rows = json.loads(r.stdout)['agents'] if r.returncode == 0 else []
+    except (ValueError, KeyError, TypeError):
+        rows = []
+    r = run(str(KITH / 'bin' / 'kith-auth'), 'ledger', '--json')
+    try:
+        ledger = json.loads(r.stdout) if r.returncode == 0 else []
+    except ValueError:
+        ledger = []
+
+    def has_file(svc):
+        return any((d / f'{svc}.json').is_file() for d in (KITH / 'services', P['KITH_MACHINE'] / 'services'))
+    for row in rows:
+        for svc in row.get('services') or []:
+            name = svc.get('service')
+            if svc.get('profile') and name and not has_file(name):
+                gone.append((row.get('agent'), name, f"kith {row.get('agent')} disconnect {name}"))
+    for e in ledger if isinstance(ledger, list) else []:
+        if e.get('kind') == 'service':
+            name = str(e.get('target') or '').split('/', 1)[0]
+            if name and not has_file(name):
+                gone.append((f"{e.get('agent')}@{e.get('person')}", name,
+                             f"kith-auth ledger --rm service:{e.get('agent')}:{e.get('person')}:{e.get('target')}"))
+    for who, name, fix in gone:
+        warn(f'{who}: {name} is granted but gone: {fix}')
+    if not gone:
+        ok('no grant names a service whose file is gone')
+
+
 def main(argv):
     if '-h' in argv or '--help' in argv:
         print(__doc__.strip())
         return
     global JSON
     JSON = '--json' in argv
-    for check in (folders, kith_version, migration, tools, repos_and_agents, services, people, plugin, jobs, serve, core):
+    for check in (folders, kith_version, migration, tools, repos_and_agents, services, people, plugin, jobs, serve, connectors, core):
         try:
             check()
         except Exception as e:   # one broken check never hides the others

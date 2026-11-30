@@ -19,11 +19,7 @@ impl Actor {
         // behind background work. Only what the agent itself sends, and answers to its questions, go on inside it.
         if self.off_turn.is_some() {
             match &cmd {
-                Cmd::SendFile { .. }
-                | Cmd::Permission { .. }
-                | Cmd::IdleFor(_)
-                | Cmd::StopIdle(_)
-                | Cmd::RefreshTools => {}
+                Cmd::SendFile { .. } | Cmd::Permission { .. } | Cmd::IdleFor(_) | Cmd::StopIdle(_) => {}
                 Cmd::Stop => {
                     self.stop().await;
                     self.end_off_turn();
@@ -33,9 +29,6 @@ impl Actor {
             }
         }
         match cmd {
-            Cmd::RefreshTools => {
-                self.tools_changed = true;
-            }
             Cmd::Routine(id) => {
                 let acc = match self.hub.routines.pulled_of(&id) {
                     Some((turn, pulled)) => self.accept_pulled(turn, pulled).await,
@@ -51,7 +44,8 @@ impl Actor {
                     self.route_later(&lane, &entry_id);
                 }
                 let acc = self.accept(&[]).await;
-                self.queue.push_back(Queued::User { lane, entry_id, text, alone: false, acc });
+                let topic = self.topic_of(std::slice::from_ref(&entry_id));
+                self.queue.push_back(Queued::User { lane, entry_id, text, alone: false, topic, acc });
                 if self.turn.is_none() {
                     self.next_in_queue(done_tx).await;
                 }
@@ -63,12 +57,15 @@ impl Actor {
                     Some((turn, pulled)) => self.accept_pulled(turn, pulled).await,
                     None => self.accept(&[]).await,
                 };
+                // One topic for the batch, so it stays one turn.
+                let topic = self.topic_of(&items.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>());
                 for (entry_id, text) in items {
                     self.queue.push_back(Queued::User {
                         lane: lane.clone(),
                         entry_id,
                         text,
                         alone: false,
+                        topic: topic.clone(),
                         acc: acc.clone(),
                     });
                 }
@@ -289,12 +286,12 @@ impl Actor {
                 if self.turn.is_none() || !running_here {
                     return;
                 }
-                let Some(Queued::User { lane, entry_id, text, acc, .. }) = self.queue.remove(p) else {
+                let Some(Queued::User { lane, entry_id, text, topic, acc, .. }) = self.queue.remove(p) else {
                     unreachable!("position found a user message")
                 };
                 // The same work again, corrected, before anything else that waits.
                 let text = router::redo(&task, &text);
-                self.queue.push_front(Queued::User { lane, entry_id, text, alone: false, acc });
+                self.queue.push_front(Queued::User { lane, entry_id, text, alone: false, topic, acc });
                 self.notice("Stopping to start again with your correction.", NoticeStyle::Info);
                 self.cancel_turn().await;
             }
@@ -353,6 +350,8 @@ impl Actor {
                     match self.hub.routines.begin(&self.hub, &self.cfg.id, &id) {
                         Ok(Some(prepared)) => {
                             self.routine_deadline = Some(Instant::now() + prepared.timeout);
+                            let agent = self.cfg.hq_agent.as_deref().unwrap_or(&self.cfg.id).to_owned();
+                            self.next_topic = self.hub.store.job_topic(&agent, &prepared.job, &prepared.name).ok();
                             let result = self.start_turn(prepared.lane, &[], &prepared.prompt, false, done_tx).await;
                             if let Err(error) = result {
                                 self.start_failed(&error);
@@ -503,6 +502,7 @@ impl Actor {
         crate::cards::resume::not_started(&self.hub, &self.start_entries, !(stopped || final_refusal));
         self.release_turn_claim();
         self.turn = None;
+        self.end_turn_topic();
         if self.routine_completion.is_none() {
             self.set_inflight(false);
         }
@@ -626,17 +626,19 @@ impl Actor {
 type Batch = (Lane, Vec<(String, String)>, super::writer::Accept);
 
 /// The messages at the front of the queue that go out together as the next turn, with their lane: the same lane, up to
-/// and including one on a different subject (which goes alone). None when the front is not a user message.
+/// and including one on a different subject (which goes alone); a message to another work item starts a turn of its own.
+/// None when the front is not a user message.
 fn take_batch(queue: &mut std::collections::VecDeque<Queued>) -> Option<Batch> {
-    let Some(Queued::User { lane, acc, .. }) = queue.front() else { return None };
-    // The batch is one turn: its key and epochs are the first message's.
-    let (lane, acc) = (lane.clone(), acc.clone());
+    let Some(Queued::User { lane, acc, topic, .. }) = queue.front() else { return None };
+    // The batch is one turn: its key and epochs are the first message's, and so is its work item.
+    let (lane, acc, topic) = (lane.clone(), acc.clone(), topic.clone());
     let mut batch = Vec::new();
     // A turn the core queued is begun by its id: only its own entries ride with it (another turn's would lose their accept), and
     // it never rides on an earlier message's, which would drop its id.
     let own = |a: &super::writer::Accept| a.pulled.is_none() || a.turn == acc.turn;
-    while let Some(Queued::User { lane: l, alone, acc: a, .. }) = queue.front()
+    while let Some(Queued::User { lane: l, alone, topic: t, acc: a, .. }) = queue.front()
         && *l == lane
+        && *t == topic
         && (batch.is_empty() || (!*alone && own(a) && (acc.pulled.is_some() || a.pulled.is_none())))
     {
         let alone = *alone;
@@ -661,6 +663,7 @@ mod tests {
             entry_id: id.into(),
             text: format!("t-{id}"),
             alone,
+            topic: None,
             acc: super::super::writer::Accept::default(),
         }
     }
@@ -686,6 +689,7 @@ mod tests {
             entry_id: id.into(),
             text: format!("t-{id}"),
             alone: false,
+            topic: None,
             acc: Accept::pulled(turn, Pulled { conversation: "acp:bot:".into(), person: String::new() }, None),
         };
         // A message that waited, then the wake: two turns, so the wake's turn id is not lost.
@@ -710,6 +714,28 @@ mod tests {
         assert_eq!(take_batch(&mut queue).unwrap().1.len(), 1, "b is alone, so a stops before it");
         assert_eq!(take_batch(&mut queue).unwrap().1.len(), 1);
         assert_eq!(take_batch(&mut queue).unwrap().1.len(), 1);
+        assert!(take_batch(&mut queue).is_none());
+    }
+
+    #[test]
+    fn messages_to_different_topics_are_different_turns() {
+        let lane = Lane::main("bot");
+        let on = |id: &str, topic: Option<&str>| match user(&lane, id, false) {
+            Queued::User { lane, entry_id, text, alone, acc, .. } => {
+                Queued::User { lane, entry_id, text, alone, topic: topic.map(str::to_owned), acc }
+            }
+            other => other,
+        };
+        let mut queue: VecDeque<Queued> = VecDeque::from([
+            on("a", Some("t1")),
+            on("b", Some("t1")),
+            on("c", Some("t2")),
+            on("d", None),
+            on("e", None),
+        ]);
+        assert_eq!(take_batch(&mut queue).unwrap().1.len(), 2, "a and b share a topic");
+        assert_eq!(take_batch(&mut queue).unwrap().1.len(), 1, "c is another topic");
+        assert_eq!(take_batch(&mut queue).unwrap().1.len(), 2, "plain chat goes together");
         assert!(take_batch(&mut queue).is_none());
     }
 }

@@ -1,7 +1,7 @@
 import KithKit
 import SwiftUI
 
-/// Rings for the chats where an agent spoke in the last three hours. Violet when there is something unread.
+/// Rings for the chats where an agent spoke in the last three hours. Ringed in the agent's own colours when there is something unread, a hairline when not.
 /// It re-reads the clock every minute so a ring ends on time without a refetch.
 struct FeedStoriesRow: View {
     let feed: FeedStore
@@ -24,13 +24,20 @@ struct FeedStoriesRow: View {
         }
     }
 
+    /// Unread: the agent's colour pair as a 140deg gradient (v52's `.f-ring`); read: the quiet hairline.
+    private func ringStyle(_ story: HostContract.Story, _ bot: Bot?) -> AnyShapeStyle {
+        guard story.unread > 0 else { return AnyShapeStyle(Palette.line) }
+        let tint = AgentTint.resolve(bot?.avatarColor)
+        return AnyShapeStyle(LinearGradient(colors: [tint.a, tint.b], startPoint: UnitPoint(x: 0.17, y: 0.04), endPoint: UnitPoint(x: 0.83, y: 0.96)))
+    }
+
     private func ring(_ story: HostContract.Story) -> some View {
         let bot = feed.chat(story.chat)
         let name = bot?.name ?? story.agent ?? "Chat"
         return VStack(spacing: 4) {
             FeedFace(bot: bot, agent: story.agent ?? name, size: 52)
                 .padding(3)
-                .overlay(Circle().strokeBorder(story.unread > 0 ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.line), lineWidth: story.unread > 0 ? 2.5 : 1.5))
+                .overlay(Circle().strokeBorder(ringStyle(story, bot), lineWidth: story.unread > 0 ? 2 : 1))
             Text(name).font(KithText.label.font).foregroundStyle(Palette.ink2).lineLimit(1).frame(width: 64)
         }
         .accessibilityElement(children: .ignore)

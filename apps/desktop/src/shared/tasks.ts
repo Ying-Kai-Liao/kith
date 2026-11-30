@@ -67,26 +67,23 @@ export const TASK_IDLE_MS = 10 * 60_000
 export const taskOpen = (status: TaskStatus, choice?: boolean) => choice ?? status === 'working'
 
 /**
- * What a folded card shows and hides: the task's last reply under its first message, and how many messages and steps
- * sit between them (only what the fold hides; a delivery tool is no step). `last` is null before the bot has answered.
+ * What a folded card shows and hides: the task's last reply under its first message, and how many messages sit
+ * between them (tool calls never show, so they aren't counted). `last` is null before the bot has answered.
  */
-export function taskFold(thread: Entry[], isStep: (e: Entry) => boolean = () => true): { last: Entry | null; messages: number; steps: number } {
+export function taskFold(thread: Entry[]): { last: Entry | null; messages: number } {
   let last: Entry | null = null
   for (let i = thread.length - 1; i >= 0 && !last; i--) if (thread[i]!.kind === 'agent' && thread[i]!.data.final === true) last = thread[i]!
   let messages = 0
-  let steps = 0
   for (const e of thread) {
     if (e === last) continue
-    if (e.kind === 'tool') steps += isStep(e) ? 1 : 0
-    else if (isChat(e) && e.kind !== 'permission') messages++
+    if (isChat(e) && e.kind !== 'permission') messages++
   }
-  return { last, messages, steps }
+  return { last, messages }
 }
 
-/** The fold line: "4 messages · 9 steps"; null when the fold hides nothing. */
-export function foldLine(messages: number, steps: number): string | null {
-  const parts = [messages ? `${messages} ${messages === 1 ? 'message' : 'messages'}` : '', steps ? `${steps} ${steps === 1 ? 'step' : 'steps'}` : ''].filter(Boolean)
-  return parts.length ? parts.join(' · ') : null
+/** The fold line: "4 messages"; null when the fold hides nothing. */
+export function foldLine(messages: number): string | null {
+  return messages ? `${messages} ${messages === 1 ? 'message' : 'messages'}` : null
 }
 
 const ORIGIN_LABEL: Record<string, string> = { terminal: 'Terminal', telegram: 'Telegram', discord: 'Discord', slack: 'Slack', bot: 'Bot' }

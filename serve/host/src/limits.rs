@@ -59,6 +59,31 @@ async fn kith_json(args: &[&str], budget: Duration) -> Result<Value> {
     serde_json::from_str(out.trim()).map_err(|e| anyhow!("kith {} gave something that isn't JSON: {e}", args.join(" ")))
 }
 
+/// How long an agent's per-person answer is kept for `myUsage`: each read starts the ledger and `kith-auth`, and an
+/// invited person can ask as often as they like.
+const MEMBERS_KEPT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
+type Members = HashMap<String, (std::time::Instant, Value)>;
+/// Held across the read: one fetch at a time, and the ones waiting find its answer kept.
+static MEMBERS: tokio::sync::Mutex<Option<Members>> = tokio::sync::Mutex::const_new(None);
+
+/// What each person spent on `agent` this month and their budgets on it (`kith cost members`, the answer of
+/// `agentPeople`), for `myUsage`, which keeps only the caller's own rows.
+pub async fn members_of(agent: &str) -> Result<Value> {
+    if !valid_agent(agent) {
+        bail!("`{agent}` isn't an agent name");
+    }
+    let mut guard = MEMBERS.lock().await;
+    let kept = guard.get_or_insert_with(HashMap::new);
+    if let Some((at, answer)) = kept.get(agent)
+        && at.elapsed() < MEMBERS_KEPT
+    {
+        return Ok(answer.clone());
+    }
+    let answer = kith_json(&["cost", "members", agent, "--json"], READ).await?;
+    kept.insert(agent.to_owned(), (std::time::Instant::now(), answer.clone()));
+    Ok(answer)
+}
+
 /// The owner's API (owner-only: none of these are in `roles::MEMBER_METHODS`).
 pub async fn call(method: &str, b: &Value) -> Result<Option<Value>> {
     Ok(Some(match method {

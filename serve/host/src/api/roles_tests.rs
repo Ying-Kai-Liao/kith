@@ -97,12 +97,14 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("bots.rs"),
         include_str!("calls.rs"),
         include_str!("cards.rs"),
+        include_str!("member_reads.rs"),
         include_str!("room_member.rs"),
         include_str!("room_people.rs"),
         include_str!("host.rs"),
         include_str!("folders.rs"),
         include_str!("backups.rs"),
         include_str!("kith_info.rs"),
+        include_str!("kith_schedules.rs"),
         include_str!("kith_new.rs"),
         include_str!("native_export.rs"),
         include_str!("marketplace.rs"),
@@ -115,6 +117,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("kith_tools.rs"),
         include_str!("scratch.rs"),
         include_str!("feed.rs"),
+        include_str!("person_chats.rs"),
     ];
     let mut out = BTreeSet::new();
     for src in sources {
@@ -1090,4 +1093,12 @@ async fn the_mirror_waits_for_the_lock_of_an_access_change() {
     assert!(early.is_err(), "the mirror must wait while a change holds the lock");
     drop(held);
     tokio::time::timeout(Duration::from_secs(10), mirror).await.unwrap().unwrap();
+}
+
+#[test]
+fn update_connector_is_the_owners_not_a_members_or_a_bots() {
+    for m in ["updateConnector", "removeConnector"] {
+        assert!(!roles::member_may(m), "{m} is the owner's");
+        assert!(!roles::bot_may(m), "{m} is not for bot guests");
+    }
 }

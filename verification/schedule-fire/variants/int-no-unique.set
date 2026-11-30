@@ -1,0 +1,13 @@
+\* int-stale without the unique (job, slot) row: two plans of one slot both fire it
+IntervalMode = TRUE
+IntervalRead = "before"
+Unique = FALSE
+P = 1
+NS = 4
+Every = 3
+MaxEdits = 1
+MaxRevs = 0
+MaxTurns = 3
+Holds = FALSE
+KeepRebegin = FALSE
+TickGuard = TRUE

@@ -6,13 +6,23 @@ import WebKit
 @testable import KithUI
 
 /// Diagrams draw with the bundled mermaid.js; anything mermaid can't draw is nil, so the chat shows the code.
-@MainActor @Suite(.serialized) struct MermaidRendererTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(20))) struct MermaidRendererTests {
     /// The CI simulator has no GPU compositing: WebKit hands back a snapshot of the right size that is entirely
     /// transparent (seen on CI: size correct, zero inked pixels). The pixels can only be checked on a Mac.
     private static let snapshotsAreBlankHere = ProcessInfo.processInfo.environment["KITH_CI_SIMULATOR"] != nil
 
-    @Test func drawsAFlowchartAndASequenceDiagram() async throws {
+    /// A renderer whose ceilings a starved CI simulator can't plausibly reach: these tests check what is drawn,
+    /// not how fast (production keeps its own defaults).
+    private static func patientRenderer() -> MermaidRenderer {
         let renderer = MermaidRenderer()
+        renderer.setupTimeout = .seconds(300)
+        renderer.timeout = .seconds(300)
+        renderer.rulesTimeout = .seconds(300)
+        return renderer
+    }
+
+    @Test func drawsAFlowchartAndASequenceDiagram() async throws {
+        let renderer = Self.patientRenderer()
         let flowchart = try #require(await renderer.image("graph TD\nA[Start] --> B{Ready?}\nB -->|yes| C[Ship]\nB -->|no| A", dark: false))
         #expect(flowchart.size.width > 50 && flowchart.size.height > 100)
         #expect(fillsItsPicture(flowchart) || Self.snapshotsAreBlankHere)
@@ -23,7 +33,7 @@ import WebKit
     }
 
     @Test func aBrokenOrOversizedDiagramIsNotDrawn() async {
-        let renderer = MermaidRenderer()
+        let renderer = Self.patientRenderer()
         #expect(await renderer.image("graph TD\nA -->", dark: false) == nil)
         #expect(await renderer.image("not a diagram", dark: false) == nil)
         #expect(await renderer.image("", dark: false) == nil)
@@ -49,7 +59,7 @@ import WebKit
             "%%{init: {\"themeCSS\": \"@import url(\(url)/css); .node{background:url(\(url)/bg)}\"}}%%\ngraph TD\nA-->B\nstyle A fill:url(\(url)/fill)",
             "sequenceDiagram\nA->>B: hi\nlink A: Docs @ \(url)/link\nlinks B: {\"Docs\": \"\(url)/links\"}",
         ]
-        let renderer = MermaidRenderer()
+        let renderer = Self.patientRenderer()
         for source in hostile {
             _ = await renderer.image(source, dark: false)
         }
@@ -116,13 +126,17 @@ private final class Listener: @unchecked Sendable {
 
 /// A render that never answers is given up on at the limit, without needing WebKit.
 @MainActor @Suite struct MermaidRendererTimeoutTests {
-    /// No wall-clock bound: the body would not finish within the hour, so "gave up" can only come from the limit,
-    /// however long a starved main actor takes to get there (and without the limit the time limit ends the test).
-    @Test(.timeLimit(.minutes(5))) func aStuckRenderReturnsTheFallbackAtTheLimit() async {
+    @Test func aStuckRenderReturnsTheFallbackAtTheLimit() async {
+        let finished = Flag()
         let result = await MermaidRenderer.bounded(.milliseconds(200), fallback: "gave up") {
-            try? await Task.sleep(for: .seconds(3600))
+            // Effectively forever: only the limit can end this wait, however starved the machine is.
+            try? await Task.sleep(for: .seconds(3_600))
+            finished.value = true
             return "finished"
         }
         #expect(result == "gave up")
+        #expect(!finished.value)
     }
 }
+
+@MainActor private final class Flag { var value = false }

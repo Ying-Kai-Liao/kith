@@ -16,28 +16,33 @@
 //! they're reduced to a safe slug first. Secret values (API keys, tokens) stay
 //! on this computer; listings only say which keys are set.
 
+pub mod backfill;
+pub mod catalog;
 pub mod composio;
 pub mod logins;
 pub mod mirror;
 pub mod oauth;
 pub mod passwords;
+pub mod removal;
 pub mod requests;
+pub mod runtime;
 pub mod vault;
 pub mod verify;
 
 mod install;
 mod registry;
 mod skills;
+mod template;
 mod updates;
 
-pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors, remove_connector};
+pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors};
 pub use registry::{browse_connectors, connector_info, refresh_first_page};
 pub use skills::{
     add_custom_skill, browse_skills, expand_command, install_skill, list_skills, remove_skill, skill_details,
     slash_command, turn_on_installed_once,
 };
 
-pub use updates::{automatic_loop, refresh_connector};
+pub use updates::{automatic_loop, refresh_connector, update_connector};
 
 use crate::LockExt;
 use anyhow::{Result, bail};
@@ -176,8 +181,13 @@ pub fn update_connectors<T>(
     let _guard = store.connector_lock.locked();
     let mut all = connectors(store)?;
     let result = change(&mut all)?;
+    // The vault first: a failed write must leave the catalog and the mirror as they were.
     save_connectors(store, &all)?;
-    mirror::refresh(&all);
+    // The vault is the truth; a catalog that can't be written is put right the next time the vault opens.
+    match catalog::write(store, &all) {
+        Ok(entries) => mirror::refresh(&entries),
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the connector catalog"),
+    }
     Ok(result)
 }
 
@@ -188,18 +198,20 @@ fn add_connector(store: &crate::store::Store, mut c: Connector) -> Result<Value>
         {
             return Ok(existing.public());
         }
-        c.id = connector_id(&c.name, all);
+        c.id = connector_id(store, &c.name, all)?;
         let public = c.public();
         all.push(c);
         Ok(public)
     })
 }
 
-/// An id for a new connector: unlike any installed one and any service name it would shadow.
-fn connector_id(name: &str, all: &[Connector]) -> String {
+/// An id for a new connector: unlike any installed one, any removed one (a removed id is never used again, so no grant
+/// left behind can reach a newcomer: see `removal`) and any service name it would shadow.
+fn connector_id(store: &crate::store::Store, name: &str, all: &[Connector]) -> Result<String> {
     let mut taken: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+    taken.extend(removal::removed_ids(store)?);
     taken.extend(mirror::taken_names());
-    unique_id(name, &taken)
+    Ok(unique_id(name, &taken))
 }
 
 fn unique_id(base: &str, taken: &[String]) -> String {

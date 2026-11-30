@@ -164,6 +164,17 @@ impl Store {
         Ok(st.query_map(params![before.unwrap_or(i64::MAX), limit], row_post)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Page posts that are not hidden and have no picture yet, newest `updated_at` first, at most `limit`: what the
+    /// shooter retries at host start (rows from before the helper existed).
+    pub fn pages_without_shot(&self, limit: i64) -> Result<Vec<Post>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {POST_COLS} FROM posts WHERE hidden_at IS NULL AND json_extract(attachment, '$.type') = 'page'
+                AND json_extract(attachment, '$.shot') IS NULL ORDER BY updated_at DESC, rev DESC LIMIT ?1"
+        ))?;
+        Ok(st.query_map([limit], row_post)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// What a stream that last saw `since` is missing, oldest rev first, at most the newest `cap` of them. A fresh
     /// client (`since` 0) gets the newest `cap` that are not hidden; a returning one also hears of a post hidden since,
     /// so it can take it off its screen.

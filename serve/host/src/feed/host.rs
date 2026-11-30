@@ -72,7 +72,7 @@ pub struct RunFact<'a> {
     pub name: &'a str,
     pub text: &'a str,
     pub ok: bool,
-    /// What a good run attached, and the kind that says so (`file`, `number`, else plain).
+    /// What a good run attached, and the kind that says so (`page`, `file`, `number`, else plain).
     pub attachment: Option<Value>,
     pub kind: Option<&'a str>,
     pub fact_at: i64,
@@ -104,6 +104,15 @@ fn is_page(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
+/// The attachment and kind of a routine's first file: an html file is its page (the shooter fills `shot`), any other a file.
+pub fn routine_file(file: &SharedFile) -> (Value, &'static str) {
+    if is_page(&file.name) {
+        (json!({"type": "page", "file": file, "shot": null, "version": file.sha256}), "page")
+    } else {
+        (json!({"type": "file", "file": file}), "file")
+    }
 }
 
 /// A post for each html file just committed to a chat. `shot` stays null: the shooter fills it in later.

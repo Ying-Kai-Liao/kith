@@ -77,6 +77,7 @@ impl Actor {
             }
         }
         self.turn = None;
+        self.end_turn_topic();
         self.set_inflight(false);
         let text = wait.to_string();
         let (lane, session) = (args.lane.clone(), self.turn_session.clone().unwrap_or_default());

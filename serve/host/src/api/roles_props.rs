@@ -539,6 +539,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("folders.rs"),
         include_str!("backups.rs"),
         include_str!("kith_info.rs"),
+        include_str!("kith_schedules.rs"),
         include_str!("kith_new.rs"),
         include_str!("native_export.rs"),
         include_str!("marketplace.rs"),
@@ -551,6 +552,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("kith_tools.rs"),
         include_str!("scratch.rs"),
         include_str!("feed.rs"),
+        include_str!("person_chats.rs"),
     ];
     let mut out = std::collections::BTreeSet::new();
     for src in sources {
@@ -690,6 +692,10 @@ fn nothing_to_check(m: &str) -> bool {
             // The room methods of a person: each room is judged inside (`chat::room_post`), by the live stay and grant.
             | "myRooms"
             | "leaveRoom"
+            // Reads of their own rows, each judged inside by the live grant and seat (`api/member_reads.rs`).
+            | "memberFeed"
+            | "agentCard"
+            | "myUsage"
     )
 }
 
@@ -1710,4 +1716,24 @@ fn the_feed_methods_are_on_no_guest_list_and_a_post_event_reaches_only_the_owner
     assert!(roles::event_for(&w.hub.store, Some("p1"), post.clone()).is_none(), "a member hears no post");
     assert!(roles::event_for(&w.hub.store, None, post.clone()).is_some(), "the owner does");
     assert!(roles::event_for_bot(&w.hub.store, "bot1", post).is_none(), "a bot hears no post");
+}
+
+/// Person chats are the owner's alone (`api/person_chats.rs`): the four methods are on no guest list, and the
+/// `personChat` event the Mac emits after it commits a message reaches no person and no bot guest.
+#[test]
+fn the_person_chat_methods_are_on_no_guest_list_and_the_event_reaches_only_the_owner() {
+    let routed = router_methods();
+    for m in ["personChats", "personChatHistory", "personChatSend", "personChatRead"] {
+        assert!(routed.iter().any(|r| r == m), "{m} is not found by the router walk");
+        assert!(!MEMBER_METHODS.contains(&m), "{m} on MEMBER_METHODS");
+        assert!(!roles::BOT_METHODS.contains(&m), "{m} on BOT_METHODS");
+        assert!(!roles::BOT_PENDING_METHODS.contains(&m), "{m} on BOT_PENDING_METHODS");
+        assert!(!UNPROVEN_METHODS.contains(&m), "{m} on UNPROVEN_METHODS");
+        assert!(!roles::member_may(m) && !roles::bot_may(m));
+    }
+    let w = World::new();
+    let event = json!({"type": "personChat", "contactId": "ct_x", "msgId": "pm_x"});
+    assert!(roles::event_for(&w.hub.store, Some("p1"), event.clone()).is_none(), "a member hears no person chat");
+    assert!(roles::event_for(&w.hub.store, None, event.clone()).is_some(), "the owner does");
+    assert!(roles::event_for_bot(&w.hub.store, "bot1", event).is_none(), "a bot hears no person chat");
 }

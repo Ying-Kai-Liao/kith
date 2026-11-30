@@ -23,7 +23,7 @@ struct TopicCard: View {
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 .accessibilityHint(expanded ? "Hides the topic" : "Shows the topic")
             ForEach(summary.needsYou) { entry in
-                ChatRow(entry: entry, groupStart: false, chat: chat, openTrace: {})
+                ChatRow(entry: entry, groupStart: false, chat: chat)
             }
         }
         .padding(12)
@@ -85,7 +85,14 @@ struct TopicCard: View {
     }
 
     @ViewBuilder private func face(_ key: String) -> some View {
-        if key == "user" {
+        if key == "other" {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.secondary)
+                .frame(width: 32, height: 32)
+                .background(Palette.bubbleUser, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.panel, lineWidth: 2))
+        } else if key == "user" {
             Image(systemName: "person.fill")
                 .font(.system(size: 14))
                 .foregroundStyle(Palette.secondary)
@@ -110,7 +117,7 @@ struct TopicCard: View {
     /// "designer: Safe enough at 0.85." The owner's own words carry "You".
     private func latest(_ summary: TopicSummary) -> String {
         guard let e = summary.latest else { return summary.latestLine }
-        let name = e.kind == "user" ? "You" : (agent(of: e)?.name ?? "Agent")
+        let name = TopicLatest.name(e, prompters: model.promptNames) ?? agent(of: e)?.name ?? "Agent"
         return "\(name): \(summary.latestLine)"
     }
 }

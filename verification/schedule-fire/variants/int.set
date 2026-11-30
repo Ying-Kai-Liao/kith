@@ -1,0 +1,11 @@
+\* Row 1: an interval job (every 3 at the start; an edit may make it 2), the base and the interval read inside the fire transaction
+IntervalMode = TRUE
+P = 1
+NS = 4
+Every = 3
+MaxEdits = 1
+MaxRevs = 0
+MaxTurns = 3
+Holds = FALSE
+KeepRebegin = FALSE
+TickGuard = TRUE

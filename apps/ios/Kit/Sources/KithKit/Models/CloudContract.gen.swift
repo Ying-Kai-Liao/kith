@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6"
+    public static let sha256 = "98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -579,7 +579,7 @@ public struct HostState: Codable, Hashable, Sendable {
     }
 }
 
-/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them.
+/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
 public struct HostContact: Codable, Hashable, Sendable {
     public var userId: String
     public var contactId: String
@@ -588,8 +588,10 @@ public struct HostContact: Codable, Hashable, Sendable {
     public var live: Bool
     public var pgen: Int64?
     public var endedBy: String?
+    public var mine: Bool?
+    public var directory: ContactDirectory?
 
-    public init(userId: String, contactId: String, epoch: Int64, base: Int64, live: Bool, pgen: Int64? = nil, endedBy: String? = nil) {
+    public init(userId: String, contactId: String, epoch: Int64, base: Int64, live: Bool, pgen: Int64? = nil, endedBy: String? = nil, mine: Bool? = nil, directory: ContactDirectory? = nil) {
         self.userId = userId
         self.contactId = contactId
         self.epoch = epoch
@@ -597,6 +599,8 @@ public struct HostContact: Codable, Hashable, Sendable {
         self.live = live
         self.pgen = pgen
         self.endedBy = endedBy
+        self.mine = mine
+        self.directory = directory
     }
 }
 

@@ -3,7 +3,7 @@ import KithUI
 import SwiftUI
 import WidgetKit
 
-/// You: what the profile picture opens. The account on top, then Usage and Routines, then the pages that already
+/// You: what the profile picture opens. No header: three glance cards (People, Usage, Asks), then Usage and Routines, then the pages that already
 /// exist (Computers, Keys, Extensions, Notifications, Voice, Widgets, Settings) in the order of the design. A person
 /// invited to a computer sees only what is theirs: no Usage, Routines, Keys, Extensions, Voice or Widgets.
 struct YouView: View {
@@ -14,6 +14,7 @@ struct YouView: View {
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var showAccount = false
     @State private var showUsage = false
+    @State private var showPeople = false
     @State private var showRoutines = false
     @State private var showComputers = false
     @State private var showVoice = false
@@ -21,32 +22,42 @@ struct YouView: View {
     @State private var showSettings = false
     @State private var showKeys = false
     @State private var showNotifications = false
+    @State private var showClaudeAccount = false
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
 
     /// A guest (joined computers by invite only) has no usage, extensions or widgets: those are the owner's.
     private var ownerThings: Bool { accounts.computers.isEmpty || !accounts.ownedComputers.isEmpty }
 
-    private var accountSubtitle: String {
-        if account.isSignedIn { return "Signed in" }
-        let count = accounts.computers.count
-        return count == 0 ? "Local pairing" : "Local pairing · \(count) Mac\(count == 1 ? "" : "s")"
+    /// Someone invited to a computer who owns none: their Claude account and agents are the owner's.
+    private var inviteeOnly: Bool { !accounts.computers.isEmpty && accounts.ownedComputers.isEmpty }
+
+    /// The owner's name, from the computer's rooms, the inviter's contact, or the computer.
+    private var ownerName: String? {
+        guard let store = accounts.computers.compactMap({ accounts.store(for: $0.id) }).first(where: { accounts.role(for: $0.computer.id) == .member }) else { return nil }
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
+    }
+
+    /// Every computer you own: the asks come from all of them, as the Feed's Your turn does.
+    private var ownedStores: [BotStore] { accounts.ownedComputers.compactMap { accounts.store(for: $0.id) } }
+
+    /// An ask opens in its chat, landing on the entry; the page closes first so the chat is what the person sees.
+    private func openAsk(_ store: BotStore, _ entry: Entry) {
+        let ref = BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: entry.botId)
+        dismissModal()
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            store.focusEntry = .init(chat: entry.botId, entry: entry.id)
+            app.openBot(ref)
+        }
     }
 
     var body: some View {
         CardForm {
-            Button { showAccount = true } label: {
-                HStack(spacing: 12) {
-                    ProfilePicture().frame(width: 44, height: 44).clipShape(Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account.displayName ?? account.email ?? "This iPhone").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                        Text(accountSubtitle).font(.subheadline).foregroundStyle(Palette.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-                }
-                .contentShape(Rectangle())
+            if ownerThings, let store = app.currentStore {
+                YouGlance(store: store, stores: ownedStores, openPeople: { showPeople = true }, openUsage: { showUsage = true },
+                          openAsk: openAsk, openFeed: { dismissModal() })
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Account")
 
             if ownerThings {
                 CardSection {
@@ -56,6 +67,11 @@ struct YouView: View {
             }
 
             CardSection {
+                row(account.displayName ?? account.email ?? "Account", "person.crop.circle", detail: account.isSignedIn ? nil : "Local pairing",
+                    subtitle: inviteeOnly ? ownerName.map { InviteeCrew.kithLine(owner: $0) } : nil) { showAccount = true }
+                if inviteeOnly, let owner = ownerName {
+                    row("Claude account", "sparkles", detail: InviteeCrew.possessive(owner)) { showClaudeAccount = true }
+                }
                 row("Computers", "desktopcomputer", detail: ComputerProblem.healthLine(in: accounts, hidden: hiddenComputers)) { showComputers = true }
                 if ownerThings, let store = app.currentStore {
                     row("Keys", "key") { showKeys = true }
@@ -94,6 +110,9 @@ struct YouView: View {
         }
         #endif
         .navigationDestination(isPresented: $showComputers) { AccountSwitcherView(pushed: true) }
+        .navigationDestination(isPresented: $showPeople) {
+            if let store = app.currentStore { YouPeoplePage(store: store) }
+        }
         .navigationDestination(isPresented: $showUsage) {
             YouComputerPage("Usage") { UsageView().environment($0).id($0.computer.id) }
         }
@@ -106,18 +125,26 @@ struct YouView: View {
         .navigationDestination(isPresented: $showWidgets) { WidgetsAndActivitiesView() }
         .navigationDestination(isPresented: $showNotifications) { NotificationsSettingsView() }
         .navigationDestination(isPresented: $showSettings) { SettingsView(pushed: true) }
+        .kithSheet(isPresented: $showClaudeAccount) { ClaudeAccountSheet(owner: ownerName ?? "The owner") }
         .kithSheet(isPresented: $showKeys) {
             if let store = app.currentStore { KeysView(keys: KeysStore(store: store), hostName: store.hostName) }
         }
     }
 
-    private func row(_ title: String, _ icon: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, _ icon: String, detail: String? = nil, subtitle: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             LinkRow {
                 HStack(spacing: 8) {
                     // A fixed icon column: SF Symbols differ in width, so the titles would not line up.
                     Image(systemName: icon).frame(width: 24)
-                    Text(title)
+                    if let subtitle {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                            Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
+                    } else {
+                        Text(title)
+                    }
                     if let detail {
                         Spacer(minLength: 8)
                         Text(detail).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
@@ -126,6 +153,30 @@ struct YouView: View {
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// People: the Sharing screen (who has what on this computer, invites), pushed from the glance card.
+private struct YouPeoplePage: View {
+    let store: BotStore
+    @State private var people: PeopleStore
+    @State private var service: HostSharingService
+
+    init(store: BotStore) {
+        self.store = store
+        #if DEBUG
+        let people = DemoScreens.active ? PeopleStore.demo() : PeopleStore(store: store)
+        #else
+        let people = PeopleStore(store: store)
+        #endif
+        _people = State(initialValue: people)
+        _service = State(initialValue: HostSharingService(people: people, agents: { agentsOffered(on: store) }))
+    }
+
+    var body: some View {
+        SharingView(service: service, people: people, store: store)
+            .task { await service.reload() }
+            .page("People", pushed: true)
     }
 }
 
@@ -172,5 +223,136 @@ private struct YouComputerPage<Content: View>: View {
         }
         .background(Palette.background)
         .hidesSystemNavigationBar()
+    }
+}
+
+
+/// The top of You: People, this month's spend and what waits on the owner, as three equal glance cards (the
+/// Extensions page style, docs/design/DESIGN.md "Page style"). The owner's things only: a guest sees no cards.
+/// People and spend are the current computer's, never summed; the asks come from every owned computer because the
+/// Feed's "Your turn" does the same.
+private struct YouGlance: View {
+    let store: BotStore
+    let stores: [BotStore]
+    let openPeople: () -> Void
+    let openUsage: () -> Void
+    let openAsk: (BotStore, Entry) -> Void
+    /// Join requests are approved on the Feed's Your turn cards, so with only requests waiting the card closes You onto it.
+    let openFeed: () -> Void
+
+    @State private var people: PeopleStore
+    @State private var spend: Double?
+    @State private var spendFailed = false
+
+    init(store: BotStore, stores: [BotStore], openPeople: @escaping () -> Void, openUsage: @escaping () -> Void,
+         openAsk: @escaping (BotStore, Entry) -> Void, openFeed: @escaping () -> Void) {
+        self.store = store
+        self.stores = stores
+        self.openPeople = openPeople
+        self.openUsage = openUsage
+        self.openAsk = openAsk
+        self.openFeed = openFeed
+        #if DEBUG
+        _people = State(initialValue: DemoScreens.active ? PeopleStore.demo() : PeopleStore(store: store))
+        #else
+        _people = State(initialValue: PeopleStore(store: store))
+        #endif
+    }
+
+    private var asks: [(store: BotStore, entry: Entry)] {
+        #if DEBUG
+        if DemoScreens.active { return [] }
+        #endif
+        return stores.flatMap { s in s.feed.openAsks.map { (s, $0) } }
+    }
+
+    private var askCount: Int {
+        #if DEBUG
+        if DemoScreens.active { return 2 }
+        #endif
+        return asks.count + stores.reduce(0) { $0 + $1.botGuests.requests.count }
+    }
+
+    var body: some View {
+        GlanceCards {
+            GlanceCard(title: "People", status: peopleStatus, action: openPeople) { faces }
+            GlanceCard(title: "Usage", status: "This month", action: openUsage) { big(spendText) }
+            GlanceCard(title: "Asks", status: askCount == 0 ? "Nothing waiting" : "Your turn", action: {
+                if let first = asks.first { openAsk(first.store, first.entry) } else if askCount > 0 { openFeed() }
+            }) { big(String(askCount)) }
+        }
+        .task(id: store.computer.id) { await load() }
+    }
+
+    private func big(_ text: String) -> some View {
+        Text(text).font(.title.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1).minimumScaleFactor(0.6).frame(height: 40)
+    }
+
+    private var spendText: String {
+        #if DEBUG
+        if DemoScreens.active { return Spend.money(42) }
+        #endif
+        return spend.map { Spend.money($0) } ?? (spendFailed ? "–" : "…")
+    }
+
+    private var peopleStatus: String {
+        guard people.loaded else { return people.unsupported ? "Unavailable" : "…" }
+        let n = people.people.count
+        return n == 0 ? "Only you" : n == 1 ? "1 person" : "\(n) people"
+    }
+
+    @ViewBuilder private var faces: some View {
+        if people.loaded, !people.people.isEmpty {
+            HStack(spacing: -8) {
+                ForEach(people.people.prefix(3)) { person in
+                    PersonFace(name: person.name, id: person.personId, size: 32)
+                        .padding(2)
+                        .background(Circle().fill(Palette.background))
+                }
+            }
+            .frame(height: 40)
+        } else if !people.loaded && !people.unsupported {
+            big("…")
+        } else {
+            Image(systemName: "person").font(.title2).foregroundStyle(Palette.text).frame(height: 40)
+        }
+    }
+
+    private func load() async {
+        spend = nil
+        spendFailed = false
+        async let asking: Void = loadAsks()
+        await people.load()
+        #if DEBUG
+        if DemoScreens.active { await asking; return }
+        #endif
+        do {
+            guard let client = store.client else { spendFailed = true; return }
+            spend = try await client.usageReport(.month).total
+        } catch {
+            spendFailed = true
+        }
+        await asking
+    }
+
+    private func loadAsks() async {
+        for s in stores { await s.feed.loadAsks() }
+    }
+}
+
+/// An invited person's Claude account is the owner's: read-only, and each agent has a monthly limit the owner set.
+struct ClaudeAccountSheet: View {
+    let owner: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Claude account: \(InviteeCrew.possessive(owner))").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
+            Text("\(owner) pays for the agents \(owner) shared with you. Each agent has a monthly limit set by \(owner).")
+                .font(.body).foregroundStyle(Palette.secondary)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(KithSpacing.gutter)
+        .presentationDetents([.medium])
     }
 }

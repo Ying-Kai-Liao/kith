@@ -25,8 +25,13 @@ mod guest;
 mod packages;
 mod requests;
 mod revoke;
+mod rooms;
 mod router;
 mod runs;
+#[cfg(unix)]
+mod secret_accounts;
+#[cfg(unix)]
+mod secret_op_refs;
 #[cfg(unix)]
 mod secret_writes;
 mod writes;

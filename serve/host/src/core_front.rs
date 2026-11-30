@@ -311,6 +311,12 @@ pub mod secrets {
 
     #[allow(clippy::needless_pass_by_value, reason = "used as a map_err callback")]
     pub(super) fn refused(e: anyhow::Error) -> anyhow::Error {
+        // The daemon's own detail is for `kith doctor`; the person sees one sentence.
+        if format!("{e:#}").contains("the core is not running") {
+            return anyhow!(
+                "Kith's core isn't running on your Mac. Run `kith doctor` to see why, then try again. Nothing was changed."
+            );
+        }
         anyhow!(
             "Secure credential storage refused: {e:#}. Credentials are never saved as plain text, and nothing was changed."
         )
@@ -586,6 +592,7 @@ const CORE_CALL_METHODS: &[&str] = &[
     "schedule.put",
     "schedule.drop",
     "schedule.setPaused",
+    "schedule.key",
     "schedule.runNow",
     // the probe before a Keychain write: only a daemon that is switched answers it, see `DAEMON_ONLY_READS`
     "people.revision",
@@ -987,6 +994,16 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// The person sees one sentence for a core that is down, not the daemon's own detail.
+    #[test]
+    fn a_core_that_is_down_reads_as_one_sentence_to_the_person() {
+        let said = secrets::refused(anyhow::anyhow!("the core is not running (no socket)")).to_string();
+        assert_eq!(
+            said,
+            "Kith's core isn't running on your Mac. Run `kith doctor` to see why, then try again. Nothing was changed."
+        );
+    }
+
     /// A `busy` is not the core's rules saying no: it fails closed as "core down" (nothing sent), never as a definite refusal.
     #[test]
     fn a_busy_core_is_down_and_not_a_refusal() {
@@ -1245,7 +1262,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folders.home);
     }
 
-    /// The vault's typed client refuses with the vault's text when no daemon is up (a write goes through `core_front`
+    /// The vault's typed client refuses with the one core-down sentence when no daemon is up (a write goes through `core_front`
     /// and stores nothing).
     #[cfg(unix)]
     #[test]
@@ -1257,7 +1274,7 @@ mod tests {
                 .expect_err("no daemon");
         let text = format!("{err:#}");
         assert!(
-            text.contains("Secure credential storage refused") && text.contains("never saved as plain text"),
+            text.contains("isn't running") && text.contains("kith doctor") && text.contains("Nothing was changed"),
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&folders.home);

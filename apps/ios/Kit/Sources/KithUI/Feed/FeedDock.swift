@@ -30,6 +30,7 @@ public struct FeedAttach {
 /// agent; with none, the computer's pick shows as a chip to change. Nothing is sent on a pick the person has not seen.
 struct FeedDock: View {
     let composer: FeedComposer
+    let feed: FeedStore
     let onOpenChat: (_ chat: String, _ entry: String?) -> Void
     let attach: FeedAttach?
     @State private var dictation = HomeDictation()
@@ -65,7 +66,7 @@ struct FeedDock: View {
             if let sent = composer.sent {
                 HStack {
                     Text("Sent to \(composer.name(of: sent.agent))").font(KithText.secondary.font).foregroundStyle(Palette.muted)
-                    Button("Open") { onOpenChat(sent.chat, nil) }.font(KithText.secondary.font).foregroundStyle(Palette.accent)
+                    Button("Open") { onOpenChat(sent.chat, nil) }.font(KithText.secondary.font).foregroundStyle(Palette.muted)
                 }
             }
             if let error = composer.error { Text(error).font(KithText.secondary.font).foregroundStyle(Palette.negative) }
@@ -87,10 +88,15 @@ struct FeedDock: View {
                 }
                 ForEach(ordered(picked)) { agent in
                     Button { composer.choose(agent.id) } label: {
-                        Text("@\(agent.name)").font(KithText.label.font)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .foregroundStyle(agent.id == picked ? Palette.onAccent : Palette.accent)
-                            .background(agent.id == picked ? Palette.accentFill : Palette.accentDim, in: Capsule())
+                        HStack(spacing: 5) {
+                            FeedFace(bot: feed.agentBot(agent.id), agent: agent.name, size: 18)
+                            Text("@\(agent.name)").font(KithText.label.font)
+                                .fontWeight(agent.id == picked ? .semibold : .regular)
+                                .foregroundStyle(Palette.ink)
+                        }
+                        .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 4)
+                        .background(Palette.bubbleAgent, in: Capsule())
+                        .overlay(Capsule().strokeBorder(agent.id == picked ? Palette.ink : Color.clear, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(agent.id == picked ? .isSelected : [])

@@ -1,10 +1,10 @@
 import { SharedFileView } from './SharedImage'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isGroup, isWorking, needsInput, type Bot, type Entry } from '@shared/models'
 import { BotAvatar } from '../../components/Avatar'
 import { BotAvatar as KithBot } from '../../components/kith'
 import { avatarImage } from '@shared/crew'
-import { Hairline, IconButton, Spinner } from '../../components/Controls'
+import { Hairline, IconButton } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { AnchoredMenu, useContextMenu, type MenuItem, type ReactionPick } from '../../components/Overlay'
 import { HStack, VStack } from '../../components/Stack'
@@ -24,22 +24,20 @@ import { isSecretCard } from '@shared/secret-card'
 import { confirmMessage, confirmTitle, heldIcon, heldRowOf, stoppedDivider } from '@shared/held-run'
 import { ConnectionRequestCard } from '../marketplace/ConnectionRequestCard'
 import { HandoffNotice } from './HandoffNotice'
-import { HandoffSheet } from './HandoffSheet'
 import { AnsweredBy } from './AnsweredBy'
 import { contextLine } from './context-hint'
 import { groupReactions } from './reaction-groups'
 import { FoldedPill } from './FoldedCard'
 import { foldOf } from './fold-card'
 import { callLineSuffix } from './call-line'
-import { BotGuestAvatar, ToolRow, pairOf } from '../../components/kith'
-import { toolRowOf, VISIBLE_STEPS } from '@shared/thread-feed'
-import { askIdOf } from '@shared/handoff-peek'
+import { BotGuestAvatar, pairOf } from '../../components/kith'
 import { botGuestSender } from '@shared/bot-guest-chat'
 import { taskOf } from '@shared/tasks'
 import { queuedLine } from '@shared/thread-writer'
 import { quoteOf, quotesOf } from './reply-quote'
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
 import { targetsOf } from './task-target'
+import { classifyPrompt, prompterWords } from './others-run'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -47,6 +45,10 @@ import { lateOf } from '@shared/conversation'
 import { BotTag, LateTag } from './Tags'
 import { topicMenuItems } from './TopicPrompt'
 import { keepAgentMenuItems } from './KeepAgentPrompt'
+import { usePresence } from '../../components/Overlay'
+import { ownFold } from './own-fold'
+import { plainFirstLine } from '@shared/topics'
+import './others-fold.css'
 
 /** The first line of the message that opened the run a reply belongs to, for a late reply to quote; null when unknown. */
 export function lateQuoteOf(store: BotStore, entry: Entry): string | null {
@@ -60,11 +62,14 @@ export function reactionPick(store: BotStore, entry: Entry): ReactionPick {
 }
 
 /** One chat-visible entry in the flat chat, with what can be done to it. */
-export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, openTrace, lateQuote = null }: {
+export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuote = null, prompt = false, focused = false }: {
   entry: Entry
   groupStart: boolean
   chat: Bot | null
-  openTrace: () => void
+  /** Someone else's message inside an open run of theirs: one line. */
+  prompt?: boolean
+  /** A jump (search) lands on this message: a folded one opens. */
+  focused?: boolean
   /** A late reply's quote of the message that opened its run (the row can't follow the store itself). */
   lateQuote?: string | null
 }) {
@@ -96,9 +101,20 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, openTrac
           </VStack>
         )
       }
+      if (prompt) return <PromptRow entry={entry} />
+      // Started by a schedule, manager, agent or person (a task's first message, a topic, a group): theirs, on the left, named.
+      if (classifyPrompt(entry).by === 'other') {
+        return (
+          <VStack align="flex-start" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
+            <span className="bot-name">{prompterName(store, entry)}</span>
+            <GuestBotBubble entry={entry} reply={reply} />
+            <ReactionsRow entry={entry} />
+          </VStack>
+        )
+      }
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
-          <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} />
+          <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
           {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
         </VStack>
@@ -111,7 +127,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, openTrac
       return (
         <VStack align="flex-start" gap={4} className={groupStart || late ? 'chat-row group-start' : 'chat-row'}>
           {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
-          {card ? <AgentCard entry={entry} card={card} openTrace={openTrace} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} openTrace={openTrace} reply={reply} />}
+          {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
           <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
@@ -146,12 +162,12 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, openTrac
 })
 
 /** A reply Jev sorted as a result: its card, which folds back to the reply in place ("Shown as text · Show as card"). */
-function ResultReply({ entry, card, openTrace, reply }: { entry: Entry; card: RichCard; openTrace: () => void; reply?: () => void }) {
+function ResultReply({ entry, card, reply }: { entry: Entry; card: RichCard; reply?: () => void }) {
   const [asText, setAsText] = useState(false)
   if (asText || !resultView(card)) {
     return (
       <>
-        <AgentBubble entry={entry} openTrace={openTrace} reply={reply} />
+        <AgentBubble entry={entry} reply={reply} />
         {resultView(card) ? <button className="rc-button rc-as-text" onClick={() => setAsText(false)}>Shown as text · Show as card</button> : null}
       </>
     )
@@ -160,11 +176,11 @@ function ResultReply({ entry, card, openTrace, reply }: { entry: Entry; card: Ri
 }
 
 /** An agent message drawn as its card. A brief's lead and tail stay the agent's words, as bubbles around it. */
-function AgentCard({ entry, card, openTrace, reply }: { entry: Entry; card: RichCard; openTrace: () => void; reply?: () => void }) {
-  if (card.type === 'result') return <ResultReply entry={entry} card={card} openTrace={openTrace} reply={reply} />
+function AgentCard({ entry, card, reply }: { entry: Entry; card: RichCard; reply?: () => void }) {
+  if (card.type === 'result') return <ResultReply entry={entry} card={card} reply={reply} />
   if (card.type === 'schedule') return <div className="agent-inset"><ScheduleCard entry={entry} card={card} /></div>
   const words = (key: 'lead' | 'tail') => (typeof card.snapshot?.[key] === 'string' ? (card.snapshot[key] as string).trim() : '')
-  const bubble = (text: string) => (text ? <AgentBubble entry={{ ...entry, data: { ...entry.data, text } }} openTrace={openTrace} reply={reply} /> : null)
+  const bubble = (text: string) => (text ? <AgentBubble entry={{ ...entry, data: { ...entry.data, text } }} reply={reply} /> : null)
   return (
     <>
       {bubble(words('lead'))}
@@ -293,9 +309,34 @@ export function TimeSeparator({ date }: { date: number }) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-export function UserBubble({ entry, botWorking, reply }: { entry: Entry; botWorking: boolean; reply?: () => void }) {
+/** Who sent a prompt that is not Kai's, in words (an agent by its name, a schedule by its job, the others by what they are). */
+function prompterName(store: BotStore, entry: Entry): string {
+  const c = classifyPrompt(entry)
+  if (c.by !== 'other') return 'A guest'
+  return prompterWords(c.who, c.who.kind === 'agent' && c.who.name ? store.bots.get(c.who.name)?.name : undefined)
+}
+
+/** What someone else sent, inside an open run: who in bold and what they said, on one line. */
+function PromptRow({ entry }: { entry: Entry }) {
+  const store = useStore()
+  return (
+    <div className="prompt-row" title={fullDate.format(entry.createdAt)}>
+      <b>{prompterName(store, entry)}</b>
+      <span>{plainFirstLine(entry.data.text) || 'Sent a message'}</span>
+    </div>
+  )
+}
+
+export function UserBubble({ entry, botWorking, reply, focused = false }: { entry: Entry; botWorking: boolean; reply?: () => void; focused?: boolean }) {
   const store = useStore()
   const [hovering, setHovering] = useState(false)
+  // A long message of yours is its gist until you open it; a jump to it opens it.
+  const folded = ownFold(entry.data.text)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    if (focused) setMore(true)
+  }, [focused])
+  const full = usePresence(more, 200)
   const status = entry.data.status
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
   return (
@@ -314,9 +355,20 @@ export function UserBubble({ entry, botWorking, reply }: { entry: Entry; botWork
               ...keepAgentMenuItems(store, entry),
             ]}
           >
-            {entry.data.text}
+            {folded ? (
+              <>
+                {more ? null : <span className="own-gist">{folded.gist}</span>}
+                {full.mounted ? <div className={full.shown ? 'fold-more-body shown' : 'fold-more-body'}><div className="fold-more-inner">{entry.data.text}</div></div> : null}
+              </>
+            ) : entry.data.text}
           </Bubble>
         ) : null}
+        {folded ? (
+          <button className="own-more press" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+            {more ? 'less' : <>more · <b>{folded.lines} lines</b></>}
+          </button>
+        ) : null}
+        {folded && entry.data.prompter?.kind === 'terminal' ? <span className="own-origin">in Claude Code, at your Mac</span> : null}
         {status && status !== 'sent' ? <UserStatus entry={entry} botWorking={botWorking} hovering={hovering} /> : null}
         {/* Beside the bubble, inside its hover region: showing them never changes the height. */}
         <MessageActions className="leading" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
@@ -374,7 +426,7 @@ function GuestBotBubble({ entry, reply }: { entry: Entry; reply?: () => void }) 
   )
 }
 
-export function AgentBubble({ entry, openTrace, reply }: { entry: Entry; openTrace: () => void; reply?: () => void }) {
+export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void }) {
   const store = useStore()
   const [hovering, setHovering] = useState(false)
   const [line, setLine] = useState(false)
@@ -401,14 +453,13 @@ export function AgentBubble({ entry, openTrace, reply }: { entry: Entry; openTra
           items={() => [
             ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
             { title: 'Copy', icon: 'square.on.square', action: copy },
-            { title: 'Show what it did', icon: 'list.bullet', action: openTrace },
             ...topicMenuItems(store, entry),
           ]}
         >
           {entry.data.files?.length ? <div className="file-message-cards">{entry.data.files.map((file) => <SharedFileView key={file.id} entry={entry} file={file} />)}</div> : <MarkdownText text={entry.data.text ?? ''} />}
         </Bubble>
         {line ? <ContextLine entry={entry} /> : null}
-        <MessageActions className="trailing" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} trace={openTrace} copy={copy} />
+        <MessageActions className="trailing" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
       </div>
     </div>
   )
@@ -510,13 +561,12 @@ export function ReactionsRow({ entry }: { entry: Entry }) {
   )
 }
 
-/** Compact actions beside the bubble: a reaction strip, reply, and more (copy, what it did). */
-function MessageActions({ visible, className, reactions, reply, trace, copy }: {
+/** Compact actions beside the bubble: a reaction strip, reply, and more (copy). */
+function MessageActions({ visible, className, reactions, reply, copy }: {
   visible: boolean
   className: string
   reactions: ReactionPick
   reply?: () => void
-  trace?: () => void
   copy: () => void
 }) {
   const [menu, setMenu] = useState<'reactions' | 'more' | null>(null)
@@ -537,65 +587,8 @@ function MessageActions({ visible, className, reactions, reply, trace, copy }: {
         open={menu === 'more'}
         onClose={() => setMenu(null)}
         anchor={more}
-        items={() => [{ title: 'Copy', icon: 'square.on.square', action: copy }, ...(trace ? [{ title: 'Show what it did', icon: 'list.bullet', action: trace }] : [])]}
+        items={() => [{ title: 'Copy', icon: 'square.on.square', action: copy }]}
       />
-    </div>
-  )
-}
-
-/** A tool call as one row in the chat: "Edited kith-sessions.py  +6 -2"; it opens the command and output. */
-export function ToolRowItem({ entry }: { entry: Entry }) {
-  const m = toolRowOf(entry)
-  const store = useStore()
-  const [peeking, setPeeking] = useState(false)
-  // Only the owner sees a handoff's peek; a row without an ask id (a plain ask, one from before the records) is an ordinary row.
-  const ask = store.isOwner ? askIdOf(m.command, m.output) : null
-  // A call a This session grant let through says so; while the grant lives the owner can remove it from here.
-  const grant = entry.data.sessionGrant
-  const tag = grant ? { label: 'this session', remove: grant.state === 'live' && store.isOwner ? () => store.removeSessionGrant(grant.id) : undefined } : undefined
-  return (
-    <div className="chat-tool">
-      <ToolRow verb={m.verb} object={m.object} result={m.result} state={m.state} detail={m.command || m.output ? { command: m.command, output: m.output } : undefined} onPeek={ask ? () => setPeeking(true) : undefined} tag={tag} />
-      {ask ? <HandoffSheet store={store} id={peeking ? ask : null} onClose={() => setPeeking(false)} /> : null}
-    </div>
-  )
-}
-
-/** The steps of a long run folded away; it opens the full conversation. */
-export function EarlierSteps({ count, open }: { count: number; open: () => void }) {
-  return (
-    <button className="chat-earlier" onClick={open}>
-      {count === 1 ? '1 earlier step' : `${count} earlier steps`}
-    </button>
-  )
-}
-
-/**
- * A run of tool calls as one quiet row: "3 steps", "Working · 3 steps", "3 steps · 1 failed". It opens the steps
- * inline; the newest `VISIBLE_STEPS` show and "N earlier steps" above them opens the full trace.
- */
-export function StepsRow({ entries, openTrace }: { entries: Entry[]; openTrace: () => void }) {
-  const [open, setOpen] = useState(false)
-  const states = entries.map((e) => toolRowOf(e).state)
-  const failed = states.filter((s) => s === 'error').length
-  const working = states.includes('running')
-  const n = entries.length
-  const count = n === 1 ? '1 step' : `${n} steps`
-  const earlier = n - VISIBLE_STEPS
-  return (
-    <div className="chat-steps">
-      <button className="chat-earlier chat-steps-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {working ? <Spinner size={12} /> : null}
-        <span>{working ? `Working · ${count}` : count}</span>
-        {failed ? <span className="chat-steps-failed"> · {failed} failed</span> : null}
-        <Icon name="chevron.right" size={9} weight="semibold" className={open ? 'chat-steps-chevron open' : 'chat-steps-chevron'} />
-      </button>
-      {open ? (
-        <div className="chat-steps-list">
-          {earlier > 0 ? <EarlierSteps count={earlier} open={openTrace} /> : null}
-          {entries.slice(-VISIBLE_STEPS).map((e) => <ToolRowItem key={e.id} entry={e} />)}
-        </div>
-      ) : null}
     </div>
   )
 }

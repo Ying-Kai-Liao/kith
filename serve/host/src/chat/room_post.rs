@@ -96,6 +96,10 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
         return None;
     }
     let mut out = e.clone();
+    // The owner's work items are not shown to a person in the room.
+    if let Some(o) = out.as_object_mut() {
+        o.remove("topicId");
+    }
     out["data"] = if pointer { room_pointer::person_copy(&e["data"]) } else { shown_data(&e["data"], viewer) };
     Some(out)
 }
@@ -105,6 +109,9 @@ fn shown_entries(viewer: &str, entries: &[Entry]) -> Vec<Value> {
         .iter()
         .map(|e| {
             let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+            if let Some(o) = v.as_object_mut() {
+                o.remove("topicId");
+            }
             v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
                 room_pointer::person_copy(&e.data)
             } else {

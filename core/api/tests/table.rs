@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 /// The rows only the host may call (M2-10b): the principal check in `every_row_is_well_formed` pins Host to exactly
 /// these, so a new row cannot gain Host unnoticed.
-const HOST_ROWS: [&str; 8] = [
+const HOST_ROWS: [&str; 9] = [
     "syncLease.link",
     "syncLease.unlink",
     "syncLease.changed",
@@ -25,6 +25,7 @@ const HOST_ROWS: [&str; 8] = [
     "syncLease.pulled",
     "syncLease.renew",
     "schedule.fire",
+    "schedule.hooks",
     "wake.tick",
 ];
 
@@ -507,6 +508,12 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
         ("people secret-owner github/work sam", "people.secretOwner"),
         ("people secret-share github/work", "people.secretShare"),
         ("people secret-browser work", "people.secretBrowser"),
+        (
+            "people secret-close --profile github/work",
+            "people.secretClose",
+        ),
+        ("people secret-drop --service github", "people.secretDrop"),
+        ("people secret-reopen github", "people.secretReopen"),
         ("people link telegram 42 ABC234", "people.link"),
         ("people revision", "people.revision"),
         ("people ledger --person ann", "people.ledger"),
@@ -794,4 +801,25 @@ fn the_launch_keys_person_is_required_in_the_contract() {
     };
     assert!(req("person").as_bool().unwrap());
     assert!(!req("vars").as_bool().unwrap());
+}
+
+#[test]
+fn schedule_put_takes_a_cron_or_a_trigger_a_name_and_a_timeout() {
+    let m = method("schedule.put").unwrap();
+    let param = |n: &str| m.params.iter().find(|p| p.name == n).unwrap();
+    // Only the agent and the task are always needed; when it runs is one of `cron` and `trigger`, checked by the core.
+    for n in ["agent", "task"] {
+        assert!(param(n).required, "{n}");
+    }
+    for (n, ty) in [
+        ("cron", "string"),
+        ("tz", "string"),
+        ("trigger", "json"),
+        ("name", "string"),
+        ("timeout", "int"),
+    ] {
+        assert!(!param(n).required, "{n}");
+        assert_eq!(param(n).ty, ty, "{n}");
+    }
+    assert_eq!(m.principals, &[Principal::Owner]);
 }

@@ -83,12 +83,16 @@ pub(super) const ROWS: &[Method] = &[
     .no_cli(),
     act(
         "schedule.put",
-        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). The cron is checked as the fire reads it; `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
+        "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once|webhook|event, ...}` as `schedule.preview` takes it). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. A webhook or event job also gets a `hook` (`h` and 26 lowercase base32 characters, kept when the job is replaced, so its URL survives edits) and a key, minted here (see `schedule.key`); such a job can't be made for a `person`. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
         &[
             pos("agent", "string", true, "The agent."),
-            pos("cron", "string", true, "Five cron fields, or @hourly, @daily, @weekly, @monthly."),
+            pos("cron", "string", false, "Five cron fields, or @hourly, @daily, @weekly, @monthly. Give this or `trigger`."),
+            pos("tz", "string", false, "With `cron`: an IANA zone, or `local` (the default) to follow the Mac."),
+            pos("trigger", "json", false, "Instead of `cron`: `{type: cron, expr, tz?}`, `{type: interval, every}` (seconds), `{type: once, at}` (ms since the epoch, in the future), `{type: webhook}` or `{type: event, source, event, filters?}`."),
             pos("task", "string", true, "What the run is asked to do."),
             pos("id", "string", false, "The job's id."),
+            pos("name", "string", false, "A label for the job (at most 200 characters)."),
+            pos("timeout", "int", false, "The most a run may take, in whole seconds (1 to 86400)."),
             pos("model", "string", false, "The model."),
             pos("effort", "string", false, "The effort."),
             pos("harness", "string", false, "The engine."),
@@ -118,14 +122,38 @@ pub(super) const ROWS: &[Method] = &[
         &[],
     )
     .no_cli(),
+    // The keys of the jobs that take deliveries. The owner prints, mints and rotates one; the host reads what the cloud must
+    // know. Keys appear in these two answers and nowhere else.
+    act(
+        "schedule.key",
+        "The webhook key of a job that takes deliveries (`kith schedule key`), minted when it has none. Answers `{ok, agent, id, hook, key, rotated}`. The cloud holds one key per hook and a hook can name several jobs (a routine imported with several delivery triggers), so every job that shares the hook keeps the same key: without `rotate` a job that differs is repaired by copying the first job's key (file order); with `rotate` a new key replaces all of them in one transaction. Rotating drops the deliveries the cloud queued under the old key, and every sender must use the new one. The owner's: refused when `person` is set (a guest's run).",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("id", "string", true, "The job."),
+            pos("rotate", "bool", false, "Replace the key with a new one."),
+            pos("person", "string", false, "Who is asking (the caller's person); any value refuses, only the owner reads a key."),
+        ],
+        &[],
+    )
+    .no_cli(),
+    // The relay publishes these to the cloud (P2); nothing else reads them.
+    act(
+        "schedule.hooks",
+        "The hooks the cloud must know: `{id, key, enabled}` for every hook of this Mac's jobs that takes deliveries and has a key (`enabled` is on while one of its jobs is not paused; another Mac's jobs and a hook with no key are left out). Answers `{rev, changed, hooks?, problems}`. `rev` is a digest of the hooks, whether they are on and the sealed bytes of their records (never a key), so a rotation, a pause or a repair changes it with no vault read; given `since` equal to it the answer is `{rev, changed: false, problems}` and no key is read. `problems` names a hook two agents use (deliveries to it are refused), a job with no key, and a job whose key differs from its hook's first job (that job's key is the one published). Refused, with `unknown` in its words, when the vault is closed, the agents folder is not mounted or a jobs.json cannot be read: never an empty list, which would unpublish every hook.",
+        &[pos("since", "string", false, "The `rev` the caller holds.")],
+        &[],
+    )
+    .principals(HOST)
+    .no_cli(),
     // The host takes a webhook or event delivery at its listener and hands it over whole: the core checks the proof, the
     // event and the job, and fires. Not switched: the host's own routines keep deciding until M4-5.
     act(
         "schedule.fire",
         "A webhook or event delivery for one job: checks the job's key (`Authorization: Bearer` or a GitHub-style `X-Hub-Signature-256` HMAC of the exact body, the key read from the secrets lane), the event against the job's trigger and filters, then fires through the same transaction as `schedule.runNow` with the slot `event:<hash of the delivery id>`, so a redelivery fires at most once. Answers `fired`, `busy` (retry), `ignored`, `ping`, `refused` (`unauthorized`, `paused`, `gone`, `invalid`) or what an earlier delivery of the same id decided. The body is UTF-8 text: the listener refuses a body that is not as `invalid` and never converts it lossily (a replaced byte would make a correct signature fail). The host calls it as itself with the real sender in `caller`; `caller` is only echoed in the answer, never used to decide anything, and M4-5 stores it with the fire row.",
         &[
-            pos("agent", "string", true, "The agent."),
-            pos("id", "string", true, "The job."),
+            pos("agent", "string", false, "The agent. With `id`, in place of `hook`."),
+            pos("id", "string", false, "The job."),
+            pos("hook", "string", false, "In place of `agent` and `id`: the hook id the URL carries. The jobs it names are tried in file order and the first answer that is not `ignored` is the answer; a hook no job has, or two agents have, is `unauthorized`."),
             pos("headers", "{string}", true, "The request headers, name to value."),
             pos("body", "string", true, "The exact request body (text)."),
             pos("caller", "string", true, "Who sent it, as the host knows (the real principal). Echoed, never used to decide."),

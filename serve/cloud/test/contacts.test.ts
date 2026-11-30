@@ -342,7 +342,9 @@ describe("ending a contact (owner route)", () => {
     expect(state.revoked).toEqual([jas.userId]);
     expect(state.memberships).toEqual([]);
     expect(state.grants).toEqual([]);
-    expect(state.contacts).toEqual([{ userId: jas.userId, contactId, epoch: 1, base: 1, live: false, pgen: 1, endedBy: `owner:${kai.userId}` }]);
+    expect(state.contacts).toEqual([
+      { userId: jas.userId, contactId, epoch: 1, base: 1, live: false, pgen: 1, endedBy: `owner:${kai.userId}`, mine: true, directory: null },
+    ]);
     // Her queue is gone; his own copies (the remover's) stay to collect.
     expect(await rowsFor(jas.userId, contactId)).toBe(0);
     expect(await rowsFor(kai.userId, contactId)).toBe(2);
@@ -355,6 +357,16 @@ describe("ending a contact (owner route)", () => {
     expect((await listContacts(kai)).body.contacts[0].endedBy).toBe("me");
     // The invite route still refuses her (the re-add guard).
     expect((await accept(jas, await invite(host))).status).toBe(410);
+  });
+
+  it("tells the computer's owner who invited whom, and gives a live contact its directory", async () => {
+    const { kai, jas, host, contactId } = await pair();
+    const live = (await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0];
+    expect(live).toMatchObject({ userId: jas.userId, contactId, live: true, mine: true });
+    expect(live.directory).toEqual(await directory(kai, contactId));
+    // Her invite made it: it is hers to end, so it is not the owner's own contact to revoke.
+    await env.DB.prepare("UPDATE contacts SET inviter_user_id = ? WHERE contact_id = ?").bind(jas.userId, contactId).run();
+    expect((await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0]).toMatchObject({ contactId, mine: false });
   });
 
   it("only the inviter may end it, and a repeat says alreadyEnded", async () => {

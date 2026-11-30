@@ -131,3 +131,68 @@ fn without_a_mac_there_is_no_shooter() {
     let error = run_helper(Path::new("a.html"), Path::new("a.png"), RUN_LIMIT, true).unwrap_err();
     assert_eq!(error.to_string(), NO_SHOOTER);
 }
+
+/// A post of its own (a page folds by name, so each gets one).
+fn post_named(fx: &Fixture, name: &str, attachment: Value, fold: Fold) -> Post {
+    let w = PostWrite {
+        fold,
+        agent: "ops".into(),
+        kind: "page".into(),
+        title: name.into(),
+        line: String::new(),
+        attachment: Some(attachment),
+        source: PostSource { chat: "mine".into(), thread: None, entry: None },
+        by: By::Host,
+        fact_at: 1,
+        fact_id: "v1".into(),
+    };
+    put_post(&fx.hub, &w).unwrap().unwrap()
+}
+
+fn page_named(fx: &Fixture, name: &str) -> Post {
+    let a = json!({"type": "page", "file": file(), "shot": null, "version": "v1"});
+    post_named(fx, name, a, Fold::Page { name: name.into(), version: "v1".into() })
+}
+
+#[test]
+fn the_backfill_picks_visible_pages_without_a_picture_newest_first() {
+    let fx = Fixture::new();
+    let old = page_named(&fx, "old.html");
+    let shot = page_named(&fx, "shot.html");
+    let hidden = page_named(&fx, "hidden.html");
+    let new = page_named(&fx, "new.html");
+    let link = json!({"type": "link", "url": "https://example.test"});
+    let other = post_named(&fx, "link", link, Fold::Tool { fold: None });
+    fx.hub.store.put_post_shot(&shot.id, "v1", Some(json!({"id": "x"}))).unwrap().unwrap();
+    fx.hub.store.set_post_hidden(&hidden.id, true).unwrap();
+    let ids: Vec<String> = fx.hub.store.pages_without_shot(50).unwrap().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, [new.id, old.id], "newest first; no shot-taken, hidden or non-page post");
+    assert!(!ids.contains(&other.id));
+    assert_eq!(fx.hub.store.pages_without_shot(1).unwrap().len(), 1, "the cap holds");
+}
+
+#[test]
+fn the_shooters_copy_is_marked_utf8_once() {
+    let f = Fixture::new();
+    for (name, body) in [
+        ("plain.html", "<!doctype html><p>A — 線</p>".as_bytes().to_vec()),
+        ("bom.html", {
+            let mut b = b"\xEF\xBB\xBF".to_vec();
+            b.extend_from_slice("<p>線</p>".as_bytes());
+            b
+        }),
+    ] {
+        std::fs::write(f.dir.join(name), &body).unwrap();
+        let mut shot = files::snapshot(&f.root(), &f.dir, name, None, None, &AtomicBool::new(false)).unwrap();
+        shot.commit();
+        let to = f.dir.join(format!("copy-{name}"));
+        copy_page(&f.root(), &shot.meta, &to).unwrap();
+        let got = std::fs::read(&to).unwrap();
+        assert!(got.starts_with(b"\xEF\xBB\xBF"), "{name}");
+        assert_eq!(
+            &got[3..],
+            body.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(&body),
+            "{name}: one mark, page unchanged"
+        );
+    }
+}

@@ -13,6 +13,7 @@ import {
 } from "../auth";
 import { ERROR_STATUS, type AccessState, type CloudComputer, type ComputerAccess, type ComputerRole, type ErrorCode } from "../contract.gen";
 import type { Env } from "../index";
+import { fillProfiles } from "../profile";
 
 const MAX_BODY = 64 * 1024;
 
@@ -98,11 +99,13 @@ export async function user(c: Ctx): Promise<User> {
   const row = await c.env.DB.prepare(
     `INSERT INTO accounts(user_id, email, name, created_at) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(user_id) DO UPDATE SET email = COALESCE(excluded.email, accounts.email), name = COALESCE(excluded.name, accounts.name)
-     RETURNING status, email, name, created_at`,
+     RETURNING status, email, name, created_at, profile_checked_at`,
   )
     .bind(clerk.userId, clerk.email, clerk.name, c.now)
-    .first<{ status: string; email: string | null; name: string | null; created_at: number }>();
+    .first<{ status: string; email: string | null; name: string | null; created_at: number; profile_checked_at: number | null }>();
   if (!row || row.status === "deleted") throw new ApiError("accountDeleted");
+  // The token carries neither by default: ask Clerk once, after the answer (this request doesn't wait for it).
+  if ((row.name === null || row.email === null) && row.profile_checked_at === null) c.exec.waitUntil(fillProfiles(c.env, c.now, [clerk.userId]));
   return { userId: clerk.userId, email: row.email, name: row.name, createdAt: row.created_at, sid: clerk.sid, azp: clerk.azp };
 }
 

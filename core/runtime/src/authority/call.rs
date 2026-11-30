@@ -13,6 +13,8 @@ use super::card;
 use super::people_json;
 use super::requests;
 use super::revoke::{self, Life};
+use super::rooms;
+use super::secret_closing::{self, Target};
 use super::secret_writes;
 use super::store;
 use super::write::{self, Settings, usage};
@@ -53,6 +55,8 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.clearTemp"
             | "people.retired"
             | "people.agentAccess"
+            | "people.roomGrant"
+            | "people.agentGroups"
             | "people.requests"
             | "people.approve"
             | "people.deny"
@@ -67,6 +71,9 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.secretOwner"
             | "people.secretShare"
             | "people.secretBrowser"
+            | "people.secretClose"
+            | "people.secretDrop"
+            | "people.secretReopen"
             | "people.link"
             | "people.revision"
     )
@@ -88,6 +95,9 @@ fn routed_write(method: &str) -> bool {
             | "people.secretOwner"
             | "people.secretShare"
             | "people.secretBrowser"
+            | "people.secretClose"
+            | "people.secretDrop"
+            | "people.secretReopen"
     )
 }
 
@@ -190,6 +200,18 @@ fn need<'a>(params: &'a Value, key: &str) -> std::result::Result<&'a str, Die> {
     })
 }
 
+/// What a delete marks or drops: one account (`profile`) or a whole connector (`service`), not both.
+fn closing_target(params: &Value) -> std::result::Result<Target<'_>, Die> {
+    match (word(params, "profile"), word(params, "service")) {
+        (Some(p), None) => Ok(Target::Account(p)),
+        (None, Some(s)) => Ok(Target::Service(s)),
+        _ => Err(Die {
+            msg: "name one of profile (an account) or service (a connector)".to_owned(),
+            code: 2,
+        }),
+    }
+}
+
 /// A required list of names: its absence or a wrong shape is the request's fault.
 fn names<'a>(params: &'a Value, key: &str) -> std::result::Result<Vec<&'a str>, Die> {
     let bad = || Die {
@@ -274,6 +296,8 @@ fn removal_only(method: &str, params: &Value) -> bool {
             | "people.removePerson"
             | "people.suspend"
             | "people.secretRevoke"
+            | "people.secretClose"
+            | "people.secretDrop"
     ) || (switch(params, "remove")
         && matches!(
             method,
@@ -281,6 +305,7 @@ fn removal_only(method: &str, params: &Value) -> bool {
                 | "people.helper"
                 | "people.job"
                 | "people.agentAccess"
+                | "people.roomGrant"
                 | "people.secretShare"
         ))
 }
@@ -354,7 +379,10 @@ fn resolve(core: &mut Core, c: &Ctx, params: &Value) -> Result<Value> {
     let asked = |a: &Value| -> std::result::Result<_, Die> {
         let rules = Rules::new(c, a);
         let person = person_of(&rules);
-        let res = rules.resolve(agent, &person, via, false)?;
+        let res = match word(params, "room").filter(|r| !r.is_empty()) {
+            Some(room) => rules.resolve_room(agent, &person, room, via, false)?,
+            None => rules.resolve(agent, &person, via, false)?,
+        };
         let held = rules.bridge_held(&person);
         let wants = take && res.get("allowed") == Some(&Value::Bool(false)) && !held;
         Ok((res, held, wants))
@@ -394,6 +422,15 @@ pub(super) const VIEW_KEYS: &[&str] = &[
     "grants",
     "env",
     "agent_access",
+    // the group rooms' facts (`rooms.rs`): the rules read them for `resolve`'s room answer
+    "room_grants",
+    "agent_groups",
+    // the connector accounts' bookkeeping (O2a), left out of the tables while empty: the revision of each grant row, the
+    // incarnation of each profile, and the delete marks
+    "grant_revs",
+    "profile_incs",
+    "closing_profiles",
+    "closing_services",
 ];
 
 /// What the secret-read verbs of `kith-auth` read, from the tables as auth.json's value. Refused on a database imported
@@ -1018,6 +1055,22 @@ pub(super) fn write_in(
             out["lineage"] = json!(lineage);
             Ok(out)
         }
+        "people.roomGrant" => Ok(lines(rooms::room_grant(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            need(params, "room")?,
+            switch(params, "remove"),
+            word(params, "budget"),
+        )?)),
+        "people.agentGroups" => {
+            let (said, value) =
+                rooms::agent_groups(a, need(params, "agent")?, word(params, "value"))?;
+            let mut out = lines(said);
+            out["value"] = json!(value);
+            Ok(out)
+        }
         "people.agentAccess" => Ok(lines(write::agent_access(
             a,
             c,
@@ -1102,13 +1155,27 @@ pub(super) fn write_in(
                 return usage("the core takes the names of the variables, never a value");
             }
             let vars = names(params, "vars")?;
+            let ops = params.get("opRefs").map_or(Ok(Vec::new()), |m| {
+                m.as_object()
+                    .and_then(|m| {
+                        m.iter()
+                            .map(|(k, v)| Some((k.as_str(), v.as_str()?)))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| Die {
+                        msg: "opRefs must be an object of VAR: op://...".to_owned(),
+                        code: 2,
+                    })
+            })?;
             secret_writes::secret_set(
                 a,
                 c,
                 life,
                 need(params, "profile")?,
                 &vars,
+                &ops,
                 word(params, "grant"),
+                word(params, "inc"),
             )
         }
         "people.secretGrant" => {
@@ -1123,6 +1190,7 @@ pub(super) fn write_in(
                     profiles: &profiles,
                     known_only: switch(params, "knownOnly"),
                     if_have: params.get("ifHave").and_then(Value::as_object),
+                    if_rev: params.get("ifRev").and_then(Value::as_object),
                 },
             )
         }
@@ -1133,7 +1201,18 @@ pub(super) fn write_in(
             need(params, "service")?,
             word(params, "profile"),
             switch(params, "dropHostProfiles"),
+            params.get("ifRev").and_then(Value::as_u64),
         ),
+        "people.secretClose" => secret_closing::secret_close(
+            a,
+            c,
+            closing_target(params)?,
+            params.get("accounts").and_then(Value::as_object),
+        ),
+        "people.secretDrop" => {
+            secret_closing::secret_drop(a, c, closing_target(params)?, word(params, "inc"))
+        }
+        "people.secretReopen" => secret_closing::secret_reopen(a, c, need(params, "service")?),
         "people.secretEnv" => {
             let pairs = pairs(params)?;
             secret_writes::secret_env(

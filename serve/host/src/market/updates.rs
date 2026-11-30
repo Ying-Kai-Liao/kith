@@ -42,6 +42,88 @@ pub async fn refresh_connector(store: &Store, id: &str) {
     }
 }
 
+/// One row of the `updateConnector` answer.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct UpdateItem {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub applied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `kith connector update`: list (`check`) or apply the newer pinned versions of installed MCP connectors.
+/// Without `id` it covers every connector the loop tracks (a Registry package run by npx, uvx, docker or dnx;
+/// Composio rows and hand-added URL servers are not). A connector already on the newest version is listed
+/// with `to == from` and `applied: false`. A Registry failure becomes that item's `error`; the rest go on.
+/// With `id`, an unknown or untracked connector is an error. Applying goes through `apply_latest`, the
+/// loop's own step, so whatever makes that safe covers this too.
+pub async fn update_connector(store: &Store, id: Option<&str>, check: bool) -> Result<Vec<UpdateItem>> {
+    update_connector_with(store, id, check, registry_server).await
+}
+
+async fn update_connector_with(
+    store: &Store,
+    id: Option<&str>,
+    check: bool,
+    lookup: impl AsyncFn(&str) -> Result<Value>,
+) -> Result<Vec<UpdateItem>> {
+    let installed = connectors(store)?;
+    let tracked = |c: &Connector| {
+        c.registry_name.is_some()
+            && PackageKind::for_connector(c).is_some()
+            && !c.id.starts_with(super::composio::PREFIX)
+    };
+    let picked: Vec<Connector> = match id {
+        Some(id) => {
+            let c = installed
+                .into_iter()
+                .find(|c| c.id == id && !c.id.starts_with(super::composio::PREFIX))
+                .ok_or_else(|| anyhow!("{id} is not installed"))?;
+            if !tracked(&c) {
+                bail!("{id} has no Registry package to update");
+            }
+            vec![c]
+        }
+        None => installed.into_iter().filter(tracked).collect(),
+    };
+    let mut items = Vec::new();
+    for c in picked {
+        let name = c.registry_name.as_deref().unwrap_or_default();
+        let mut item =
+            UpdateItem { id: c.id.clone(), from: String::new(), to: String::new(), applied: false, error: None };
+        let looked = match lookup(name).await {
+            Ok(server) => versions(&c, &server).and_then(|(from, to)| {
+                if !check {
+                    item.applied = apply_latest(store, &c, &server)?;
+                }
+                Ok((from, to))
+            }),
+            Err(error) => Err(error),
+        };
+        match looked {
+            Ok((from, to)) => (item.from, item.to) = (from, to),
+            Err(error) => item.error = Some(format!("{error:#}")),
+        }
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// The installed version and the newest pinned one (equal when current).
+fn versions(c: &Connector, server: &Value) -> Result<(String, String)> {
+    if server["name"].as_str() != c.registry_name.as_deref() {
+        bail!("Registry returned a different server");
+    }
+    let kind = PackageKind::for_connector(c).ok_or_else(|| anyhow!("not a Registry package"))?;
+    let version = |r: &str| kind.split_reference(r).map_or(r, |(_, v)| v).to_owned();
+    Ok(match replacement(c, server)? {
+        Some(change) => (version(&c.args[change.index]), version(&change.reference)),
+        None => (String::new(), String::new()),
+    })
+}
+
 #[derive(Default)]
 struct Tracker {
     next_check: HashMap<String, Instant>,

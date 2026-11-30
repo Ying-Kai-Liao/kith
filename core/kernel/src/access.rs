@@ -200,6 +200,16 @@ pub fn canonical(auth: &Value, pid: &str) -> String {
         .map_or_else(|| pid.to_owned(), |(p, _)| p.clone())
 }
 
+/// The first id a person went by: their oldest `was`, else the id they have. What a group room's grant is kept under, so a
+/// rename has nothing to move and a rename racing a revoke or an undo cannot split it.
+pub fn first_id(auth: &Value, pid: &str) -> String {
+    let pid = canonical(auth, pid);
+    arr(get(get(get(auth, "people"), &pid), "was"))
+        .first()
+        .and_then(Value::as_str)
+        .map_or(pid, str::to_owned)
+}
+
 /// The person marked `owner`, if any.
 pub fn owner(auth: &Value) -> Option<String> {
     get(auth, "people")

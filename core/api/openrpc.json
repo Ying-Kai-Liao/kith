@@ -5211,6 +5211,14 @@
           }
         },
         {
+          "name": "room",
+          "summary": "A group room the person sits in: one who is not on the agent is answered as the room's reader when the owner gave them the agent there (`people.roomGrant`), else refused with `room.reader` for a turn the owner started.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
           "name": "takeOnce",
           "summary": "Count a \"just this once\" grant on the caller's row, and use it up when it lets the launch through.",
           "required": false,
@@ -5295,6 +5303,12 @@
             "kind": "flag",
             "spellings": [
               "--via"
+            ]
+          },
+          "room": {
+            "kind": "flag",
+            "spellings": [
+              "--room"
             ]
           },
           "takeOnce": {
@@ -7068,6 +7082,245 @@
       }
     },
     {
+      "name": "people.roomGrant",
+      "summary": "Let a person use an agent in one group room (or, with --rm, no longer): they may start a turn of it there, answered as the room's reader, and get nothing of it anywhere else. Owner only; a revoke of the person ends it at once and an undo gives it back. Adding twice and removing what is not there change nothing; the owner and a bot are refused.",
+      "params": [
+        {
+          "name": "agent",
+          "summary": "The agent.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "person",
+          "summary": "The person.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "room",
+          "summary": "The room.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "remove",
+          "summary": "No longer.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "budget",
+          "summary": "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "room-grant"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "agent": {
+            "kind": "positional"
+          },
+          "person": {
+            "kind": "positional"
+          },
+          "room": {
+            "kind": "positional"
+          },
+          "remove": {
+            "kind": "switch",
+            "spellings": [
+              "--rm"
+            ]
+          },
+          "budget": {
+            "kind": "flag",
+            "spellings": [
+              "--budget"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "people.agentGroups",
+      "summary": "What the owner's turn of an agent does in a group with someone who lacks the agent: `keep` (the default) runs it at the owner's level, shaped as a room's turn, `drop` narrows it to the room's reader answer. With no value, says what it is now. Owner only.",
+      "params": [
+        {
+          "name": "agent",
+          "summary": "The agent.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "summary": "`keep` or `drop`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "agent-groups"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "agent": {
+            "kind": "positional"
+          },
+          "value": {
+            "kind": "positional"
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
       "name": "people.budgets",
       "summary": "A monthly budget in dollars for each person on an agent, as `kith-auth budgets AGENT --json` has them (null for none; the `*` row is left out). A budget is set or cleared with `people.grant --budget` (an empty one clears it).",
       "params": [
@@ -7734,7 +7987,7 @@
     },
     {
       "name": "people.secretSet",
-      "summary": "Record that `kith-auth set` stored the keys of a profile in the Keychain: the profile `<service>/<account>` now reads each named variable from `keychain:kith/<profile>#VAR`, and with `--grant` the agent may use the profile. The core gets the variable NAMES only, never a value: the Keychain item is written first, so a crash leaves an orphan item and never a grant without one. A name the service does not declare, a profile that is not `<service>/<account>`, and a caller who is not the owner are refused. A new profile's owner is the owner's id for a personal service, none for a shared one; an existing profile keeps its owner, `*` and the people it is lent to. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+      "summary": "Record that `kith-auth set` stored the keys of a profile in the Keychain: the profile `<service>/<account>` now reads each named variable from `keychain:kith/<profile>#VAR`, and with `--grant` the agent may use the profile. The core gets the variable NAMES only, never a value: the Keychain item is written first, so a crash leaves an orphan item and never a grant without one. A name the service does not declare, a profile that is not `<service>/<account>`, a profile (or its connector) that is being deleted (`people.secretClose`), and a caller who is not the owner are refused. A new profile's owner is the owner's id for a personal service, none for a shared one; an existing profile keeps its owner, `*` and the people it is lent to. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
       "params": [
         {
           "name": "profile",
@@ -7756,8 +8009,27 @@
           }
         },
         {
+          "name": "opRefs",
+          "summary": "Variables that read a 1Password reference instead of a Keychain item: `{VAR: \"op://vault/item/field\"}`, recorded as `op:op://vault/item/field` (read by `op read` when a run starts, with the token of the profile `onepassword/default`). Each is `op://` and three or four non-empty parts with no whitespace, at most 512 bytes; a variable is in `vars` or here, not both, and `vars` may be empty when this is set. A pointer, not a value: nothing goes to the Keychain, and a variable that was a Keychain one leaves its item until the account is deleted. The incarnation rules of `inc` apply as for `vars`.",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
           "name": "grant",
           "summary": "Also let this agent use the profile for the service.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "inc",
+          "summary": "The incarnation (8 to 64 lowercase hex digits, one the core has never seen) these values were written for. When sent, each reference is recorded as `keychain:kith/<profile>@<inc>#VAR`, so the caller wrote the Keychain item under that name. A profile that exists must still be that incarnation, or the call is refused; a new profile takes it. A set that sends none writes the plain reference (incarnation `0`) and is refused for a profile that has one. The answer carries the profile's incarnation as `inc`.",
           "required": false,
           "schema": {
             "type": "string"
@@ -7833,11 +8105,17 @@
           "vars": {
             "kind": "caller"
           },
+          "opRefs": {
+            "kind": "caller"
+          },
           "grant": {
             "kind": "flag",
             "spellings": [
               "--grant"
             ]
+          },
+          "inc": {
+            "kind": "caller"
           },
           "dies": {
             "kind": "switch",
@@ -7865,7 +8143,7 @@
     },
     {
       "name": "people.secretGrant",
-      "summary": "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. With `ifHave` (what `connect` saw) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+      "summary": "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` (or `ifHave`, the older check) a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
       "params": [
         {
           "name": "agents",
@@ -7916,6 +8194,17 @@
               "items": {
                 "type": "string"
               }
+            }
+          }
+        },
+        {
+          "name": "ifRev",
+          "summary": "Per agent, the revision of its grant row for the service when the caller looked (`grant_revs` of `people.secretsView`, 0 for a row never written); a different one now is refused.",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
             }
           }
         },
@@ -8001,6 +8290,9 @@
           "ifHave": {
             "kind": "caller"
           },
+          "ifRev": {
+            "kind": "caller"
+          },
           "dies": {
             "kind": "switch",
             "spellings": [
@@ -8059,6 +8351,14 @@
           "required": false,
           "schema": {
             "type": "boolean"
+          }
+        },
+        {
+          "name": "ifRev",
+          "summary": "The revision of the agent's grant row for the service when the caller looked; a different one now is refused.",
+          "required": false,
+          "schema": {
+            "type": "integer"
           }
         },
         {
@@ -8142,6 +8442,9 @@
             "spellings": [
               "--drop-host-profiles"
             ]
+          },
+          "ifRev": {
+            "kind": "caller"
           },
           "dies": {
             "kind": "switch",
@@ -8635,6 +8938,374 @@
             "spellings": [
               "--browser"
             ]
+          },
+          "dies": {
+            "kind": "switch",
+            "spellings": [
+              "--dies"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "people.secretClose",
+      "summary": "Step one of deleting a connector account or removing a connector (connectors plan, section 7.4): marks the account (`profile`, `<service>/<account>`) or the whole connector (`service`) closing and drops every grant naming it, in one transaction. While the mark holds, a grant, a re-point or a set on it is refused. The answer carries the incarnation marked (`inc`), or each account's (`accounts`). Asking again for what is marked answers the same, so a delete that crashed resumes here; an account that is gone is refused (`no profile`). It narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+      "params": [
+        {
+          "name": "profile",
+          "summary": "The account, `<service>/<account>`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "service",
+          "summary": "The connector.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "accounts",
+          "summary": "With `service`: the accounts (profile to incarnation) the caller looked at. A connector whose accounts are others now (it was removed and reinstalled) is refused and nothing is marked.",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "dies",
+          "summary": "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "secret-close"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "profile": {
+            "kind": "flag",
+            "spellings": [
+              "--profile"
+            ]
+          },
+          "service": {
+            "kind": "flag",
+            "spellings": [
+              "--service"
+            ]
+          },
+          "accounts": {
+            "kind": "caller"
+          },
+          "dies": {
+            "kind": "switch",
+            "spellings": [
+              "--dies"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "people.secretDrop",
+      "summary": "The later step of a delete (connectors plan, section 7.4), run after the caller has deleted the values (Keychain items, the sign-in slot): removes the account's refs (`profile`), or every account of the connector (`service`), and the grants naming them again. It acts only while the mark of `people.secretClose` holds, and for an account only while it is still the incarnation marked (`inc`, when named); otherwise nothing is dropped and the call is refused. An account's mark goes with it, so a re-made account is a new incarnation with no grants and no mark. A connector's mark stays until `people.secretReopen`. It narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+      "params": [
+        {
+          "name": "profile",
+          "summary": "The account, `<service>/<account>`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "service",
+          "summary": "The connector.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "inc",
+          "summary": "The incarnation `people.secretClose` answered for the account; a different one now is refused.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "dies",
+          "summary": "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "secret-drop"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "profile": {
+            "kind": "flag",
+            "spellings": [
+              "--profile"
+            ]
+          },
+          "service": {
+            "kind": "flag",
+            "spellings": [
+              "--service"
+            ]
+          },
+          "inc": {
+            "kind": "caller"
+          },
+          "dies": {
+            "kind": "switch",
+            "spellings": [
+              "--dies"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          },
+          "viaSwitch": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "people.secretReopen",
+      "summary": "Ends a connector's closing mark once its accounts are gone, for a reinstall (connectors plan, section 7.4). Refused while an account of the connector is left, so the order mark, drop, reopen cannot be skipped. Asking when no mark is there changes nothing. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+      "params": [
+        {
+          "name": "service",
+          "summary": "The connector.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "dies",
+          "summary": "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "viaSwitch",
+          "summary": "Set by a host that sent this write because authority is switched; refused unless it still is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "people",
+          "secret-reopen"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "service": {
+            "kind": "positional"
           },
           "dies": {
             "kind": "switch",
@@ -11836,7 +12507,7 @@
     },
     {
       "name": "schedule.put",
-      "summary": "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). The cron is checked as the fire reads it; `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
+      "summary": "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once|webhook|event, ...}` as `schedule.preview` takes it). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. A webhook or event job also gets a `hook` (`h` and 26 lowercase base32 characters, kept when the job is replaced, so its URL survives edits) and a key, minted here (see `schedule.key`); such a job can't be made for a `person`. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
       "params": [
         {
           "name": "agent",
@@ -11848,11 +12519,25 @@
         },
         {
           "name": "cron",
-          "summary": "Five cron fields, or @hourly, @daily, @weekly, @monthly.",
-          "required": true,
+          "summary": "Five cron fields, or @hourly, @daily, @weekly, @monthly. Give this or `trigger`.",
+          "required": false,
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "tz",
+          "summary": "With `cron`: an IANA zone, or `local` (the default) to follow the Mac.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "trigger",
+          "summary": "Instead of `cron`: `{type: cron, expr, tz?}`, `{type: interval, every}` (seconds), `{type: once, at}` (ms since the epoch, in the future), `{type: webhook}` or `{type: event, source, event, filters?}`.",
+          "required": false,
+          "schema": {}
         },
         {
           "name": "task",
@@ -11868,6 +12553,22 @@
           "required": false,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "name": "name",
+          "summary": "A label for the job (at most 200 characters).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "timeout",
+          "summary": "The most a run may take, in whole seconds (1 to 86400).",
+          "required": false,
+          "schema": {
+            "type": "integer"
           }
         },
         {
@@ -11926,10 +12627,22 @@
           "cron": {
             "kind": "positional"
           },
+          "tz": {
+            "kind": "positional"
+          },
+          "trigger": {
+            "kind": "positional"
+          },
           "task": {
             "kind": "positional"
           },
           "id": {
+            "kind": "positional"
+          },
+          "name": {
+            "kind": "positional"
+          },
+          "timeout": {
             "kind": "positional"
           },
           "model": {
@@ -12056,8 +12769,8 @@
       }
     },
     {
-      "name": "schedule.fire",
-      "summary": "A webhook or event delivery for one job: checks the job's key (`Authorization: Bearer` or a GitHub-style `X-Hub-Signature-256` HMAC of the exact body, the key read from the secrets lane), the event against the job's trigger and filters, then fires through the same transaction as `schedule.runNow` with the slot `event:<hash of the delivery id>`, so a redelivery fires at most once. Answers `fired`, `busy` (retry), `ignored`, `ping`, `refused` (`unauthorized`, `paused`, `gone`, `invalid`) or what an earlier delivery of the same id decided. The body is UTF-8 text: the listener refuses a body that is not as `invalid` and never converts it lossily (a replaced byte would make a correct signature fail). The host calls it as itself with the real sender in `caller`; `caller` is only echoed in the answer, never used to decide anything, and M4-5 stores it with the fire row.",
+      "name": "schedule.key",
+      "summary": "The webhook key of a job that takes deliveries (`kith schedule key`), minted when it has none. Answers `{ok, agent, id, hook, key, rotated}`. The cloud holds one key per hook and a hook can name several jobs (a routine imported with several delivery triggers), so every job that shares the hook keeps the same key: without `rotate` a job that differs is repaired by copying the first job's key (file order); with `rotate` a new key replaces all of them in one transaction. Rotating drops the deliveries the cloud queued under the old key, and every sender must use the new one. The owner's: refused when `person` is set (a guest's run).",
       "params": [
         {
           "name": "agent",
@@ -12071,6 +12784,121 @@
           "name": "id",
           "summary": "The job.",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "rotate",
+          "summary": "Replace the key with a new one.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "person",
+          "summary": "Who is asking (the caller's person); any value refuses, only the owner reads a key.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "agent": {
+            "kind": "positional"
+          },
+          "id": {
+            "kind": "positional"
+          },
+          "rotate": {
+            "kind": "positional"
+          },
+          "person": {
+            "kind": "positional"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "schedule.hooks",
+      "summary": "The hooks the cloud must know: `{id, key, enabled}` for every hook of this Mac's jobs that takes deliveries and has a key (`enabled` is on while one of its jobs is not paused; another Mac's jobs and a hook with no key are left out). Answers `{rev, changed, hooks?, problems}`. `rev` is a digest of the hooks, whether they are on and the sealed bytes of their records (never a key), so a rotation, a pause or a repair changes it with no vault read; given `since` equal to it the answer is `{rev, changed: false, problems}` and no key is read. `problems` names a hook two agents use (deliveries to it are refused), a job with no key, and a job whose key differs from its hook's first job (that job's key is the one published). Refused, with `unknown` in its words, when the vault is closed, the agents folder is not mounted or a jobs.json cannot be read: never an empty list, which would unpublish every hook.",
+      "params": [
+        {
+          "name": "since",
+          "summary": "The `rev` the caller holds.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "since": {
+            "kind": "positional"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "schedule.fire",
+      "summary": "A webhook or event delivery for one job: checks the job's key (`Authorization: Bearer` or a GitHub-style `X-Hub-Signature-256` HMAC of the exact body, the key read from the secrets lane), the event against the job's trigger and filters, then fires through the same transaction as `schedule.runNow` with the slot `event:<hash of the delivery id>`, so a redelivery fires at most once. Answers `fired`, `busy` (retry), `ignored`, `ping`, `refused` (`unauthorized`, `paused`, `gone`, `invalid`) or what an earlier delivery of the same id decided. The body is UTF-8 text: the listener refuses a body that is not as `invalid` and never converts it lossily (a replaced byte would make a correct signature fail). The host calls it as itself with the real sender in `caller`; `caller` is only echoed in the answer, never used to decide anything, and M4-5 stores it with the fire row.",
+      "params": [
+        {
+          "name": "agent",
+          "summary": "The agent. With `id`, in place of `hook`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "summary": "The job.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "hook",
+          "summary": "In place of `agent` and `id`: the hook id the URL carries. The jobs it names are tried in file order and the first answer that is not `ignored` is the answer; a hook no job has, or two agents have, is `unauthorized`.",
+          "required": false,
           "schema": {
             "type": "string"
           }
@@ -12124,6 +12952,9 @@
             "kind": "positional"
           },
           "id": {
+            "kind": "positional"
+          },
+          "hook": {
             "kind": "positional"
           },
           "headers": {
