@@ -115,14 +115,21 @@ private final class Listener: @unchecked Sendable {
 }
 
 /// A render that never answers is given up on at the limit, without needing WebKit.
+/// No wall-clock bound on the call: this suite runs on the main actor beside the others, and on a loaded CI simulator
+/// the wait for the main thread alone took 28-48 s. What proves the limit is that the 120 s body never got to finish.
 @MainActor @Suite struct MermaidRendererTimeoutTests {
     @Test func aStuckRenderReturnsTheFallbackAtTheLimit() async {
-        let started = ContinuousClock.now
+        let body = Finished()
         let result = await MermaidRenderer.bounded(.milliseconds(200), fallback: "gave up") {
             try? await Task.sleep(for: .seconds(120))
+            body.done = true
             return "finished"
         }
         #expect(result == "gave up")
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(!body.done)
     }
+}
+
+@MainActor private final class Finished {
+    var done = false
 }

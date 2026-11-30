@@ -141,7 +141,7 @@ private func waitFor(_ states: AsyncStream<LinkState>, _ match: (LinkState) -> B
     return nil
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: LabelFamily.allCases)
+@Test(.timeLimit(.minutes(3)), arguments: LabelFamily.allCases)
 func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws {
     let (dial, sockets) = fakeDialer()
     var computer = Vectors.load(family).computer
@@ -223,7 +223,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func changedHostIdentityIsNotRetried() async throws {
+@Test(.timeLimit(.minutes(3))) func changedHostIdentityIsNotRetried() async throws {
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
@@ -232,18 +232,21 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     var it = sockets.makeAsyncIterator()
     var host = HostSide(try #require(await it.next()))
     try await host.accept(hostKey: Curve25519.Signing.PrivateKey())
-    #expect(await t.settled(within: .seconds(5)) == .unauthorized(ChannelTransport.identityChanged))
+    #expect(await t.settled(within: .seconds(30)) == .unauthorized(ChannelTransport.identityChanged))
     await t.shutdown()
 }
 
-@Test(.timeLimit(.minutes(1))) func directRejectFallsBackToTheRelay() async throws {
+/// The direct budget is long so that the reject, not the budget running out on a loaded CI simulator, is what sends
+/// the transport to the relay. The screen route is asked once the relay is dialed (still connecting): its own 20 s
+/// limit used to start before the direct attempt and ran out while the test process stalled (seen 46-56 s on CI).
+@Test(.timeLimit(.minutes(3))) func directRejectFallsBackToTheRelay() async throws {
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://192.168.1.20:19222"]
     computer.cloud = URL(string: "https://cloud.example.dev")
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial,
+                             directBudget: .seconds(120), watchesNetwork: false)
     await t.start()
-    let screenRoute = Task { try await t.screenRelayRequired() }
     var it = sockets.makeAsyncIterator()
     // Some other host now answers at the saved LAN address; its reject isn't signed.
     let stranger = HostSide(try #require(await it.next()))
@@ -251,10 +254,11 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     await stranger.push(["t": "reject", "code": "unauthorized"])
     let socket = try #require(await it.next())
     guard case .relay = socket.endpoint else { Issue.record("expected the relay"); return }
+    let screenRoute = Task { try await t.screenRelayRequired() }
     var relay = HostSide(socket)
     await relay.push(["t": "presence", "online": true, "lastSeenAt": NSNull()])
     try await relay.accept()
-    #expect(await t.settled(within: .seconds(5)) == .ready(.relay))
+    #expect(await t.settled(within: .seconds(30)) == .ready(.relay))
     #expect(try await screenRoute.value)
     #expect(await !t.isStopped)
     await t.shutdown()

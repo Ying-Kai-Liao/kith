@@ -47,9 +47,15 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     #expect(store.bots["dex"] != nil && store.bots["live"] != nil)
     #expect(store.rev == 77)
     // What is saved next is the whole cached chat (a "sending" message is not kept on disk), not a shortened one.
+    // The store never connects, so after BotStore.actionPatience (20 s) the send fails, and a failed message is kept
+    // on purpose: a CI stall that long once made this 6. Hence the cached ids and the local one are checked apart.
     store.saveCache()
     let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-    #expect((saved?["entries"] as? [Any])?.count == 5)
+    let entries = saved?["entries"] as? [[String: Any]] ?? []
+    let ids = entries.compactMap { $0["id"] as? String }
+    #expect(ids.filter { !$0.hasPrefix("local-") } == ["e1", "e2", "e3", "e4", "e5"])
+    let keptLocal = entries.filter { ($0["id"] as? String)?.hasPrefix("local-") == true }
+    #expect(keptLocal.allSatisfy { ($0["data"] as? [String: Any])?["status"] as? String != "sending" })
 }
 
 @MainActor @Test func queuedMessagesInTheFileAreCheckedAfterItIsRead() async throws {
