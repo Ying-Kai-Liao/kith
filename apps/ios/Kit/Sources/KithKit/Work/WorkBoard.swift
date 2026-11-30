@@ -3,31 +3,32 @@ import Foundation
 /// What one computer lists, as the board reads it.
 public struct WorkSnapshot: Sendable {
     public var computerId: ComputerID
-    public var items: [WorkItem]
-    public var doneThisWeek: [String: Int]
-    public var earlier: [String: Int]
+    public var topics: [WorkTopic]
+    public var counts: WorkCounts
 
-    public init(computerId: ComputerID, items: [WorkItem], doneThisWeek: [String: Int] = [:], earlier: [String: Int] = [:]) {
+    public init(computerId: ComputerID, topics: [WorkTopic], counts: WorkCounts = WorkCounts()) {
         self.computerId = computerId
-        self.items = items
-        self.doneThisWeek = doneThisWeek
-        self.earlier = earlier
+        self.topics = topics
+        self.counts = counts
     }
 }
 
-/// An item and the computer it came from. Two computers can use the same item id: they are two rows.
+/// A topic and the computer it came from. Two computers can use the same topic id: they are two rows.
 public struct WorkEntry: Identifiable, Sendable, Hashable {
     public var computerId: ComputerID
-    public var item: WorkItem
-    public var id: String { "\(computerId)|\(item.id)" }
+    public var topic: WorkTopic
+    public var id: String { "\(computerId)|\(topic.id)" }
 }
 
-/// Home's section: one project (or "Not in a project") with its open items.
+/// Home's section: one project (or "Not in a project") with its newest topics.
 public struct WorkSection: Identifiable, Sendable, Hashable {
-    /// "" for the items that are in no project.
+    /// "" for the topics that are in no project.
     public var projectId: String
     public var name: String
+    /// At most `WorkBoard.homeLimit`, open asks first, then newest.
     public var entries: [WorkEntry]
+    /// All the project's topics, for "N topics".
+    public var total: Int
     public var id: String { projectId }
     public var inProject: Bool { !projectId.isEmpty }
 }
@@ -36,115 +37,128 @@ public struct WorkSection: Identifiable, Sendable, Hashable {
 public struct WorkGroup: Identifiable, Sendable, Hashable {
     public enum Kind: String, Sendable, CaseIterable {
         case yourTurn = "Your turn"
-        case moving = "Moving"
-        case waiting = "Waiting"
-        case quiet = "Quiet"
-        case doneThisWeek = "Done this week"
-        case doneThisMonth = "Done this month"
+        case lastThreeDays = "Last 3 days"
+        case earlier = "Earlier"
+        /// The one group a search leaves.
+        case matching = "Topics matching"
     }
 
     public var kind: Kind
     public var entries: [WorkEntry]
+    /// What the section is called: "Earlier · 4", "Topics matching “x”".
+    public var title: String
     public var id: String { kind.rawValue }
-    public var title: String { kind.rawValue }
 }
 
-/// A project page: its groups (empty ones left out) and how many older items there are.
+/// A project page: its groups (empty ones left out).
 public struct WorkProjectPage: Sendable, Hashable {
     public var projectId: String
     public var name: String
     public var groups: [WorkGroup]
-    public var earlier: Int
+    public var total: Int
+
+    /// How many rows the groups hold together.
+    public var shown: Int { groups.reduce(0) { $0 + $1.entries.count } }
+
+    /// The first `limit` rows, in group order; a group left with none is dropped. Titles keep their full counts.
+    public func limited(_ limit: Int) -> WorkProjectPage {
+        var left = limit
+        var kept: [WorkGroup] = []
+        for var g in groups where left > 0 {
+            g.entries = Array(g.entries.prefix(left))
+            left -= g.entries.count
+            kept.append(g)
+        }
+        var page = self
+        page.groups = kept
+        return page
+    }
+}
+
+/// Home's footer: what the host left out, summed over every computer.
+public struct WorkNotShown: Sendable, Hashable {
+    public var agentRuns: Int
+    public var smallChats: Int
+    public var isEmpty: Bool { agentRuns == 0 && smallChats == 0 }
 }
 
 /// Merges every computer's Work into Home's sections and the project pages. Pure, so it is tested without a screen.
 public enum WorkBoard {
     public static let noProjectName = "Not in a project"
+    public static let homeLimit = 6
+    /// Rows on a project page before "Load more topics", and how many each press adds.
+    public static let pageSize = 12
     static let day: Int64 = 86_400_000
 
-    private static func rank(_ s: WorkState) -> Int {
-        switch s {
-        case .yourTurn: 0
-        case .moving: 1
-        case .waiting: 2
-        case .quiet: 3
-        case .done, .dropped: 4
-        }
-    }
-
     private static func entries(_ snapshots: [WorkSnapshot]) -> [WorkEntry] {
-        snapshots.flatMap { snap in snap.items.map { WorkEntry(computerId: snap.computerId, item: $0) } }
+        snapshots.flatMap { snap in snap.topics.map { WorkEntry(computerId: snap.computerId, topic: $0) } }
     }
 
-    /// Newest first; the id breaks a tie so the order never flickers between refreshes.
-    private static func newestFirst(_ a: WorkEntry, _ b: WorkEntry) -> Bool {
-        a.item.updatedAt != b.item.updatedAt ? a.item.updatedAt > b.item.updatedAt : a.id < b.id
+    /// Open asks first, then newest; the id breaks a tie so the order never flickers between refreshes.
+    private static func askFirstNewest(_ a: WorkEntry, _ b: WorkEntry) -> Bool {
+        if a.topic.isYourTurn != b.topic.isYourTurn { return a.topic.isYourTurn }
+        return a.topic.updatedAt != b.topic.updatedAt ? a.topic.updatedAt > b.topic.updatedAt : a.id < b.id
     }
 
-    /// Sections with a your-turn item first, then with a moving one, then by newest update; "Not in a project" last.
-    /// Each lists only your turn, moving and waiting, in that order.
+    /// A section per project, the ones with an open ask first, then newest; "Not in a project" last. Each lists up to
+    /// six topics, open asks first, then newest.
     public static func home(_ snapshots: [WorkSnapshot]) -> [WorkSection] {
         var byProject: [String: (name: String, entries: [WorkEntry])] = [:]
         var order: [String] = []
-        for e in entries(snapshots) where e.item.state.isOnHome {
-            let pid = e.item.project?.id ?? ""
+        for e in entries(snapshots) {
+            let pid = e.topic.project?.id ?? ""
             if byProject[pid] == nil {
-                byProject[pid] = (e.item.project?.name ?? noProjectName, [])
+                byProject[pid] = (e.topic.project?.name ?? noProjectName, [])
                 order.append(pid)
             }
             byProject[pid]?.entries.append(e)
         }
         let sections = order.map { pid -> WorkSection in
             let held = byProject[pid]!
-            let sorted = held.entries.sorted {
-                let (a, b) = (rank($0.item.state), rank($1.item.state))
-                return a != b ? a < b : newestFirst($0, $1)
-            }
-            return WorkSection(projectId: pid, name: held.name, entries: sorted)
+            let sorted = held.entries.sorted(by: askFirstNewest)
+            return WorkSection(projectId: pid, name: held.name, entries: Array(sorted.prefix(homeLimit)), total: sorted.count)
         }
-        func tier(_ s: WorkSection) -> Int {
-            if s.entries.contains(where: { $0.item.state == .yourTurn }) { return 0 }
-            return s.entries.contains(where: { $0.item.state == .moving }) ? 1 : 2
-        }
-        func newest(_ s: WorkSection) -> Int64 { s.entries.map(\.item.updatedAt).max() ?? 0 }
+        func hasAsk(_ s: WorkSection) -> Bool { s.entries.first?.topic.isYourTurn ?? false }
+        func newest(_ s: WorkSection) -> Int64 { s.entries.map(\.topic.updatedAt).max() ?? 0 }
         return sections.sorted {
             if $0.inProject != $1.inProject { return $0.inProject }
-            let (a, b) = (tier($0), tier($1))
-            if a != b { return a < b }
+            if hasAsk($0) != hasAsk($1) { return hasAsk($0) }
             return newest($0) != newest($1) ? newest($0) > newest($1) : $0.name < $1.name
         }
     }
 
-    /// "Done this week · N": every computer's count, every project.
-    public static func doneThisWeek(_ snapshots: [WorkSnapshot]) -> Int {
-        snapshots.reduce(0) { $0 + $1.doneThisWeek.values.reduce(0, +) }
+    /// "Not shown": every computer's agent runs without you and small chats; nil when both are zero.
+    public static func notShown(_ snapshots: [WorkSnapshot]) -> WorkNotShown? {
+        let n = WorkNotShown(agentRuns: snapshots.reduce(0) { $0 + $1.counts.agentRunsWithoutYou },
+                             smallChats: snapshots.reduce(0) { $0 + $1.counts.smallChats })
+        return n.isEmpty ? nil : n
     }
 
-    /// The project's page. Done items show for a month, finished within the last week under "Done this week"; older
-    /// ones are only counted in `earlier`.
-    public static func project(_ projectId: String, _ snapshots: [WorkSnapshot], now: Date = .now) -> WorkProjectPage {
+    /// The project's page: topics with an ask, then the rest from the last three days, then everything older. A stale
+    /// ask is not an ask. A search keeps the topics whose title, ask or project name contain it, in one group.
+    public static func project(_ projectId: String, _ snapshots: [WorkSnapshot], now: Date = .now, query: String = "") -> WorkProjectPage {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        let mine = entries(snapshots).filter { ($0.item.project?.id ?? "") == projectId }
-        let name = mine.compactMap(\.item.project?.name).first ?? noProjectName
-        func finished(_ e: WorkEntry) -> Int64 { e.item.doneAt ?? e.item.updatedAt }
-        func group(_ kind: WorkGroup.Kind, _ keep: (WorkEntry) -> Bool) -> WorkGroup {
-            let done = kind == .doneThisWeek || kind == .doneThisMonth
-            let sorted = mine.filter(keep).sorted { a, b in
-                if done { return finished(a) != finished(b) ? finished(a) > finished(b) : a.id < b.id }
-                return newestFirst(a, b)
-            }
-            return WorkGroup(kind: kind, entries: sorted)
+        let mine = entries(snapshots).filter { ($0.topic.project?.id ?? "") == projectId }
+        let name = mine.compactMap(\.topic.project?.name).first ?? noProjectName
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            let hits = mine.filter { e in
+                [e.topic.title, e.topic.ask?.text ?? "", e.topic.project?.name ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }
+            }.sorted(by: askFirstNewest)
+            let groups = hits.isEmpty ? [] : [WorkGroup(kind: .matching, entries: hits, title: "Topics matching “\(q)”")]
+            return WorkProjectPage(projectId: projectId, name: name, groups: groups, total: mine.count)
         }
+        func group(_ kind: WorkGroup.Kind, _ keep: (WorkEntry) -> Bool) -> WorkGroup {
+            let held = mine.filter(keep).sorted(by: askFirstNewest)
+            return WorkGroup(kind: kind, entries: held, title: kind == .earlier ? "Earlier · \(held.count)" : kind.rawValue)
+        }
+        func recent(_ e: WorkEntry) -> Bool { nowMs - e.topic.updatedAt < 3 * day }
         let groups = [
-            group(.yourTurn) { $0.item.state == .yourTurn },
-            group(.moving) { $0.item.state == .moving },
-            group(.waiting) { $0.item.state == .waiting },
-            group(.quiet) { $0.item.state == .quiet },
-            group(.doneThisWeek) { $0.item.state.isFinished && nowMs - finished($0) < 7 * day },
-            group(.doneThisMonth) { $0.item.state.isFinished && nowMs - finished($0) >= 7 * day && nowMs - finished($0) < 30 * day },
+            group(.yourTurn) { $0.topic.isYourTurn },
+            group(.lastThreeDays) { !$0.topic.isYourTurn && recent($0) },
+            group(.earlier) { !$0.topic.isYourTurn && !recent($0) },
         ].filter { !$0.entries.isEmpty }
-        let older = snapshots.reduce(0) { $0 + ($1.earlier[projectId] ?? 0) }
-        return WorkProjectPage(projectId: projectId, name: name, groups: groups, earlier: older)
+        return WorkProjectPage(projectId: projectId, name: name, groups: groups, total: mine.count)
     }
 }
 
@@ -160,14 +174,5 @@ public enum WorkTime {
         case ..<(14 * 86_400): return "\(seconds / 86_400)d"
         default: return "\(seconds / (7 * 86_400)) wk"
         }
-    }
-
-    /// A finished item's date: the weekday inside the last week, else "Oct 28".
-    public static func day(_ ms: Int64, now: Date = .now) -> String {
-        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
-        let f = DateFormatter()
-        f.locale = .current
-        f.setLocalizedDateFormatFromTemplate(now.timeIntervalSince(date) < 6 * 86_400 ? "EEE" : "MMMd")
-        return f.string(from: date)
     }
 }

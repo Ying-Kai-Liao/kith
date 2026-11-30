@@ -10,6 +10,7 @@
 import { b64url, concat, fromB64url, randomId, sha256, utf8, verifyEd25519 } from "../auth";
 import { ApiError, body, device, host, notify, str, user, type Ctx } from "./common";
 import type { Env } from "../index";
+import { fillProfiles } from "../profile";
 import { pushPersonChat, type PushTarget } from "../push";
 import type {
   Contact,
@@ -125,19 +126,29 @@ export async function listContacts(c: Ctx): Promise<Responses["listContacts"]> {
   const u = await user(c);
   await device(c, u.userId);
   const { results } = await c.env.DB.prepare(
-    `SELECT k.*, a.name AS other_name, a.email AS other_email,
+    `SELECT k.*, a.name AS other_name, a.email AS other_email, a.profile_checked_at AS other_checked,
        EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = k.inviter_user_id AND r.user_id = a.user_id) AS has_row
      FROM contacts k
      JOIN accounts a ON a.user_id = CASE WHEN k.user_lo = ?1 THEN k.user_hi ELSE k.user_lo END
      WHERE k.user_lo = ?1 OR k.user_hi = ?1 ORDER BY k.created_at, k.contact_id`,
   )
     .bind(u.userId)
-    .all<ContactRow & { other_name: string | null; other_email: string | null; has_row: number }>();
+    .all<ContactRow & { other_name: string | null; other_email: string | null; other_checked: number | null; has_row: number }>();
+  // Names the sign-in token never carried: ask Clerk for a few of them now (once each), the rest on later lists.
+  const filled = await fillProfiles(
+    c.env,
+    c.now,
+    results.filter((k) => (k.other_name === null || k.other_email === null) && k.other_checked === null).map((k) => other(k, u.userId)),
+  );
   const contacts: Contact[] = [];
   for (const k of results) {
     contacts.push({
       contactId: k.contact_id,
-      other: { userId: other(k, u.userId), name: k.other_name, email: k.other_email },
+      other: {
+        userId: other(k, u.userId),
+        name: k.other_name ?? filled.get(other(k, u.userId))?.name ?? null,
+        email: k.other_email ?? filled.get(other(k, u.userId))?.email ?? null,
+      },
       role: k.inviter_user_id === u.userId ? "inviter" : "invitee",
       epoch: k.epoch,
       base: k.base,

@@ -150,6 +150,7 @@ private struct DebugHooks: ViewModifier {
             // Design token gallery for screenshots: launch with -kithTokenGallery.
             if ProcessInfo.processInfo.arguments.contains("-kithTokenGallery") { KithTokenGallery() }
             if ProcessInfo.processInfo.arguments.contains("-kithComponentGallery") { KithComponentGallery() }
+            if DemoScreens.name == "page-kit" { PageKitGallery() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
@@ -413,6 +414,9 @@ final class AppStore {
         case "bot":
             guard let ref = storage.reference(from: url), accounts.store(for: ref.computerId) != nil else { return }
             openBot(ref)
+        case "crew", "chat":
+            // The Chat page is home: closing the open chat lands on it (the tab state lives in RootView).
+            accounts.selection = nil
         case "plugins":
             accounts.selection = nil
             marketplace = currentStore?.computer.id
