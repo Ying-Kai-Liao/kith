@@ -133,23 +133,3 @@ export function StatusDot({ bot }: { bot: Pick<IslandBot, 'status'> }) {
 
 /** The shortcut on an approval button. */
 export const KeyHint = ({ keys }: { keys: string }) => <span aria-hidden className="island-key">{keys}</span>
-
-/** A ticker row's icon for the tool's kind. */
-export function stepIcon(kind: string) {
-  switch (kind) {
-    case 'execute':
-      return 'terminal'
-    case 'edit':
-    case 'delete':
-    case 'move':
-      return 'pencil'
-    case 'read':
-      return 'doc.text'
-    case 'search':
-      return 'magnifyingglass'
-    case 'fetch':
-      return 'globe'
-    default:
-      return 'ellipsis'
-  }
-}

@@ -22,7 +22,7 @@ import { TopicCard } from './TopicCard'
 import { TaskCard } from './TaskCard'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
-import { ChatRow, lateQuoteOf, StepsRow, TimeSeparator, WorkingIndicator } from './ChatRows'
+import { ChatRow, lateQuoteOf, TimeSeparator, WorkingIndicator } from './ChatRows'
 import { AddToRoomSheet } from './AddToRoomSheet'
 import { AddPersonSheet } from './AddPersonSheet'
 import type { PersonPreset } from './RoomPeople'
@@ -34,7 +34,6 @@ import { isOpen } from '@shared/conversation'
 import { botGuestsFor } from '../../store/bot-guests-store'
 import { ChatSidePanel } from './ChatSidePanel'
 import { DetailsPanel, type DetailsTab } from './DetailsPanel'
-import { TraceView } from './TraceView'
 import { useReading } from './reading'
 import { PlaceFolderControl } from '../bots/PlaceFolderPicker'
 import { GroupEditorView } from '../bots/GroupEditorView'
@@ -58,7 +57,6 @@ const WIDE = 680
 export const ThreadView = memo(function ThreadView({ botId }: { botId: string }) {
   const store = useStore()
   const bot = store.bots.get(botId) ?? null
-  const [showTrace, setShowTrace] = useState(false)
   // A conversation opened from elsewhere (the bot detail, a notification): the chat scrolls to its first message.
   const [focusId, setFocusId] = useState<string | null>(null)
   const [botChat, setBotChat] = useState<string | null>(null)
@@ -164,7 +162,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
     [toggleDetails],
   )
 
-  const openTrace = useCallback(() => setShowTrace(true), [])
   // The bot detail opens a conversation: the chat, at that message.
   useEffect(() => {
     const want = store.pendingThread
@@ -269,7 +266,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
         {roomClosed ? (
           <RoomClosed name={store.closedRoomNames.get(botId) ?? 'this room'} back={() => store.setSelection(null)} />
         ) : (
-          <Transcript botId={botId} focusId={focusId} openTrace={openTrace} openRoutine={presentRoutine} openBotChat={setBotChat} />
+          <Transcript botId={botId} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
         )}
         <div className="composer-dock" ref={dock} hidden={roomClosed}>
           <div className="composer-fade" />
@@ -314,9 +311,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
       </Sheet>
       <Sheet open={botChat !== null} onClose={() => setBotChat(null)} width={620} height={560}>
         {botChat ? <BotConversationView botId={botId} peerId={botChat} /> : null}
-      </Sheet>
-      <Sheet open={showTrace} onClose={() => setShowTrace(false)} width={620} height={560}>
-        <TraceView botId={botId} />
       </Sheet>
       <Sheet open={templateDraft !== null} onClose={() => setTemplateDraft(null)}>
         {templateDraft ? <BotTemplateView draft={templateDraft} /> : null}
@@ -379,7 +373,7 @@ const showComputer = () => window.dispatchEvent(new Event(SHOW_COMPUTER_EVENT))
 /** The messages: every loaded message, brought to the newest as it changes while the reader is at the bottom. */
 const PAGE = 40
 
-const Transcript = memo(function Transcript({ botId, focusId, openTrace, openRoutine, openBotChat }: { botId: string; focusId: string | null; openTrace: () => void; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
+const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openBotChat }: { botId: string; focusId: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
   const store = useStore()
   const bot = store.bots.get(botId) ?? null
   // The turn at work, wherever it runs (the chat, a task, a thread): one indicator at the end.
@@ -528,7 +522,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openTrace, openRou
           {items.length === 0 && bot ? <div className="transcript-intro">{isGroup(bot) ? <GroupIntroCard group={bot} /> : <IntroCard bot={bot} />}</div> : null}
           {items.map((item) => (
             <div key={item.id} data-item={item.id} className={arrivals.has(item.id) ? rowIn(item) : undefined}>
-              <Row item={item} chat={bot} focusId={focusId} openTrace={openTrace} openRoutine={openRoutine} openBotChat={openBotChat} />
+              <Row item={item} chat={bot} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />
             </div>
           ))}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
@@ -616,15 +610,14 @@ function ReadingThread({ botId, root }: { botId: string; root: string }) {
   return null
 }
 
-function Row({ item, chat, focusId, openTrace, openRoutine, openBotChat }: { item: ChatItem; chat: Bot | null; focusId?: string | null; openTrace: () => void; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
+function Row({ item, chat, focusId, openRoutine, openBotChat }: { item: ChatItem; chat: Bot | null; focusId?: string | null; openRoutine: (id: string | null) => void; openBotChat: (peerId: string) => void }) {
   const store = useStore()
   if (item.kind === 'separator') {
     return <TimeSeparator date={item.date} />
   }
   if (item.kind === 'exchanges') return <BotMessageRow exchanges={item.exchanges} open={openBotChat} />
-  if (item.kind === 'steps') return <StepsRow entries={item.entries} openTrace={openTrace} />
-  if (item.kind === 'task') return <TaskCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openTrace={openTrace} openRoutine={openRoutine} openBotChat={openBotChat} />} />
-  if (item.kind === 'topic') return <TopicCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openTrace={openTrace} openRoutine={openRoutine} openBotChat={openBotChat} />} />
+  if (item.kind === 'task') return <TaskCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
+  if (item.kind === 'topic') return <TopicCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
   if (item.kind === 'ending') return chat ? <EndLine botId={chat.id} text={item.text} more={item.more} /> : null
   const e = item.entry
   if (e.kind === 'notice' && e.data.routineId) {
@@ -635,7 +628,7 @@ function Row({ item, chat, focusId, openTrace, openRoutine, openBotChat }: { ite
       </button>
     )
   }
-  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} openTrace={openTrace} lateQuote={lateQuoteOf(store, e)} />
+  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} lateQuote={lateQuoteOf(store, e)} />
 }
 
 /** The start of an empty group chat: who's in it and how the room works. */
