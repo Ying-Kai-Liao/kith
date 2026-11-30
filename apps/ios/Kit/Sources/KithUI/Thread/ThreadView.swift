@@ -218,7 +218,7 @@ public struct ThreadView: View {
     /// A row inside an opened run: what others prompted is one line of text, the rest is an ordinary row.
     @ViewBuilder private func runInner(_ item: ChatItem) -> some View {
         if case let .entry(e, _) = item.kind, e.kind == "user" {
-            PromptLine(who: PromptNames(resolve: promptName).label(e.data.prompter), text: e.data.text ?? "")
+            PromptLine(who: PromptNames(resolve: promptName).label(e.resolvedPrompter()), text: e.data.text ?? "")
         } else {
             row(item)
         }
@@ -297,12 +297,12 @@ public struct ThreadView: View {
         return outcome
     }
 
-    func entryRow(_ e: Entry, groupStart: Bool, inTopic: Bool = false) -> some View {
+    func entryRow(_ e: Entry, groupStart: Bool, inTopic: Bool = false, promptThread: ThreadSummary? = nil) -> some View {
         let replyAction: ((Entry) -> Void)? = canReply(e) ? { reply($0) } : nil
         let missing = missingReplies(e)
         let topicAction: ((Entry) -> Void)? = canMakeTopic(e, inTopic: inTopic)
             ? { titling = TopicTitling(entry: $0, current: Topics.suggestedTitle(for: $0), isNew: true) } : nil
-        return ChatRow(entry: e, groupStart: groupStart, chat: bot, onReply: replyAction, onMakeTopic: topicAction,
+        return ChatRow(entry: e, groupStart: groupStart, chat: bot, onReply: replyAction, onMakeTopic: topicAction, promptThread: promptThread,
                        showsContext: contextLineEntry == e.id,
                        toggleContext: { contextLineEntry = ContextLineToggle.tapped(e.id, open: contextLineEntry) },
                        lateQuote: lateQuote(e),

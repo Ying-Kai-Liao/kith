@@ -43,12 +43,12 @@ extension ThreadView {
                         busyInTerminal: summary?.isBusyInTerminal == true, toggle: toggle,
                         stop: !open && working ? { model.stop(botId, thread: root.id) } : nil,
                         stopping: model.isStopping(botId, thread: root.id))
-            entryRow(root, groupStart: true)
+            entryRow(root, groupStart: true, promptThread: summary)
             if open {
                 ForEach(ThreadFeed.replies(thread)) { reply in
                     switch reply {
                     case .entry(let e, let groupStart):
-                        entryRow(e, groupStart: groupStart)
+                        entryRow(e, groupStart: groupStart, promptThread: summary)
                     case .separator(let date, _):
                         TimeSeparator(date: date)
                     }
@@ -57,7 +57,7 @@ extension ThreadView {
                 if let line {
                     TaskFoldLine(text: line, toggle: toggle)
                 }
-                if let last = fold.last { entryRow(last, groupStart: true) }
+                if let last = fold.last { entryRow(last, groupStart: true, promptThread: summary) }
                 ForEach(waiting) { entryRow($0, groupStart: true) }
             }
             if open, working, let bot {

@@ -22,10 +22,10 @@ enum OthersRun {
         case own, others, unknown
 
         init(_ entry: Entry) {
-            switch entry.data.prompter?.kind {
-            case "app", "terminal": self = .own
-            case "manager", "schedule", "agent", "person": self = .others
-            default: self = .unknown
+            switch entry.promptSource() {
+            case .own: self = .own
+            case .others: self = .others
+            case .unknown: self = .unknown
             }
         }
     }
@@ -73,7 +73,7 @@ enum OthersRun {
                         others = true
                         held = []
                         if run == nil { run = Builder(firstId: item.id, botId: botId) }
-                        run?.prompt(item, who: names.label(entry.data.prompter))
+                        run?.prompt(item, who: names.label(entry.resolvedPrompter()))
                     case .own, .unknown:
                         others = false
                         close()
