@@ -47,8 +47,14 @@ struct AgentAdvancedPage: View {
             }
             if let info = kith?.info {
                 KithMadeOf(info: info, showsEngine: false)
-                CardSection(footer: "Skills, tools and connectors change through builder. It shows the change and waits for your Allow.") {
-                    Button { askBuilder?("I want to change \(name)'s skills, tools or connectors: ") } label: {
+                CardSection {
+                    Button { open(.tools) } label: {
+                        SheetRow(icon: "puzzlepiece.extension", title: "Tools and connectors", chevron: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+                CardSection(footer: "Skills and tools change through builder. It shows the change and waits for your Allow.") {
+                    Button { askBuilder?("I want to change \(name)'s skills or tools: ") } label: {
                         SheetRow(icon: "sparkles", title: "Ask builder", detail: askBuilder == nil ? "builder isn't on this computer" : nil,
                                  chevron: true, accent: askBuilder != nil)
                     }

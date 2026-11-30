@@ -3,12 +3,13 @@ import SwiftUI
 
 /// The pages an agent's page opens (mock keys a:, agadv:, agkeys:, perms:, aga:, and the memory and routines lists).
 enum AgentSubpage: Hashable {
-    case advanced, keys, permissions, people, memory, routines
+    case advanced, keys, tools, permissions, people, memory, routines
 
     var title: String {
         switch self {
         case .advanced: "Advanced"
         case .keys: "Keys"
+        case .tools: "Tools and connectors"
         case .permissions: "Permissions"
         case .people: "People"
         case .memory: "Memory"
@@ -32,6 +33,7 @@ struct AgentPageView: View {
     @State private var saving: Task<Void, Never>?
     @State private var kith: KithInfoStore?
     @State private var access: AccessStore?
+    @State private var tools: AgentToolsStore
     @State private var usage: AgentUsage?
     @State private var usageFailed = false
     @State private var pickingLook = false
@@ -45,6 +47,7 @@ struct AgentPageView: View {
     init(botId: String, request: DetailsRequest, call: CallAction?) {
         self.botId = botId
         self.call = call
+        _tools = State(initialValue: AgentToolsStore(botId: botId))
         routineId = request.routineId
         _subpage = State(initialValue: request.routineId != nil ? .routines : request.subpage ?? Self.subpage(for: request.tab))
     }
@@ -350,6 +353,8 @@ struct AgentPageView: View {
             }
         case .keys:
             if let access { AgentKeysPage(store: access) }
+        case .tools:
+            AgentToolsPage(store: tools)
         case .permissions:
             if let access { AgentPermissionsPage(name: name, store: access, kith: kith) { ask(botId, $0) } }
         case .people:
