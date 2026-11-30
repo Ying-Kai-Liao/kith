@@ -190,7 +190,27 @@ public enum PersonChatMatch {
 
     /// The contacts of the inviter's that no listed person claims: they get a row of their own.
     public static func unmatched(_ contacts: [Contact], people: [HostPerson]) -> [Contact] {
-        let claimed = Set(people.compactMap { contact(for: $0, in: contacts)?.contactId })
-        return contacts.filter { !claimed.contains($0.contactId) }
+        let claimedContacts = people.compactMap { contact(for: $0, in: contacts) }
+        let claimed = Set(claimedContacts.map(\.contactId))
+        // A second contact of the same account (a re-invite) is the same person, not another row.
+        let accounts = Set(claimedContacts.filter { $0.role == .inviter }.map(\.other.userId))
+        return contacts.filter { !claimed.contains($0.contactId) && !($0.role == .inviter && accounts.contains($0.other.userId)) }
+    }
+
+    /// One entry per person: the same person on two of the owner's computers (same cloud account, or the same chat
+    /// contact) keeps the one seen most recently. Never by display name. Order of the rest is kept.
+    public static func distinct(_ people: [CrewPerson], contacts: [Contact]) -> [CrewPerson] {
+        func key(_ p: CrewPerson) -> String {
+            if let userId = p.person.userId, !userId.isEmpty { return "user/" + userId }
+            if let contact = contact(for: p.person, in: contacts) { return "contact/" + contact.contactId }
+            return p.id
+        }
+        var best: [String: CrewPerson] = [:]
+        for p in people {
+            let k = key(p)
+            if let held = best[k], held.lastAt >= p.lastAt { continue }
+            best[k] = p
+        }
+        return people.filter { best[key($0)]?.id == $0.id }
     }
 }

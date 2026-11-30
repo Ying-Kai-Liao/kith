@@ -39,6 +39,38 @@ private func contact(_ id: String, user: String, name: String? = nil, role: Cont
     #expect(PersonChatMatch.contact(for: HostPerson(personId: "s", name: "Someone"), in: contacts) == nil)
 }
 
+private func seen(_ at: Int64) -> [HostPersonDevice] {
+    [try! JSONDecoder().decode(HostPersonDevice.self, from: Data("{\"key\":\"d\",\"lastSeenAt\":\(at)}".utf8))]
+}
+
+@Test func theSamePersonOnTwoComputersIsOneRow() {
+    let old = CrewPerson(computerId: "m1", person: HostPerson(personId: "bill", name: "Bill", joined: true, devices: seen(100), userId: "user_b"))
+    let new = CrewPerson(computerId: "m2", person: HostPerson(personId: "bill", name: "Bill", joined: true, devices: seen(900), userId: "user_b"))
+    let other = CrewPerson(computerId: "m1", person: HostPerson(personId: "cy", name: "Cy", joined: true, userId: "user_c"))
+    #expect(PersonChatMatch.distinct([old, other, new], contacts: []).map(\.id) == [other.id, new.id])
+}
+
+@Test func twoAlansStayTwoRowsAndNoContactPeopleStay() {
+    let a1 = CrewPerson(computerId: "m1", person: HostPerson(personId: "alan", name: "Alan", joined: true, userId: "user_1"))
+    let a2 = CrewPerson(computerId: "m1", person: HostPerson(personId: "alan-2", name: "Alan", joined: true, userId: "user_2"))
+    let none1 = CrewPerson(computerId: "m1", person: HostPerson(personId: "x", name: "Sam", joined: true))
+    let none2 = CrewPerson(computerId: "m1", person: HostPerson(personId: "y", name: "Sam", joined: true))
+    #expect(PersonChatMatch.distinct([a1, a2, none1, none2], contacts: []).count == 4)
+}
+
+@Test func peopleWithoutAnAccountThatClaimOneContactAreOneRow() {
+    let contacts = [contact("c1", user: "user_j", name: "Jasmine")]
+    let a = CrewPerson(computerId: "m1", person: HostPerson(personId: "j", name: "Jasmine", joined: true, devices: seen(5)))
+    let b = CrewPerson(computerId: "m2", person: HostPerson(personId: "jas", name: "jasmine", joined: true, devices: seen(9)))
+    #expect(PersonChatMatch.distinct([a, b], contacts: contacts).map(\.id) == [b.id])
+}
+
+@Test func aSecondContactOfTheSameAccountIsNotAnotherRow() {
+    let bill = HostPerson(personId: "bill", name: "Bill", joined: true, userId: "user_b")
+    let contacts = [contact("c1", user: "user_b"), contact("c2", user: "user_b", live: false)]
+    #expect(PersonChatMatch.unmatched(contacts, people: [bill]).isEmpty)
+}
+
 @Test func theInvitedPersonsOwnerChatStaysUnmatched() {
     let owner = contact("c1", user: "user_k", role: .invitee)
     #expect(PersonChatMatch.unmatched([owner], people: []).map(\.contactId) == ["c1"])
