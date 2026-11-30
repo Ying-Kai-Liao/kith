@@ -994,6 +994,16 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// The person sees one sentence for a core that is down, not the daemon's own detail.
+    #[test]
+    fn a_core_that_is_down_reads_as_one_sentence_to_the_person() {
+        let said = secrets::refused(anyhow::anyhow!("the core is not running (no socket)")).to_string();
+        assert_eq!(
+            said,
+            "Kith's core isn't running on your Mac. Run `kith doctor` to see why, then try again. Nothing was changed."
+        );
+    }
+
     /// A `busy` is not the core's rules saying no: it fails closed as "core down" (nothing sent), never as a definite refusal.
     #[test]
     fn a_busy_core_is_down_and_not_a_refusal() {
