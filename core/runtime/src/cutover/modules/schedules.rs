@@ -303,6 +303,35 @@ fn host_refusal(env: &Env, running: &str) -> Option<String> {
     }
 }
 
+/// The refusal for jobs only the core can fire, and only in `Switched`: a Stepping rollback only cancels, and a
+/// `RollingBack` left by a crash must be allowed to finish. Reads the agents' files (the source of truth), not the index.
+fn core_only_refusal(env: &Env) -> Option<String> {
+    let paths = env.paths.as_ref()?;
+    let switched = state::read(&env.layout, "schedules")
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.phase == Phase::Switched);
+    if !switched {
+        return None;
+    }
+    let jobs: Vec<(String, Vec<Value>)> = agent_names(paths)
+        .into_iter()
+        .filter_map(|a| {
+            let file = crate::schedules::jobs_file(paths, &a);
+            let (_, list) = crate::schedules::read_jobs(&env.machine, &a, &file).ok()?;
+            Some((a, list))
+        })
+        .collect();
+    let found = back::core_only_jobs(&mac_peek(&env.machine), &jobs);
+    if found.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "can't roll back: these jobs exist only in the core and kith-sched would never run them: {}. Change or remove them with kith schedule first; nothing was changed.",
+        found.join(", ")
+    ))
+}
+
 /// Routine jobs in the agents' files that another Mac made: a rollback here leaves them, and a reinstalled Mac has a new
 /// id, so its old jobs never fire. Informational (not a same-answer difference). Jobs without `mac` are never listed.
 fn other_mac_notes(env: &Env) -> Vec<String> {
@@ -849,7 +878,10 @@ impl Module for Schedules {
     fn rollback_refusal(&self, env: &Env) -> Option<String> {
         // Not a `live` reason: `--force` must not get past it. The running host saves its in-memory routines over
         // serve.db's `routines.v1`, silently undoing the keys and flags the rollback puts back there.
-        host_refusal(env, ROLLBACK_RUNNING)
+        if let Some(why) = host_refusal(env, ROLLBACK_RUNNING) {
+            return Some(why);
+        }
+        core_only_refusal(env)
     }
 
     fn check_notes(&self, env: &Env) -> Vec<String> {

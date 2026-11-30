@@ -284,8 +284,27 @@ fn a_once_the_core_decided_gets_no_next_run_and_one_it_never_reached_keeps_its_t
     assert_eq!(next_runs(&w, "pending"), json!([later]));
 }
 
+/// Writes `edit` into every job of bot mel and returns the jobs as they were.
+fn edit_jobs(w: &World, edit: impl Fn(&mut Value)) -> Vec<Value> {
+    let before = w.jobs();
+    let mut jobs = before.clone();
+    jobs.iter_mut().for_each(edit);
+    std::fs::write(w.mel_jobs(), serde_json::to_string_pretty(&jobs).unwrap()).unwrap();
+    before
+}
+
+fn restore(w: &World, jobs: &[Value]) {
+    std::fs::write(w.mel_jobs(), serde_json::to_string_pretty(jobs).unwrap()).unwrap();
+}
+
+fn refusal(w: &World) -> String {
+    rollback(&w.reg(), &w.env, "schedules", opts())
+        .unwrap_err()
+        .to_string()
+}
+
 #[test]
-fn an_edited_trigger_is_dropped_the_host_keeps_its_own_trigger_and_it_is_said() {
+fn an_edited_trigger_refuses_the_rollback_until_it_is_put_back() {
     let w = stepped(
         &[rt(
             "a",
@@ -294,22 +313,113 @@ fn an_edited_trigger_is_dropped_the_host_keeps_its_own_trigger_and_it_is_said() 
         )],
         Some(t0() + 2 * HOUR),
     );
-    // After the switch the weekly became hourly (jobs.json by hand): the rollback does not write that edit back.
-    let mut jobs = w.jobs();
-    for j in &mut jobs {
-        if j["id"] == "a" {
-            j["trigger"] = serde_json::to_value(kith_kernel::schedule::Trigger::Cron {
-                expr: "0 * * * *".into(),
-                tz: kith_kernel::schedule::Zone::parse("UTC").unwrap(),
-            })
-            .unwrap();
-        }
+    // After the switch the weekly became hourly (jobs.json by hand): the host cannot hold that edit, so the rollback
+    // refuses and changes nothing.
+    let before = edit_jobs(&w, |j| {
+        j["trigger"] = serde_json::to_value(kith_kernel::schedule::Trigger::Cron {
+            expr: "0 * * * *".into(),
+            tz: kith_kernel::schedule::Zone::parse("UTC").unwrap(),
+        })
+        .unwrap();
+    });
+    let err = refusal(&w);
+    assert!(
+        err.contains("cutover: schedules: can't roll back")
+            && err.contains("mel/a (edited trigger)"),
+        "{err}"
+    );
+    assert!(err.contains("nothing was changed"), "{err}");
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_some());
+    // Fixed, a second attempt goes through.
+    restore(&w, &before);
+    roll(&w);
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
+}
+
+#[test]
+fn a_job_only_the_core_can_fire_refuses_the_rollback_each_by_its_kind() {
+    let w = stepped(
+        &[rt("a", &json!([hourly()]), &json!([t0() + HOUR]))],
+        Some(t0()),
+    );
+    let mac = w.mac();
+    let plain = json!({"id": "plain", "cron": "0 * * * *", "task": "t"});
+    let extra = |j: Value| {
+        let mut jobs = w.jobs();
+        jobs.push(j);
+        std::fs::write(w.mel_jobs(), serde_json::to_string_pretty(&jobs).unwrap()).unwrap();
+        jobs
+    };
+    // A plain cron job never refuses.
+    let base = extra(plain.clone());
+    assert!(base.iter().any(|j| j["id"] == "plain"));
+    let cases = [
+        (
+            json!({"id": "x", "trigger": {"type": "interval", "everyMs": 60000}, "task": "t"}),
+            "mel/x (interval)",
+        ),
+        (
+            json!({"id": "x", "trigger": {"type": "webhook"}, "task": "t"}),
+            "mel/x (webhook)",
+        ),
+        (
+            json!({"id": "x", "cron": "0 * * * *", "hook": "h1", "task": "t"}),
+            "mel/x (hook)",
+        ),
+        (
+            json!({"id": "x", "cron": "0 * * * *", "timeout": 60, "task": "t"}),
+            "mel/x (timeout)",
+        ),
+        (
+            json!({"id": "x", "cron": "0 * * * *", "tz": "Asia/Taipei", "task": "t"}),
+            "mel/x (tz)",
+        ),
+    ];
+    for (job, want) in cases {
+        restore(&w, &base);
+        extra(job);
+        let err = refusal(&w);
+        assert!(err.contains(want), "{want}: {err}");
+        assert!(!err.contains("mel/plain"), "{err}");
+        assert!(state::read(&w.env.layout, "schedules").unwrap().is_some());
     }
-    std::fs::write(w.mel_jobs(), serde_json::to_string_pretty(&jobs).unwrap()).unwrap();
-    let out = roll(&w);
-    // The next Monday 00:00Z after the watermark, not the hourly slot and not the old anchor.
-    assert_eq!(next_runs(&w, "a"), json!([t0() + 160 * HOUR]));
-    assert!(out.contains("the edit is dropped"), "{out}");
+    // A core-only job another Mac made is not this Mac's to refuse over.
+    restore(&w, &base);
+    extra(json!({"id": "x", "trigger": {"type": "webhook"}, "task": "t", "mac": "another-mac"}));
+    assert_ne!(mac, "another-mac");
+    roll(&w);
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
+}
+
+/// A switched world with a webhook job only the core can fire, its record moved to `phase`.
+fn core_only_in(phase: state::Phase) -> World {
+    let w = stepped(
+        &[rt("a", &json!([hourly()]), &json!([t0() + HOUR]))],
+        Some(t0()),
+    );
+    let mut jobs = w.jobs();
+    jobs.push(json!({"id": "x", "trigger": {"type": "webhook"}, "task": "t"}));
+    restore(&w, &jobs);
+    let mut sw = state::read(&w.env.layout, "schedules").unwrap().unwrap();
+    sw.phase = phase;
+    state::write(&w.env.layout, "schedules", &sw).unwrap();
+    w
+}
+
+#[test]
+fn a_stepping_rollback_still_cancels_with_core_only_jobs_about() {
+    let w = core_only_in(state::Phase::Stepping);
+    rollback(&w.reg(), &w.env, "schedules", opts()).unwrap();
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
+}
+
+#[test]
+fn a_rolling_back_record_left_by_a_crash_finishes_with_core_only_jobs_about() {
+    let w = core_only_in(state::Phase::RollingBack);
+    let r = rollback(&w.reg(), &w.env, "schedules", opts());
+    let msg = r.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(!msg.contains("can't roll back"), "{msg}");
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
 }
 
 #[test]
