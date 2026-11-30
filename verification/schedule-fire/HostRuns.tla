@@ -14,7 +14,7 @@
 \* Model action -> code:
 \*   Fire, FireC            schedules/fire.rs fire_in: the turn, queued with no enq_key
 \*   HostEnqueue            hostclaim.enqueue from a host actor (keyed)
-\*   Claim, SkipIt          serve/host/src/routines/core_runs.rs take/pull (hostclaim.queued, redeemedBefore -> cancel
+\*   Claim, SkipIt          serve/host/src/detached/core_runs.rs take/pull (hostclaim.queued, redeemedBefore -> cancel
 \*                          "interrupted"), the actor's begin by id (claim_next CAS)
 \*   Redeem, Prompt, Finish the bot run's redeem, its prompt, the host's `done` report
 \*   SeeDied                writer_turn.rs cancel_reason: End::Died cancels the turn

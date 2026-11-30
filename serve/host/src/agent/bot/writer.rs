@@ -305,7 +305,7 @@ pub(super) struct Accept {
     pub seen: Option<Seen>,
     /// The core's id of the turn, once it was enqueued: a repeated begin (a park, a requeue after a usage limit) never enqueues it twice.
     pub turn: Option<i64>,
-    /// A turn the core queued and the host's runner pulled (`routines/core_runs.rs`): it begins by its id on the core's
+    /// A turn the core queued and the host's runner pulled (`detached/core_runs.rs`): it begins by its id on the core's
     /// conversation, as the turn's person, and is never enqueued (`key` is empty).
     pub pulled: Option<Pulled>,
 }

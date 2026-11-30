@@ -1155,7 +1155,7 @@ async fn pull_until(rig: &Rig, what: &str, ok: impl Fn(&Rig) -> bool) {
 actor_test! {
     /// A fired cron job and a fired routine each run once, by their id, on the core's conversation, and end done. Neither is enqueued
     /// again, each is claimed once, and each result reaches the chat. A cron job of `kith-sched` runs as its own process
-    /// (`routines/core_cron.rs`: claimed with no process, `kith-sched run-turn`, its end reported), here a stand-in that ends at
+    /// (`detached/core_cron.rs`: claimed with no process, `kith-sched run-turn`, its end reported), here a stand-in that ends at
     /// once; a routine runs through its bot's actor.
     async fn a_fired_cron_job_and_a_fired_routine_each_run_once_and_end_done(rig) {
         use std::os::unix::fs::PermissionsExt;
@@ -1163,7 +1163,7 @@ actor_test! {
         std::fs::create_dir_all(kernel.join("bin")).unwrap();
         std::fs::write(kernel.join("bin/kith-sched"), "#!/bin/sh\ncat >/dev/null\nexit 0\n").unwrap();
         std::fs::set_permissions(kernel.join("bin/kith-sched"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        *crate::routines::core_cron::TEST_KERNEL.lock().unwrap() = Some(kernel);
+        *crate::detached::core_cron::TEST_KERNEL.lock().unwrap() = Some(kernel);
         let saved = rig
             .hub
             .routines
