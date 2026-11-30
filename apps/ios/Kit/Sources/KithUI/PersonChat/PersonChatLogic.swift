@@ -180,7 +180,9 @@ public enum PersonChatRoute {
 public enum PersonChatMatch {
     public static func contact(for person: HostPerson, in contacts: [Contact]) -> Contact? {
         if let userId = person.userId, !userId.isEmpty {
-            return contacts.first { $0.role == .inviter && $0.other.userId == userId }
+            // A re-invite leaves an ended contact beside the live one: the live one, else the newest epoch.
+            return contacts.filter { $0.role == .inviter && $0.other.userId == userId }
+                .max { ($0.live ? 1 : 0, $0.epoch) < ($1.live ? 1 : 0, $1.epoch) }
         }
         let name = person.name.trimmingCharacters(in: .whitespaces).lowercased()
         guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased() else { return nil }

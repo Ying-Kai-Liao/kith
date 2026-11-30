@@ -65,6 +65,13 @@ private func seen(_ at: Int64) -> [HostPersonDevice] {
     #expect(PersonChatMatch.distinct([a, b], contacts: contacts).map(\.id) == [b.id])
 }
 
+@Test func aLiveContactBeatsAnEndedOneOfTheSameAccount() {
+    let bill = HostPerson(personId: "bill", name: "Bill", joined: true, userId: "user_b")
+    let contacts = [contact("old", user: "user_b", live: false), contact("new", user: "user_b")]
+    #expect(PersonChatMatch.contact(for: bill, in: contacts)?.contactId == "new")
+    #expect(PersonChatMatch.contact(for: bill, in: contacts.reversed())?.contactId == "new")
+}
+
 @Test func aSecondContactOfTheSameAccountIsNotAnotherRow() {
     let bill = HostPerson(personId: "bill", name: "Bill", joined: true, userId: "user_b")
     let contacts = [contact("c1", user: "user_b"), contact("c2", user: "user_b", live: false)]
