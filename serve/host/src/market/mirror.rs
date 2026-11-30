@@ -4,8 +4,8 @@
 //! proxy asks this host for them with the local API token when the agent's session starts.
 //!
 //! A file is ours when it has a `connector` key. Files without one (a service the owner wrote) are never touched, and
-//! their names count as taken when a connector gets its id. Composio apps are a separate mechanism (not `Connector`s),
-//! so they are not mirrored.
+//! their names count as taken when a connector gets its id. A connected Composio app is mirrored too, as
+//! `composio-<toolkit>` served by `kith serve mcp composio`; it holds no secret, the host keeps the key.
 
 use super::catalog::{self, Entry};
 use super::slug;
@@ -30,6 +30,25 @@ static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The mirror of a connector, or None when its id can't be a file name.
 fn service(c: &Entry) -> Option<Value> {
+    let keys: Vec<Value> = c.keys.iter().map(|k| json!({"name": k.name, "set": k.set})).collect();
+    if c.kind == catalog::COMPOSIO {
+        // Toolkit slugs have underscores, which `slug` would turn into dashes; kith-auth's service names take them,
+        // up to 40 characters.
+        let toolkit = c.id.strip_prefix(super::composio::PREFIX)?;
+        let ok = !toolkit.is_empty()
+            && c.id.len() <= 40
+            && toolkit.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-');
+        if !ok {
+            return None;
+        }
+        return Some(json!({
+            "description": c.description,
+            "kind": "mcp",
+            "connector": {"id": c.id, "name": c.name, "kind": "composio", "registryName": null, "auth": c.auth, "keys": []},
+            "mcp": {"command": "kith", "args": ["serve", "mcp", "composio", "--connector", c.id]},
+            "secrets": [],
+        }));
+    }
     if slug(&c.id) != c.id {
         return None;
     }
@@ -41,7 +60,7 @@ fn service(c: &Entry) -> Option<Value> {
         "kind": "mcp",
         "connector": {
             "id": c.id, "name": c.name, "kind": kind,
-            "registryName": c.registry_name, "auth": c.auth,
+            "registryName": c.registry_name, "auth": c.auth, "keys": keys,
         },
         "mcp": {
             "command": "kith",
@@ -204,9 +223,45 @@ mod tests {
         assert_eq!(v["connector"]["kind"], "remote");
         assert_eq!(v["connector"]["auth"], "none");
         assert_eq!(v["connector"]["registryName"], "io.example/linear");
+        assert_eq!(
+            v["connector"]["keys"],
+            json!([{"name": "API_KEY", "set": true}, {"name": "Authorization", "set": true}])
+        );
         assert_eq!(v["mcp"], json!({"command": "kith", "args": ["serve", "mcp", "remote", "--connector", "linear"]}));
         let local = read(&target.services.join("files.json")).unwrap();
         assert_eq!(local["mcp"]["args"][2], "local");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn app(toolkit: &str) -> Entry {
+        catalog::composio_entries(&[crate::market::composio::Connection {
+            id: "ca_SECRETACCOUNT".into(),
+            toolkit: toolkit.into(),
+            name: "Gmail".into(),
+            logo: Some("https://logos/g.png".into()),
+            status: "active".into(),
+        }])
+        .remove(0)
+    }
+
+    #[test]
+    fn a_composio_app_is_mirrored_without_a_secret_and_goes_when_disconnected() {
+        let (dir, target) = setup();
+        sync(&target, &[connector("linear", true), app("gmail"), app("google_calendar")]).unwrap();
+        let text = std::fs::read_to_string(target.services.join("composio-gmail.json")).unwrap();
+        assert!(!text.contains("SECRETACCOUNT"));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["kind"], "mcp");
+        assert_eq!(v["secrets"], json!([]));
+        assert_eq!(v["connector"]["kind"], "composio");
+        assert_eq!(
+            v["mcp"],
+            json!({"command": "kith", "args": ["serve", "mcp", "composio", "--connector", "composio-gmail"]})
+        );
+        assert!(target.services.join("composio-google_calendar.json").is_file());
+        sync(&target, &[connector("linear", true)]).unwrap();
+        assert!(!target.services.join("composio-gmail.json").exists());
+        assert!(target.services.join("linear.json").is_file());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
