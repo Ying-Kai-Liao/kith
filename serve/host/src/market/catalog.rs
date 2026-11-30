@@ -133,8 +133,11 @@ pub fn read(store: &crate::store::Store) -> Result<Option<Vec<Entry>>> {
 
 pub fn write(store: &crate::store::Store, all: &[Connector]) -> Result<Vec<Entry>> {
     let mut entries: Vec<Entry> = all.iter().map(Entry::from).collect();
-    // The app rows are written by `write_composio`; a connector change keeps them as they are.
-    if let Some(old) = read(store)? {
+    // The app rows are written by `write_composio`; a connector change keeps them as they are. A row that doesn't parse
+    // has none to keep: the rebuild puts them back from the vault right after (a store error still fails).
+    if let Some(raw) = store.kv_read(KEY)?
+        && let Ok(old) = serde_json::from_str::<Vec<Entry>>(&raw)
+    {
         entries.extend(old.into_iter().filter(|e| e.kind == COMPOSIO));
     }
     let text = serde_json::to_string(&entries)?;
