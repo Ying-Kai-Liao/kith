@@ -456,7 +456,7 @@ fn an_if_have_connect_makes_no_account_either() {
     assert_eq!(rig.tables(), before);
     // the host profile of a connector is still made by it, and a plain grant (no check) still makes one
     let mut host = grant(&["house"], "github", &["github/host"]);
-    host["ifHave"] = json!({"house": []});
+    host["ifHave"] = json!({"house": ["github/work"]});
     assert_eq!(rig.call("people.secretGrant", &host).unwrap()["ok"], true);
     let plain = grant(&["bridge"], "github", &["github/made"]);
     assert_eq!(rig.call("people.secretGrant", &plain).unwrap()["ok"], true);
