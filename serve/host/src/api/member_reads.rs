@@ -152,6 +152,7 @@ struct Own {
 /// Only the rows of `ids` (every id one person holds) are read, and never the ledger's `owner` row, so nothing of
 /// anyone else leaves.
 fn own_rows(answer: &Value, ids: &[String]) -> Own {
+    #[allow(clippy::cast_possible_truncation, reason = "dollars of one person's month fit cents in an i64")]
     let cents = |d: f64| (d * 100.0).round() as i64;
     let ids: Vec<&String> = ids.iter().filter(|id| id.as_str() != "owner").collect();
     let spent = answer["people"]

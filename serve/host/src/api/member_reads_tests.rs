@@ -13,6 +13,7 @@ use crate::feed::{By, Fold, PostSource, PostWrite, put_post};
 use crate::remote::members::{self, Listed};
 use crate::store::{Entry, EntryKind, Lane, NewCard, Opened, now_ms};
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
 async fn call(r: &Rig, who: &Caller, method: &str, b: Value) -> anyhow::Result<Value> {
@@ -121,7 +122,7 @@ async fn the_feed_has_only_what_her_rooms_posted_from_her_stay_on() {
     put_post(&r.hub, &merged).unwrap().unwrap();
 
     let v = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
-    assert_eq!(ids(&v, "posts"), [mine.clone()]);
+    assert_eq!(ids(&v, "posts"), std::slice::from_ref(&mine));
     let p = &v["posts"][0];
     assert_eq!((p["title"].as_str(), p["source"]["chat"].as_str()), (Some("in-her-room"), Some(room.as_str())));
     for key in ["attachment", "liked", "hidden", "items", "by", "streak"] {
@@ -134,7 +135,8 @@ async fn the_feed_has_only_what_her_rooms_posted_from_her_stay_on() {
 
     // Leaving the room takes its posts with it.
     call(&r, &phone, "leaveRoom", json!({"room": room})).await.unwrap();
-    assert!(ids(&call(&r, &phone, "memberFeed", json!({})).await.unwrap(), "posts").is_empty());
+    let after = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
+    assert_eq!(after["posts"], json!([]));
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -201,7 +203,7 @@ async fn asks_that_name_her_come_first_and_nobody_elses_are_there() {
     ask(&r, &chat, Some("ann"));
     ask(&r, &chat, None);
     let v = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
-    assert_eq!(ids(&v, "asks"), [hers.clone()]);
+    assert_eq!(ids(&v, "asks"), std::slice::from_ref(&hers));
     assert_eq!(v["asks"][0]["data"]["canAnswer"], true);
     // The owner's list is unchanged: only the ask that waits on the owner, never one that names a person.
     let owner = call(&r, &Caller::Local, "feedAsks", json!({})).await.unwrap();
@@ -210,7 +212,8 @@ async fn asks_that_name_her_come_first_and_nobody_elses_are_there() {
 
     // The agent taken from her: the ask is not hers any more.
     sam_with_money(&r).await;
-    assert!(ids(&call(&r, &phone, "memberFeed", json!({})).await.unwrap(), "asks").is_empty());
+    let after = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
+    assert_eq!(after["asks"], json!([]));
 }
 
 /// Sam's grants replaced by `money` alone (`house` taken from him).
@@ -269,6 +272,7 @@ async fn a_guest_preset_reads_as_ask() {
 }
 
 /// A kernel that answers `cost members house` as the ledger would: Sam's row and other people's.
+#[cfg(unix)]
 fn ledger() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("kith-ledger-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -279,7 +283,7 @@ fn ledger() -> std::path::PathBuf {
     file
 }
 
-#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[cfg(unix)] // its stand-in kernel is a shell script
 #[tokio::test]
 async fn her_use_is_her_own_row_against_her_own_limit() {
     let (r, _room, phone) = rig().await;

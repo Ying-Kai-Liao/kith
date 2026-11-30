@@ -21,6 +21,7 @@ kernel/lib/kith_settings.py
 
 # the host's gates and the wire
 serve/host/src/api/roles.rs
+serve/host/src/api/member_reads_tests.rs
 serve/host/src/api/devices.rs
 serve/host/src/store/devices.rs
 serve/host/src/cards/
