@@ -46,7 +46,7 @@ struct RoutineEditorView: View {
         let text = timeLimit.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return true }
         guard let seconds = Int(text) else { return false }
-        return (1...86_400).contains(seconds)
+        return (60...86_400).contains(seconds)
     }
 
     private var canSave: Bool {
@@ -100,7 +100,7 @@ struct RoutineEditorView: View {
                 TextField("Time limit", text: $timeLimit, prompt: Text("No limit").foregroundStyle(Palette.secondary))
                     .keyboardType(.numberPad).routineInput().focused($typing)
             }
-            if !timeoutValid { SheetNote(text: "Enter 1 to 86400 seconds.", danger: true) }
+            if !timeoutValid { SheetNote(text: "Enter a whole number of seconds from 60 to 86400", danger: true) }
         }
         if job != nil {
             if !runs.isEmpty {
