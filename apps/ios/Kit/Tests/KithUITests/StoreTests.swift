@@ -145,14 +145,17 @@ func context() -> (SharedStore.Context, String) {
     return (SharedStore.Context(accountID: "user_\(UUID().uuidString)", suite: suite), suite)
 }
 
-/// Polls until `condition` holds, for 15 s at most. On a loaded CI simulator the work being waited for (a reconnect,
-/// a retried call) can lag the polls by seconds, so 200 quick polls (2 s) were not enough.
+/// Polls until `condition` holds, and gives up only after both 200 polls and 15 s. The time covers work that waits on
+/// a clock (a reconnect, a retried call). The poll count covers a loaded CI simulator, where the test process gets no
+/// turn for 10-50 s at a time: a clock alone runs out while nothing could run, a count only moves when polls do.
 @MainActor
 func until(_ condition: @MainActor () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(15)
+    var polls = 0
     while true {
         if await condition() { return true }
-        guard ContinuousClock.now < deadline else { return false }
+        polls += 1
+        if polls >= 200 && ContinuousClock.now >= deadline { return false }
         try? await Task.sleep(for: .milliseconds(10))
     }
 }

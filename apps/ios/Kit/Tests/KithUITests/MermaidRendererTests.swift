@@ -13,6 +13,9 @@ import WebKit
 
     @Test func drawsAFlowchartAndASequenceDiagram() async throws {
         let renderer = MermaidRenderer()
+        // On a loaded CI simulator the first page and draw outran the 60 s and 15 s limits (nil after 111 s).
+        renderer.setupTimeout = .seconds(180)
+        renderer.timeout = .seconds(120)
         let flowchart = try #require(await renderer.image("graph TD\nA[Start] --> B{Ready?}\nB -->|yes| C[Ship]\nB -->|no| A", dark: false))
         #expect(flowchart.size.width > 50 && flowchart.size.height > 100)
         #expect(fillsItsPicture(flowchart) || Self.snapshotsAreBlankHere)
