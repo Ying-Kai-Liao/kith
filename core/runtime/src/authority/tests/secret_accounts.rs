@@ -574,3 +574,25 @@ fn the_import_does_not_see_the_accounts_bookkeeping() {
         assert!(rows.get(k).is_none(), "{k}");
     }
 }
+
+#[test]
+fn a_disconnect_reaches_a_suspended_persons_row_and_moves_its_revision() {
+    // an undo must not bring back a grant the owner took away while the person was suspended
+    let mut rig = rig();
+    rig.call(
+        "people.secretGrant",
+        &grant(&["house@sam"], "github", &["github/work"]),
+    )
+    .unwrap();
+    rig.call("people.suspend", &json!({"id": "sam"})).unwrap();
+    assert_eq!(
+        rev(&mut rig, "house@sam", "github"),
+        1,
+        "a suspend moves nothing"
+    );
+    let ans = revoke(&mut rig, "house@sam", "github");
+    assert_eq!(ans["ok"], true, "{ans}");
+    assert_eq!(rev(&mut rig, "house@sam", "github"), 2);
+    rig.call("people.undo", &json!({"id": "sam"})).unwrap();
+    assert!(rig.tables()["grants"].get("house@sam").is_none());
+}
