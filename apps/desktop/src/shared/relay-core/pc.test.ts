@@ -95,3 +95,17 @@ test('a fresh seal round trips and never repeats K or the ephemerals', async () 
   const got = await open({ r: 'R', boxSecret: raw(v.keys.device_a.box_secret), envelope: a, directory: [b64url(signer.publicKey)] })
   assert.equal(new TextDecoder().decode(got), 'hi')
 })
+
+test('open takes the hash as given when the inbox hands over only the own entry', async () => {
+  const bob = x25519.getPublicKey(raw(v.keys.device_a.box_secret))
+  const other = x25519.getPublicKey(new Uint8Array(32).fill(7))
+  const signer = signerFromSeed()
+  const env = await seal({ signer, contactId: 'ct_x', epoch: 1, msgId: 'm1', plaintext: text('hi'), recipients: [{ r: 'R', boxPub: bob }, { r: 'S', boxPub: other }] })
+  const own = { ...env, recipients: env.recipients.filter((x) => x.r === 'R') }
+  const input = { r: 'R', boxSecret: raw(v.keys.device_a.box_secret), directory: [b64url(signer.publicKey)] }
+  assert.equal(new TextDecoder().decode(await open({ ...input, envelope: own })), 'hi')
+  // A hash that was not signed fails as a bad signature; a full list that does not match its hash is a bad rhash.
+  await assert.rejects(open({ ...input, envelope: { ...own, rhash: new Uint8Array(32) } }), { code: 'badSignature' })
+  await assert.rejects(open({ ...input, envelope: { ...env, rhash: new Uint8Array(32) } }), { code: 'badRhash' })
+  await assert.rejects(open({ ...input, r: 'S', envelope: own }), { code: 'notRecipient' })
+})

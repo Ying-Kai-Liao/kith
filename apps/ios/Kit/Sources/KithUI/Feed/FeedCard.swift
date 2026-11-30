@@ -13,9 +13,9 @@ struct FeedFace: View {
         } else {
             Text(String(agent.prefix(1)).uppercased())
                 .font(KithText.topBar.font)
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.muted)
                 .frame(width: size, height: size)
-                .background(Palette.accentDim, in: Circle())
+                .background(Palette.bubbleAgent, in: Circle())
         }
     }
 }
@@ -26,6 +26,7 @@ struct FeedCard: View {
     let post: HostContract.Post
     let feed: FeedStore
     let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    var onOpenPage: ((FeedPageRoute) -> Void)?
     @State private var replying = false
     @State private var heart = 0
 
@@ -44,7 +45,7 @@ struct FeedCard: View {
                         Text(post.line).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                FeedAttachmentView(post: post, feed: feed)
+                FeedAttachmentView(post: post, feed: feed, onOpenPage: onOpenPage)
                 FeedFailingRow(post: post, removed: removed, onOpen: open)
                 actions
                 if replying { FeedReplyBar(post: post, feed: feed, onClose: { replying = false }) }
@@ -55,6 +56,9 @@ struct FeedCard: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .contextMenu {
+            if case let .page(file?, _, _)? = post.feedAttachment, let onOpenPage {
+                Button("Open page", systemImage: "doc.text") { onOpenPage(FeedPageRoute(post: post, file: file)) }
+            }
             Button("Open in chat", systemImage: "bubble.left", action: open).disabled(removed)
             Button("Hide", systemImage: "eye.slash", role: .destructive) { Task { await feed.hide(post.id) } }
         }
@@ -96,7 +100,7 @@ struct FeedCard: View {
             Button {
                 withAnimation(Motion.layout) { replying.toggle() }
             } label: {
-                Image(systemName: "bubble.left").foregroundStyle(replying ? Palette.accent : Palette.muted).frame(minWidth: 36, minHeight: 32, alignment: .leading)
+                Image(systemName: "bubble.left").foregroundStyle(replying ? Palette.ink : Palette.muted).frame(minWidth: 36, minHeight: 32, alignment: .leading)
             }
             .accessibilityLabel("Reply")
             Spacer(minLength: 0)
@@ -117,7 +121,7 @@ struct FeedFailingRow: View {
             HStack(spacing: 6) {
                 Text(text).font(KithText.secondary.font).foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
-                if !removed { Button("Open ›", action: onOpen).font(KithText.secondary.font).foregroundStyle(Palette.accent) }
+                if !removed { Button("Open ›", action: onOpen).font(KithText.secondary.font).foregroundStyle(Palette.muted) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(Palette.panel, in: RoundedRectangle(cornerRadius: KithRadius.rowTool, style: .continuous))

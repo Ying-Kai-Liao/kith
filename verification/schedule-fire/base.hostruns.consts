@@ -8,3 +8,5 @@ Cron = TRUE
 AttachCAS = TRUE
 MaxC = 3
 RunDies = FALSE
+Timeout = FALSE
+KillMode = "group"

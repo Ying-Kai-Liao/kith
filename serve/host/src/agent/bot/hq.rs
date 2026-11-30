@@ -356,22 +356,12 @@ impl Actor {
         if launch.other_engine().is_none() {
             return launch.session_params(&self.cfg, session);
         }
-        let servers: Vec<Value> = launch
-            .mcp_servers
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(name, s)| {
-                let env: Vec<Value> =
-                    s["env"].as_object().into_iter().flatten().map(|(k, v)| json!({"name": k, "value": v})).collect();
-                json!({"name": name, "command": s["command"], "args": s["args"], "env": env})
-            })
-            .collect();
+        let caps = self.conn.as_ref().map(|c| c.sessions);
+        let servers = acp_servers(&launch.mcp_servers, caps.is_some_and(|c| c.mcp_http));
         let mut params = json!({"cwd": launch.cwd(&self.cfg), "mcpServers": servers});
         if let Some(sid) = session {
             params["sessionId"] = sid.into();
         }
-        let caps = self.conn.as_ref().map(|c| c.sessions);
         if caps.is_some_and(|c| c.additional_directories) && !launch.add_dirs.is_empty() {
             params["additionalDirectories"] = json!(launch.real_add_dirs());
         }
@@ -851,9 +841,52 @@ fn group_people(store: &crate::store::Store, members: &[String]) -> Option<Vec<S
     Some(ids)
 }
 
+/// `launch.mcp_servers` as ACP's `mcpServers` list. An http server goes only to an agent that advertised
+/// `mcpCapabilities.http`; otherwise it is left out with a warning.
+fn acp_servers(mcp_servers: &Value, http: bool) -> Value {
+    let all = kith_acp::mcp_servers(&json!({"mcpServers": mcp_servers}));
+    let kept: Vec<Value> = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| {
+            let skip = s["type"] == "http" && !http;
+            if skip {
+                tracing::warn!(
+                    server = s["name"].as_str().unwrap_or_default(),
+                    "the agent takes no http MCP servers, so this connector is left out"
+                );
+            }
+            !skip
+        })
+        .cloned()
+        .collect();
+    Value::Array(kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_servers_reach_other_engines_as_acp_entries() {
+        let servers = json!({
+            "gh": {"command": "/k/kith", "env": {"A": "b"}},
+            "web": {"url": "https://x/mcp", "headers": {"Authorization": "t"}},
+        });
+        let both = acp_servers(&servers, true);
+        assert_eq!(
+            both,
+            json!([
+                {"name": "gh", "command": "/k/kith", "args": [], "env": [{"name": "A", "value": "b"}]},
+                {"type": "http", "name": "web", "url": "https://x/mcp",
+                 "headers": [{"name": "Authorization", "value": "t"}]},
+            ])
+        );
+        // An agent that didn't advertise http gets the stdio server only, never a `command: null` entry.
+        assert_eq!(acp_servers(&servers, false).as_array().map(Vec::len), Some(1));
+        assert_eq!(acp_servers(&json!({}), false), json!([]));
+    }
 
     fn launch(provider: &str, account: &str) -> hq::Launch {
         hq::printed_launch(json!({"harness": provider, "env": {"KITH_ACCOUNT": account}}))

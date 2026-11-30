@@ -1,0 +1,226 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Button } from '../components/Controls'
+import { Icon } from '../components/Icon'
+import { Dialog } from '../components/Overlay'
+import { useModel } from '../lib/observable'
+import type { PersonChat } from './person-chat.ts'
+import {
+  COUNTER_FROM, ENCRYPTED_LINE, NO_BOX_LINE, OLDER_LINE, STORAGE_LINE, canSend, composerMode, counterText, deleteChatMessage,
+  nameOf, rowTime, threadEntries, type Caption,
+} from './person-chat-view.ts'
+
+/** The "People" section (spec 2.3) and the person chat (spec 3-4) of the web client. Copy comes from designer's spec. */
+
+const SYNC_EVERY_MS = 30_000
+
+/** Collects on load, on focus and on an interval; one run at a time (the model joins a call made during a run). */
+export function usePersonChatSync(chat: PersonChat | null) {
+  useEffect(() => {
+    if (!chat) return
+    const run = () => void chat.sync().catch(() => {})
+    run()
+    const timer = setInterval(() => document.visibilityState === 'visible' && run(), SYNC_EVERY_MS)
+    const onVisible = () => document.visibilityState === 'visible' && run()
+    addEventListener('focus', run)
+    addEventListener('online', run)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      removeEventListener('focus', run)
+      removeEventListener('online', run)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [chat])
+}
+
+const Face = ({ name, size = 36 }: { name: string; size?: number }) => (
+  <span className="web-face" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
+    {name.slice(0, 1).toUpperCase()}
+  </span>
+)
+
+/** Hidden until `listContacts` has answered with someone to talk to. Without X25519 the section only says where to chat. */
+export function PeopleSection({ chat, selected, onOpen }: { chat: PersonChat; selected: string | null; onOpen: (contactId: string) => void }) {
+  useModel(chat)
+  if (!chat.visible) return null
+  const now = Date.now()
+  return (
+    <section className="web-computer web-people" aria-label="People" data-section="people">
+      <div className="web-computer-head">
+        <span className="web-computer-name">People</span>
+      </div>
+      {!chat.hasBox ? (
+        <p className="web-fine web-pad" data-screen="no-box">{NO_BOX_LINE}</p>
+      ) : (
+        chat.rows().map((row) => (
+          <button key={row.contactId} className={`web-chat web-person ${selected === row.contactId ? 'selected' : ''}`} onClick={() => onOpen(row.contactId)}>
+            <Face name={row.name} />
+            <span className="web-person-text" style={{ opacity: row.removed ? 0.6 : 1 }}>
+              <span className={`web-person-name ${row.unread ? 'unread' : ''}`}>{row.name}</span>
+              <span className={`web-person-line ${row.failed ? 'failed' : ''} ${row.unread ? 'unread' : ''}`}>
+                {row.failed ? <Icon name="exclamationmark.circle.fill" size={13} color="var(--danger)" /> : null}
+                {row.line}
+              </span>
+            </span>
+            <span className="web-person-side">
+              {row.ts ? <span className="web-fine">{rowTime(row.ts, now)}</span> : null}
+              {row.unread ? <span className="web-badge" aria-label={`${row.unread} unread`}>{row.unread}</span> : null}
+            </span>
+          </button>
+        ))
+      )}
+    </section>
+  )
+}
+
+function CaptionLine({ caption, onRetry }: { caption: Caption; onRetry: () => void }) {
+  if (caption.kind === 'sending') return <span className="web-pc-caption late">Sending…</span>
+  if (caption.kind === 'waiting') return <span className="web-pc-caption">Waiting for a connection</span>
+  if (caption.kind === 'sent') return <span className="web-pc-caption">Sent</span>
+  return caption.retry ? (
+    <button className="web-pc-caption failed" onClick={onRetry}>{caption.text}</button>
+  ) : (
+    <span className="web-pc-caption failed">{caption.text}</span>
+  )
+}
+
+export function PersonChatView({ chat, contactId }: { chat: PersonChat; contactId: string }) {
+  useModel(chat)
+  const c = chat.contact(contactId)
+  const [draft, setDraft] = useState(() => chat.draft(contactId))
+  const [sheet, setSheet] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<'delete' | 'remove' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const items = chat.thread(contactId)
+
+  useEffect(() => void chat.markRead(contactId), [chat, contactId, items.length])
+  // Opens at the newest message and follows new ones.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [contactId, items.length])
+  // The draft is per chat, kept on this device.
+  useEffect(() => {
+    const t = setTimeout(() => void chat.setDraft(contactId, draft), 400)
+    return () => clearTimeout(t)
+  }, [chat, contactId, draft])
+
+  if (!c) return null
+  const name = nameOf(c)
+  const mode = composerMode(c)
+  const entries = threadEntries(items, c, Date.now())
+  const empty = !entries.some((e) => e.kind === 'message')
+
+  const submit = () => {
+    if (!canSend(draft)) return
+    const text = draft
+    setDraft('')
+    void chat.setDraft(contactId, '')
+    void chat.send(contactId, text)
+  }
+  const failed = sheet ? chat.thread(contactId).find((i) => i.msgId === sheet) : null
+
+  return (
+    <div className="web-pc" data-screen="person-chat" data-contact={contactId}>
+      <header className="web-pc-head">
+        <Face name={name} size={30} />
+        <span className="web-pc-name">{name}</span>
+        {c.live && c.role === 'inviter' ? <button className="web-new" onClick={() => setConfirm('remove')}>Remove</button> : null}
+      </header>
+      <div className="web-pc-thread" ref={scroller}>
+        {items.length > 0 ? <p className="web-pc-system">{OLDER_LINE}</p> : null}
+        {empty ? (
+          <div className="web-pc-empty">
+            <Face name={name} size={64} />
+            <p className="web-pc-empty-title">You and {name} haven&apos;t talked in Kith yet</p>
+            <p className="web-fine">{ENCRYPTED_LINE}</p>
+            <p className="web-fine">{STORAGE_LINE}</p>
+          </div>
+        ) : null}
+        {entries.map((e) =>
+          e.kind === 'day' ? (
+            <p key={e.key} className="web-pc-day">{e.label}</p>
+          ) : e.kind === 'system' ? (
+            <p key={e.key} className="web-pc-system">{e.text}</p>
+          ) : (
+            <div key={e.key} className={`web-pc-row ${e.message.mine ? 'mine' : 'theirs'} ${e.tight ? 'tight' : ''}`}>
+              <div className="web-pc-line">
+                {e.caption?.kind === 'failed' ? <Icon name="exclamationmark.circle.fill" size={20} color="var(--danger)" /> : null}
+                <button
+                  className={`web-pc-bubble ${e.message.state === 'sending' || e.message.state === 'waiting' ? 'pending' : ''}`}
+                  onClick={() => e.message.state === 'failed' && setSheet(e.message.msgId)}
+                  disabled={e.message.state !== 'failed'}
+                >
+                  {e.message.text}
+                </button>
+              </div>
+              {e.caption ? <CaptionLine caption={e.caption} onRetry={() => setSheet(e.message.msgId)} /> : null}
+            </div>
+          ),
+        )}
+      </div>
+      {mode.kind === 'compose' && chat.hasBox ? (
+        <form className="web-pc-composer" onSubmit={(ev) => { ev.preventDefault(); submit() }}>
+          <textarea
+            value={draft}
+            rows={1}
+            placeholder={`Message ${name}`}
+            aria-label={`Message ${name}`}
+            onChange={(ev) => setDraft(ev.target.value)}
+            onKeyDown={(ev) => {
+              // Enter sends, Shift+Enter is a new line (spec 3.3).
+              if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
+                ev.preventDefault()
+                submit()
+              }
+            }}
+          />
+          {draft.length >= COUNTER_FROM ? <span className="web-fine web-pc-counter">{counterText(draft.length)}</span> : null}
+          <button type="submit" className="web-pc-send" disabled={!canSend(draft)} aria-label="Send">
+            <Icon name="arrow.up" size={16} weight="semibold" />
+          </button>
+        </form>
+      ) : mode.kind === 'compose' ? (
+        <p className="web-pc-bar">{NO_BOX_LINE}</p>
+      ) : (
+        <div className="web-pc-bar" data-composer={mode.kind}>
+          <span>{mode.text}</span>
+          {mode.kind === 'readOnly' ? <Button kind="secondary" onClick={() => setConfirm('delete')}>Delete</Button> : null}
+          {mode.kind === 'removedByMe' ? <Button kind="secondary" onClick={() => setConfirm('delete')}>Delete</Button> : null}
+        </div>
+      )}
+      {error ? <p className="web-error web-pad" role="alert">{error}</p> : null}
+      <Dialog
+        open={failed !== null && failed !== undefined}
+        title="Not sent"
+        actions={[
+          ...(failed && 'failure' in failed && failed.failure !== 'removed' ? [{ title: 'Try Again', action: () => void chat.tryAgain(contactId, sheet!) }] : []),
+          { title: 'Delete', destructive: true, action: () => void chat.deleteMessage(contactId, sheet!) },
+        ]}
+        onClose={() => setSheet(null)}
+      />
+      <Dialog
+        open={confirm === 'delete'}
+        title="Delete this chat?"
+        message={deleteChatMessage(c)}
+        actions={[{ title: 'Delete', destructive: true, action: () => void chat.deleteChat(contactId) }]}
+        onClose={() => setConfirm(null)}
+      />
+      <Dialog
+        open={confirm === 'remove'}
+        title={`Remove ${name}?`}
+        message={`${name} can't use your agents or message you. Messages already on ${name}'s devices stay there.`}
+        actions={[
+          {
+            title: 'Remove',
+            destructive: true,
+            action: () =>
+              void chat.end(contactId).then((r) => setError(r === 'ok' ? null : r === 'stale' ? 'Something changed. Try again.' : `Couldn't remove ${name}. Check your connection and try again.`)),
+          },
+        ]}
+        onClose={() => setConfirm(null)}
+      />
+    </div>
+  )
+}

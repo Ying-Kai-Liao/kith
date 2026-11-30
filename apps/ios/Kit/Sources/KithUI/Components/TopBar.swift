@@ -3,12 +3,12 @@ import SwiftUI
 
 /// The places the top bar switches between.
 public enum HomeTab: String, CaseIterable, Sendable {
-    case crew = "Crew"
+    case crew = "Chat"
     case feed = "Feed"
     case work = "Work"
 }
 
-/// The segmented glass switch in the top bar: Crew | Feed | Work.
+/// The segmented glass switch in the top bar: Chat | Feed | Work.
 public struct HomeTabSwitch: View {
     @Binding var selection: HomeTab
     @Namespace private var ns

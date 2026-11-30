@@ -104,10 +104,10 @@ struct ComputerPage: View {
                 }
             }
 
-            CardSection("Show in Crew", footer: "Rooms from every shown computer appear together in Crew. This only changes this iPhone.") {
+            CardSection("Show in Chat", footer: "Rooms from every shown computer appear together in Chat. This only changes this iPhone.") {
                 Toggle(isOn: Binding(get: { selection.shown.contains(id) },
                                      set: { _ in withAnimation(Motion.layout) { hiddenComputers = selection.toggling(id) } })) {
-                    Text("Show in Crew")
+                    Text("Show in Chat")
                 }
                 .toggleStyle(.kithGreen)
                 if let index, accounts.computers.count > 1 {

@@ -36,10 +36,10 @@ struct SettingsView: View {
                                pairAgain: { pairing = true })
             }
 
-            CardSection("Crew", footer: crewOrder == CrewOrderMode.manual.rawValue
+            CardSection("Chat", footer: crewOrder == CrewOrderMode.manual.rawValue
                         ? "Your drag order for every room, synced to your computers. Pinned rooms stay on top."
                         : "Pinned rooms first, then rooms that need you, then working, then recent. Pinned rooms can still be dragged.") {
-                MenuRow("Crew order", systemImage: "person.2", selection: $crewOrder,
+                MenuRow("Chat order", systemImage: "person.2", selection: $crewOrder,
                         options: CrewOrderMode.allCases.map { ($0.rawValue, $0.label) })
                 if accounts.computers.isEmpty || !accounts.ownedComputers.isEmpty {
                     Button { widgets = true } label: {

@@ -13,9 +13,8 @@ public final class WorkStore {
         case needsUpdate
     }
 
-    public private(set) var items: [String: WorkItem] = [:]
-    public private(set) var doneThisWeek: [String: Int] = [:]
-    public private(set) var earlier: [String: Int] = [:]
+    public private(set) var items: [String: WorkTopic] = [:]
+    public private(set) var counts = WorkCounts()
     public private(set) var phase: Phase = .idle
     /// The newest read applied so far (its host rev).
     @ObservationIgnored private(set) var floor: Int64 = 0
@@ -64,8 +63,7 @@ public final class WorkStore {
     public func reset() {
         refetch?.cancel()
         items = [:]
-        doneThisWeek = [:]
-        earlier = [:]
+        counts = WorkCounts()
         floor = 0
         if phase != .needsUpdate { phase = .idle }
     }
@@ -77,12 +75,11 @@ public final class WorkStore {
         guard answer.rev >= floor else { return }
         var merged = answer.rev > floor ? [:] : items
         let held = items
-        for item in answer.items {
+        for item in answer.topics {
             if let old = held[item.id], old.updatedAt > item.updatedAt { merged[item.id] = old } else { merged[item.id] = item }
         }
         items = merged
-        doneThisWeek = answer.doneThisWeek
-        earlier = answer.earlier
+        counts = answer.counts
         floor = answer.rev
     }
 }

@@ -8,7 +8,7 @@ import { ThinkingOrb } from '../../components/ThinkingOrb'
 import { avatarColor, withAlpha } from '../../lib/theme'
 import type { IslandModel } from './island-model'
 import { useArrivals, useFlip, useSwap } from './island-motion'
-import { AgentRow, badgeOf, BigCharacter, GREEN, IslandBotAvatar, KeyHint, MiniColumn, moodOf, RED, StateBadge, StatusDot, stepIcon } from './island-parts'
+import { AgentRow, badgeOf, BigCharacter, GREEN, IslandBotAvatar, KeyHint, MiniColumn, moodOf, RED, StateBadge, StatusDot } from './island-parts'
 
 const veil = (color: string, alpha: number) => `radial-gradient(120% 90% at 50% 130%, ${withAlpha(color, alpha)}, ${withAlpha(color, 0)} 70%)`
 
@@ -56,7 +56,7 @@ export function Wings({ model, peek }: { model: IslandModel; peek: boolean }) {
   )
 }
 
-/** The bot in focus with its latest steps, and the other bots as pills. */
+/** The bot in focus with what it's doing now, and the other bots as pills. */
 export function Overview({ model }: { model: IslandModel }) {
   const focus = model.focus
   const others = model.others(4)
@@ -65,7 +65,6 @@ export function Overview({ model }: { model: IslandModel }) {
   const pills = useRef<HTMLDivElement>(null)
   useFlip(pills)
   if (!focus) return null
-  const steps = focus.steps.length ? focus.steps : [{ title: focus.detail, kind: 'other' }]
   return (
     <div className="island-row-cards">
       <button className={`island-card island-focus ${others.length ? '' : 'alone'}`} onClick={() => model.openBot(focus.ref)} title="Open conversation">
@@ -73,12 +72,9 @@ export function Overview({ model }: { model: IslandModel }) {
           <BigCharacter bot={focus} size={70} mood={moodOf(focus)} badge={badgeOf(focus)} />
           <span className="island-focus-text">
             <AgentRow color={focus.color} name={focus.name} subtitle={focus.backend} />
-            {steps.map((step, i) => (
-              <span key={`${i}-${step.title}`} className={`island-step ${i === steps.length - 1 ? 'current' : ''}`}>
-                <Icon name={stepIcon(step.kind)} size={i === steps.length - 1 ? 13 : 12} scaled={false} />
-                <span className="truncate">{step.title}</span>
-              </span>
-            ))}
+            <span className="island-step current">
+              <span className="truncate">{focus.detail}</span>
+            </span>
           </span>
         </span>
       </button>

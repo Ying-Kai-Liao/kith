@@ -1,81 +1,73 @@
 import KithKit
 import SwiftUI
 
+/// Creates or edits one routine of one agent: a Kith schedule. `job` nil is a new routine. Save and Remove go to the host
+/// (`kithScheduleSave`, `kithSchedule` remove) and the agent's info read back replaces what the agent page shows.
 struct RoutineEditorView: View {
     let botId: String
-    let routine: Routine?
-    /// Called after a save (the routine) or a delete (nil).
-    let saved: (Routine?) -> Void
+    let job: KithSchedule?
+    /// The agent page's store: it takes the info the host read back. Nil from You > Routines, which reloads instead.
+    var kith: KithInfoStore?
+    /// After a save or a remove, so the caller can reload its list.
+    var changed: () -> Void = {}
     @Environment(BotStore.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismissModal) private var dismiss
     @State private var name = ""
-    @State private var instruction = ""
+    @State private var task = ""
     @State private var schedule = RoutineScheduleDraft()
-    @State private var timeout = "3600"
+    @State private var timeLimit = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var advanced = false
     @State private var loaded = false
     @State private var preview: RoutineSchedulePreview?
     @State private var previewError: String?
     @State private var checkedSchedule: RoutineScheduleDraft?
-    @State private var confirmDelete = false
-    @State private var started = false
+    @State private var confirmRemove = false
+    @State private var runs: [KithScheduleRun] = []
+    /// The id a new routine is saved under: made once, so a second tap or a retry replaces rather than adds.
+    @State private var newId: String?
     /// Any text field is being edited; cleared on save so nothing sits under the keyboard.
     @FocusState private var typing: Bool
 
-    /// Schedule or webhook, as in Claude Code routines. Anything else the bot set up
-    /// (a one-off time, an interval, events, several triggers) stays as it is until replaced.
-    private var options: [(String, String)] {
-        var values = [("cron", "Schedule"), ("webhook", "Webhook")]
-        if let routine, keepsOriginal {
-            values.insert(("keep", routine.triggerDescriptions.joined(separator: " · ")), at: 0)
-        }
-        return values
+    private static let kinds = [("cron", "Schedule"), ("interval", "Every"), ("once", "Once")]
+    private static let styles = [("daily", "Daily"), ("weekdays", "Weekdays"), ("weekly", "Weekly"), ("custom", "Cron")]
+    private static let units: [(id: Int64, label: String)] = [(60, "minutes"), (3600, "hours"), (86400, "days")]
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    private var trimmedTask: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var editable: Bool { job?.isEditable ?? true }
+
+    private var timeout: Int? {
+        let text = timeLimit.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : Int(text)
     }
 
-    private var keepsOriginal: Bool {
-        guard let routine, routine.triggers.count == 1 else { return routine != nil && !(routine?.triggers.isEmpty ?? true) }
-        return !["cron", "webhook"].contains(routine.triggers[0].type)
+    private var timeoutValid: Bool {
+        let text = timeLimit.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return true }
+        guard let seconds = Int(text) else { return false }
+        return (60...86_400).contains(seconds)
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.isOffline && !busy &&
-        loaded && checkedSchedule == schedule && previewError == nil
+        !trimmedTask.isEmpty && !model.isOffline && !busy && loaded && editable && timeoutValid &&
+        checkedSchedule == schedule && previewError == nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ModalHeader(routine == nil ? "Set up a routine" : "Edit routine")
-            Group {
-                ScrollView { form }.scrollDismissesKeyboard(.interactively)
-            }
-            .disabled(busy || !loaded)
+            ModalHeader(job == nil ? "New routine" : "Edit routine")
+            CardForm { form }
+                .disabled(busy)
             footer
         }
         .font(.system(size: 16))
         .foregroundStyle(Palette.text)
         .background(Palette.background)
-        .kithDialog("Delete routine?", isPresented: $confirmDelete, message: "This deletes the routine and stops its future runs. This can't be undone.") {
-            [DialogAction("Delete routine", destructive: true) {
-                guard let routine else { return }
-                Task {
-                    do {
-                        try await model.client?.routineAction("deleteRoutine", botId: botId, id: routine.id)
-                        saved(nil)
-                    } catch { self.error = error.localizedDescription }
-                }
-            }]
+        .kithDialog("Remove routine?", isPresented: $confirmRemove, message: "This stops its future runs. This can't be undone.") {
+            [DialogAction("Remove routine", destructive: true) { remove() }]
         }
-        .task {
-            if let routine {
-                name = routine.name
-                instruction = routine.instruction
-                timeout = String(routine.timeoutSeconds ?? 3600)
-            }
-            await loadSchedule()
-        }
+        .task { await start() }
         .task(id: schedule) {
             guard loaded else { return }
             do { try await Task.sleep(for: .milliseconds(300)) }
@@ -84,126 +76,116 @@ struct RoutineEditorView: View {
         }
     }
 
-    private var form: some View {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Field("Name") {
-                        TextField("Name", text: $name, prompt: Text("e.g. Morning summary").foregroundStyle(Palette.secondary)).routineInput().focused($typing)
-                    }
-                    Field("Instruction") {
-                        TextField("Instruction", text: $instruction, prompt: Text("Describe what this bot should do each time it runs.").foregroundStyle(Palette.secondary), axis: .vertical)
-                            .lineLimit(3...8).routineInput().focused($typing)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    Field("When to run") {
-                        ChoicePicker(selection: $schedule.kind, options: options.map { (id: $0.0, label: $0.1) }, fitsAvailableWidth: true)
-                    }
-                    if loaded { triggerFields }
-                    else { Label("Loading schedule…", systemImage: "clock").foregroundStyle(Palette.secondary) }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Button {
-                        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { advanced.toggle() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("Run settings")
-                            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                                .rotationEffect(.degrees(advanced ? 180 : 0))
-                            Spacer()
-                            if !advanced { Text("Timeout \(timeout)s").foregroundStyle(Palette.tertiary) }
+    @ViewBuilder private var form: some View {
+        CardSection("Routine") {
+            Field("Name") {
+                TextField("Name", text: $name, prompt: Text("Optional, e.g. Morning summary").foregroundStyle(Palette.secondary))
+                    .routineInput().focused($typing)
+            }
+            Field("Task") {
+                TextField("Task", text: $task, prompt: Text("What should the agent do each time it runs?").foregroundStyle(Palette.secondary), axis: .vertical)
+                    .lineLimit(3...8).routineInput().focused($typing)
+            }
+        }
+        CardSection("When") {
+            if editable {
+                ChoicePicker(selection: $schedule.kind, options: Self.kinds.map { (id: $0.0, label: $0.1) }, fitsAvailableWidth: true)
+                if loaded { triggerFields } else { Label("Loading schedule…", systemImage: "clock").foregroundStyle(Palette.secondary) }
+            } else {
+                SheetNote(text: "This routine runs on a webhook. Webhook routines can't be edited here yet.")
+            }
+        }
+        CardSection("Limit") {
+            Field("Time limit (seconds)", detail: "Optional. A run is stopped after this long.") {
+                TextField("Time limit", text: $timeLimit, prompt: Text("No limit").foregroundStyle(Palette.secondary))
+                    .keyboardType(.numberPad).routineInput().focused($typing)
+            }
+            if !timeoutValid { SheetNote(text: "Enter a whole number of seconds from 60 to 86400", danger: true) }
+        }
+        if job != nil {
+            if !runs.isEmpty {
+                CardSection("Recent runs") {
+                    ForEach(runs) { run in
+                        HStack {
+                            Text(run.date.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? run.at)
+                                .font(.system(size: 13.5))
+                            Spacer(minLength: 8)
+                            Text(run.word).font(.system(size: 13))
+                                .foregroundStyle(run.failed ? Palette.danger : Palette.muted)
                         }
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.secondary)
-                        .padding(.leading, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(advanced ? "Expanded" : "Collapsed")
-                    if advanced {
-                        Field("Timeout (seconds)") { TextField("3600", text: $timeout).routineInput().focused($typing) }
-                        Text("A run is stopped after this long. 1 second to 24 hours.")
-                            .font(.caption).foregroundStyle(Palette.secondary).padding(.leading, 4)
                     }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func checkSchedule() async {
-        let requested = schedule
-        preview = nil
-        previewError = nil
-        checkedSchedule = nil
-        do {
-            guard let client = model.client else { throw URLError(.notConnectedToInternet) }
-            let result = try await client.routineSchedule(draft: requested)
-            try Task.checkCancellation()
-            guard schedule == requested else { return }
-            preview = result
-            checkedSchedule = requested
-        } catch {
-            guard !Task.isCancelled, schedule == requested else { return }
-            previewError = error.localizedDescription
+            CardSection {
+                Button { confirmRemove = true } label: {
+                    SheetRow(icon: "trash", title: "Remove routine")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isOffline || busy)
+            }
         }
-    }
-
-    private func loadSchedule() async {
-        guard let client = model.client else { error = "Connect to this computer to load the schedule."; return }
-        do {
-            let result = try await client.routineSchedule(triggers: routine?.triggers ?? [], timeZone: TimeZone.current.identifier)
-            schedule = result.draft
-            schedule.calendarStyle = "custom"
-            if !["cron", "webhook"].contains(schedule.kind) { schedule.kind = "keep" }
-            preview = result
-            checkedSchedule = result.draft
-            loaded = true
-            error = nil
-        } catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder private var triggerFields: some View {
         switch schedule.kind {
-        case "cron":
-            cronFields
-        case "webhook":
-            if let routine, routine.triggers.contains(where: { $0.type == "webhook" || $0.type == "event" }) {
-                RoutineWebhookPanel(botId: botId, routineId: routine.id)
-            } else {
-                Text("Runs each time something is posted to its URL. Save to get the URL and key.")
-                    .font(.caption).foregroundStyle(Palette.secondary).padding(.leading, 4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        default:
-            Text("Set up by the bot. Pick Schedule or Webhook to replace it.")
-                .font(.caption).foregroundStyle(Palette.secondary).padding(.leading, 4)
+        case "interval": intervalFields
+        case "once": onceFields
+        default: cronFields
         }
     }
 
-    /// Cron is written directly; the host checks it and describes when it runs.
     private var cronFields: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 10) { expressionField; zoneField.frame(width: 170) }
-                VStack(alignment: .leading, spacing: 14) { expressionField; zoneField }
+        VStack(alignment: .leading, spacing: 14) {
+            ChoicePicker(selection: $schedule.calendarStyle, options: Self.styles.map { (id: $0.0, label: $0.1) }, fitsAvailableWidth: true)
+            if schedule.calendarStyle == "custom" {
+                Field("Cron") {
+                    TextField("Cron", text: $schedule.expression, prompt: Text("0 9 * * 1-5").foregroundStyle(Palette.secondary))
+                        .font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .routineInput().focused($typing)
+                }
+            } else {
+                if schedule.calendarStyle == "weekly" {
+                    Field("Day") {
+                        ChoicePicker(selection: $schedule.weekday, options: Self.weekdays.enumerated().map { (id: $0.offset, label: $0.element) },
+                                     fitsAvailableWidth: true)
+                    }
+                }
+                DatePicker("Time", selection: timeOfDay, displayedComponents: .hourAndMinute)
             }
-            schedulePreview.padding(.leading, 4)
+            Field("Time zone") {
+                TextField("Time zone", text: $schedule.zone, prompt: Text("Asia/Taipei").foregroundStyle(Palette.secondary))
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).routineInput().focused($typing)
+            }
+            schedulePreview
         }
     }
 
-    private var expressionField: some View {
-        Field("Cron") {
-            TextField("Cron", text: $schedule.expression, prompt: Text("0 9 * * 1-5").foregroundStyle(Palette.secondary))
-                .font(.body.monospaced()).autocorrectionDisabled().routineInput().focused($typing)
-                .frame(minWidth: 220)
+    private var intervalFields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text("Every")
+                TextField("Amount", text: $schedule.amount).keyboardType(.numberPad).routineInput().focused($typing).frame(width: 90)
+                ChoicePicker(selection: $schedule.unit, options: Self.units, fitsAvailableWidth: true)
+            }
+            schedulePreview
         }
     }
 
-    private var zoneField: some View {
-        Field("Time zone") {
-            TextField("Time zone", text: $schedule.zone, prompt: Text("Asia/Taipei").foregroundStyle(Palette.secondary))
-                .autocorrectionDisabled().routineInput().focused($typing)
+    private var onceFields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            DatePicker("Runs at", selection: $schedule.date)
+            schedulePreview
+        }
+    }
+
+    /// The draft keeps hour and minute as numbers; the picker wants a date.
+    private var timeOfDay: Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: schedule.hour, minute: schedule.minute, second: 0, of: .now) ?? .now
+        } set: {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            schedule.hour = parts.hour ?? 0
+            schedule.minute = parts.minute ?? 0
         }
     }
 
@@ -224,8 +206,6 @@ struct RoutineEditorView: View {
                     Text(warning).font(.caption).foregroundStyle(Palette.secondary)
                 }
             }
-        } else {
-            Text("minute  hour  day  month  weekday").font(.caption.monospaced()).foregroundStyle(Palette.tertiary)
         }
     }
 
@@ -235,12 +215,6 @@ struct RoutineEditorView: View {
                 Button("Check schedule again") { Task { await checkSchedule() } }
                     .buttonStyle(.plain).disabled(model.isOffline)
             }
-            if !loaded, error != nil {
-                Button("Retry loading schedule") { Task { await loadSchedule() } }.buttonStyle(.plain)
-            }
-            if schedule.kind != "cron", let previewError {
-                Text(previewError).font(.caption).foregroundStyle(Palette.danger)
-            }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(Palette.danger).textSelection(.enabled)
@@ -248,14 +222,10 @@ struct RoutineEditorView: View {
             if model.isOffline {
                 Label("Connect to this computer to save your routine.", systemImage: "wifi.slash")
                     .font(.caption).foregroundStyle(Palette.danger)
+            } else if loaded, trimmedTask.isEmpty {
+                Text("Enter a task above to save.").font(.caption).foregroundStyle(Palette.secondary)
             }
-            if loaded, !model.isOffline,
-               name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-               instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Enter a name and instruction above to save.")
-                    .font(.caption).foregroundStyle(Palette.secondary)
-            }
-            HStack(spacing: 16) { routineActions; saveButton }
+            saveButton
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,27 +233,11 @@ struct RoutineEditorView: View {
         .background(Palette.background)
     }
 
-    /// An existing routine's own actions: delete and run it now.
-    @ViewBuilder private var routineActions: some View {
-        if let routine {
-            IconButton("Delete routine", systemImage: "trash") { confirmDelete = true }
-            IconButton(started ? "Started" : "Test run", systemImage: started ? "checkmark" : "play.circle") {
-                Task {
-                    do {
-                        try await model.client?.routineAction("runRoutine", botId: botId, id: routine.id)
-                        withAnimation(Motion.reduced(Motion.hover, reduceMotion)) { started = true }
-                    } catch { self.error = error.localizedDescription }
-                }
-            }
-            .disabled(started || model.isOffline)
-        }
-    }
-
     private var saveButton: some View {
         Button(action: save) {
             HStack(spacing: 8) {
                 if busy { Spinner() }
-                Text(busy ? "Saving…" : routine == nil ? "Create routine" : "Save changes")
+                Text(busy ? "Saving…" : job == nil ? "Create routine" : "Save changes")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 26)
@@ -293,20 +247,147 @@ struct RoutineEditorView: View {
         .keyboardShortcut("s", modifiers: .command)
     }
 
+    // MARK: loading
+
+    private func start() async {
+        if let job {
+            name = job.name ?? ""
+            task = job.task
+            timeLimit = job.timeout.map(String.init) ?? ""
+        }
+        await loadSchedule()
+        await loadRuns()
+    }
+
+    /// The form's schedule: the host's reading of the job's trigger (so a daily cron shows as Daily), the app's own when
+    /// the host can't be asked, a fresh daily one for a new routine.
+    private func loadSchedule() async {
+        defer { loaded = true }
+        let zone = TimeZone.current.identifier
+        guard let job, let triggers = Self.triggers(of: job, zone: zone) else {
+            var fresh = RoutineScheduleDraft()
+            fresh.calendarStyle = "daily"
+            fresh.zone = zone
+            schedule = fresh
+            return
+        }
+        if let client = model.client, let result = try? await client.routineSchedule(triggers: triggers, timeZone: zone),
+           ["cron", "interval", "once"].contains(result.draft.kind) {
+            schedule = result.draft
+            preview = result
+            checkedSchedule = result.draft
+        } else {
+            schedule = Self.localDraft(triggers[0], zone: zone)
+        }
+    }
+
+    /// The job's trigger as the editor's old trigger type; nil when it has none the editor can show.
+    static func triggers(of job: KithSchedule, zone: String) -> [RoutineTrigger]? {
+        if let trigger = job.trigger {
+            let tz = trigger.tz.flatMap { $0 == "local" ? nil : $0 } ?? job.tz ?? zone
+            switch trigger.type {
+            case "cron": return trigger.expr.map { [RoutineTrigger(type: "cron", expression: $0, timeZone: tz)] }
+            case "interval": return trigger.every.map { [RoutineTrigger(type: "interval", seconds: $0)] }
+            case "once": return trigger.at.map { [RoutineTrigger(type: "once", at: Int64($0.date.timeIntervalSince1970 * 1000))] }
+            default: return nil
+            }
+        }
+        guard let cron = job.cron, !cron.isEmpty else { return nil }
+        return [RoutineTrigger(type: "cron", expression: cron, timeZone: job.tz ?? zone)]
+    }
+
+    static func localDraft(_ trigger: RoutineTrigger, zone: String) -> RoutineScheduleDraft {
+        var draft = RoutineScheduleDraft()
+        draft.zone = trigger.timeZone ?? zone
+        switch trigger.type {
+        case "interval":
+            draft.kind = "interval"
+            let seconds = trigger.seconds ?? 3600
+            let unit: Int64 = seconds % 86_400 == 0 ? 86_400 : seconds % 3_600 == 0 ? 3_600 : 60
+            draft.unit = unit
+            draft.amount = String(max(1, seconds / unit))
+        case "once":
+            draft.kind = "once"
+            draft.at = trigger.at ?? 0
+        default:
+            draft.kind = "cron"
+            draft.calendarStyle = "custom"
+            draft.expression = trigger.expression ?? ""
+        }
+        return draft
+    }
+
+    private func loadRuns() async {
+        guard let job else { return }
+        #if DEBUG
+        if DemoScreens.routines != nil {
+            let now = Date.now
+            runs = [KithScheduleRun(at: ISO8601DateFormatter().string(from: now.addingTimeInterval(-3_600)), state: "done"),
+                    KithScheduleRun(at: ISO8601DateFormatter().string(from: now.addingTimeInterval(-90_000)), state: "failed")]
+            return
+        }
+        #endif
+        guard let client = model.client else { return }
+        // An older host has no run log: the section just stays out.
+        runs = (try? await client.kithScheduleRuns(botId: botId, id: job.id, limit: 5)) ?? []
+    }
+
+    private func checkSchedule() async {
+        let requested = schedule
+        preview = nil
+        previewError = nil
+        checkedSchedule = nil
+        do {
+            guard let client = model.client else { throw URLError(.notConnectedToInternet) }
+            let result = try await client.routineSchedule(draft: requested)
+            try Task.checkCancellation()
+            guard schedule == requested else { return }
+            preview = result
+            checkedSchedule = requested
+        } catch {
+            guard !Task.isCancelled, schedule == requested else { return }
+            previewError = error.localizedDescription
+        }
+    }
+
+    // MARK: save and remove
+
     private func save() {
         guard let client = model.client, canSave else { return }
-        // Saving ends editing (a new webhook routine stays open on its URL and key, not under the keyboard).
         typing = false
+        busy = true
+        error = nil
+        let id = job?.id ?? newId ?? KithScheduleEdit.newId(name: name)
+        if job == nil { newId = id }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            defer { busy = false }
+            do {
+                let saved = try await client.kithScheduleSave(botId: botId, id: id, task: trimmedTask, draft: schedule,
+                                                              name: trimmedName.isEmpty ? nil : trimmedName, timeout: timeout)
+                try finish(saved.response)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func remove() {
+        guard let job, let client = model.client, !busy else { return }
         busy = true
         error = nil
         Task {
             defer { busy = false }
             do {
-                let result = try await client.saveRoutine(botId: botId, id: routine?.id, name: name,
-                    instruction: instruction, schedule: schedule, timeoutSeconds: timeout)
-                saved(result)
+                try finish(try await client.kithSchedule(botId: botId, id: job.id, op: ScheduleOp.remove.rawValue))
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    /// Kith's answer: its info replaces the agent page's, or its own words say why not.
+    private func finish(_ response: KithInfoResponse) throws {
+        guard response.info != nil else { throw ScheduleError(message: response.error ?? "kith has no answer") }
+        kith?.adopt(response)
+        changed()
+        dismiss()
     }
 }
 

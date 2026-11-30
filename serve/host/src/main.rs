@@ -22,6 +22,7 @@ mod chat;
 mod compat;
 mod core_front;
 mod delegation;
+mod detached;
 mod doors;
 mod engine_run;
 mod environment;
@@ -334,6 +335,13 @@ enum McpServer {
     Files {
         #[arg(long)]
         bot: String,
+        #[arg(long, default_value_t = service::DEFAULT_PORT)]
+        port: u16,
+    },
+    /// One connected Composio app, for an agent that was given `composio-<toolkit>`.
+    Composio {
+        #[arg(long)]
+        connector: String,
         #[arg(long, default_value_t = service::DEFAULT_PORT)]
         port: u16,
     },
@@ -1855,7 +1863,7 @@ async fn main() -> Result<()> {
             }
             through_core(|| -> Result<()> {
                 match cmd {
-                    KernelCmd::Version => println!("{}", kith_kernel::version_json()),
+                    KernelCmd::Version => println!("{}", kith_kernel::version_json_with(kith_core::version_extras())),
                     KernelCmd::Paths { json, sh, kernel } => print_paths(json, sh, kernel.as_deref()),
                     KernelCmd::Engines { json, action } => print_engines(json, action)?,
                     #[cfg(unix)]
@@ -1954,6 +1962,7 @@ async fn main() -> Result<()> {
         }
         Sub::Mcp { server: McpServer::Files { bot, port } } => mcp::serve(bot, port, mcp::Server::Files).await,
         Sub::Mcp { server: McpServer::Local { connector, port } } => mcp::serve_local(connector, port).await,
+        Sub::Mcp { server: McpServer::Composio { connector, port } } => mcp::serve_composio(connector, port).await,
         Sub::Mcp { server: McpServer::Remote { connector, port } } => mcp::serve_remote(connector, port).await,
         Sub::Tui { url, token, port, budget } => {
             if let Some(budget) = budget {
@@ -2027,6 +2036,7 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));
     }
+    market::backfill::start(&hub);
     cards::start(&hub);
     background::start(&hub);
     watchdog::start();

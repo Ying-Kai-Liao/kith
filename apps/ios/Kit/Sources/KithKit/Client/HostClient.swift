@@ -515,6 +515,13 @@ public extension HostClient {
         return try await call("kithSchedule", Body(botId: botId, id: id, op: op), timeout: 60)
     }
 
+    /// Every agent's Kith schedules in one answer (owner only). `refresh` skips the host's short cache. A host before
+    /// the method answers `HostError.http(404, …)`: `KithScheduleListing.isUnknownMethod`.
+    func kithSchedules(refresh: Bool = false) async throws -> KithScheduleListing {
+        struct Body: Encodable { var refresh: Bool? }
+        return try await call("kithSchedules", Body(refresh: refresh ? true : nil), timeout: 60)
+    }
+
     /// The grants ledger: every lasting grant for anyone but the owner, of one agent and/or one person. Owner only: a
     /// member gets 403, an older host 404.
     func accessLedger(agent: String? = nil, person: String? = nil) async throws -> AccessLedger {

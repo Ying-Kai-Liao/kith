@@ -133,7 +133,7 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                DemoPersonPage(store: store, paused: screen == "person-paused")
+                DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
             }
         }
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
@@ -150,6 +150,7 @@ private struct DebugHooks: ViewModifier {
             // Design token gallery for screenshots: launch with -kithTokenGallery.
             if ProcessInfo.processInfo.arguments.contains("-kithTokenGallery") { KithTokenGallery() }
             if ProcessInfo.processInfo.arguments.contains("-kithComponentGallery") { KithComponentGallery() }
+            if DemoScreens.name == "page-kit" { PageKitGallery() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
@@ -248,6 +249,8 @@ final class AppStore {
     private(set) var accounts: AccountStore
     /// The signed-in account's cloud; nil when signed out or the build has no cloud.
     private(set) var cloud: CloudClient?
+    /// This account's person chats; nil when signed out, without a cloud, or without a device key.
+    private(set) var personChats: PersonChatStore?
     private(set) var contextID: String
     /// Bumped by Start over so the whole UI is rebuilt, even though the local context keeps its id.
     private(set) var generation = 0
@@ -296,6 +299,7 @@ final class AppStore {
         }
         #endif
         (accounts, cloud) = Self.makeAccounts(storage, session: session)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
     }
 
     var storage: SharedStore.Context { accounts.storage }
@@ -324,6 +328,7 @@ final class AppStore {
         marketplace = nil
         guestPrompt = nil
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
         BotsWidgetFeed.reset()
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -338,6 +343,7 @@ final class AppStore {
         // Retire its stores first: a retiring store saves its cache one last time.
         switchAccount(to: account.userID)
         SharedStore.Context(accountID: userID).erase()
+        PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
     }
 
     /// Settings → Start over: signs out of every account and forgets every computer, key and cache
@@ -348,7 +354,10 @@ final class AppStore {
         accounts.retire()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
-        for id in userIDs { SharedStore.Context(accountID: id).erase() }
+        for id in userIDs {
+            SharedStore.Context(accountID: id).erase()
+            PersonChatFile.erase(contextID: SharedStore.Context(accountID: id).id)
+        }
         let storage = SharedStore.Context(accountID: nil)
         storage.erase()
         storage.bots = []
@@ -361,6 +370,7 @@ final class AppStore {
         marketplace = nil
         contextID = storage.id
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
+        personChats = Self.makePersonChats(storage, cloud: cloud)
         generation += 1
         BotsWidgetFeed.reset()
         WidgetCenter.shared.reloadAllTimelines()
@@ -404,6 +414,9 @@ final class AppStore {
         case "bot":
             guard let ref = storage.reference(from: url), accounts.store(for: ref.computerId) != nil else { return }
             openBot(ref)
+        case "crew", "chat":
+            // The Chat page is home: closing the open chat lands on it (the tab state lives in RootView).
+            accounts.selection = nil
         case "plugins":
             accounts.selection = nil
             marketplace = currentStore?.computer.id
@@ -469,6 +482,15 @@ final class AppStore {
         inviteJoin = nil
     }
 
+    /// Person chats need the account's cloud and this device's keys; the local (signed-out) context has none.
+    private static func makePersonChats(_ storage: SharedStore.Context, cloud: CloudClient?) -> PersonChatStore? {
+        guard let cloud, let userId = storage.accountID, let identity = try? DeviceIdentity.load(context: storage) else { return nil }
+        let store = PersonChatStore(cloud: cloud, sealer: PersonChatCodec(identity: identity, userId: userId), disk: PersonChatFile(contextID: storage.id))
+        // The notification extension can't ask the cloud who a message is from: it reads the name from here.
+        store.onContacts = { storage.personNames = Dictionary(uniqueKeysWithValues: $0.map { ($0.contactId, PersonChatNames.display($0)) }) }
+        return store
+    }
+
     private static func makeAccounts(_ storage: SharedStore.Context, session: AccountSession) -> (AccountStore, CloudClient?) {
         let identity = storage.accountID == nil ? nil : try? DeviceIdentity.load(context: storage)
         let cloud = session.cloudClient(for: storage.accountID, identity: identity)
@@ -495,7 +517,8 @@ final class AppStore {
             // Signed in: make this iPhone known to the account, then list its computers.
             Task { [weak accounts] in
                 do {
-                    try await cloud.registerDevice(name: UIDevice.current.name, platform: .ios)
+                    try await cloud.registerDevice(name: UIDevice.current.name, platform: .ios, userId: storage.accountID)
+                    await PushRegistrar.shared.syncCloud(cloud)
                 } catch let error as CloudError where !error.isTransient {
                     accounts?.lastError = error.localizedDescription
                 } catch {

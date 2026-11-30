@@ -39,6 +39,7 @@ modes=(
   "components-dock|-kithComponentGallery -kithGallerySection dock"
   "demo-crew|-kithDemoScreens crew"
   "demo-you|-kithDemoScreens you"
+  "demo-page-kit|-kithDemoScreens page-kit"
   "demo-usage|-kithDemoScreens usage"
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"

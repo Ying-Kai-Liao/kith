@@ -13,6 +13,7 @@ pub mod members;
 pub mod owner;
 pub mod peer_asks;
 pub mod peers;
+pub mod person_chat;
 pub mod push;
 pub mod relay;
 pub mod sync_lease;

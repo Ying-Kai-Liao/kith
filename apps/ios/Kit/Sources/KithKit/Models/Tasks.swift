@@ -103,8 +103,6 @@ public struct TaskFold: Equatable, Sendable {
     public var last: Entry?
     /// Chat messages the fold hides (approval cards show on the card, so they aren't counted).
     public var messages: Int
-    /// Tool steps the fold hides.
-    public var steps: Int
 }
 
 /// A card's head line: the status word (none for done), and where the task came from, or who holds it now.
@@ -131,27 +129,17 @@ public struct TaskDestination: Equatable, Sendable {
 }
 
 extension Tasks {
-    /// The fold of a task's thread: the last final reply, and what else is in it. `isStep` says which tool entries
-    /// count as steps (a tool that delivered a file is not one).
-    public static func fold(_ thread: [Entry], isStep: (Entry) -> Bool) -> TaskFold {
+    /// The fold of a task's thread: the last final reply, and how many chat messages sit under it. Tool entries are
+    /// never counted: the app does not show an agent's working steps.
+    public static func fold(_ thread: [Entry]) -> TaskFold {
         let last = thread.last { $0.kind == "agent" && $0.data.final == true }
-        var messages = 0, steps = 0
-        for e in thread where e.id != last?.id {
-            if e.kind == "tool" {
-                if isStep(e) { steps += 1 }
-            } else if e.isChat && e.kind != "permission" {
-                messages += 1
-            }
-        }
-        return TaskFold(last: last, messages: messages, steps: steps)
+        let messages = thread.filter { $0.id != last?.id && $0.isChat && $0.kind != "permission" }.count
+        return TaskFold(last: last, messages: messages)
     }
 
-    /// "2 messages · 2 steps", "1 step"; nil when the fold hides nothing.
-    public static func foldLine(messages: Int, steps: Int) -> String? {
-        var parts: [String] = []
-        if messages > 0 { parts.append("\(messages) message\(messages == 1 ? "" : "s")") }
-        if steps > 0 { parts.append("\(steps) step\(steps == 1 ? "" : "s")") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// "2 messages", "1 message"; nil when the fold hides no message.
+    public static func foldLine(messages: Int) -> String? {
+        messages > 0 ? "\(messages) message\(messages == 1 ? "" : "s")" : nil
     }
 
     /// The origin words a card's head shows; the app's own tasks show none.

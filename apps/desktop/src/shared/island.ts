@@ -5,13 +5,6 @@ import type { BotStatus, UsageProvider } from './models'
 // MacBook) that shows working bots and takes approvals. The chat window owns the stores and
 // sends an `IslandSummary`; the island window only draws it (main/island.ts, views/island/).
 
-/** One tool call in a bot's ticker. */
-export interface IslandStep {
-  title: string
-  /** The ACP tool kind: execute | edit | read | search | fetch | … */
-  kind: string
-}
-
 /** One bot as the island shows it (`ref` = computerId/botId). */
 export interface IslandBot {
   ref: string
@@ -29,7 +22,6 @@ export interface IslandBot {
   /** What it's doing, that it needs you, or its last message. */
   detail: string
   /** Its latest tool calls, oldest first (only while it works). */
-  steps: IslandStep[]
   /** Why it stopped, when it failed. */
   error: string | null
 }

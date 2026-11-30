@@ -285,6 +285,21 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
         if old.get(agent) == new.get(agent) {
             continue;
         }
+        // The revision of a grant row moves whenever what it says does, a delete too (`ifRev`). The table that holds it is
+        // never deleted from, so a row dropped and made again is not at the revision a stale reader saw.
+        let (was, now) = (table_of_opt(old.get(agent)), table_of_opt(new.get(agent)));
+        for service in was
+            .keys()
+            .chain(now.keys().filter(|k| !was.contains_key(*k)))
+        {
+            if profile_list(was.get(service)) != profile_list(now.get(service)) {
+                conn.execute(
+                    "INSERT INTO secret_grant_revs (agent, service, rev) VALUES (?1, ?2, 1) \
+                     ON CONFLICT(agent, service) DO UPDATE SET rev = rev + 1",
+                    [agent, service],
+                )?;
+            }
+        }
         conn.execute("DELETE FROM secret_grants WHERE agent = ?1", [agent])?;
         for (service, v) in new.get(agent).map(table_of).into_iter().flatten() {
             let profiles: Vec<&Value> = match v {
@@ -300,10 +315,12 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
         }
     }
     let (old, new) = (table(before, "profiles"), table(after, "profiles"));
-    // Only a host connector's mark (`disconnect`) is ever removed; a keyed profile is the owner's to keep, so anything else
-    // refuses the whole write rather than half-delete.
+    // Only a host connector's mark (`disconnect`) is removed, or a profile that was marked closing before this write
+    // (`secretDrop`, which acts only while its mark holds); a keyed profile is otherwise the owner's to keep, so anything
+    // else refuses the whole write rather than half-delete.
+    let closing = table(before, "closing_profiles");
     for (name, p) in old.iter().filter(|(k, _)| !new.contains_key(*k)) {
-        if !secret_writes::is_host_store(p) {
+        if !secret_writes::is_host_store(p) && !closing.contains_key(name) {
             return Err(bad(
                 "profiles",
                 format!("a profile with keys cannot be removed through the core ('{name}')"),
@@ -344,6 +361,52 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
                 params![name, var, source],
             )?;
         }
+    }
+
+    // A profile's incarnation (new on each create), and the delete marks, which a drop clears with the profile.
+    let (old, new) = (table(before, "profile_incs"), table(after, "profile_incs"));
+    for (name, inc) in new.iter().filter(|(k, v)| old.get(*k) != Some(v)) {
+        // an incarnation is given once, ever: a name made again never gets one it had
+        let fresh = conn.execute(
+            "INSERT OR IGNORE INTO secret_inc_used (inc, profile) VALUES (?1, ?2)",
+            params![inc.as_str(), name],
+        )?;
+        if fresh == 0 {
+            return Err(Error::Refused(format!(
+                "authority: the incarnation {} was used before; pick a new one for {name}",
+                inc.as_str().unwrap_or("")
+            )));
+        }
+        conn.execute(
+            "UPDATE secret_profiles SET inc = ?2 WHERE profile = ?1",
+            params![name, inc.as_str()],
+        )?;
+    }
+    for (key, kind) in [
+        ("closing_profiles", "profile"),
+        ("closing_services", "service"),
+    ] {
+        let (old, new) = (table(before, key), table(after, key));
+        for name in old.keys().filter(|k| !new.contains_key(*k)) {
+            conn.execute(
+                "DELETE FROM secret_closing WHERE kind = ?1 AND name = ?2",
+                [kind, name],
+            )?;
+        }
+        for (name, inc) in new.iter().filter(|(k, v)| old.get(*k) != Some(v)) {
+            conn.execute(
+                "INSERT OR REPLACE INTO secret_closing (kind, name, inc) VALUES (?1, ?2, ?3)",
+                params![kind, name, inc.as_str()],
+            )?;
+        }
+    }
+    if before.get("inc_next") != after.get("inc_next")
+        && let Some(n) = after.get("inc_next")
+    {
+        conn.execute(
+            "INSERT OR REPLACE INTO authority_settings (key, value) VALUES ('secret_inc_next', ?1)",
+            [n.to_string()],
+        )?;
     }
 
     // `env`: a service's settings keep the order they were written in (`seq`); an agent or service left with none is gone
@@ -403,6 +466,15 @@ fn vars_of(p: Option<&Value>) -> std::collections::BTreeMap<String, String> {
         .filter(|(k, _)| !["person", "with", "browser"].contains(&k.as_str()))
         .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
         .collect()
+}
+
+/// The profiles of one grant value: a name, or a list of them.
+fn profile_list(v: Option<&Value>) -> Vec<&str> {
+    match v {
+        Some(Value::String(s)) => vec![s.as_str()],
+        Some(Value::Array(l)) => l.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn table_of_opt(v: Option<&Value>) -> &Map<String, Value> {

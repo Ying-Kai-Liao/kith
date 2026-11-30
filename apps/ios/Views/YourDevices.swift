@@ -187,7 +187,7 @@ struct ShowInCrewSwitch: View {
         Toggle(isOn: $isOn) { EmptyView() }
             .toggleStyle(.kithGreen)
             .labelsHidden()
-            .accessibilityLabel("Show \(name) in Crew")
+            .accessibilityLabel("Show \(name) in Chat")
     }
 }
 

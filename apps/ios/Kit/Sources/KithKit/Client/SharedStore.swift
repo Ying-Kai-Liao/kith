@@ -41,7 +41,7 @@ public enum SharedStore {
         }
 
         private static let names = ["computers", "bots", "usage", "lastComputerId", "composerDrafts", "computerOrder",
-                                    "pendingShares", "lastShareTarget"]
+                                    "pendingShares", "lastShareTarget", "personNames"]
         private func key(_ name: String) -> String { accountID == nil ? name : "account.\(id).\(name)" }
         public static func digest(_ value: String) -> String {
             SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -87,6 +87,12 @@ public enum SharedStore {
         public var lastShareTarget: BotReference? {
             get { read(BotReference.self, "lastShareTarget") }
             nonmutating set { write(newValue, "lastShareTarget") }
+        }
+
+        /// Who each person chat is with, by contact id: what a person-chat notification calls its sender. Names only.
+        public var personNames: [String: String] {
+            get { read([String: String].self, "personNames") ?? [:] }
+            nonmutating set { write(newValue.isEmpty ? nil : newValue, "personNames") }
         }
 
         /// The most recently active computer; the Usage widget shows only this one.

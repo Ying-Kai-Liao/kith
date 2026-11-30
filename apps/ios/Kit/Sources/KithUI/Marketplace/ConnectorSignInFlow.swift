@@ -11,20 +11,21 @@ struct ConnectorSignInFlow {
     let webAuthenticationSession: WebAuthenticationSession
     let openURL: OpenURLAction
 
-    /// Returns quietly when the user cancels.
-    func signIn(_ id: String) async throws {
+    /// Returns false, without an error, when the user cancels; the connector stays installed and signed out.
+    @discardableResult
+    func signIn(_ id: String) async throws -> Bool {
         let plan = try await model.connectorSignIn(id)
-        guard let url = URL(string: plan.url) else { return }
+        guard let url = URL(string: plan.url) else { return true }
         guard plan.callback == "app" else {
             openURL(url)
             try await model.waitForSignIn(id)
-            return
+            return true
         }
         let back: URL
         do {
             back = try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: AppEnvironment.current.urlScheme, preferredBrowserSession: .shared)
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            return
+            return false
         }
         let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
@@ -33,5 +34,6 @@ struct ConnectorSignInFlow {
             code: value("code"),
             error: value("error_description") ?? value("error")
         )
+        return true
     }
 }

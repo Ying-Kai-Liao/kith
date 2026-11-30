@@ -1784,3 +1784,50 @@ fn a_helpers_since_goes_in_is_compared_and_a_database_from_before_is_stale() {
     assert_eq!(diffs(&f), Vec::<String>::new());
     assert_eq!(f.count("authority_settings"), 0);
 }
+
+#[test]
+fn a_forced_reimport_after_an_incarnation_was_minted_still_imports_and_moves_the_revisions() {
+    // the connector accounts' bookkeeping (O2a) is no part of "the file's rows", and a revision never goes back
+    let f = Fixture::new();
+    f.auth(&real_shaped());
+    let mut sink = MemSink::default();
+    f.import(&mut sink).unwrap();
+    {
+        let core = open_all(&f.layout);
+        core.conn()
+            .execute_batch(
+                "INSERT INTO authority_settings (key, value) VALUES ('secret_inc_next', '5'); \
+                 INSERT INTO secret_grants (agent, service, profile, seq) VALUES ('zz', 'svc', 'svc/a', 0); \
+                 INSERT INTO secret_grant_revs (agent, service, rev) VALUES ('zz', 'svc', 3); \
+                 INSERT INTO secret_closing (kind, name, inc) VALUES ('service', 'svc', NULL); \
+                 UPDATE people SET name = 'Mia changed' WHERE id = 'mia';",
+            )
+            .unwrap();
+    }
+    let rep = f
+        .run(
+            AuthorityOptions {
+                dry_run: false,
+                force: true,
+            },
+            &FakeKeychain::default(),
+            &mut sink,
+        )
+        .unwrap();
+    assert!(rep.changed);
+    let core = open_all(&f.layout);
+    let rev: i64 = core
+        .conn()
+        .query_row(
+            "SELECT rev FROM secret_grant_revs WHERE agent = 'zz' AND service = 'svc'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(rev > 3, "the replaced grant row's revision moved: {rev}");
+    let marks: i64 = core
+        .conn()
+        .query_row("SELECT COUNT(*) FROM secret_closing", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(marks, 0, "a re-import clears the delete marks");
+}

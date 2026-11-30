@@ -21,7 +21,8 @@ pub use kith_wire::rpc::HandleRevoke;
 
 const DEVICE_COLS: &str =
     "key, name, platform, source, grant_id, scopes, lease_until, created_at, last_seen_at, person_id, proven";
-const MEMBERSHIP_COLS: &str = "membership_id, user_id, person_id, invite_id, created_at";
+/// `contact_epoch` rides along so an undo gives the binding back under the epoch it was made (§4.1).
+const MEMBERSHIP_COLS: &str = "membership_id, user_id, person_id, invite_id, created_at, contact_epoch";
 const INVITE_COLS: &str = "invite_id, person_id, token_hash, agents, created_at, expires_at, used_at, revoked_at";
 
 impl Store {

@@ -23,7 +23,7 @@ struct TopicCard: View {
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 .accessibilityHint(expanded ? "Hides the topic" : "Shows the topic")
             ForEach(summary.needsYou) { entry in
-                ChatRow(entry: entry, groupStart: false, chat: chat, openTrace: {})
+                ChatRow(entry: entry, groupStart: false, chat: chat)
             }
         }
         .padding(12)

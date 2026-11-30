@@ -1,0 +1,12 @@
+\* int, but the tick reads the base and the interval before its transaction and fires that plan with no re-check
+IntervalMode = TRUE
+IntervalRead = "before"
+P = 1
+NS = 4
+Every = 3
+MaxEdits = 1
+MaxRevs = 0
+MaxTurns = 3
+Holds = FALSE
+KeepRebegin = FALSE
+TickGuard = TRUE
