@@ -18,11 +18,11 @@ private func items(_ entries: [Entry]) -> [ChatItem] {
     ChatItem.build(entries, groupingExchanges: true)
 }
 
-/// What the folded list is made of: `run(n)` for a folded run of n messages, else the entry id.
+/// What the folded list is made of: `run(n)` for a folded run of n rows, else the entry id.
 private func shape(_ items: [ChatItem]) -> [String] {
     items.compactMap { (item: ChatItem) -> String? in
         if case let .entry(e, _) = item.kind { return e.id }
-        if case let .othersRun(group) = item.kind, case let .othersRun(_, count, _) = group.reason { return "run(\(count))" }
+        if case let .othersRun(group) = item.kind { return "run(\(group.items.count))" }
         return nil
     }
 }
@@ -53,8 +53,8 @@ private let own = EntryPrompter(kind: "app")
         entry(5, "user", "from a manager", prompter: EntryPrompter(kind: "manager")), entry(6, "agent", "r2"),
         entry(7, "user", "mine again", prompter: own), entry(8, "agent", "r3"),
     ])
-    // A different prompter starts its own line (sam, then the manager), so two runs sit between the own prompts.
-    #expect(shape(OthersRun.fold(list, working: false)) == ["e1", "e2", "run(2)", "run(2)", "e7", "e8"])
+    // One line for everyone who prompted (sam, then the manager) until the next own prompt.
+    #expect(shape(OthersRun.fold(list, working: false)) == ["e1", "e2", "run(4)", "e7", "e8"])
 }
 
 @Test func anUnknownPrompterEndsARunAndStaysVisible() {
@@ -68,12 +68,12 @@ private let own = EntryPrompter(kind: "app")
     let list = items([entry(1, "user", "x", prompter: EntryPrompter(kind: "schedule", name: "daily digest"))])
     let folded = OthersRun.fold(list, working: false)
     #expect(shape(folded) == ["run(1)"])
-    guard let run = firstRun(folded), case let .othersRun(group) = run.kind, case let .othersRun(title, _, _) = group.reason else {
+    guard let run = firstRun(folded), case let .othersRun(group) = run.kind else {
         Issue.record("no run")
         return
     }
-    #expect(title == "Routine · daily digest")
-    #expect(OthersRun.countText(1) == "1 message")
+    #expect(group.line.headline == "Worked with daily digest")
+    #expect(group.line.detail == "")
 }
 
 @Test func anAskInsideARunShowsUnderTheFoldLine() {
@@ -87,15 +87,14 @@ private let own = EntryPrompter(kind: "app")
 
 @Test func anAnsweredCardFoldsWithTheRun() {
     let list = items([entry(1, "user", "x", prompter: sam), entry(2, "permission", "ok", status: "answered"), entry(3, "agent", "r")])
-    #expect(shape(OthersRun.fold(list, working: false)) == ["run(2)"])
+    #expect(shape(OthersRun.fold(list, working: false)) == ["run(3)"])
 }
 
 @Test func theRunAtTheEndOfTheChatIsLiveWhileAgentWorksOrStreams() {
     let done = items([entry(1, "user", "x", prompter: EntryPrompter(kind: "agent", name: "coder")), entry(2, "agent", "r")])
     func live(_ list: [ChatItem], working: Bool) -> Bool {
-        guard let run = firstRun(OthersRun.fold(list, working: working)), case let .othersRun(group) = run.kind,
-              case let .othersRun(_, _, live) = group.reason else { return false }
-        return live
+        guard let run = firstRun(OthersRun.fold(list, working: working)), case let .othersRun(group) = run.kind else { return false }
+        return group.line.live
     }
     #expect(!live(done, working: false))
     #expect(live(done, working: true))
@@ -103,11 +102,15 @@ private let own = EntryPrompter(kind: "app")
     #expect(live(streaming, working: false))
 }
 
-@Test func aNewPrompterStartsItsOwnRun() {
+@Test func severalPromptersShareOneRunAndOneLine() {
     let list = items([entry(1, "user", "a", prompter: sam), entry(2, "agent", "r"),
                       entry(3, "user", "b", prompter: sam), entry(4, "agent", "r2"),
                       entry(5, "user", "c", prompter: EntryPrompter(kind: "agent", name: "writer")), entry(6, "agent", "r3")])
-    #expect(shape(OthersRun.fold(list, working: false)) == ["run(4)", "run(2)"])
+    let folded = OthersRun.fold(list, working: false)
+    #expect(shape(folded) == ["run(6)"])
+    guard let run = firstRun(folded), case let .othersRun(group) = run.kind else { Issue.record("no run"); return }
+    #expect(group.line.who == ["sam", "writer"])
+    #expect(group.line.replies == 3)
 }
 
 @Test func newEntriesJoiningARunKeepItsRowAndUpdateTheCount() {
@@ -129,12 +132,14 @@ private let own = EntryPrompter(kind: "app")
     #expect(run?.holds(entry: "e3") == false)
 }
 
-@Test func runTitles() {
-    #expect(OthersRun.title([EntryPrompter(kind: "agent", name: "coder")], live: false) == "Worked with coder")
-    #expect(OthersRun.title([EntryPrompter(kind: "manager")], live: false) == "Worked with a flow manager")
-    #expect(OthersRun.title([sam], live: true) == "Working with sam")
-    #expect(OthersRun.title([sam, EntryPrompter(kind: "agent", name: "writer")], live: false) == "Worked with sam and others")
-    #expect(OthersRun.title([EntryPrompter(kind: "person")], live: false) == "Worked with someone")
+@Test func promptersAreNamedForTheLine() {
+    let names = PromptNames()
+    #expect(names.label(EntryPrompter(kind: "agent", name: "coder")) == "coder")
+    #expect(names.label(EntryPrompter(kind: "agent")) == "an agent")
+    #expect(names.label(EntryPrompter(kind: "manager")) == "a flow manager")
+    #expect(names.label(EntryPrompter(kind: "schedule")) == "a schedule")
+    #expect(names.label(EntryPrompter(kind: "person")) == "someone")
+    #expect(PromptNames(resolve: { _ in "Dex" }).label(EntryPrompter(kind: "agent", name: "dex-1")) == "Dex")
 }
 
 @Test func prompterDecodesAndOldEntriesLackIt() throws {

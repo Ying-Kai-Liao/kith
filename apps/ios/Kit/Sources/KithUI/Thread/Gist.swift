@@ -102,11 +102,9 @@ enum Gist {
     }
 }
 
-/// Why a reply shows less than it says: it is long (`gist`, in Gist mode), or it belongs to a run someone else
-/// prompted in the agent's own chat (`othersRun`, see `OthersRun`; always, Gist mode or not).
+/// Why a reply shows less than it says: it is long (`gist`, in Gist mode).
 enum FoldReason: Equatable {
     case gist(String)
-    case othersRun(title: String, count: Int, live: Bool)
 }
 
 /// Which replies the chat's Gist mode folds: only an agent's finished, long, plain prose. Asks, warnings, cards, files
@@ -124,11 +122,31 @@ enum ReplyFold {
 /// The chat's Gist/Full choice, remembered app-wide.
 enum GistSetting {
     static let key = "chat.gistMode"
+    /// A chat starts folded, as in v52; the mode someone chose stays.
+    static let defaultMode = true
 
     /// Pinching in folds, spreading opens; small movements change nothing. Nil: leave the mode as it is.
     static func mode(forPinchScale scale: CGFloat, current: Bool) -> Bool? {
         if scale < 0.8, !current { return true }
         if scale > 1.25, current { return false }
         return nil
+    }
+
+    /// What a finished pinch did. A pinch past its threshold that finds the chat already there is a limit: the chat bounces.
+    enum Pinch: Equatable { case none, fold, open, atFoldLimit, atOpenLimit }
+
+    static func pinch(scale: CGFloat, current: Bool) -> Pinch {
+        if scale < 0.8 { return current ? .atFoldLimit : .fold }
+        if scale > 1.25 { return current ? .open : .atOpenLimit }
+        return .none
+    }
+
+    /// What the screen reader says at a limit.
+    static func limitNote(_ pinch: Pinch) -> String? {
+        switch pinch {
+        case .atFoldLimit: "Long replies are already folded"
+        case .atOpenLimit: "Everything is open"
+        default: nil
+        }
     }
 }

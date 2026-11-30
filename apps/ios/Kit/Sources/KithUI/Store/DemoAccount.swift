@@ -419,10 +419,29 @@ extension AccountStore {
                 if let name { prompter["name"] = name }
                 return entry("user", ago: ago, data: ["text": text, "prompter": prompter])
             }
+            func said(_ text: String, ago: Int64, _ kind: String = "app") -> Entry? { prompted(text, ago: ago, kind) }
+            let longAsk = "Can you look at the nightly job? It failed twice this week.\nThe first time was Tuesday, the second was last night.\n"
+                + "I think it is the cache key.\nIf it is, change it and rerun.\nIf not, tell me what you found."
+            let longReply = "The cache key was the problem. Here is what I changed.\n\n- the key now includes the lockfile hash\n"
+                + "- the restore step runs before the build\n- I reran it and it passed\n\nOne more thing: the job also keeps a stale copy."
+            let answered = entry("permission", ago: 68, data: [
+                "title": "cargo test -p kith-host", "toolKind": "execute", "status": "answered", "selected": "o1",
+                "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
+                            ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
+            ])
+            let exchange = entry("notice", ago: 36, data: [
+                "text": "Messaged Dex: ping\nReply from Dex:\nok", "heading": "Messaged Dex: ping", "style": "info", "status": "completed",
+                "delegationId": "dg1", "sourceBotId": id, "targetBotId": "coder",
+                "botMessage": ["sourceBotId": id, "targetBotId": "coder", "text": "ping", "reply": "ok"],
+            ])
             list = [
+                said(longAsk, ago: 70), reply(nil, ago: 69, longReply), answered,
+                said("ls the repo from the terminal", ago: 66, "terminal"), reply(nil, ago: 65, "Done."),
                 prompted("Add a test for the sweep", ago: 60, "manager"), reply(nil, ago: 58, "Test added."),
+                prompted("[kith wake run-7] CI passed", ago: 57, "manager"),
                 prompted("Run it", ago: 56, "manager"), reply(nil, ago: 54, "Passed: 12 tests."),
                 prompted("Draft the daily digest", ago: 40, "schedule", "daily digest"), reply(nil, ago: 38, "Digest drafted."),
+                exchange,
                 prompted("Review the draft", ago: 30, "agent", "writer"), reply(nil, ago: 28, "Two small edits."),
                 entry("permission", ago: 27, data: [
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
