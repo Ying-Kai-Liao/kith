@@ -45,7 +45,8 @@ fn github_repo(remote: &str) -> Option<String> {
     let mut parts = rest.trim_end_matches('/').splitn(3, '/');
     let (owner, repo) = (parts.next()?, parts.next()?);
     let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    (!owner.is_empty() && !repo.is_empty()).then(|| format!("{owner}/{repo}"))
+    // GitHub names are case-insensitive: a pasted URL and the clone's remote key one topic.
+    (!owner.is_empty() && !repo.is_empty()).then(|| format!("{owner}/{repo}").to_lowercase())
 }
 
 /// A thread's current project set moves again (by inference) only after this many messages of staying.
@@ -348,6 +349,7 @@ mod tests {
         assert_eq!(guess("work on primed-site today").as_deref(), Some("primed-site"));
         assert_eq!(repo_of("primed-site").as_deref(), Some("acme/primed"));
         assert_eq!(github_repo("git@github.com:acme/site.git").as_deref(), Some("acme/site"));
+        assert_eq!(github_repo("https://github.com/Acme/Site").as_deref(), Some("acme/site"));
         assert_eq!(github_repo("https://example.com/x/y"), None);
     }
 

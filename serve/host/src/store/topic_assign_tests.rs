@@ -229,7 +229,7 @@ fn a_schedule_threads_replies_are_the_jobs_and_the_owners_words_there_start_his_
 fn a_pr_named_by_url_and_by_number_is_one_topic() {
     seed_projects();
     let s = store();
-    let url = from_manager("see https://github.com/acme/site/pull/12");
+    let url = from_manager("see https://github.com/Acme/Site/pull/12");
     let a = put(&s, "p1", &Lane::main("b"), EntryKind::User, url, 1, None).topic_id.unwrap();
     // Another sender, so it is the PR rule and not the last topic going on.
     let by_number = put(&s, "p2", &Lane::main("sp"), EntryKind::User, from_manager("review PR #12"), 2, None);
