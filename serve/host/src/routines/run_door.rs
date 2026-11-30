@@ -302,11 +302,12 @@ pub(crate) fn over_watching(
     let pid = child.id();
     let deadline = timeout.map(|t| Instant::now() + t);
     // Until the run is the engine, stderr is its refusal; the engine's own output goes to its log, so this is EOF by then. A run
-    // with a limit is read on a thread of its own: a child that holds stderr open must not hold the deadline.
+    // with a limit or a watched claim is read on a thread of its own: a child that holds stderr open must not hold the deadline
+    // or the claim check.
     let mut said = String::new();
     let mut reading = None;
     if let Some(mut err) = child.stderr.take() {
-        if deadline.is_some() {
+        if deadline.is_some() || watch.is_some() {
             reading = Some(std::thread::spawn(move || {
                 let mut said = String::new();
                 let _ = err.read_to_string(&mut said);
