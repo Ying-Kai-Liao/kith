@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "a32fa1d8200ef75866fa493f96b4aa12a20055293a3d28740b2bc65b6f25c7e8"
+    public static let sha256 = "37dd60b53f198f1d832034c1bf1c60654b723711f54b2e7858fcc5041baacf74"
 }
 
 extension HostContract {
@@ -1636,8 +1636,10 @@ extension HostContract {
         public var state: String
         public var sentAt: Int64
         public var receivedAt: Int64
+        public var author: PersonChatAuthor?
+        public var system: PersonChatSystem?
 
-        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64) {
+        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil) {
             self.msgId = msgId
             self.contactId = contactId
             self.epoch = epoch
@@ -1648,6 +1650,63 @@ extension HostContract {
             self.state = state
             self.sentAt = sentAt
             self.receivedAt = receivedAt
+            self.author = author
+            self.system = system
+        }
+    }
+
+    /// Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender.
+    public struct PersonChatAuthor: Codable, Hashable, Sendable {
+        public var agent: String
+        public var name: String
+        public var ofUser: String
+
+        public init(agent: String, name: String, ofUser: String) {
+            self.agent = agent
+            self.name = name
+            self.ofUser = ofUser
+        }
+    }
+
+    /// Set on a line the host wrote instead of a person: event agentJoined (the first time the owner brought that agent into the chat; agent, name, by owner, level ask or work). text is its words ('architect joined') for an app that does not know the event. Kept only when ofUser is the message's sender.
+    public struct PersonChatSystem: Codable, Hashable, Sendable {
+        public var event: String
+        public var agent: String
+        public var name: String
+        public var by: String
+        public var level: String
+        public var ofUser: String
+
+        public init(event: String, agent: String, name: String, by: String, level: String, ofUser: String) {
+            self.event = event
+            self.agent = agent
+            self.name = name
+            self.by = by
+            self.level = level
+            self.ofUser = ofUser
+        }
+    }
+
+    /// An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner).
+    public struct PersonChatAgent: Codable, Hashable, Sendable {
+        public var agent: String
+        public var name: String
+        public var level: String
+        public var joinedAt: Int64
+
+        public init(agent: String, name: String, level: String, joinedAt: Int64) {
+            self.agent = agent
+            self.name = name
+            self.level = level
+            self.joinedAt = joinedAt
+        }
+    }
+
+    public struct PersonChatAgents: Codable, Hashable, Sendable {
+        public var agents: [PersonChatAgent]
+
+        public init(agents: [PersonChatAgent]) {
+            self.agents = agents
         }
     }
 
@@ -2602,6 +2661,39 @@ extension HostContract {
         }
     }
 
+    /// What `personChatAgents` takes.
+    public struct PersonChatAgentsParams: Codable, Hashable, Sendable {
+        public var contactId: String
+
+        public init(contactId: String) {
+            self.contactId = contactId
+        }
+    }
+
+    /// What `personChatAgentLevel` takes.
+    public struct PersonChatAgentLevelParams: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var agent: String
+        public var level: String
+
+        public init(contactId: String, agent: String, level: String) {
+            self.contactId = contactId
+            self.agent = agent
+            self.level = level
+        }
+    }
+
+    /// What `personChatAgentRemove` takes.
+    public struct PersonChatAgentRemoveParams: Codable, Hashable, Sendable {
+        public var contactId: String
+        public var agent: String
+
+        public init(contactId: String, agent: String) {
+            self.contactId = contactId
+            self.agent = agent
+        }
+    }
+
     /// What `personChatRead` takes.
     public struct PersonChatReadParams: Codable, Hashable, Sendable {
         public var contactId: String
@@ -2691,12 +2783,15 @@ extension HostContract {
         case personChats
         case personChatHistory
         case personChatSend
+        case personChatAgents
+        case personChatAgentLevel
+        case personChatAgentRemove
         case personChatRead
         case people
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .personChats, .personChatHistory, .personChatSend, .personChatRead, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom]
@@ -2798,6 +2893,10 @@ extension HostContract {
         case "FeedAsks": _ = try d.decode(FeedAsks.self, from: data)
         case "FeedRoute": _ = try d.decode(FeedRoute.self, from: data)
         case "PersonChatMessage": _ = try d.decode(PersonChatMessage.self, from: data)
+        case "PersonChatAuthor": _ = try d.decode(PersonChatAuthor.self, from: data)
+        case "PersonChatSystem": _ = try d.decode(PersonChatSystem.self, from: data)
+        case "PersonChatAgent": _ = try d.decode(PersonChatAgent.self, from: data)
+        case "PersonChatAgents": _ = try d.decode(PersonChatAgents.self, from: data)
         case "PersonChatDevice": _ = try d.decode(PersonChatDevice.self, from: data)
         case "PersonChatContact": _ = try d.decode(PersonChatContact.self, from: data)
         case "PersonChats": _ = try d.decode(PersonChats.self, from: data)
@@ -2878,6 +2977,9 @@ extension HostContract {
         case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)
         case "PersonChatHistoryParams": _ = try d.decode(PersonChatHistoryParams.self, from: data)
         case "PersonChatSendParams": _ = try d.decode(PersonChatSendParams.self, from: data)
+        case "PersonChatAgentsParams": _ = try d.decode(PersonChatAgentsParams.self, from: data)
+        case "PersonChatAgentLevelParams": _ = try d.decode(PersonChatAgentLevelParams.self, from: data)
+        case "PersonChatAgentRemoveParams": _ = try d.decode(PersonChatAgentRemoveParams.self, from: data)
         case "PersonChatReadParams": _ = try d.decode(PersonChatReadParams.self, from: data)
         case "PeopleParams": _ = try d.decode(PeopleParams.self, from: data)
         default: return false

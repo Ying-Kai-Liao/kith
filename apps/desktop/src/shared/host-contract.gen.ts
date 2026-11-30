@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'a32fa1d8200ef75866fa493f96b4aa12a20055293a3d28740b2bc65b6f25c7e8'
+export const CONTRACT_SHA256 = '37dd60b53f198f1d832034c1bf1c60654b723711f54b2e7858fcc5041baacf74'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -828,6 +828,37 @@ export interface PersonChatMessage {
   state: string
   sentAt: number
   receivedAt: number
+  author?: PersonChatAuthor | null
+  system?: PersonChatSystem | null
+}
+
+/** Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender. */
+export interface PersonChatAuthor {
+  agent: string
+  name: string
+  ofUser: string
+}
+
+/** Set on a line the host wrote instead of a person: event agentJoined (the first time the owner brought that agent into the chat; agent, name, by owner, level ask or work). text is its words ('architect joined') for an app that does not know the event. Kept only when ofUser is the message's sender. */
+export interface PersonChatSystem {
+  event: string
+  agent: string
+  name: string
+  by: string
+  level: string
+  ofUser: string
+}
+
+/** An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner). */
+export interface PersonChatAgent {
+  agent: string
+  name: string
+  level: string
+  joinedAt: number
+}
+
+export interface PersonChatAgents {
+  agents: PersonChatAgent[]
 }
 
 /** A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'. */
@@ -1339,6 +1370,24 @@ export interface PersonChatSendParams {
   msgId: string
 }
 
+/** What `personChatAgents` takes. */
+export interface PersonChatAgentsParams {
+  contactId: string
+}
+
+/** What `personChatAgentLevel` takes. */
+export interface PersonChatAgentLevelParams {
+  contactId: string
+  agent: string
+  level: string
+}
+
+/** What `personChatAgentRemove` takes. */
+export interface PersonChatAgentRemoveParams {
+  contactId: string
+  agent: string
+}
+
 /** What `personChatRead` takes. */
 export interface PersonChatReadParams {
   contactId: string
@@ -1430,6 +1479,10 @@ export interface Types {
   FeedAsks: FeedAsks
   FeedRoute: FeedRoute
   PersonChatMessage: PersonChatMessage
+  PersonChatAuthor: PersonChatAuthor
+  PersonChatSystem: PersonChatSystem
+  PersonChatAgent: PersonChatAgent
+  PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
   PersonChatContact: PersonChatContact
   PersonChats: PersonChats
@@ -1510,6 +1563,9 @@ export interface Types {
   PersonChatsParams: PersonChatsParams
   PersonChatHistoryParams: PersonChatHistoryParams
   PersonChatSendParams: PersonChatSendParams
+  PersonChatAgentsParams: PersonChatAgentsParams
+  PersonChatAgentLevelParams: PersonChatAgentLevelParams
+  PersonChatAgentRemoveParams: PersonChatAgentRemoveParams
   PersonChatReadParams: PersonChatReadParams
   PeopleParams: PeopleParams
 }
@@ -1606,6 +1662,9 @@ export const METHODS = {
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
   personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
   personChatSend: { who: ['owner'], params: 'PersonChatSendParams', result: 'PersonChatSent' },
+  personChatAgents: { who: ['owner'], params: 'PersonChatAgentsParams', result: 'PersonChatAgents' },
+  personChatAgentLevel: { who: ['owner'], params: 'PersonChatAgentLevelParams', result: 'PersonChatAgents' },
+  personChatAgentRemove: { who: ['owner'], params: 'PersonChatAgentRemoveParams', result: 'PersonChatAgents' },
   personChatRead: { who: ['owner'], params: 'PersonChatReadParams', result: 'PersonChatReadThrough' },
   people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
 } as const
@@ -1683,6 +1742,9 @@ export interface Params {
   personChats: PersonChatsParams
   personChatHistory: PersonChatHistoryParams
   personChatSend: PersonChatSendParams
+  personChatAgents: PersonChatAgentsParams
+  personChatAgentLevel: PersonChatAgentLevelParams
+  personChatAgentRemove: PersonChatAgentRemoveParams
   personChatRead: PersonChatReadParams
   people: PeopleParams
 }
@@ -1759,12 +1821,15 @@ export interface Results {
   personChats: PersonChats
   personChatHistory: PersonChatPage
   personChatSend: PersonChatSent
+  personChatAgents: PersonChatAgents
+  personChatAgentLevel: PersonChatAgents
+  personChatAgentRemove: PersonChatAgents
   personChatRead: PersonChatReadThrough
   people: ListedPeople
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'personChats', 'personChatHistory', 'personChatSend', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom'] as const satisfies readonly MethodName[]
@@ -1896,7 +1961,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Stories: { fields: { stories: '[Story]' } },
     FeedAsks: { fields: { asks: '[Entry]', rev: 'int', more: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
-    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int' } },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
+    PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
+    PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
+    PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
+    PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
     PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
     PersonChats: { fields: { contacts: '[PersonChatContact]' } },
@@ -1977,6 +2046,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatsParams: { fields: {} },
     PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
     PersonChatSendParams: { fields: { contactId: 'string', text: 'string', msgId: 'string' } },
+    PersonChatAgentsParams: { fields: { contactId: 'string' } },
+    PersonChatAgentLevelParams: { fields: { contactId: 'string', agent: 'string', level: 'string' } },
+    PersonChatAgentRemoveParams: { fields: { contactId: 'string', agent: 'string' } },
     PersonChatReadParams: { fields: { contactId: 'string', through: 'int' } },
     PeopleParams: { fields: {} },
   },
