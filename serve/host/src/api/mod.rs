@@ -103,6 +103,7 @@ mod room_turn_tests;
 #[cfg(test)]
 mod room_withdraw_tests;
 mod scratch;
+mod work;
 #[cfg(test)]
 mod work_topic_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
@@ -297,6 +298,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         return feed::route(&b).await;
     }
     let b = match feed::call(hub, method, b)? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match work::call(hub, method, b)? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
