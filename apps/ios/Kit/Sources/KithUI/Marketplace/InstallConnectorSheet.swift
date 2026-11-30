@@ -16,6 +16,8 @@ struct InstallConnectorSheet: View {
     @State private var started = false
     @State private var saving = false
     @State private var error: String?
+    /// Set once the connector is installed and verified (a setup card goes straight back to its card instead).
+    @State private var grants: ConnectorGrantStore?
 
     private var option: MarketConnector.InstallOption? {
         item.options.first { $0.id == optionId } ?? item.options.first
@@ -23,15 +25,21 @@ struct InstallConnectorSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ModalHeader("Add connector") {
-                if saving {
+            ModalHeader(grants == nil ? "Add connector" : item.title) {
+                if grants != nil {
+                    IconButton("Done", systemImage: "checkmark") { finish() }
+                } else if saving {
                     Spinner()
                 } else {
                     IconButton("Add", systemImage: "plus") { install() }
                         .disabled(installed == nil && (option?.inputs.contains { $0.required && (values[$0.name] ?? $0.default ?? "").isEmpty } ?? true))
                 }
             }
-            form
+            if let grants {
+                WhoCanUseIt(title: item.title, store: grants)
+            } else {
+                form
+            }
         }
         .background(Palette.background)
         .task {
@@ -87,7 +95,10 @@ struct InstallConnectorSheet: View {
                 }
             }
             if let error {
-                CardSection { Text(error).foregroundStyle(Palette.danger) }
+                CardSection {
+                    Text(error).foregroundStyle(Palette.danger)
+                    if !saving { Button("Retry") { install() }.buttonStyle(.secondary) }
+                }
             }
         }
         .textFieldStyle(.plain)
@@ -96,6 +107,11 @@ struct InstallConnectorSheet: View {
 
     private func binding(_ input: MarketConnector.Input) -> Binding<String> {
         Binding(get: { values[input.name] ?? "" }, set: { values[input.name] = $0 })
+    }
+
+    private func finish() {
+        done()
+        dismiss()
     }
 
     private func install() {
@@ -127,8 +143,11 @@ struct InstallConnectorSheet: View {
                     try await client.verifyConnector(c.id)
                 }
                 await model.refreshPlugins()
-                done()
-                dismiss()
+                if requestId == nil {
+                    grants = ConnectorGrantStore(ids: [c.id])
+                } else {
+                    finish()
+                }
             } catch {
                 self.error = error.localizedDescription
             }
