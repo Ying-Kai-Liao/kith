@@ -31,6 +31,8 @@ mod runs;
 #[cfg(unix)]
 mod secret_accounts;
 #[cfg(unix)]
+mod secret_op_refs;
+#[cfg(unix)]
 mod secret_writes;
 mod writes;
 

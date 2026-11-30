@@ -1155,12 +1155,25 @@ pub(super) fn write_in(
                 return usage("the core takes the names of the variables, never a value");
             }
             let vars = names(params, "vars")?;
+            let ops = params.get("opRefs").map_or(Ok(Vec::new()), |m| {
+                m.as_object()
+                    .and_then(|m| {
+                        m.iter()
+                            .map(|(k, v)| Some((k.as_str(), v.as_str()?)))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| Die {
+                        msg: "opRefs must be an object of VAR: op://...".to_owned(),
+                        code: 2,
+                    })
+            })?;
             secret_writes::secret_set(
                 a,
                 c,
                 life,
                 need(params, "profile")?,
                 &vars,
+                &ops,
                 word(params, "grant"),
                 word(params, "inc"),
             )
