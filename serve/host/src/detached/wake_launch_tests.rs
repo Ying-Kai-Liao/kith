@@ -113,7 +113,7 @@ fn still_owed(w: &World, session: &str, claim: i64) {
     // The host then sees a launch that never attached and gives the claim back (`unattached` in the channel wake, `free` here):
     // the turn ends as a failed try, never claimed for ever, and the wake stays unanswered for the clock to try again.
     let host = std::sync::Arc::new(CoreWriter::with_instance(w.folders.clone(), "host-1".to_owned()));
-    crate::routines::run_door::free(&host, turns[0].0, "the launch refused the wake");
+    crate::detached::run_door::free(&host, turns[0].0, "the launch refused the wake");
     until("the refused turn is given back", || w.turns(session)[0].1 != "claimed");
     assert_eq!(w.turns(session)[0].1, "cancelled", "{:?}", w.turns(session));
     assert_eq!(w.show(claim)["state"], "ended", "the claim is freed with it");

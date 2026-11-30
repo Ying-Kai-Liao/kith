@@ -13,73 +13,17 @@ private func tool(_ seq: Int64) -> Entry {
     entry(seq, "tool") { $0.toolKind = "execute"; $0.title = "swift test"; $0.status = "completed" }
 }
 
-@Test func openThreadShowsRepliesAndToolRowsInOrderAndHidesThinking() {
+@Test func openThreadShowsRepliesInOrderAndHidesToolsAndThinking() {
     let replies = [entry(1, "thought") { $0.text = "hm" }, tool(2), entry(3, "agent") { $0.text = "Done."; $0.final = true },
                    entry(4, "plan")]
-    let out = ThreadFeed.replies(replies)
-    #expect(out.map(\.id) == ["steps-e2", "e3"])
+    #expect(ThreadFeed.replies(replies).map(\.id) == ["e3"])
 }
 
-@Test func aRunOfToolCallsIsOneStepsReply() {
-    let out = ThreadFeed.replies((1...7).map(tool))
-    #expect(out.count == 1 && out.first?.id == "steps-e1")
-    guard case let .steps(run) = out.first else { Issue.record("no steps"); return }
-    #expect(run.steps.count == 7 && run.hidden == 0)
-}
-
-@Test func aVeryLongRunKeepsTheNewestTwentyAndCountsTheRestAsEarlier() {
-    guard case let .steps(run) = ThreadFeed.replies((1...25).map(tool)).first else { Issue.record("no steps"); return }
-    #expect(run.hidden == 5 && run.shown.count == ThreadFeed.visibleSteps && run.shown.first?.id == "e6")
-}
-
-@Test func deliveryToolsDropOutOfARun() {
+@Test func aRunOfToolCallsMakesNoReply() {
+    #expect(ThreadFeed.replies((1...7).map(tool)).isEmpty)
     let send = entry(1, "tool") { $0.title = "Used mcp__kith-files__send_file"; $0.status = "completed" }
-    #expect(ThreadFeed.replies([send]).isEmpty)
-    // Other kith-files tools deliver nothing: they stay.
-    let ask = entry(2, "tool") { $0.title = "Used mcp__kith-files__request_secret"; $0.status = "completed" }
-    #expect(ThreadFeed.replies([send, ask]).map(\.id) == ["steps-e1"])
-}
-
-@Test func mcpToolsReadAsAHumanVerbWithoutTheRawName() {
-    let row = ThreadFeed.toolRow(entry(1, "tool") { $0.title = "Used mcp__kith-files__send_file"; $0.status = "completed" })
-    #expect(row.verb == "Send file" && !row.object.contains("mcp__") && !row.verb.contains("mcp__"))
-    let hyphen = ThreadFeed.toolRow(entry(2, "tool") { $0.title = "mcp__docs__list-pages x"; $0.command = "mcp__docs__list-pages" })
-    #expect(hyphen.verb == "List pages" && hyphen.object == "x")
-    // Named only in the command: the title stays as the object, still without the raw name.
-    let viaCommand = ThreadFeed.toolRow(entry(3, "tool") { $0.title = "Fetch page"; $0.command = "mcp__docs__fetch_page" })
-    #expect(viaCommand.verb == "Fetch page")
-}
-
-@Test func toolRowReadsVerbObjectAndResult() {
-    let edit = entry(1, "tool") {
-        $0.toolKind = "edit"; $0.status = "completed"
-        $0.diffs = [FileDiff(path: "/a/kith-sessions.py", added: 6, removed: 2, isNew: false, startLine: 1, patch: "+x")]
-    }
-    let row = ThreadFeed.toolRow(edit)
-    #expect(row.verb == "Edited" && row.object == "kith-sessions.py" && row.result == .text("+6 -2"))
-    #expect(row.output == "+x")
-
-    let failed = ThreadFeed.toolRow(entry(2, "tool") { $0.toolKind = "execute"; $0.title = "cargo build"; $0.status = "failed" })
-    #expect(failed.result == .error("failed") && failed.command == "cargo build")
-
-    // Still running: no result, so the row shows its spinner; unknown kinds read "Used".
-    let running = ThreadFeed.toolRow(entry(3, "tool") { $0.title = "mcp thing"; $0.status = "in_progress" })
-    #expect(running.verb == "Used" && running.result == nil)
-}
-
-@Test func aTitleThatOpensWithTheVerbIsNotDoubled() {
-    func object(_ kind: String, _ title: String) -> String {
-        ThreadFeed.toolRow(entry(1, "tool") { $0.toolKind = kind; $0.title = title }).object
-    }
-    #expect(object("read", "Read src/pace.js") == "src/pace.js")
-    #expect(object("read", "reading src/pace.js") == "src/pace.js")
-    #expect(object("edit", "Write src/pace.js") == "src/pace.js")
-    #expect(object("search", "Searched for foo") == "for foo")
-    #expect(object("fetch", "Fetch https://x.dev") == "https://x.dev")
-    #expect(object("read", "src/pace.js") == "src/pace.js")
-    #expect(object("read", "Read") == "Read")
-    #expect(object("read", "Ran tests") == "Ran tests")
-    #expect(object("execute", "Run npm test") == "Run npm test")
+    let failed = entry(2, "tool") { $0.toolKind = "execute"; $0.status = "failed" }
+    #expect(ThreadFeed.replies([send, failed]).isEmpty)
 }
 
 @Test func aPendingPermissionIsYourTurn() {

@@ -51,7 +51,7 @@ FILES=(
   serve/host/src/hub/actors.rs        # working_lanes, Cmd::ForgetLoaded fan-out
   serve/host/src/terminal/core_writer.rs  # CoreWriter: begin (gate, settle, claim_next, take, redeem), finish, abandon, adopt
   serve/host/src/cards/resume/wake_clock.rs # WK4b: the wake clock and the run door by turn id: wake.tick, hostclaim.queued, may_use_checked at the door, the wakeRun claim before any process, redeemedBefore cancels
-  serve/host/src/routines/run_door.rs # WK4b: claim_run_as, then the spawn; a claim refused as held is Later, nothing starts beside the writer
+  serve/host/src/detached/run_door.rs # WK4b: claim_run_as, then the spawn; a claim refused as held is Later, nothing starts beside the writer
   serve/host/src/terminal/warm_stub.rs    # the host's resident stub: take / release / kill_group
   serve/host/src/agent/bot/writer.rs      # the actor's use of CoreWriter: orphaned begins, the mode
   serve/host/src/agent/bot/writer_turn.rs # End choice (Done / Died / Killed / OutOfUsage / Left), abandon + settle_gone, failover
@@ -66,7 +66,7 @@ FILES=(
   core/runtime/src/cutover/modules/claims.rs # the claims step: the takers' tombstone, then the files re-read, then the marker and Switched (the switch moment)
   serve/host/src/terminal/core_holders.rs # Writer mode readers: writer_folders, terminal_claim (the take-over's claim), Stop by claim id
   serve/host/src/terminal/core_claims.rs  # take_over / live_settled: the Writer-mode take-over through the core row
-  serve/host/src/routines/core_runs.rs # the host runner: the core's queued turns begun by id on a fresh session (outside the thread)
+  serve/host/src/detached/core_runs.rs # the host runner: the core's queued turns begun by id on a fresh session (outside the thread)
   core/runtime/src/terminal.rs        # terminal.open: the --held claim and the stub's lock
   kernel/lib/kith_claims.py           # the kernel takers' route to the core claims
   kernel/lib/kith-core.sh             # kith_held_launch

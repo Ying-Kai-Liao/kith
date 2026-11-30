@@ -2,31 +2,14 @@
 mod editor;
 pub use editor::preview as schedule_preview;
 pub mod hooks;
+use crate::detached::switch::Gate;
 use hooks::Refused;
-mod core_ask;
-#[cfg(all(test, unix))]
-mod core_ask_launch_tests;
-pub(crate) mod core_cron;
-mod core_runs;
-#[cfg(test)]
-mod core_runs_tests;
-#[cfg(all(test, unix))]
-mod launch_turn_e2e_tests;
-pub(crate) mod run_door;
 mod runner;
-mod sched_launch;
-#[cfg(test)]
-#[cfg(unix)]
-mod sched_turn_e2e_tests;
 mod schedule;
 #[cfg(test)]
 mod schedule_golden;
-pub mod switch;
-#[cfg(test)]
-mod switch_tests;
-#[cfg(all(test, unix))]
-mod wake_launch_tests;
-pub use runner::start;
+mod via_core;
+pub(crate) use runner::{Prepared, own_step};
 pub use schedule::Trigger;
 
 use crate::{
@@ -44,7 +27,7 @@ use std::{
 
 const STATE_KEY: &str = "routines.v1";
 const MAX_FINISHED_RUNS: usize = 1000;
-fn default_timeout() -> u64 {
+pub(crate) fn default_timeout() -> u64 {
     3600
 }
 
@@ -109,46 +92,27 @@ pub struct Run {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct State {
-    routines: Vec<Routine>,
-    runs: Vec<Run>,
+pub(crate) struct State {
+    pub(crate) routines: Vec<Routine>,
+    pub(crate) runs: Vec<Run>,
 }
 
 pub struct Routines {
-    state: Mutex<State>,
-    active: Mutex<HashSet<String>>,
-    scheduler: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub(crate) state: Mutex<State>,
+    pub(crate) active: Mutex<HashSet<String>>,
     stopping: std::sync::atomic::AtomicBool,
     /// Bumped whenever the webhook set the relay registers (`hooks()`) changes.
     hooks_rev: tokio::sync::watch::Sender<u64>,
-    /// Who runs the schedules (see [`switch`]); `Own` until the core's gate says otherwise.
-    gate: Mutex<switch::Gate>,
-    link: Mutex<Arc<dyn switch::Link>>,
-    /// The wall-clock minute (ms / 60000) of the last core tick that was answered.
-    last_core_tick: Mutex<Option<i64>>,
-    /// Failed core ticks in the current streak and when it began, so a core that is down warns once, not every second.
-    tick_streak: Mutex<Option<(u32, std::time::Instant)>>,
-    core_ticking: std::sync::atomic::AtomicBool,
-    /// The turns the core queued that this host run pulled (`core_runs.rs`), by item id. In memory only.
-    pulled: Mutex<std::collections::HashMap<String, core_runs::Item>>,
-    last_pull: Mutex<i64>,
-    pulling: std::sync::atomic::AtomicBool,
+    /// The core's schedule runner and detached runs (gate, tick, pulled turns): see [`crate::detached`].
+    pub(crate) detached: crate::detached::Detached,
 }
 
 impl Default for Routines {
     fn default() -> Self {
         Self {
-            gate: Mutex::default(),
-            link: Mutex::new(Arc::new(switch::CoreLink)),
-            last_core_tick: Mutex::default(),
-            tick_streak: Mutex::default(),
-            core_ticking: std::sync::atomic::AtomicBool::default(),
-            pulled: Mutex::default(),
-            last_pull: Mutex::default(),
-            pulling: std::sync::atomic::AtomicBool::default(),
+            detached: crate::detached::Detached::default(),
             state: Mutex::default(),
             active: Mutex::default(),
-            scheduler: Mutex::default(),
             stopping: std::sync::atomic::AtomicBool::default(),
             hooks_rev: tokio::sync::watch::channel(0).0,
         }
@@ -210,7 +174,7 @@ impl Routines {
         self.hooks_rev.subscribe()
     }
 
-    fn change<T>(&self, store: &Store, update: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+    pub(crate) fn change<T>(&self, store: &Store, update: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         let mut guard = self.state.locked();
         let mut next = guard.clone();
         let result = update(&mut next)?;
@@ -443,10 +407,10 @@ impl Routines {
     /// One delivery from the local endpoint or the cloud: checks the key or signature, then
     /// queues a run when the event matches. Retries of a delivery id return its first run.
     pub fn receive(&self, hub: &Hub, id: &str, headers: &hooks::Headers, body: &[u8]) -> Result<Value, Refused> {
-        match self.gate() {
-            switch::Gate::Own => {}
-            switch::Gate::Core => return self.receive_via_core(hub, id, headers, body),
-            switch::Gate::Held(_) => return Err(Refused::Held),
+        match self.detached.gate() {
+            Gate::Own => {}
+            Gate::Core => return self.receive_via_core(hub, id, headers, body),
+            Gate::Held(_) => return Err(Refused::Held),
         }
         let r = self.state.locked().routines.iter().find(|r| r.id == id && !r.deleted).cloned();
         let Some(r) = r.filter(|r| hooks::authorized(&r.webhook_key, headers, body)) else {
@@ -477,7 +441,7 @@ fn public(r: &Routine) -> Value {
         "timeoutSeconds":r.timeout_seconds,"lastError":r.last_error,
         "triggerDescriptions":r.triggers.iter().map(Trigger::description).collect::<Vec<_>>(),"nextRunAt": if r.enabled {r.next_runs.iter().flatten().min().copied()} else {None}})
 }
-fn new_run(r: &Routine, event: Value, delivery_id: Option<String>) -> Run {
+pub(crate) fn new_run(r: &Routine, event: Value, delivery_id: Option<String>) -> Run {
     Run {
         id: uuid::Uuid::new_v4().to_string(),
         routine_id: r.id.clone(),

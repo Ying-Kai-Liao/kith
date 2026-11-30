@@ -104,7 +104,7 @@
   min-width: 0;
 }
 
-/* Overview: the bot in focus and its steps, the others as pills. */
+/* Overview: the bot in focus and what it is doing, the others as pills. */
 .island-focus {
   width: 322px;
   display: flex;
