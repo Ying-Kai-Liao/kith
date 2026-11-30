@@ -389,23 +389,11 @@ impl Shared {
         Ok(read)
     }
 
-    /// Whether the webhook key record of the `schedule.fire` params' job exists. Bad params answer `false`: the call
-    /// itself refuses them.
+    /// Whether the webhook key record of the `schedule.fire` params' job (or, by `hook`, of one of the hook's jobs)
+    /// exists. Bad params answer `false`: the call itself refuses them.
     #[cfg(unix)]
     fn hook_key_exists(&self, params: &Value) -> Result<bool> {
-        let word = |k: &str| params.get(k).and_then(Value::as_str);
-        let (Some(agent), Some(job)) = (word("agent"), word("id")) else {
-            return Ok(false);
-        };
-        let name = crate::schedules::hook_key_name(agent, job);
-        self.with_core(|c| {
-            let has: Option<i64> = rusqlite::OptionalExtension::optional(c.conn().query_row(
-                "SELECT 1 FROM secret_records WHERE name = ?1",
-                [&name],
-                |r| r.get(0),
-            ))?;
-            Ok(has.is_some())
-        })
+        self.with_core(|c| crate::schedules::fire_key_exists(c, params))
     }
 
     /// The holder's state and instance now.
@@ -661,7 +649,10 @@ impl Shared {
                 // key is a secret record, so its master key is read first, outside the core lock (like `secrets.get`).
                 // Only when the job's key record exists: a delivery from the internet must not reach the OS key store
                 // (and wait on a locked one) while no key was ever written (see `hooks::key_of`).
-                let key = if method == "schedule.fire" && self.hook_key_exists(params)? {
+                // The key and hooks rows and a put of a delivery job (which mints a key) always need it.
+                let key = if crate::schedules::wants_key(method, params)
+                    || (method == "schedule.fire" && self.hook_key_exists(params)?)
+                {
                     self.master_key()?
                 } else {
                     None

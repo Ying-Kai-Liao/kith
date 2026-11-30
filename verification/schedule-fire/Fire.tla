@@ -57,12 +57,22 @@
 \*                          tick plans from the base and interval it read BEFORE the transaction (PlanRead; a core crash loses the
 \*                          plan) and FirePlan fires that plan with no re-check: the shape of counts_from on core.conn() at fire.rs
 \*                          :807 and claim_tx at :937 without chain.rs. Rows int, int-stale, int-no-unique.
+\* (hook mode)         Row 2 (core/runtime/src/schedules/hook_keys.rs, hooks.rs, fire.rs deadline_of): a job that has only a webhook or event
+\*                          trigger (`NoTimed`: the tick has nothing to plan for it and fires nothing, but still moves the watermark; the
+\*                          job has no timed slots). Its ad hoc deadline is the earlier of the next slot after the clock and the clock + TTL,
+\*                          and with no timed trigger just clock + TTL (deadline_of); `TtlFromSlot` is the broken one that counts from the
+\*                          slot (an ad hoc fire's slot time is 0), so a late delivery is dead on arrival (row hook-dl-slot). `Rotate`: the owner
+\*                          can rotate the hook's key once (schedule.key --rotate, kv 0 -> 1); a delivery the cloud queued under the old key
+\*                          is answered `unauthorized`, final, and writes no row (`deliver` refuses before the fire), and is never accepted
+\*                          however often it is retried: that is the documented rule that rotating drops queued deliveries (row hook-rotate:
+\*                          `HookRuns` fails, `AnswerIsRecorded` holds because `unauthorized` is not an answer the table records).
 \* Modelled time: slots are at P, 2P .. NS*P (interval mode: 1 .. MaxNow); the clock `now` runs 0..MaxNow. A job has one person, one definition
 \* (paused, person, ver: the index row). Not modelled: cron arithmetic, the payload of a webhook, the 6 h
 \* "still running" window of today's code (a turn here is unfinished until it ends or expires), the delivery of a
 \* turn's output, generation fencing of the claim (M3-2's model), several jobs (each job is independent: the key is
 \* (agent, job, slot)), a stale second core: two ticks racing are two interleaved transactions on one core.db, and the
-\* run-now / webhook TTL (the deadline of an ad hoc fire is the next slot after the clock only).
+\* run-now / webhook TTL outside hook mode (there the base TTL, MaxNow + P, is never reached: the deadline of an ad hoc fire is the
+\* next slot after the clock).
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS NS,            \* timed slots 1..NS, slot k at time P*k
@@ -110,18 +120,24 @@ CONSTANTS NS,            \* timed slots 1..NS, slot k at time P*k
           TickGuard,     \* TRUE (liveness rows): time cannot pass an instant at which no tick ran while the core is up
           IntervalMode,  \* TRUE: the job is an interval trigger: timed slots are 1..MaxNow and the job's are the chain base + k*every
           Every,         \* the interval of the job at the start (clock units); an edit may change it to 2 or 3 (interval mode)
-          IntervalRead   \* "txn": the base and the interval are read inside the fire's transaction | "before": read when the tick plans
+          IntervalRead,  \* "txn": the base and the interval are read inside the fire's transaction | "before": read when the tick plans
+          NoTimed,       \* TRUE (row 2): the job has no timed trigger (webhook or event only): ticks fire nothing, the deadline is clock + TTL
+          TTL,           \* the ad hoc deadline's cap in clock units; 0 = the base MaxNow + P (never reached, so every earlier row is as it was)
+          TtlFromSlot,   \* TRUE (broken): an ad hoc deadline counts from the slot time (0) instead of the clock read
+          Rotate         \* TRUE: the key can be rotated once, and a delivery queued under the old key is refused (unauthorized)
 
 Persons == {1, 2}
 HasBot(p) == p = 1
 MaxNow == P * (NS + 1)
-Timed == IF IntervalMode THEN 1..MaxNow ELSE 1..NS
+Timed == IF NoTimed THEN {} ELSE IF IntervalMode THEN 1..MaxNow ELSE 1..NS
+Ttl == IF TTL = 0 THEN MaxNow + P ELSE TTL
 Slots == Timed \cup AdHoc
 Ids == 1..MaxTurns
 NONE == 0
 Unfin == {"queued", "claimed", "running", "parked"}
 Pending == {"queued", "parked"}
 Max(a, b) == IF a > b THEN a ELSE b
+Min(a, b) == IF a < b THEN a ELSE b
 SlotTime(s) == IF s \in Timed THEN (IF IntervalMode THEN s ELSE P * s) ELSE 0
 EveryChoices == IF IntervalMode THEN {2, 3} ELSE {Every}
 NextSlot(x) == (x \div P + 1) * P
@@ -144,11 +160,12 @@ VARIABLES now,      \* the clock
           turn,     \* turns of the job: [id -> [slot, person, ver, st, dl, rd]]; rd = redeemed (it has run: running_at set)
           ans,      \* [slot -> what the ad hoc caller was last told: none, busy, or the recorded outcome]
           pend,     \* a split fire between its two steps (broken variants)
+          kv,       \* the key version (Rotate): the ad hoc delivery is signed with version 0
           defHist,  \* every definition the index has had (read only when DefInTxn is FALSE)
           revHist   \* every (revoked, repoch) the authority has had (read only when MayInTxn is FALSE)
 
-vars == <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist>>
-env == <<now, up, def, revoked, repoch, cut, held, defHist, revHist>>
+vars == <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, kv, defHist, revHist>>
+env == <<now, up, def, revoked, repoch, cut, held, kv, defHist, revHist>>
 
 Def0 == [paused |-> FALSE, person |-> 1, ver |-> 0, every |-> Every]
 Rev0 == [p \in Persons |-> FALSE]
@@ -159,7 +176,7 @@ Init ==
   /\ now = 0 /\ wm = 0 /\ up = TRUE /\ def = Def0 /\ held = FALSE
   /\ revoked = Rev0 /\ repoch = Ep0 /\ cut = Rev0
   /\ fires = [s \in Slots |-> NoRow] /\ turn = [i \in Ids |-> NoTurn] /\ pend = NoPend
-  /\ ans = [s \in Slots |-> "none"]
+  /\ ans = [s \in Slots |-> "none"] /\ kv = 0
   /\ defHist = {Def0} /\ revHist = {Auth0}
 
 \* ---- the fire transaction ----------------------------------------------------------------------------------------
@@ -171,8 +188,14 @@ RowOf(o, n, src, ev) == [out |-> o, n |-> n, src |-> src, ev |-> ev]
 \* The deadline is the first slot after the later of the slot and the read clock, so a caught-up fire, a run now and a
 \* webhook (slot time 0) still have a future deadline (FiredIsLive; requirement 6).
 \* An interval slot's deadline is the next chain point after it (deadline_of), at least after the clock read.
+\* A run now or webhook fire (deadline_of, Kind::Manual | Event) gets the earlier of the next slot after the clock and the clock + TTL,
+\* and the clock + TTL with no timed trigger. The broken forms count from the slot time (0).
+AdHocDl(s, n) ==
+  LET b == IF DlFromSlot \/ TtlFromSlot THEN SlotTime(s) ELSE Max(n, SlotTime(s))
+  IN IF NoTimed THEN b + Ttl ELSE Min(NextSlot(b), b + Ttl)
 NewTurn(s, n, d) == [slot |-> s, person |-> d.person, ver |-> d.ver, st |-> "queued", rd |-> FALSE,
                      dl |-> IF IntervalMode /\ s \in Timed THEN Max(s + d.every, n + 1)
+                            ELSE IF s \in AdHoc THEN AdHocDl(s, n)
                             ELSE IF DlFromSlot THEN NextSlot(SlotTime(s)) ELSE NextSlot(Max(n, SlotTime(s)))]
 SkipOn(s) == SkipPrev /\ (s \in Timed \/ ManualSkips)
 
@@ -276,7 +299,7 @@ IntervalTick(n, pb, pe, drop) ==
 PlanRead(n) ==
   /\ up /\ ~pend.on /\ Cardinality(pend.plans) < 2
   /\ pend' = [pend EXCEPT !.plans = pend.plans \cup {[b |-> Newest(fires), e |-> def.every, n |-> n]}]
-  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, defHist, revHist, kv>>
 
 FirePlan == \E p \in pend.plans : IntervalTick(p.n, p.b, p.e, p)
 
@@ -286,11 +309,13 @@ IBefore == IntervalMode /\ IntervalRead = "before"
 \* transaction. Catch-up: the due slots are those after the watermark, up to n, inside the window.
 GridTick(n) ==
   /\ up /\ ~pend.on
-  /\ \E d \in DefChoices, a \in AuthChoices :
+  /\ IF NoTimed
+       THEN /\ wm' = Max(wm, n) /\ UNCHANGED <<fires, turn, pend>>   \* no timed trigger: nothing to plan, the watermark still moves
+     ELSE \E d \in DefChoices, a \in AuthChoices :
        LET due == {k \in Timed : wm < P * k /\ P * k <= n /\ (~Window \/ n - P * k < Catch)}
        IN IF due = {}
             THEN /\ wm' = Max(wm, n) /\ fires' = WithMissed(fires, wm, Max(wm, n), NONE, n)
-                 /\ UNCHANGED <<turn, pend>>
+                 /\ UNCHANGED <<turn, pend, kv>>
             ELSE \E k \in (IF CatchMode = "latest" THEN {CHOOSE m \in due : \A j \in due : j <= m} ELSE due) :
                    LET nw == IF CatchMode = "latest" THEN Max(wm, n) ELSE Max(wm, P * k)
                        R == FireRes(k, n, d, a, "tick")
@@ -312,11 +337,20 @@ TickStale == now > 0 /\ IF IBefore THEN PlanRead(now - 1) ELSE TickAt(now - 1)  
 AdHocFire ==
   /\ up /\ ~pend.on /\ (AdHocLate \/ now < MaxNow)
   /\ \E s \in AdHoc, d \in DefChoices, a \in AuthChoices :
-       /\ FireOne(s, now, d, a, "adhoc")
-       /\ ans' = [ans EXCEPT ![s] = IF Unique /\ fires[s].out # "none" THEN fires[s].out
-                                    ELSE IF Decision(s, now, d, a) = "skip_prev" THEN "busy"
-                                    ELSE Decision(s, now, d, a)]
+       IF kv # 0   \* the delivery was queued while key 0 was current; a rotation has replaced it
+         THEN /\ ans' = [ans EXCEPT ![s] = "unauthorized"]     \* signed with a key since rotated: refused before the fire, nothing written
+              /\ UNCHANGED <<fires, turn, pend>>
+         ELSE /\ FireOne(s, now, d, a, "adhoc")
+              /\ ans' = [ans EXCEPT ![s] = IF Unique /\ fires[s].out # "none" THEN fires[s].out
+                                           ELSE IF Decision(s, now, d, a) = "skip_prev" THEN "busy"
+                                           ELSE Decision(s, now, d, a)]
   /\ UNCHANGED <<wm, env>>
+
+\* schedule.key --rotate: one new key for the hook (every job that shares it, in one transaction: hook_keys.rs group_key).
+Rotation ==
+  /\ Rotate /\ up /\ kv < 1
+  /\ kv' = kv + 1
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist>>
 
 \* ---- the owner, the authority and the core ------------------------------------------------------------------------
 
@@ -329,14 +363,14 @@ Edit ==
        IN /\ def' = d2
           /\ defHist' = IF DefInTxn THEN defHist ELSE defHist \cup {d2}
           /\ turn' = IF PauseCancels /\ ~PauseLater /\ b THEN CancelAll(Pending \cup {"claimed"}) ELSE turn
-  /\ UNCHANGED <<now, wm, up, revoked, repoch, cut, held, fires, ans, pend, revHist>>
+  /\ UNCHANGED <<now, wm, up, revoked, repoch, cut, held, fires, ans, pend, revHist, kv>>
 
 \* PauseLater: the cancel of a pause is its own transaction (broken variant).
 CancelPaused ==
   /\ up /\ PauseCancels /\ PauseLater /\ def.paused
   /\ \E i \in Ids : turn[i].st \in Pending \cup {"claimed"}
   /\ turn' = CancelAll(Pending \cup {"claimed"})
-  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist, kv>>
 
 \* The authority revoke (M2): visible to every may check from here on. revoke_epoch does not move yet.
 RevokeAuth(p) ==
@@ -344,7 +378,7 @@ RevokeAuth(p) ==
   /\ LET r2 == [revoked EXCEPT ![p] = TRUE]
      IN /\ revoked' = r2 /\ cut' = [cut EXCEPT ![p] = FALSE]
         /\ revHist' = IF MayInTxn THEN revHist ELSE revHist \cup {[rv |-> r2, ep |-> repoch]}
-  /\ UNCHANGED <<now, wm, up, def, repoch, held, fires, turn, ans, pend, defHist>>
+  /\ UNCHANGED <<now, wm, up, def, repoch, held, fires, turn, ans, pend, defHist, kv>>
 
 \* claims.rs revoke_person, in its own transaction after the authority revoke: it cancels the person's unfinished turns
 \* and bumps revoke_epoch, so a fire or claim that checked may before it commits is refused (revoke_seen).
@@ -358,19 +392,19 @@ RevokePerson(p) ==
                THEN [i \in Ids |-> IF turn[i].person = p /\ turn[i].st \in Unfin
                                    THEN [turn[i] EXCEPT !.st = "cancelled"] ELSE turn[i]]
                ELSE turn
-  /\ UNCHANGED <<now, wm, up, def, revoked, held, fires, ans, pend, defHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, held, fires, ans, pend, defHist, kv>>
 
 Grant(p) ==
   /\ up /\ revoked[p] /\ cut[p]
   /\ LET r2 == [revoked EXCEPT ![p] = FALSE]
      IN /\ revoked' = r2 /\ cut' = [cut EXCEPT ![p] = FALSE]
         /\ revHist' = IF MayInTxn THEN revHist ELSE revHist \cup {[rv |-> r2, ep |-> repoch]}
-  /\ UNCHANGED <<now, wm, up, def, repoch, held, fires, turn, ans, pend, defHist>>
+  /\ UNCHANGED <<now, wm, up, def, repoch, held, fires, turn, ans, pend, defHist, kv>>
 
 \* Rule K: the host's claims (claimed, or running with a live process) are left alone by a core restart.
 Crash ==
   /\ up /\ up' = FALSE /\ pend' = NoPend
-  /\ UNCHANGED <<now, wm, def, revoked, repoch, cut, held, fires, turn, ans, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, def, revoked, repoch, cut, held, fires, turn, ans, defHist, revHist, kv>>
 
 \* The host starting again (warm.rs adopt), whether the core is restarting or not. Needs the core up (adopt is a core
 \* call). A claim with no process ends and its turn is put back (requeue_turn, which cancels a paused job's turn: the
@@ -385,27 +419,27 @@ HostAdopt ==
             turn' = [i \in Ids |-> IF turn[i].st = "claimed" THEN [turn[i] EXCEPT !.st = Requeued]
                                    ELSE IF turn[i].st = "running" /\ dead[i] THEN [turn[i] EXCEPT !.st = "cancelled"]
                                    ELSE turn[i]]
-  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist, kv>>
 
 Restart ==
   /\ ~up /\ up' = TRUE
-  /\ UNCHANGED <<now, wm, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist, kv>>
 
-Hold == /\ Holds /\ ~held /\ held' = TRUE /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, fires, turn, ans, pend, defHist, revHist>>
-Release == /\ held /\ held' = FALSE /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, fires, turn, ans, pend, defHist, revHist>>
+Hold == /\ Holds /\ ~held /\ held' = TRUE /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, fires, turn, ans, pend, defHist, revHist, kv>>
+Release == /\ held /\ held' = FALSE /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, fires, turn, ans, pend, defHist, revHist, kv>>
 
 \* Time runs while the core is down; with the guard it cannot pass an instant at which an up core ran no tick.
 Advance ==
   /\ now < MaxNow
   /\ TickGuard => (up => wm >= now)
   /\ now' = now + 1
-  /\ UNCHANGED <<wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist, kv>>
 
 \* ---- the turn lifecycle (M3-2: queued -> claimed -> running -> done, parked, expired) ------------------------------
 
 TurnStep(i, new) ==
   /\ turn' = [turn EXCEPT ![i].st = new]
-  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist, kv>>
 
 \* A queued turn tries the conversation: held -> parked (lock_busy); free -> claimed. A parked turn is re-probed.
 \* The claim's may check is the caller's, taken before the transaction (claims.rs:32-37): it may have read any past
@@ -443,7 +477,7 @@ Rebegin(i) ==
 
 Expire(i) == /\ up /\ turn[i].st \in Pending /\ turn[i].dl <= now /\ TurnStep(i, "expired")
 Start(i) == /\ up /\ turn[i].st = "claimed" /\ turn' = [turn EXCEPT ![i].st = "running", ![i].rd = TRUE]
-  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist>>
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, ans, pend, defHist, revHist, kv>>
 Finish(i) == /\ up /\ turn[i].st = "running" /\ TurnStep(i, "done")
 
 ClaimAny == \E i \in Ids : Claim(i)
@@ -454,7 +488,7 @@ StartAny == \E i \in Ids : Start(i)
 FinishAny == \E i \in Ids : Finish(i)
 
 Next ==
-  \/ TickFresh \/ TickStale \/ AdHocFire \/ FireB \/ (IBefore /\ FirePlan)
+  \/ TickFresh \/ TickStale \/ AdHocFire \/ Rotation \/ FireB \/ (IBefore /\ FirePlan)
   \/ Edit \/ CancelPaused \/ (\E p \in Persons : RevokeAuth(p) \/ RevokePerson(p) \/ Grant(p))
   \/ Crash \/ Restart \/ HostAdopt \/ Hold \/ Release \/ Advance
   \/ ClaimAny \/ ExpireAny \/ RunnerCancelAny \/ StartAny \/ FinishAny \/ KeepAny
@@ -477,7 +511,8 @@ TypeOK ==
   /\ def.ver \in 0..MaxEdits /\ def.every \in EveryChoices \cup {Every} /\ revoked \in [Persons -> BOOLEAN] /\ cut \in [Persons -> BOOLEAN]
   /\ repoch \in [Persons -> 0..MaxRevs]
   /\ \A s \in Slots : fires[s].out \in {"none", "skip_missed"} \cup Outcomes
-  /\ \A s \in Slots : ans[s] \in {"none", "busy"} \cup Outcomes
+  /\ \A s \in Slots : ans[s] \in {"none", "busy", "unauthorized"} \cup Outcomes
+  /\ kv \in 0..1
   /\ \A i \in Ids : turn[i].st \in {"none", "queued", "claimed", "running", "parked", "done", "expired", "cancelled"}
 
 TurnsOf(s) == {i \in Ids : turn[i].slot = s}
@@ -511,7 +546,8 @@ CatchUpOnce ==
 WatermarkRows == IntervalMode \/ pend.on \/ \A k \in Timed : P * k <= wm => fires[k].out # "none"
 
 \* The answer to a run-now / webhook caller: a decided answer is the recorded outcome.
-AnswerIsRecorded == \A s \in AdHoc : ans[s] \notin {"none", "busy"} => ans[s] = fires[s].out
+\* (`unauthorized` is no decision: nothing is recorded for it, and the sender is told it is final.)
+AnswerIsRecorded == \A s \in AdHoc : ans[s] \notin {"none", "busy", "unauthorized"} => ans[s] = fires[s].out
 
 \* Action properties: what a step may create or start.
 \* (A fire that commits between the authority revoke and revoke_person is cancelled by revoke_person; after it, refused.)
@@ -572,5 +608,6 @@ NeverParked == \A i \in Ids : turn[i].st # "parked"
 NeverExpired == \A i \in Ids : turn[i].st # "expired"
 NeverDone == \A i \in Ids : turn[i].st # "done"
 NeverCancelled == \A i \in Ids : turn[i].st # "cancelled"
+NeverUnauthorized == \A s \in AdHoc : ans[s] # "unauthorized"
 NeverDown == up
 ====

@@ -40,3 +40,7 @@ TickGuard = FALSE
 IntervalMode = FALSE
 Every = 2
 IntervalRead = "txn"
+NoTimed = FALSE
+TTL = 0
+TtlFromSlot = FALSE
+Rotate = FALSE

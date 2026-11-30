@@ -301,8 +301,12 @@ fn refused(r: &Refused, caller: &str) -> Value {
     json!({"outcome": "refused", "code": r.code(), "reason": r.reason(), "retry": false, "final": true, "caller": caller})
 }
 
-/// `schedule.fire`: the params are `agent`, `id` (the job), `headers` (name to value), `body` (the exact request body,
-/// text) and `caller`.
+/// `schedule.fire`: the params are `agent`, `id` (the job) or `hook` (the hook id the cloud and the URL carry, which
+/// names the job or jobs), `headers` (name to value), `body` (the exact request body, text) and `caller`.
+///
+/// By hook, the jobs it names are tried in file order, as the host tried a routine's delivery triggers: the first answer
+/// that is not `ignored` is the answer, and when none matches it is `ignored`. A hook no job has, or that two agents
+/// have, is `unauthorized` like any stranger's.
 pub(super) fn call(
     core: &mut Core,
     paths: &Paths,
@@ -323,6 +327,31 @@ pub(super) fn call(
                 headers.insert(k.to_ascii_lowercase(), v.to_owned());
             }
         }
+    }
+    if let Some(hook) = params.get("hook").and_then(Value::as_str) {
+        let (body, caller) = (word("body")?, word("caller")?);
+        let Some(jobs) = super::hook_keys::resolve_hook(paths, hook) else {
+            return Ok(refused(&Refused::Unauthorized, caller));
+        };
+        for (agent, job) in jobs {
+            let v = deliver(
+                core,
+                paths,
+                ctx,
+                &agent,
+                &job,
+                &headers,
+                body.as_bytes(),
+                caller,
+                now,
+            )?;
+            if v["outcome"] != "ignored" {
+                return Ok(v);
+            }
+        }
+        return Ok(
+            json!({"outcome": "ignored", "reason": "event does not match this routine", "caller": caller}),
+        );
     }
     deliver(
         core,

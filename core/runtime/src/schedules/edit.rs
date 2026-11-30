@@ -16,6 +16,7 @@ use kith_kernel::schedule::{Trigger, Zone};
 use serde_json::{Map, Value, json};
 
 use super::call::{known_agent, row_of};
+use super::hook_keys;
 use super::jobs_io::{lock_jobs, write_list};
 use super::{jobs_file, mac_id, not_on_this_mac};
 use crate::db::Core;
@@ -58,6 +59,7 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
         ));
     }
     let mut put = None;
+    let mut key_note = None;
     let mut out = match method {
         "schedule.put" => {
             let mut job = new_job(params, now)?;
@@ -67,6 +69,19 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                 job["mac"] = json!(mac_id(&paths.machine)?);
             }
             let id = text_of(&job, "id");
+            let delivery = hook_keys::is_delivery(&job);
+            if delivery {
+                // A guest's call carries `person`; a job's key is the owner's (defence in depth, the sandbox is the boundary).
+                if job.get("person").is_some() {
+                    return Err(Error::Refused(
+                        "kith-core: schedule: a webhook or event job can't be made for a person; its key is the owner's".into(),
+                    ));
+                }
+                // The key first, and before the jobs lock (it writes core.db, which the fire reads under that lock): a
+                // record left by a put that then refused is harmless, and the next put reuses it.
+                hook_keys::ensure_key(core, agent, &id)?;
+            }
+            let mut was_delivery = false;
             let out = edit(&paths, agent, |jobs| {
                 let replaced = jobs.iter().any(|j| text_of(j, "id") == id);
                 // Another Mac's job is that Mac's to change: a replace here would move it to this one.
@@ -87,16 +102,37 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                         "kith-core: schedule: {agent}/{id} was imported from a routine and can't be replaced while the schedules can still be rolled back; give the new job another --id, or pause this one with kith schedule pause"
                     )));
                 }
+                let old = jobs.iter().find(|j| text_of(j, "id") == id);
+                was_delivery = old.is_some_and(hook_keys::is_delivery);
+                if delivery {
+                    // The hook is the job's URL: kept across an edit.
+                    let kept = old
+                        .and_then(|j| j.get("hook"))
+                        .and_then(Value::as_str)
+                        .filter(|h| !h.is_empty())
+                        .map(str::to_owned);
+                    job["hook"] = json!(match kept {
+                        Some(h) => h,
+                        None => hook_keys::mint_hook()?,
+                    });
+                }
                 jobs.retain(|j| text_of(j, "id") != id);
                 jobs.push(job.clone());
                 Ok(json!({"replaced": replaced}))
             })?;
+            // No longer takes deliveries: its key goes with the trigger.
+            if was_delivery
+                && !delivery
+                && let Err(e) = hook_keys::drop_key(core, agent, &id)
+            {
+                key_note = Some(e.to_string());
+            }
             put = Some(job);
             out
         }
         "schedule.drop" => {
             let id = need("id")?;
-            edit(&paths, agent, |jobs| {
+            let out = edit(&paths, agent, |jobs| {
                 let at = find(jobs, agent, id)?;
                 // A rollback rebuilds the routines from the jobs still in the files: a dropped one would stay enabled in
                 // serve.db and run again, its webhook key left behind. Pausing is the way to stop it.
@@ -113,7 +149,12 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
                 }
                 jobs.remove(at);
                 Ok(json!({"changed": true}))
-            })?
+            })?;
+            // The job's key goes with it.
+            if let Err(e) = hook_keys::drop_key(core, agent, id) {
+                key_note = Some(e.to_string());
+            }
+            out
         }
         _ => {
             let id = need("id")?;
@@ -146,6 +187,9 @@ pub(crate) fn call(core: &mut Core, method: &str, params: &Value, now: i64) -> R
     out["indexed"] = json!(indexed.is_none());
     if let Some(why) = indexed {
         out["indexNote"] = json!(why);
+    }
+    if let Some(why) = key_note {
+        out["keyNote"] = json!(why);
     }
     out["ok"] = json!(true);
     out["agent"] = json!(agent);
@@ -239,8 +283,7 @@ fn new_job(params: &Value, now: i64) -> Result<Value> {
 }
 
 /// The trigger the params name: `cron` (with an optional `tz`) or `trigger`, one of them. Refused here, before anything is
-/// written: a shape or zone that is wrong, a one-time trigger not in the future, a cron that never fires, and the webhook
-/// and event kinds (they need a hook and a key, which `schedule.put` does not make yet).
+/// written: a shape or zone that is wrong, a one-time trigger not in the future, and a cron that never fires.
 fn trigger_param(params: &Value, now: i64) -> Result<Trigger> {
     let text = |k: &str| {
         params
@@ -269,11 +312,6 @@ fn trigger_param(params: &Value, now: i64) -> Result<Trigger> {
     };
     trigger.validate().map_err(|e| bad(e.0))?;
     match &trigger {
-        Trigger::Webhook | Trigger::Event { .. } => {
-            return Err(bad(
-                "webhook and event triggers can't be put yet (they need a hook and a key)",
-            ));
-        }
         Trigger::Once { at } if *at <= now => {
             return Err(bad("one-time trigger must be in the future"));
         }

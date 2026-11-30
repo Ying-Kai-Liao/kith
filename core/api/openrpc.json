@@ -11836,7 +11836,7 @@
     },
     {
       "name": "schedule.put",
-      "summary": "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once, ...}` as `schedule.preview` takes it; webhook and event triggers are not put yet). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
+      "summary": "Add a job to an agent's jobs.json, or replace the one with that id (`kith schedule add`). When it runs is exactly one of `cron` (with an optional `tz`, an IANA zone or `local`) or `trigger` (`{type: cron|interval|once|webhook|event, ...}` as `schedule.preview` takes it). A cron that follows the Mac is stored as the plain `cron` of a kith-sched job; any other trigger as a `trigger` object stamped for this Mac. A webhook or event job also gets a `hook` (`h` and 26 lowercase base32 characters, kept when the job is replaced, so its URL survives edits) and a key, minted here (see `schedule.key`); such a job can't be made for a `person`. Refused before anything is written: an unknown zone, a one-time trigger not in the future, a cron that never fires, a job another Mac owns. `effort` is one of low, medium, high, xhigh, max; with no `id` it is a slug of the task. `name` is a label (at most 200 characters); `timeout` is the most a run may take, in whole seconds (1 to 86400). `person` is who the job runs as (the caller's person; none is the owner). Answers `{ok, agent, replaced, job}`, the job as `schedule.jobs` shows it.",
       "params": [
         {
           "name": "agent",
@@ -11864,7 +11864,7 @@
         },
         {
           "name": "trigger",
-          "summary": "Instead of `cron`: `{type: cron, expr, tz?}`, `{type: interval, every}` (seconds) or `{type: once, at}` (ms since the epoch, in the future).",
+          "summary": "Instead of `cron`: `{type: cron, expr, tz?}`, `{type: interval, every}` (seconds), `{type: once, at}` (ms since the epoch, in the future), `{type: webhook}` or `{type: event, source, event, filters?}`.",
           "required": false,
           "schema": {}
         },
@@ -12098,8 +12098,8 @@
       }
     },
     {
-      "name": "schedule.fire",
-      "summary": "A webhook or event delivery for one job: checks the job's key (`Authorization: Bearer` or a GitHub-style `X-Hub-Signature-256` HMAC of the exact body, the key read from the secrets lane), the event against the job's trigger and filters, then fires through the same transaction as `schedule.runNow` with the slot `event:<hash of the delivery id>`, so a redelivery fires at most once. Answers `fired`, `busy` (retry), `ignored`, `ping`, `refused` (`unauthorized`, `paused`, `gone`, `invalid`) or what an earlier delivery of the same id decided. The body is UTF-8 text: the listener refuses a body that is not as `invalid` and never converts it lossily (a replaced byte would make a correct signature fail). The host calls it as itself with the real sender in `caller`; `caller` is only echoed in the answer, never used to decide anything, and M4-5 stores it with the fire row.",
+      "name": "schedule.key",
+      "summary": "The webhook key of a job that takes deliveries (`kith schedule key`), minted when it has none. Answers `{ok, agent, id, hook, key, rotated}`. The cloud holds one key per hook and a hook can name several jobs (a routine imported with several delivery triggers), so every job that shares the hook keeps the same key: without `rotate` a job that differs is repaired by copying the first job's key (file order); with `rotate` a new key replaces all of them in one transaction. Rotating drops the deliveries the cloud queued under the old key, and every sender must use the new one. The owner's: refused when `person` is set (a guest's run).",
       "params": [
         {
           "name": "agent",
@@ -12113,6 +12113,121 @@
           "name": "id",
           "summary": "The job.",
           "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "rotate",
+          "summary": "Replace the key with a new one.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "person",
+          "summary": "Who is asking (the caller's person); any value refuses, only the owner reads a key.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "agent": {
+            "kind": "positional"
+          },
+          "id": {
+            "kind": "positional"
+          },
+          "rotate": {
+            "kind": "positional"
+          },
+          "person": {
+            "kind": "positional"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "schedule.hooks",
+      "summary": "The hooks the cloud must know: `{id, key, enabled}` for every hook of this Mac's jobs that takes deliveries and has a key (`enabled` is on while one of its jobs is not paused; another Mac's jobs and a hook with no key are left out). Answers `{rev, changed, hooks?, problems}`. `rev` is a digest of the hooks, whether they are on and the sealed bytes of their records (never a key), so a rotation, a pause or a repair changes it with no vault read; given `since` equal to it the answer is `{rev, changed: false, problems}` and no key is read. `problems` names a hook two agents use (deliveries to it are refused), a job with no key, and a job whose key differs from its hook's first job (that job's key is the one published). Refused, with `unknown` in its words, when the vault is closed, the agents folder is not mounted or a jobs.json cannot be read: never an empty list, which would unpublish every hook.",
+      "params": [
+        {
+          "name": "since",
+          "summary": "The `rev` the caller holds.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "since": {
+            "kind": "positional"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "schedule.fire",
+      "summary": "A webhook or event delivery for one job: checks the job's key (`Authorization: Bearer` or a GitHub-style `X-Hub-Signature-256` HMAC of the exact body, the key read from the secrets lane), the event against the job's trigger and filters, then fires through the same transaction as `schedule.runNow` with the slot `event:<hash of the delivery id>`, so a redelivery fires at most once. Answers `fired`, `busy` (retry), `ignored`, `ping`, `refused` (`unauthorized`, `paused`, `gone`, `invalid`) or what an earlier delivery of the same id decided. The body is UTF-8 text: the listener refuses a body that is not as `invalid` and never converts it lossily (a replaced byte would make a correct signature fail). The host calls it as itself with the real sender in `caller`; `caller` is only echoed in the answer, never used to decide anything, and M4-5 stores it with the fire row.",
+      "params": [
+        {
+          "name": "agent",
+          "summary": "The agent. With `id`, in place of `hook`.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "summary": "The job.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "hook",
+          "summary": "In place of `agent` and `id`: the hook id the URL carries. The jobs it names are tried in file order and the first answer that is not `ignored` is the answer; a hook no job has, or two agents have, is `unauthorized`.",
+          "required": false,
           "schema": {
             "type": "string"
           }
@@ -12166,6 +12281,9 @@
             "kind": "positional"
           },
           "id": {
+            "kind": "positional"
+          },
+          "hook": {
             "kind": "positional"
           },
           "headers": {
