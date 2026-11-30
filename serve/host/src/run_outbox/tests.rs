@@ -74,6 +74,7 @@ fn an_item_lands_once_in_its_persons_chat_across_restarts() {
 
 #[test]
 fn only_plain_files_inside_the_box_are_shared() {
+    use base64::Engine as _;
     let r = rig();
     let sam = make(&r.root, "echo", Some("sam")).unwrap();
     let secret = r.dir.join("secret.txt");
@@ -104,7 +105,6 @@ fn only_plain_files_inside_the_box_are_shared() {
     let entry = r.hub.store.history("sam", i64::MAX, 10).unwrap().pop().unwrap();
     let body = json!({"entryId": entry.id, "fileId": files[0]["id"], "offset": 0});
     let read = tokio::runtime::Runtime::new().unwrap().block_on(crate::api::files::read(&r.hub, &body)).unwrap();
-    use base64::Engine as _;
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(read["data"].as_str().unwrap()).unwrap(), b"a chart");
 }
 

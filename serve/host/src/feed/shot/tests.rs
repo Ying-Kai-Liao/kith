@@ -144,8 +144,7 @@ fn the_shooters_copy_is_marked_utf8_once() {
         }),
     ] {
         std::fs::write(f.dir.join(name), &body).unwrap();
-        let mut shot =
-            files::snapshot(&f.root(), &f.dir, name, None, None, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let mut shot = files::snapshot(&f.root(), &f.dir, name, None, None, &AtomicBool::new(false)).unwrap();
         shot.commit();
         let to = f.dir.join(format!("copy-{name}"));
         copy_page(&f.root(), &shot.meta, &to).unwrap();
