@@ -144,7 +144,9 @@ struct BotListView: View {
     }
 
     /// Person rows of the shown computers. Pending invites are not people.
-    private var people: [CrewPerson] { crewPeople.rows(shown: shownIDs) }
+    private var people: [CrewPerson] {
+        PersonChatMatch.distinct(crewPeople.rows(shown: shownIDs), contacts: chats?.ready == true ? chats?.contacts ?? [] : [])
+    }
 
     /// Every shown computer's rooms, together as one crew.
     private var rooms: [Room] {
