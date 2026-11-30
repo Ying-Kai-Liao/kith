@@ -82,7 +82,29 @@
         "base": 1,
         "live": true,
         "endedBy": null,
-        "pgen": 1
+        "pgen": 1,
+        "mine": true,
+        "directory": {
+          "devices": [
+            {
+              "userId": "user_3def",
+              "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+              "boxKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+              "boxSig": "c2lnbmF0dXJl",
+              "platform": "ios",
+              "name": "Sam’s iPhone",
+              "addedAt": 1793000000000
+            }
+          ],
+          "computers": [
+            {
+              "userId": "user_2abc",
+              "computerId": "bGFwdG9wIGNvbXB1dGVyIGlk",
+              "signKey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+              "boxKey": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
+            }
+          ]
+        }
       }
     ]
   }

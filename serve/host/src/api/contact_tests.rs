@@ -370,3 +370,54 @@ async fn by_the_time_the_pull_returns_ok_the_ended_contact_is_a_revoke() {
     sync_lease::pulled(&r.hub, mark);
     assert!(sync_lease::wait(&r.hub, std::time::Duration::ZERO).await, "and only now may the lease renew");
 }
+
+/// `contact`, but the other person invited the owner (the cloud's `mine: false`).
+fn theirs(epoch: i64, base: i64, live: bool, pgen: i64) -> Value {
+    let mut c = contact(epoch, base, live, pgen);
+    c["mine"] = json!(false);
+    c
+}
+
+#[test]
+fn a_contact_the_other_person_made_adds_nothing_to_the_effective_revoked() {
+    let hers: kith_wire::cloud::HostContact = serde_json::from_value(theirs(2, 1, false, 1)).unwrap();
+    let mine: kith_wire::cloud::HostContact = serde_json::from_value(contact(2, 1, false, 1)).unwrap();
+    assert_eq!(
+        members::effective_revoked(Some(&[]), Some(std::slice::from_ref(&hers))),
+        Some(vec![]),
+        "her end is hers"
+    );
+    assert_eq!(
+        members::effective_revoked(Some(&[]), Some(&[mine, hers])),
+        Some(vec!["user_sam".to_owned()]),
+        "a cloud that doesn't say whose it is (no `mine`) is the owner's, as before"
+    );
+}
+
+#[tokio::test]
+async fn a_contact_the_other_person_ended_never_revokes_them_here() {
+    let r = Rig::new().await;
+    joined(&r).await;
+    // She invited the owner and ended it. The cloud's revoke list is empty, so the union is all there is to revoke on.
+    pull(&r, state(&r, true, &[], Some(vec![theirs(2, 1, false, 1)]))).await.unwrap();
+    assert_eq!(r.who("user_sam")["revoked"], false);
+    assert!(r.allowed("sam", "house") && r.allowed("sam", "money"), "her agents are as they were");
+    assert!(!r.hub.store.contact_of_user("user_sam").unwrap().mine);
+    // The same contact from a cloud that predates `mine` is the owner's, and does revoke (#1346).
+    pull(&r, state(&r, true, &[], Some(vec![contact(2, 1, false, 1)]))).await.unwrap();
+    assert_eq!(r.who("user_sam")["revoked"], true);
+    assert!(r.hub.store.contact_of_user("user_sam").unwrap().mine);
+}
+
+#[tokio::test]
+async fn a_remove_of_a_person_who_invited_the_owner_is_sent_with_no_mode() {
+    let r = Rig::new().await;
+    joined(&r).await;
+    pull(&r, state(&r, true, &[], Some(vec![theirs(2, 1, true, 4)]))).await.unwrap();
+    call(&r, "revokePerson", json!({"personId": "sam", "mode": "remove"})).await.unwrap();
+    assert_eq!(revoke_post(&r), json!({"userId": "user_sam"}), "no mode: the cloud runs it as a pause");
+    assert!(!r.allowed("sam", "house"), "her agents are cut all the same");
+    call(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(unrevoke_post(&r), json!({"userId": "user_sam"}));
+    assert!(r.allowed("sam", "house"));
+}
