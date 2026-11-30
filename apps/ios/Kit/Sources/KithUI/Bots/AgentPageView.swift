@@ -362,7 +362,7 @@ struct AgentPageView: View {
         case .memory:
             HqMemoryCard(botId: botId, kith: kith)
         case .routines:
-            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: kith?.info?.schedules ?? [],
+            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: kith?.info?.schedules ?? [], kith: kith,
                          schedulesUnreadable: kith?.info?.errors["schedules"] != nil, botName: name)
         }
     }
