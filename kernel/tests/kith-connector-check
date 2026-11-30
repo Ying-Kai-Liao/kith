@@ -53,6 +53,19 @@ class H(http.server.BaseHTTPRequestHandler):
                 st, out = 400, {'error': 'unknown install option'}
             else:
                 out = {'connector': {'id': 'linear', 'name': 'Linear'}}
+        elif m == 'updateConnector':
+            import os
+            if os.path.exists(T + '/oldhost'):
+                st, out = 404, {'error': 'unknown method'}
+            elif body.get('id') not in (None, 'linear', 'files'):
+                st, out = 400, {'error': body['id'] + ' is not installed'}
+            else:
+                v = open(T + '/ver').read() if os.path.exists(T + '/ver') else '1.0'
+                applied = not body['check'] and v == '1.0'
+                if not body['check']:
+                    open(T + '/ver', 'w').write('2.0')
+                out = {'items': [{'id': 'linear', 'from': v, 'to': '2.0', 'applied': applied}]
+                       if body.get('id') != 'files' else [{'id': 'files', 'from': '1.0', 'to': '1.0', 'applied': False, 'error': 'registry down'}]}
         elif m == 'removeConnector':
             out = {}
         with open(T + '/rec.jsonl', 'a') as f:
@@ -71,10 +84,19 @@ export KITH_SERVE_PORT=$(cat "$T/port")
 rec() { : > "$T/rec.jsonl"; }
 last() { grep "\"m\": \"$1\"" "$T/rec.jsonl" | tail -n1 | python3 -c "import json,sys; d=json.load(sys.stdin)['body']; print($2)"; }
 
+# an agent holding linear (kith-auth's own tables; the host's list is joined with them)
+# the kith wrapper exports KITH_STATE, which makes <home>/state this Mac's folder (where the host keeps connector services)
+MACHINE=$KITH_HOME/state
+mkdir -p "$MACHINE/services" "$KITH_HOME/agents/nova"
+echo '{"kind":"mcp","connector":{"name":"Linear","auth":"oauth"}}' > "$MACHINE/services/linear.json"
+echo '# nova' > "$KITH_HOME/agents/nova/agent.md"
+echo '{"people":{},"grants":{"nova":{"linear":{}}}}' > "$KITH_AUTH"
+
 OUT=$(KC ls 2>&1); RC=$?
 check "ls prints id, name, kind and a sign-in state"  "[[ \$RC == 0 && \$OUT == *'linear  Linear  remote  signedOut'* && \$OUT == *'files  Files  local'* ]]"
+check "ls shows who holds a connector"                "[[ \$OUT == *'signedOut  held by: nova'* && \$OUT != *'local  held by'* ]]"
 OUT=$(KC ls --json 2>&1)
-check "ls --json is the host's public list"           "python3 -c 'import json,sys; assert json.loads(sys.argv[1])[\"items\"][0][\"id\"]==\"linear\"' \"\$OUT\""
+check "ls --json is the host's list plus connected"   "python3 -c 'import json,sys; i=json.loads(sys.argv[1])[\"items\"]; assert i[0][\"id\"]==\"linear\" and i[0][\"connected\"]==[\"nova\"] and i[1][\"connected\"]==[]' \"\$OUT\""
 
 rec; OUT=$(KC search issue tracker 2>&1); RC=$?
 check "search joins the words"                        "[[ \$RC == 0 && \$OUT == *'(installed)'* && \$(last marketConnectors 'd[\"search\"]') == 'issue tracker' ]]"
@@ -101,6 +123,25 @@ check "an unknown argument is not echoed"             "[[ \$RC == 2 && \$OUT != 
 
 rec; OUT=$(KC remove linear 2>&1); RC=$?
 check "remove sends the id"                           "[[ \$RC == 0 && \$OUT == 'removed linear' && \$(last removeConnector 'd[\"id\"]') == linear ]]"
+rec; OUT=$(KC update --check 2>&1); RC=$?
+check "update --check lists the newer version, applies nothing" "[[ \$RC == 0 && \$OUT == *'linear  1.0 -> 2.0  newer available'* && \$(last updateConnector 'd[\"check\"]') == True && ! -e \$T/ver ]]"
+rec; OUT=$(KC update linear 2>&1); RC=$?
+check "update ID applies it, and sends check false"   "[[ \$RC == 0 && \$OUT == *'linear  1.0 -> 2.0  applied'* && \$(last updateConnector 'd[\"check\"], d[\"id\"]') == 'False linear' ]]"
+OUT=$(KC update linear 2>&1); RC=$?
+check "update again: up to date"                      "[[ \$RC == 0 && \$OUT == *'up to date'* ]]"
+rec; KC update >/dev/null 2>&1
+check "no ID sends none, check false"                 "[[ \$(last updateConnector '\"id\" in d, d[\"check\"]') == 'False False' ]]"
+OUT=$(KC update files 2>&1); RC=$?
+check "a failed item prints its error, exit 0"        "[[ \$RC == 0 && \$OUT == *'registry down'* ]]"
+OUT=$(KC update --json --check 2>&1)
+check "update --json is the host's answer"            "python3 -c 'import json,sys; assert json.loads(sys.argv[1])[\"items\"][0][\"to\"]==\"2.0\"' \"\$OUT\""
+OUT=$(KC update nope 2>&1); RC=$?
+check "unknown id: the host's text, exit 1"           "[[ \$RC == 1 && \$OUT == *'nope is not installed'* ]]"
+touch "$T/oldhost"; OUT=$(KC update 2>&1); RC=$?
+check "an older host: the clear one-line message"     "[[ \$RC == 1 && \$OUT == *'no connector update yet; update Kith'* ]]"
+rm "$T/oldhost"
+cli "update takes at most one ID" 2 "See: kith connector --help" update a b
+
 cli "unknown verb" 2 "See: kith connector --help" bogus
 cli "--help prints the usage" 0 "kith connector ls" --help
 cli "install needs --option" 2 "--option" install x/y

@@ -37,6 +37,7 @@ import { queuedLine } from '@shared/thread-writer'
 import { quoteOf, quotesOf } from './reply-quote'
 import { CardOrigin, HiddenMarker, roomNoticeFor, UnansweredLine } from './RoomChatBits'
 import { targetsOf } from './task-target'
+import { classifyPrompt, prompterWords } from './others-run'
 import { richCardOf, type RichCard } from '@shared/rich-card'
 import { resultView } from '@shared/result-card'
 import { NewsCard, PlanCard, ResultCard, ScheduleCard } from './RichCards'
@@ -101,6 +102,16 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
         )
       }
       if (prompt) return <PromptRow entry={entry} />
+      // Started by a schedule, manager, agent or person (a task's first message, a topic, a group): theirs, on the left, named.
+      if (classifyPrompt(entry).by === 'other') {
+        return (
+          <VStack align="flex-start" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
+            <span className="bot-name">{prompterName(store, entry)}</span>
+            <GuestBotBubble entry={entry} reply={reply} />
+            <ReactionsRow entry={entry} />
+          </VStack>
+        )
+      }
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
           <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
@@ -298,13 +309,11 @@ export function TimeSeparator({ date }: { date: number }) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-/** Who sent a prompt that is not Kai's, in words: an agent by its name, the others by what they are. */
+/** Who sent a prompt that is not Kai's, in words (an agent by its name, a schedule by its job, the others by what they are). */
 function prompterName(store: BotStore, entry: Entry): string {
-  const p = entry.data.prompter
-  if (p?.kind === 'agent') return (p.name && store.bots.get(p.name)?.name) || 'Another agent'
-  if (p?.kind === 'schedule') return 'A schedule'
-  if (p?.kind === 'manager') return 'A manager'
-  return 'A guest'
+  const c = classifyPrompt(entry)
+  if (c.by !== 'other') return 'A guest'
+  return prompterWords(c.who, c.who.kind === 'agent' && c.who.name ? store.bots.get(c.who.name)?.name : undefined)
 }
 
 /** What someone else sent, inside an open run: who in bold and what they said, on one line. */

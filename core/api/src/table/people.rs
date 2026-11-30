@@ -214,6 +214,12 @@ pub(super) const ROWS: &[Method] = &[
                 &["--via"],
                 "The agent whose membership the run rides on (a helper call).",
             ),
+            flag(
+                "room",
+                "string",
+                &["--room"],
+                "A group room the person sits in: one who is not on the agent is answered as the room's reader when the owner gave them the agent there (`people.roomGrant`), else refused with `room.reader` for a turn the owner started.",
+            ),
             sw(
                 "takeOnce",
                 &["--take-once"],
@@ -487,6 +493,40 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "agent-access"],
     ),
     people(
+        "people.roomGrant",
+        "Let a person use an agent in one group room (or, with --rm, no longer): they may start a turn of it there, answered as the room's reader, and get nothing of it anywhere else. Owner only; a revoke of the person ends it at once and an undo gives it back. Adding twice and removing what is not there change nothing; the owner and a bot are refused.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("person", "string", true, "The person."),
+            pos("room", "string", true, "The room."),
+            sw("remove", &["--rm"], "No longer."),
+            flag(
+                "budget",
+                "string",
+                &["--budget"],
+                "At most this many dollars a calendar month of their turns of the agent in this kind of room (an empty one clears it). With none they may not spend: the turn stops at the budget check.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "room-grant"],
+    ),
+    people(
+        "people.agentGroups",
+        "What the owner's turn of an agent does in a group with someone who lacks the agent: `keep` (the default) runs it at the owner's level, shaped as a room's turn, `drop` narrows it to the room's reader answer. With no value, says what it is now. Owner only.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("value", "string", false, "`keep` or `drop`."),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "agent-groups"],
+    ),
+    people(
         "people.budgets",
         "A monthly budget in dollars for each person on an agent, as `kith-auth budgets AGENT --json` has them (null for none; the `*` row is left out). A budget is set or cleared with `people.grant --budget` (an empty one clears it).",
         &[
@@ -601,6 +641,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The profile, `<service>/<account>`.",
             ),
             caller("vars", "[string]", "The names of the variables stored."),
+            caller(
+                "opRefs",
+                "{string}",
+                "Variables that read a 1Password reference instead of a Keychain item: `{VAR: \"op://vault/item/field\"}`, recorded as `op:op://vault/item/field` (read by `op read` when a run starts, with the token of the profile `onepassword/default`). Each is `op://` and three or four non-empty parts with no whitespace, at most 512 bytes; a variable is in `vars` or here, not both, and `vars` may be empty when this is set. A pointer, not a value: nothing goes to the Keychain, and a variable that was a Keychain one leaves its item until the account is deleted. The incarnation rules of `inc` apply as for `vars`.",
+            ),
             flag(
                 "grant",
                 "string",
@@ -626,7 +671,7 @@ pub(super) const ROWS: &[Method] = &[
     ),
     people(
         "people.secretGrant",
-        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` (or `ifHave`, the older check) a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
         &[
             caller("agents", "[string]", "The agents (or `agent@person`)."),
             pos("service", "string", true, "The service."),

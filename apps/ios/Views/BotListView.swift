@@ -15,6 +15,8 @@ struct BotListView: View {
     /// Person chats; nil until the account has a cloud, a box key and an answer from `listContacts`.
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     @Environment(\.scenePhase) private var scenePhase
+    /// Chats of people the owner pinned by default that this person unpinned (contact ids, comma separated).
+    @AppStorage("crew.unpinnedChats") private var unpinnedChats = ""
     @State private var editing: EditTarget?
     @State private var editingGroup: GroupTarget?
     @State private var confirmDelete: RosterItem?
@@ -296,7 +298,11 @@ struct BotListView: View {
     private var peopleKey: String { allStores.map { "\($0.computer.id):\($0.connection)" }.joined(separator: ",") }
 
     /// A guest account (joined by invite only) owns no computer, so it has no people store and no People chip.
-    private var peopleChip: Bool { !allStores.isEmpty && crewPeople.available }
+    /// The one who invited an invitee is a person in Crew too, so the chip shows for them without a people store.
+    private var peopleChip: Bool {
+        InviteeCrew.showsPeopleChip(ownsComputer: !allStores.isEmpty, peopleAvailable: crewPeople.available,
+                                    hasInviterChat: unmatchedChats.contains { $0.pinned })
+    }
 
     private func crewList(all: [Entry], shown: [Entry], pinned: [Room], rest: [Entry], landing: [String: CrewSearchMessage],
                           sections: [(group: CrewSearchGroup, rooms: [Entry])]) -> some View {
@@ -347,6 +353,7 @@ struct BotListView: View {
                     ForEach(rest) { entryRow($0, in: rest.compactMap(\.room), landing: landing) }
                         .onMove(perform: searching ? nil : moveRest(pinned: pinned, rest: rest))
                 }
+                if !searching && (filter == .all || filter == .agents) { inviteeHint }
             }
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
@@ -423,9 +430,48 @@ struct BotListView: View {
     /// Contacts no listed person claims, such as Kai in an invited person's Crew, or everyone while the Mac's list can't load.
     /// Invited people's chats come first (the one who invited you is pinned), then the newest.
     private var unmatchedChats: [PersonChatRow] {
+        #if DEBUG
+        if DemoScreens.isInvitee { return [DemoScreens.inviteeKaiChat] }
+        #endif
         guard let chats, chats.ready else { return [] }
         let unclaimed = Set(PersonChatMatch.unmatched(chats.contacts, people: people.map(\.person)).map(\.contactId))
-        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
+        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { (chatPinned($0) ? 1 : 0, $0.at) > (chatPinned($1) ? 1 : 0, $1.at) }
+    }
+
+    /// The inviter's chat is pinned by default; an unpin is kept, so it is never pinned again.
+    private func chatPinned(_ chat: PersonChatRow) -> Bool {
+        InviteeCrew.isPinned(contactId: chat.contactId, byDefault: chat.pinned, unpinned: InviteeCrew.parse(unpinnedChats))
+    }
+
+    private func setChatPinned(_ chat: PersonChatRow, _ pinned: Bool) {
+        var ids = InviteeCrew.parse(unpinnedChats)
+        if pinned { ids.remove(chat.contactId) } else { ids.insert(chat.contactId) }
+        unpinnedChats = InviteeCrew.store(ids)
+    }
+
+    /// The owner of a computer this account was invited to, as the shared agents' rows name them.
+    private func ownerName(_ store: BotStore) -> String {
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
+    }
+
+    /// "From Kai · can work" under an agent shared by the owner of a computer this account was invited to.
+    private func sharedLine(_ room: Room) -> String? {
+        let bot = room.item.bot
+        guard room.team, !bot.isGroup, !bot.isReadOnly else { return nil }
+        let role = AccessLevel.agentRole(bot.hqAgent ?? bot.id, granted: room.store.hello?.grantedAgents)
+        return InviteeCrew.subtitle(owner: ownerName(room.store), role: role)
+    }
+
+    /// The end of Crew for someone who owns no computer.
+    @ViewBuilder private var inviteeHint: some View {
+        if allStores.isEmpty, let store = shownStores.first(where: { accounts.role(for: $0.computer.id) == .member }) {
+            let shared = rooms.filter { $0.team && !$0.item.bot.isGroup }.count
+            Text(InviteeCrew.hint(owner: ownerName(store), sharedAgents: shared))
+                .kithText(.body).foregroundStyle(Palette.muted)
+                .padding(.horizontal, KithSpacing.gutter).padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
@@ -440,6 +486,12 @@ struct BotListView: View {
     private func chatListRow(_ chat: PersonChatRow) -> some View {
         Button { accounts.selection = PersonChatRoute.ref(chat.contactId) } label: { CrewRow(chatModel(chat)) }
             .buttonStyle(ChatRowPressStyle())
+            .contextMenu {
+                if chat.pinned {
+                    let pinned = chatPinned(chat)
+                    Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") { setChatPinned(chat, !pinned) }
+                }
+            }
             .alignmentGuide(.listRowSeparatorLeading) { _ in KithSpacing.gutter + 48 + 14 }
             .listRowSeparator(.visible)
             .listRowSeparatorTint(Palette.ink.opacity(0.08))
@@ -495,6 +547,10 @@ struct BotListView: View {
         var model = CrewRows.model(for: room.item, store: room.store, team: room.team, asleep: sleepers[room.id] != nil)
         // A result found in what was said shows the line it was found in.
         if let message { model.status = MessagePreview.text(message.text) }
+        else if !room.item.bot.isWorking, !room.item.bot.needsInput, let line = sharedLine(room) {
+            model.status = line
+            model.withPerson = nil
+        }
         return model
     }
 

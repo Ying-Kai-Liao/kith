@@ -1,0 +1,8 @@
+{
+  "method": "memberFeed",
+  "type": "MemberFeed",
+  "body": {
+    "asks": [],
+    "posts": []
+  }
+}

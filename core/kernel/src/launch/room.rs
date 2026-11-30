@@ -21,6 +21,13 @@
 //! - a non-owner answer must carry `held: false`, `mode`, `deny`, `helpers`, `access` (read, write, domains) and
 //!   `trusted`, each of the right JSON type; kith-auth always prints them. A missing or mistyped one, or a non-string
 //!   entry in any list (it would widen `deny`), is a refusal, never read as none.
+//! - a seated person who is not on the agent (`resolve --room`, access/rules/room.rs): her own turn is refused unless the owner
+//!   gave her the agent in this room (then she is the reader: default mode, nothing beyond the box). In the owner's turn she is left
+//!   out of the meet while the agent's setting is keep (she stays in `KITH_ROOM_MEMBERS`, so notes and memory narrow by her; no
+//!   job or door is listed then, a door start asks her too) and is the reader's row under drop. With nobody else, keep is the
+//!   owner's level shaped as a room's (acceptEdits at most, trusted, no env, jobs or doors): never the owner's own answer, which
+//!   would load the owner's memory and keys into a room she reads. A turn another person started narrows by her reader row.
+//!   The host must call a turn the owner's only when every message it answers is the owner's own.
 //! - fail closed: no basis, an answer that is not allowed, is held (out of sync) or does not parse, is a refusal.
 
 use super::settings::Member;
@@ -212,6 +219,94 @@ fn same(a: &BTreeSet<String>, b: &BTreeSet<String>) -> BTreeSet<String> {
     a.intersection(b).cloned().collect()
 }
 
+/// What one seated person is to the meet of this turn.
+enum Seat {
+    Row(Box<Basis>),
+    /// Not on the agent, and the turn is the owner's under the agent's keep setting: they sit in the room (the run's
+    /// members, so notes and memory still narrow by them) and add nothing to the grant.
+    Skip,
+}
+
+/// One seated person of a turn started by `author` (empty: the owner), from their `resolve --room` answer.
+fn seat(r: &Value, author: &str) -> Result<Seat, Refusal> {
+    let allowed = r.get("allowed").and_then(Value::as_bool) == Some(true);
+    let room = r.get("room").filter(|x| x.is_object());
+    let reader = room
+        .and_then(|x| x.get("reader"))
+        .and_then(Value::as_object);
+    let (false, Some(room), Some(reader), Some(false)) = (
+        allowed,
+        room,
+        reader,
+        r.get("held").and_then(Value::as_bool),
+    ) else {
+        return read_basis(r).map(|b| Seat::Row(Box::new(b)));
+    };
+    let id = r.get("person").and_then(Value::as_str).unwrap_or_default();
+    // Her own turn needs the grant: without it she is refused, whoever else is seated.
+    if !author.is_empty() && id == author {
+        return Err(Refusal::Person {
+            person: id.to_owned(),
+            why: "they were not given this agent in this room".to_owned(),
+        });
+    }
+    // The owner's turn keeps the owner's level unless the agent's setting says drop to theirs.
+    if author.is_empty() && room.get("drop").and_then(Value::as_bool) != Some(true) {
+        return Ok(Seat::Skip);
+    }
+    let mut row = r.clone();
+    if let Some(o) = row.as_object_mut() {
+        o.extend(reader.clone());
+        o.insert("allowed".to_owned(), true.into());
+    }
+    read_basis(&row).map(|b| Seat::Row(Box::new(b)))
+}
+
+/// The owner's level, shaped as a room's turn: what a grant over nobody else is (the owner is not a room person, so there
+/// is no answer of theirs to read). A free shell is capped as for anyone, no key is lent (`env` is empty in a room's answer),
+/// and no job or door, which an ask to the owner covers.
+fn owner_basis() -> Basis {
+    Basis {
+        rank: 1,
+        deny: BTreeSet::new(),
+        helpers: BTreeSet::new(),
+        trusted: true,
+        read: BTreeSet::new(),
+        write: BTreeSet::new(),
+        domains: BTreeSet::new(),
+        jobs: BTreeSet::new(),
+        doors: BTreeSet::new(),
+    }
+}
+
+/// [`room_grant`] for a turn started by `author` (empty: the owner), from the `resolve --room` answers of the people seated:
+/// a seated person who is not on the agent is the reader's answer in a turn that is theirs to be narrowed by (`drop`, or a
+/// person started it), is left out of the meet in the owner's turn under `keep`, and refuses their own turn.
+pub fn room_grant_in(agent: &str, basis: &[Value], author: &str) -> Result<RoomGrant, Refusal> {
+    if basis.is_empty() {
+        return Err(Refusal::NoBasis);
+    }
+    let mut rows = Vec::new();
+    let mut skipped = false;
+    for r in basis {
+        match seat(r, author)? {
+            Seat::Row(b) => rows.push(*b),
+            Seat::Skip => skipped = true,
+        }
+    }
+    if rows.is_empty() {
+        rows.push(owner_basis());
+    }
+    let mut grant = meet_of(agent, &rows);
+    if skipped {
+        // A door start asks every person of the room (`KITH_ROOM_MEMBERS`) and would refuse the one who lacks the agent, and
+        // a job is the deploy side: neither is listed, so the grant never lists what a start would refuse.
+        grant.doors.clear();
+        grant.jobs.clear();
+    }
+    Ok(grant)
+}
+
 /// The meet of the basis people's `kith-auth resolve` answers for `agent`, or why there is none.
 pub fn room_grant(agent: &str, basis: &[Value]) -> Result<RoomGrant, Refusal> {
     if basis.is_empty() {
@@ -221,12 +316,16 @@ pub fn room_grant(agent: &str, basis: &[Value]) -> Result<RoomGrant, Refusal> {
         .iter()
         .map(read_basis)
         .collect::<Result<Vec<_>, _>>()?;
+    Ok(meet_of(agent, &rows))
+}
+
+fn meet_of(agent: &str, rows: &[Basis]) -> RoomGrant {
     let rank = rows.iter().map(|b| b.rank).min().unwrap_or(0);
     let mut deny = BTreeSet::new();
     let mut trusted = true;
     let (mut helpers, mut domains, mut read, mut write) = (None, None, None, None);
     let (mut jobs, mut doors) = (None, None);
-    for b in &rows {
+    for b in rows {
         deny.extend(b.deny.iter().cloned());
         trusted &= b.trusted;
         helpers = Some(meet(helpers, &b.helpers, same));
@@ -237,7 +336,7 @@ pub fn room_grant(agent: &str, basis: &[Value]) -> Result<RoomGrant, Refusal> {
         write = Some(meet(write, &b.write, narrow));
     }
     let list = |s: Option<BTreeSet<String>>| s.unwrap_or_default().into_iter().collect::<Vec<_>>();
-    Ok(RoomGrant {
+    RoomGrant {
         agent: agent.to_owned(),
         mode: mode_name(rank).to_owned(),
         deny: deny.into_iter().collect(),
@@ -250,7 +349,7 @@ pub fn room_grant(agent: &str, basis: &[Value]) -> Result<RoomGrant, Refusal> {
         jobs: list(jobs),
         doors: list(doors),
         env: Map::new(),
-    })
+    }
 }
 
 /// Whether `person` is a room person's id (the host's own, never a human's: kith-auth refuses to create one).
@@ -286,7 +385,7 @@ pub fn launch_answer(
             why: "they are not in the room".to_owned(),
         });
     }
-    let grant = resolve_basis(sctx, agent, &basis)?;
+    let grant = resolve_basis(sctx, agent, &basis, room, author)?;
     // The author's own cap: their answer says it (the budget and the agent it is for), and the launch holds the run to
     // the ledger of their runs.
     let (budget, budget_agent) = if author.is_empty() {
@@ -294,7 +393,8 @@ pub fn launch_answer(
     } else {
         let mut c = sctx.clone();
         c.person = Some(author.to_owned());
-        let o = secrets::run(&c, "resolve", &[agent.to_owned()]);
+        let args = [agent.to_owned(), "--room".to_owned(), room.to_owned()];
+        let o = secrets::run(&c, "resolve", &args);
         let a = (o.code == 0)
             .then(|| serde_json::from_str::<Value>(&o.stdout).ok())
             .flatten()
@@ -329,6 +429,8 @@ pub fn resolve_basis(
     sctx: &secrets::Ctx,
     agent: &str,
     people: &[String],
+    room: &str,
+    author: &str,
 ) -> Result<RoomGrant, Refusal> {
     let mut answers = Vec::with_capacity(people.len());
     for person in people {
@@ -341,7 +443,8 @@ pub fn resolve_basis(
         }
         let mut c = sctx.clone();
         c.person = Some(person.clone());
-        let o = secrets::run(&c, "resolve", &[agent.to_owned()]);
+        let args = [agent.to_owned(), "--room".to_owned(), room.to_owned()];
+        let o = secrets::run(&c, "resolve", &args);
         let parsed = (o.code == 0)
             .then(|| serde_json::from_str::<Value>(&o.stdout).ok())
             .flatten();
@@ -353,7 +456,7 @@ pub fn resolve_basis(
         };
         answers.push(r);
     }
-    room_grant(agent, &answers)
+    room_grant_in(agent, &answers, author)
 }
 
 #[cfg(test)]

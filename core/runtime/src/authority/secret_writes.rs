@@ -44,6 +44,18 @@ pub(super) fn is_host_store(p: &Value) -> bool {
     })
 }
 
+/// `OP_REF_RE` of the resolvers, strictly: `op://<vault>/<item>/<field>` (a section may sit between), no whitespace or
+/// control character, at most 512 bytes.
+fn is_op_ref(r: &str) -> bool {
+    r.len() <= 512
+        && r.strip_prefix("op://").is_some_and(|rest| {
+            let parts: Vec<&str> = rest.split('/').collect();
+            (3..=4).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty())
+        })
+        && !r.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !r.contains('?')
+}
+
 pub(super) fn plain(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(char::is_control)
 }
@@ -235,12 +247,14 @@ fn ensure_profile(
 
 /// `cmd_set_stdin` / `cmd_set`, after the Keychain took the values: records `keychain:kith/<profile>#VAR` for each name
 /// (a variable already there keeps its place), and with `grant` adds the profile to that agent's grants for the service.
+#[allow(clippy::too_many_arguments, reason = "one set is these things")]
 pub(crate) fn secret_set(
     auth: &mut Value,
     c: &Ctx,
     life: &Life,
     profile: &str,
     vars: &[&str],
+    ops: &[(&str, &str)],
     grant: Option<&str>,
     inc: Option<&str>,
 ) -> R<Value> {
@@ -254,8 +268,14 @@ pub(crate) fn secret_set(
     if grant.is_some_and(|g| !is_agent(g)) {
         return usage("refused: not an agent name; nothing stored");
     }
-    if vars.is_empty() {
+    if vars.is_empty() && ops.is_empty() {
         return usage("refused: stdin must be one JSON object of VAR: value; nothing stored");
+    }
+    // A reference is a pointer, not a value, but it names a vault and an item: the refusal never repeats it.
+    if ops.iter().any(|(_, r)| !is_op_ref(r)) || ops.iter().any(|(v, _)| vars.contains(v)) {
+        return usage(
+            "refused: an op reference is op://<vault>/<item>/<field> (no spaces), one per variable; nothing stored",
+        );
     }
     let (_, spec) = need_service(c, life, svc, grant)?;
     let declared: Vec<&str> = spec
@@ -265,7 +285,11 @@ pub(crate) fn secret_set(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if vars.iter().any(|v| !(is_var(v) && declared.contains(v))) {
+    if vars
+        .iter()
+        .chain(ops.iter().map(|(v, _)| v))
+        .any(|v| !(is_var(v) && declared.contains(v)))
+    {
         return usage(format!(
             "refused: a name is not one {svc} declares; nothing stored"
         ));
@@ -287,6 +311,10 @@ pub(crate) fn secret_set(
     let refs = entry(top(auth, "profiles"), profile);
     for var in vars {
         refs.insert((*var).to_owned(), json!(format!("keychain:{kc}#{var}")));
+    }
+    // an op: variable that was a Keychain one leaves its item where it is until the account is deleted
+    for (var, r) in ops {
+        refs.insert((*var).to_owned(), json!(format!("op:{r}")));
     }
     if let Some(agent) = grant {
         let by_service = entry(top(auth, "grants"), agent);
@@ -382,9 +410,9 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
         return usage(format!("a {svc} grant takes {svc}/<account> profiles"));
     }
     // A stale connect names a profile the caller saw; one that is gone since (a delete finished and its mark with it) is
-    // not made again by it. Only a host connector's profile may be made here. `ifHave` callers (kith-auth today, which
-    // may name an account that is not there yet, as the file always let it) keep that; `ifRev` is the new path's.
-    if a.if_rev.is_some()
+    // not made again by it. Only a host connector's profile may be made here, by a checked write (`ifRev`, or `ifHave`
+    // from an older caller); a plain grant, which checks nothing, still makes a profile (`kith-auth grant`).
+    if (a.if_rev.is_some() || a.if_have.is_some())
         && let Some(p) = a.profiles.iter().find(|p| {
             **p != format!("{svc}/host")
                 && !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(**p))

@@ -665,6 +665,12 @@ pub(crate) fn merge_back_with(base: Option<Value>, snap: &Value, keep: Option<&K
                 .unwrap_or_else(|| Value::Object(Map::new())),
         );
     }
+    for key in crate::authority::ROOM_KEYS {
+        match snap.get(*key) {
+            Some(v) => out.insert((*key).into(), v.clone()),
+            None => out.shift_remove(*key),
+        };
+    }
     match snap.get("owner_bots_budget") {
         Some(v) => out.insert("owner_bots_budget".into(), v.clone()),
         None => out.shift_remove("owner_bots_budget"),

@@ -36,7 +36,7 @@ pub mod devices;
 mod error_tests;
 mod events;
 mod feed;
-mod files;
+pub(crate) mod files;
 mod folders;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
@@ -48,6 +48,7 @@ mod http;
 mod invite_rooms_tests;
 mod kith_info;
 mod kith_new;
+mod kith_schedules;
 pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;
@@ -57,6 +58,7 @@ pub(crate) mod native_export;
 #[cfg(unix)]
 mod native_guard_tests;
 mod peers;
+pub(crate) mod person_agents;
 mod person_chats;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
@@ -68,6 +70,9 @@ mod peers_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod person_agents_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod person_chat_tests;
@@ -82,6 +87,9 @@ mod revoke_tests;
 pub(crate) mod rig;
 pub mod roles;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+mod member_reads;
+#[cfg(test)]
+mod member_reads_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod roles_props;
@@ -345,6 +353,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match kith_schedules::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match kith_tools::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
@@ -366,6 +378,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match room_member::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match member_reads::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

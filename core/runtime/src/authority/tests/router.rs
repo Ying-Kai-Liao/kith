@@ -208,6 +208,9 @@ fn secrets_view_is_the_tables_in_auth_shape_without_values_handles_or_invite_cod
                 "profile_incs",
                 "closing_profiles",
                 "closing_services",
+                // a group room's facts, likewise left out while there are none
+                "room_grants",
+                "agent_groups",
             ]
             .contains(k)
         })

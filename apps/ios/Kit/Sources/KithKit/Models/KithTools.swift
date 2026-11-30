@@ -48,6 +48,17 @@ public struct KithAgentConnector: Decodable, Equatable, Identifiable, Sendable {
     }
 
     public var isReady: Bool { status == "ok" }
+
+    /// One word for a row's trailing slot: Ready, Signed out, Needs a key or Gone. `statusText` has the detail.
+    public var statusWord: String {
+        switch status {
+        case "ok": "Ready"
+        case "signed out": "Signed out"
+        case "missing secrets": "Needs a key"
+        case "unknown service", "no such profile": "Gone"
+        default: statusText
+        }
+    }
 }
 
 /// What `kithTools` answers: the connectors of the agent. A half that couldn't be read comes with its own error.
@@ -94,4 +105,9 @@ public struct KithAvailableConnector: Decodable, Equatable, Identifiable, Sendab
     }
 
     public var title: String { display ?? name }
+}
+
+public extension [KithAvailableConnector] {
+    /// The agents (kith names) that have connector `id`; none when the list doesn't know it.
+    func holders(of id: String) -> [String] { first { $0.name == id }?.connected ?? [] }
 }

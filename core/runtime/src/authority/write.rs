@@ -291,6 +291,7 @@ fn drop_self_approved(auth: &mut Value, agent: &str, pid: &str) -> usize {
 /// invites, and their place in profiles' `with` (an emptied `with` is dropped; profiles the id owns stay). Without
 /// the grants, a bot handed over by remove-and-re-add would get its old logins back.
 pub(super) fn forget(auth: &mut Value, ids: &[&str]) {
+    super::rooms::forget(auth, ids);
     let members = table(auth, "members");
     for rows in members.values_mut() {
         if let Some(rows) = rows.as_object_mut() {
@@ -841,7 +842,7 @@ pub(crate) fn invite_remove(auth: &mut Value, c: &Ctx, code: &str) -> R<Vec<Stri
 }
 
 /// `AGENT_RE`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (Python's `$` also lets one newline through).
-fn is_agent_name(s: &str) -> bool {
+pub(super) fn is_agent_name(s: &str) -> bool {
     let s = s.strip_suffix('\n').unwrap_or(s);
     let mut cs = s.chars();
     cs.next().is_some_and(|c| c.is_ascii_alphanumeric())

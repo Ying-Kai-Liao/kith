@@ -27,6 +27,7 @@ mod load;
 mod people_json;
 mod requests;
 pub(crate) mod revoke;
+pub(crate) mod rooms;
 mod secret_closing;
 mod secret_writes;
 pub(crate) mod store;
@@ -130,6 +131,10 @@ pub(crate) fn run_allowed_in(conn: &Connection, person: &str, switched: bool) ->
 fn refused(d: &secrets::Die) -> Error {
     Error::Refused(format!("authority: {}", d.msg))
 }
+
+/// The keys of auth.json's top level that hold a group room's facts (`write::room_grant`, `write::agent_groups`), each kept
+/// as JSON in `authority_settings`.
+pub(crate) const ROOM_KEYS: &[&str] = &["room_grants", "agent_groups"];
 
 fn bad(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Refused(format!("core.db: authority {what}: {e}"))
@@ -454,6 +459,27 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
             "owner_bots_budget".to_owned(),
             serde_json::from_str(&cap).map_err(|e| bad("owner_bots_budget", e))?,
         );
+    }
+    // The two facts of a group room with people (JSON in `authority_settings`, like the cap; absent when none): who may
+    // use which agent in which room, and what an agent does in a group with someone who lacks it.
+    for key in ROOM_KEYS {
+        let kept: Option<String> = tx
+            .query_row(
+                "SELECT value FROM authority_settings WHERE key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })?;
+        if let Some(kept) = kept {
+            auth.insert(
+                (*key).to_owned(),
+                serde_json::from_str(&kept).map_err(|e| bad(key, e))?,
+            );
+        }
     }
     Ok(Value::Object(auth))
 }
