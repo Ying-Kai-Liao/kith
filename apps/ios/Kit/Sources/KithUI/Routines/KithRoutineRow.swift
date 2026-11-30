@@ -7,6 +7,8 @@ struct KithRoutineRow: View {
     let job: KithSchedule
     let busy: Bool
     let offline: Bool
+    /// The row's title opens the editor.
+    var edit: () -> Void = {}
     let setPaused: (Bool) -> Void
     let runNow: () -> Void
     @State private var open = false
@@ -14,10 +16,21 @@ struct KithRoutineRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Button { withAnimation(Motion.layout) { open.toggle() } } label: {
-                    SheetRow(icon: "clock", title: job.title, detail: detail, open: open)
+                Button(action: edit) {
+                    SheetRow(icon: "clock", title: job.title, detail: detail)
                 }
                 .buttonStyle(.plain)
+                .disabled(offline)
+                Button { withAnimation(Motion.layout) { open.toggle() } } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.muted.opacity(0.7))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Hide details" : "Show details")
                 Toggle(isOn: Binding(get: { !job.paused }, set: { setPaused(!$0) })) { EmptyView() }
                     .toggleStyle(.kith)
                     .fixedSize()
@@ -42,7 +55,7 @@ struct KithRoutineRow: View {
     private var detail: String {
         var first = job.plainCron
         if !job.paused, let next = job.nextRun, next.date > .now { first += " · next in \(RelativeTime.until(next.date))" }
-        return first + "\n" + lastRun
+        return first.isEmpty ? lastRun : first + "\n" + lastRun
     }
 
     private var lastRun: String {
