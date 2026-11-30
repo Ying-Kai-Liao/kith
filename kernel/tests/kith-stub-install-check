@@ -90,6 +90,16 @@ case $'\n'$listing$'\n' in *$'/bin/kith-holder\n'*) held=1 ;; *) held=0 ;; esac
 check "package-release.sh: the tarball holds bin/kith-holder" '[ $held = 1 ]'
 mkdir -p "$T/unpack" && tar -C "$T/unpack" -xzf "$T/pack/out/kith-0.1.0-darwin-arm64.tar.gz" 2>/dev/null
 check "check-bin-dir.sh passes the packed bin folder" 'sh "$ROOT/scripts/check-bin-dir.sh" "$T/unpack/kith-0.1.0-darwin-arm64/bin"'
+check "package-release.sh: without KITH_SHOOT_BIN the tarball has no kith-shoot" '[ ! -e "$T/unpack/kith-0.1.0-darwin-arm64/bin/kith-shoot" ]'
+printf '#!/bin/sh\necho kith-shoot\n' > "$T/pack/kith-shoot"; chmod 755 "$T/pack/kith-shoot"
+KITH_SHOOT_BIN=$T/pack/kith-shoot KITH_STUB_BIN=$d/bin/kith-stub KITH_HOLDER_BIN=$d/bin/kith-holder sh "$ROOT/scripts/package-release.sh" 0.1.0 arm64 "$T/pack/kith" "$T/pack/shoot-out" >"$T/pack-shoot.log" 2>&1
+mkdir -p "$T/unpack-shoot" && tar -C "$T/unpack-shoot" -xzf "$T/pack/shoot-out/kith-0.1.0-darwin-arm64.tar.gz" 2>/dev/null
+check "package-release.sh: KITH_SHOOT_BIN puts an executable bin/kith-shoot in the tarball" '[ -x "$T/unpack-shoot/kith-0.1.0-darwin-arm64/bin/kith-shoot" ]'
+check "check-bin-dir.sh with kith-shoot as an extra name needs it; plain mode does not" \
+  'sh "$ROOT/scripts/check-bin-dir.sh" "$T/unpack-shoot/kith-0.1.0-darwin-arm64/bin" kith-shoot && ! sh "$ROOT/scripts/check-bin-dir.sh" "$T/unpack/kith-0.1.0-darwin-arm64/bin" kith-shoot && sh "$ROOT/scripts/check-bin-dir.sh" "$T/unpack/kith-0.1.0-darwin-arm64/bin"'
+check "release.yml builds serve/packaging/shoot per CPU, packs it and checks the tarball for it" \
+  'grep -q "swift build -c release --package-path serve/packaging/shoot --triple \${{ matrix.arch }}-apple-macosx" "$ROOT/.github/workflows/release.yml" && grep -q "KITH_SHOOT_BIN=" "$ROOT/.github/workflows/release.yml" && grep -q "scripts/check-bin-dir.sh smoke/kith-\*/bin kith-shoot" "$ROOT/.github/workflows/release.yml"'
+check "Homebrew formula installs bin/kith-shoot when the tarball has it" 'grep -q "^    bin.install \"bin/kith-shoot\" if File.exist" "$ROOT/packaging/homebrew/kith.rb"'
 rm -f "$T/unpack/kith-0.1.0-darwin-arm64/bin/kith-holder"
 check "check-bin-dir.sh fails a bin folder without kith-holder" '! sh "$ROOT/scripts/check-bin-dir.sh" "$T/unpack/kith-0.1.0-darwin-arm64/bin"'
 check "release.yml builds and packs kith-holder, and checks the tarball's and the app's bin folders" \

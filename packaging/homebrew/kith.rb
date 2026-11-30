@@ -2,7 +2,7 @@
 #
 #   brew install Ying-Kai-Liao/kith/kith
 #
-# It installs the release tarball (.github/workflows/release.yml): bin/kith, bin/kith-stub, bin/kith-holder and share/kith/{kernel,...}, the layout
+# It installs the release tarball (.github/workflows/release.yml): bin/kith, bin/kith-stub, bin/kith-holder, bin/kith-shoot and share/kith/{kernel,...}, the layout
 # the binary's kernel lookup expects (../share/kith/kernel from its real path). The copy in the repo has
 # placeholder sha256 values on purpose: scripts/update-formula.sh fills version and checksums at release time and
 # the release workflow attaches the result (kith.rb) to the release. See README.md here.
@@ -31,6 +31,7 @@ class Kith < Formula
     bin.install "bin/kith-stub"   # the conversation lock's launcher (every release tarball carries it)
     bin.install "bin/kith-holder"   # the process holder Writer mode connects to (every release tarball carries it)
     bin.install "bin/kith-tts" if File.exist?("bin/kith-tts")   # local voice helper, Apple silicon builds only
+    bin.install "bin/kith-shoot" if File.exist?("bin/kith-shoot")   # the Feed's page-picture helper (the host looks for it next to kith)
     bin.install_symlink bin/"kith" => "hq"   # the old name keeps working
     (share/"kith").install Dir["share/kith/*"], Dir["share/kith/.claude-plugin"]
   end
