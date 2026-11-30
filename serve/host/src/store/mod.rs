@@ -10,6 +10,7 @@ mod agent_name_tests;
 mod botguests;
 mod bots;
 mod cards;
+mod contacts;
 mod conversations;
 mod devices;
 mod entries;
