@@ -12,6 +12,11 @@ use super::{Die, R, arr, canonical, die, get, is_owner, owner, run_command_with_
 
 /// A locked Keychain or an access prompt must not hang a headless run.
 const KEYCHAIN_LIMIT: Duration = Duration::from_secs(10);
+/// `op read` may go to the network.
+const OP_LIMIT: Duration = Duration::from_secs(30);
+/// The profile that holds the 1Password service-account token (`OP_PROFILE` in `kith-auth`).
+const OP_PROFILE: &str = "onepassword/default";
+const OP_TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 /// The profile's person that means "shared on purpose", even for a service whose profiles are personal.
 const SHARED: &str = "*";
 
@@ -144,8 +149,60 @@ impl Session<'_> {
                 run_command_with_timeout(cmd, KEYCHAIN_LIMIT)
                     .map(|out| out.trim_end_matches('\n').to_owned())
             }
+            "op" if is_op_reference(rest) => {
+                // a 1Password reference, read when a run starts; `op` runs with the profile's service-account token
+                let bin = self
+                    .env
+                    .get("KITH_OP_BIN")
+                    .filter(|b| !b.is_empty())
+                    .map_or("op", String::as_str);
+                let mut cmd = std::process::Command::new(bin);
+                cmd.args(["read", "--no-newline", rest]);
+                if let Some(token) = self.op_token() {
+                    cmd.env(OP_TOKEN, token);
+                }
+                run_command_with_timeout(cmd, OP_LIMIT)
+                    .map(|out| out.trim_end_matches('\n').to_owned())
+            }
             _ => None,
         }
+    }
+
+    /// `op_token(auth)`: the service-account token of the `onepassword/default` profile when it has one that resolves (never
+    /// itself an `op:` reference).
+    fn op_token(&self) -> Option<String> {
+        let reference = get(get(get(self.auth, "profiles"), OP_PROFILE), OP_TOKEN)
+            .as_str()
+            .filter(|r| !r.is_empty() && !r.starts_with("op:"))?;
+        self.resolve_profile_ref(OP_PROFILE, reference)
+            .filter(|v| !v.is_empty())
+    }
+
+    /// `resolve_profile_ref`: `resolve_ref` for a reference a profile holds; `None` for a Keychain reference of another
+    /// incarnation than the profile has now (`keychain:kith/<profile>@<inc>#VAR`; a plain one is `0`), so a re-made account
+    /// never reads the items of the one it replaced.
+    pub fn resolve_profile_ref(&self, profile: &str, reference: &str) -> Option<String> {
+        if self.ref_stale(profile, reference) {
+            return None;
+        }
+        self.resolve_ref(reference)
+    }
+
+    fn ref_stale(&self, profile: &str, reference: &str) -> bool {
+        let Some(rest) = reference.strip_prefix("keychain:") else {
+            return false;
+        };
+        let item = rest.split_once('#').map_or(rest, |(i, _)| i);
+        let Some(item) = item.strip_prefix("kith/") else {
+            return false;
+        };
+        let (name, inc) = item.split_once('@').unwrap_or((item, "0"));
+        let now = match get(get(self.auth, "profile_incs"), profile) {
+            Value::String(i) => i.as_str(),
+            Value::Null => "0",
+            _ => return true,
+        };
+        name == profile && inc != now
     }
 
     /// The one tool that reads and writes Keychain items.
@@ -173,7 +230,7 @@ impl Session<'_> {
             let var = var.as_str().unwrap_or_default();
             let reference = get(refs, var).as_str().filter(|r| !r.is_empty());
             let value = reference
-                .and_then(|r| self.resolve_ref(r))
+                .and_then(|r| self.resolve_profile_ref(profile, r))
                 .filter(|v| !v.is_empty());
             let Some(value) = value else {
                 return Err(Die {
@@ -213,4 +270,10 @@ impl Session<'_> {
         let folder = self.paths.machine.join("browsers").join(leaf);
         Ok((name, browser, folder))
     }
+}
+
+/// `OP_REF_RE`: `op://` and something with no whitespace in it (a value that starts `op://` is never an option to `op`).
+fn is_op_reference(rest: &str) -> bool {
+    rest.strip_prefix("op://")
+        .is_some_and(|r| !r.is_empty() && !r.chars().any(char::is_whitespace))
 }

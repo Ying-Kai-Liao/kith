@@ -661,7 +661,7 @@ if [[ -n $DPID ]] && kill -0 "$DPID" 2>/dev/null; then
     run A account-state helper login --json
     run A ledger --json
     run A agent-access house --json
-    echo "kc: $(ls "$FAKE_KC_DIR" | sort | tr '\n' ' ')" >> "$out"
+    echo "kc: $(ls "$FAKE_KC_DIR" | sed -E 's/@[0-9a-f]+#/#/' | sort | tr '\n' ' ')" >> "$out"   # the core's new accounts carry an incarnation: kith/<p>@<inc>
     sed -i.bak -E -e 's/[0-9]{13}/<ms>/g' -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}/<t>/g' "$out" && rm -f "$out.bak" "$out.e"
   }
   sb_state() { { A keys --json; A ledger --json; A granted echo; A holders login; A mcp-config house; A agent-access house --json; } 2>&1 | sed -E -e 's/[0-9]{13}/<ms>/g' -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}/<t>/g'; }
@@ -697,8 +697,8 @@ if [[ -n $DPID ]] && kill -0 "$DPID" 2>/dev/null; then
     bad "secret writers, through a daemon: differs from the file" "$(diff "$T/sb.golden" "$T/sb.sw2" | head -40)"; fi
   # the core never holds a value: not in a row, not in what was sent (the Keychain has them), and the references are there
   if ! grep -rqa --exclude='*.sock' "$SENT" "$T/sw2/home/.kith/core"; then ok "secret writers: no value is in the core's files"; else bad "secret writers: a value reached the core's files"; fi
-  [[ $(sqlite3 "$T/sw2/home/.kith/core/$DBF" "SELECT source FROM secret_vars WHERE profile = 'echo/new'") == "keychain:kith/echo/new#TOKEN" ]] \
-    && grep -q "$SENT-2" "$T/sb.sw2.kc/kith_echo_new#TOKEN" && ok "secret writers: the core holds the reference and the Keychain the value" \
+  [[ $(sqlite3 "$T/sw2/home/.kith/core/$DBF" "SELECT source FROM secret_vars WHERE profile = 'echo/new'") =~ ^keychain:kith/echo/new@[0-9a-f]+#TOKEN$ ]] \
+    && grep -q "$SENT-2" "$T/sb.sw2.kc/"kith_echo_new@*"#TOKEN" && ok "secret writers: the core holds the reference and the Keychain the value" \
     || bad "secret writers: reference and value" "$(sqlite3 "$T/sw2/home/.kith/core/$DBF" "SELECT * FROM secret_vars" | head -5)"
   # the core refuses a guest's run itself (the file never did; a guest's MCP server runs outside the box)
   use_home "$T/sw2"
@@ -823,7 +823,7 @@ assert s['profile'] == 'echo/sent' and s['vars'] == ['TOKEN'] and s['grant'] == 
 assert writes['people.secretEnv']['pairs'] == [['K', 'v']], writes['people.secretEnv']
 sg = [json.loads(b) for m, b in rows if m == 'people.secretGrant']
 assert sg[0]['agents'] == ['writer'] and sg[0]['profiles'] == ['echo/sent'] and 'ifHave' not in sg[0] and not sg[0]['knownOnly'], sg[0]
-assert sg[1]['agents'] == ['writer'] and sg[1]['profiles'] == ['echo/work'] and sg[1]['ifHave'] == {'writer': ['echo/sent']}, sg[1]
+assert sg[1]['agents'] == ['writer'] and sg[1]['profiles'] == ['echo/work'] and 'ifHave' not in sg[1] and list(sg[1]['ifRev']) == ['writer'] and isinstance(sg[1]['ifRev']['writer'], int), sg[1]   # the row's revision, not its value
 rv = [json.loads(b) for m, b in rows if m == 'people.secretRevoke']
 assert rv[0]['profile'] == 'echo/work' and 'dropHostProfiles' not in rv[0], rv[0]
 # `disconnect` sends a call only for a grant that is held: the one of helper's calendar (connected just before), with the
