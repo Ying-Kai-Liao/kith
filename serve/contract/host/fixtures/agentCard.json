@@ -1,0 +1,15 @@
+{
+  "method": "agentCard",
+  "type": "AgentCard",
+  "body": {
+    "agent": "house",
+    "name": "house",
+    "avatar": {
+      "source": "auto",
+      "color": "blue",
+      "shape": "blob"
+    },
+    "shared": "work",
+    "where": []
+  }
+}

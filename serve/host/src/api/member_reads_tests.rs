@@ -99,6 +99,26 @@ async fn the_feed_has_only_what_her_rooms_posted_from_her_stay_on() {
     post(&r, "no-line", &room, None);
     post(&r, "foreign-room", &other, Some(&theirs));
     post(&r, "owners-chat", &owner_chat, None);
+    // A tool line she is never shown, and a merges card (one row for every chat's PRs of the day).
+    let thought = r
+        .hub
+        .store
+        .insert_entry_from_gen(&Lane::main(&room), EntryKind::Thought, 1, &json!({"text": "t"}), 1, joined)
+        .unwrap();
+    post(&r, "from-a-tool-line", &room, Some(&thought));
+    let merged = PostWrite {
+        fold: Fold::Merges { pr: "a/b#1".into(), title: "A change".into() },
+        agent: "house".into(),
+        kind: "merges".into(),
+        title: String::new(),
+        line: String::new(),
+        attachment: None,
+        source: PostSource { chat: room.clone(), thread: None, entry: Some(seen.id.clone()) },
+        by: By::Host,
+        fact_at: now_ms(),
+        fact_id: "a/b#1".into(),
+    };
+    put_post(&r.hub, &merged).unwrap().unwrap();
 
     let v = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
     assert_eq!(ids(&v, "posts"), [mine.clone()]);
@@ -110,7 +130,7 @@ async fn the_feed_has_only_what_her_rooms_posted_from_her_stay_on() {
     assert!(!v.to_string().contains("/secret"), "{v}");
     // The owner's own feed is the same posts, whole.
     let owner = call(&r, &Caller::Local, "feed", json!({})).await.unwrap();
-    assert_eq!(owner["posts"].as_array().unwrap().len(), 5);
+    assert_eq!(owner["posts"].as_array().unwrap().len(), 7);
 
     // Leaving the room takes its posts with it.
     call(&r, &phone, "leaveRoom", json!({"room": room})).await.unwrap();

@@ -39,9 +39,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
 
 /// Their ids, or a refusal that says to try again: nothing is read on a guess of who they are.
 async fn ids_of(person: &str) -> Result<Held> {
-    held(person)
-        .await
-        .map_err(|e| e.context("This computer couldn't check who you are; try again."))
+    held(person).await.map_err(|e| e.context("This computer couldn't check who you are; try again."))
 }
 
 async fn member_feed(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
@@ -102,7 +100,7 @@ async fn agent_card(hub: &Hub, person: &str, agent: &str) -> Result<Value> {
         for member in &row.config.members {
             let hq = hub.store.bot(member).ok().flatten().filter(|b| !b.deleted).and_then(|b| b.config.hq_agent);
             if let Some(hq) = hq {
-                bot_agents.push((member.clone(), hq));
+                bot_agents.push((member.clone(), hq.to_string()));
             }
         }
         rooms.push((row.config.id, row.config.name, seat.agents));
@@ -119,7 +117,9 @@ async fn agent_card(hub: &Hub, person: &str, agent: &str) -> Result<Value> {
         .bots()
         .unwrap_or_default()
         .into_iter()
-        .find(|r| !r.deleted && r.config.person.is_none() && !r.config.is_group() && r.config.hq_agent.as_deref() == Some(id))
+        .find(|r| {
+            !r.deleted && r.config.person.is_none() && !r.config.is_group() && r.config.hq_agent.as_deref() == Some(id)
+        })
         .ok_or_else(unknown_agent)?;
     let shared = match &grant {
         Some(v) if v["preset"].as_str() == Some("member") => "work",

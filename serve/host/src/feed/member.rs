@@ -49,8 +49,9 @@ impl Reach {
             } else if let (Some(owner), Some(agent)) = (&row.config.person, &row.config.hq_agent)
                 && held.ids.contains(owner)
             {
+                let agent = agent.as_str();
                 if !granted.contains_key(agent) {
-                    granted.insert(agent.clone(), crate::api::roles::may_use(person, agent).await);
+                    granted.insert(agent.to_owned(), crate::api::roles::may_use(person, agent).await);
                 }
                 if granted[agent] {
                     chats.insert(row.config.id);
