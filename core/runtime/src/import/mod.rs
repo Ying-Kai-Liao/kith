@@ -282,7 +282,7 @@ pub(crate) fn run_in(
     authority::refuse_what_it_cannot_keep(&auth, &services)?;
     // Everything that can refuse happens on a scratch copy, before the real file is opened for writing.
     let scratch = scratch_db(&auth, &services)?;
-    let desired = crate::authority::snapshot(&scratch)?;
+    let desired = crate::authority::snapshot_rows(&scratch)?;
     let diffs = check::diffs(&auth, &scratch, ctx)?;
     if !diffs.is_empty() {
         return Err(Error::Refused(format!(

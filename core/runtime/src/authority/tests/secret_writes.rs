@@ -358,6 +358,12 @@ fn a_grant_checks_the_person_the_prefix_and_marks_a_host_connectors_profile() {
 #[test]
 fn connect_refuses_a_grant_that_changed_since_it_looked() {
     let mut rig = rig();
+    // a connect picks an account that exists (a checked write never makes one)
+    rig.call(
+        "people.secretSet",
+        &set("github/play", &["GITHUB_TOKEN"], None),
+    )
+    .unwrap();
     let mut p = grant(&["house"], "github", &["github/play"]);
     p["ifHave"] = json!({"house": ["github/other"]});
     let (msg, code) = died(&rig.call("people.secretGrant", &p).unwrap());
