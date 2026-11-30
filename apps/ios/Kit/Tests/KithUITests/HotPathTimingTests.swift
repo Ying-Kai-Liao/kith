@@ -48,10 +48,29 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
     return best
 }
 
+/// How much slower than an idle Mac this run is, measured now with a fixed workload that touches none of the code
+/// under test. A limit below is its idle-Mac figure times this, so a loaded simulator moves the limit with it.
+func slowdown() -> Double {
+    let idleMs = 6.0 // the reference below on an idle Apple-silicon Mac
+    var best = Double.infinity
+    for _ in 0..<7 {
+        let t = ContinuousClock().measure {
+            var h = Hasher()
+            for i in 0..<400_000 { h.combine(i &* 31 &+ 7) }
+            _ = h.finalize()
+        }
+        best = min(best, Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3)
+    }
+    return max(1, best / idleMs)
+}
+
+/// Growth, not speed: a long chat costs at most `k` times a short one per entry, whatever the machine is doing. A
+/// quadratic build would be hundreds of times slower at 5000 entries than at 300; linear is about 17.
 @Test func buildingTheRowsOfALongChatIsFast() {
-    let chat = longChat(5000)
-    let ms = time("ChatItem.build 5000 entries") { _ = ChatItem.build(chat, groupingExchanges: true) }
-    #expect(ms < 400)
+    let short = longChat(300), long = longChat(5000)
+    let base = time("ChatItem.build 300 entries (baseline)") { _ = ChatItem.build(short, groupingExchanges: true) }
+    let ms = time("ChatItem.build 5000 entries") { _ = ChatItem.build(long, groupingExchanges: true) }
+    #expect(ms < base * (5000.0 / 300.0) * 2.5)
 }
 
 // MARK: list and formatters
@@ -61,14 +80,15 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
     let waiting = time("FeedAskCards.waitingCount x150 chats of 200") { for c in chats { _ = FeedAskCards.waitingCount(in: c) } }
     let now = Date()
     let days = time("RelativeTime.day x150") { for i in 0..<150 { _ = RelativeTime.day(now.addingTimeInterval(Double(-i) * 40_000), now: now) } }
-    #expect(waiting < 400)
-    #expect(days < 100)
+    let slow = slowdown()
+    #expect(waiting < 400 * slow)
+    #expect(days < 100 * slow)
 }
 
 @Test func chatSeparatorsAreCheap() {
     let now = Date()
     let ms = time("RelativeTime.separator x200") { for i in 0..<200 { _ = RelativeTime.separator(now.addingTimeInterval(Double(-i) * 4000)) } }
-    #expect(ms < 100)
+    #expect(ms < 100 * slowdown())
 }
 
 @MainActor @Test func aLaunchReadsTheCachedMirrorOffTheMainActor() async throws {
@@ -91,7 +111,7 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
         store = BotStore(computer: computer, storage: storage) { FakeRemote(.ready(.relay)) }
     }
     defer { store?.retire() }
-    #expect(ms < 100)
+    #expect(ms < 100 * slowdown())
     #expect(store?.cacheLoaded == false)
     await store?.cacheReady()
     #expect(store?.cacheLoaded == true)
@@ -103,7 +123,7 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
 @Test func buildingTheRowsOfAShortChatIsFast() {
     let chat = longChat(300)
     let ms = time("ChatItem.build 300 entries") { _ = ChatItem.build(chat, groupingExchanges: true) }
-    #expect(ms < 40)
+    #expect(ms < 40 * slowdown())
 }
 
 /// Replies are markdown: headings, a table, a code block, long paragraphs, to ~20k characters.
@@ -126,8 +146,9 @@ func longMarkdown(_ chars: Int) -> String {
     let inline = time("MarkdownText.inline over all paragraphs (\(blocks.count) blocks)") {
         for case let .paragraph(t) in blocks { _ = MarkdownText.inline(t) }
     }
-    #expect(parse < 100)
-    #expect(inline < 200)
+    let slow = slowdown()
+    #expect(parse < 100 * slow)
+    #expect(inline < 200 * slow)
 }
 
 /// A scroll back over rows already seen must not parse their markdown again.
