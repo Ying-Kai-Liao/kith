@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'f3806eae83ec29ece473798922f300d359ba6310f9b58b4617310c2d5f65c015'
+export const CONTRACT_SHA256 = 'b7956a8c6167ea43370c391cd99f9807f61c85afc7d0acff675fab7984b2a8b3'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -29,6 +29,12 @@ export const PermissionValues = ['default', 'acceptEdits', 'plan', 'auto', 'bypa
 export type Permission = (typeof PermissionValues)[number]
 /** How a consumer reads a Permission word: one this version doesn't know is 'unknown'. */
 export const decodePermission = (raw: unknown): Permission | 'unknown' => known(PermissionValues, raw, 'unknown')
+
+/** What an invited person has of an agent they are shown: work (the member preset: it works for them), ask (the guest preset: they can ask it) or none (they meet it in a room but were not given it). One this version doesn't know reads as none, the least. */
+export const AgentSharedValues = ['none', 'ask', 'work'] as const
+export type AgentShared = (typeof AgentSharedValues)[number]
+/** How a consumer reads a AgentShared word: one this version doesn't know is 'none'. */
+export const decodeAgentShared = (raw: unknown): AgentShared => known(AgentSharedValues, raw, 'none')
 
 /** What an invited person is in an agent they hold: a member (the member preset) or a guest. One this version doesn't know is guest, the least. */
 export const AgentRoleValues = ['member', 'guest'] as const
@@ -640,6 +646,65 @@ export interface RoomLeft {
   left: boolean
 }
 
+/** One card of the owner's Feed as an invited person is shown it: only a post that points into a room they are in now (source.chat is the room, source.entry the message it came from, one they are shown). The card's face: no files, pages, run lists, likes or hidden flag. */
+export interface MemberPost {
+  id: string
+  rev: number
+  agent: string
+  kind: string
+  title: string
+  line: string
+  factAt: number
+  updatedAt: number
+  source: PostSource
+}
+
+/** An invited person's Feed: asks that name them to answer come first ("Your turn", at most 50, oldest first, the entry as their event stream shapes it, canAnswer set; none from a room), then posts of a room they are in (an agent's tool post, a page or a routine's newest run, pointing at a message they are shown) newest updatedAt first. next is the updatedAt to pass as before for the page after; absent on the last page (a page may be short when next is there). There is no host rev and no stream of posts for them: an app asks again. */
+export interface MemberFeed {
+  asks: Entry[]
+  posts: MemberPost[]
+  next?: number | null
+}
+
+/** How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source. */
+export interface AgentAvatar {
+  source: string
+  color: string
+  shape: string
+}
+
+/** A place an agent is met: a room the person is in now (kind room). */
+export interface AgentCardRoom {
+  kind: string
+  id: string
+  name: string
+}
+
+/** The owner's agent as an invited person is told of it: its name and picture, whose it is (ownerName, absent when unknown), what they have of it (shared) and the rooms they meet it in. Nothing of its folders, commands, model, memory or settings. */
+export interface AgentCard {
+  agent: string
+  name: string
+  avatar: AgentAvatar
+  ownerName?: string | null
+  shared: AgentShared
+  where: AgentCardRoom[]
+}
+
+/** One agent they hold: what they spent on it this month at API prices, in cents, and the limit the owner set for them on it, in cents. Each absent when the ledger doesn't say (not zero, not unlimited). limitUnknown is true when the limits could not be read: the app shows no limit as set nor as none. */
+export interface MyUsageAgent {
+  agent: string
+  name: string
+  spentCents?: number | null
+  limitCents?: number | null
+  limitUnknown?: boolean | null
+}
+
+/** An invited person's own use this month, per agent they hold. month is the ledger's label for it (absent when no ledger answered). Only their own rows: never another person's or the owner's. */
+export interface MyUsage {
+  month?: string | null
+  agents: MyUsageAgent[]
+}
+
 /** Where the bot stands once its key showed the invite token. A repeat (the key was already proven) answers the state only. */
 export interface BotProof {
   state: BotGuestState
@@ -757,7 +822,7 @@ export interface PostSource {
   entry?: string | null
 }
 
-/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post. */
+/** One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost). */
 export interface Post {
   id: string
   rev: number
@@ -885,6 +950,37 @@ export interface PersonChatMessage {
   state: string
   sentAt: number
   receivedAt: number
+  author?: PersonChatAuthor | null
+  system?: PersonChatSystem | null
+}
+
+/** Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender. */
+export interface PersonChatAuthor {
+  agent: string
+  name: string
+  ofUser: string
+}
+
+/** Set on a line the host wrote instead of a person: event agentJoined (the first time the owner brought that agent into the chat; agent, name, by owner, level ask or work). text is its words ('architect joined') for an app that does not know the event. Kept only when ofUser is the message's sender. */
+export interface PersonChatSystem {
+  event: string
+  agent: string
+  name: string
+  by: string
+  level: string
+  ofUser: string
+}
+
+/** An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner). */
+export interface PersonChatAgent {
+  agent: string
+  name: string
+  level: string
+  joinedAt: number
+}
+
+export interface PersonChatAgents {
+  agents: PersonChatAgent[]
 }
 
 /** A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'. */
@@ -1350,6 +1446,20 @@ export interface LeaveRoomParams {
   room: string
 }
 
+/** What `memberFeed` takes. */
+export interface MemberFeedParams {
+  before?: number | null
+  limit?: number | null
+}
+
+/** What `agentCard` takes. */
+export interface AgentCardParams {
+  agent: string
+}
+
+/** What `myUsage` takes. */
+export type MyUsageParams = Record<string, never>
+
 /** What `feed` takes. */
 export interface FeedParams {
   before?: number | null
@@ -1407,6 +1517,24 @@ export interface PersonChatSendParams {
   contactId: string
   text: string
   msgId: string
+}
+
+/** What `personChatAgents` takes. */
+export interface PersonChatAgentsParams {
+  contactId: string
+}
+
+/** What `personChatAgentLevel` takes. */
+export interface PersonChatAgentLevelParams {
+  contactId: string
+  agent: string
+  level: string
+}
+
+/** What `personChatAgentRemove` takes. */
+export interface PersonChatAgentRemoveParams {
+  contactId: string
+  agent: string
 }
 
 /** What `personChatRead` takes. */
@@ -1480,6 +1608,13 @@ export interface Types {
   MyRoom: MyRoom
   MyRooms: MyRooms
   RoomLeft: RoomLeft
+  MemberPost: MemberPost
+  MemberFeed: MemberFeed
+  AgentAvatar: AgentAvatar
+  AgentCardRoom: AgentCardRoom
+  AgentCard: AgentCard
+  MyUsageAgent: MyUsageAgent
+  MyUsage: MyUsage
   BotProof: BotProof
   BotAsked: BotAsked
   BotPosted: BotPosted
@@ -1507,6 +1642,10 @@ export interface Types {
   WorkAnswer: WorkAnswer
   FeedRoute: FeedRoute
   PersonChatMessage: PersonChatMessage
+  PersonChatAuthor: PersonChatAuthor
+  PersonChatSystem: PersonChatSystem
+  PersonChatAgent: PersonChatAgent
+  PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
   PersonChatContact: PersonChatContact
   PersonChats: PersonChats
@@ -1578,6 +1717,9 @@ export interface Types {
   AgentRulesParams: AgentRulesParams
   MyRoomsParams: MyRoomsParams
   LeaveRoomParams: LeaveRoomParams
+  MemberFeedParams: MemberFeedParams
+  AgentCardParams: AgentCardParams
+  MyUsageParams: MyUsageParams
   FeedParams: FeedParams
   LikePostParams: LikePostParams
   HidePostParams: HidePostParams
@@ -1589,6 +1731,9 @@ export interface Types {
   PersonChatsParams: PersonChatsParams
   PersonChatHistoryParams: PersonChatHistoryParams
   PersonChatSendParams: PersonChatSendParams
+  PersonChatAgentsParams: PersonChatAgentsParams
+  PersonChatAgentLevelParams: PersonChatAgentLevelParams
+  PersonChatAgentRemoveParams: PersonChatAgentRemoveParams
   PersonChatReadParams: PersonChatReadParams
   PeopleParams: PeopleParams
 }
@@ -1676,6 +1821,9 @@ export const METHODS = {
   agentRules: { who: ['owner'], params: 'AgentRulesParams', result: 'AgentRules' },
   myRooms: { who: ['member'], params: 'MyRoomsParams', result: 'MyRooms' },
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
+  memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
+  agentCard: { who: ['member'], params: 'AgentCardParams', result: 'AgentCard' },
+  myUsage: { who: ['member'], params: 'MyUsageParams', result: 'MyUsage' },
   feed: { who: ['owner'], params: 'FeedParams', result: 'Feed' },
   likePost: { who: ['owner'], params: 'LikePostParams', result: 'PostAnswer' },
   hidePost: { who: ['owner'], params: 'HidePostParams', result: 'PostAnswer' },
@@ -1687,6 +1835,9 @@ export const METHODS = {
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
   personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
   personChatSend: { who: ['owner'], params: 'PersonChatSendParams', result: 'PersonChatSent' },
+  personChatAgents: { who: ['owner'], params: 'PersonChatAgentsParams', result: 'PersonChatAgents' },
+  personChatAgentLevel: { who: ['owner'], params: 'PersonChatAgentLevelParams', result: 'PersonChatAgents' },
+  personChatAgentRemove: { who: ['owner'], params: 'PersonChatAgentRemoveParams', result: 'PersonChatAgents' },
   personChatRead: { who: ['owner'], params: 'PersonChatReadParams', result: 'PersonChatReadThrough' },
   people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
 } as const
@@ -1755,6 +1906,9 @@ export interface Params {
   agentRules: AgentRulesParams
   myRooms: MyRoomsParams
   leaveRoom: LeaveRoomParams
+  memberFeed: MemberFeedParams
+  agentCard: AgentCardParams
+  myUsage: MyUsageParams
   feed: FeedParams
   likePost: LikePostParams
   hidePost: HidePostParams
@@ -1766,6 +1920,9 @@ export interface Params {
   personChats: PersonChatsParams
   personChatHistory: PersonChatHistoryParams
   personChatSend: PersonChatSendParams
+  personChatAgents: PersonChatAgentsParams
+  personChatAgentLevel: PersonChatAgentLevelParams
+  personChatAgentRemove: PersonChatAgentRemoveParams
   personChatRead: PersonChatReadParams
   people: PeopleParams
 }
@@ -1833,6 +1990,9 @@ export interface Results {
   agentRules: AgentRules
   myRooms: MyRooms
   leaveRoom: RoomLeft
+  memberFeed: MemberFeed
+  agentCard: AgentCard
+  myUsage: MyUsage
   feed: Feed
   likePost: PostAnswer
   hidePost: PostAnswer
@@ -1844,15 +2004,18 @@ export interface Results {
   personChats: PersonChats
   personChatHistory: PersonChatPage
   personChatSend: PersonChatSent
+  personChatAgents: PersonChatAgents
+  personChatAgentLevel: PersonChatAgents
+  personChatAgentRemove: PersonChatAgents
   personChatRead: PersonChatReadThrough
   people: ListedPeople
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -1885,6 +2048,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotKind: { values: BotKindValues, unknown: 'agent' },
     BotStatus: { values: BotStatusValues, unknown: 'idle' },
     Permission: { values: PermissionValues, unknown: 'unknown' },
+    AgentShared: { values: AgentSharedValues, unknown: 'none' },
     AgentRole: { values: AgentRoleValues, unknown: 'guest' },
     HostPressure: { values: HostPressureValues, unknown: 'normal' },
     Device: { values: DeviceValues, unknown: 'desktop' },
@@ -1962,6 +2126,13 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int' }, mayOmit: ['agentList', 'ownerName'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomLeft: { fields: { left: 'bool' } },
+    MemberPost: { fields: { id: 'string', rev: 'int', agent: 'string', kind: 'string', title: 'string', line: 'string', factAt: 'int', updatedAt: 'int', source: 'PostSource' } },
+    MemberFeed: { fields: { asks: '[Entry]', posts: '[MemberPost]', next: 'int?' }, mayOmit: ['next'] },
+    AgentAvatar: { fields: { source: 'string', color: 'string', shape: 'string' } },
+    AgentCardRoom: { fields: { kind: 'string', id: 'string', name: 'string' } },
+    AgentCard: { fields: { agent: 'string', name: 'string', avatar: 'AgentAvatar', ownerName: 'string?', shared: 'AgentShared', where: '[AgentCardRoom]' }, mayOmit: ['ownerName'] },
+    MyUsageAgent: { fields: { agent: 'string', name: 'string', spentCents: 'int?', limitCents: 'int?', limitUnknown: 'bool?' }, mayOmit: ['spentCents', 'limitCents', 'limitUnknown'] },
+    MyUsage: { fields: { month: 'string?', agents: '[MyUsageAgent]' }, mayOmit: ['month'] },
     BotProof: { fields: { state: 'BotGuestState', botId: 'string?', owner: 'string?', agents: '[string]?' }, mayOmit: ['botId', 'owner', 'agents'] },
     BotAsked: { fields: { conversation: 'string', entryId: 'string', turn: 'int', seq: 'int', state: 'ConversationState', queued: 'int', duplicate: 'bool?', room: 'string?' }, mayOmit: ['duplicate', 'room'] },
     BotPosted: { fields: { entryId: 'string', seq: 'int', turn: 'int', room: 'string', conversation: 'string', replied: 'bool', late: 'bool', lateWhy: 'string?', unprompted: 'bool?', duplicate: 'bool?' }, mayOmit: ['duplicate'] },
@@ -1988,7 +2159,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
-    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int' } },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
+    PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
+    PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
+    PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
+    PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
     PersonChatContact: { fields: { contactId: 'string', userId: 'string', personId: 'string?', live: 'bool', mine: 'bool', epoch: 'int', endedBy: 'string?', lastMessage: 'PersonChatMessage?', unread: 'int', devicesAdded: '[PersonChatDevice]' } },
     PersonChats: { fields: { contacts: '[PersonChatContact]' } },
@@ -2060,6 +2235,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     AgentRulesParams: { fields: { agent: 'string' } },
     MyRoomsParams: { fields: {} },
     LeaveRoomParams: { fields: { room: 'string' } },
+    MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },
+    AgentCardParams: { fields: { agent: 'string' } },
+    MyUsageParams: { fields: {} },
     FeedParams: { fields: { before: 'int?', limit: 'int?' } },
     LikePostParams: { fields: { id: 'string', liked: 'bool' } },
     HidePostParams: { fields: { id: 'string', hidden: 'bool' } },
@@ -2071,6 +2249,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatsParams: { fields: {} },
     PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
     PersonChatSendParams: { fields: { contactId: 'string', text: 'string', msgId: 'string' } },
+    PersonChatAgentsParams: { fields: { contactId: 'string' } },
+    PersonChatAgentLevelParams: { fields: { contactId: 'string', agent: 'string', level: 'string' } },
+    PersonChatAgentRemoveParams: { fields: { contactId: 'string', agent: 'string' } },
     PersonChatReadParams: { fields: { contactId: 'string', through: 'int' } },
     PeopleParams: { fields: {} },
   },

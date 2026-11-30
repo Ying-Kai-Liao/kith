@@ -24,6 +24,7 @@ src/api/access_core_tests.rs	api::access_core_tests::
 src/api/core_revokes_tests.rs	api::core_revokes_tests::
 src/api/bot_guests_tests.rs	api::bot_guests_tests::
 src/api/room_people_tests.rs	api::room_people_tests::
+src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
 src/api/room_turn_tests.rs	api::room_turn_tests::
@@ -33,6 +34,7 @@ src/api/room_rename_tests.rs	api::room_rename_tests::
 src/api/roles_props/rooms.rs	api::roles_props::rooms::
 src/api/botguests_props.rs	api::botguests_props::
 src/api/contact_tests.rs	api::contact_tests::
+src/api/person_agents_tests.rs	api::person_agents_tests::
 src/api/person_chat_tests.rs	api::person_chat_tests::
 src/api/revoke_tests.rs	api::revoke_tests::
 src/api/roles_tests.rs	api::roles_tests::

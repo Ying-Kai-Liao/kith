@@ -3,13 +3,12 @@ import SwiftUI
 
 /// The pages an agent's page opens (mock keys a:, agadv:, agkeys:, perms:, aga:, and the memory and routines lists).
 enum AgentSubpage: Hashable {
-    case advanced, keys, tools, permissions, people, memory, routines
+    case advanced, keys, permissions, people, memory, routines
 
     var title: String {
         switch self {
         case .advanced: "Advanced"
         case .keys: "Keys"
-        case .tools: "Tools and connectors"
         case .permissions: "Permissions"
         case .people: "People"
         case .memory: "Memory"
@@ -44,6 +43,8 @@ struct AgentPageView: View {
     @State private var sharing = false
     @State private var deleting: Bot?
     @State private var browsingExtensions = false
+    @State private var addingConnector = false
+    @State private var removingConnector: KithAgentConnector?
 
     init(botId: String, request: DetailsRequest, call: CallAction?) {
         self.botId = botId
@@ -107,6 +108,23 @@ struct AgentPageView: View {
             }
         }
         .kithSheet(isPresented: $browsingExtensions) { MarketplaceView() }
+        .kithSheet(isPresented: $addingConnector) {
+            AddConnectorSheet(agentName: name, tools: tools) { browsingExtensions = true }
+        }
+        .kithDialog(
+            "Remove \(removingConnector?.name ?? "")?",
+            isPresented: Binding(get: { removingConnector != nil }, set: { if !$0 { removingConnector = nil } }),
+            message: removingConnector.map {
+                "\(name) stops using it. It stays installed for your other agents."
+                    + ($0.declared ? " Its package asks for this connector, so it may ask again." : "")
+            }
+        ) {
+            guard let c = removingConnector else { return [] }
+            return [DialogAction("Remove", destructive: true) { Task { await tools.disconnect(c.name, model) } }]
+        }
+        // A card approval or an install elsewhere changes what the agent holds; read it again.
+        .task(id: model.installedConnectors.map(\.id)) { await tools.refresh(model) }
+        .onChange(of: browsingExtensions) { _, open in if !open { Task { await tools.refresh(model) } } }
         .kithSheet(item: $template) { BotTemplateView(draft: $0.draft) }
         .kithSheet(isPresented: $sharing) { InviteSheet(store: model, prefill: .agent(agent)) }
         .deleteBotConfirmation($deleting) { dismiss() }
@@ -125,7 +143,8 @@ struct AgentPageView: View {
                             people: peopleList, peopleEnabled: access?.available != false, info: kith?.info,
                             openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openMemory: { subpage = .memory })
                 AgentRoutinesSection(kith: kith) { subpage = .routines }
-                AgentExtensionsSection(info: kith?.info) { browsingExtensions = true }
+                AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
+                                       add: { addingConnector = true }, remove: { removingConnector = $0 })
                 settingsRows(bot)
             }
         }
@@ -294,8 +313,6 @@ struct AgentPageView: View {
             }
         case .keys:
             if let access { AgentKeysPage(store: access) }
-        case .tools:
-            AgentToolsPage(store: tools)
         case .permissions:
             if let access { AgentPermissionsPage(name: name, store: access, kith: kith) { ask(botId, $0) } }
         case .people:

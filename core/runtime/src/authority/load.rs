@@ -142,6 +142,15 @@ pub(super) fn load(conn: &Connection, auth: &Value) {
             .expect("insert agent_access");
         }
     }
+    for key in super::ROOM_KEYS {
+        if let Some(kept) = auth.get(*key) {
+            conn.execute(
+                "INSERT INTO authority_settings (key, value) VALUES (?1, ?2)",
+                params![key, kept.to_string()],
+            )
+            .expect("insert room setting");
+        }
+    }
     if let Some(cap) = auth.get("owner_bots_budget") {
         conn.execute(
             "INSERT INTO authority_settings (key, value) VALUES ('owner_bots_budget', ?1)",

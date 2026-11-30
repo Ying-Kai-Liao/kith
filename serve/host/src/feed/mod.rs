@@ -1,12 +1,14 @@
 //! The owner's Feed (designs/2026-11-24-app-to-design/phase2-feed): cards about what the agents did. `put_post` is the
 //! one door every writer goes through; the rules that fold a new fact into an old card are in `fold`, and the row
-//! itself is written by `Store::put_post`, in one transaction that also takes the shared rev. Owner only: no post
-//! names an invitee's chat, and no post event reaches a member or a bot (`api::roles`).
+//! itself is written by `Store::put_post`, in one transaction that also takes the shared rev. No post names an
+//! invitee's chat and no post event reaches a member or a bot (`api::roles`); a member reads the posts of her rooms
+//! through `member::page` (`memberFeed`), cut to a card's face.
 
 mod agent;
 pub mod fold;
 pub mod host;
 pub mod like;
+pub mod member;
 pub mod route;
 pub mod shot;
 

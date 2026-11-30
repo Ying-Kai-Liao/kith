@@ -154,9 +154,15 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     super::kith_tools::disconnect_everywhere(id).await?;
                     market::composio::disconnect(&hub.store, toolkit).await?;
                 }
-                None => market::remove_connector(&hub.store, id)?,
+                None => market::removal::remove(&hub.store, id, &market::removal::AuthCli).await?,
             }
             json!({})
+        }
+        // Owner-only: not on the member or bot lists. `{id?, check}` -> `{items: [{id, from, to, applied, error?}]}`.
+        "updateConnector" => {
+            let items =
+                market::update_connector(&hub.store, b["id"].as_str(), b["check"].as_bool().unwrap_or(true)).await?;
+            json!({"items": items})
         }
         "skills" => market::list_skills(&hub.store),
         "skillDetails" => market::skill_details(&hub.store, &b).await?,

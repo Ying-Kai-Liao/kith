@@ -246,6 +246,7 @@ impl Hub {
         crate::analytics::start(self);
         hq::start(self);
         crate::feed::like::start(self);
+        crate::feed::shot::backfill(self);
         crate::terminal::start(self);
         Ok(())
     }

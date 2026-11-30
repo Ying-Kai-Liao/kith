@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kith-doctor-connectors-check — the Connectors section: a catalog/mirror mismatch, a runtime missing from PATH, a grant on a
-# service whose file is gone (owner and agent@person rows), and the host being down. Doctor changes nothing.
+# service whose file is gone (owner and agent@person rows), and the host being down. Doctor runs `kith-auth connectors prune` (faked here) and prints what it took back.
 #
 #   kernel/tests/kith-doctor-connectors-check     a second or two; prints each check, exits 1 when one fails
 set -uo pipefail
@@ -23,7 +23,10 @@ ls = {'agents': [{'agent': 'house', 'services': [{'service': 'vanished', 'profil
                                                    {'service': 'mirrored', 'profile': 'mirrored/kai', 'status': 'ok'}]}]}
 ledger = [{'kind': 'service', 'agent': 'house', 'person': 'jo', 'target': 'vanished/jo'}]
 def fake_run(*args, cwd=None, timeout=None):
-    out = ls if args[-2:] == ('ls', '--json') else ledger
+    if args[-3:] == ('connectors', 'prune', '--json'):
+        out = {'pruned': [{'agent': 'oldbot', 'service': 'dropped', 'profiles': ['dropped/host']}], 'skipped': None}
+    else:
+        out = ls if args[-2:] == ('ls', '--json') else ledger
     return subprocess.CompletedProcess(args, 0, json.dumps(out), '')
 doc.run = fake_run
 if mode == 'down':
@@ -44,5 +47,6 @@ check "an owner-written file is not the host's" "! out up | grep -q ownerfile"
 check "a stale owner grant is reported with disconnect" "out up | grep -q 'house: vanished is granted but gone: kith house disconnect vanished'"
 check "a stale agent@person grant is reported" "out up | grep -q 'house@jo: vanished is granted but gone'"
 check "a grant on a mirrored service is fine" "! out up | grep -q 'mirrored is granted'"
+check "doctor runs prune and prints what it took back" "out up | grep -q 'oldbot: took back dropped'"
 check "nothing was written" "[ ! -e $T/kith/services ]"
 exit $fail

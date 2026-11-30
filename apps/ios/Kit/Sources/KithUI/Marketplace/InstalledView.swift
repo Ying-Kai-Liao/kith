@@ -10,11 +10,15 @@ struct InstalledView: View {
     @State private var removing: Removal?
     @State private var signingIn: String?
     @State private var viewingSkill: SkillRef?
+    /// `kith connectors --json`: which agents hold each connector. Nil until read; a failed read leaves the rows without it.
+    @State private var available: [KithAvailableConnector]?
 
     private struct Removal: Identifiable {
         let id: String
         let name: String
         let isSkill: Bool
+        /// The agents that lose it (the host takes their grants with it).
+        var users: [String]?
     }
 
     var body: some View {
@@ -30,6 +34,25 @@ struct InstalledView: View {
         }
         .background(Palette.background)
         .kithSheet(item: $viewingSkill) { SkillSheet(skill: $0) }
+        .task { await loadHolders() }
+    }
+
+    private func loadHolders() async {
+        if let rows = try? await model.ready().kithConnectorsAvailable() { available = rows }
+    }
+
+    /// The names the owner knows the agents by; a kith name with no bot here shows as it is.
+    private func users(of id: String) -> [String]? {
+        available?.holders(of: id).map { agent in model.bots.values.first { $0.hqAgent == agent }?.name ?? agent }
+    }
+
+    private func subtitle(_ c: InstalledConnector) -> String {
+        var parts: [String] = []
+        if c.auth == "signedOut" { parts.append("Signed out") } else if c.auth == "signedIn" { parts.append("Signed in") }
+        if let who = users(of: c.id) {
+            parts.append(who.isEmpty ? "No agent uses it yet" : "Used by " + who.formatted(.list(type: .and)))
+        }
+        return parts.isEmpty ? (c.command ?? c.url ?? c.description) : parts.joined(separator: " · ")
     }
 
     private var list: some View {
@@ -38,9 +61,10 @@ struct InstalledView: View {
                 EmptyState(icon: "shippingbox", title: "Nothing installed", detail: "Connectors and skills you add show up here.")
             }
             if !model.installedConnectors.isEmpty {
+                // TODO(F4): an Update row once the host sends `available` on a connector.
                 CardSection("Connectors") {
                     ForEach(model.installedConnectors) { c in
-                        InstalledRow(title: c.name, subtitle: c.needsSignIn ? "Sign in so bots can use it" : c.command ?? c.url ?? c.description) {
+                        InstalledRow(title: c.name, subtitle: subtitle(c)) {
                             if c.kind == "composio" {
                                 AppLogo(url: c.logo, name: c.name, size: 32)
                             } else {
@@ -55,7 +79,7 @@ struct InstalledView: View {
                                     .controlSize(.small)
                             }
                         } remove: {
-                            removing = Removal(id: c.id, name: c.name, isSkill: false)
+                            removing = Removal(id: c.id, name: c.name, isSkill: false, users: users(of: c.id))
                         }
                     }
                 }
@@ -77,7 +101,7 @@ struct InstalledView: View {
         .kithDialog(
             "Remove \(removing?.name ?? "")?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            message: removing.map { $0.isSkill ? "Bots stop using this skill." : "Bots lose this connector, and the keys saved for it are deleted." }
+            message: removing.map { removalMessage($0) }
         ) {
             guard let r = removing else { return [] }
             return [DialogAction("Remove", destructive: true) {
@@ -87,9 +111,20 @@ struct InstalledView: View {
                     } catch {
                         model.lastError = error.localizedDescription
                     }
+                    await loadHolders()
                 }
             }]
         }
+    }
+
+    private func removalMessage(_ r: Removal) -> String {
+        if r.isSkill { return "Bots stop using this skill." }
+        let who = switch r.users {
+        case nil: "Agents that have it lose it."
+        case let names? where names.isEmpty: "No agent uses it now."
+        case let names?: names.formatted(.list(type: .and)) + " lose it."
+        }
+        return who + " The keys saved for it are deleted."
     }
 
     private func signIn(_ id: String) {

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
 import { buildChat } from './flat-chat.ts'
 import { gistOf, ownFold } from './own-fold.ts'
-import { isWake, lineCopy, listOf, summarize, type OthersRun, type Who } from './others-run.ts'
+import { classifyPrompt, prompterWords, isWake, lineCopy, listOf, summarize, type OthersRun, type Who } from './others-run.ts'
 
 const entry = (id: string, kind: Entry['kind'], at: number, turn: number, data: Entry['data'] = {}): Entry =>
   ({ id, seq: at, botId: 'b', threadId: null, rev: 1, kind, turn, data, createdAt: at * 1000, updatedAt: 0 })
@@ -135,4 +135,27 @@ test('gist: first sentence of 12 or more characters, else 140 characters and an 
   const long = 'a'.repeat(200)
   assert.equal(gistOf(long), `${'a'.repeat(140)}…`)
   assert.equal(gistOf('no sentence end here'), 'no sentence end here')
+})
+
+test('classifyPrompt: own, others and unknown; a pre-prompter task root falls back on "scheduled: <job>"', () => {
+  assert.deepEqual(classifyPrompt(mine('u', 1, 1)), { by: 'mine' })
+  assert.deepEqual(classifyPrompt(theirs('s', 1, 1, 'schedule', 'nightly')), { by: 'other', who: { kind: 'schedule', name: 'nightly' } })
+  assert.deepEqual(classifyPrompt(theirs('s', 1, 1, 'whoever', 'sam')), { by: 'other', who: { kind: 'person', name: 'sam' } })
+  const thread = (originLabel: string) => ({ count: 0, lastAt: 0, authors: [], originLabel })
+  assert.deepEqual(classifyPrompt(entry('r', 'user', 1, 1, { text: 'go', thread: thread('scheduled: nightly') })), { by: 'other', who: { kind: 'schedule', name: 'nightly' } })
+  assert.deepEqual(classifyPrompt(entry('r', 'user', 1, 1, { text: 'go', thread: thread('in Claude Code') })), { by: 'unknown' })
+  assert.deepEqual(classifyPrompt(entry('r', 'user', 1, 1, { text: 'hi' })), { by: 'unknown' })
+})
+
+test('prompterWords names the job, the manager, the agent or the person', () => {
+  assert.equal(prompterWords({ kind: 'schedule', name: 'nightly' }), 'nightly')
+  assert.equal(prompterWords({ kind: 'manager' }), 'A flow manager')
+  assert.equal(prompterWords({ kind: 'agent', name: 'x' }, 'Egan'), 'Egan')
+  assert.equal(prompterWords({ kind: 'person' }), 'A guest')
+})
+
+test('a task root a schedule started does not share Kai\'s author group', () => {
+  const root = entry('r', 'user', 1, 1, { text: 'go', prompter: { kind: 'schedule', name: 'nightly' } })
+  const items = buildChat([root, mine('u', 2, 2)], [], false).filter((i) => i.kind === 'entry')
+  assert.deepEqual(items.map((i) => i.kind === 'entry' && i.groupStart), [true, true])
 })

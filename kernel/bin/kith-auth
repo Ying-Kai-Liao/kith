@@ -7,21 +7,35 @@
                                           several profiles as p1,p2 (kith serve: one bot each, telegram/hq,telegram/x)
   kith-auth granted [--for AGENT] <service> the profiles granted, one per line
   kith-auth revoke <agent> <service> [--profile P]   with --profile, only that profile's grant goes
+  kith-auth holders <service> --all --json  every grant row that holds the service (also `agent@person` rows and retired
+                                          agents'): [{agent, profiles}]; the owner's only (the host's connector remove)
   kith-auth holders <service> [--json]      the agents of this Mac granted a profile of that service, one per line (--json:
                                           [{agent, profiles}]); read live from the grants, so a revoke drops an agent and an
                                           undo brings it back. The owner's runs see every holder; a guest's only the
                                           holders it may use itself (kith ask would refuse the rest)
   kith-auth set <profile> <VAR>             store a secret in the macOS Keychain (prompts; never echoed) and point
                                           the profile at it
+  kith-auth set <profile> <VAR> --op op://vault/item/field   point the variable at a 1Password reference instead
+                                          (recorded as `op:op://...`; nothing goes to the Keychain; a variable that was a
+                                          Keychain one leaves its item until the account is deleted). The token `op` runs
+                                          with is the profile onepassword/default, set as a normal key:
+                                          `kith-auth set onepassword/default OP_SERVICE_ACCOUNT_TOKEN`
   kith-auth set <profile> --stdin-json [--grant AGENT]   the host's route (a Key card): stdin is one JSON object
                                           {"VAR": "value", ...}; every VAR must be one the service declares in `secrets`
-                                          (values non-empty, no NUL, at most 1536 bytes: the `security -i` line limit).
+                                          (values non-empty, no NUL, at most 1536 bytes: the `security -i` line limit);
+                                          a value {"op": "op://vault/item/field"} records a 1Password reference instead.
                                           Written to the Keychain through `security -i` fed on a pipe, so a value is never
                                           on any argv or env, nor in output, auth.json or auth.log. --grant also lets
                                           AGENT use the service as that profile, besides any grants it already has.
                                           Prints {"profile","service","vars","granted"}; on failure a fixed message only.
+                                          On the core, a new account gets an incarnation: the items are kith/<profile>@<inc>
+                                          and its references name it, so a deleted and re-made account never reads the old
+                                          items; an account that has one keeps it.
                                           Profiles are <service>/<account>, account ^[a-z0-9][a-z0-9._-]{0,39}$
                                           (github/work, github/personal): several accounts per service, granted per agent.
+                                          A profile's reference may also be `op:op://vault/item/field` (a 1Password
+                                          reference, read by `op read` when a run starts, with the service-account token of
+                                          the profile onepassword/default, OP_SERVICE_ACCOUNT_TOKEN, when it has one).
   kith-auth account-state <agent> <service> --json   read-only, no secret read: {declared, secrets, granted, missing,
                                           profiles:[{profile, account, owner, agents}]} (missing: the VARs the agent's first
                                           granted profile lacks, all of them when it has none)
@@ -30,13 +44,27 @@
   kith-auth connect <agent> <connector> [--profile P] [--json]   (kith <agent> connect) grant the agent a connector on this
                                           Mac: a host connector (a file in this Mac's services folder) as <id>/host, a profile
                                           marked {"store": "host"} (its secrets stay in the host); a service that needs keys takes
-                                          --profile, or its one existing profile. Twice is fine. Reaches the owner's runs
-  kith-auth disconnect <agent> <connector> [--json]   take it away again (nothing connected: ok, changed false)
+                                          --profile, or its one existing profile (an account is made by `set`, never by a
+                                          connect). On the core it checks the grant's revision: a connect that lost a race to
+                                          the app or another CLI looks again once, then says so. Twice is fine. Reaches the
+                                          owner's runs
+  kith-auth disconnect <agent> <connector> [--json]   take it away again (nothing connected: ok, changed false). Also an
+                                          `agent@person` row or a retired agent's, when it holds the connector (the host's remove)
   kith-auth connectors [available] [--json] what this Mac can connect: kernel MCP services and the host's connectors
+  kith-auth connectors prune [--json]       owner's: takes back every grant (owner, agent@person, retired agents') of a host
+                                          connector that is gone: its profiles include <id>/host, no service file, and the
+                                          host's catalog was read and lacks it. {"pruned": [{agent, service, profiles}],
+                                          "skipped": null|"catalog unknown: why"}; host down: nothing pruned, exit 0. Repeats are no-ops
   kith-auth connectors <agent> [--json]     what the agent has: name, source (kernel|mac|agent), kind, profile, and whether a run
                                           starts it (ok, missing secrets, signed out, no such profile, unknown service, plus
                                           state: ready, signed out, needs a key or gone (what the app says; a connector's
                                           unset keys are in missing); a gone one has fix: kith <agent> disconnect <id>
+  kith-auth accounts <connector> [--json]   the accounts of a connector (profiles <connector>/<account>): incarnation, key
+                                          names set (never values), who holds each (agents and agent@person rows), and
+                                          whether its delete is under way
+  kith-auth accounts <connector> --rm <account> [--json]   delete an account: its grants go first (the core marks it as
+                                          being deleted: connect and set refuse meanwhile), then its Keychain items, then
+                                          its references. Run again to finish one that stopped part way
   kith-auth mcp-config <agent>              the --mcp-config JSON for an agent's granted MCP services (bin/kith uses it)
   kith-auth mcp-names <agent>               the same servers by name and real command only: reads auth.json, no secrets, no keychain,
                                           no browser profile (what kith <agent> --info-json lists)
@@ -623,7 +651,7 @@ def grant_for(auth, agent, svc):
     return profile
 
 
-def resolve_ref(ref):
+def resolve_ref(ref, auth=None):
     kind, _, rest = ref.partition(':')
     if kind == 'env':
         return os.environ.get(rest)
@@ -645,7 +673,46 @@ def resolve_ref(ref):
         except subprocess.TimeoutExpired:
             return None
         return r.stdout.rstrip('\n') if r.returncode == 0 else None
+    if kind == 'op' and OP_REF_RE.fullmatch(rest):   # a 1Password reference, read at exec time; `op` is told the token's profile
+        env = dict(os.environ)
+        token = op_token(auth)
+        if token:
+            env['OP_SERVICE_ACCOUNT_TOKEN'] = token
+        try:
+            r = subprocess.run([os.environ.get('KITH_OP_BIN') or 'op', 'read', '--no-newline', rest],
+                               capture_output=True, text=True, timeout=OP_SECS, env=env)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.rstrip('\n') if r.returncode == 0 else None
     return None
+
+
+OP_REF_RE = re.compile(r'op://\S+')
+OP_SECS = 30
+OP_PROFILE = 'onepassword/default'   # holds the 1Password service-account token (OP_SERVICE_ACCOUNT_TOKEN)
+
+
+def op_token(auth):
+    """The service-account token `op read` runs with: the onepassword/default profile's, when it has one that resolves
+    (never itself an op: reference). None: `op` uses whatever sign-in the environment gives it."""
+    ref = ((auth or {}).get('profiles', {}).get(OP_PROFILE) or {}).get('OP_SERVICE_ACCOUNT_TOKEN')
+    if not isinstance(ref, str) or ref.startswith('op:') or ref_stale(auth, OP_PROFILE, ref):
+        return None
+    return resolve_ref(ref) or None
+
+
+def ref_stale(auth, profile, ref):
+    """Whether a keychain reference of this profile names another incarnation than the profile has now (a re-made account
+    must never read the items of the one it replaced). `keychain:kith/<profile>@<inc>#VAR`; a plain one is incarnation 0.
+    Any other reference is not the core's to date."""
+    svc = ref.partition(':')[2].partition('#')[0] if ref.startswith('keychain:') else ''
+    name, at, inc = svc[5:].partition('@') if svc.startswith('kith/') else ('', '', '')
+    return name == profile and (inc if at else '0') != ((auth or {}).get('profile_incs') or {}).get(profile, '0')
+
+
+def resolve_profile_ref(auth, profile, ref):
+    """resolve_ref for a reference a profile holds: None for one of an incarnation the profile no longer has."""
+    return None if ref_stale(auth, profile, ref) else resolve_ref(ref, auth)
 
 
 def secrets(auth, svc, profile, agent=None):
@@ -656,7 +723,7 @@ def secrets(auth, svc, profile, agent=None):
     out = {}
     for var in service(svc, agent).get('secrets', []):
         ref = refs.get(var)
-        value = resolve_ref(ref) if ref else None
+        value = resolve_profile_ref(auth, profile, ref) if ref else None
         if not value:
             die(f'{profile}: {var} does not resolve ({ref or "not set"}; kith-auth set {profile} {var})')
         out[var] = value
@@ -751,7 +818,7 @@ def cmd_ls(as_json=False):
             refs = auth['profiles'].get(profile)
             try:
                 missing = [v for v in service(svc, agent).get('secrets', [])
-                           if not (refs and refs.get(v) and resolve_ref(refs[v]))]
+                           if not (refs and refs.get(v) and resolve_profile_ref(auth, profile, refs[v]))]
             except SystemExit:
                 missing = ['unknown service']
             status = 'ok' if refs is not None and not missing else \
@@ -965,7 +1032,7 @@ def connector_row(auth, agent, svc, declared=False):
     else:
         refs = auth['profiles'].get(profile)
         if refs is not None:
-            row['missing'] = [v for v in spec.get('secrets', []) if not (refs.get(v) and resolve_ref(refs[v]))]
+            row['missing'] = [v for v in spec.get('secrets', []) if not (refs.get(v) and resolve_profile_ref(auth, profile, refs[v]))]
         row['status'] = ('no such profile' if refs is None else 'missing secrets' if row['missing']
                          else 'signed out' if conn.get('auth') == 'signedOut' else 'ok')
         row['missing'] += [k for k in unset_keys(conn) if k not in row['missing']]
@@ -1004,32 +1071,48 @@ def cmd_connect(args):
     spec = json.loads(f.read_text())
     if spec.get('kind') in ('login', 'browser'):
         jfail(f"{svc} is not a connector (kind {spec.get('kind')}); kith-auth grant {agent} {svc} <profile>", as_json)
-    auth, in_core = load_for_write()
-    have = grant_list(auth['grants'].get(agent, {}).get(svc))
-    profile = opts.get('--profile')
-    if profile is None and not have:
-        if not spec.get('secrets'):
-            profile = f'{svc}/host' if f.parent == mac_services() else f'{svc}/default'
-        else:
-            mine = sorted(p for p in auth['profiles'] if p.startswith(svc + '/') and profile_vars(auth['profiles'][p]))
-            if len(mine) != 1:
-                jfail(f'{svc} needs a key: '
-                      + ('pick one of ' + ', '.join(mine) if mine else 'no profile of it exists yet')
-                      + f' (kith {agent} connect {svc} --profile {svc}/<account>; kith-auth set {svc}/<account> '
-                      f'{spec["secrets"][0]} adds one)', as_json)
-            profile = mine[0]
-    changed = False
-    if profile is not None:   # none: already connected, keep the profile it has
-        if not profile.startswith(svc + '/') or not ACCOUNT_RE.match(profile.partition('/')[2]):
-            jfail(f'a {svc} grant takes {svc}/<account> profiles', as_json, 2)
-        ensure_profile(auth, svc, profile, agent)
-        if have != [profile]:
-            auth['grants'].setdefault(agent, {})[svc] = profile
-            changed = True
-        if changed or profile not in auth['profiles']:
-            # a grant that changed since it looked is refused by the core, not overwritten
-            commit(auth, in_core, 'people.secretGrant',
-                   {'agents': [agent], 'service': svc, 'profiles': [profile], 'ifHave': {agent: have}})
+    for attempt in (1, 2):
+        auth, in_core = load_for_write()
+        have = grant_list(auth['grants'].get(agent, {}).get(svc))
+        profile = opts.get('--profile')
+        if profile is None and not have:
+            if not spec.get('secrets'):
+                profile = f'{svc}/host' if f.parent == mac_services() else f'{svc}/default'
+            else:
+                mine = sorted(p for p in auth['profiles'] if p.startswith(svc + '/') and profile_vars(auth['profiles'][p]))
+                if len(mine) != 1:
+                    jfail(f'{svc} needs a key: '
+                          + ('pick one of ' + ', '.join(mine) if mine else 'no profile of it exists yet')
+                          + f' (kith {agent} connect {svc} --profile {svc}/<account>; kith-auth set {svc}/<account> '
+                          f'{spec["secrets"][0]} adds one)', as_json)
+                profile = mine[0]
+        changed = False
+        if profile is not None:   # none: already connected, keep the profile it has
+            if not profile.startswith(svc + '/') or not ACCOUNT_RE.match(profile.partition('/')[2]):
+                jfail(f'a {svc} grant takes {svc}/<account> profiles', as_json, 2)
+            fresh = profile not in auth['profiles']
+            if fresh and spec.get('secrets') and profile != f'{svc}/host':   # an account is made by `set`, not by a connect
+                jfail(f'{profile} does not exist: kith-auth set {profile} {spec["secrets"][0]} makes it '
+                      f'(accounts of {svc}: kith connector accounts {svc})', as_json)
+            ensure_profile(auth, svc, profile, agent)
+            if have != [profile]:
+                auth['grants'].setdefault(agent, {})[svc] = profile
+                changed = True
+            if changed or fresh:
+                # a grant that changed since it looked is refused by the core, not overwritten: it checks the row's
+                # revision (a disconnect and a reconnect to the same profile move it too)
+                params = {'agents': [agent], 'service': svc, 'profiles': [profile]}
+                if not in_core:
+                    commit(auth, in_core, 'people.secretGrant', params)
+                else:
+                    if not fresh or profile == f'{svc}/host':   # a new account of a service with no values has none to lose
+                        params['ifRev'] = {agent: grant_rev(auth, agent, svc)}
+                    why, code = core_write_try('people.secretGrant', params)
+                    if why is not None:
+                        if attempt == 1 and CHANGED_RE.search(why):
+                            continue   # the app or another CLI got in first: look again once
+                        jfail(why, as_json, code)
+        break
     row = connector_row(auth, agent, svc, svc in needs(agent))
     if as_json:
         print(json.dumps({'ok': True, 'agent': agent, 'connector': svc, 'changed': changed, 'profile': row['profile'],
@@ -1042,13 +1125,23 @@ def cmd_connect(args):
         print(f'  will not start yet: {hint.get(row["status"], row["status"])}')
 
 
+def grant_rev(auth, agent, svc):
+    """The revision of the agent's grant row for svc, as the core's view gave it (a row never written is 0)."""
+    revs = auth.get('grant_revs')
+    n = ((revs or {}).get(agent) or {}).get(svc, 0) if isinstance(revs, dict) else 0
+    return n if isinstance(n, int) and not isinstance(n, bool) else 0
+
+
 def cmd_disconnect(args):
     as_json, opts, rest = connect_args(args)
     if len(rest) != 2 or opts:
         jfail('disconnect <agent> <connector> [--json]', as_json, 2)
     agent, svc = rest
-    known_agent(agent, as_json)
     auth, in_core = load_for_write()
+    # A row that holds the connector can always be let go: an `agent@person` row, a retired agent's row (removing a connector
+    # must reach every holder). A name that is no agent and holds nothing stays an error.
+    if not isinstance(auth['grants'].get(agent), dict) or svc not in auth['grants'][agent]:
+        known_agent(agent, as_json)
     grants = auth['grants'].get(agent)
     held = grant_list(grants.get(svc)) if isinstance(grants, dict) else []
     if held:
@@ -1089,7 +1182,80 @@ def available_connectors(auth):
     return out
 
 
+def host_catalog():
+    """(ids, None) of the host's connectors, or (None, why). The host starts this verb before its local API answers, so a
+    refusal is retried a few times; an unknown catalog is never an empty one."""
+    why = 'no list'
+    for i in range(4):
+        ans, err = host_call('connectors', {})
+        items = ans.get('items') if isinstance(ans, dict) else None
+        if isinstance(items, list):
+            return {c['id'] for c in items if isinstance(c, dict) and c.get('id')}, None
+        why = err or why
+        if i < 3:
+            time.sleep(0.5)
+    return None, why
+
+
+def cmd_connectors_prune(args):
+    """`connectors prune [--json]`: takes back the grants of host connectors that are gone: a grant whose profiles include
+    <S>/host, with no service file for S, while the host's catalog was read and does not list S. Every row that holds it
+    (owner, `agent@person`, a retired agent's). Browser, login-kind and kernel services, and keyed profiles, stay."""
+    as_json = '--json' in args
+    if [a for a in args if a != '--json']:
+        jfail('connectors prune [--json]', as_json, 2)
+    seen = read_auth()   # read-only: a guest is refused before anything is asked of the host
+    if not is_owner(seen, acting(seen)):
+        die("connectors prune is the owner's", 2)
+    catalog, why = host_catalog()
+    if catalog is None:   # nothing to decide, and nothing may be created (a doctor run on an unmigrated home changes nothing)
+        print(json.dumps({'pruned': [], 'skipped': f'catalog unknown: {why}'}) if as_json
+              else f'nothing pruned: catalog unknown: {why}')
+        return
+    auth, in_core = load_for_write()
+    if not is_owner(auth, acting(auth)):
+        die("connectors prune is the owner's", 2)
+    pruned = []
+    skipped = None if catalog is not None else f'catalog unknown: {why}'
+    if catalog is not None:
+        for row in sorted(auth['grants']):
+            g = auth['grants'][row]
+            if not isinstance(g, dict):
+                continue
+            for svc in sorted(g):
+                have = grant_list(g[svc])
+                host = f'{svc}/host'
+                if host not in have or svc in catalog or service_file(svc):
+                    continue
+                pruned.append({'agent': row, 'service': svc, 'profiles': have})
+                params = {'agent': row, 'service': svc}
+                if have == [host]:
+                    g.pop(svc)
+                    params['dropHostProfiles'] = True
+                else:   # a keyed profile beside it is the owner's to keep
+                    g[svc] = [p for p in have if p != host]
+                    params['profile'] = host
+                if in_core:
+                    commit(auth, in_core, 'people.secretRevoke', params)
+            if not g:
+                auth['grants'].pop(row)
+        gone = {r['service'] for r in pruned}
+        for p in sorted(auth['profiles']):   # a host profile nobody holds any more goes too
+            if p.endswith('/host') and p[:-5] in gone and auth['profiles'][p] == HOST_STORE and not agents_granted(auth, p):
+                auth['profiles'].pop(p)
+        if pruned and not in_core:
+            save_auth(auth)
+    if as_json:
+        print(json.dumps({'pruned': pruned, 'skipped': skipped}))
+        return
+    for r in pruned:
+        print(f'{r["agent"]}: took back {r["service"]} (the host no longer has it)')
+    print(f'pruned {len(pruned)} grant(s)' if skipped is None else f'nothing pruned: {skipped}')
+
+
 def cmd_connectors(args):
+    if args[:1] == ['prune']:
+        return cmd_connectors_prune(args[1:])
     as_json = '--json' in args
     rest = [a for a in args if a != '--json']
     if rest[:1] == ['available']:
@@ -1195,8 +1361,59 @@ def split_profile(profile):
     return svc, account
 
 
+def account_kc(profile, view):
+    """(the Keychain service name the values of this account go under, the incarnation to send with them). On the core's
+    tables (`view`): a new account is given a new incarnation, `kith/<profile>@<inc>`, so a deleted and re-made account never
+    reads the items of the one before; one that has an incarnation keeps it; an old one (no incarnation, plain
+    references) stays plain. With no view (auth.json): plain, as before."""
+    if view is None:
+        return f'kith/{profile}', None
+    inc = (view.get('profile_incs') or {}).get(profile)
+    if inc is None and profile not in view['profiles']:
+        inc = os.urandom(8).hex()
+    inc = inc if isinstance(inc, str) and inc != '0' else None
+    return (f'kith/{profile}@{inc}' if inc else f'kith/{profile}'), inc
+
+
 def bad_value(value):
     return not isinstance(value, str) or not value or '\0' in value or len(value.encode()) > MAX_VALUE
+
+
+def op_ref_ok(ref):
+    """The form the resolvers read: op://<vault>/<item>[/<section>]/<field>, no whitespace or control character, bounded.
+    Strict on purpose: a reference that is not one is never stored (and never printed back)."""
+    parts = ref[5:].split('/') if isinstance(ref, str) and ref.startswith('op://') else []
+    return (3 <= len(parts) <= 4 and all(parts) and len(ref) <= 512 and '?' not in ref
+            and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in ref))
+
+
+def cmd_set_op(profile, var, ref):
+    """set <profile> VAR --op op://vault/item/field: records the 1Password reference. A pointer, not a value: nothing goes
+    to the Keychain. A variable that was a Keychain one leaves its item until the account is deleted."""
+    svc, _ = split_profile(profile)
+    if not VAR_RE.match(var) or var not in service(svc).get('secrets', []):
+        die(f'{svc} declares no secret by that name', 2)
+    if not op_ref_ok(ref):
+        die('refused: an op reference is op://<vault>/<item>/<field> (no spaces); nothing stored', 2)
+    record_op(profile, svc, [], {var: ref}, None)
+    print(f'{profile} {var} now reads a 1Password reference (op read, with the token of {OP_PROFILE} when it has one)')
+
+
+def record_op(profile, svc, names, ops, grant_agent):
+    """The write of op: references (with `names`, Keychain variables already stored): the core's, or auth.json's."""
+    core = core_store()
+    if core:
+        probe_core()
+        view = core_tables()
+        once_owner_only(view)
+        _, inc = account_kc(profile, view)
+        set_in_core(profile, names, grant_agent, inc, ops)
+        return
+    auth = load_auth(write=True)
+    refs = auth['profiles'].setdefault(profile, {})
+    for var, ref in ops.items():
+        refs[var] = f'op:{ref}'
+    save_auth(auth)
 
 
 def cmd_set(profile, var):
@@ -1204,19 +1421,21 @@ def cmd_set(profile, var):
     if not VAR_RE.match(var) or var not in service(svc).get('secrets', []):
         die(f'{svc} declares no secret by that name')
     core = core_store()
+    view = None
     if core:
         probe_core()   # before the prompt and the Keychain: no daemon, or not switched, is exit 3 with nothing stored
-        once_owner_only(core_tables())   # a guest's MCP server runs outside the box: the file's permissions stood in
+        view = core_tables()
+        once_owner_only(view)   # a guest's MCP server runs outside the box: the file's permissions stood in
     value = getpass.getpass(f'{profile} {var}: ')
     if not value:
         die('nothing entered; unchanged')
     if bad_value(value):
         die(f'refused: a key is text with no NUL, at most {MAX_VALUE} bytes; nothing stored')
-    kc = f'kith/{profile}'
+    kc, inc = account_kc(profile, view)
     if not keychain_put(kc, var, value):
         die('the Keychain did not take the key; nothing stored')
     if core:
-        set_in_core(profile, [var], None)
+        set_in_core(profile, [var], None, inc)
     else:
         auth = load_auth(write=True)
         auth['profiles'].setdefault(profile, {})[var] = f'keychain:{kc}#{var}'
@@ -1243,35 +1462,44 @@ def cmd_set_stdin(profile, grant_agent):
     if not isinstance(values, dict) or not values:
         die('refused: stdin must be one JSON object of VAR: value; nothing stored', 2)
     declared = service(svc, grant_agent).get('secrets', [])
+    ops = {}
     for var, value in values.items():
         if not (VAR_RE.match(var) and var in declared):
             die(f'refused: a name is not one {svc} declares; nothing stored', 2)
-        if bad_value(value):
+        if isinstance(value, dict) and set(value) == {'op'}:   # {"VAR": {"op": "op://..."}}: a pointer, not a value
+            if not op_ref_ok(value['op']):
+                die('refused: an op reference is op://<vault>/<item>/<field> (no spaces); nothing stored', 2)
+            ops[var] = value['op']
+        elif bad_value(value):
             die(f'refused: each key is text, non-empty, no NUL, at most {MAX_VALUE} bytes; nothing stored', 2)
-    kc = f'kith/{profile}'
     core = core_store()
+    view = None
     if core:
         probe_core()   # before any Keychain item is written: no daemon, or not switched, is exit 3 with nothing stored
-        once_owner_only(core_tables())   # a guest's MCP server runs outside the box: the file's permissions stood in
+        view = core_tables()
+        once_owner_only(view)   # a guest's MCP server runs outside the box: the file's permissions stood in
+    kc, inc = account_kc(profile, view)
     for var, value in values.items():
-        if not keychain_put(kc, var, value):
+        if var not in ops and not keychain_put(kc, var, value):
             die('the Keychain did not take the key; auth.json unchanged')
-    names = list(values)
+    names = [v for v in values if v not in ops]
     values = None
     if core:
-        set_in_core(profile, names, grant_agent)
+        set_in_core(profile, names, grant_agent, inc, ops)
     else:
         auth = load_auth(write=True)
         refs = auth['profiles'].setdefault(profile, {})
         for var in names:
             refs[var] = f'keychain:{kc}#{var}'
+        for var, ref in ops.items():
+            refs[var] = f'op:{ref}'
         if grant_agent is not None:
             have = grant_list(auth['grants'].setdefault(grant_agent, {}).get(svc))
             if profile not in have:
                 have.append(profile)
             auth['grants'][grant_agent][svc] = have if len(have) > 1 else have[0]   # one profile stays the plain string
         save_auth(auth)
-    print(json.dumps({'profile': profile, 'service': svc, 'vars': names, 'granted': grant_agent}))
+    print(json.dumps({'profile': profile, 'service': svc, 'vars': names + list(ops), 'granted': grant_agent}))
 
 
 ONCE_ID_RE = re.compile(r'^rs_[0-9a-f]{16}$')
@@ -1406,7 +1634,7 @@ def cmd_once(args):
         split_profile(profile)
         holder, expires = once_holder(opts), once_expires(opts)
         ref = auth['profiles'].get(profile, {}).get(var)
-        value = resolve_ref(ref) if ref else None
+        value = resolve_profile_ref(auth, profile, ref) if ref else None
         if not value:
             die('refused: no such key; nothing stored', 2)
         once_store(oid, value, holder, expires)
@@ -1456,7 +1684,7 @@ def cmd_exec_secret(agent, args):
 
 def profile_vars(refs):
     """The names a profile stores a secret for: entries pointing at a keychain, env-file or env source."""
-    return [k for k, v in refs.items() if isinstance(v, str) and v.split(':', 1)[0] in ('keychain', 'env-file', 'env')
+    return [k for k, v in refs.items() if isinstance(v, str) and v.split(':', 1)[0] in ('keychain', 'env-file', 'env', 'op')
             and ':' in v]
 
 
@@ -1479,11 +1707,30 @@ def holders(auth, svc, person=None):
     return out
 
 
+def all_holders(auth, svc):
+    """[{agent, profiles}]: every grant row that holds svc, `agent@person` rows and retired agents' included."""
+    out = []
+    for row in sorted(auth['grants']):
+        g = auth['grants'][row]
+        have = grant_list(g.get(svc)) if isinstance(g, dict) else []
+        if have:
+            out.append({'agent': row, 'profiles': have})
+    return out
+
+
 def cmd_holders(args):
+    every = '--all' in args
+    args = [a for a in args if a != '--all']
     rest = [a for a in args if a != '--json']
-    if len(rest) != 1 or len(args) - len(rest) > 1 or not SERVICE_RE.match(rest[0]):
-        die('holders <service> [--json]', 2)
-    rows = holders(load_auth(), rest[0])
+    if len(rest) != 1 or len(args) - len(rest) > 1 or not SERVICE_RE.match(rest[0]) or (every and '--json' not in args):
+        die('holders <service> [--all --json | --json]', 2)
+    auth = load_auth()
+    if every:
+        if not is_owner(auth, acting(auth)):
+            die("holders --all is the owner's", 2)
+        rows = all_holders(auth, rest[0])
+    else:
+        rows = holders(auth, rest[0])
     if '--json' in args:
         print(json.dumps(rows))
     else:
@@ -1503,6 +1750,115 @@ def cmd_account_state(args):
                 for p in sorted(auth['profiles']) if p.startswith(svc + '/')]
     print(json.dumps({'declared': bool(f), 'secrets': secrets_, 'granted': mine,
                       'missing': [v for v in secrets_ if v not in have], 'profiles': profiles}))
+
+
+def account_rows(auth, svc):
+    """The accounts of a connector service: its `<svc>/<account>` profiles, with the incarnation, the names of the keys set
+    (never a value), who holds each (agents, and agent@person rows) and whether a delete of it is under way."""
+    incs = auth.get('profile_incs') if isinstance(auth.get('profile_incs'), dict) else {}
+    closing = auth.get('closing_profiles') if isinstance(auth.get('closing_profiles'), dict) else {}
+    rows = []
+    for p in sorted(auth['profiles']):
+        refs = auth['profiles'][p]
+        if not p.startswith(svc + '/') or not isinstance(refs, dict):
+            continue
+        rows.append({'profile': p, 'account': p.partition('/')[2], 'inc': str(incs.get(p, '0')),
+                     'vars': sorted(profile_vars(refs)), 'host': refs.get('store') == 'host',
+                     'holders': agents_granted(auth, p), 'closing': p in closing})
+    return rows
+
+
+def cmd_accounts(args):
+    """accounts <service> [--json] | accounts <service> --rm <account> [--json]"""
+    as_json = '--json' in args
+    opts, rest = take_opts([a for a in args if a != '--json'], {'--rm'})
+    if len(rest) != 1 or (opts and not opts['--rm']):
+        jfail('accounts <connector> [--json]  |  accounts <connector> --rm <account> [--json]', as_json, 2)
+    svc = rest[0]
+    if not SERVICE_RE.match(svc):
+        jfail(f"no connector '{svc}' on this Mac (kith connectors)", as_json)
+    if opts:
+        return delete_account(svc, opts['--rm'], as_json)
+    auth = load_auth()
+    rows = account_rows(auth, svc)
+    closing = isinstance(auth.get('closing_services'), dict) and svc in auth['closing_services']
+    if as_json:
+        print(json.dumps({'service': svc, 'accounts': rows, 'closing': closing}))
+        return
+    for r in rows:
+        held = ', '.join(r['holders']) or 'nobody'
+        print(f'{r["profile"]:<28} {"host" if r["host"] else ", ".join(r["vars"]) or "no keys":<30} {held}'
+              + ('  (being deleted)' if r['closing'] else ''))
+    if not rows:
+        print(f'no accounts of {svc}')
+
+
+def own_item_refs(profile, refs):
+    """[(Keychain service name, VAR)] of the Keychain items this profile's references name that are its own
+    (`kith/<profile>` or `kith/<profile>@<inc>`); a reference to anything else is not ours to delete."""
+    out = []
+    for var, ref in sorted(refs.items()):
+        if not (isinstance(ref, str) and ref.startswith('keychain:')):
+            continue
+        kc, _, account = ref[len('keychain:'):].partition('#')
+        if kc.partition('@')[0] == f'kith/{profile}' and account:
+            out.append((kc, account))
+    return out
+
+
+def delete_account(svc, account, as_json):
+    """Delete one account: its grants go first (with the close), then its Keychain items, then its references. Each step
+    acts only while the one before it holds, so a run that stopped part way is finished by running it again; the values are
+    never touched before the close."""
+    profile = f'{svc}/{account}'
+    if not ACCOUNT_RE.match(account):
+        jfail(f'an account of {svc} is named like a-z 0-9 . _ - (kith connector accounts {svc})', as_json, 2)
+    if account == 'host':
+        jfail(f'{profile} is the host\'s own: kith connector remove {svc} takes it away', as_json)
+    auth, in_core = load_for_write()
+    refs = auth['profiles'].get(profile)
+    marked = isinstance(auth.get('closing_profiles'), dict) and profile in auth['closing_profiles']
+    if not isinstance(refs, dict):
+        pass
+    elif in_core:
+        ans = core_ask('people.secretClose', {'profile': profile, 'dies': True}, person=True)
+        if ans.get('died') is not None:
+            why = _field(ans, 'why', str)
+            if f"no profile '{profile}'" not in why:   # gone meanwhile: nothing left to do
+                jfail(why, as_json, _field(ans, 'died', int))
+            refs = None
+        inc = ans.get('inc')
+    else:   # auth.json: the grants first, saved, then the values, then the references
+        for agent, g in list(auth['grants'].items()):
+            if isinstance(g, dict) and profile in grant_list(g.get(svc)):
+                left = [x for x in grant_list(g.get(svc)) if x != profile]
+                if left:
+                    g[svc] = left if len(left) > 1 else left[0]
+                else:
+                    g.pop(svc)
+                    if not g:
+                        auth['grants'].pop(agent)
+        save_auth(auth)
+        inc = None
+    if isinstance(refs, dict):
+        for kc, var in own_item_refs(profile, refs):
+            if not keychain_delete(kc, var):
+                jfail(f'the Keychain did not let go of one of the keys of {profile}; it is marked as being deleted: '
+                      f'run this again', as_json)
+        if in_core:
+            params = {'profile': profile}
+            if inc:
+                params['inc'] = inc
+            core_write('people.secretDrop', params)
+        else:
+            auth['profiles'].pop(profile, None)
+            save_auth(auth)
+    done = isinstance(refs, dict)
+    msg = f'{profile} deleted' if done else f'no account {profile}; nothing to do'
+    if as_json:
+        print(json.dumps({'ok': True, 'profile': profile, 'changed': done, 'message': msg}))
+    else:
+        print(msg)
 
 
 def last_used():
@@ -3237,6 +3593,21 @@ def core_write(method, params):
         die(_field(ans, 'why', str), _field(ans, 'died', int))
     if ans.get('ok') is not True and not isinstance(ans.get('lines'), list):   # (agentAccess answers its line)
         route_fail('the answer has no usable ok')
+    return ans
+
+
+def core_write_try(method, params):
+    """core_write, but a refusal of the core's rules comes back as (why, code) instead of ending the program; (None, 0)
+    when it took the write. For a caller that looks again and retries (connect). No answer is still exit 3."""
+    ans = core_ask(method, {**params, 'dies': True}, person=True)
+    if ans.get('died') is not None:
+        return _field(ans, 'why', str), _field(ans, 'died', int)
+    if ans.get('ok') is not True:
+        route_fail('the answer has no usable ok')
+    return None, 0
+
+
+CHANGED_RE = re.compile(r'changed while this ran')
 
 
 def commit(auth, in_core, method, params):
@@ -3247,13 +3618,17 @@ def commit(auth, in_core, method, params):
         save_auth(auth)
 
 
-def set_in_core(profile, names, grant_agent):
+def set_in_core(profile, names, grant_agent, inc=None, ops=None):
     """The core half of `set`, after the Keychain took the values. The references are recorded in one transaction. A core
     that refuses or gives no answer leaves an orphan item (or a rotated value), never a grant without one; an answer that
     was lost is checked once against the core's tables, and `set` is the same call again, so the owner may retry."""
     params = {'profile': profile, 'vars': names, 'dies': True}
+    if ops:
+        params['opRefs'] = ops
     if grant_agent is not None:
         params['grant'] = grant_agent
+    if inc:
+        params['inc'] = inc
     ans, why, code = _core_call('people.secretSet', params, person=True)
     if ans is not None:
         if ans.get('died') is not None:
@@ -3262,7 +3637,7 @@ def set_in_core(profile, names, grant_agent):
         if ans.get('ok') is not True:
             route_fail('the answer has no usable ok')
         return
-    if code == 5 and core_has(profile, names, grant_agent):
+    if code == 5 and core_has(profile, names, grant_agent, inc, ops):
         return   # the core took it and the answer was lost
     if code == 5:
         die('the key is in the Keychain, but the core did not say whether it took it; set it again', 5)
@@ -3270,14 +3645,17 @@ def set_in_core(profile, names, grant_agent):
         code if code in (3, 4) else 3)
 
 
-def core_has(profile, names, grant_agent):
+def core_has(profile, names, grant_agent, inc=None, ops=None):
     """Whether the core holds what `set` would have recorded (after a lost answer). Any doubt is no."""
     ans, _, _ = _core_call('people.secretsView', {})
     auth = ans.get('auth') if isinstance(ans, dict) else None
     if not isinstance(auth, dict):
         return False
     refs = (auth.get('profiles') or {}).get(profile)
-    if not isinstance(refs, dict) or any(refs.get(v) != f'keychain:kith/{profile}#{v}' for v in names):
+    kc = f'kith/{profile}@{inc}' if inc else f'kith/{profile}'   # the references name the incarnation they were written for
+    if not isinstance(refs, dict) or any(refs.get(v) != f'keychain:{kc}#{v}' for v in names):
+        return False
+    if any(refs.get(v) != f'op:{r}' for v, r in (ops or {}).items()):
         return False
     if grant_agent is None:
         return True
@@ -3502,7 +3880,8 @@ ROUTES = {'who': route_who, 'whois': route_whois, 'may': route_may_resolve('may'
           # start and sweep): all kith-auth's own code over the core's tables, so the answer is the file's byte for byte
           'mcp-names': route_secret_read('mcp-names', lambda args: len(args) == 1),
           'ls': route_secret_read('ls', lambda args: args in ([], ['--json'])),
-          'connectors': route_secret_read('connectors', lambda args: True),
+          'connectors': route_secret_read('connectors', lambda args: args[:1] != ['prune']),
+          'accounts': route_secret_read('accounts', lambda args: '--rm' not in args),
           'door': route_secret_read('door', lambda args: 3 <= len(args) <= 6),   # [--basis a,b] [--json]
           # the card writes: one call of the core, which checks and writes in a single locked step
           'access': route_access, 'helper': route_helper, 'job': route_job}
@@ -3580,6 +3959,8 @@ def dispatch(cmd, rest):
         cmd_revoke(rest)
     elif cmd == 'set' and len(rest) == 2 and rest[1] != '--stdin-json':
         cmd_set(*rest)
+    elif cmd == 'set' and len(rest) == 4 and rest[2] == '--op':
+        cmd_set_op(rest[0], rest[1], rest[3])
     elif cmd == 'set' and len(rest) in (2, 4) and rest[1] == '--stdin-json' and (len(rest) == 2 or rest[2] == '--grant'):
         cmd_set_stdin(rest[0], rest[3] if len(rest) == 4 else None)
     elif cmd == 'account-state':
@@ -3709,6 +4090,8 @@ def dispatch(cmd, rest):
         cmd_disconnect(rest)
     elif cmd == 'connectors':
         cmd_connectors(rest)
+    elif cmd == 'accounts':
+        cmd_accounts(rest)
     elif cmd == 'mcp-config' and len(rest) == 1:
         cmd_mcp_config(rest[0])
     elif cmd == 'mcp-names' and len(rest) == 1:
