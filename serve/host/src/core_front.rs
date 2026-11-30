@@ -1262,7 +1262,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folders.home);
     }
 
-    /// The vault's typed client refuses with the vault's text when no daemon is up (a write goes through `core_front`
+    /// The vault's typed client refuses with the one core-down sentence when no daemon is up (a write goes through `core_front`
     /// and stores nothing).
     #[cfg(unix)]
     #[test]
@@ -1274,7 +1274,7 @@ mod tests {
                 .expect_err("no daemon");
         let text = format!("{err:#}");
         assert!(
-            text.contains("Secure credential storage refused") && text.contains("never saved as plain text"),
+            text.contains("isn't running") && text.contains("kith doctor") && text.contains("Nothing was changed"),
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&folders.home);
