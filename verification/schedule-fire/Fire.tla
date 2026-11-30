@@ -47,7 +47,17 @@
 \*                          h-global-rewind, h-bare, h-nolast (H4), h-old-nowait (gate condition 6, an old-code tick)
 \*   Hold, Release          the conversation held by someone else (a terminal, another run) and let go
 \*   Advance                time; one tick of the model is one unit of the clock, and it runs while the core is down
-\* Modelled time: slots are at P, 2P .. NS*P; the clock `now` runs 0..MaxNow. A job has one person, one definition
+\*   (interval mode)        IntervalMode: the job is an interval trigger (row 1; core/runtime/src/schedules/chain.rs, fire.rs counts_from
+\*                          and plan). The slots are the clock minutes 1..MaxNow and the ones a job has are the CHAIN base + k*every:
+\*                          base is the newest timed row's slot (any outcome), else 0 (the job's first_seen); the tick fires the latest
+\*                          chain point due and writes ONE skipped:missed row for the latest of the others. `every` is part of the
+\*                          definition (an edit may change it) and is stored on each row. IntervalRead = "txn": the base and the
+\*                          interval are read inside the fire's transaction (fire.rs claim_tx; chain.rs answers Stale for a slot off the
+\*                          chain, which the next tick plans again, the same effect as planning in the transaction). "before": the
+\*                          tick plans from the base and interval it read BEFORE the transaction (PlanRead; a core crash loses the
+\*                          plan) and FirePlan fires that plan with no re-check: the shape of counts_from on core.conn() at fire.rs
+\*                          :807 and claim_tx at :937 without chain.rs. Rows int, int-stale, int-no-unique.
+\* Modelled time: slots are at P, 2P .. NS*P (interval mode: 1 .. MaxNow); the clock `now` runs 0..MaxNow. A job has one person, one definition
 \* (paused, person, ver: the index row). Not modelled: cron arithmetic, the payload of a webhook, the 6 h
 \* "still running" window of today's code (a turn here is unfinished until it ends or expires), the delivery of a
 \* turn's output, generation fencing of the claim (M3-2's model), several jobs (each job is independent: the key is
@@ -97,34 +107,40 @@ CONSTANTS NS,            \* timed slots 1..NS, slot k at time P*k
           Holds,         \* TRUE: the conversation can be held by someone else
           AdHocLate,     \* TRUE: an ad hoc fire is possible at the last instant too (the webhook liveness row)
           Redeliver,     \* TRUE: an unaccepted ad hoc delivery is retried until accepted (strong fairness)
-          TickGuard      \* TRUE (liveness rows): time cannot pass an instant at which no tick ran while the core is up
+          TickGuard,     \* TRUE (liveness rows): time cannot pass an instant at which no tick ran while the core is up
+          IntervalMode,  \* TRUE: the job is an interval trigger: timed slots are 1..MaxNow and the job's are the chain base + k*every
+          Every,         \* the interval of the job at the start (clock units); an edit may change it to 2 or 3 (interval mode)
+          IntervalRead   \* "txn": the base and the interval are read inside the fire's transaction | "before": read when the tick plans
 
 Persons == {1, 2}
 HasBot(p) == p = 1
-Timed == 1..NS
+MaxNow == P * (NS + 1)
+Timed == IF IntervalMode THEN 1..MaxNow ELSE 1..NS
 Slots == Timed \cup AdHoc
 Ids == 1..MaxTurns
 NONE == 0
-MaxNow == P * (NS + 1)
 Unfin == {"queued", "claimed", "running", "parked"}
 Pending == {"queued", "parked"}
 Max(a, b) == IF a > b THEN a ELSE b
-SlotTime(s) == IF s \in Timed THEN P * s ELSE 0
+SlotTime(s) == IF s \in Timed THEN (IF IntervalMode THEN s ELSE P * s) ELSE 0
+EveryChoices == IF IntervalMode THEN {2, 3} ELSE {Every}
 NextSlot(x) == (x \div P + 1) * P
 
 NoTurn == [slot |-> NONE, person |-> 0, ver |-> 0, st |-> "none", dl |-> 0, rd |-> FALSE]
-NoRow == [out |-> "none", n |-> 0, src |-> "none"]
-NoPend == [on |-> FALSE, kind |-> "none", id |-> 0, rec |-> NoTurn, slot |-> NONE, row |-> NoRow, n |-> 0]
+NoRow == [out |-> "none", n |-> 0, src |-> "none", ev |-> 0]
+\* plans: the plans of interval ticks that read before their transaction (IntervalRead "before"), [b, e, n]: the base, the
+\* interval and the clock the tick read. In memory: a crash loses them (Crash resets pend).
+NoPend == [on |-> FALSE, kind |-> "none", id |-> 0, rec |-> NoTurn, slot |-> NONE, row |-> NoRow, n |-> 0, plans |-> {}]
 
 VARIABLES now,      \* the clock
           wm,       \* sched_tick: the watermark, the latest clock any tick has covered
           up,       \* the core is running
-          def,      \* the job's index row: [paused, person, ver]
+          def,      \* the job's index row: [paused, person, ver, every]
           revoked,  \* [person -> the authority has revoked the person]
           repoch,   \* [person -> revoke_epoch: bumped by revoke_person]
           cut,      \* [person -> revoke_person has run for the current revoke]
           held,     \* the job's conversation is held by someone else
-          fires,    \* sched_fires: [slot -> [out, n, src]]; out "none" = no row
+          fires,    \* sched_fires: [slot -> [out, n, src, ev]]; out "none" = no row; ev = the interval of the definition that wrote it
           turn,     \* turns of the job: [id -> [slot, person, ver, st, dl, rd]]; rd = redeemed (it has run: running_at set)
           ans,      \* [slot -> what the ad hoc caller was last told: none, busy, or the recorded outcome]
           pend,     \* a split fire between its two steps (broken variants)
@@ -134,7 +150,7 @@ VARIABLES now,      \* the clock
 vars == <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, pend, defHist, revHist>>
 env == <<now, up, def, revoked, repoch, cut, held, defHist, revHist>>
 
-Def0 == [paused |-> FALSE, person |-> 1, ver |-> 0]
+Def0 == [paused |-> FALSE, person |-> 1, ver |-> 0, every |-> Every]
 Rev0 == [p \in Persons |-> FALSE]
 Ep0 == [p \in Persons |-> 0]
 Auth0 == [rv |-> Rev0, ep |-> Ep0]
@@ -151,11 +167,13 @@ Init ==
 DefChoices == IF DefInTxn THEN {def} ELSE defHist
 AuthChoices == IF MayInTxn THEN {[rv |-> revoked, ep |-> repoch]} ELSE revHist
 
-RowOf(o, n, src) == [out |-> o, n |-> n, src |-> src]
+RowOf(o, n, src, ev) == [out |-> o, n |-> n, src |-> src, ev |-> ev]
 \* The deadline is the first slot after the later of the slot and the read clock, so a caught-up fire, a run now and a
 \* webhook (slot time 0) still have a future deadline (FiredIsLive; requirement 6).
+\* An interval slot's deadline is the next chain point after it (deadline_of), at least after the clock read.
 NewTurn(s, n, d) == [slot |-> s, person |-> d.person, ver |-> d.ver, st |-> "queued", rd |-> FALSE,
-                     dl |-> IF DlFromSlot THEN NextSlot(SlotTime(s)) ELSE NextSlot(Max(n, SlotTime(s)))]
+                     dl |-> IF IntervalMode /\ s \in Timed THEN Max(s + d.every, n + 1)
+                            ELSE IF DlFromSlot THEN NextSlot(SlotTime(s)) ELSE NextSlot(Max(n, SlotTime(s)))]
 SkipOn(s) == SkipPrev /\ (s \in Timed \/ ManualSkips)
 
 Swept(n) == [i \in Ids |-> IF SweepInFire /\ turn[i].st \in Pending /\ turn[i].dl <= n
@@ -177,23 +195,24 @@ FireRes(s, n, d, a, src) ==
       free == {i \in Ids : sw[i].st = "none"}
       id == CHOOSE i \in free : \A j \in free : i <= j
       same == [ok |-> TRUE, fires |-> fires, turn |-> turn, pend |-> pend]
+      clr == [NoPend EXCEPT !.plans = pend.plans]     \* a fire keeps the interval plans of other ticks
   IN IF Unique /\ fires[s].out # "none"
        THEN same                                       \* the insert conflicts: nothing happens
      ELSE IF o = "skip_prev" /\ src = "adhoc" /\ BusyTakesNoKey
        THEN [same EXCEPT !.turn = sw]                  \* busy: no key, the caller is told
      ELSE IF o # "fired"
-       THEN [ok |-> TRUE, fires |-> IF RecordSkips THEN [fires EXCEPT ![s] = RowOf(o, n, src)] ELSE fires,
-             turn |-> sw, pend |-> NoPend]
+       THEN [ok |-> TRUE, fires |-> IF RecordSkips THEN [fires EXCEPT ![s] = RowOf(o, n, src, d.every)] ELSE fires,
+             turn |-> sw, pend |-> clr]
      ELSE IF free = {}
        THEN [same EXCEPT !.ok = FALSE]
      ELSE IF Shape = "one-txn"
-       THEN [ok |-> TRUE, fires |-> [fires EXCEPT ![s] = RowOf("fired", n, src)],
-             turn |-> [sw EXCEPT ![id] = NewTurn(s, n, d)], pend |-> NoPend]
+       THEN [ok |-> TRUE, fires |-> [fires EXCEPT ![s] = RowOf("fired", n, src, d.every)],
+             turn |-> [sw EXCEPT ![id] = NewTurn(s, n, d)], pend |-> clr]
      ELSE IF Shape = "insert-first"
-       THEN [ok |-> TRUE, fires |-> [fires EXCEPT ![s] = RowOf("fired", n, src)], turn |-> sw,
+       THEN [ok |-> TRUE, fires |-> [fires EXCEPT ![s] = RowOf("fired", n, src, d.every)], turn |-> sw,
              pend |-> [NoPend EXCEPT !.on = TRUE, !.kind = "turn", !.rec = NewTurn(s, n, d), !.slot = s]]
      ELSE [ok |-> TRUE, fires |-> fires, turn |-> [sw EXCEPT ![id] = NewTurn(s, n, d)],
-           pend |-> [NoPend EXCEPT !.on = TRUE, !.kind = "row", !.slot = s, !.row = RowOf("fired", n, src)]]
+           pend |-> [NoPend EXCEPT !.on = TRUE, !.kind = "row", !.slot = s, !.row = RowOf("fired", n, src, d.every)]]
 
 FireOne(s, n, d, a, src) ==
   LET R == FireRes(s, n, d, a, src)
@@ -212,12 +231,60 @@ FireB ==
 
 \* Rows for the slots the watermark passes (lo, hi] without a fire: skipped:missed (requirement j).
 WithMissed(f, lo, hi, fired, n) ==
-  [j \in Slots |-> IF MissedRows /\ j \in Timed /\ j # fired /\ lo < P * j /\ P * j <= hi /\ f[j].out = "none"
-                   THEN RowOf("skip_missed", n, "tick") ELSE f[j]]
+  [j \in Slots |-> IF MissedRows /\ j \in Timed /\ j # fired /\ lo < SlotTime(j) /\ SlotTime(j) <= hi /\ f[j].out = "none"
+                   THEN RowOf("skip_missed", n, "tick", 0) ELSE f[j]]
+
+\* ---- interval mode (row 1) -----------------------------------------------------------------------------------------
+
+\* The newest timed row's slot, whatever it decided (sync::last_timed_slot), else 0 (first_seen).
+Newest(f) == LET T == {k \in Timed : f[k].out # "none"} IN IF T = {} THEN 0 ELSE CHOOSE m \in T : \A j \in T : j <= m
+MaxOf(S) == CHOOSE m \in S : \A j \in S : j <= m
+\* The chain from base b, every e, up to the clock n.
+Pts(b, e, n) == {k \in Timed : k > b /\ k <= n /\ (k - b) % e = 0}
+\* What `plan` decides: the latest point fires when it is inside the window; the span's one missed row is keyed at the latest
+\* point that does not fire.
+IPlan(b, e, n) ==
+  LET pts == Pts(b, e, n)
+      L == IF pts = {} THEN NONE ELSE MaxOf(pts)
+      inwin == L # NONE /\ (~Window \/ n - L < Catch)
+      rest == IF L = NONE THEN {} ELSE pts \ {L}
+  IN [fire |-> IF inwin THEN L ELSE NONE,
+      miss |-> IF L = NONE THEN NONE
+               ELSE IF ~inwin THEN L
+               ELSE IF rest = {} THEN NONE ELSE MaxOf(rest)]
+NoPlan == [b |-> 0, e |-> 0, n |-> 0]   \* e = 0 is no plan: a real one reads 2 or 3
+WithMiss(f, m, n, ev) == IF m = NONE \/ f[m].out # "none" THEN f ELSE [f EXCEPT ![m] = RowOf("skip_missed", n, "tick", ev)]
+
+\* The tick's transaction. "txn": the base and the interval are read here (pb, pe unused). "before": they are the plan's (pb, pe),
+\* read earlier, and `drop` is that plan, which the fire consumes.
+IntervalTick(n, pb, pe, drop) ==
+  /\ up /\ ~pend.on
+  /\ \E d \in DefChoices, a \in AuthChoices :
+       LET b == IF IntervalRead = "txn" THEN Newest(fires) ELSE pb
+           e == IF IntervalRead = "txn" THEN d.every ELSE pe
+           pl == IPlan(b, e, n)
+           R == FireRes(pl.fire, n, d, a, "tick")
+           gone == [pend EXCEPT !.plans = pend.plans \ {drop}]
+       IN /\ wm' = Max(wm, n)
+          /\ IF pl.fire = NONE
+               THEN /\ fires' = WithMiss(fires, pl.miss, n, d.every) /\ turn' = turn /\ pend' = gone
+               ELSE /\ R.ok /\ fires' = WithMiss(R.fires, pl.miss, n, d.every) /\ turn' = R.turn
+                    /\ pend' = [R.pend EXCEPT !.plans = R.pend.plans \ {drop}]
+  /\ UNCHANGED <<ans, env>>
+
+\* "before": the tick reads the base and the interval now and plans; it fires them later, in its own transaction.
+PlanRead(n) ==
+  /\ up /\ ~pend.on /\ Cardinality(pend.plans) < 2
+  /\ pend' = [pend EXCEPT !.plans = pend.plans \cup {[b |-> Newest(fires), e |-> def.every, n |-> n]}]
+  /\ UNCHANGED <<now, wm, up, def, revoked, repoch, cut, held, fires, turn, ans, defHist, revHist>>
+
+FirePlan == \E p \in pend.plans : IntervalTick(p.n, p.b, p.e, p)
+
+IBefore == IntervalMode /\ IntervalRead = "before"
 
 \* The tick: the clock read is n (n < now when the read was taken before the transaction). The watermark is read in the
 \* transaction. Catch-up: the due slots are those after the watermark, up to n, inside the window.
-TickAt(n) ==
+GridTick(n) ==
   /\ up /\ ~pend.on
   /\ \E d \in DefChoices, a \in AuthChoices :
        LET due == {k \in Timed : wm < P * k /\ P * k <= n /\ (~Window \/ n - P * k < Catch)}
@@ -235,8 +302,10 @@ TickAt(n) ==
                                 /\ turn' = R.turn /\ pend' = R.pend
   /\ UNCHANGED <<ans, env>>
 
-TickFresh == TickAt(now)
-TickStale == now > 0 /\ TickAt(now - 1)   \* one unit stale is enough to race; a wider range only adds states
+TickAt(n) == IF IntervalMode THEN IntervalTick(n, 0, 0, NoPlan) ELSE GridTick(n)
+
+TickFresh == IF IBefore THEN PlanRead(now) ELSE TickAt(now)
+TickStale == now > 0 /\ IF IBefore THEN PlanRead(now - 1) ELSE TickAt(now - 1)   \* one unit stale is enough to race; a wider range only adds states
 
 \* Run now / a webhook delivery (or its retry). The caller is told: a recorded outcome for a decided id, busy (retry-later)
 \* when the previous run is unfinished, else the outcome the fire just wrote.
@@ -255,8 +324,8 @@ CancelAll(st) == [i \in Ids |-> IF turn[i].st \in st THEN [turn[i] EXCEPT !.st =
 
 Edit ==
   /\ up /\ def.ver < MaxEdits
-  /\ \E p \in Persons, b \in BOOLEAN :
-       LET d2 == [paused |-> b, person |-> p, ver |-> def.ver + 1]
+  /\ \E p \in Persons, b \in BOOLEAN, e \in EveryChoices :
+       LET d2 == [paused |-> b, person |-> p, ver |-> def.ver + 1, every |-> e]
        IN /\ def' = d2
           /\ defHist' = IF DefInTxn THEN defHist ELSE defHist \cup {d2}
           /\ turn' = IF PauseCancels /\ ~PauseLater /\ b THEN CancelAll(Pending \cup {"claimed"}) ELSE turn
@@ -385,7 +454,7 @@ StartAny == \E i \in Ids : Start(i)
 FinishAny == \E i \in Ids : Finish(i)
 
 Next ==
-  \/ TickFresh \/ TickStale \/ AdHocFire \/ FireB
+  \/ TickFresh \/ TickStale \/ AdHocFire \/ FireB \/ (IBefore /\ FirePlan)
   \/ Edit \/ CancelPaused \/ (\E p \in Persons : RevokeAuth(p) \/ RevokePerson(p) \/ Grant(p))
   \/ Crash \/ Restart \/ HostAdopt \/ Hold \/ Release \/ Advance
   \/ ClaimAny \/ ExpireAny \/ RunnerCancelAny \/ StartAny \/ FinishAny \/ KeepAny
@@ -405,7 +474,7 @@ Outcomes == {"fired", "skip_prev", "skip_paused", "skip_revoked"}
 
 TypeOK ==
   /\ now \in 0..MaxNow /\ wm \in 0..MaxNow /\ up \in BOOLEAN /\ held \in BOOLEAN
-  /\ def.ver \in 0..MaxEdits /\ revoked \in [Persons -> BOOLEAN] /\ cut \in [Persons -> BOOLEAN]
+  /\ def.ver \in 0..MaxEdits /\ def.every \in EveryChoices \cup {Every} /\ revoked \in [Persons -> BOOLEAN] /\ cut \in [Persons -> BOOLEAN]
   /\ repoch \in [Persons -> 0..MaxRevs]
   /\ \A s \in Slots : fires[s].out \in {"none", "skip_missed"} \cup Outcomes
   /\ \A s \in Slots : ans[s] \in {"none", "busy"} \cup Outcomes
@@ -429,7 +498,7 @@ CrashSafe ==
 NoRunForRevoked == \A i \in Ids : turn[i].st # "none" => ((revoked[turn[i].person] /\ cut[turn[i].person]) => turn[i].st \notin Unfin)
 
 \* A catch-up never runs a slot older than the window.
-CatchUpWindow == \A s \in Timed : (fires[s].out = "fired" /\ fires[s].src = "tick") => fires[s].n - P * s < Catch
+CatchUpWindow == \A s \in Timed : (fires[s].out = "fired" /\ fires[s].src = "tick") => fires[s].n - SlotTime(s) < Catch
 
 \* One fire per missed span: no two fires of one tick cover (the same clock reading, different slots).
 CatchUpOnce ==
@@ -438,7 +507,8 @@ CatchUpOnce ==
 
 \* Requirement (j): every slot at or before the watermark has a row (fired, skipped with its reason, or skipped:missed).
 \* (Outside a split fire's pending step.)
-WatermarkRows == pend.on \/ \A k \in Timed : P * k <= wm => fires[k].out # "none"
+\* (Not a property of interval mode: its slots are the chain points, not every minute.)
+WatermarkRows == IntervalMode \/ pend.on \/ \A k \in Timed : P * k <= wm => fires[k].out # "none"
 
 \* The answer to a run-now / webhook caller: a decided answer is the recorded outcome.
 AnswerIsRecorded == \A s \in AdHoc : ans[s] \notin {"none", "busy"} => ans[s] = fires[s].out
@@ -475,15 +545,22 @@ FiredIsLive ==
 BusyWritesNoKey ==
   [][\A s \in AdHoc : (ans'[s] = "busy" /\ ans[s] # "busy") => fires' = fires]_vars
 
+\* Row 1 (interval mode): two fires of one job are at least one interval apart, the interval of the later one's definition. A
+\* plan made for an interval that an edit has since changed, fired by the stale tick after another fired, breaks it.
+OncePerPeriod == \A s1, s2 \in Timed : (s1 < s2 /\ fires[s1].out = "fired" /\ fires[s2].out = "fired") => s2 - s1 >= fires[s2].ev
+
 \* Liveness: the last slot gets a row (fired or skipped with its reason) once its time is over; a turn whose deadline is
 \* inside the model ends; every webhook delivery that is retried until accepted gets its turn (no revoke, no pause, no
 \* hold: only the previous run can make it busy).
-DueGetsRow == (now = MaxNow) ~> (fires[NS].out # "none")
+\* Interval mode: the latest chain point has a row, whatever it decided (the newest row is under one interval of the end).
+DueGetsRow == IF IntervalMode THEN (now = MaxNow) ~> (\E k \in Timed : fires[k].out # "none" /\ MaxNow - k < def.every)
+                              ELSE (now = MaxNow) ~> (fires[NS].out # "none")
 TurnsEnd == \A i \in Ids : ((turn[i].st \in Unfin /\ turn[i].dl <= MaxNow) ~> (turn[i].st \notin Unfin))
 HookRuns == \A s \in AdHoc : <>(fires[s].out = "fired")
 
 \* Non-vacuity: each of these happens (the invariant FAILS).
 NeverFired == \A s \in Slots : fires[s].out # "fired"
+NeverIntervalFired == \A s1, s2 \in Timed : ~(s1 < s2 /\ fires[s1].out = "fired" /\ fires[s2].out = "fired")
 NeverSkipPrev == \A s \in Slots : fires[s].out # "skip_prev"
 NeverSkipPaused == \A s \in Slots : fires[s].out # "skip_paused"
 NeverSkipRevoked == \A s \in Slots : fires[s].out # "skip_revoked"

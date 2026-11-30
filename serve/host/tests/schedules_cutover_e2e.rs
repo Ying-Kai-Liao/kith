@@ -707,7 +707,7 @@ async fn kith_schedule_on_a_switched_mac_talks_to_the_core_in_kith_scheds_words(
     lab.step_before_schedules();
     // Nothing here may fire at the wall clock's hour. `hourly` gets noon UTC on the day 30 days out (the lab runs in UTC):
     // a real next slot that both sides must find and print the same way, far from the catch-up window. The `add` calls
-    // below use Feb 31, a cron no month has, since they only compare keys or refusals.
+    // below use Feb 29 (a leap day, years away; a cron that never fires is refused by put), since they only compare keys or refusals.
     let slot = Utc::now() + chrono::Duration::days(30);
     let cron = format!("0 12 {} {} *", slot.day(), slot.month());
     let hourly = json!({"id": "hourly", "cron": cron, "task": "do it"});
@@ -716,7 +716,7 @@ async fn kith_schedule_on_a_switched_mac_talks_to_the_core_in_kith_scheds_words(
     let (rc, before_ls) = cli_json(&lab, &["ls", "mel"]);
     assert_eq!(rc, 0, "{before_ls}");
     assert!(job_rows(&before_ls, "hourly")["next"].is_string(), "kith-sched finds the dated slot: {before_ls}");
-    let add = |agent: &'static str| ["add", agent, "0 0 31 2 *", "Do B!", "-m", "sonnet", "-e", "low"];
+    let add = |agent: &'static str| ["add", agent, "0 0 29 2 *", "Do B!", "-m", "sonnet", "-e", "low"];
     let (rc, before_add) = cli_json(&lab, &add("house"));
     assert_eq!(rc, 0, "{before_add}");
     let house_file = jobs_text(&lab, "house");
@@ -750,7 +750,7 @@ async fn kith_schedule_on_a_switched_mac_talks_to_the_core_in_kith_scheds_words(
     let guest = lab
         .cmd("python3")
         .arg(lab.kernel.join("bin/kith-sched"))
-        .args(["add", "mel", "0 0 31 2 *", "guest job", "--json"])
+        .args(["add", "mel", "0 0 29 2 *", "guest job", "--json"])
         .env("KITH_PERSON", "sam")
         .output()
         .unwrap();
@@ -805,7 +805,7 @@ async fn kith_schedule_on_a_switched_mac_talks_to_the_core_in_kith_scheds_words(
     // Without a daemon nothing is done and the line says so: the files are the core's, so there is no fallback.
     lab.stop_host(host);
     let before = jobs_text(&lab, "mel");
-    let out = lab.sched(None, &["add", "mel", "0 0 31 2 *", "late"]);
+    let out = lab.sched(None, &["add", "mel", "0 0 29 2 *", "late"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(text(&out).contains("Kith core is not answering"), "{}", text(&out));
     assert_eq!(jobs_text(&lab, "mel"), before);

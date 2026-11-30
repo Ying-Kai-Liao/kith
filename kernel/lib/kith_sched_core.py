@@ -9,8 +9,8 @@ schedule.jobs, .runs, .put, .drop, .setPaused and .runNow. Without a daemon noth
 fallback to the files, which the core owns.
 
 Differences, because the core fires and the host runs: `run` queues the job's turn (the host starts it), so its answer has
-`pid` and `log` null and a `turn`; `ls` leaves out the jobs that carry only a `trigger` (as kith-sched does) and always says
-`ticking`.
+`pid` and `log` null and a `turn`; `ls` always says `ticking`. Jobs that carry a `trigger` (interval, one-time, a cron in a
+zone) are listed and added here (`add --trigger JSON`, `--tz`, `--name`, `--timeout`); kith-sched itself has no such jobs.
 
 KITH_BIN names the kith program (else the one kith_paths finds). KITH_PERSON is the person whose run adds a job (none is
 the owner). Like kith-sched, a change to a job is told to the app through the run's outbox (the Schedule card)."""
@@ -136,6 +136,9 @@ def job_row(r, last=None):
     for k in ('person', 'model', 'effort', 'harness'):
         if r.get(k):
             row[k] = r[k]
+    for k in ('trigger', 'name', 'timeout'):   # only the jobs that have them: a plain cron job keeps kith-sched's row
+        if r.get(k) is not None:
+            row[k] = r[k]
     if r.get('error'):
         row['error'] = r['error']
     row['next'] = r.get('next')
@@ -144,9 +147,27 @@ def job_row(r, last=None):
 
 
 def listing(agent=None, timeout=60, **kw):
-    """The jobs kith-sched lists: the cron ones (a routine that has only a trigger is the host's to show)."""
+    """Every job of the core: the cron ones and the ones that have a trigger (interval, one-time, a cron in a zone)."""
     ans = core('schedule.jobs', {'agent': agent} if agent else {}, timeout=timeout, **kw)
-    return [r for r in ans.get('jobs', []) if r.get('cron') is not None]
+    return ans.get('jobs', [])
+
+
+def when(r):
+    """What the ls line says a job runs on: its cron, or a short form of its trigger."""
+    if r.get('cron') is not None:
+        return r['cron']
+    t = r.get('trigger') or {}
+    kind = t.get('type')
+    if kind == 'interval':
+        return 'every %ss' % t.get('every')
+    if kind == 'once':
+        try:
+            return 'once ' + dt.datetime.fromtimestamp(t['at'] / 1000).strftime('%Y-%m-%d %H:%M')
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            return 'once'
+    if kind == 'cron':
+        return '%s %s' % (t.get('expr'), t.get('tz'))
+    return kind or '-'
 
 
 def note(ans):
@@ -171,8 +192,9 @@ def cmd_ls(rest, as_json):
             n = r['error']
         else:
             n = minute(r['next']) if r['next'] else 'never'
-        print('%-10s %-18s %-16s next %-18s last %s' % (r['agent'], r['id'], r['cron'], n, (r['last'] or {}).get('at') or '-'))
-        print('%-10s %s%s' % ('', (r['task'] or '')[:100].replace('\n', ' '), '  (for %s)' % r['person'] if r.get('person') else ''))
+        print('%-10s %-18s %-16s next %-18s last %s' % (r['agent'], r['id'], when(r), n, (r['last'] or {}).get('at') or '-'))
+        label = '%s: ' % r['name'] if r.get('name') else ''
+        print('%-10s %s%s' % ('', (label + (r['task'] or ''))[:100].replace('\n', ' '), '  (for %s)' % r['person'] if r.get('person') else ''))
     return None
 
 
@@ -208,7 +230,7 @@ def cmd_log(rest, as_json):
 def cmd_add(rest, as_json):
     opts, pos, i = {}, [], 0
     names = {'--id': 'id', '-m': 'model', '--model': 'model', '-e': 'effort', '--effort': 'effort', '-H': 'harness',
-             '--harness': 'harness'}
+             '--harness': 'harness', '--tz': 'tz', '--trigger': 'trigger', '--name': 'name', '--timeout': 'timeout'}
     while i < len(rest):
         if rest[i] in names:
             if i + 1 >= len(rest):
@@ -218,10 +240,25 @@ def cmd_add(rest, as_json):
         else:
             pos.append(rest[i])
             i += 1
-    if len(pos) != 3:
-        raise Fail('usage: kith-sched add AGENT "CRON" "task" [--id ID] [-m MODEL] [-e EFFORT] [-H HARNESS]')
-    agent, cron, task = pos
-    params = dict(opts, agent=agent, cron=cron, task=task)
+    if 'trigger' in opts:
+        try:
+            opts['trigger'] = json.loads(opts['trigger'])
+        except ValueError as e:
+            raise Fail('--trigger must be JSON, like \'{"type":"interval","every":900}\' (%s)' % e)
+    if 'timeout' in opts:
+        if not re.fullmatch(r'[0-9]{1,9}', opts['timeout']):
+            raise Fail('--timeout needs whole seconds, 1 to 86400')
+        opts['timeout'] = int(opts['timeout'])
+    usage = ('usage: kith-sched add AGENT "CRON" "task" [--tz ZONE] | add AGENT "task" --trigger JSON   '
+             '[--id ID] [--name NAME] [--timeout SECS] [-m MODEL] [-e EFFORT] [-H HARNESS]')
+    if len(pos) != (2 if 'trigger' in opts else 3):
+        raise Fail(usage)
+    if 'trigger' in opts:
+        agent, task = pos
+        params = dict(opts, agent=agent, task=task)
+    else:
+        agent, cron, task = pos
+        params = dict(opts, agent=agent, cron=cron, task=task)
     if os.environ.get('KITH_PERSON'):
         params['person'] = os.environ['KITH_PERSON']
     ans = core('schedule.put', params)

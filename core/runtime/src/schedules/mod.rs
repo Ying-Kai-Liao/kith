@@ -15,6 +15,8 @@
 
 pub(crate) mod anchor;
 mod call;
+#[cfg(unix)]
+mod chain;
 pub(crate) mod jobs_io;
 // The fire decides with the authority tables, which are Unix only for now.
 #[cfg(unix)]
