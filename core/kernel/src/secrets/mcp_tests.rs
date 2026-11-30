@@ -296,6 +296,7 @@ fn a_keychain_reference_that_names_an_incarnation_resolves_like_any_other() {
     let (h, mut env) = home("keychain-inc");
     let mut t = tables();
     t["profiles"]["p1"]["TOKEN"] = json!("keychain:kith/p1@abcd1234#TOKEN");
+    t["profile_incs"] = json!({"p1": "abcd1234"}); // a reference is read only while the profile has that incarnation
     h.tables(&t);
     let stub = h.0.join("security");
     std::fs::write(&stub, "#!/bin/sh\n[ \"$1\" = find-generic-password ] && [ \"$2 $3 $4 $5 $6\" = \"-s kith/p1@abcd1234 -a TOKEN -w\" ] && echo value\n").unwrap();
@@ -336,7 +337,8 @@ fn a_reference_of_another_incarnation_than_the_profile_has_is_refused() {
     assert_eq!(
         notes,
         [
-            "kith-auth: p1: TOKEN does not resolve (keychain:kith/p1@abcd1234#TOKEN; kith-auth set p1 TOKEN)"
+            "kith-auth: p1: TOKEN does not resolve (keychain:kith/p1@abcd1234#TOKEN; kith-auth set p1 TOKEN)",
+            "kith: echo: svca skipped this run, its secrets don't resolve (kith-auth ls)"
         ]
     );
     // a plain reference is incarnation 0: refused once the profile has one, fine while it has none
