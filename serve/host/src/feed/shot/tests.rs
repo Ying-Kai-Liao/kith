@@ -131,3 +131,30 @@ fn without_a_mac_there_is_no_shooter() {
     let error = run_helper(Path::new("a.html"), Path::new("a.png"), RUN_LIMIT, true).unwrap_err();
     assert_eq!(error.to_string(), NO_SHOOTER);
 }
+
+#[test]
+fn the_shooters_copy_is_marked_utf8_once() {
+    let f = Fixture::new();
+    for (name, body) in [
+        ("plain.html", "<!doctype html><p>A — 線</p>".as_bytes().to_vec()),
+        ("bom.html", {
+            let mut b = b"\xEF\xBB\xBF".to_vec();
+            b.extend_from_slice("<p>線</p>".as_bytes());
+            b
+        }),
+    ] {
+        std::fs::write(f.dir.join(name), &body).unwrap();
+        let mut shot =
+            files::snapshot(&f.root(), &f.dir, name, None, None, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        shot.commit();
+        let to = f.dir.join(format!("copy-{name}"));
+        copy_page(&f.root(), &shot.meta, &to).unwrap();
+        let got = std::fs::read(&to).unwrap();
+        assert!(got.starts_with(b"\xEF\xBB\xBF"), "{name}");
+        assert_eq!(
+            &got[3..],
+            body.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(&body),
+            "{name}: one mark, page unchanged"
+        );
+    }
+}

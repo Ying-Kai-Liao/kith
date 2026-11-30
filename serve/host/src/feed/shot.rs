@@ -195,11 +195,17 @@ fn shoot(hub: &Hub, root: &Path, job: &Job) -> Result<()> {
 
 fn copy_page(root: &Path, file: &SharedFile, to: &Path) -> Result<()> {
     use std::io::Write as _;
+    const BOM: &[u8] = b"\xEF\xBB\xBF";
     let mut out = std::fs::File::create(to)?;
     let mut offset = 0;
     while offset < file.size {
         let chunk = files::read(root, file, offset)?;
         ensure!(!chunk.is_empty(), "the shared page is shorter than it says");
+        // Agents write UTF-8 and often leave out <meta charset>; a file:// page without one is read in the Mac's
+        // legacy encoding (garbled CJK and punctuation). The BOM wins over that guess and keeps the doctype first.
+        if offset == 0 && !chunk.starts_with(BOM) {
+            out.write_all(BOM)?;
+        }
         out.write_all(&chunk)?;
         offset += chunk.len() as u64;
     }
