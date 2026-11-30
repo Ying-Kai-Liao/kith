@@ -41,10 +41,12 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
     public var autoBots: Bool
     /// The owner revoked them; Restore access undoes it. False from a host that doesn't say.
     public var revoked: Bool
+    /// Their cloud account, once joined; links them to their person-chat contact. Nil from an older host or before they join.
+    public var userId: String?
     public var id: String { personId }
 
     public init(personId: String, name: String, agents: [String: InviteRole] = [:], everyoneAgents: [String: InviteRole] = [:], projects: [String] = [],
-                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false) {
+                joined: Bool = false, openInvites: Int = 0, devices: [HostPersonDevice] = [], autoBots: Bool = false, revoked: Bool = false, userId: String? = nil) {
         self.personId = personId
         self.name = name
         self.agents = agents
@@ -55,9 +57,10 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         self.devices = devices
         self.autoBots = autoBots
         self.revoked = revoked
+        self.userId = userId
     }
 
-    private enum CodingKeys: String, CodingKey { case personId, name, agents, everyoneAgents, projects, joined, openInvites, devices, autoBots, revoked }
+    private enum CodingKeys: String, CodingKey { case personId, name, agents, everyoneAgents, projects, joined, openInvites, devices, autoBots, revoked, userId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -72,6 +75,7 @@ public struct HostPerson: Codable, Hashable, Sendable, Identifiable {
         devices = try c.decodeIfPresent([HostPersonDevice].self, forKey: .devices) ?? []
         autoBots = try c.decodeIfPresent(Bool.self, forKey: .autoBots) ?? false
         revoked = try c.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
+        userId = try c.decodeIfPresent(String.self, forKey: .userId)
     }
 
     /// The most recent time any of their devices was seen.

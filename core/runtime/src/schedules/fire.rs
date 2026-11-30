@@ -32,6 +32,7 @@ use kith_kernel::secrets::{self, Ctx};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
+use super::chain;
 use super::sync::{self, Read, Synced};
 use super::{
     AgentJobs, index, mac_id, ms_of_slot, names_other_mac, not_on_this_mac, slot_of_local,
@@ -58,6 +59,8 @@ pub(crate) fn serves_write(method: &str) -> bool {
             | "schedule.put"
             | "schedule.drop"
             | "schedule.setPaused"
+            | "schedule.key"
+            | "schedule.hooks"
     )
 }
 
@@ -82,6 +85,8 @@ pub(super) fn kind_of(slot: &str) -> Kind {
 /// The steps of a fire a test can fail after (a crash between them must leave nothing).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Step {
+    /// The tick has planned every job and not started a transaction yet (a test changes the index here).
+    Planned,
     Row,
     Sweep,
     Enqueue,
@@ -149,6 +154,10 @@ pub(super) enum Outcome {
     },
     /// Nothing to fire (a span that was only missed).
     Nothing,
+    /// A timed interval slot that is not the next point of the job's chain under the definition just synced: nothing was
+    /// written. Not the file's doing (`Stale`), and not worth holding the watermark: an interval counts from its own rows,
+    /// so the next tick plans it again.
+    OffChain,
     /// The `jobs.json` read is no longer the file's: nothing was written, read again and retry.
     Stale,
     /// A package fact the may check needed could not be read in time: nothing was written (no final row), so the slot stays
@@ -270,6 +279,14 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
     if sync::sync_in(tx, f.read, f.now)? == Synced::Stale {
         // Nothing was written yet: the caller drops the transaction and reads the file again.
         return Ok(Outcome::Stale);
+    }
+    // A timed interval slot must still be what the planner says under the definition just synced (one read, here, with the
+    // planner's own starting point): otherwise the plan was made for an interval or a history that is gone.
+    if let (Some(slot), Some(job)) = (f.slot, sync::job_in(tx, agent, f.job)?)
+        && kind_of(slot) == Kind::Timed
+        && !chain::plan_agrees(tx, f, &job.def, slot, seen)?
+    {
+        return Ok(Outcome::OffChain);
     }
     if let Some(m) = f.missed {
         record_missed(tx, f, m)?;
@@ -434,7 +451,7 @@ fn fire_with(tx: &Transaction<'_>, f: &Fire<'_>, event: Option<&Value>) -> Resul
     Ok(Outcome::Fired { turn })
 }
 
-/// The job settings a run is started with, as the job holds them when the turn is made: `{model, effort, harness, person}`, each only
+/// The job settings a run is started with, as the job holds them when the turn is made: `{model, effort, harness, person, timeout}`, each only
 /// when set (`kith-sched`s `start()` reads the same four). Stored on the fire row; a turn fired before this column existed has
 /// none, and its run falls back to the job's current values.
 pub(super) fn settings_of(def: &Value) -> Value {
@@ -448,6 +465,15 @@ pub(super) fn settings_of(def: &Value) -> Value {
             out.insert(key.to_owned(), Value::String(v.to_owned()));
         }
     }
+    // The run's time limit in whole seconds: the job's own, else the one an imported routine carried.
+    let timeout = def
+        .get("timeout")
+        .or_else(|| def.get("routine").and_then(|r| r.get("timeoutSeconds")))
+        .and_then(Value::as_u64)
+        .filter(|t| *t > 0);
+    if let Some(t) = timeout {
+        out.insert("timeout".to_owned(), json!(t));
+    }
     Value::Object(out)
 }
 
@@ -455,7 +481,10 @@ pub(super) fn settings_of(def: &Value) -> Value {
 pub(super) fn fire(core: &mut Core, f: &Fire<'_>) -> Result<Outcome> {
     let tx = core.claim_tx()?;
     let out = fire_in(&tx, f)?;
-    if matches!(out, Outcome::Stale | Outcome::Unavailable) {
+    if matches!(
+        out,
+        Outcome::Stale | Outcome::Unavailable | Outcome::OffChain
+    ) {
         return Ok(out);
     }
     tx.commit()?;
@@ -466,7 +495,10 @@ pub(super) fn fire(core: &mut Core, f: &Fire<'_>) -> Result<Outcome> {
 pub(super) fn fire_event(core: &mut Core, f: &Fire<'_>, event: &Value) -> Result<Outcome> {
     let tx = core.claim_tx()?;
     let out = fire_with(&tx, f, Some(event))?;
-    if matches!(out, Outcome::Stale | Outcome::Unavailable) {
+    if matches!(
+        out,
+        Outcome::Stale | Outcome::Unavailable | Outcome::OffChain
+    ) {
         return Ok(out);
     }
     tx.commit()?;
@@ -474,14 +506,14 @@ pub(super) fn fire_event(core: &mut Core, f: &Fire<'_>, event: &Value) -> Result
 }
 
 /// What the tick works out for one job before any transaction.
-struct Plan {
-    fire: Option<i64>,
-    missed: Option<Missed>,
+pub(super) struct Plan {
+    pub fire: Option<i64>,
+    pub missed: Option<Missed>,
 }
 
 /// Rule 9: of the slots due in `(wm, now]`, only the latest inside the catch-up window fires; the others, and any older
 /// than the window, are one `missed` span. Cut to whole minutes by the caller.
-fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
+pub(super) fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
     let window = now - CATCH_UP_MS;
     let (mut count, mut first, mut last, mut more) = (0usize, 0i64, 0i64, false);
     let mut note = |slot: i64| {
@@ -532,7 +564,7 @@ fn plan(trigger: &Trigger, wm: i64, now: i64) -> Plan {
     Plan { fire, missed }
 }
 
-fn floor_minute(ms: i64) -> i64 {
+pub(super) fn floor_minute(ms: i64) -> i64 {
     ms.div_euclid(TICK_MS) * TICK_MS
 }
 
@@ -602,7 +634,7 @@ pub(super) fn settle(
 /// Where a trigger counts from: a cron from the watermark of this Mac; an interval from its job's last timed slot (any
 /// row, whatever it decided) or, for one that never had a slot, from when the job itself was first indexed. The watermark
 /// moves a tick at a time, so an interval counted from it would never come due.
-fn counts_from(
+pub(super) fn counts_from(
     conn: &rusqlite::Connection,
     a: &str,
     job: &str,
@@ -844,11 +876,13 @@ pub(super) fn tick(
             }
         }
     }
+    after(Step::Planned)?;
     let mut report = Vec::new();
     // Fires that failed this tick, given up on or not once the whole tick is known: whether a failure is the job's own
     // depends on what else went through.
     let mut failed: Vec<(usize, String)> = Vec::new();
     let mut went_through = false;
+    let mut off_chain = false;
     let mut need: Option<Error> = None;
     for (i, w) in work.iter().enumerate() {
         let a = &agents[w.agent];
@@ -882,6 +916,25 @@ pub(super) fn tick(
                 // The file changed after it was read: the next tick reads it again.
                 problems.push(json!({"agent": a.agent, "job": w.job, "error": "the jobs file changed while it was being fired; tried again next tick"}));
                 blocked = true;
+            }
+            Ok(Outcome::OffChain) => {
+                // Said, but it holds nothing: if the plan and the chain ever disagreed for good, every tick would say so
+                // and the watermark of every other job on this Mac would stand still.
+                off_chain = true;
+                // Counted as a failing tick like any other: after STUCK_TICKS the slot gets a `skipped:error` row, which is
+                // where the chain counts from next. Whatever it answers, it holds nothing.
+                if let Err(e) = note_failure(
+                    core,
+                    &a.agent,
+                    &w.job,
+                    w,
+                    "the interval's chain moved while the slot was planned",
+                    now,
+                    STUCK_TICKS,
+                ) {
+                    problems.push(json!({"agent": a.agent, "job": w.job, "error": e.to_string()}));
+                }
+                problems.push(json!({"agent": a.agent, "job": w.job, "error": "the interval's chain moved while the slot was planned; planned again next tick"}));
             }
             Ok(Outcome::Unavailable) => {
                 problems.push(json!({"agent": a.agent, "job": w.job, "error": "package facts could not be read in time; tried again next tick"}));
@@ -933,7 +986,7 @@ pub(super) fn tick(
         }
     }
     // Also after fires that failed and were given up on: their rolled-back transaction held the move.
-    if !blocked && (work.is_empty() || had_failures) {
+    if !blocked && (work.is_empty() || had_failures || off_chain) {
         let tx = core.claim_tx()?;
         let seen = watermark_in(&tx, &mac)?;
         advance_in(&tx, &mac, nowf, seen, now)?;
@@ -980,6 +1033,10 @@ pub(super) fn outcome_json(agent: &str, job: &str, slot: Option<&str>, out: &Out
         Outcome::Nothing => o["outcome"] = json!("missed"),
         Outcome::Stale => {
             o["outcome"] = json!("stale");
+            o["retry"] = json!(true);
+        }
+        Outcome::OffChain => {
+            o["outcome"] = json!("offChain");
             o["retry"] = json!(true);
         }
         Outcome::Unavailable => {
@@ -1115,6 +1172,7 @@ pub(crate) fn call_write(core: &mut Core, method: &str, params: &Value) -> Resul
             run_now(core, &paths, &ctx, need("agent")?, need("id")?, &key, now)
         }
         "schedule.fire" => super::hooks::call(core, &paths, &ctx, params, now),
+        "schedule.key" | "schedule.hooks" => super::hook_keys::call(core, &paths, method, params),
         m if super::edit::serves(m) => super::edit::call(core, m, params, now),
         _ => Err(Error::NotServed(format!(
             "kith-core: {method} is not answered in the core yet"

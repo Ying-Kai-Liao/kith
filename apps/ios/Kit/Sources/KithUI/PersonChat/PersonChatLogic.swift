@@ -3,10 +3,19 @@ import Foundation
 
 /// How people and devices are named in a person chat. Never a pronoun, never a device's own name.
 public enum PersonChatNames {
+    /// What a contact is called when no source has a name.
+    public static let placeholder = "Someone"
+
+    /// The Mac's name for the person wins over the cloud's, which is often empty.
+    public static func display(_ contact: Contact, person: HostPerson?) -> String {
+        if let person, !person.name.trimmingCharacters(in: .whitespaces).isEmpty, person.name != person.personId { return person.name }
+        return display(contact)
+    }
+
     public static func display(_ contact: Contact) -> String {
         if let name = contact.other.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
         if let email = contact.other.email, let local = email.split(separator: "@").first, !local.isEmpty { return String(local) }
-        return "Someone"
+        return placeholder
     }
 
     /// The platform as a person says it: "iPhone", "Web browser".
@@ -74,6 +83,10 @@ public struct PersonChatRow: Identifiable, Equatable, Sendable {
     public var removed: Bool
     /// The invited person's chat with the one who invited them is pinned.
     public var pinned: Bool
+    /// Any message in the thread, sent or received.
+    public var hasMessages = false
+    /// An ended contact nobody wrote to is nothing to show.
+    public var worthARow: Bool { !removed || hasMessages }
 }
 
 extension PersonChatStore {
@@ -83,10 +96,10 @@ extension PersonChatStore {
         return contacts.compactMap { row(for: $0) }.sorted { ($0.at, $0.name) > ($1.at, $1.name) }
     }
 
-    public func row(for contact: Contact) -> PersonChatRow? {
+    public func row(for contact: Contact, person: HostPerson? = nil) -> PersonChatRow? {
         let id = contact.contactId
         guard ready, state(id).hiddenAtEpoch == nil else { return nil }
-        let name = PersonChatNames.display(contact)
+        let name = PersonChatNames.display(contact, person: person)
         let thread = items(id)
         let last = thread.last(where: \.isMessage)
         var line = "No messages yet"
@@ -106,7 +119,7 @@ extension PersonChatStore {
             }
         }
         return PersonChatRow(contactId: id, name: name, line: line, failed: failed, at: at, unread: unread(id), removed: !contact.live,
-                             pinned: contact.role == .invitee)
+                             pinned: contact.role == .invitee, hasMessages: last != nil)
     }
 }
 
@@ -161,18 +174,45 @@ public enum PersonChatRoute {
     public static func contactId(of ref: BotReference) -> String? { ref.computerId == computerId ? ref.botId : nil }
 }
 
-/// Which contact is a person of a computer's people list. The host's list doesn't carry the account yet, so the name
-/// is the link: the one contact of the inviter's with that name, or none when it is missing or ambiguous.
+/// Which contact is a person of a computer's people list: the account id links them. A person without one (an older
+/// host, or not joined yet) falls back to the name: the one contact of the inviter's with that name, or none when it is
+/// missing or ambiguous. The placeholder name never matches.
 public enum PersonChatMatch {
     public static func contact(for person: HostPerson, in contacts: [Contact]) -> Contact? {
+        if let userId = person.userId, !userId.isEmpty {
+            // A re-invite leaves an ended contact beside the live one: the live one, else the newest epoch.
+            return contacts.filter { $0.role == .inviter && $0.other.userId == userId }
+                .max { ($0.live ? 1 : 0, $0.epoch) < ($1.live ? 1 : 0, $1.epoch) }
+        }
         let name = person.name.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !name.isEmpty, name != PersonChatNames.placeholder.lowercased() else { return nil }
         let found = contacts.filter { $0.role == .inviter && PersonChatNames.display($0).lowercased() == name }
         return found.count == 1 ? found[0] : nil
     }
 
     /// The contacts of the inviter's that no listed person claims: they get a row of their own.
     public static func unmatched(_ contacts: [Contact], people: [HostPerson]) -> [Contact] {
-        let claimed = Set(people.compactMap { contact(for: $0, in: contacts)?.contactId })
-        return contacts.filter { !claimed.contains($0.contactId) }
+        let claimedContacts = people.compactMap { contact(for: $0, in: contacts) }
+        let claimed = Set(claimedContacts.map(\.contactId))
+        // A second contact of the same account (a re-invite) is the same person, not another row.
+        let accounts = Set(claimedContacts.filter { $0.role == .inviter }.map(\.other.userId))
+        return contacts.filter { !claimed.contains($0.contactId) && !($0.role == .inviter && accounts.contains($0.other.userId)) }
+    }
+
+    /// One entry per person: the same person on two of the owner's computers (same cloud account, or the same chat
+    /// contact) keeps the one seen most recently. Never by display name. Order of the rest is kept.
+    public static func distinct(_ people: [CrewPerson], contacts: [Contact]) -> [CrewPerson] {
+        func key(_ p: CrewPerson) -> String {
+            if let userId = p.person.userId, !userId.isEmpty { return "user/" + userId }
+            if let contact = contact(for: p.person, in: contacts) { return "contact/" + contact.contactId }
+            return p.id
+        }
+        var best: [String: CrewPerson] = [:]
+        for p in people {
+            let k = key(p)
+            if let held = best[k], held.lastAt >= p.lastAt { continue }
+            best[k] = p
+        }
+        return people.filter { best[key($0)]?.id == $0.id }
     }
 }

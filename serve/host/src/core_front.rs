@@ -592,6 +592,7 @@ const CORE_CALL_METHODS: &[&str] = &[
     "schedule.put",
     "schedule.drop",
     "schedule.setPaused",
+    "schedule.key",
     "schedule.runNow",
     // the probe before a Keychain write: only a daemon that is switched answers it, see `DAEMON_ONLY_READS`
     "people.revision",

@@ -6,7 +6,7 @@ struct WorkProjectRoute: Hashable {
     var projectId: String
 }
 
-/// Work: what is moving, grouped by project, across every computer you own. It makes no navigation of its own beyond
+/// Work: your topics, grouped by project, across every computer you own. It makes no navigation of its own beyond
 /// the project page: a row opens its chat through `onOpen`.
 public struct WorkView: View {
     let sources: [WorkSource]
@@ -44,7 +44,7 @@ public struct WorkView: View {
         } else if phases.allSatisfy({ $0 == .needsUpdate }) {
             note("Work shows here once your Mac's Kith is updated.", systemImage: "arrow.down.circle")
         } else if !phases.contains(.ready), phases.contains(where: { $0 == .idle || $0 == .loading }) {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            WorkPageScroll { WorkSkeleton() }
         } else if !phases.contains(.ready), case .offline(let why)? = phases.first(where: { if case .offline = $0 { true } else { false } }) {
             note(why, systemImage: "wifi.slash")
         } else {
@@ -55,25 +55,26 @@ public struct WorkView: View {
     private var list: some View {
         let snapshots = sources.map(\.snapshot)
         let sections = WorkBoard.home(snapshots)
-        let done = WorkBoard.doneThisWeek(snapshots)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if sections.isEmpty { note("Nothing in motion.", systemImage: "checkmark.circle").frame(minHeight: 280) }
-                ForEach(sections) { section in
-                    WorkSectionHeader(section: section)
-                    ForEach(section.entries) { entry in
-                        if let source = sources.first(where: { $0.id == entry.computerId }) {
-                            WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+        let notShown = WorkBoard.notShown(snapshots)
+        return WorkPageScroll {
+            if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
+            ForEach(sections) { section in
+                WorkTitledSection(title: section.name) {
+                    WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
+                } content: {
+                    WorkItemGrid {
+                        ForEach(section.entries) { entry in
+                            if let source = sources.first(where: { $0.id == entry.computerId }) {
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+                            }
                         }
                     }
                 }
-                if done > 0 {
-                    Text("Done this week · \(done)")
-                        .kithText(.secondary).foregroundStyle(Palette.muted)
-                        .padding(.horizontal, KithSpacing.gutter).padding(.vertical, 16)
-                }
             }
-            .padding(.vertical, 8)
+            if let notShown {
+                Text("Not shown: \(notShown.agentRuns) agent runs without you · \(notShown.smallChats) small chats")
+                    .font(.footnote).foregroundStyle(Palette.tertiary)
+            }
         }
         .refreshable { await load() }
     }
@@ -88,24 +89,24 @@ public struct WorkView: View {
     }
 }
 
-/// A project's name over its rows; a tap opens the project's page.
-struct WorkSectionHeader: View {
-    let section: WorkSection
+/// "N topics ›" at the right of a section title; a tap opens the project's page.
+struct WorkProjectLink: View {
+    let projectId: String
+    let name: String
+    let total: Int
 
     var body: some View {
-        NavigationLink(value: WorkProjectRoute(projectId: section.projectId)) {
-            HStack {
-                Text(section.name).kithText(.agentName).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+        NavigationLink(value: WorkProjectRoute(projectId: projectId)) {
+            HStack(spacing: 4) {
+                Text(total == 1 ? "1 topic" : "\(total) topics")
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
             }
-            .padding(.horizontal, KithSpacing.gutter)
-            .padding(.top, 14).padding(.bottom, 4)
+            .font(.subheadline).foregroundStyle(Palette.secondary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("\(section.name), project"))
-        .accessibilityAddTraits([.isHeader, .isButton])
+        .accessibilityLabel(Text("\(name), \(total) topics, project"))
+        .accessibilityAddTraits(.isButton)
     }
 }

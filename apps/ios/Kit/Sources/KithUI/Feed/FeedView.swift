@@ -11,6 +11,7 @@ public struct FeedView: View {
     /// "Your turn": the open asks of every owned computer, and where a key row opens.
     let asks: [FeedAskSource]
     let onOpenAsk: (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void
+    @State private var page: FeedPageRoute?
 
     public init(feed: FeedStore, composer: FeedComposer, attach: FeedAttach? = nil, asks: [FeedAskSource] = [],
                 onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void = { _, _, _ in },
@@ -34,9 +35,15 @@ public struct FeedView: View {
     public var body: some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if feed.phase != .needsUpdate { FeedDock(composer: composer, onOpenChat: onOpenChat, attach: attach) }
+                if feed.phase != .needsUpdate { FeedDock(composer: composer, feed: feed, onOpenChat: onOpenChat, attach: attach) }
             }
             .task { await load() }
+            .fullScreenCover(item: $page) { route in
+                FeedPageReader(route: route, feed: feed) { chat, entry in
+                    page = nil
+                    onOpenChat(chat, entry)
+                }
+            }
             .alert("Feed", isPresented: Binding(get: { feed.notice != nil }, set: { if !$0 { feed.notice = nil } })) {
                 Button("OK") { feed.notice = nil }
             } message: { Text(feed.notice ?? "") }
@@ -76,7 +83,7 @@ public struct FeedView: View {
                         .frame(minHeight: 280)
                 }
                 ForEach(feed.posts, id: \.id) { post in
-                    FeedCard(post: post, feed: feed, onOpenChat: onOpenChat)
+                    FeedCard(post: post, feed: feed, onOpenChat: onOpenChat, onOpenPage: { page = $0 })
                         .task { if post.id == feed.posts.last?.id { await feed.loadMore() } }
                 }
             }

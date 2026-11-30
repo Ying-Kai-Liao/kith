@@ -116,7 +116,10 @@ if sys.argv[3] == 'schedule.jobs':
     print(json.dumps({'jobs': [
         {'agent': 'echo', 'id': 'daily', 'cron': '0 8 * * *', 'task': 'say hi', 'paused': False, 'next': '2099-01-01T08:00'},
         {'agent': 'echo', 'id': 'off', 'cron': '0 9 * * 1', 'task': 'x', 'paused': True, 'person': 'sam', 'next': '2099-01-01T09:00'},
-        {'agent': 'echo', 'id': 'hook', 'trigger': {'webhook': 'x'}, 'task': 'y', 'paused': False, 'next': None}]}))
+        {'agent': 'echo', 'id': 'hook', 'trigger': {'type': 'webhook', 'webhook': 'SECRETKEY'}, 'hook': 'h1', 'task': 'y', 'paused': False, 'next': None},
+        {'agent': 'echo', 'id': 'iv', 'trigger': {'type': 'interval', 'every': 900}, 'name': 'Every 15', 'timeout': 600, 'task': 'z', 'paused': False, 'next': '2099-01-01T08:15'},
+        {'agent': 'echo', 'id': 'once', 'trigger': {'type': 'once', 'at': 4070908800000}, 'task': 'z', 'paused': True, 'next': '2099-01-01T08:15'},
+        {'agent': 'echo', 'id': 'zoned', 'trigger': {'type': 'cron', 'expr': '0 9 * * *', 'tz': 'Asia/Taipei'}, 'task': 'z', 'paused': False, 'next': '2099-01-01T09:00'}]}))
 else:
     print(json.dumps({'runs': [{'agent': 'echo', 'id': 'daily', 'at': '2026-10-22T08:00', 'why': 'due', 'pid': 1, 'log': '/x',
                                 'running': False, 'state': os.environ.get('RUN_STATE', 'done')}]}))
@@ -125,7 +128,8 @@ chmod +x "$T/prog"; export KITH_BIN=$T/prog
 printf '{"state":"tombstone"}' > "$KITH_MACHINE/sched/state.json"
 mkdir -p "$KITH_MACHINE/core/cutover"; printf 'state=switched\n' > "$KITH_MACHINE/core/cutover/schedules.switch"
 OUT=$("$KITH" echo --info-json 2>/dev/null); rc=$?
-SW=$(printf %s "$OUT" | python3 -c 'import json,sys; print(json.dumps([j for j in json.load(sys.stdin)["schedules"] if j["source"] == "kith"]))')
+SW=$(printf %s "$OUT" | python3 -c 'import json,sys; print(json.dumps([j for j in json.load(sys.stdin)["schedules"] if j["source"] == "kith" and "trigger" not in j]))')
+SWALL=$(printf %s "$OUT" | python3 -c 'import json,sys; print(json.dumps({j["id"]: j for j in json.load(sys.stdin)["schedules"] if j["source"] == "kith"}))')
 cat > "$T/same.py" <<'PYEOF'
 import json, sys
 a, b = [json.loads(x) for x in sys.argv[1:]]
@@ -133,7 +137,12 @@ k = lambda j: {x: j[x] for x in j if x != 'next_run'}
 sys.exit(0 if [k(j) for j in a] == [k(j) for j in b] and [j['next_run'] is None for j in a] == [j['next_run'] is None for j in b] else 1)
 PYEOF
 check "switched: same rows as the files gave (ids, cron, task, paused, person, last run and status), never the tombstone" "[ $rc = 0 ] && python3 $T/same.py '$UNSW' '$SW'"
-check "switched: next_run is RFC 3339 with an offset, no error, launchd rows kept, a trigger-only job left out" "is \"(len(d['schedules']), d['errors'].get('schedules') is None or 'bad.plist' in d['errors']['schedules'])\" \"(5, True)\" && is \"bool(__import__('re').fullmatch(r'\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d', [j for j in d['schedules'] if j['id'] == 'daily'][0]['next_run']))\" True"
+check "switched: next_run is RFC 3339 with an offset, no error, launchd rows kept, trigger-only jobs listed" "is \"(len(d['schedules']), d['errors'].get('schedules') is None or 'bad.plist' in d['errors']['schedules'])\" \"(9, True)\" && is \"bool(__import__('re').fullmatch(r'\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d', [j for j in d['schedules'] if j['id'] == 'daily'][0]['next_run']))\" True"
+check "switched: plain cron rows have no trigger, tz, name or timeout" "is \"[sorted(j) == ['cron', 'id', 'last_run', 'last_status', 'next_run', 'paused', 'person', 'source', 'task'] for j in d['schedules'] if j['id'] in ('daily', 'off')]\" \"[True, True]\""
+check "switched: an interval job has cron null, its trigger, name and timeout" "is \"[(j['cron'], j['trigger'], j['name'], j['timeout'], j['next_run'] is not None, 'tz' in j) for j in d['schedules'] if j['id'] == 'iv']\" \"[(None, {'type': 'interval', 'every': 900}, 'Every 15', 600, True, False)]\""
+check "switched: a paused once job is listed with no next run" "is \"[(j['cron'], j['trigger']['type'], j['paused'], j['next_run']) for j in d['schedules'] if j['id'] == 'once']\" \"[(None, 'once', True, None)]\""
+check "switched: a zoned cron has its expression as cron, the zone as tz and its trigger" "is \"[(j['cron'], j['tz'], j['trigger']['type']) for j in d['schedules'] if j['id'] == 'zoned']\" \"[('0 9 * * *', 'Asia/Taipei', 'cron')]\""
+check "switched: a hook job passes its hook id and never a key" "is \"[(j['hook'], j['cron']) for j in d['schedules'] if j['id'] == 'hook']\" \"[('h1', None)]\" && ! printf %s \"\$OUT\" | grep -q SECRETKEY"
 OUT=$(RUN_STATE=failed "$KITH" echo --info-json 2>/dev/null)
 check "switched: a failed run says failed" "is \"[j['last_status'] for j in d['schedules'] if j['id'] == 'daily']\" \"['failed']\""
 touch "$T/down"; OUT=$("$KITH" echo --info-json 2>/dev/null); rc=$?

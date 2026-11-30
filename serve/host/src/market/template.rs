@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn finds_placeholders_but_not_other_braces() {
         assert_eq!(placeholders("a={x}&b={y}&c={x}"), ["x", "y"]);
-        assert!(placeholders("{\"a\":1} {{.Name}} {}").is_empty());
+        assert_eq!(placeholders("{\"a\":1} {{.Name}} {}").len(), 0);
         assert!(has_unfilled("T={token}"));
     }
 

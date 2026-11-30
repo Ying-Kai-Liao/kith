@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6";
+pub const CONTRACT_SHA256: &str = "98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -620,7 +620,7 @@ pub struct HostState {
     pub contacts: Option<Vec<HostContact>>,
 }
 
-/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them.
+/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HostContact {
@@ -633,6 +633,10 @@ pub struct HostContact {
     pub pgen: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mine: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<ContactDirectory>,
 }
 
 /// Another computer of this computer's account, which it may ask to pair with (Mac link).

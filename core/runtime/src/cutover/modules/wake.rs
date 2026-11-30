@@ -61,7 +61,7 @@ use crate::wake::{State, load};
 ///   proved by `lifecycle_command_tests` in `serve/host/src/cards/resume/wake_clock.rs`: `sweep_starts_the_launch_program_with_the_kernel_verb`,
 ///   `sweep_passes_the_current_kernel_before_sweep`, `no_launch_program_means_no_sweep`). After the switch `kith-wake drain` does nothing, so nothing else runs it.
 /// - [x] A non-Claude agent's run-door wake runs (blocker B2: PR #1250; the `engine_gap` cancel in `wake_clock.rs` goes, the
-///   launch of S1/A2 runs the turn; its proof is #1250's real-launch rows in `serve/host/src/routines/wake_launch_tests.rs`, e.g. `a_wake_on_its_own_session_on_its_own_account_resumes_it_through_engine_run_and_is_answered_once`, not `wake_clock_command_tests.rs`). Python's `deliver`
+///   launch of S1/A2 runs the turn; its proof is #1250's real-launch rows in `serve/host/src/detached/wake_launch_tests.rs`, e.g. `a_wake_on_its_own_session_on_its_own_account_resumes_it_through_engine_run_and_is_answered_once`, not `wake_clock_command_tests.rs`). Python's `deliver`
 ///   never delivered a non-Claude wake, so this is no regression, but until then every such request is cancelled and, after five
 ///   tries, ends `failed`.
 /// - [x] This PR's end-to-end rows pass in CI (`serve/host/tests/wake_cutover_e2e.rs`, E1 to E6, the "direct lock, schedules

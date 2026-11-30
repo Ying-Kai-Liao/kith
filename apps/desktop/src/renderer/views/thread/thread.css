@@ -152,7 +152,7 @@
   overflow-y: auto;
   overflow-anchor: none;
 }
-/* The scrolling body of a thread or the trace sheet, under its header. */
+/* The scrolling body of a thread, under its header. */
 .thread-scroll {
   flex: 1;
   overflow-y: auto;
@@ -410,39 +410,6 @@
   text-align: left;
   font-size: var(--text-caption);
   color: var(--secondary);
-}
-
-/* A tool call in the chat: a quiet row under the reply that made it, inset like the agent's bubbles. */
-.chat-tool {
-  padding: 4px 40px 0 0;
-}
-.chat-tool .kc-tool {
-  min-height: 34px;
-}
-.chat-earlier {
-  display: block;
-  margin-top: 4px;
-  min-height: 28px;
-  color: var(--tertiary);
-  font-size: var(--text-footnote);
-}
-.chat-earlier:hover {
-  color: var(--secondary);
-}
-.chat-steps-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.chat-steps-failed {
-  color: var(--danger);
-  white-space: pre;
-}
-.chat-steps-chevron {
-  transition: transform 0.15s ease;
-}
-.chat-steps-chevron.open {
-  transform: rotate(90deg);
 }
 
 /* The conversation's room for the panel changes in one step; the panel itself slides over it, out

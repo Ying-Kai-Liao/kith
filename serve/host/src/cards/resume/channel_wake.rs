@@ -10,8 +10,8 @@
 
 use super::{Card, TAKEN, applied, cards_of, clear_held, end_claimed, give_up, lock, set_held, settled, wake};
 use crate::channels::Wake;
+use crate::detached::run_door::{self, Pace};
 use crate::hub::Hub;
-use crate::routines::run_door::{self, Pace};
 use crate::terminal::core_holders::{Reader, Reading};
 use crate::terminal::core_writer::{CoreWriter, RowSaid, RunClaim};
 use serde_json::Value;

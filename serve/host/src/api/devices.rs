@@ -53,6 +53,8 @@ pub(super) const LOCAL_ONLY: &[&str] = &[
     "runEnv",
     "connectorTarget",
     "connectorRuntime",
+    // A Composio app's tool call, from `kith serve mcp composio` on this computer (owner runs only).
+    "composioCall",
     "claimSign",
     "unclaim",
     // Who owns this computer is decided on it, never by the cloud alone. Local is one token for the app and every

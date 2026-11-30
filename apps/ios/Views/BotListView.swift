@@ -144,7 +144,9 @@ struct BotListView: View {
     }
 
     /// Person rows of the shown computers. Pending invites are not people.
-    private var people: [CrewPerson] { crewPeople.rows(shown: shownIDs) }
+    private var people: [CrewPerson] {
+        PersonChatMatch.distinct(crewPeople.rows(shown: shownIDs), contacts: chats?.ready == true ? chats?.contacts ?? [] : [])
+    }
 
     /// Every shown computer's rooms, together as one crew.
     private var rooms: [Room] {
@@ -415,7 +417,7 @@ struct BotListView: View {
     /// The chat with a listed person, when the cloud knows them as a contact.
     private func chatRow(for person: CrewPerson) -> PersonChatRow? {
         guard let chats, chats.ready, let contact = PersonChatMatch.contact(for: person.person, in: chats.contacts) else { return nil }
-        return chats.row(for: contact)
+        return chats.row(for: contact, person: person.person)
     }
 
     /// Contacts no listed person claims, such as Kai in an invited person's Crew, or everyone while the Mac's list can't load.
@@ -423,7 +425,7 @@ struct BotListView: View {
     private var unmatchedChats: [PersonChatRow] {
         guard let chats, chats.ready else { return [] }
         let unclaimed = Set(PersonChatMatch.unmatched(chats.contacts, people: people.map(\.person)).map(\.contactId))
-        return chats.rows.filter { unclaimed.contains($0.contactId) }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
+        return chats.rows.filter { unclaimed.contains($0.contactId) && $0.worthARow }.sorted { ($0.pinned ? 1 : 0, $0.at) > ($1.pinned ? 1 : 0, $1.at) }
     }
 
     private func chatModel(_ chat: PersonChatRow, base: CrewRowModel? = nil) -> CrewRowModel {
@@ -437,7 +439,7 @@ struct BotListView: View {
 
     private func chatListRow(_ chat: PersonChatRow) -> some View {
         Button { accounts.selection = PersonChatRoute.ref(chat.contactId) } label: { CrewRow(chatModel(chat)) }
-            .buttonStyle(.plain)
+            .buttonStyle(ChatRowPressStyle())
             .alignmentGuide(.listRowSeparatorLeading) { _ in KithSpacing.gutter + 48 + 14 }
             .listRowSeparator(.visible)
             .listRowSeparatorTint(Palette.ink.opacity(0.08))
@@ -453,7 +455,7 @@ struct BotListView: View {
         } label: {
             CrewRow(chat.map { chatModel($0, base: person.rowModel) } ?? person.rowModel)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
         .contextMenu {
             if chat != nil { Button("Open \(person.person.name)'s page", systemImage: "person.crop.circle", action: page) }
         }
@@ -472,7 +474,7 @@ struct BotListView: View {
         return Button { open(item.ref, focus: message?.id) } label: {
             CrewRow(rowModel(room, found: message))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChatRowPressStyle())
         .background(lifted == room.id ? Palette.surface : .clear, in: card)
         .contentShape([.dragPreview, .contextMenuPreview], card)
         .modifier(LiftIfReorderable(reorderable: draggable) { lift(room.id) })

@@ -2,7 +2,6 @@
 
 use super::devices::Caller;
 use super::str_arg;
-use crate::agent::bot::Cmd;
 use crate::hub::Hub;
 use crate::market;
 use anyhow::{Result, anyhow, bail};
@@ -40,13 +39,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 }
                 Ok(())
             })?;
-            let ready = market::verify::verify(&hub.store, id, hub.port).await?;
-            for row in hub.store.bots()? {
-                if !row.deleted && !row.config.is_group() && row.config.connectors.iter().any(|c| c == id) {
-                    hub.send_cmd(&row.config.id, Cmd::RefreshTools)?;
-                }
-            }
-            ready
+            market::verify::verify(&hub.store, id, hub.port).await?
         }
         "credentialStatus" => market::passwords::status(&hub.store)?,
         "credentialLogins" => market::logins::list(&hub.store)?,
@@ -84,6 +77,16 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorInfo" => market::connector_info(&hub.store, str_arg(&b, "registryName")?).await?,
         "connectorRequestFinish" => market::requests::finish(hub, &b).await?,
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
+        "composioCall" => {
+            let result = market::composio::call(
+                &hub.store,
+                str_arg(&b, "connector")?,
+                str_arg(&b, "name")?,
+                b.get("arguments").unwrap_or(&Value::Null),
+            )
+            .await?;
+            json!({"result": result})
+        }
         "composioStatus" => market::composio::status(&hub.store)?,
         "setComposioKey" => market::composio::set_key(&hub.store, b["key"].as_str().unwrap_or_default()).await?,
         "composioToolkits" => {
@@ -146,7 +149,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "removeConnector" => {
             let id = str_arg(&b, "id")?;
             match id.strip_prefix(market::composio::PREFIX) {
-                Some(toolkit) => market::composio::disconnect(&hub.store, toolkit).await?,
+                Some(toolkit) => {
+                    // Grants first: an agent must not keep a connector that is gone (a failure names the agent).
+                    super::kith_tools::disconnect_everywhere(id).await?;
+                    market::composio::disconnect(&hub.store, toolkit).await?;
+                }
                 None => market::remove_connector(&hub.store, id)?,
             }
             json!({})

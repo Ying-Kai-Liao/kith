@@ -67,26 +67,35 @@ public enum DemoScreens {
         return (try? JSONDecoder().decode([HarnessAccount].self, from: Data(json.utf8)))
     }
 
-    /// Routines of the demo agents: one running, one paused, one needing attention.
-    public static var routines: RoutineListing? {
+    /// Routines of the demo agents: one running, one paused, one never run, one done, one agent whose routines can't be read.
+    public static var routines: KithScheduleListing? {
         guard active else { return nil }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        func routine(_ id: String, _ bot: String, _ name: String, _ every: String, enabled: Bool = true, error: String? = nil) -> [String: Any] {
-            var r: [String: Any] = ["id": id, "botId": bot, "name": name, "instruction": "Do it.", "triggers": [], "enabled": enabled,
-                                    "createdAt": now, "updatedAt": now, "triggerDescriptions": [every]]
-            if let error { r["lastError"] = error }
+        func job(_ id: String, _ bot: String, _ cron: String, _ task: String, paused: Bool = false,
+                 last: Int64? = nil, status: String? = nil, next: Int64? = nil, trigger: [String: Any]? = nil) -> [String: Any] {
+            var r: [String: Any] = ["id": id, "task": task, "paused": paused, "agent": bot, "botId": bot]
+            if let trigger { r["trigger"] = trigger } else { r["cron"] = cron }
+            if let last { r["last_run"] = last }
+            if let status { r["last_status"] = status }
+            if let next { r["next_run"] = next }
             return r
         }
+        let hour: Int64 = 3_600_000
         let json: [String: Any] = [
-            "routines": [routine("r1", "ada", "Morning brief", "Every day at 7:00"),
-                         routine("r2", "ada", "Weekly review", "Every Friday at 16:00", enabled: false),
-                         routine("r3", "remy", "Mockup check", "Every 2 hours"),
-                         routine("r4", "pip", "Inbox sweep", "Every day at 18:30", error: "bad schedule")],
-            "runs": [["id": "u1", "routineId": "r3", "botId": "remy", "status": "running", "createdAt": now - 60_000],
-                     ["id": "u2", "routineId": "r1", "botId": "ada", "status": "completed", "createdAt": now - 3 * 3_600_000],
-                     ["id": "u3", "routineId": "r2", "botId": "ada", "status": "completed", "createdAt": now - 4 * 86_400_000]],
+            "schedules": [
+                job("morning-brief", "ada", "0 7 * * *", "Read the night's mail and write me a short brief.", last: now - 3 * hour, status: "done", next: now + 21 * hour),
+                job("weekly-review", "ada", "0 16 * * 5", "Review the week's notes.", paused: true, last: now - 4 * 86_400_000, status: "done"),
+                job("mockup-check", "remy", "0 */2 * * *", "Look over new mockups.", last: now - 60_000, status: "running", next: now + 2 * hour),
+                job("inbox-sweep", "pip", "30 18 * * *", "Sweep the inbox.", next: now + 5 * hour),
+                job("check-build", "remy", "", "Check the build and tell me if it is red.", last: now - hour, status: "done", next: now + hour,
+                    trigger: ["type": "interval", "every": 7_200]),
+                job("send-invoice", "pip", "", "Send the March invoice.", next: now + 3 * 86_400_000,
+                    trigger: ["type": "once", "at": now + 3 * 86_400_000]),
+            ],
+            "errors": ["zed": "kith didn't answer"],
+            "fetchedAt": now,
         ]
-        return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(RoutineListing.self, from: $0) }
+        return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(KithScheduleListing.self, from: $0) }
     }
     #else
     public static var meterAccounts: [HarnessAccount]? { nil }
@@ -415,10 +424,29 @@ extension AccountStore {
                 if let name { prompter["name"] = name }
                 return entry("user", ago: ago, data: ["text": text, "prompter": prompter])
             }
+            func said(_ text: String, ago: Int64, _ kind: String = "app") -> Entry? { prompted(text, ago: ago, kind) }
+            let longAsk = "Can you look at the nightly job? It failed twice this week.\nThe first time was Tuesday, the second was last night.\n"
+                + "I think it is the cache key.\nIf it is, change it and rerun.\nIf not, tell me what you found."
+            let longReply = "The cache key was the problem. Here is what I changed.\n\n- the key now includes the lockfile hash\n"
+                + "- the restore step runs before the build\n- I reran it and it passed\n\nOne more thing: the job also keeps a stale copy."
+            let answered = entry("permission", ago: 68, data: [
+                "title": "cargo test -p kith-host", "toolKind": "execute", "status": "answered", "selected": "o1",
+                "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
+                            ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
+            ])
+            let exchange = entry("notice", ago: 36, data: [
+                "text": "Messaged Dex: ping\nReply from Dex:\nok", "heading": "Messaged Dex: ping", "style": "info", "status": "completed",
+                "delegationId": "dg1", "sourceBotId": id, "targetBotId": "coder",
+                "botMessage": ["sourceBotId": id, "targetBotId": "coder", "text": "ping", "reply": "ok"],
+            ])
             list = [
+                said(longAsk, ago: 70), reply(nil, ago: 69, longReply), answered,
+                said("ls the repo from the terminal", ago: 66, "terminal"), reply(nil, ago: 65, "Done."),
                 prompted("Add a test for the sweep", ago: 60, "manager"), reply(nil, ago: 58, "Test added."),
+                prompted("[kith wake run-7] CI passed", ago: 57, "manager"),
                 prompted("Run it", ago: 56, "manager"), reply(nil, ago: 54, "Passed: 12 tests."),
                 prompted("Draft the daily digest", ago: 40, "schedule", "daily digest"), reply(nil, ago: 38, "Digest drafted."),
+                exchange,
                 prompted("Review the draft", ago: 30, "agent", "writer"), reply(nil, ago: 28, "Two small edits."),
                 entry("permission", ago: 27, data: [
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",

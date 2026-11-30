@@ -3,7 +3,7 @@
 
 use super::registry::{listing, registry_server};
 use super::template::{Part, fill_all, fill_part, input_for, part};
-use super::{Connector, add_connector, composio, connector_id, connectors, oauth, runtime, update_connectors};
+use super::{Connector, add_connector, catalog, connector_id, connectors, oauth, runtime, update_connectors};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -65,7 +65,7 @@ pub(super) fn install_options(server: &Value) -> Vec<Value> {
         out.push(json!({"id": format!("remote:{i}"), "kind": "remote", "label": "Hosted", "inputs": inputs}));
     }
     // Some servers list a remote per region; one of each kind is enough.
-    let mut kinds = std::collections::HashSet::new();
+    let mut kinds = HashSet::new();
     out.retain(|o| kinds.insert(o["kind"].as_str().unwrap_or_default().to_owned()));
     out
 }
@@ -121,12 +121,7 @@ fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Ve
         let a = part.item;
         let named = a["type"] == "named";
         let name = a["name"].as_str().unwrap_or_default();
-        let value = if !part.slots.is_empty() {
-            match fill_part(part, input)? {
-                Some(v) => Some(v),
-                None => continue,
-            }
-        } else {
+        let value = if part.slots.is_empty() {
             match argument_input(a) {
                 None => a["value"].as_str().map(str::to_owned),
                 Some(key) => match input(&key).or_else(|| a["default"].as_str().map(str::to_owned)) {
@@ -134,6 +129,11 @@ fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Ve
                     None if a["isRequired"].as_bool().unwrap_or(false) => bail!("{key} is required"),
                     None => continue,
                 },
+            }
+        } else {
+            match fill_part(part, input)? {
+                Some(v) => Some(v),
+                None => continue,
             }
         };
         if named && !name.is_empty() {
@@ -261,6 +261,14 @@ fn package_command(
 
 /// Installs a registry server with the user's inputs (`{NAME: value}`).
 pub async fn install_connector(store: &crate::store::Store, name: &str, option: &str, inputs: &Value) -> Result<Value> {
+    let result = install_registry(store, name, option, inputs).await;
+    if let Err(e) = &result {
+        tracing::warn!(connector = name, stage = "install", "connector install failed: {e}");
+    }
+    result
+}
+
+async fn install_registry(store: &crate::store::Store, name: &str, option: &str, inputs: &Value) -> Result<Value> {
     let server = registry_server(name).await?;
     let input = |k: &str| inputs[k].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
     let (kind, index) = option.split_once(':').ok_or_else(|| anyhow!("unknown install option"))?;
@@ -422,22 +430,10 @@ async fn custom(name: &str, b: &Value, all: &[Connector]) -> Result<Connector> {
     Ok(c)
 }
 
-/// Installed MCP servers, then the apps connected through Composio.
+/// Installed MCP servers and the apps connected through Composio, all from the catalog (no vault, so the core can be
+/// stopped).
 pub fn list_connectors(store: &crate::store::Store) -> Result<Value> {
-    let mut items: Vec<Value> = connectors(store)?.iter().map(Connector::public).collect();
-    items.extend(composio::connections(store)?.iter().filter(|c| c.active()).map(|c| {
-        json!({
-            "id": format!("{}{}", composio::PREFIX, c.toolkit),
-            "name": c.name,
-            "description": format!("{} through Composio", c.name),
-            "registryName": null,
-            "kind": "composio",
-            "command": null,
-            "url": null,
-            "keys": [],
-            "logo": c.logo,
-        })
-    }));
+    let items: Vec<Value> = catalog::entries(store)?.iter().map(catalog::Entry::public).collect();
     Ok(json!({"items": items}))
 }
 

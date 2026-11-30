@@ -16,6 +16,8 @@
 //! they're reduced to a safe slug first. Secret values (API keys, tokens) stay
 //! on this computer; listings only say which keys are set.
 
+pub mod backfill;
+pub mod catalog;
 pub mod composio;
 pub mod logins;
 pub mod mirror;
@@ -178,8 +180,13 @@ pub fn update_connectors<T>(
     let _guard = store.connector_lock.locked();
     let mut all = connectors(store)?;
     let result = change(&mut all)?;
+    // The vault first: a failed write must leave the catalog and the mirror as they were.
     save_connectors(store, &all)?;
-    mirror::refresh(&all);
+    // The vault is the truth; a catalog that can't be written is put right the next time the vault opens.
+    match catalog::write(store, &all) {
+        Ok(entries) => mirror::refresh(&entries),
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the connector catalog"),
+    }
     Ok(result)
 }
 

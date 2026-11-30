@@ -5,7 +5,7 @@ one-agent `house` kernel with the rich settings). One-bot-model C5: every bot of
 An agent's folder is `$STUB_AGENTS_HOME/<agent>` (or, without that variable, `<tmp>/<agent with "." as "/">`, which is how a
 unit test names a folder it made before the kernel ever ran). `ls --json` lists the folders of `$STUB_AGENTS_HOME`;
 `<agent> --launch-json` describes how to start the agent in its folder (the kernel contract's `Launch`); `project ls --json`
-lists none, `cost limit <agent> --json` no limit and `memory search` no hits. Anything else is refused (exit 2).
+lists none, `<agent> connect <id>` records a grant, `cost limit <agent> --json` no limit and `memory search` no hits. Anything else is refused (exit 2).
 The ACP agent is `acp_dispatch.py`'s business.
 """
 import json
@@ -62,6 +62,12 @@ elif args[:2] == ["memory", "search"]:
     print('{"hits": []}')
 elif args == ["cost", "record"]:
     sys.stdin.read()
+elif len(args) >= 3 and args[1] == "connect":
+    # A grant: recorded in the agent's folder so a test can see which connector it was given (connect is idempotent).
+    os.makedirs(home_of(args[0]), exist_ok=True)
+    with open(os.path.join(home_of(args[0]), "connected.log"), "a", encoding="utf-8") as f:
+        f.write(args[2] + "\n")
+    print(json.dumps({"agent": args[0], "connector": args[2], "ok": True}))
 elif len(args) >= 2 and args[1] == "--launch-json":
     launch(args[0])
 else:

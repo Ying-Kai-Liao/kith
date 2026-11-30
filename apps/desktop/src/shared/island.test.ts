@@ -7,7 +7,7 @@ import {
 } from './island.ts'
 
 const bot = (ref: string, status: BotStatus): IslandBot => ({
-  ref, name: ref, image: { kind: 'crew', name: 'builder' }, color: 'blue', status, backend: 'Claude Code', folder: 'site', detail: '', steps: [], error: null,
+  ref, name: ref, image: { kind: 'crew', name: 'builder' }, color: 'blue', status, backend: 'Claude Code', folder: 'site', detail: '', error: null,
 })
 const card = (entryId: string): IslandPermission => ({
   ref: 'c/a', entryId, bot: { name: 'a', image: { kind: 'crew', name: 'builder' }, color: 'blue', backend: 'Claude Code' }, headline: 'Wants to run a command', title: 'ls', options: [], answering: null,

@@ -83,7 +83,7 @@ impl Tail {
     }
 
     fn push(&self, bytes: &[u8]) {
-        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut kept = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         kept.extend_from_slice(bytes);
         let extra = kept.len().saturating_sub(TAIL_BYTES);
         kept.drain(..extra);
@@ -91,7 +91,8 @@ impl Tail {
 
     /// The last lines, trimmed, with every secret blanked out.
     pub fn text(&self, secrets: &[String]) -> String {
-        let kept = String::from_utf8_lossy(&self.0.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+        let kept =
+            String::from_utf8_lossy(&self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_owned();
         let lines: Vec<&str> = kept.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let from = lines.len().saturating_sub(TAIL_LINES);
         redact(&lines[from..].join("\n"), secrets)

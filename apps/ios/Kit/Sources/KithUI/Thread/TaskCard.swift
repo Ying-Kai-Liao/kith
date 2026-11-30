@@ -23,8 +23,8 @@ extension ThreadView {
         let open = Tasks.isOpen(status, choice: model.taskChoices[root.id])
         let summary = root.data.thread
         let head = Tasks.head(status, thread: summary, mac: model.hostName)
-        let fold = Tasks.fold(thread) { !ThreadFeed.isDelivery($0) }
-        let line = Tasks.foldLine(messages: fold.messages, steps: fold.steps)
+        let fold = Tasks.fold(thread)
+        let line = Tasks.foldLine(messages: fold.messages)
         let waiting = thread.filter { $0.kind == "permission" && $0.data.status == "pending" }
         let asker = waiting.first.flatMap { $0.data.author.flatMap { model.bots[$0] } }
         let tint = AgentTint.resolve(bot?.avatarColor)
@@ -49,10 +49,6 @@ extension ThreadView {
                     switch reply {
                     case .entry(let e, let groupStart):
                         entryRow(e, groupStart: groupStart)
-                    case .steps(let run):
-                        // Inside an open card the steps show one by one; a tap folds them.
-                        StepsRow(run: run, expanded: !expandedSteps.contains(run.id),
-                                 toggle: { toggleSteps(run.id) }, openTrace: { showTrace = true })
                     case .separator(let date, _):
                         TimeSeparator(date: date)
                     }
@@ -194,7 +190,7 @@ private struct TaskHeadRow: View {
     }
 }
 
-/// "4 messages · 9 steps", centred between hairlines: what the fold hides. A tap opens the card.
+/// "4 messages", centred between hairlines: what the fold hides. A tap opens the card.
 private struct TaskFoldLine: View {
     let text: String
     let toggle: () -> Void

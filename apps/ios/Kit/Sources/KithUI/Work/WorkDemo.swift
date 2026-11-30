@@ -10,27 +10,33 @@ public final class WorkDemoHost: WorkHost, @unchecked Sendable {
 
 public enum WorkDemo {
     static let now = Int64(Date().timeIntervalSince1970 * 1000)
-    static let harbour = WorkItem.Project(id: "harbour", name: "Harbour app")
-    static let site = WorkItem.Project(id: "site", name: "Studio site")
+    static let harbour = WorkProject(id: "harbour", name: "Harbour app")
+    static let site = WorkProject(id: "site", name: "Studio site")
 
-    static func item(_ id: String, _ title: String, _ project: WorkItem.Project?, _ agents: [String], _ state: WorkState,
-                     _ line: String, minutes: Int64, waitingOn: String? = nil, doneWord: String? = nil) -> WorkItem {
-        let at = now - minutes * 60_000
-        return WorkItem(id: id, title: title, project: project, agents: agents, state: state, line: line,
-                        ask: state == .yourTurn ? .init(entryId: "e-\(id)", chat: agents.last ?? "mira") : nil,
-                        waitingOn: waitingOn, doneWord: doneWord, updatedAt: at, doneAt: state.isFinished ? at : nil)
+    static func topic(_ id: String, _ title: String, _ project: WorkProject?, _ agents: [String], ask: String? = nil,
+                      kind: WorkTopic.Kind = .thread, messages: Int = 8, minutes: Int64,
+                      stops: [WorkTopic.Stop] = []) -> WorkTopic {
+        WorkTopic(id: id, kind: kind, title: title, project: project, agents: agents,
+                  ask: ask.map { .init(text: $0, entryId: "e-\(id)", chat: agents.last ?? "mira") },
+                  kaiCount: 2, msgCount: messages, stops: stops, updatedAt: now - minutes * 60_000)
     }
 
     public static func answer() -> WorkAnswer {
-        WorkAnswer(items: [
-            item("w1", "Tide table update", harbour, ["otto", "mira"], .yourTurn, "Ship tonight or Monday?", minutes: 40),
-            item("w2", "Map zoom fix", harbour, ["otto"], .moving, "fixing the zoom limits", minutes: 6),
-            item("w3", "Ferry times", harbour, ["juno"], .waiting, "asked for the new timetable", minutes: 6_000, waitingOn: "the ferry office"),
-            item("w4", "Footer rename", harbour, ["otto"], .quiet, "Waiting for a second look", minutes: 3_000),
-            item("w5", "Intro copy", harbour, ["mira"], .done, "", minutes: 2_880, doneWord: "Merged"),
-            item("w6", "Launch reel", nil, ["juno"], .yourTurn, "Lo-fi or acoustic?", minutes: 12),
-            item("w7", "Gallery grid", site, ["mira"], .moving, "warming the colour", minutes: 20),
-        ], doneThisWeek: ["harbour": 3, "site": 1], earlier: ["harbour": 42], rev: 1)
+        WorkAnswer(sections: [
+            .init(project: harbour, topics: [
+                topic("w1", "Tide table update", harbour, ["otto", "mira"], ask: "Ship tonight or Monday?", minutes: 40),
+                topic("w2", "Map zoom fix", harbour, ["otto"], kind: .pr, messages: 14, minutes: 6,
+                      stops: [.init(n: 1, state: "merged"), .init(n: 2, state: "open")]),
+                topic("w3", "Ferry times", harbour, ["juno"], messages: 5, minutes: 6_000),
+                topic("w4", "Footer rename", harbour, ["otto"], messages: 3, minutes: 3_000),
+            ]),
+            .init(project: site, topics: [
+                topic("w5", "Gallery grid", site, ["mira"], minutes: 20),
+            ]),
+            .init(project: nil, topics: [
+                topic("w6", "Launch reel", nil, ["juno"], ask: "Lo-fi or acoustic?", messages: 4, minutes: 12),
+            ]),
+        ], counts: WorkCounts(agentRunsWithoutYou: 23, smallChats: 9), rev: 1)
     }
 
     @MainActor

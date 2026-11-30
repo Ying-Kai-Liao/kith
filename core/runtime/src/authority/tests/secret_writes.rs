@@ -27,7 +27,7 @@ fn world() -> Value {
     })
 }
 
-fn spec(rig: &Rig, dir: &str, name: &str, body: &Value) {
+pub(super) fn spec(rig: &Rig, dir: &str, name: &str, body: &Value) {
     let d = rig.machine_dir.path().join(dir).join("services");
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join(format!("{name}.json")), body.to_string()).unwrap();
@@ -65,7 +65,7 @@ fn seed(rig: &Rig, auth: &Value) {
     }
 }
 
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     let rig = Rig::new(&world());
     seed(&rig, &world());
     let layout = Layout::new(&crate::authority::revoke::Life::beside(&rig.c).machine);
@@ -103,7 +103,7 @@ fn rig() -> Rig {
     rig
 }
 
-fn set(profile: &str, vars: &[&str], grant: Option<&str>) -> Value {
+pub(super) fn set(profile: &str, vars: &[&str], grant: Option<&str>) -> Value {
     let mut p = json!({"profile": profile, "vars": vars, "viaSwitch": true, "dies": true});
     if let Some(g) = grant {
         p["grant"] = json!(g);
@@ -111,11 +111,11 @@ fn set(profile: &str, vars: &[&str], grant: Option<&str>) -> Value {
     p
 }
 
-fn grant(agents: &[&str], service: &str, profiles: &[&str]) -> Value {
+pub(super) fn grant(agents: &[&str], service: &str, profiles: &[&str]) -> Value {
     json!({"agents": agents, "service": service, "profiles": profiles, "viaSwitch": true, "dies": true})
 }
 
-fn died(ans: &Value) -> (String, i64) {
+pub(super) fn died(ans: &Value) -> (String, i64) {
     (
         ans["why"].as_str().unwrap().to_owned(),
         ans["died"].as_i64().unwrap(),
@@ -135,7 +135,11 @@ fn a_set_records_references_for_the_names_and_a_grant_when_asked() {
             &set("github/play", &["GITHUB_TOKEN"], Some("house")),
         )
         .unwrap();
-    assert_eq!(ans, json!({"ok": true}));
+    assert_eq!(ans["ok"], true);
+    assert_eq!(
+        ans["inc"], "0",
+        "a set that names no incarnation is the plain, legacy one"
+    );
     let t = rig.tables();
     assert_eq!(
         t["profiles"]["github/play"],
@@ -249,6 +253,9 @@ fn the_writers_need_viaswitch_a_switched_core_and_refuse_a_damaged_record_except
         "people.secretOwner",
         "people.secretShare",
         "people.secretBrowser",
+        "people.secretClose",
+        "people.secretDrop",
+        "people.secretReopen",
     ] {
         let e = rig.call(m, &p).unwrap_err();
         assert!(e.contains("needs viaSwitch"), "{m}: {e}");
@@ -351,6 +358,12 @@ fn a_grant_checks_the_person_the_prefix_and_marks_a_host_connectors_profile() {
 #[test]
 fn connect_refuses_a_grant_that_changed_since_it_looked() {
     let mut rig = rig();
+    // a connect picks an account that exists (a checked write never makes one)
+    rig.call(
+        "people.secretSet",
+        &set("github/play", &["GITHUB_TOKEN"], None),
+    )
+    .unwrap();
     let mut p = grant(&["house"], "github", &["github/play"]);
     p["ifHave"] = json!({"house": ["github/other"]});
     let (msg, code) = died(&rig.call("people.secretGrant", &p).unwrap());
@@ -570,7 +583,7 @@ fn a_helper_since_survives_the_core_and_comes_back() {
     );
 }
 
-fn via(mut p: Value) -> Value {
+pub(super) fn via(mut p: Value) -> Value {
     p["viaSwitch"] = json!(true);
     p["dies"] = json!(true);
     p

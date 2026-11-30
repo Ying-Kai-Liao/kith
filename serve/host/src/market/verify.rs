@@ -9,7 +9,32 @@ use tokio::{
     process::Command,
 };
 
+/// How far a check got, kept for the log line when it fails.
+struct Stage(std::sync::Mutex<&'static str>);
+
+impl Stage {
+    fn new(at: &'static str) -> Self {
+        Self(std::sync::Mutex::new(at))
+    }
+    fn set(&self, at: &'static str) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = at;
+    }
+    fn get(&self) -> &'static str {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Checks one connector; a failure is logged once with the stage it reached and the same text the client gets.
 pub async fn verify(store: &Store, id: &str, port: u16) -> Result<Value> {
+    let stage = Stage::new("preflight");
+    let result = check_connector(store, id, port, &stage).await;
+    if let Err(e) = &result {
+        tracing::warn!(connector = id, stage = stage.get(), "connector verify failed: {e}");
+    }
+    result
+}
+
+async fn check_connector(store: &Store, id: &str, port: u16, stage: &Stage) -> Result<Value> {
     if let Some(toolkit) = id.strip_prefix(super::composio::PREFIX) {
         let connections = super::composio::refresh(store).await?;
         if connections.iter().any(|c| c.toolkit == toolkit && c.active()) {
@@ -40,6 +65,7 @@ pub async fn verify(store: &Store, id: &str, port: u16) -> Result<Value> {
         command.args(["mcp", "remote", "--connector", id, "--port", &port.to_string()]);
         command
     };
+    stage.set("spawn");
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -63,6 +89,7 @@ pub async fn verify(store: &Store, id: &str, port: u16) -> Result<Value> {
             ),
             (2, "tools/list", json!({})),
         ] {
+            stage.set(if id == 1 { "initialize" } else { "tools-list" });
             let wire = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
             input.write_all(wire.as_bytes()).await?;
             input.flush().await?;
@@ -110,9 +137,12 @@ pub async fn verify(store: &Store, id: &str, port: u16) -> Result<Value> {
     let said = tail.text(&secrets);
     let with_tail = |msg: &str| if said.is_empty() { msg.to_owned() } else { format!("{msg}\n{said}") };
     match result {
-        Err(_) => bail!(with_tail(
-            "Connector setup timed out. The first start can take a few minutes while its image downloads; check the runtime and connection, then retry."
-        )),
+        Err(_) => {
+            stage.set("timeout");
+            bail!(with_tail(
+                "Connector setup timed out. The first start can take a few minutes while its image downloads; check the runtime and connection, then retry."
+            ))
+        }
         Ok(Err(e)) if e.is::<Exited>() => bail!(with_tail("Connector exited during setup.")),
         Ok(r) => r,
     }
@@ -129,3 +159,34 @@ impl std::fmt::Display for Exited {
 }
 
 impl std::error::Error for Exited {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::market::{Connector, add_connector};
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn a_failed_start_names_the_cause_and_never_a_secret() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let c = Connector {
+            id: String::new(),
+            name: "Fake".into(),
+            description: String::new(),
+            registry_name: None,
+            command: Some("sh".into()),
+            args: vec!["-c".into(), "echo auth failed for hunter2-token >&2; exit 1".into()],
+            env: BTreeMap::from([("TOKEN".to_owned(), "hunter2-token".to_owned())]),
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+        };
+        let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();
+        let stage = Stage::new("preflight");
+        let err = check_connector(&store, &id, 0, &stage).await.unwrap_err().to_string();
+        assert!(err.starts_with("Connector exited during setup."), "{err}");
+        assert!(err.contains("auth failed for ***"), "{err}");
+        assert!(!err.contains("hunter2"), "{err}");
+        assert_eq!(stage.get(), "initialize");
+    }
+}

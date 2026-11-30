@@ -1,128 +1,191 @@
 import Foundation
 
-/// What a piece of work is doing now. The host orders them yourTurn > moving > waiting > quiet; an item is only done or
-/// dropped when it was stored so (idle is never done). A state this app does not know reads as quiet.
-public enum WorkState: String, Sendable, Hashable {
-    case yourTurn, moving, waiting, quiet, done, dropped
+/// A project a topic belongs to.
+public struct WorkProject: Decodable, Sendable, Hashable {
+    public var id: String
+    public var name: String
 
-    /// Home lists only these three.
-    public var isOnHome: Bool { self == .yourTurn || self == .moving || self == .waiting }
-    public var isFinished: Bool { self == .done || self == .dropped }
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
-/// One item of Work (the host's `workItems`, owner only): a topic of a project that agents move along.
-public struct WorkItem: Decodable, Sendable, Hashable, Identifiable {
-    public struct Project: Decodable, Sendable, Hashable {
-        public var id: String
-        public var name: String
-
-        public init(id: String, name: String) {
-            self.id = id
-            self.name = name
-        }
+/// One topic of Work (the host's `workItems`, owner only): a thread, PR or schedule Kai wrote in.
+public struct WorkTopic: Decodable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Sendable, Hashable {
+        case thread, pr, schedule, small
     }
 
-    /// Where the item's open question lives, so a tap can land on it.
+    /// Where the topic's open question lives, so a tap can land on it.
     public struct Ask: Decodable, Sendable, Hashable {
+        public var text: String
         public var entryId: String
         public var chat: String
         public var thread: String?
 
-        public init(entryId: String, chat: String, thread: String? = nil) {
+        public init(text: String = "", entryId: String, chat: String, thread: String? = nil) {
+            self.text = text
             self.entryId = entryId
             self.chat = chat
             self.thread = thread
         }
+
+        private enum CodingKeys: String, CodingKey { case text, entryId, chat, thread }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+            entryId = try c.decode(String.self, forKey: .entryId)
+            chat = try c.decode(String.self, forKey: .chat)
+            thread = try? c.decodeIfPresent(String.self, forKey: .thread)
+        }
+    }
+
+    /// A step of a PR topic ("merged" when it landed).
+    public struct Stop: Decodable, Sendable, Hashable {
+        public var n: Int
+        public var title: String?
+        public var state: String?
+
+        public init(n: Int, title: String? = nil, state: String? = nil) {
+            self.n = n
+            self.title = title
+            self.state = state
+        }
     }
 
     public var id: String
+    public var kind: Kind
     public var title: String
-    public var project: Project?
+    public var project: WorkProject?
     /// Bot ids, last speaker last.
     public var agents: [String]
-    public var thumb: String?
-    public var state: WorkState
-    /// yourTurn: the ask's question; moving: what the agent is doing; waiting: who; done: the last sentence.
-    public var line: String
     public var ask: Ask?
-    public var waitingOn: String?
-    public var doneWord: String?
+    /// An ask older than the host's window: not shown, and the topic is not Your turn.
+    public var staleAsk: String?
+    public var kaiCount: Int
+    public var msgCount: Int
+    public var threadCount: Int
+    public var stops: [Stop]
     public var updatedAt: Int64
-    public var doneAt: Int64?
 
-    public init(id: String, title: String, project: Project? = nil, agents: [String] = [], thumb: String? = nil,
-                state: WorkState = .quiet, line: String = "", ask: Ask? = nil, waitingOn: String? = nil,
-                doneWord: String? = nil, updatedAt: Int64 = 0, doneAt: Int64? = nil) {
+    public var isYourTurn: Bool { ask != nil }
+    public var merged: Int { stops.filter { $0.state == "merged" }.count }
+
+    public init(id: String, kind: Kind = .thread, title: String, project: WorkProject? = nil, agents: [String] = [],
+                ask: Ask? = nil, staleAsk: String? = nil, kaiCount: Int = 0, msgCount: Int = 0, threadCount: Int = 1,
+                stops: [Stop] = [], updatedAt: Int64 = 0) {
         self.id = id
+        self.kind = kind
         self.title = title
         self.project = project
         self.agents = agents
-        self.thumb = thumb
-        self.state = state
-        self.line = line
         self.ask = ask
-        self.waitingOn = waitingOn
-        self.doneWord = doneWord
+        self.staleAsk = staleAsk
+        self.kaiCount = kaiCount
+        self.msgCount = msgCount
+        self.threadCount = threadCount
+        self.stops = stops
         self.updatedAt = updatedAt
-        self.doneAt = doneAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, project, agents, thumb, status, state, line, ask, waitingOn, doneWord, updatedAt, doneAt
+        case id, kind, title, project, agents, ask, staleAsk, kaiCount, msgCount, threadCount, stops, updatedAt
     }
 
-    /// Tolerant: a missing optional is nil, an unknown state is quiet; `status` finishes an item the state missed.
+    /// Tolerant: a missing optional is nil or zero, an unknown kind is a thread.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        project = try? c.decodeIfPresent(Project.self, forKey: .project)
+        kind = ((try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil).flatMap { Kind(rawValue: $0) } ?? .thread
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        project = try? c.decodeIfPresent(WorkProject.self, forKey: .project)
         agents = (try? c.decodeIfPresent([String].self, forKey: .agents)) ?? []
-        thumb = try? c.decodeIfPresent(String.self, forKey: .thumb)
-        let raw = try? c.decodeIfPresent(String.self, forKey: .state)
-        var parsed = raw.flatMap { WorkState(rawValue: $0) } ?? .quiet
-        if !parsed.isFinished, let status = try? c.decodeIfPresent(String.self, forKey: .status) {
-            if status == "done" { parsed = .done } else if status == "dropped" { parsed = .dropped }
-        }
-        state = parsed
-        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
         ask = try? c.decodeIfPresent(Ask.self, forKey: .ask)
-        waitingOn = try? c.decodeIfPresent(String.self, forKey: .waitingOn)
-        doneWord = try? c.decodeIfPresent(String.self, forKey: .doneWord)
+        staleAsk = try? c.decodeIfPresent(String.self, forKey: .staleAsk)
+        kaiCount = (try? c.decodeIfPresent(Int.self, forKey: .kaiCount)) ?? 0
+        msgCount = (try? c.decodeIfPresent(Int.self, forKey: .msgCount)) ?? 0
+        threadCount = (try? c.decodeIfPresent(Int.self, forKey: .threadCount)) ?? 1
+        stops = (try? c.decodeIfPresent([Stop].self, forKey: .stops)) ?? []
         updatedAt = (try? c.decodeIfPresent(Int64.self, forKey: .updatedAt)) ?? 0
-        doneAt = try? c.decodeIfPresent(Int64.self, forKey: .doneAt)
     }
 }
 
-/// `workItems`' answer: the items, how many were finished this week and how many are older than the list, per project
-/// id ("" for no project), and the host rev it was read at.
-public struct WorkAnswer: Decodable, Sendable {
-    public var items: [WorkItem]
-    public var doneThisWeek: [String: Int]
-    public var earlier: [String: Int]
-    public var rev: Int64
+/// What the host did not list: agent runs Kai never wrote in, and small chats.
+public struct WorkCounts: Decodable, Sendable, Hashable {
+    public var agentRunsWithoutYou: Int
+    public var smallChats: Int
 
-    public init(items: [WorkItem] = [], doneThisWeek: [String: Int] = [:], earlier: [String: Int] = [:], rev: Int64 = 0) {
-        self.items = items
-        self.doneThisWeek = doneThisWeek
-        self.earlier = earlier
-        self.rev = rev
+    public init(agentRunsWithoutYou: Int = 0, smallChats: Int = 0) {
+        self.agentRunsWithoutYou = agentRunsWithoutYou
+        self.smallChats = smallChats
     }
 
-    private enum CodingKeys: String, CodingKey { case items, doneThisWeek, earlier, rev }
+    private enum CodingKeys: String, CodingKey { case agentRunsWithoutYou, smallChats }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // One bad item costs only itself.
-        let raw = (try? c.decodeIfPresent([Lossy<WorkItem>].self, forKey: .items)) ?? []
-        items = raw.compactMap(\.value)
-        doneThisWeek = (try? c.decodeIfPresent([String: Int].self, forKey: .doneThisWeek)) ?? [:]
-        earlier = (try? c.decodeIfPresent([String: Int].self, forKey: .earlier)) ?? [:]
+        agentRunsWithoutYou = (try? c.decodeIfPresent(Int.self, forKey: .agentRunsWithoutYou)) ?? 0
+        smallChats = (try? c.decodeIfPresent(Int.self, forKey: .smallChats)) ?? 0
+    }
+}
+
+/// `workItems`' answer: a section per project (`project` nil for none), the counts left out, and the host rev.
+public struct WorkAnswer: Decodable, Sendable {
+    public struct Section: Decodable, Sendable {
+        public var project: WorkProject?
+        public var topics: [WorkTopic]
+
+        public init(project: WorkProject? = nil, topics: [WorkTopic] = []) {
+            self.project = project
+            self.topics = topics
+        }
+
+        private enum CodingKeys: String, CodingKey { case project, topics }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            project = try? c.decodeIfPresent(WorkProject.self, forKey: .project)
+            // One bad topic costs only itself.
+            let raw = (try? c.decodeIfPresent([Lossy<WorkTopic>].self, forKey: .topics)) ?? []
+            topics = raw.compactMap(\.value)
+        }
+    }
+
+    public var sections: [Section]
+    public var counts: WorkCounts
+    public var rev: Int64
+
+    public init(sections: [Section] = [], counts: WorkCounts = WorkCounts(), rev: Int64 = 0) {
+        self.sections = sections
+        self.counts = counts
+        self.rev = rev
+    }
+
+    private enum CodingKeys: String, CodingKey { case sections, counts, rev }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = (try? c.decodeIfPresent([Lossy<Section>].self, forKey: .sections)) ?? []
+        sections = raw.compactMap(\.value)
+        counts = (try? c.decodeIfPresent(WorkCounts.self, forKey: .counts)) ?? WorkCounts()
         rev = (try? c.decodeIfPresent(Int64.self, forKey: .rev)) ?? 0
     }
 
-    private struct Lossy<T: Decodable>: Decodable {
-        let value: T?
-        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    /// Every topic, each with its section's project when it names none.
+    var topics: [WorkTopic] {
+        sections.flatMap { section in
+            section.topics.map { t in
+                var t = t
+                if t.project == nil { t.project = section.project }
+                return t
+            }
+        }
     }
+}
+
+private struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }

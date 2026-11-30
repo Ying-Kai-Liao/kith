@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "719e0ecf133c00f54bd7eea7bf17aa1d0d951099b00ac7abf561f4198893c33e";
+pub const CONTRACT_SHA256: &str = "7b7989820ccb7a339538f482c9afa6ddaa17d8dae9b5356f8b593db73b968a4a";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1509,6 +1509,140 @@ pub struct FeedRoute {
     pub others: Vec<String>,
 }
 
+/// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatMessage {
+    pub msg_id: String,
+    pub contact_id: String,
+    pub epoch: i64,
+    pub sender_user_id: String,
+    pub mine: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub state: String,
+    pub sent_at: i64,
+    pub received_at: i64,
+}
+
+/// A device the other person added after the chat began, shown as 'Jasmine added a device: iPhone'.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatDevice {
+    pub key: String,
+    pub name: String,
+    pub platform: String,
+    pub added_at: i64,
+}
+
+/// One chat of the owner's: live or ended (endedBy as the cloud last said), the person it is with when that person has an account bound here (personId), whether the owner invited them (mine), the last message, how many of theirs are unread, and devices they added after the chat began.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatContact {
+    pub contact_id: String,
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_id: Option<String>,
+    pub live: bool,
+    pub mine: bool,
+    pub epoch: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PersonChatMessage>,
+    pub unread: i64,
+    pub devices_added: Vec<PersonChatDevice>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChats {
+    pub contacts: Vec<PersonChatContact>,
+}
+
+/// Messages oldest first; more is true when older ones remain (ask again with before = the first message's msgId).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatPage {
+    pub messages: Vec<PersonChatMessage>,
+    pub more: bool,
+}
+
+/// status is ok, or duplicate when this msgId was already sent and kept.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatSent {
+    pub msg_id: String,
+    pub status: String,
+    pub sent_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatReadThrough {
+    pub read_through: i64,
+}
+
+/// Where a person's chat contact with the owner stands, as this computer last pulled it from the cloud. live is false once the contact is removed (ended); paused is a live contact whose person is revoked (the chat stays, the agents are cut); removed is an ended contact. epoch is the contact epoch a remove names and pgen the pause generation a pause or resume names; revokePerson and unrevokePerson send them from here.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonContact {
+    pub user_id: String,
+    pub contact_id: String,
+    pub live: bool,
+    pub epoch: i64,
+    pub pgen: i64,
+    pub paused: bool,
+    pub removed: bool,
+}
+
+/// One device of an invited person, as this computer holds it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonDevice {
+    pub key: String,
+    pub name: String,
+    pub platform: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_at: Option<i64>,
+    pub connected: bool,
+}
+
+/// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedPerson {
+    pub person_id: String,
+    pub name: String,
+    pub agents: BTreeMap<String, String>,
+    pub everyone_agents: BTreeMap<String, String>,
+    pub projects: Vec<String>,
+    pub joined: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership_id: Option<String>,
+    pub open_invites: i64,
+    pub devices: Vec<PersonDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
+    pub auto_bots: bool,
+    pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<PersonContact>,
+}
+
+/// The invited people on this computer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedPeople {
+    pub people: Vec<ListedPerson>,
+}
+
 /// What `hello` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct HelloParams {}
@@ -2098,6 +2232,42 @@ pub struct FeedRouteParams {
     pub text: String,
 }
 
+/// What `personChats` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct PersonChatsParams {}
+
+/// What `personChatHistory` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatHistoryParams {
+    pub contact_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// What `personChatSend` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatSendParams {
+    pub contact_id: String,
+    pub text: String,
+    pub msg_id: String,
+}
+
+/// What `personChatRead` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonChatReadParams {
+    pub contact_id: String,
+    pub through: i64,
+}
+
+/// What `people` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct PeopleParams {}
+
 /// Each method's name, as called.
 pub mod method {
     /// The connection handshake; answered to a member or a bot without paths, addresses, backends or screen state, with the agents they hold.
@@ -2234,10 +2404,20 @@ pub mod method {
     pub const FEED_ASKS: &str = "feedAsks";
     /// Which agent the text fits best, for the Feed's box with no tag. A host from before the route package refuses it.
     pub const FEED_ROUTE: &str = "feedRoute";
+    /// The owner's person chats: each contact with its last message, unread count, live or ended, and devices the other person added after the chat began. Read from the history this computer keeps. A host from before person chats refuses it.
+    pub const PERSON_CHATS: &str = "personChats";
+    /// A page of a chat's history, oldest first: the newest limit messages (30 by default, at most 100), or those before the message `before`. A new phone of the owner's fills from this.
+    pub const PERSON_CHAT_HISTORY: &str = "personChatHistory";
+    /// Sends text to the contact from this computer, sealed to the contact's devices, and keeps it in the history once the cloud has it. msgId (pm_ and 22 letters or digits) is the app's own, so a retry is idempotent. Refused when the chat has ended.
+    pub const PERSON_CHAT_SEND: &str = "personChatSend";
+    /// Marks the chat read through a message's sentAt. It only moves forward.
+    pub const PERSON_CHAT_READ: &str = "personChatRead";
+    /// The invited people on this computer with what each holds, their devices and, since person chats, where their chat contact stands (`contact`: live, epoch, pgen, paused, removed). revokePerson takes a mode, `pause` (the default: the agents are cut, the chat stays) or `remove` (the contact ends too); unrevokePerson resumes a paused person or undoes a removal, whichever `contact` says.
+    pub const PEOPLE: &str = "people";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_READ, method::PEOPLE];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM];
@@ -2357,6 +2537,17 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Stories", fields: &[("stories", "[Story]")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedAsks", fields: &[("asks", "[Entry]"), ("rev", "int"), ("more", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("addedAt", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatContact", fields: &[("contactId", "string"), ("userId", "string"), ("personId", "string?"), ("live", "bool"), ("mine", "bool"), ("epoch", "int"), ("endedBy", "string?"), ("lastMessage", "PersonChatMessage?"), ("unread", "int"), ("devicesAdded", "[PersonChatDevice]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChats", fields: &[("contacts", "[PersonChatContact]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatPage", fields: &[("messages", "[PersonChatMessage]"), ("more", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatSent", fields: &[("msgId", "string"), ("status", "string"), ("sentAt", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatReadThrough", fields: &[("readThrough", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonContact", fields: &[("userId", "string"), ("contactId", "string"), ("live", "bool"), ("epoch", "int"), ("pgen", "int"), ("paused", "bool"), ("removed", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("lastSeenAt", "int?"), ("connected", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ListedPerson", fields: &[("personId", "string"), ("name", "string"), ("agents", "{string}"), ("everyoneAgents", "{string}"), ("projects", "[string]"), ("joined", "bool"), ("userId", "string?"), ("membershipId", "string?"), ("openInvites", "int"), ("devices", "[PersonDevice]"), ("createdAt", "int?"), ("autoBots", "bool"), ("revoked", "bool"), ("undoNote", "string?"), ("contact", "PersonContact?")], may_omit: &["contact"] },
+        crate::check::TypeSchema { name: "ListedPeople", fields: &[("people", "[ListedPerson]")], may_omit: &[] },
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StartChatParams", fields: &[("agent", "string")], may_omit: &[] },
@@ -2424,6 +2615,11 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "StoriesParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedAsksParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRouteParams", fields: &[("text", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatsParams", fields: &[], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatHistoryParams", fields: &[("contactId", "string"), ("before", "string?"), ("limit", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatSendParams", fields: &[("contactId", "string"), ("text", "string"), ("msgId", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonChatReadParams", fields: &[("contactId", "string"), ("through", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PeopleParams", fields: &[], may_omit: &[] },
     ],
     methods: &[
         crate::check::MethodSchema { name: "hello", who: &["member", "bot", "botPending"], params: "HelloParams", result: "Hello" },
@@ -2493,6 +2689,11 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "stories", who: &["owner"], params: "StoriesParams", result: "Stories" },
         crate::check::MethodSchema { name: "feedAsks", who: &["owner"], params: "FeedAsksParams", result: "FeedAsks" },
         crate::check::MethodSchema { name: "feedRoute", who: &["owner"], params: "FeedRouteParams", result: "FeedRoute" },
+        crate::check::MethodSchema { name: "personChats", who: &["owner"], params: "PersonChatsParams", result: "PersonChats" },
+        crate::check::MethodSchema { name: "personChatHistory", who: &["owner"], params: "PersonChatHistoryParams", result: "PersonChatPage" },
+        crate::check::MethodSchema { name: "personChatSend", who: &["owner"], params: "PersonChatSendParams", result: "PersonChatSent" },
+        crate::check::MethodSchema { name: "personChatRead", who: &["owner"], params: "PersonChatReadParams", result: "PersonChatReadThrough" },
+        crate::check::MethodSchema { name: "people", who: &["owner"], params: "PeopleParams", result: "ListedPeople" },
     ],
 };
 
@@ -2579,6 +2780,17 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Stories" => serde_json::from_value::<Stories>(value).map(drop),
         "FeedAsks" => serde_json::from_value::<FeedAsks>(value).map(drop),
         "FeedRoute" => serde_json::from_value::<FeedRoute>(value).map(drop),
+        "PersonChatMessage" => serde_json::from_value::<PersonChatMessage>(value).map(drop),
+        "PersonChatDevice" => serde_json::from_value::<PersonChatDevice>(value).map(drop),
+        "PersonChatContact" => serde_json::from_value::<PersonChatContact>(value).map(drop),
+        "PersonChats" => serde_json::from_value::<PersonChats>(value).map(drop),
+        "PersonChatPage" => serde_json::from_value::<PersonChatPage>(value).map(drop),
+        "PersonChatSent" => serde_json::from_value::<PersonChatSent>(value).map(drop),
+        "PersonChatReadThrough" => serde_json::from_value::<PersonChatReadThrough>(value).map(drop),
+        "PersonContact" => serde_json::from_value::<PersonContact>(value).map(drop),
+        "PersonDevice" => serde_json::from_value::<PersonDevice>(value).map(drop),
+        "ListedPerson" => serde_json::from_value::<ListedPerson>(value).map(drop),
+        "ListedPeople" => serde_json::from_value::<ListedPeople>(value).map(drop),
         "HelloParams" => serde_json::from_value::<HelloParams>(value).map(drop),
         "KithInfoParams" => serde_json::from_value::<KithInfoParams>(value).map(drop),
         "StartChatParams" => serde_json::from_value::<StartChatParams>(value).map(drop),
@@ -2646,6 +2858,11 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "StoriesParams" => serde_json::from_value::<StoriesParams>(value).map(drop),
         "FeedAsksParams" => serde_json::from_value::<FeedAsksParams>(value).map(drop),
         "FeedRouteParams" => serde_json::from_value::<FeedRouteParams>(value).map(drop),
+        "PersonChatsParams" => serde_json::from_value::<PersonChatsParams>(value).map(drop),
+        "PersonChatHistoryParams" => serde_json::from_value::<PersonChatHistoryParams>(value).map(drop),
+        "PersonChatSendParams" => serde_json::from_value::<PersonChatSendParams>(value).map(drop),
+        "PersonChatReadParams" => serde_json::from_value::<PersonChatReadParams>(value).map(drop),
+        "PeopleParams" => serde_json::from_value::<PeopleParams>(value).map(drop),
         _ => return None,
     })
 }

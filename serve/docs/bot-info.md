@@ -42,6 +42,8 @@ Passed through as is: read the keys you know and ignore the rest. Only `memory.d
 ```
 
 Values to know: `schedules[].source` says where a job comes from (`kith` = kith-sched, `launchd` = the agent's own LaunchAgent, whose `id` is its Label and `last_status` is always null); apps may ignore it.
+A job on the core with no cron (interval, once, a hook) has `cron: null` and a `trigger` object; `tz`, `name`, `timeout` and `hook` (an opaque id, never a key) appear when set; plain cron jobs have none of these.
+
 Also: `schedules[].last_status` is `"running"`, `"done"` or null on the files; once the schedules are the core's it is the core's word for the newest run (`running`, `queued`, `done`, `failed`, `cancelled`) or null, and `package.version`
 is a fingerprint hash such as `393def5f55`, not a semver number. `errors` names the parts kith could not read (for example `cost`), so a page can say so instead of showing nothing.
 
@@ -99,6 +101,20 @@ Same answer and errors as `kithSetPermission`. The Schedule card's buttons for o
 `KITH_PERSON` set to the job's person (its `person` in `info.schedules`, read fresh; none is the owner), so kith-sched
 stays the only writer of jobs.json and its own rule for `run` holds. A job `info.schedules` doesn't list is a 400.
 The owner's only: no member contract lists it.
+
+## `kithSchedules {}` or `{ refresh: true }`
+
+Every kith agent's schedules in one call (the You > Routines page). Owner only. Fans `kithInfo`'s read (same 30 s
+cache, one run per agent at a time; `refresh` forces a fresh read of each) over every live kith bot; a group, a bot
+that is not a kith agent and one whose agent kith no longer lists add nothing.
+
+```json
+{ "schedules": [ { /* an entry of that agent's info.schedules, as is */, "agent": "personal", "botId": "..." } ],
+  "errors": { "<botId>": "reason" }, "fetchedAt": 1764500000000 }
+```
+
+Sorted by agent, then job id. `errors` names a bot whose info failed or whose info has `errors.schedules` (`{}` when
+none); `fetchedAt` is the oldest read. Pause, resume, run and remove stay `kithSchedule`.
 
 Calls: an app sends `send { ..., via: "call" }` for a message spoken in a call (an older host ignores it, an older
 app never sends it). The host adds a short voice note to that turn's prompt (spoken sentences, no markdown, send files

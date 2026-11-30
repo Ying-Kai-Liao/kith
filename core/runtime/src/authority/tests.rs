@@ -28,6 +28,8 @@ mod revoke;
 mod router;
 mod runs;
 #[cfg(unix)]
+mod secret_accounts;
+#[cfg(unix)]
 mod secret_writes;
 mod writes;
 

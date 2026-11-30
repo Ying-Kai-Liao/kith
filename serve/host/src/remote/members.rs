@@ -8,7 +8,7 @@ use crate::LockExt;
 use crate::hub::Hub;
 use crate::store::{Membership, Store, now_ms};
 use anyhow::{Context, Result};
-use kith_wire::cloud::path;
+use kith_wire::cloud::{HostContact, path};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
@@ -20,20 +20,24 @@ const PENDING_REVOKES: &str = "membership_revokes";
 /// One active membership of `GET /v1/host/state`: the cloud contract's `Membership`.
 pub use kith_wire::cloud::Membership as Listed;
 
-/// Applies the cloud's membership list. `None` (an older cloud that doesn't list them) changes nothing. Never fails
-/// the pull: a problem is logged and the next pull tries again.
-pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>) {
+/// Applies the cloud's membership list. `None` (an older cloud that doesn't list them) changes nothing. A problem with
+/// the list is logged and the next pull tries again; a binding that could not be stamped with its contact's epoch fails
+/// the pull, so this host stays out of sync instead of serving a lend it cannot date against the contact's base.
+pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>) -> Result<()> {
     let bin = account::bin().await;
     if let Some(listed) = listed
         && let Err(e) = apply(hub, bin.as_deref(), listed, owner_uid).await
     {
         tracing::warn!(error = format!("{e:#}"), "couldn't apply the cloud's memberships");
     }
+    // Every pass, even from a cloud that lists no memberships: a binding made under no epoch (new, or from before
+    // contacts) takes its contact's current one, which `apply_revoked_and_contacts` has just written (§4.1).
+    hub.store.stamp_memberships().context("couldn't stamp account bindings with their contact's epoch")?;
     // Every pass, whatever changed (or whether the cloud lists memberships at all): a request of a person with no
     // membership here is dead.
     super::cloud::deny_without_membership(hub).await;
     if listed.is_none() {
-        return;
+        return Ok(());
     }
     if let Some(bin) = bin.as_deref() {
         forget_removed(hub, bin).await;
@@ -42,6 +46,7 @@ pub async fn sync(hub: &Hub, listed: Option<&[Listed]>, owner_uid: Option<&str>)
     if let Err(e) = hub.store.audit_prune(now_ms()) {
         tracing::warn!(error = format!("{e:#}"), "couldn't prune the audit log");
     }
+    Ok(())
 }
 
 /// A person removed while revoked (kith-auth `--rm`, or the owner dropping them from the list) no longer exists to be
@@ -350,6 +355,62 @@ pub async fn apply_revoked(hub: &Hub, bin: Option<&Path>, listed: Option<&[Strin
         return Err(e);
     }
     Ok(out)
+}
+
+/// The accounts to hold revoked: what the cloud lists as revoked, plus every account whose contact with the owner has
+/// ended. Today the two agree (an ended contact always has its revocation row, C-R); the union keeps this Mac right if a
+/// contact ever ends another way (an account deleted). Only the owner's OWN contacts count (the owner invited the other
+/// account): a contact the other person made with the owner is hers, and her ending it is not the owner revoking her
+/// agents' access, which is what the union applies. A contact the cloud doesn't say it of (`mine` absent) is the
+/// owner's, as before. `None` when the cloud lists no revoked accounts (one that predates revoking): nothing is changed
+/// then.
+pub fn effective_revoked(listed: Option<&[String]>, contacts: Option<&[HostContact]>) -> Option<Vec<String>> {
+    let mut all = listed?.to_vec();
+    for c in contacts.unwrap_or_default().iter().filter(|c| !c.live && c.mine.unwrap_or(true)) {
+        if !all.contains(&c.user_id) {
+            all.push(c.user_id.clone());
+        }
+    }
+    Some(all)
+}
+
+/// What a pull applies of the owner's access before it lets the sync lease renew (§4.1): the contacts are mirrored, then
+/// an ended contact is a revoke like one the cloud lists, and a binding made before the base of its live contact ends.
+/// An error fails the whole pull, so this host stays out of sync rather than serve on a contact it could not apply.
+/// `contacts` is `None` from a cloud that predates them: the revoke list alone applies, as it always did.
+pub async fn apply_revoked_and_contacts(
+    hub: &Hub,
+    bin: Option<&Path>,
+    listed: Option<&[String]>,
+    contacts: Option<&[HostContact]>,
+) -> Result<Revoked> {
+    if let Some(contacts) = contacts {
+        hub.store.put_contacts(contacts).context("couldn't keep the cloud's contacts")?;
+    }
+    let effective = effective_revoked(listed, contacts);
+    let mut out = apply_revoked(hub, bin, effective.as_deref()).await?;
+    if contacts.is_some() {
+        end_below_base(hub, bin, &mut out).await?;
+    }
+    Ok(out)
+}
+
+/// A binding made under an epoch before the base of its live contact is a lend of an earlier start: it ends as a gone
+/// membership does. Unreachable while a contact only comes back by undo (which keeps the base), but it is the rule the
+/// model checked.
+async fn end_below_base(hub: &Hub, bin: Option<&Path>, out: &mut Revoked) -> Result<()> {
+    for m in hub.store.memberships_below_base()? {
+        tracing::info!(person = m.person_id, "a lend of an earlier start of the contact ends");
+        hub.store.remove_membership(&m.membership_id)?;
+        if let Err(e) = end_access(hub, bin, &m.person_id).await {
+            // The ones revoked before this failure are cut off now, as `apply_revoked` does for a later person failing.
+            for person in std::mem::take(&mut out.cut) {
+                crate::api::people::cut_off_held(hub, &person).await;
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 /// The people [`apply_revoked`] changed here.
