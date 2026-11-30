@@ -116,8 +116,20 @@ pub fn secret_values<'a>(env: impl IntoIterator<Item = &'a String>, args: &[Stri
         if let Some(v) = inline.or(flagged.then_some(a.as_str())).and_then(|a| a.split_once('=')) {
             out.push(v.1.to_owned());
         }
+        // A secret input filled into `--api-key VALUE` or `--api-key=VALUE`: the stored connector keeps no
+        // per-input secret mark, so the flag's name is what says the value is one.
+        if let Some((_, v)) = a.split_once('=').filter(|(f, _)| f.starts_with('-') && credential_flag(f)) {
+            out.push(v.to_owned());
+        } else if i > 0 && args[i - 1].starts_with('-') && !args[i - 1].contains('=') && credential_flag(&args[i - 1]) {
+            out.push(a.clone());
+        }
     }
     out
+}
+
+fn credential_flag(flag: &str) -> bool {
+    let flag = flag.to_ascii_lowercase();
+    ["key", "token", "secret", "password", "passwd", "auth", "credential"].iter().any(|w| flag.contains(w))
 }
 
 #[cfg(test)]
@@ -140,6 +152,17 @@ mod tests {
         assert!(check("docker", there, up).await.is_ok());
         // Only Docker has a daemon to ask.
         assert!(check("npx", there, down).await.is_ok());
+    }
+
+    #[test]
+    fn a_secret_given_as_a_flag_value_is_masked_whichever_way_it_is_written() {
+        let args: Vec<String> =
+            ["--api-key", "SECRETVALUE", "--token=OTHERSECRET", "--port", "8085"].map(String::from).to_vec();
+        let secrets = secret_values(&[], &args);
+        let echoed = "bad args: --api-key SECRETVALUE --token=OTHERSECRET --port 8085";
+        let shown = redact(echoed, &secrets);
+        assert!(!shown.contains("SECRETVALUE") && !shown.contains("OTHERSECRET"), "{shown}");
+        assert!(shown.contains("8085"));
     }
 
     #[test]
