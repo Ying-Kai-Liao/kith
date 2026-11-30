@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 21;
+const SCHEMA: i64 = 22;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -42,6 +42,9 @@ const SCHEMA: i64 = 21;
 /// 20: the rooms an invite names (`invite_rooms`, with a done mark per room), so the cloud's invite format stays as it was.
 /// 21: the owner's Feed (`posts`, designs/2026-11-24-app-to-design/phase2-feed): one row per fold key, written only by
 /// `Store::put_post`; and `entries_kind_at`, for the stories row.
+/// 22: person chats (designs/2026-11-24-app-to-design/phase4a-build §4.1): the cloud's contacts as last pulled
+/// (`pc_contacts`), the contact epoch an account binding was made under (`memberships.contact_epoch`, and the same on
+/// `suspended_memberships`), and the history tables the person-chat package fills (`pc_messages`, `pc_read`).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -86,7 +89,41 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_18(c)?;
     migrate_19(c)?;
     migrate_20(c)?;
-    migrate_21(c)
+    migrate_21(c)?;
+    migrate_22(c)
+}
+
+/// Adds `column` to `table` unless it is there: steps from 13 on run again, so an `ALTER` must not fail the second time.
+fn add_column(c: &Connection, table: &str, column: &str, ty: &str) -> Result<()> {
+    let has: i64 =
+        c.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"), [], |r| {
+            r.get(0)
+        })?;
+    if has == 0 {
+        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
+    }
+    Ok(())
+}
+
+fn migrate_22(c: &Connection) -> Result<()> {
+    // NULL epoch: a binding made before contacts, taken as the contact's current epoch at its first sync.
+    add_column(c, "memberships", "contact_epoch", "INTEGER")?;
+    add_column(c, "suspended_memberships", "contact_epoch", "INTEGER")?;
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS pc_contacts(
+            user_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, epoch INTEGER NOT NULL, base INTEGER NOT NULL,
+            live INTEGER NOT NULL, pgen INTEGER NOT NULL DEFAULT 0, ended_by TEXT, pulled_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS pc_messages(
+            msg_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, epoch INTEGER NOT NULL, sender_user_id TEXT NOT NULL,
+            sender_key TEXT NOT NULL, sender_device TEXT, plaintext TEXT NOT NULL, sent_at INTEGER NOT NULL,
+            received_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'ok');
+         CREATE INDEX IF NOT EXISTS pc_messages_contact ON pc_messages(contact_id, sent_at);
+         CREATE TABLE IF NOT EXISTS pc_read(contact_id TEXT PRIMARY KEY, read_through INTEGER NOT NULL DEFAULT 0);
+         INSERT INTO kv(k, v) VALUES('schema', '22') ON CONFLICT(k) DO UPDATE SET v = '22';
+         COMMIT;",
+    )?;
+    Ok(())
 }
 
 fn migrate_21(c: &Connection) -> Result<()> {
@@ -489,7 +526,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -510,7 +547,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -533,7 +570,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -553,11 +590,51 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("21"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty(), "reopening keeps the new table");
+    }
+
+    #[test]
+    fn schema_twenty_two_adds_the_contact_epoch_and_the_contact_tables_and_runs_again_harmlessly() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let s = Store::open(&db).unwrap();
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch(
+                "DROP TABLE pc_contacts; DROP TABLE pc_messages; DROP TABLE pc_read;
+                 ALTER TABLE memberships DROP COLUMN contact_epoch;
+                 ALTER TABLE suspended_memberships DROP COLUMN contact_epoch;
+                 INSERT INTO memberships VALUES('m1', 'user_a', 'sam', 'i1', 1);
+                 UPDATE kv SET v = '21' WHERE k = 'schema';",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
+        assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
+        // A repeat of the step (the version set back) leaves the columns and tables as they are.
+        drop(s);
+        Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("22"));
+        assert_eq!(s.contacts().unwrap(), vec![]);
+        let c = Connection::open(&db).unwrap();
+        for table in ["suspended_memberships", "memberships"] {
+            let n: i64 = c
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = 'contact_epoch'"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "{table}");
+        }
     }
 }
