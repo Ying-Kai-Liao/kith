@@ -332,7 +332,7 @@ pub fn run(c: &Ctx, verb: &str, args: &[String]) -> Outcome {
 
 fn usage(verb: &str) -> String {
     if verb == "resolve" {
-        "usage: kith kernel secrets resolve <agent> [--person ID] [--via AGENT] [--take-once] [--json]".to_owned()
+        "usage: kith kernel secrets resolve <agent> [--person ID] [--via AGENT] [--room ROOM] [--take-once] [--json]".to_owned()
     } else {
         "usage: kith kernel secrets may <id> <agent> [--via AGENT] [--once]".to_owned()
     }
@@ -371,6 +371,7 @@ fn command(c: &Ctx, verb: &str, args: &[String]) -> R<Outcome> {
         }
         match a.as_str() {
             "--via" | "--person" => skip = true,
+            "--room" if resolve => skip = true,
             "--take-once" | "--json" if resolve => {}
             "--once" if !resolve => {}
             f if f.starts_with('-') && f != "-" => {
@@ -392,7 +393,7 @@ fn command(c: &Ctx, verb: &str, args: &[String]) -> R<Outcome> {
         .map(String::as_str)
         .filter(|a| !matches!(*a, "--take-once" | "--once") && (!resolve || *a != "--json"));
     while let Some(a) = it.next() {
-        if matches!(a, "--via" | "--person") {
+        if matches!(a, "--via" | "--person" | "--room") {
             opts.insert(a, it.next().unwrap_or_default().to_owned());
         } else {
             rest.push(a);
@@ -413,7 +414,8 @@ fn command(c: &Ctx, verb: &str, args: &[String]) -> R<Outcome> {
                 .get("--person")
                 .filter(|p| !p.is_empty())
                 .or(c.person.as_ref());
-            return authority.resolve(rest[0], person.map(String::as_str), via, once);
+            let room = opts.get("--room").filter(|r| !r.is_empty());
+            return authority.resolve(rest[0], person.map(String::as_str), via, once, room.map(String::as_str));
         }
         return Err(Die {
             msg: format!("{verb}: see kith-auth --help"),
@@ -434,7 +436,10 @@ fn command(c: &Ctx, verb: &str, args: &[String]) -> R<Outcome> {
             .filter(|p| !p.is_empty())
             .cloned()
             .unwrap_or_else(|| rules.acting());
-        let mut res = rules.resolve(agent, &person, via, false)?;
+        let mut res = match opts.get("--room").filter(|r| !r.is_empty()) {
+            Some(room) => rules.resolve_room(agent, &person, room, via, false)?,
+            None => rules.resolve(agent, &person, via, false)?,
+        };
         let held = rules.bridge_held(&person);
         // not while held: bin/kith asks again until in sync, and the once goes to the launch that runs
         if once && via.is_some() && res["allowed"] == Value::Bool(false) && !held {

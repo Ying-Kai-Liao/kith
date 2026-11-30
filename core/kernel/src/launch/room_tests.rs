@@ -297,3 +297,87 @@ fn the_launch_of_a_room_person_refuses_before_asking_anyone_when_it_has_no_room_
         "{stranger:?}"
     );
 }
+
+// ---- a seated person who lacks the agent (`resolve --room`'s answer, see access/rules/room.rs)
+
+/// What `resolve --room` says of a seated person who is not on the agent: refused, and the reader answer under `room`.
+fn lacking(id: &str, drop: bool) -> Value {
+    json!({"person": id, "owner": false, "allowed": false, "held": false, "why": format!("{id} may not use scout"),
+           "room": {"granted": false, "drop": drop, "reader": {"preset": "guest", "mode": "default", "deny": [],
+               "model": "", "env": {}, "helpers": [], "budget": "", "budget_agent": null, "trusted": false,
+               "access": {"read": [], "write": [], "domains": []}, "doors": [], "jobs": []}}})
+}
+
+/// The same person with the agent given in this room: allowed, as the reader.
+fn given(id: &str) -> Value {
+    let mut a = lacking(id, false);
+    let reader = a["room"]["reader"].clone();
+    a.as_object_mut().unwrap().extend(reader.as_object().unwrap().clone());
+    a["allowed"] = json!(true);
+    a["room"]["granted"] = json!(true);
+    a
+}
+
+#[test]
+fn the_owners_turn_keeps_their_level_under_keep() {
+    // alone with someone who lacks the agent: the owner's level shaped as a room's, never the owner's own answer
+    let g = room_grant_in("scout", &[lacking("jas", false)], "").unwrap();
+    assert_eq!(g.mode, "acceptEdits");
+    assert!(g.trusted && g.env.is_empty() && g.jobs.is_empty() && g.doors.is_empty());
+    assert!(g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty());
+    // with a person who has the agent, only theirs narrows, and the one who lacks it adds nothing
+    let sam = guest("sam", "default", &["WebFetch"], &["h"], &["/p"], &[], &["a.com"]);
+    let g = room_grant_in("scout", &[lacking("jas", false), sam.clone()], "").unwrap();
+    let alone = room_grant("scout", &[sam]).unwrap();
+    assert_eq!((g.mode.as_str(), &g.deny, &g.read), (alone.mode.as_str(), &alone.deny, &alone.read));
+    // no job or door is listed while someone is left out of the meet: a door start asks her too
+    assert!(g.jobs.is_empty() && g.doors.is_empty());
+    assert!(!alone.jobs.is_empty() && !alone.doors.is_empty());
+}
+
+#[test]
+fn the_owners_turn_drops_to_theirs_under_drop() {
+    let sam = guest("sam", "acceptEdits", &[], &["h"], &["/p"], &["/p/w"], &["a.com"]);
+    let g = room_grant_in("scout", &[lacking("jas", true), sam], "").unwrap();
+    assert_eq!(g.mode, "default");
+    assert!(!g.trusted);
+    assert!(g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty() && g.domains.is_empty());
+    assert!(g.jobs.is_empty() && g.doors.is_empty() && g.env.is_empty());
+    let g = room_grant_in("scout", &[lacking("jas", true)], "").unwrap();
+    assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
+}
+
+#[test]
+fn her_own_turn_needs_the_grant_and_is_narrowed_with_it() {
+    let err = room_grant_in("scout", &[lacking("jas", false)], "jas").unwrap_err();
+    assert!(err.to_string().contains("not given this agent in this room"), "{err}");
+    // even when someone else who has the agent is seated
+    let sam = guest("sam", "acceptEdits", &[], &[], &[], &[], &[]);
+    assert!(room_grant_in("scout", &[sam.clone(), lacking("jas", true)], "jas").is_err());
+    // with the grant: allowed, as the reader, together with the others
+    let g = room_grant_in("scout", &[sam.clone(), given("jas")], "jas").unwrap();
+    assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
+    assert!(g.jobs.is_empty() && g.doors.is_empty() && g.read.is_empty());
+    // a turn another person started narrows by her reader answer too, whatever the setting
+    let g = room_grant_in("scout", &[sam, lacking("jas", false)], "sam").unwrap();
+    assert_eq!(g.mode, "default");
+    // a granted person alone: the reader
+    let g = room_grant_in("scout", &[given("jas")], "").unwrap();
+    assert_eq!(g.mode, "default");
+}
+
+#[test]
+fn revoked_held_and_unreadable_people_still_refuse_the_room() {
+    let mut revoked = lacking("jas", false);
+    revoked.as_object_mut().unwrap().remove("room"); // resolve --room leaves a revoked person's refusal as it is
+    revoked["why"] = json!("jas's access was removed");
+    for author in ["", "jas", "sam"] {
+        assert!(room_grant_in("scout", &[revoked.clone()], author).is_err());
+        let mut held = lacking("jas", false);
+        held["held"] = json!(true);
+        assert!(room_grant_in("scout", &[held], author).is_err());
+        let mut broken = lacking("jas", true);
+        broken["room"]["reader"] = json!("nope");
+        assert!(room_grant_in("scout", &[broken], author).is_err());
+    }
+}

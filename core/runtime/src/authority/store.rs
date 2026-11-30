@@ -455,6 +455,20 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
             )?;
         }
     }
+    for key in super::ROOM_KEYS {
+        match (before.get(*key), after.get(*key)) {
+            (a, b) if a == b => {}
+            (_, Some(kept)) => {
+                conn.execute(
+                    "INSERT OR REPLACE INTO authority_settings (key, value) VALUES (?1, ?2)",
+                    params![key, kept.to_string()],
+                )?;
+            }
+            (_, None) => {
+                conn.execute("DELETE FROM authority_settings WHERE key = ?1", [key])?;
+            }
+        }
+    }
     Ok(())
 }
 

@@ -214,6 +214,12 @@ pub(super) const ROWS: &[Method] = &[
                 &["--via"],
                 "The agent whose membership the run rides on (a helper call).",
             ),
+            flag(
+                "room",
+                "string",
+                &["--room"],
+                "A group room the person sits in: one who is not on the agent is answered as the room's reader when the owner gave them the agent there (`people.roomGrant`), else refused with `room.reader` for a turn the owner started.",
+            ),
             sw(
                 "takeOnce",
                 &["--take-once"],
@@ -485,6 +491,34 @@ pub(super) const ROWS: &[Method] = &[
             VIA,
         ],
         &["people", "agent-access"],
+    ),
+    people(
+        "people.roomGrant",
+        "Let a person use an agent in one group room (or, with --rm, no longer): they may start a turn of it there, answered as the room's reader, and get nothing of it anywhere else. Owner only; a revoke of the person ends it at once and an undo gives it back. Adding twice and removing what is not there change nothing; the owner and a bot are refused.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("person", "string", true, "The person."),
+            pos("room", "string", true, "The room."),
+            sw("remove", &["--rm"], "No longer."),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "room-grant"],
+    ),
+    people(
+        "people.agentGroups",
+        "What the owner's turn of an agent does in a group with someone who lacks the agent: `keep` (the default) runs it at the owner's level, shaped as a room's turn, `drop` narrows it to the room's reader answer. With no value, says what it is now. Owner only.",
+        &[
+            pos("agent", "string", true, "The agent."),
+            pos("value", "string", false, "`keep` or `drop`."),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "agent-groups"],
     ),
     people(
         "people.budgets",

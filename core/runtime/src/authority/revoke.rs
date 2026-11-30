@@ -479,6 +479,7 @@ pub(crate) fn person_rename(
             o.insert("bot_of".to_owned(), new.into());
         }
     }
+    super::rooms::rename(auth, old, new);
     for rows in table(auth, "members").values_mut() {
         let Some(rows) = rows.as_object_mut() else {
             continue;
