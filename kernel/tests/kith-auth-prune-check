@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# kith-auth-prune-check — `kith-auth connectors prune [--json]`: takes back the grants of host connectors that are gone, and only
+# when the host's catalog was read. Throwaway HOME and auth.json; the host's list is faked.
+#
+#   kernel/tests/kith-auth-prune-check     a second or two; prints each check, exits 1 when one fails
+set -uo pipefail
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-auth-prune-check.XXXXXX")
+T=$(cd "$T" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+export HOME=$T/home KITH_HOME=$T/kith KITH_AUTH=$T/auth.json KITH_STATE=$T/kith/state
+unset KITH_PERSON KITH_AGENT HQ_HOME HQ_STATE KITH_PROJECT
+mkdir -p "$HOME" "$KITH_STATE/services"
+echo '{"connector": {"id": "present"}}' > "$KITH_STATE/services/present.json"
+echo '{"description": "the owner wrote this"}' > "$KITH_STATE/services/ownerfile.json"
+# gone: no file, not in the catalog. present: has a file. listed: no file but the host lists it (a mirror not yet written).
+cat > "$T/seed.json" <<'J'
+{"profiles": {"gone/host": {"store": "host"}, "present/host": {"store": "host"}, "listed/host": {"store": "host"},
+              "mixed/host": {"store": "host"}, "mixed/key": {"KEY": "x"}, "keyed/main": {"KEY": "x"}},
+ "grants": {"echo": {"gone": "gone/host", "present": "present/host", "listed": "listed/host", "keyed": "keyed/main",
+                     "mixed": ["mixed/host", "mixed/key"]},
+            "echo@jo": {"gone": "gone/host"},
+            "oldbot": {"gone": "gone/host"}},
+ "env": {}, "people": {}, "presets": {}}
+J
+
+cat > "$T/run.py" <<'PY'
+import importlib.machinery, importlib.util, os, sys
+kernel, mode = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('kith_auth', os.path.join(kernel, 'bin', 'kith-auth'))
+ka = importlib.util.module_from_spec(importlib.util.spec_from_loader('kith_auth', loader))
+loader.exec_module(ka)
+ka.time.sleep = lambda s: None
+def fake(method, body):
+    if mode == 'down':
+        return None, 'kith serve is not reachable (URLError)'
+    return {'items': [{'id': 'present'}, {'id': 'listed'}]}, None
+ka.host_call = fake
+ka.main(['connectors', 'prune'] + sys.argv[3:])
+PY
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+prune() { python3 -I "$T/run.py" "$KERNEL" "$@"; }
+grants() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d["grants"], sort_keys=True))' "$KITH_AUTH"; }
+is() { [ "$(EXPR=$1 OUT=$OUT python3 -c 'import json,os; d=json.loads(os.environ["OUT"]); print(eval(os.environ["EXPR"]))')" = "$2" ]; }
+
+cp "$T/seed.json" "$KITH_AUTH"; BEFORE=$(grants)
+OUT=$(prune down --json); rc=$?
+check "host unreachable: nothing pruned, skipped says why, exit 0" "[ $rc = 0 ] && is \"(d['pruned'], d['skipped'])\" \"([], 'catalog unknown: kith serve is not reachable (URLError)')\" && [ \"\$(grants)\" = '$BEFORE' ]"
+OUT=$(prune down); check "text form says nothing pruned" "echo '$OUT' | grep -q 'nothing pruned: catalog unknown'"
+
+OUT=$(prune up --json); rc=$?
+check "gone and not listed: owner, agent@person and retired rows pruned" "[ $rc = 0 ] && is \"sorted((r['agent'], r['service']) for r in d['pruned'])\" \"[('echo', 'gone'), ('echo', 'mixed'), ('echo@jo', 'gone'), ('oldbot', 'gone')]\" && is \"d['skipped']\" None"
+check "present, listed, keyed kept; the mixed row keeps its keyed profile" \
+  "[ \"\$(grants)\" = '{\"echo\": {\"keyed\": \"keyed/main\", \"listed\": \"listed/host\", \"mixed\": [\"mixed/key\"], \"present\": \"present/host\"}}' ]"
+check "the unused host profile went, a held one stayed" "python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))[\"profiles\"]; sys.exit(0 if \"gone/host\" not in p and \"present/host\" in p and \"mixed/key\" in p else 1)' '$KITH_AUTH'"
+AFTER=$(grants)
+OUT=$(prune up --json); rc=$?
+check "second run: a no-op" "[ $rc = 0 ] && is \"d['pruned']\" '[]' && [ \"\$(grants)\" = '$AFTER' ]"
+OUT=$(prune up); check "text: summary line" "echo '$OUT' | grep -q 'pruned 0 grant(s)'"
+OUT=$(prune up extra 2>&1); rc=$?; check "a stray argument is a usage error" "[ $rc = 2 ]"
+exit $fails
