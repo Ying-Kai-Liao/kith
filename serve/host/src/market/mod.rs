@@ -42,7 +42,7 @@ pub use skills::{
     slash_command, turn_on_installed_once,
 };
 
-pub use updates::{automatic_loop, refresh_connector};
+pub use updates::{automatic_loop, refresh_connector, update_connector};
 
 use crate::LockExt;
 use anyhow::{Result, bail};

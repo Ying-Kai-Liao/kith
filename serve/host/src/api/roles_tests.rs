@@ -1093,3 +1093,11 @@ async fn the_mirror_waits_for_the_lock_of_an_access_change() {
     drop(held);
     tokio::time::timeout(Duration::from_secs(10), mirror).await.unwrap().unwrap();
 }
+
+#[test]
+fn update_connector_is_the_owners_not_a_members_or_a_bots() {
+    for m in ["updateConnector", "removeConnector"] {
+        assert!(!roles::member_may(m), "{m} is the owner's");
+        assert!(!roles::bot_may(m), "{m} is not for bot guests");
+    }
+}
