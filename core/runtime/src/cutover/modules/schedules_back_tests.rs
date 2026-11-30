@@ -391,6 +391,23 @@ fn a_job_only_the_core_can_fire_refuses_the_rollback_each_by_its_kind() {
     assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
 }
 
+#[test]
+fn an_unreadable_jobs_file_refuses_the_rollback() {
+    let w = stepped(
+        &[rt("a", &json!([hourly()]), &json!([t0() + HOUR]))],
+        Some(t0()),
+    );
+    let before = w.jobs();
+    std::fs::write(w.mel_jobs(), "not json").unwrap();
+    let err = refusal(&w);
+    assert!(err.contains("mel's jobs.json can't be read"), "{err}");
+    assert!(err.contains("nothing was changed"), "{err}");
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_some());
+    restore(&w, &before);
+    roll(&w);
+    assert!(state::read(&w.env.layout, "schedules").unwrap().is_none());
+}
+
 /// A switched world with a webhook job only the core can fire, its record moved to `phase`.
 fn core_only_in(phase: state::Phase) -> World {
     let w = stepped(

@@ -314,14 +314,19 @@ fn core_only_refusal(env: &Env) -> Option<String> {
     if !switched {
         return None;
     }
-    let jobs: Vec<(String, Vec<Value>)> = agent_names(paths)
-        .into_iter()
-        .filter_map(|a| {
-            let file = crate::schedules::jobs_file(paths, &a);
-            let (_, list) = crate::schedules::read_jobs(&env.machine, &a, &file).ok()?;
-            Some((a, list))
-        })
-        .collect();
+    let mut jobs: Vec<(String, Vec<Value>)> = Vec::new();
+    for a in agent_names(paths) {
+        let file = crate::schedules::jobs_file(paths, &a);
+        // A missing file is no jobs; one that cannot be read cannot be shown clear of core-only jobs.
+        match crate::schedules::read_jobs(&env.machine, &a, &file) {
+            Ok((_, list)) => jobs.push((a, list)),
+            Err(why) => {
+                return Some(format!(
+                    "can't roll back: {a}'s jobs.json can't be read: {why}; nothing was changed"
+                ));
+            }
+        }
+    }
     let found = back::core_only_jobs(&mac_peek(&env.machine), &jobs);
     if found.is_empty() {
         return None;
