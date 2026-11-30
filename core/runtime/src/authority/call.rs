@@ -13,6 +13,7 @@ use super::card;
 use super::people_json;
 use super::requests;
 use super::revoke::{self, Life};
+use super::secret_closing::{self, Target};
 use super::secret_writes;
 use super::store;
 use super::write::{self, Settings, usage};
@@ -67,6 +68,9 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.secretOwner"
             | "people.secretShare"
             | "people.secretBrowser"
+            | "people.secretClose"
+            | "people.secretDrop"
+            | "people.secretReopen"
             | "people.link"
             | "people.revision"
     )
@@ -88,6 +92,9 @@ fn routed_write(method: &str) -> bool {
             | "people.secretOwner"
             | "people.secretShare"
             | "people.secretBrowser"
+            | "people.secretClose"
+            | "people.secretDrop"
+            | "people.secretReopen"
     )
 }
 
@@ -190,6 +197,18 @@ fn need<'a>(params: &'a Value, key: &str) -> std::result::Result<&'a str, Die> {
     })
 }
 
+/// What a delete marks or drops: one account (`profile`) or a whole connector (`service`), not both.
+fn closing_target(params: &Value) -> std::result::Result<Target<'_>, Die> {
+    match (word(params, "profile"), word(params, "service")) {
+        (Some(p), None) => Ok(Target::Account(p)),
+        (None, Some(s)) => Ok(Target::Service(s)),
+        _ => Err(Die {
+            msg: "name one of profile (an account) or service (a connector)".to_owned(),
+            code: 2,
+        }),
+    }
+}
+
 /// A required list of names: its absence or a wrong shape is the request's fault.
 fn names<'a>(params: &'a Value, key: &str) -> std::result::Result<Vec<&'a str>, Die> {
     let bad = || Die {
@@ -274,6 +293,8 @@ fn removal_only(method: &str, params: &Value) -> bool {
             | "people.removePerson"
             | "people.suspend"
             | "people.secretRevoke"
+            | "people.secretClose"
+            | "people.secretDrop"
     ) || (switch(params, "remove")
         && matches!(
             method,
@@ -394,6 +415,12 @@ pub(super) const VIEW_KEYS: &[&str] = &[
     "grants",
     "env",
     "agent_access",
+    // the connector accounts' bookkeeping (O2a), left out of the tables while empty: the revision of each grant row, the
+    // incarnation of each profile, and the delete marks
+    "grant_revs",
+    "profile_incs",
+    "closing_profiles",
+    "closing_services",
 ];
 
 /// What the secret-read verbs of `kith-auth` read, from the tables as auth.json's value. Refused on a database imported
@@ -1109,6 +1136,7 @@ pub(super) fn write_in(
                 need(params, "profile")?,
                 &vars,
                 word(params, "grant"),
+                word(params, "inc"),
             )
         }
         "people.secretGrant" => {
@@ -1123,6 +1151,7 @@ pub(super) fn write_in(
                     profiles: &profiles,
                     known_only: switch(params, "knownOnly"),
                     if_have: params.get("ifHave").and_then(Value::as_object),
+                    if_rev: params.get("ifRev").and_then(Value::as_object),
                 },
             )
         }
@@ -1133,7 +1162,18 @@ pub(super) fn write_in(
             need(params, "service")?,
             word(params, "profile"),
             switch(params, "dropHostProfiles"),
+            params.get("ifRev").and_then(Value::as_u64),
         ),
+        "people.secretClose" => secret_closing::secret_close(
+            a,
+            c,
+            closing_target(params)?,
+            params.get("accounts").and_then(Value::as_object),
+        ),
+        "people.secretDrop" => {
+            secret_closing::secret_drop(a, c, closing_target(params)?, word(params, "inc"))
+        }
+        "people.secretReopen" => secret_closing::secret_reopen(a, c, need(params, "service")?),
         "people.secretEnv" => {
             let pairs = pairs(params)?;
             secret_writes::secret_env(

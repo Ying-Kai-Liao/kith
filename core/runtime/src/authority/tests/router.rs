@@ -198,7 +198,20 @@ fn secrets_view_is_the_tables_in_auth_shape_without_values_handles_or_invite_cod
     // exactly the keys the six verbs read, whatever else the core holds
     let mut got: Vec<&str> = keys(auth);
     got.sort_unstable();
-    let mut want: Vec<&str> = crate::authority::call::VIEW_KEYS.to_vec();
+    // the connector accounts' bookkeeping (O2a) is left out while it has no rows
+    let mut want: Vec<&str> = crate::authority::call::VIEW_KEYS
+        .iter()
+        .copied()
+        .filter(|k| {
+            ![
+                "grant_revs",
+                "profile_incs",
+                "closing_profiles",
+                "closing_services",
+            ]
+            .contains(k)
+        })
+        .collect();
     want.sort_unstable();
     assert_eq!(got, want);
     // written out, so adding a key is a decision someone reads here: no invites, no retired ids, no bots' cap
