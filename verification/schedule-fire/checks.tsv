@@ -131,7 +131,7 @@ hr-dies	INVARIANT	NoLiveKill	pass
 hr-dies	INVARIANT	NoStuck	pass
 hr-dies	INVARIANT	FiredRuns	pass
 # --- hr-timeout (P1 package D, design row 4): the run has a deadline; past it the waiter signals the whole group, waits until it is gone and
-# only then reports the turn failed. hr-timeout-endfirst is the order the architect ruled out: the claim ended and the turn failed first ---
+# only then reports the turn failed. hr-timeout-endfirst is the order ruled out: the claim ended and the turn failed first ---
 hr-timeout	INVARIANT	PromptOnce	pass
 hr-timeout	INVARIANT	NoLiveKill	pass
 hr-timeout	INVARIANT	NoStuck	pass

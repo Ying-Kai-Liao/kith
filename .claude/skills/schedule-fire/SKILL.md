@@ -204,11 +204,11 @@ Row 4 (timeout, `Timeout`, `KillMode`, variable `tk`): `stop_group` sends TERM t
 the leader and then polls `killpg(pgid, 0)` until ESRCH, with no limit (a line is logged after 60 s). The report to the core
 follows, so the core's `orphan_group` keeps the claim while the group lives and nothing is reported under a live process. The
 same helper serves the claim-gone path (`Watch`, the ask kind). `hr-timeout-endfirst` (`KillMode = "endfirst"`): TLC finds
-`KilledBeforeReport` violated (the turn is failed with `eng` alive) but `PromptOnce` and `NoStuck` still hold, against the
-architect's expectation: `EndC` stays enabled while the engine lives, so the run always winds down, and the single turn `c`
-is final after the failed report, so nothing runs it a second time. The harm of the wrong order the model shows is the first
-one only (a live process under a turn that is already reported, whose conversation is free); a second prompt would need a
-second turn of the same job, which the model does not have. The table records what TLC gives. Known gap (architect Q4,
+`KilledBeforeReport` violated (the turn is failed with `eng` alive); `KilledBeforeReport` is the safety property row 4 rests on.
+`PromptOnce` and `NoStuck` still hold, and rightly: `PromptOnce` is per turn, `EndC` stays enabled while the engine lives so the
+run always winds down, and the single turn `c` is final after the failed report. The harm of the wrong order is that the claim
+ends while the engine lives, so the next turn of the same conversation can start beside it: two writers. That harm is inferred,
+not model-checked: the model has one cron turn (a second fire `c2` with `OneWriter == ~(eng["c"] /\ eng["c2"])` is a follow-up). The table records what TLC gives. Known gap (architect Q4,
 decisions.md, a follow-up): the deadline lives in the waiter thread, so a host restart loses it and a run that outlives the
 restart has no limit; `HostDown` clears `thr`, and `TimeoutC` needs it. Adopt or the tick should re-arm it by pid and start stamp.
 
