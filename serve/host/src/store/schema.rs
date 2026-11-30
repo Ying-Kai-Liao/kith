@@ -692,14 +692,14 @@ mod tests {
     #[test]
     fn schema_twenty_four_adds_topics_and_the_topic_column_to_a_v22_and_a_v23_database() {
         for from in ["22", "23"] {
-        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("t.db");
-        {
-            let s = Store::open(&db).unwrap();
-            drop(s);
-            let c = Connection::open(&db).unwrap();
-            c.execute_batch(
+            let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let db = dir.join("t.db");
+            {
+                let s = Store::open(&db).unwrap();
+                drop(s);
+                let c = Connection::open(&db).unwrap();
+                c.execute_batch(
                 &format!("DROP INDEX entries_topic; ALTER TABLE entries DROP COLUMN topic_id;
                  DROP TABLE topics; DROP TABLE thread_topics; DROP TABLE topic_prs; UPDATE kv SET v = '{from}' WHERE k = 'schema';
                  INSERT INTO bots(id, rev, config) VALUES('b', 1, '{{}}');
@@ -707,14 +707,14 @@ mod tests {
                  VALUES('old', 'b', 2, 'user', 1, '{{}}', 1, 1);"),
             )
             .unwrap();
-        }
-        let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
-        assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
-        let job = s.job_topic("b", "daily", "daily").unwrap();
-        drop(s);
-        let s = Store::open(&db).unwrap();
-        assert!(s.topic(&job).is_some(), "reopening keeps the new tables");
+            }
+            let s = Store::open(&db).unwrap();
+            assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+            assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
+            let job = s.job_topic("b", "daily", "daily").unwrap();
+            drop(s);
+            let s = Store::open(&db).unwrap();
+            assert!(s.topic(&job).is_some(), "reopening keeps the new tables");
         }
     }
 }
