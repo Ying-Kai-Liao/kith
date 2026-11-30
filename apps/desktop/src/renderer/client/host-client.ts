@@ -15,6 +15,7 @@ import {
 } from '@shared/hq-memory'
 import { parseAvailable, parseMarket, parsePreview, parseTools, type AvailableConnector, type InstallPreview, type KithTools, type MarketBot } from '@shared/kith-tools'
 import { isUnsupportedHost, parseAccessLedger, parseKithInfoResult, parseSearchResult, type AccessGrant, type KithInfoResult, type KithSearchResult } from '@shared/kith-info'
+import { parseKithRoutineListing, parseKithRoutineResult, parseKithRoutineRuns, type KithRoutineListing, type KithRoutineResult, type KithRoutineRun } from '../views/routines/kith-routines'
 import { isAccessRemoved, parseGranted } from '@shared/mac-role'
 import { parseAudit, parseCreatedInvite, parseInvites, parsePeople, type AuditRow, type CreatedInvite, type PendingInvite, type Person, type Role } from '@shared/people'
 import { threadWriterCode, threadWriterMessage, type TakeOverResult, type ThreadWriterCode } from '@shared/thread-writer'
@@ -34,6 +35,21 @@ import {
   type ScreenState,
   type Usage,
 } from '@shared/models'
+
+/** What `kithScheduleSave` takes. `draft` is the body the editor sends `routineSchedule` to preview. */
+export interface KithScheduleSave {
+  botId: string
+  id?: string
+  task: string
+  cron?: string
+  tz?: string
+  draft?: unknown
+  name?: string
+  timeout?: number
+  model?: string
+  effort?: string
+  harness?: string
+}
 
 /** How a client reaches a host API: loopback (this computer's own host or an SSH tunnel), or the Kith cloud relay. */
 export type HostRoute = 'loopback' | 'direct' | 'relay'
@@ -370,6 +386,26 @@ export class HostClient {
   /** A Schedule card's button on a kith job (owner only): kith-sched does it, and the answer is the agent's info read back. */
   async kithSchedule(botId: string, id: string, op: 'pause' | 'resume' | 'run' | 'remove'): Promise<KithInfoResult> {
     return parseKithInfoResult(await this.call('kithSchedule', { botId, id, op }, 60_000))
+  }
+
+  /** Every agent's routines (Kith schedules); `refresh` reads kith now instead of taking the host's short-lived copy. A host before this call answers 404. */
+  async kithSchedules(refresh = false): Promise<KithRoutineListing> {
+    return parseKithRoutineListing(await this.call('kithSchedules', refresh ? { refresh: true } : {}, 60_000))
+  }
+
+  /** A routine's button (pause, resume, run, remove), answered as its job read back; a refusal comes as `error`. */
+  async kithRoutine(botId: string, id: string, op: 'pause' | 'resume' | 'run' | 'remove'): Promise<KithRoutineResult> {
+    return parseKithRoutineResult(await this.call('kithSchedule', { botId, id, op }, 60_000), id, botId)
+  }
+
+  /** Makes or replaces a routine: exactly one of `cron` or `draft` (the schedule form's values). A refusal comes as `error`. */
+  async kithScheduleSave(params: KithScheduleSave): Promise<KithRoutineResult> {
+    return parseKithRoutineResult(await this.call('kithScheduleSave', params, 60_000), params.id ?? '', params.botId)
+  }
+
+  /** A routine's recent runs, newest first. */
+  async kithScheduleRuns(botId: string, id: string, limit = 5): Promise<KithRoutineRun[]> {
+    return parseKithRoutineRuns(await this.call('kithScheduleRuns', { botId, id, limit }, 60_000))
   }
 
   // Connectors, skills and shared bots on a kith agent (owner only): each is one `kith … --json` line, answered as printed.
