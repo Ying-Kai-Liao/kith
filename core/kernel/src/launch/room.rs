@@ -21,6 +21,13 @@
 //! - a non-owner answer must carry `held: false`, `mode`, `deny`, `helpers`, `access` (read, write, domains) and
 //!   `trusted`, each of the right JSON type; kith-auth always prints them. A missing or mistyped one, or a non-string
 //!   entry in any list (it would widen `deny`), is a refusal, never read as none.
+//! - a seated person who is not on the agent (`resolve --room`, access/rules/room.rs): her own turn is refused unless the owner
+//!   gave her the agent in this room (then she is the reader: default mode, nothing beyond the box). In the owner's turn she is left
+//!   out of the meet while the agent's setting is keep (she stays in `KITH_ROOM_MEMBERS`, so notes and memory narrow by her; no
+//!   job or door is listed then, a door start asks her too) and is the reader's row under drop. With nobody else, keep is the
+//!   owner's level shaped as a room's (acceptEdits at most, trusted, no env, jobs or doors): never the owner's own answer, which
+//!   would load the owner's memory and keys into a room she reads. A turn another person started narrows by her reader row.
+//!   The host must call a turn the owner's only when every message it answers is the owner's own.
 //! - fail closed: no basis, an answer that is not allowed, is held (out of sync) or does not parse, is a refusal.
 
 use super::settings::Member;
