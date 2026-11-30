@@ -75,8 +75,8 @@ impl Store {
     /// The agents in one chat, in the order they joined.
     pub fn pc_agents_of(&self, contact_id: &str) -> Result<Vec<PcAgent>> {
         let c = self.db.locked();
-        let mut st = c
-            .prepare(&format!("SELECT {AGENT_COLS} FROM pc_agents WHERE contact_id = ?1 ORDER BY joined_at, agent"))?;
+        let mut st =
+            c.prepare(&format!("SELECT {AGENT_COLS} FROM pc_agents WHERE contact_id = ?1 ORDER BY joined_at, agent"))?;
         Ok(st.query_map([contact_id], row_agent)?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -175,11 +175,12 @@ impl Store {
     /// The runs of one contact still going.
     pub fn pc_runs_running(&self, contact_id: &str) -> Result<Vec<PcRun>> {
         let c = self.db.locked();
-        let mut st = c
-            .prepare(&format!("SELECT {RUN_COLS} FROM pc_agent_runs WHERE contact_id = ?1 AND state = 'running'"))?;
+        let mut st =
+            c.prepare(&format!("SELECT {RUN_COLS} FROM pc_agent_runs WHERE contact_id = ?1 AND state = 'running'"))?;
         Ok(st.query_map([contact_id], row_run)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    #[cfg(test)]
     pub fn pc_run(&self, msg_id: &str, agent: &str) -> Option<PcRun> {
         let c = self.db.locked();
         c.query_row(

@@ -358,8 +358,10 @@ pub async fn send_with(
             }
             PcSendStatus::StaleEpoch => {
                 if pinned.is_some() {
-                    return Err(UserError("This chat moved on since the message was asked, so nothing was sent.".into())
-                        .into());
+                    return Err(UserError(
+                        "This chat moved on since the message was asked, so nothing was sent.".into(),
+                    )
+                    .into());
                 }
                 // The contact moved on (an undo) since this Mac pulled: compose again under its epoch.
                 epoch = sent.epoch.ok_or_else(|| anyhow!("the cloud's answer had no epoch"))?;

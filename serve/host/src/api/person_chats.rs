@@ -25,9 +25,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
         "personChatAgentLevel" => {
             person_agents::set_level(hub, str_arg(&b, "contactId")?, str_arg(&b, "agent")?, str_arg(&b, "level")?)?
         }
-        "personChatAgentRemove" => {
-            person_agents::remove(hub, str_arg(&b, "contactId")?, str_arg(&b, "agent")?).await?
-        }
+        "personChatAgentRemove" => person_agents::remove(hub, str_arg(&b, "contactId")?, str_arg(&b, "agent")?).await?,
         "personChatRead" => read(hub, &b)?,
         _ => return Ok(ControlFlow::Continue(b)),
     }))

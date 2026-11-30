@@ -555,7 +555,7 @@ impl Actor {
             &self.hub,
             &self.lane,
             self.turn,
-            reply_entry.as_ref().and(final_text.as_deref()).filter(|_| !stopped && !failed && stop_reason == "end_turn"),
+            final_text.as_deref().filter(|_| !stopped && !failed && stop_reason == "end_turn"),
         );
         self.hub.set_task_status(&self.lane, TaskState::after_turn(stopped, failed, &stop_reason));
         if done.is_err() {

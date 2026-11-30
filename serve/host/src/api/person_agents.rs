@@ -1,4 +1,4 @@
-//! The owner's agents in a person chat (spec: designs real/pp_pages.py, "Kai's architect joined for this question"): the
+//! The owner's agents in a person chat (spec: designs `real/pp_pages.py`, "Kai's architect joined for this question"): the
 //! owner @'s one of his agents in a chat with an invited person and the agent answers once, in that chat.
 //!
 //! What runs, and as whom:
@@ -46,7 +46,19 @@ pub(crate) fn principal_of(contact_id: &str) -> String {
 /// An id the cloud takes (`pm_` and 22 characters) made from what a message needs to be the same one again.
 fn derived_msg_id(trigger: &str, agent: &str, tag: &str) -> String {
     let d = Sha256::digest(format!("{tag}\n{trigger}\n{agent}").as_bytes());
-    let s: String = b64(&d[..16]).chars().filter(|c| *c != '=').map(|c| if c == '+' { '-' } else if c == '/' { '_' } else { c }).collect();
+    let s: String = b64(&d[..16])
+        .chars()
+        .filter(|c| *c != '=')
+        .map(|c| {
+            if c == '+' {
+                '-'
+            } else if c == '/' {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     format!("pm_{s}")
 }
 
@@ -87,7 +99,9 @@ fn position(lower: &str, handle: &str) -> Option<usize> {
     let needle = format!("@{handle}");
     lower
         .match_indices(&needle)
-        .find(|(i, _)| lower[i + needle.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_')))
+        .find(|(i, _)| {
+            lower[i + needle.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+        })
         .map(|(i, _)| i)
 }
 
@@ -192,7 +206,11 @@ pub(crate) fn after_send(hub: &Arc<Hub>, contact_id: &str, msg_id: &str, text: &
     tokio::spawn(async move {
         for m in agents {
             if let Err(e) = start_run(&hub, &contact_id, &msg_id, &m).await {
-                tracing::warn!(error = format!("{e:#}"), agent = m.agent, "an agent's run in a person chat didn't start");
+                tracing::warn!(
+                    error = format!("{e:#}"),
+                    agent = m.agent,
+                    "an agent's run in a person chat didn't start"
+                );
                 let _ = hub.store.pc_run_end(&msg_id, &m.agent, "failed");
             }
         }
@@ -235,14 +253,10 @@ async fn start_run(hub: &Arc<Hub>, contact_id: &str, msg_id: &str, m: &Mentionab
         return Ok(());
     }
     let chat = chat_with(hub, &principal, &m.agent).await?["id"].as_str().context("a chat without an id")?.to_owned();
-    let prompt = compose(hub, &contact, m, &level)?;
+    let prompt = compose(hub, &contact, m, &level);
     let lane = Lane::main(&chat);
     let turn = hub.store.max_turn(&chat) + 1;
-    let others: Vec<String> = history(hub, &contact)
-        .into_iter()
-        .filter(|l| l.from_other)
-        .map(|l| l.text)
-        .collect();
+    let others: Vec<String> = history(hub, &contact).into_iter().filter(|l| l.from_other).map(|l| l.text).collect();
     let data = json!({"text": prompt, "clientNonce": msg_id, "status": "queued", "attachments": [],
         "pasted": others, "prompter": crate::prompter::value(crate::prompter::Kind::Person, None)});
     let entry =
@@ -264,7 +278,9 @@ async fn ensure_principal(hub: &Arc<Hub>, contact_id: &str) -> Result<String> {
     let owner = account::person_of(&bin, &Principal::Owner).await?;
     let principal = principal_of(contact_id);
     let _w = AUTH_WRITES.lock().await;
-    run_auth(&bin, &["bot", &principal, "--of", &owner, "name=Person chat"]).await.context("making the chat's person")?;
+    run_auth(&bin, &["bot", &principal, "--of", &owner, "name=Person chat"])
+        .await
+        .context("making the chat's person")?;
     for a in hub.store.pc_agents_of(contact_id)? {
         grant(hub, &bin, &principal, &a).await?;
     }
@@ -326,7 +342,7 @@ fn other_name(hub: &Hub, c: &PcContact) -> String {
 }
 
 /// What the agent is told: where it is, who is who, and the chat so far.
-fn compose(hub: &Hub, c: &PcContact, m: &Mentionable, level: &str) -> Result<String> {
+fn compose(hub: &Hub, c: &PcContact, m: &Mentionable, level: &str) -> String {
     let other = other_name(hub, c);
     let mut out = vec![format!(
         "You are {}, brought into a one-on-one chat between your owner and {other} for this question. You see this chat \
@@ -342,9 +358,13 @@ fn compose(hub: &Hub, c: &PcContact, m: &Mentionable, level: &str) -> Result<Str
     out.push(String::new());
     out.push("The chat (oldest first):".into());
     for l in history(hub, c) {
-        out.push(if l.from_other { format!("{} (quoted): {}", l.who, l.text) } else { format!("{}: {}", l.who, l.text) });
+        out.push(if l.from_other {
+            format!("{} (quoted): {}", l.who, l.text)
+        } else {
+            format!("{}: {}", l.who, l.text)
+        });
     }
-    Ok(out.join("\n"))
+    out.join("\n")
 }
 
 // MARK: the reply
@@ -375,7 +395,8 @@ async fn post_reply(hub: &Arc<Hub>, run: &PcRun, text: &str) -> Result<()> {
     if !active(hub, &contact) || hub.store.pc_agent(&run.contact_id, &run.agent)?.is_none() {
         bail!("the chat can't take a reply any more");
     }
-    let name = agents_here(hub).into_iter().find(|m| m.agent == run.agent).map_or_else(|| run.agent.clone(), |m| m.name);
+    let name =
+        agents_here(hub).into_iter().find(|m| m.agent == run.agent).map_or_else(|| run.agent.clone(), |m| m.name);
     let extra = json!({"author": {"agent": run.agent, "name": name, "ofUser": owner_uid(hub).unwrap_or_default()}});
     let id = derived_msg_id(&run.msg_id, &run.agent, "reply");
     person_chat::send_with(hub, &run.contact_id, text, &id, &extra, Some(run.epoch)).await?;
