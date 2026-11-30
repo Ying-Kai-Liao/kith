@@ -37,3 +37,6 @@ Holds = TRUE
 AdHocLate = FALSE
 Redeliver = FALSE
 TickGuard = FALSE
+IntervalMode = FALSE
+Every = 2
+IntervalRead = "txn"

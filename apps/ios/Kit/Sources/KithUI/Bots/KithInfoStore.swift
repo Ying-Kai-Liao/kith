@@ -172,6 +172,13 @@ final class KithInfoStore {
         phase = .loaded(response)
     }
 
+    /// An edit's answer (save or remove, from the routine editor): the info read back is what this page shows now.
+    func adopt(_ response: KithInfoResponse) {
+        guard response.info != nil else { return }
+        refreshError = nil
+        phase = .loaded(response)
+    }
+
     func search(_ query: String) async throws -> KithSearchResult {
         try await client().kithMemorySearch(botId: botId, query: query, limit: 30)
     }

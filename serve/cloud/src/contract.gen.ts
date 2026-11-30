@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '18b6ddee8febdaf12905dd2098607866697f8a6aea61a66c351c3bcc0aa4f4d6'
+export const CONTRACT_SHA256 = '98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -296,7 +296,7 @@ export interface HostState {
   contacts?: HostContact[] | null
 }
 
-/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. */
+/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it. */
 export interface HostContact {
   userId: string
   contactId: string
@@ -305,6 +305,8 @@ export interface HostContact {
   live: boolean
   pgen?: number | null
   endedBy?: string | null
+  mine?: boolean | null
+  directory?: ContactDirectory | null
 }
 
 /** Another computer of this computer's account, which it may ask to pair with (Mac link). */
@@ -949,7 +951,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?' } },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
     HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
-    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?' } },
+    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', mine: 'bool?', directory: 'ContactDirectory?' } },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
     CreatePeerRequest: { fields: { computerId: 'string', deviceKey: 'string', commit: 'string' } },

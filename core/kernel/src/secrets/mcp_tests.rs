@@ -287,3 +287,20 @@ fn a_keychain_value_is_read_through_the_security_tool_and_left_out_when_it_hangs
         "{notes:?}"
     );
 }
+
+#[test]
+fn a_keychain_reference_that_names_an_incarnation_resolves_like_any_other() {
+    // O2a: a connector account's references are `keychain:kith/<profile>@<inc>#VAR`. Resolution splits on `#` only, so the
+    // `@<inc>` is part of the Keychain service name; `exec` resolves through the same `resolve_ref` as `mcp-config`.
+    use std::os::unix::fs::PermissionsExt as _;
+    let (h, mut env) = home("keychain-inc");
+    let mut t = tables();
+    t["profiles"]["p1"]["TOKEN"] = json!("keychain:kith/p1@abcd1234#TOKEN");
+    h.tables(&t);
+    let stub = h.0.join("security");
+    std::fs::write(&stub, "#!/bin/sh\n[ \"$1\" = find-generic-password ] && [ \"$2 $3 $4 $5 $6\" = \"-s kith/p1@abcd1234 -a TOKEN -w\" ] && echo value\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.insert("KITH_SECURITY_BIN".to_owned(), path_str(&stub));
+    let (text, notes) = config(&h, &env, &Starter::Script);
+    assert!(text.contains("\"svca\""), "{text} {notes:?}");
+}

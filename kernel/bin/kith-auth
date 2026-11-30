@@ -37,7 +37,9 @@
                                           `agent@person` row or a retired agent's, when it holds the connector (the host's remove)
   kith-auth connectors [available] [--json] what this Mac can connect: kernel MCP services and the host's connectors
   kith-auth connectors <agent> [--json]     what the agent has: name, source (kernel|mac|agent), kind, profile, and whether a run
-                                          starts it (ok, missing secrets, signed out, no such profile, unknown service)
+                                          starts it (ok, missing secrets, signed out, no such profile, unknown service, plus
+                                          state: ready, signed out, needs a key or gone (what the app says; a connector's
+                                          unset keys are in missing); a gone one has fix: kith <agent> disconnect <id>
   kith-auth mcp-config <agent>              the --mcp-config JSON for an agent's granted MCP services (bin/kith uses it)
   kith-auth mcp-names <agent>               the same servers by name and real command only: reads auth.json, no secrets, no keychain,
                                           no browser profile (what kith <agent> --info-json lists)
@@ -930,6 +932,18 @@ def source_of(f):
     return 'kernel' if f.parent == SERVICES else 'mac' if f.parent == mac_services() else 'agent'
 
 
+def unset_keys(conn):
+    """The key names a mirrored connector says are not set; an older mirror has no `keys`, which reads as none."""
+    keys = conn.get('keys')
+    return [k['name'] for k in keys if isinstance(k, dict) and k.get('name') and k.get('set') is False] \
+        if isinstance(keys, list) else []
+
+
+def connector_state(conn, missing):
+    """The words the app uses (ready, signed out, needs a key). `status` keeps its older words for callers."""
+    return 'signed out' if conn.get('auth') == 'signedOut' else 'needs a key' if missing else 'ready'
+
+
 def connector_row(auth, agent, svc, declared=False):
     """One service as the agent has it: where its file is, what it is, which profile, and whether a run starts it."""
     f = service_file(svc, agent)
@@ -946,6 +960,9 @@ def connector_row(auth, agent, svc, declared=False):
            'auth': conn.get('auth'), 'missing': []}
     if spec is None:
         row['status'] = 'unknown service'
+        if profile:   # granted, but the connector was removed: disconnect clears the grant
+            row['state'] = 'gone'
+            row['fix'] = f'kith {agent} disconnect {svc}'
     elif not profile:
         row['status'] = 'not granted'
     else:
@@ -954,6 +971,12 @@ def connector_row(auth, agent, svc, declared=False):
             row['missing'] = [v for v in spec.get('secrets', []) if not (refs.get(v) and resolve_ref(refs[v]))]
         row['status'] = ('no such profile' if refs is None else 'missing secrets' if row['missing']
                          else 'signed out' if conn.get('auth') == 'signedOut' else 'ok')
+        row['missing'] += [k for k in unset_keys(conn) if k not in row['missing']]
+        if row['missing'] and row['status'] == 'ok':
+            row['status'] = 'missing secrets'
+    if 'state' not in row:
+        row['state'] = connector_state(conn, row['missing']) if conn and row['status'] in ('ok', 'missing secrets', 'signed out') \
+            else row['status']
     return row
 
 
@@ -1065,7 +1088,8 @@ def available_connectors(auth):
             conn = spec.get('connector') if isinstance(spec.get('connector'), dict) else {}
             out.append({'name': f.stem, 'source': source_of(f), 'kind': spec.get('kind'), 'display': conn.get('name'),
                         'description': spec.get('description', ''), 'auth': conn.get('auth'),
-                        'secrets': spec.get('secrets', []),
+                        'secrets': spec.get('secrets', []), 'missing': unset_keys(conn),
+                        'state': connector_state(conn, unset_keys(conn)) if conn else None,
                         'connected': sorted(a for a, g in auth['grants'].items()
                                             if a in names and isinstance(g, dict) and f.stem in g)})
     return out
@@ -1101,7 +1125,8 @@ def cmd_connectors(args):
         return
     for r in rows:
         extra = ' (' + ', '.join(r['missing']) + ')' if r['missing'] else ''
-        print(f'{r["name"]:<20} {r["source"] or "-":<7} {r["profile"] or "-":<22} {r["status"]}{extra}')
+        fix = f'  ({r["fix"]})' if r.get('fix') else ''
+        print(f'{r["name"]:<20} {r["source"] or "-":<7} {r["profile"] or "-":<22} {r["state"]}{extra}{fix}')
 
 
 def cmd_exec(args):

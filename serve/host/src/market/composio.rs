@@ -61,7 +61,19 @@ fn load(store: &Store) -> Result<Option<Config>> {
 }
 
 fn save(store: &Store, c: &Config) -> Result<()> {
-    super::vault::write(store, SLOT, &serde_json::to_string(c)?)
+    super::vault::write(store, SLOT, &serde_json::to_string(c)?)?;
+    publish(store, &c.connections);
+    Ok(())
+}
+
+/// Puts the connected apps in the catalog and the mirror, after the vault write and under the connector lock. Failing
+/// to is only logged: the vault is the truth and the next vault open rebuilds the catalog.
+fn publish(store: &Store, connections: &[Connection]) {
+    match super::catalog::write_composio(store, super::catalog::composio_entries(connections)) {
+        Ok(Some(entries)) => super::mirror::refresh(&entries),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the Composio apps in the catalog"),
+    }
 }
 
 fn config(store: &Store) -> Result<Config> {
@@ -140,6 +152,7 @@ pub async fn set_key(store: &Store, key: &str) -> Result<Value> {
     if key.is_empty() {
         let _guard = store.connector_lock.lock().map_err(|_| anyhow!("connector storage is busy"))?;
         super::vault::write(store, SLOT, "")?;
+        publish(store, &[]);
         return status(store);
     }
     get(key, "/toolkits", &[("limit", "1")]).await?;
@@ -160,22 +173,28 @@ pub async fn set_key(store: &Store, key: &str) -> Result<Value> {
 pub async fn refresh(store: &Store) -> Result<Vec<Connection>> {
     let mut c = config(store)?;
     let v = get(&c.key, "/connected_accounts", &[("user_ids", &c.user_id), ("limit", "200")]).await?;
-    let mut list: Vec<Connection> = v["items"]
+    let mut dated: Vec<(String, Connection)> = v["items"]
         .as_array()
         .into_iter()
         .flatten()
         // Belt and braces: the filter is a query parameter Composio could ignore.
         .filter(|a| a["user_id"].as_str().is_none_or(|u| u == c.user_id))
         .filter_map(|a| {
-            Some(Connection {
-                id: text(&a["id"])?,
-                toolkit: text(&a["toolkit"]["slug"])?.to_lowercase(),
-                name: text(&a["toolkit"]["name"]).unwrap_or_default(),
-                logo: text(&a["toolkit"]["logo"]),
-                status: text(&a["status"]).unwrap_or_default().to_lowercase(),
-            })
+            Some((
+                text(&a["created_at"]).unwrap_or_default(),
+                Connection {
+                    id: text(&a["id"])?,
+                    toolkit: text(&a["toolkit"]["slug"])?.to_lowercase(),
+                    name: text(&a["toolkit"]["name"]).unwrap_or_default(),
+                    logo: text(&a["toolkit"]["logo"]),
+                    status: text(&a["status"]).unwrap_or_default().to_lowercase(),
+                },
+            ))
         })
         .collect();
+    // Newest first, so the first active account of an app is the one `call` uses.
+    dated.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut list: Vec<Connection> = dated.into_iter().map(|(_, c)| c).collect();
     // Names and logos from the toolkit list when the account listing omits them.
     for conn in &mut list {
         if let Some(old) = c.connections.iter().find(|o| o.toolkit == conn.toolkit) {
@@ -379,9 +398,170 @@ pub async fn disconnect(store: &Store, toolkit: &str) -> Result<()> {
     Ok(())
 }
 
+// MARK: tools for kith agents
+
+/// The account a call for `toolkit` runs as: the newest active one (`connections` is newest first). An app that is
+/// connected but not active says so the way the app does; one not connected at all says to connect it.
+fn account<'a>(connections: &'a [Connection], toolkit: &str) -> Result<&'a Connection> {
+    let mine: Vec<&Connection> = connections.iter().filter(|c| c.toolkit == toolkit).collect();
+    let Some(first) = mine.first() else {
+        bail!("{} isn't connected. Connect it in Kith first.", title_case(toolkit));
+    };
+    let active = mine.iter().find(|c| c.active()).ok_or_else(|| anyhow!("Sign in to {} again in Kith", first.name))?;
+    if mine.iter().filter(|c| c.active()).count() > 1 {
+        tracing::info!(toolkit, account = %active.id, "several active Composio accounts; using the newest");
+    }
+    Ok(active)
+}
+
+/// A tool belongs to the connector's app, or the call is refused.
+fn check_toolkit(tool: &Value, toolkit: &str) -> Result<()> {
+    let of = text(&tool["toolkit"]["slug"]).unwrap_or_default().to_lowercase();
+    if of == toolkit {
+        return Ok(());
+    }
+    let slug = text(&tool["slug"]).unwrap_or_default();
+    bail!("{slug} belongs to another app; this connector only runs {} tools", title_case(toolkit))
+}
+
+async fn tool(key: &str, slug: &str) -> Result<Value> {
+    get(key, &format!("/tools/{slug}"), &[("toolkit_versions", "latest")]).await
+}
+
+/// A tool call from `kith serve mcp composio --connector <id>`: `search_tools`, `get_tool` or `execute`, all on the
+/// connector's app. Runs with this Mac's key and its one Composio user.
+pub async fn call(store: &Store, connector: &str, name: &str, args: &Value) -> Result<Value> {
+    let toolkit = connector
+        .strip_prefix(PREFIX)
+        .map(str::to_lowercase)
+        .filter(|t| checked_slug(t).is_ok())
+        .ok_or_else(|| anyhow!("`{connector}` isn't a Composio connector"))?;
+    let c = config(store)?;
+    // Fresh state, so an account that expired is refused here; the cache serves when Composio can't be reached.
+    let connections = match refresh(store).await {
+        Ok(list) => list,
+        Err(error) => {
+            tracing::debug!(error = format!("{error:#}"), "using the cached Composio accounts");
+            c.connections.clone()
+        }
+    };
+    let account = account(&connections, &toolkit)?;
+    match name {
+        "search_tools" => {
+            let query = args["query"].as_str().unwrap_or_default();
+            let v = get(&c.key, "/tools", &[("toolkit_slug", &toolkit), ("query", query), ("limit", "10")]).await?;
+            let found: Vec<Value> = v["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|t| {
+                    json!({
+                        "slug": t["slug"], "name": t["name"],
+                        "description": t["description"].as_str().map(|d| d.chars().take(300).collect::<String>()),
+                    })
+                })
+                .collect();
+            Ok(json!(found))
+        }
+        "get_tool" => {
+            let slug = checked_slug(args["slug"].as_str().unwrap_or_default())?;
+            let t = tool(&c.key, slug).await?;
+            check_toolkit(&t, &toolkit)?;
+            Ok(
+                json!({"slug": t["slug"], "name": t["name"], "description": t["description"], "input_parameters": t["input_parameters"]}),
+            )
+        }
+        "execute" => {
+            let slug = checked_slug(args["slug"].as_str().unwrap_or_default())?;
+            let t = tool(&c.key, slug).await?;
+            check_toolkit(&t, &toolkit)?;
+            let arguments = args.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({}));
+            let v = post(
+                &c.key,
+                &format!("/tools/execute/{slug}"),
+                &json!({"user_id": c.user_id, "connected_account_id": account.id, "arguments": arguments}),
+            )
+            .await?;
+            if v["successful"] == false {
+                bail!("{}", text(&v["error"]).unwrap_or_else(|| "the tool failed".into()));
+            }
+            Ok(v["data"].clone())
+        }
+        other => bail!("unknown tool {other}"),
+    }
+}
+
+/// MCP tools of the `composio` server, all on the one app the server was started for.
+pub const INSTRUCTIONS: &str = "Act in one connected app through Composio. Find a tool with `search_tools`, read its \
+parameters with `get_tool`, then run it with `execute`. Tool slugs look like GMAIL_SEND_EMAIL.";
+
+pub fn tools() -> Value {
+    json!([
+        {
+            "name": "search_tools",
+            "description": "Find tools in this app by what they do, e.g. \"send an email\" or \"create an issue\".",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "What you want to do."}},
+                "required": ["query"],
+            },
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "get_tool",
+            "description": "A tool's description and input parameters (JSON Schema).",
+            "inputSchema": {"type": "object", "properties": {"slug": {"type": "string"}}, "required": ["slug"]},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "execute",
+            "description": "Run a tool with arguments that match its input parameters.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"slug": {"type": "string"}, "arguments": {"type": "object"}},
+                "required": ["slug", "arguments"],
+            },
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn conn(id: &str, toolkit: &str, status: &str) -> Connection {
+        Connection {
+            id: id.into(),
+            toolkit: toolkit.into(),
+            name: title_case(toolkit),
+            logo: None,
+            status: status.into(),
+        }
+    }
+
+    #[test]
+    fn a_tool_of_another_app_is_refused() {
+        let tool = json!({"slug": "SLACK_SEND_MESSAGE", "toolkit": {"slug": "slack"}});
+        assert!(check_toolkit(&tool, "gmail").is_err());
+        assert!(check_toolkit(&tool, "slack").is_ok());
+        assert!(check_toolkit(&json!({"slug": "X"}), "gmail").is_err(), "no toolkit named: refused");
+    }
+
+    #[test]
+    fn an_expired_or_unfinished_account_is_refused_and_the_newest_active_one_is_used() {
+        let list = [conn("c1", "gmail", "expired"), conn("c2", "gmail", "initiated")];
+        assert_eq!(account(&list, "gmail").unwrap_err().to_string(), "Sign in to Gmail again in Kith");
+        let list = [conn("new", "gmail", "active"), conn("old", "gmail", "active"), conn("x", "slack", "active")];
+        assert_eq!(account(&list, "gmail").unwrap().id, "new");
+        assert!(account(&list, "notion").unwrap_err().to_string().contains("isn't connected"));
+    }
+
+    #[test]
+    fn the_server_has_three_tools_and_no_list_apps() {
+        let names: Vec<String> =
+            tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names, ["search_tools", "get_tool", "execute"]);
+    }
 
     #[test]
     fn stale_refresh_cannot_restore_removed_or_replaced_credentials() {

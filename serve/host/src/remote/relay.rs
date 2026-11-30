@@ -15,6 +15,7 @@ use crate::hub::Hub;
 use crate::remote::channel::{self, ChannelKind, Out, Transport};
 use crate::remote::cloud;
 use crate::remote::crypto::{self, b64};
+use crate::remote::person_chat;
 use crate::remote::sync_lease;
 use crate::store::DeviceSource;
 use anyhow::{Context, Result, anyhow, bail};
@@ -200,6 +201,8 @@ async fn session(hub: &Arc<Hub>, base: &str) -> Result<Option<u16>> {
     if timeout(STATE_WAIT, pull_state(hub.clone(), base.to_owned())).await.is_err() {
         tracing::warn!("the cloud state didn't arrive in time; account devices wait for it");
     }
+    // What was queued while this computer was away, now that the pull has given it its contacts' directories.
+    tokio::spawn(person_chat::collect_logged(hub.clone()));
     let mut auth = hub.auth.subscribe();
     auth.mark_unchanged();
     let mut hooks = hub.routines.subscribe_hooks();
@@ -252,6 +255,7 @@ async fn session(hub: &Arc<Hub>, base: &str) -> Result<Option<u16>> {
                 }
             }
             _ = poll.tick() => {
+                tokio::spawn(person_chat::collect_logged(hub.clone()));
                 // A bot guest needs no account, so an unclaimed computer with live bots polls too.
                 if hub.cloud.status().owner.is_some() || hub.store.has_live_bot_guests() {
                     s.pull();
@@ -406,6 +410,11 @@ impl Session {
             "cloud.changed" => {
                 sync_lease::changed(&self.hub);
                 self.pull();
+            }
+            // A person-chat message is queued for this computer. Not `cloud.changed`: that takes the Mac out of sync, and
+            // a message changes nobody's access, so it must not hold anyone's runs.
+            "pc.new" => {
+                tokio::spawn(person_chat::collect_logged(self.hub.clone()));
             }
             "acl.ok" => {
                 self.retried = false;

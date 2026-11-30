@@ -27,6 +27,7 @@ mod load;
 mod people_json;
 mod requests;
 pub(crate) mod revoke;
+mod secret_closing;
 mod secret_writes;
 pub(crate) mod store;
 #[cfg(test)]
@@ -160,6 +161,24 @@ fn flag(r: &Row<'_>, i: usize) -> Result<Option<Value>> {
 /// A NULL column is a missing key.
 pub(crate) fn snapshot(conn: &Connection) -> Result<Value> {
     snapshot_with(conn, &mut || {})
+}
+
+/// [`snapshot`] without the connector accounts' bookkeeping (revisions, incarnations, delete marks and the counter): the
+/// rows the import writes and compares. The import never writes those, so they are no part of "the same rows as the file".
+pub(crate) fn snapshot_rows(conn: &Connection) -> Result<Value> {
+    let mut v = snapshot(conn)?;
+    if let Some(o) = v.as_object_mut() {
+        for k in [
+            "grant_revs",
+            "profile_incs",
+            "closing_profiles",
+            "closing_services",
+            "inc_next",
+        ] {
+            o.remove(k);
+        }
+    }
+    Ok(v)
 }
 
 /// The tables as the rules read them, inside a transaction the caller holds and writes in (the doors decide in the
@@ -341,6 +360,46 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
     if !env.is_empty() {
         auth.insert("env".to_owned(), Value::Object(env));
     }
+    // The connector accounts' bookkeeping (O2a): each is left out while empty, as the tables above are, so a database from
+    // before it reads exactly as it did.
+    for (key, table) in [
+        ("grant_revs", read_grant_revs(tx)?),
+        ("profile_incs", read_profile_incs(tx)?),
+    ] {
+        if !table.is_empty() {
+            auth.insert(key.to_owned(), Value::Object(table));
+        }
+    }
+    let (closing_profiles, closing_services) = read_closing(tx)?;
+    if !closing_profiles.is_empty() {
+        auth.insert(
+            "closing_profiles".to_owned(),
+            Value::Object(closing_profiles),
+        );
+    }
+    if !closing_services.is_empty() {
+        auth.insert(
+            "closing_services".to_owned(),
+            Value::Object(closing_services),
+        );
+    }
+    let inc_next: Option<String> = tx
+        .query_row(
+            "SELECT value FROM authority_settings WHERE key = 'secret_inc_next'",
+            [],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        })?;
+    if let Some(n) = inc_next {
+        auth.insert(
+            "inc_next".to_owned(),
+            serde_json::from_str(&n).map_err(|e| bad("secret_inc_next", e))?,
+        );
+    }
     auth.insert("agent_access".to_owned(), Value::Object(agent_access));
     auth.insert("invites".to_owned(), Value::Object(invites));
     auth.insert("retired".to_owned(), Value::Object(retired));
@@ -450,6 +509,55 @@ fn read_grants(tx: &Connection) -> Result<Map<String, Value>> {
         }
     }
     Ok(out)
+}
+
+/// `grant_revs`: agent (or `agent@person`) -> service -> revision of that grant row. Only rows that have moved are there;
+/// a row with none reads as revision 0.
+fn read_grant_revs(tx: &Connection) -> Result<Map<String, Value>> {
+    let mut out = Map::new();
+    let mut q =
+        tx.prepare("SELECT agent, service, rev FROM secret_grant_revs ORDER BY agent, service")?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        let (agent, service, rev): (String, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if let Value::Object(by) = out
+            .entry(agent)
+            .or_insert_with(|| Value::Object(Map::new()))
+        {
+            by.insert(service, Value::from(rev));
+        }
+    }
+    Ok(out)
+}
+
+/// `profile_incs`: profile -> incarnation, for the profiles that have one. A profile made before incarnations is not
+/// here and reads as the incarnation `0`.
+fn read_profile_incs(tx: &Connection) -> Result<Map<String, Value>> {
+    let mut out = Map::new();
+    let mut q = tx.prepare(
+        "SELECT profile, inc FROM secret_profiles WHERE inc IS NOT NULL ORDER BY profile",
+    )?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        out.insert(r.get::<_, String>(0)?, Value::String(r.get(1)?));
+    }
+    Ok(out)
+}
+
+/// The delete marks: profile -> the incarnation marked, and service -> true.
+fn read_closing(tx: &Connection) -> Result<(Map<String, Value>, Map<String, Value>)> {
+    let (mut profiles, mut services) = (Map::new(), Map::new());
+    let mut q = tx.prepare("SELECT kind, name, inc FROM secret_closing ORDER BY kind, name")?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        let (kind, name, inc): (String, String, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if kind == "service" {
+            services.insert(name, Value::Bool(true));
+        } else {
+            profiles.insert(name, Value::String(inc.unwrap_or_else(|| "0".to_owned())));
+        }
+    }
+    Ok((profiles, services))
 }
 
 /// `env` of auth.json from `secret_env`: agent -> service -> VAR -> value, the variables of a service in the order the
