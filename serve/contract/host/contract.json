@@ -652,6 +652,28 @@
     "FeedRoute": {
       "doc": "The agent the text fits best, why, and up to two others to pick instead.",
       "fields": { "agent": "string", "why": "string", "others": "[string]" }
+    },
+    "PersonContact": {
+      "doc": "Where a person's chat contact with the owner stands, as this computer last pulled it from the cloud. live is false once the contact is removed (ended); paused is a live contact whose person is revoked (the chat stays, the agents are cut); removed is an ended contact. epoch is the contact epoch a remove names and pgen the pause generation a pause or resume names; revokePerson and unrevokePerson send them from here.",
+      "fields": { "userId": "string", "contactId": "string", "live": "bool", "epoch": "int", "pgen": "int", "paused": "bool", "removed": "bool" }
+    },
+    "PersonDevice": {
+      "doc": "One device of an invited person, as this computer holds it.",
+      "fields": { "key": "string", "name": "string", "platform": "string", "lastSeenAt": "int?", "connected": "bool" }
+    },
+    "ListedPerson": {
+      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.",
+      "fields": {
+        "personId": "string", "name": "string", "agents": "{string}", "everyoneAgents": "{string}",
+        "projects": "[string]", "joined": "bool", "userId": "string?", "membershipId": "string?", "openInvites": "int",
+        "devices": "[PersonDevice]", "createdAt": "int?", "autoBots": "bool", "revoked": "bool", "undoNote": "string?",
+        "contact": "PersonContact?"
+      },
+      "mayOmit": ["contact"]
+    },
+    "ListedPeople": {
+      "doc": "The invited people on this computer.",
+      "fields": { "people": "[ListedPerson]" }
     }
   },
   "methods": {
@@ -1102,6 +1124,12 @@
       "who": ["owner"],
       "params": { "text": "string" },
       "result": "FeedRoute"
+    },
+    "people": {
+      "doc": "The invited people on this computer with what each holds, their devices and, since person chats, where their chat contact stands (`contact`: live, epoch, pgen, paused, removed). revokePerson takes a mode, `pause` (the default: the agents are cut, the chat stays) or `remove` (the contact ends too); unrevokePerson resumes a paused person or undoes a removal, whichever `contact` says.",
+      "who": ["owner"],
+      "params": {},
+      "result": "ListedPeople"
     }
   }
 }
