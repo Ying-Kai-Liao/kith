@@ -49,8 +49,8 @@ RowGrant(r) == IF r = "editor" THEN G("room", 1, TRUE, FALSE, TRUE, TRUE, TRUE)
 
 \* g is no wider than h on every field.
 Le(g, h) == /\ g.rank <= h.rank
-            /\ g.trusted => h.trusted /\ g.env => h.env /\ g.jobs => h.jobs
-            /\ g.doors => h.doors /\ g.beyond => h.beyond
+            /\ (g.trusted => h.trusted) /\ (g.env => h.env) /\ (g.jobs => h.jobs)
+            /\ (g.doors => h.doors) /\ (g.beyond => h.beyond)
             /\ (g.shape = "own") => (h.shape = "own")
 
 \* --- resolve --room (access/rules/room.rs) -------------------------------------------------------------------------
