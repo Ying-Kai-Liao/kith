@@ -24,13 +24,36 @@ public protocol FeedHost: Sendable {
     func feedRoute(text: String) async throws -> HostContract.FeedRoute
     /// The owner's open asks (an older host answers "unknown method").
     func feedAsks() async throws -> FeedAsksAnswer
+    /// An invited person's Feed on this computer (an older host answers "unknown method").
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed
+    /// An invited person's own use this month, per agent they hold.
+    func myUsage() async throws -> HostContract.MyUsage
     /// The existing `send`, for a reply in a post's chat and thread and for the bottom box.
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws
     /// A shot's bytes (the file meta a post carries), read through the post's source entry.
     func shotBytes(entryId: String, file: SharedFile) async -> Data?
 }
 
+/// A host double that predates the member methods answers as an older host does.
+public extension FeedHost {
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed {
+        throw NSError(domain: "kith", code: 1, userInfo: [NSLocalizedDescriptionKey: "unknown method"])
+    }
+
+    func myUsage() async throws -> HostContract.MyUsage {
+        throw NSError(domain: "kith", code: 1, userInfo: [NSLocalizedDescriptionKey: "unknown method"])
+    }
+}
+
 public extension HostClient {
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed {
+        try await call(.memberFeed, HostContract.MemberFeedParams(before: before, limit: limit))
+    }
+
+    func myUsage() async throws -> HostContract.MyUsage {
+        try await call(.myUsage, HostContract.MyUsageParams())
+    }
+
     func feed(before: Int64?, limit: Int64?) async throws -> HostContract.Feed {
         try await call(.feed, HostContract.FeedParams(before: before, limit: limit))
     }
