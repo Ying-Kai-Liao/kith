@@ -231,6 +231,7 @@ private struct PersonAgentCard: View {
     let person: HostPerson
     let agent: String
     let people: PeopleStore
+    let store: BotStore
     let disabled: Bool
     @State private var spend: PeopleSpend
 
@@ -238,6 +239,7 @@ private struct PersonAgentCard: View {
         self.person = person
         self.agent = agent
         self.people = people
+        self.store = store
         self.disabled = disabled
         _spend = State(initialValue: PeopleSpend(store: store, agent: agent))
     }
@@ -246,7 +248,7 @@ private struct PersonAgentCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(agent).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+            Text(store.bots.values.first { $0.hqAgent == agent }?.name ?? agent).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
             SegmentedChoice(selection: Binding(get: { role }, set: { set($0) }),
                             options: [InviteRole.guest, .member].map { ($0, $0.levelTitle) })
                 .disabled(disabled)

@@ -121,13 +121,12 @@ public struct PersonAgentRows: View {
     /// Reloads when any of these agents' memory changes.
     private var revs: String { agents.map { "\($0.agent)\(bot($0.agent)?.memoryRev ?? 0)" }.joined(separator: ",") }
 
-    /// "Can work · 3 notes"; the memory part waits until the host has answered. Short on purpose: the row's one line
-    /// is 200 pt on a phone once the 60 pt trailing slot is taken.
-    private func subtitle(_ agent: String, _ role: InviteRole) -> String {
-        guard store.isOwner, let model = shown(agent) else { return role.levelTitle }
+    /// "Remembers 3 notes"; empty until the host has answered. The level is in the Access card below, which keeps this
+    /// to one line at phone width.
+    private func subtitle(_ agent: String) -> String {
+        guard store.isOwner, let model = shown(agent) else { return "" }
         let count = model.files.count
-        let memory = count == 0 ? "No notes yet" : count == 1 ? "1 note" : "\(count) notes"
-        return "\(role.levelTitle) · \(memory)"
+        return count == 0 ? "Remembers nothing yet" : count == 1 ? "Remembers 1 note" : "Remembers \(count) notes"
     }
 
     @ViewBuilder private func face(_ agent: String) -> some View {
@@ -143,7 +142,7 @@ public struct PersonAgentRows: View {
             ForEach(agents, id: \.agent) { item in
                 let model = shown(item.agent)
                 let openable = store.isOwner && !(model?.files.isEmpty ?? true)
-                PageRow(title: title(item.agent), subtitle: subtitle(item.agent, item.role),
+                PageRow(title: title(item.agent), subtitle: subtitle(item.agent),
                         trailing: openable ? .chevron : .none, open: openable ? { open = item.agent } : nil) {
                     face(item.agent)
                 }
