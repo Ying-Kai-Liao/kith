@@ -23,6 +23,12 @@
       "unknown": "unknown",
       "names": { "default": "ask" }
     },
+    "AgentShared": {
+      "doc": "What an invited person has of an agent they are shown: work (the member preset: it works for them), ask (the guest preset: they can ask it) or none (they meet it in a room but were not given it). One this version doesn't know reads as none, the least.",
+      "values": ["none", "ask", "work"],
+      "unknown": "none",
+      "names": { "none": "notShared" }
+    },
     "AgentRole": {
       "doc": "What an invited person is in an agent they hold: a member (the member preset) or a guest. One this version doesn't know is guest, the least.",
       "values": ["member", "guest"],
@@ -500,6 +506,44 @@
       "doc": "Whether leaving a room changed anything (false: they had already left).",
       "fields": { "left": "bool" }
     },
+    "MemberPost": {
+      "doc": "One card of the owner's Feed as an invited person is shown it: only a post that points into a room they are in now (source.chat is the room, source.entry the message it came from, one they are shown). The card's face: no files, pages, run lists, likes or hidden flag.",
+      "fields": {
+        "id": "string", "rev": "int", "agent": "string", "kind": "string", "title": "string", "line": "string",
+        "factAt": "int", "updatedAt": "int", "source": "PostSource"
+      }
+    },
+    "MemberFeed": {
+      "doc": "An invited person's Feed: asks that name them to answer come first (\"Your turn\", at most 50, oldest first, the entry as their event stream shapes it, canAnswer set; none from a room), then posts of a room they are in (an agent's tool post, a page or a routine's newest run, pointing at a message they are shown) newest updatedAt first. next is the updatedAt to pass as before for the page after; absent on the last page (a page may be short when next is there). There is no host rev and no stream of posts for them: an app asks again.",
+      "fields": { "asks": "[Entry]", "posts": "[MemberPost]", "next": "int?" },
+      "mayOmit": ["next"]
+    },
+    "AgentAvatar": {
+      "doc": "How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source.",
+      "fields": { "source": "string", "color": "string", "shape": "string" }
+    },
+    "AgentCardRoom": {
+      "doc": "A place an agent is met: a room the person is in now (kind room).",
+      "fields": { "kind": "string", "id": "string", "name": "string" }
+    },
+    "AgentCard": {
+      "doc": "The owner's agent as an invited person is told of it: its name and picture, whose it is (ownerName, absent when unknown), what they have of it (shared) and the rooms they meet it in. Nothing of its folders, commands, model, memory or settings.",
+      "fields": {
+        "agent": "string", "name": "string", "avatar": "AgentAvatar", "ownerName": "string?", "shared": "AgentShared",
+        "where": "[AgentCardRoom]"
+      },
+      "mayOmit": ["ownerName"]
+    },
+    "MyUsageAgent": {
+      "doc": "One agent they hold: what they spent on it this month at API prices, in cents, and the limit the owner set for them on it, in cents. Each absent when the ledger doesn't say (not zero, not unlimited). limitUnknown is true when the limits could not be read: the app shows no limit as set nor as none.",
+      "fields": { "agent": "string", "name": "string", "spentCents": "int?", "limitCents": "int?", "limitUnknown": "bool?" },
+      "mayOmit": ["spentCents", "limitCents", "limitUnknown"]
+    },
+    "MyUsage": {
+      "doc": "An invited person's own use this month, per agent they hold. month is the ledger's label for it (absent when no ledger answered). Only their own rows: never another person's or the owner's.",
+      "fields": { "month": "string?", "agents": "[MyUsageAgent]" },
+      "mayOmit": ["month"]
+    },
     "BotProof": {
       "doc": "Where the bot stands once its key showed the invite token. A repeat (the key was already proven) answers the state only.",
       "fields": { "state": "BotGuestState", "botId": "string?", "owner": "string?", "agents": "[string]?" },
@@ -606,7 +650,7 @@
       "mayOmit": ["thread", "entry"]
     },
     "Post": {
-      "doc": "One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post.",
+      "doc": "One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).",
       "fields": {
         "id": "string",
         "rev": "int",
@@ -1131,6 +1175,24 @@
       "who": ["member"],
       "params": { "room": "string" },
       "result": "RoomLeft"
+    },
+    "memberFeed": {
+      "doc": "Member: their Feed, the one read that shows an invited person what their rooms posted and what waits on them (an app has no stream of posts for them). Cut to their rooms and the asks that name them; nothing of the owner's other chats or other people's. Pages as feed does (before, limit).",
+      "who": ["member"],
+      "params": { "before": "int?", "limit": "int?" },
+      "result": "MemberFeed"
+    },
+    "agentCard": {
+      "doc": "Member: the sheet for an agent they meet, to say whose it is and what they have of it. Only for an agent they hold or one in a room they are in (agent is its Kith id or the bot id a room lists it by); any other id is refused as an agent that does not exist is.",
+      "who": ["member"],
+      "params": { "agent": "string" },
+      "result": "AgentCard"
+    },
+    "myUsage": {
+      "doc": "Member: their own use this month per agent they hold against the limit the owner set them on it (the page of a shared agent shows \"$0 of $20\"); no other person's row leaves the host.",
+      "who": ["member"],
+      "params": {},
+      "result": "MyUsage"
     },
     "feed": {
       "doc": "The owner's Feed: posts that are not hidden, newest updatedAt first, before the given updatedAt. limit is at most 50 and 30 when left out. New and changed posts also arrive as post events on the owner's stream.",

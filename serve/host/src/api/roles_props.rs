@@ -692,6 +692,10 @@ fn nothing_to_check(m: &str) -> bool {
             // The room methods of a person: each room is judged inside (`chat::room_post`), by the live stay and grant.
             | "myRooms"
             | "leaveRoom"
+            // Reads of their own rows, each judged inside by the live grant and seat (`api/member_reads.rs`).
+            | "memberFeed"
+            | "agentCard"
+            | "myUsage"
     )
 }
 

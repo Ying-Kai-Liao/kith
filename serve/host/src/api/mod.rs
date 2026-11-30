@@ -87,6 +87,9 @@ mod revoke_tests;
 pub(crate) mod rig;
 pub mod roles;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+mod member_reads;
+#[cfg(test)]
+mod member_reads_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod roles_props;
@@ -368,6 +371,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match room_member::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match member_reads::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

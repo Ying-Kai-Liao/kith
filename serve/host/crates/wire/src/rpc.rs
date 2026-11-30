@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "7d17f05b39e1dee330bf3fe8763226827794dcab296e7f7f00cbe46edf13d482";
+pub const CONTRACT_SHA256: &str = "8d8144c6b14e96538c26a2517951cbde77af6944e4a818ce384b8ed7913d3e6f";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -122,6 +122,29 @@ impl Permission {
             Self::Auto => "auto",
             Self::BypassPermissions => "bypassPermissions",
             Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What an invited person has of an agent they are shown: work (the member preset: it works for them), ask (the guest preset: they can ask it) or none (they meet it in a room but were not given it). One this version doesn't know reads as none, the least.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AgentShared {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "work")]
+    Work,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "none", other)]
+    NotShared,
+}
+
+impl AgentShared {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotShared => "none",
+            Self::Ask => "ask",
+            Self::Work => "work",
         }
     }
 }
@@ -1267,6 +1290,85 @@ pub struct RoomLeft {
     pub left: bool,
 }
 
+/// One card of the owner's Feed as an invited person is shown it: only a post that points into a room they are in now (source.chat is the room, source.entry the message it came from, one they are shown). The card's face: no files, pages, run lists, likes or hidden flag.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberPost {
+    pub id: String,
+    pub rev: i64,
+    pub agent: String,
+    pub kind: String,
+    pub title: String,
+    pub line: String,
+    pub fact_at: i64,
+    pub updated_at: i64,
+    pub source: PostSource,
+}
+
+/// An invited person's Feed: asks that name them to answer come first ("Your turn", at most 50, oldest first, the entry as their event stream shapes it, canAnswer set; none from a room), then posts of a room they are in (an agent's tool post, a page or a routine's newest run, pointing at a message they are shown) newest updatedAt first. next is the updatedAt to pass as before for the page after; absent on the last page (a page may be short when next is there). There is no host rev and no stream of posts for them: an app asks again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberFeed {
+    pub asks: Vec<Entry>,
+    pub posts: Vec<MemberPost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+}
+
+/// How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAvatar {
+    pub source: String,
+    pub color: String,
+    pub shape: String,
+}
+
+/// A place an agent is met: a room the person is in now (kind room).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCardRoom {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// The owner's agent as an invited person is told of it: its name and picture, whose it is (ownerName, absent when unknown), what they have of it (shared) and the rooms they meet it in. Nothing of its folders, commands, model, memory or settings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCard {
+    pub agent: String,
+    pub name: String,
+    pub avatar: AgentAvatar,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    pub shared: AgentShared,
+    pub r#where: Vec<AgentCardRoom>,
+}
+
+/// One agent they hold: what they spent on it this month at API prices, in cents, and the limit the owner set for them on it, in cents. Each absent when the ledger doesn't say (not zero, not unlimited). limitUnknown is true when the limits could not be read: the app shows no limit as set nor as none.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyUsageAgent {
+    pub agent: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent_cents: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_cents: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_unknown: Option<bool>,
+}
+
+/// An invited person's own use this month, per agent they hold. month is the ledger's label for it (absent when no ledger answered). Only their own rows: never another person's or the owner's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<String>,
+    pub agents: Vec<MyUsageAgent>,
+}
+
 /// Where the bot stands once its key showed the invite token. A repeat (the key was already proven) answers the state only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1433,7 +1535,7 @@ pub struct PostSource {
     pub entry: Option<String>,
 }
 
-/// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post.
+/// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
@@ -2232,6 +2334,27 @@ pub struct LeaveRoomParams {
     pub room: String,
 }
 
+/// What `memberFeed` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberFeedParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// What `agentCard` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCardParams {
+    pub agent: String,
+}
+
+/// What `myUsage` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct MyUsageParams {}
+
 /// What `feed` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2457,6 +2580,12 @@ pub mod method {
     pub const MY_ROOMS: &str = "myRooms";
     /// Rooms with people: leaves a group room they are in. Needs only an open stay, so a person whose agent was taken away can still get out.
     pub const LEAVE_ROOM: &str = "leaveRoom";
+    /// Member: their Feed, the one read that shows an invited person what their rooms posted and what waits on them (an app has no stream of posts for them). Cut to their rooms and the asks that name them; nothing of the owner's other chats or other people's. Pages as feed does (before, limit).
+    pub const MEMBER_FEED: &str = "memberFeed";
+    /// Member: the sheet for an agent they meet, to say whose it is and what they have of it. Only for an agent they hold or one in a room they are in (agent is its Kith id or the bot id a room lists it by); any other id is refused as an agent that does not exist is.
+    pub const AGENT_CARD: &str = "agentCard";
+    /// Member: their own use this month per agent they hold against the limit the owner set them on it (the page of a shared agent shows "$0 of $20"); no other person's row leaves the host.
+    pub const MY_USAGE: &str = "myUsage";
     /// The owner's Feed: posts that are not hidden, newest updatedAt first, before the given updatedAt. limit is at most 50 and 30 when left out. New and changed posts also arrive as post events on the owner's stream.
     pub const FEED: &str = "feed";
     /// Likes a post, or takes the like back. A host from before the likes package refuses it.
@@ -2491,7 +2620,7 @@ pub mod method {
 pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::MEMBER_FEED, method::AGENT_CARD, method::MY_USAGE];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -2512,6 +2641,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "BotKind", values: &["agent", "group"], unknown: "agent" },
         crate::check::EnumSchema { name: "BotStatus", values: &["idle", "working", "needsInput", "error"], unknown: "idle" },
         crate::check::EnumSchema { name: "Permission", values: &["default", "acceptEdits", "plan", "auto", "bypassPermissions"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "AgentShared", values: &["none", "ask", "work"], unknown: "none" },
         crate::check::EnumSchema { name: "AgentRole", values: &["member", "guest"], unknown: "guest" },
         crate::check::EnumSchema { name: "HostPressure", values: &["normal", "warn", "critical"], unknown: "normal" },
         crate::check::EnumSchema { name: "Device", values: &["laptop", "macmini", "macstudio", "imac", "macpro", "desktop", "linux"], unknown: "desktop" },
@@ -2589,6 +2719,13 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int")], may_omit: &["agentList", "ownerName"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomLeft", fields: &[("left", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MemberPost", fields: &[("id", "string"), ("rev", "int"), ("agent", "string"), ("kind", "string"), ("title", "string"), ("line", "string"), ("factAt", "int"), ("updatedAt", "int"), ("source", "PostSource")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MemberFeed", fields: &[("asks", "[Entry]"), ("posts", "[MemberPost]"), ("next", "int?")], may_omit: &["next"] },
+        crate::check::TypeSchema { name: "AgentAvatar", fields: &[("source", "string"), ("color", "string"), ("shape", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "AgentCardRoom", fields: &[("kind", "string"), ("id", "string"), ("name", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "AgentCard", fields: &[("agent", "string"), ("name", "string"), ("avatar", "AgentAvatar"), ("ownerName", "string?"), ("shared", "AgentShared"), ("where", "[AgentCardRoom]")], may_omit: &["ownerName"] },
+        crate::check::TypeSchema { name: "MyUsageAgent", fields: &[("agent", "string"), ("name", "string"), ("spentCents", "int?"), ("limitCents", "int?"), ("limitUnknown", "bool?")], may_omit: &["spentCents", "limitCents", "limitUnknown"] },
+        crate::check::TypeSchema { name: "MyUsage", fields: &[("month", "string?"), ("agents", "[MyUsageAgent]")], may_omit: &["month"] },
         crate::check::TypeSchema { name: "BotProof", fields: &[("state", "BotGuestState"), ("botId", "string?"), ("owner", "string?"), ("agents", "[string]?")], may_omit: &["botId", "owner", "agents"] },
         crate::check::TypeSchema { name: "BotAsked", fields: &[("conversation", "string"), ("entryId", "string"), ("turn", "int"), ("seq", "int"), ("state", "ConversationState"), ("queued", "int"), ("duplicate", "bool?"), ("room", "string?")], may_omit: &["duplicate", "room"] },
         crate::check::TypeSchema { name: "BotPosted", fields: &[("entryId", "string"), ("seq", "int"), ("turn", "int"), ("room", "string"), ("conversation", "string"), ("replied", "bool"), ("late", "bool"), ("lateWhy", "string?"), ("unprompted", "bool?"), ("duplicate", "bool?")], may_omit: &["duplicate"] },
@@ -2684,6 +2821,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "AgentRulesParams", fields: &[("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyRoomsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "LeaveRoomParams", fields: &[("room", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MemberFeedParams", fields: &[("before", "int?"), ("limit", "int?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "AgentCardParams", fields: &[("agent", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyUsageParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedParams", fields: &[("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "LikePostParams", fields: &[("id", "string"), ("liked", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "HidePostParams", fields: &[("id", "string"), ("hidden", "bool")], may_omit: &[] },
@@ -2761,6 +2901,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "agentRules", who: &["owner"], params: "AgentRulesParams", result: "AgentRules" },
         crate::check::MethodSchema { name: "myRooms", who: &["member"], params: "MyRoomsParams", result: "MyRooms" },
         crate::check::MethodSchema { name: "leaveRoom", who: &["member"], params: "LeaveRoomParams", result: "RoomLeft" },
+        crate::check::MethodSchema { name: "memberFeed", who: &["member"], params: "MemberFeedParams", result: "MemberFeed" },
+        crate::check::MethodSchema { name: "agentCard", who: &["member"], params: "AgentCardParams", result: "AgentCard" },
+        crate::check::MethodSchema { name: "myUsage", who: &["member"], params: "MyUsageParams", result: "MyUsage" },
         crate::check::MethodSchema { name: "feed", who: &["owner"], params: "FeedParams", result: "Feed" },
         crate::check::MethodSchema { name: "likePost", who: &["owner"], params: "LikePostParams", result: "PostAnswer" },
         crate::check::MethodSchema { name: "hidePost", who: &["owner"], params: "HidePostParams", result: "PostAnswer" },
@@ -2842,6 +2985,13 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "MyRoom" => serde_json::from_value::<MyRoom>(value).map(drop),
         "MyRooms" => serde_json::from_value::<MyRooms>(value).map(drop),
         "RoomLeft" => serde_json::from_value::<RoomLeft>(value).map(drop),
+        "MemberPost" => serde_json::from_value::<MemberPost>(value).map(drop),
+        "MemberFeed" => serde_json::from_value::<MemberFeed>(value).map(drop),
+        "AgentAvatar" => serde_json::from_value::<AgentAvatar>(value).map(drop),
+        "AgentCardRoom" => serde_json::from_value::<AgentCardRoom>(value).map(drop),
+        "AgentCard" => serde_json::from_value::<AgentCard>(value).map(drop),
+        "MyUsageAgent" => serde_json::from_value::<MyUsageAgent>(value).map(drop),
+        "MyUsage" => serde_json::from_value::<MyUsage>(value).map(drop),
         "BotProof" => serde_json::from_value::<BotProof>(value).map(drop),
         "BotAsked" => serde_json::from_value::<BotAsked>(value).map(drop),
         "BotPosted" => serde_json::from_value::<BotPosted>(value).map(drop),
@@ -2937,6 +3087,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "AgentRulesParams" => serde_json::from_value::<AgentRulesParams>(value).map(drop),
         "MyRoomsParams" => serde_json::from_value::<MyRoomsParams>(value).map(drop),
         "LeaveRoomParams" => serde_json::from_value::<LeaveRoomParams>(value).map(drop),
+        "MemberFeedParams" => serde_json::from_value::<MemberFeedParams>(value).map(drop),
+        "AgentCardParams" => serde_json::from_value::<AgentCardParams>(value).map(drop),
+        "MyUsageParams" => serde_json::from_value::<MyUsageParams>(value).map(drop),
         "FeedParams" => serde_json::from_value::<FeedParams>(value).map(drop),
         "LikePostParams" => serde_json::from_value::<LikePostParams>(value).map(drop),
         "HidePostParams" => serde_json::from_value::<HidePostParams>(value).map(drop),
