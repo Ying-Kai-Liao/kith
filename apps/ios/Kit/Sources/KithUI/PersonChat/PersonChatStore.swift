@@ -51,6 +51,14 @@ public final class PersonChatStore {
     private var collecting = false
     /// Told of every fresh contact list, so the notification extension can name a sender.
     public var onContacts: (([Contact]) -> Void)?
+    /// The owner's computer that keeps this chat, or nil (the invited person's phone, or no computer online). It runs the
+    /// agents, so a message that @'s one goes through it and not straight to the cloud.
+    public var hostFor: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
+    /// The owner's agents the composer can @; empty for the invited person.
+    public var mentionable: [PersonChatAgentChoice] = []
+    /// What the computer last said about the agents of each chat: agent id to its row.
+    public internal(set) var agents: [String: [String: HostContract.PersonChatAgent]] = [:]
+    var levelCalls: Set<String> = []
 
     public init(cloud: any PersonChatCloud, sealer: any PersonChatSealer, disk: any PersonChatDisk,
                 now: @escaping @Sendable () -> Date = { .now },
@@ -207,8 +215,11 @@ public final class PersonChatStore {
                 // This phone's own message coming back from the queue: the cloud has it.
                 mutate(item.contactId) { $0.items[i].delivery = mine ? .sent : $0.items[i].delivery }
             } else {
-                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: mine ? .mine : .theirs, text: body.text, at: item.createdAt,
-                                   epoch: item.epoch, delivery: mine ? .sent : nil))
+                let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
+                // An agent's reply is sealed by the owner, so it reaches the owner's other phone as "mine" with nothing to retry.
+                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: body.text, at: item.createdAt,
+                                   epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
+                                   author: seen.author, join: seen.join))
             }
         } else {
             add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: .unreadable, at: item.createdAt, epoch: item.epoch))
