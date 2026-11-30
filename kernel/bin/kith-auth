@@ -7,6 +7,8 @@
                                           several profiles as p1,p2 (kith serve: one bot each, telegram/hq,telegram/x)
   kith-auth granted [--for AGENT] <service> the profiles granted, one per line
   kith-auth revoke <agent> <service> [--profile P]   with --profile, only that profile's grant goes
+  kith-auth holders <service> --all --json  every grant row that holds the service (also `agent@person` rows and retired
+                                          agents'): [{agent, profiles}]; the owner's only (the host's connector remove)
   kith-auth holders <service> [--json]      the agents of this Mac granted a profile of that service, one per line (--json:
                                           [{agent, profiles}]); read live from the grants, so a revoke drops an agent and an
                                           undo brings it back. The owner's runs see every holder; a guest's only the
@@ -31,7 +33,8 @@
                                           Mac: a host connector (a file in this Mac's services folder) as <id>/host, a profile
                                           marked {"store": "host"} (its secrets stay in the host); a service that needs keys takes
                                           --profile, or its one existing profile. Twice is fine. Reaches the owner's runs
-  kith-auth disconnect <agent> <connector> [--json]   take it away again (nothing connected: ok, changed false)
+  kith-auth disconnect <agent> <connector> [--json]   take it away again (nothing connected: ok, changed false). Also an
+                                          `agent@person` row or a retired agent's, when it holds the connector (the host's remove)
   kith-auth connectors [available] [--json] what this Mac can connect: kernel MCP services and the host's connectors
   kith-auth connectors <agent> [--json]     what the agent has: name, source (kernel|mac|agent), kind, profile, and whether a run
                                           starts it (ok, missing secrets, signed out, no such profile, unknown service, plus
@@ -1047,8 +1050,11 @@ def cmd_disconnect(args):
     if len(rest) != 2 or opts:
         jfail('disconnect <agent> <connector> [--json]', as_json, 2)
     agent, svc = rest
-    known_agent(agent, as_json)
     auth, in_core = load_for_write()
+    # A row that holds the connector can always be let go: an `agent@person` row, a retired agent's row (removing a connector
+    # must reach every holder). A name that is no agent and holds nothing stays an error.
+    if not isinstance(auth['grants'].get(agent), dict) or svc not in auth['grants'][agent]:
+        known_agent(agent, as_json)
     grants = auth['grants'].get(agent)
     held = grant_list(grants.get(svc)) if isinstance(grants, dict) else []
     if held:
@@ -1479,11 +1485,30 @@ def holders(auth, svc, person=None):
     return out
 
 
+def all_holders(auth, svc):
+    """[{agent, profiles}]: every grant row that holds svc, `agent@person` rows and retired agents' included."""
+    out = []
+    for row in sorted(auth['grants']):
+        g = auth['grants'][row]
+        have = grant_list(g.get(svc)) if isinstance(g, dict) else []
+        if have:
+            out.append({'agent': row, 'profiles': have})
+    return out
+
+
 def cmd_holders(args):
+    every = '--all' in args
+    args = [a for a in args if a != '--all']
     rest = [a for a in args if a != '--json']
-    if len(rest) != 1 or len(args) - len(rest) > 1 or not SERVICE_RE.match(rest[0]):
-        die('holders <service> [--json]', 2)
-    rows = holders(load_auth(), rest[0])
+    if len(rest) != 1 or len(args) - len(rest) > 1 or not SERVICE_RE.match(rest[0]) or (every and '--json' not in args):
+        die('holders <service> [--all --json | --json]', 2)
+    auth = load_auth()
+    if every:
+        if not is_owner(auth, acting(auth)):
+            die("holders --all is the owner's", 2)
+        rows = all_holders(auth, rest[0])
+    else:
+        rows = holders(auth, rest[0])
     if '--json' in args:
         print(json.dumps(rows))
     else:

@@ -119,6 +119,53 @@ async fn a_schedule_button_runs_kith_sched_as_the_jobs_person() {
     assert!(!ok, "not a kith agent");
 }
 
+/// `kithScheduleSave` runs `kith schedule add` with the validated argv: a new job as the owner whatever `person` the
+/// request names, an edit as the job's own person with `--id`; a draft the host's own runner can't take is refused
+/// before kith is asked. `kithScheduleRuns` passes kith-sched's log through.
+#[tokio::test]
+async fn a_schedule_save_runs_kith_sched_add_and_never_takes_a_person_from_the_request() {
+    let mut s = start().await;
+    std::fs::write(s.home.join("schedules.json"), json!([{"id": "news", "person": "sam"}]).to_string()).unwrap();
+    let got = s
+        .host
+        .call("kithScheduleSave", json!({"botId": s.id, "task": "brief me", "cron": "0 9 * * *", "person": "kai"}))
+        .await;
+    assert_eq!(got["id"], "job-2", "{got}");
+    assert_eq!(got["info"]["schedules"].as_array().unwrap().len(), 2, "{got}");
+    let got = s
+        .host
+        .call("kithScheduleSave", json!({"botId": s.id, "task": "again", "cron": "0 8 * * *", "id": "news"}))
+        .await;
+    assert_eq!(got["id"], "news");
+
+    let text = std::fs::read_to_string(s.home.join("calls.jsonl")).unwrap();
+    let calls: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|c| c["args"][0] == "schedule" && c["args"][1] == "add")
+        .collect();
+    assert_eq!(calls[0]["args"], json!(["schedule", "add", "house", "0 9 * * *", "brief me", "--json"]));
+    assert_eq!(calls[0]["person"], Value::Null, "a new job runs as the owner");
+    assert_eq!(calls[1]["args"], json!(["schedule", "add", "house", "0 8 * * *", "again", "--id", "news", "--json"]));
+    assert_eq!(calls[1]["person"], "sam", "an edit keeps the job's person");
+
+    let draft = json!({"kind": "interval", "amount": "5", "unit": 60});
+    let (ok, body) = s.host.post("kithScheduleSave", &json!({"botId": s.id, "task": "t", "draft": draft})).await;
+    assert!(!ok && body.to_string().contains("plain cron"), "{body}");
+    let (ok, body) =
+        s.host.post("kithScheduleSave", &json!({"botId": s.id, "task": "t", "draft": {"kind": "webhook"}})).await;
+    assert!(!ok && body.to_string().contains("later update"), "{body}");
+    let plain = s.host.native_row("plain").await;
+    let (ok, _) = s.host.post("kithScheduleSave", &json!({"botId": plain, "task": "t", "cron": "0 9 * * *"})).await;
+    assert!(!ok, "not a kith agent");
+
+    std::fs::write(s.home.join("runs.json"), json!([{"n": 1}, {"n": 2}, {"n": 3}]).to_string()).unwrap();
+    let got = s.host.call("kithScheduleRuns", json!({"botId": s.id, "id": "news", "limit": 2})).await;
+    assert_eq!(got["runs"], json!([{"n": 2}, {"n": 3}]));
+    let (ok, _) = s.host.post("kithScheduleRuns", &json!({"botId": s.id, "id": "Bad Id"})).await;
+    assert!(!ok);
+}
+
 /// The Routines page's one call: only kith agents' jobs (a bot that is not one adds nothing), each with its agent
 /// and bot, and a failing agent in `errors`.
 #[tokio::test]

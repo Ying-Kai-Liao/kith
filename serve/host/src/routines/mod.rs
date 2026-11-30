@@ -9,6 +9,7 @@ mod schedule;
 #[cfg(test)]
 mod schedule_golden;
 mod via_core;
+pub use editor::ScheduleDraft;
 pub(crate) use runner::{Prepared, own_step};
 pub use schedule::Trigger;
 
@@ -219,7 +220,7 @@ impl Routines {
             bail!("routine name or instruction is empty or too long");
         }
         let triggers: Vec<Trigger> = if let Some(draft) = body.get("schedule") {
-            serde_json::from_value::<editor::ScheduleDraft>(draft.clone()).context("invalid schedule")?.triggers()?
+            serde_json::from_value::<ScheduleDraft>(draft.clone()).context("invalid schedule")?.triggers()?
         } else {
             serde_json::from_value(body["triggers"].clone()).context("invalid triggers")?
         };

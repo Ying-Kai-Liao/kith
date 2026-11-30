@@ -126,29 +126,63 @@ struct Shared {
 static SHARED: LazyLock<Shared> = LazyLock::new(Shared::default);
 static START: Once = Once::new();
 
+/// Most pages retried at host start.
+const BACKFILL: i64 = 50;
+
+/// Host start: pages posted before the helper existed still have no picture. The newest `BACKFILL` are queued, on a
+/// thread of their own so the store read stays off the startup path. The tried set keeps `put_post` from doubling up.
+pub fn backfill(hub: &Hub) {
+    if !cfg!(target_os = "macos") || cfg!(test) {
+        return;
+    }
+    let Some(hub) = hub.shared() else { return };
+    let spawned = std::thread::Builder::new().name("feed-shot-backfill".into()).spawn(move || {
+        match hub.store.pages_without_shot(BACKFILL) {
+            Ok(posts) => {
+                let queued = posts.iter().filter_map(|p| job_of(&hub, p)).map(queue).filter(|q| *q).count();
+                tracing::info!(queued, "feed: pages without a picture queued for shooting");
+            }
+            Err(error) => tracing::warn!(%error, "feed: couldn't list pages without a picture"),
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "feed: couldn't start the picture backfill");
+    }
+}
+
 /// Called by `put_post` for every post it wrote: a page whose picture is not yet taken is queued.
 pub fn enqueue(hub: &Hub, post: &Post) {
     // Unit tests write page posts all the time and must not start a browser.
     if !cfg!(target_os = "macos") || cfg!(test) {
         return;
     }
-    let Some(a) = post.attachment.as_ref().filter(|a| a["type"] == "page" && a["shot"].is_null()) else {
-        return;
-    };
+    if let Some(job) = job_of(hub, post) {
+        queue(job);
+    }
+}
+
+/// The job for a page post whose picture is not yet taken: it needs a version and a shared file.
+fn job_of(hub: &Hub, post: &Post) -> Option<Job> {
+    let a = post.attachment.as_ref().filter(|a| a["type"] == "page" && a["shot"].is_null())?;
     let (Some(version), Ok(file), Some(hub)) =
         (a["version"].as_str(), serde_json::from_value::<SharedFile>(a["file"].clone()), hub.shared())
     else {
-        return;
+        return None;
     };
-    let job = Job {
+    Some(Job {
         hub: Arc::downgrade(&hub),
         post: post.id.clone(),
         version: version.to_owned(),
         chat: post.source_chat.clone(),
         file,
-    };
+    })
+}
+
+/// Queues the job (once per post and version) and wakes the shooter, starting it the first time.
+/// Whether it was queued.
+fn queue(job: Job) -> bool {
     if !SHARED.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(job) {
-        return;
+        return false;
     }
     START.call_once(|| {
         if let Err(error) = std::thread::Builder::new().name("feed-shooter".into()).spawn(worker) {
@@ -156,6 +190,7 @@ pub fn enqueue(hub: &Hub, post: &Post) {
         }
     });
     SHARED.wake.notify_one();
+    true
 }
 
 fn worker() {
