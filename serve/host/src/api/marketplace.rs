@@ -2,7 +2,6 @@
 
 use super::devices::Caller;
 use super::str_arg;
-use crate::agent::bot::Cmd;
 use crate::hub::Hub;
 use crate::market;
 use anyhow::{Result, anyhow, bail};
@@ -40,13 +39,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 }
                 Ok(())
             })?;
-            let ready = market::verify::verify(&hub.store, id, hub.port).await?;
-            for row in hub.store.bots()? {
-                if !row.deleted && !row.config.is_group() && row.config.connectors.iter().any(|c| c == id) {
-                    hub.send_cmd(&row.config.id, Cmd::RefreshTools)?;
-                }
-            }
-            ready
+            market::verify::verify(&hub.store, id, hub.port).await?
         }
         "credentialStatus" => market::passwords::status(&hub.store)?,
         "credentialLogins" => market::logins::list(&hub.store)?,

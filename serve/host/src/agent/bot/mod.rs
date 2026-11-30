@@ -67,7 +67,6 @@ pub enum NoticeStyle {
 }
 
 pub enum Cmd {
-    RefreshTools,
     Routine(String),
     /// The user wrote in the bot's chat or one of its threads.
     Send {
