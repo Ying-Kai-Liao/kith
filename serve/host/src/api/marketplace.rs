@@ -147,7 +147,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let id = str_arg(&b, "id")?;
             match id.strip_prefix(market::composio::PREFIX) {
                 Some(toolkit) => market::composio::disconnect(&hub.store, toolkit).await?,
-                None => market::remove_connector(&hub.store, id)?,
+                None => market::removal::remove(&hub.store, id, &market::removal::AuthCli).await?,
             }
             json!({})
         }

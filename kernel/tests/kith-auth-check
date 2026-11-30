@@ -241,6 +241,13 @@ A grant house notion notion/kai >/dev/null 2>&1
 check "holders: granted again, it is a holder again" "[ \"\$(A holders notion)\" = house ]"
 A person hal --revoke >/dev/null 2>&1
 check "holders: a revoked guest sees none, and undo brings back what it saw" "[ \"\$(KITH_PERSON=hal A holders notion)\" = '' ] && A person hal --unrevoke >/dev/null 2>&1 && [ \"\$(KITH_PERSON=hal A holders notion)\" = house ]"
+# --- the host's connector remove: every row that holds a service, and a disconnect that reaches each of them
+A grant house@hal slack slack/hal >/dev/null 2>&1
+check "holders --all: every row, agent@person included, as json" "[ \"\$(A holders slack --all --json)\" = '[{\"agent\": \"garden\", \"profiles\": [\"slack/kai\"]}, {\"agent\": \"house@hal\", \"profiles\": [\"slack/hal\"]}]' ]"
+check "holders --all: the owner's and json only" "! KITH_PERSON=hal A holders slack --all --json >/dev/null 2>&1 && ! A holders slack --all >/dev/null 2>&1"
+check "disconnect: an agent@person row that holds it is let go" "A disconnect house@hal slack --json | grep -q '\"changed\": true' && [ \"\$(A holders slack --all --json | grep -c house@hal)\" = 0 ]"
+A grant ghost slack slack/kai >/dev/null 2>&1
+check "disconnect: a retired agent's row that holds it is let go, a name that holds nothing is still refused" "A disconnect ghost slack --json | grep -q '\"changed\": true' && ! A disconnect nobody slack >/dev/null 2>&1 && ! A disconnect house@zed slack >/dev/null 2>&1"
 # --- taking access away needs no agent folder
 A person gus >/dev/null 2>&1
 A member house,garden gus preset=member >/dev/null 2>&1
