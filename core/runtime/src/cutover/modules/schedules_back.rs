@@ -71,6 +71,46 @@ pub(super) type NextRun = Option<i64>;
 /// A run the core started that still goes: agent, job, slot, pid, the process' start stamp, when it started (ms).
 type Going = (String, String, String, i64, Option<String>, i64);
 
+/// Jobs of this Mac that only the core can fire: the rollback writes back to serve.db what a host routine can hold, so
+/// after it kith-sched (which ignores `trigger`-only jobs, `hook`, `timeout` and `tz`) would never run these. Each is
+/// `agent/job (kind)`. A job another Mac stamped is not ours to judge. An imported job whose trigger was edited after
+/// the switch no longer equals `routine.anchorTrigger`: its edit cannot go back either.
+pub(super) fn core_only_jobs(mac: &str, jobs: &[(String, Vec<Value>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (agent, list) in jobs {
+        for j in list {
+            if let Some(m) = j.get("mac").and_then(Value::as_str)
+                && !m.is_empty()
+                && m != mac
+            {
+                continue;
+            }
+            let kind = if j.get("hook").is_some() {
+                "hook".to_owned()
+            } else if j.get("timeout").is_some() {
+                "timeout".to_owned()
+            } else if j.get("tz").is_some() {
+                "tz".to_owned()
+            } else if let Some(r) = j.get("routine") {
+                match (j.get("trigger"), r.get("anchorTrigger")) {
+                    (Some(t), Some(a)) if t != a => "edited trigger".to_owned(),
+                    _ => continue,
+                }
+            } else if let Some(t) = j.get("trigger") {
+                t.get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("trigger")
+                    .to_owned()
+            } else {
+                continue;
+            };
+            let id = j.get("id").and_then(Value::as_str).unwrap_or_default();
+            out.push(format!("{agent}/{id} ({kind})"));
+        }
+    }
+    out
+}
+
 /// Ends the schedule turns that wait, so none is stranded in a core that no longer runs them, and says what it did.
 /// `now` (ms) stamps the rows: [`next_runs`] finds this rollback's cancelled slots by it, so a re-run after a crash reads
 /// the same answer.
