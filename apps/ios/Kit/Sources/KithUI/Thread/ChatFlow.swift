@@ -99,10 +99,14 @@ struct AskPill: Equatable {
         guard d.status == "answered" else { return AskPill(answer: noAnswer, question: question, ok: false) }
         let option = d.options?.first { $0.optionId == d.selected }?.name
         var said = d.outcome.flatMap { $0.isEmpty ? nil : $0 } ?? option ?? "Answered"
-        // "Allowed, and remembered for personal: mcp__x__tool": the lead stays whole, the tool is what gets cut.
+        // "Allowed, and remembered for personal: mcp__x__tool" reads "Always allowed · tool", as the prototype's
+        // approvals do ("Always allowed", the tool without its server prefix), so the tool name has room to show.
         if d.card != "decision", let colon = said.range(of: ": ") {
-            let tool = String(said[colon.upperBound...])
-            said = String(said[..<colon.lowerBound])
+            var tool = String(said[colon.upperBound...])
+            if said.contains("remembered") { said = "Always allowed" } else { said = String(said[..<colon.lowerBound]) }
+            if tool.hasPrefix("mcp__"), let last = tool.range(of: "__", options: .backwards), last.upperBound < tool.endIndex {
+                tool = String(tool[last.upperBound...])
+            }
             if !tool.isEmpty, !question.contains(tool) { question = question.isEmpty ? tool : "\(tool) · \(question)" }
         }
         return AskPill(answer: said, question: question, ok: fold.ok)

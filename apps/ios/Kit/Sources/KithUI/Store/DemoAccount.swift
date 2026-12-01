@@ -418,7 +418,7 @@ extension AccountStore {
                                 ["optionId": "o2", "name": "Always allow", "kind": "allow_always"]],
                 ])
             }
-            let long = (1...6).map { "Line \($0): the quick brown fox jumps over the lazy dog while the build runs." }.joined(separator: "\n\n")
+            let long = (1...24).map { "Line \($0): the quick brown fox jumps over the lazy dog while the build runs." }.joined(separator: "\n\n")
             list += [
                 remembered("mcp__hermes-tools__skill_view", ago: 4),
                 remembered("mcp__jev-browser__browser_open", ago: 3),
