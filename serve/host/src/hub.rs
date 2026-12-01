@@ -725,6 +725,11 @@ impl Hub {
         }
     }
 
+    /// Tells the owner's apps a topic got a new title (from its thread summary), so they read `workItems` again.
+    pub fn topic_renamed(&self, topic: &str) {
+        let _ = self.events.send(json!({"type": "topic", "rev": self.store.current_rev(), "id": topic}));
+    }
+
     /// Merges topic `from` into `into` and tells the owner's apps ({type: topic, id: into, merged: {from, into}}).
     #[allow(dead_code, reason = "the namer package merges; the read side and its event come first")]
     pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {

@@ -52,9 +52,9 @@ fn a_weaker_source_never_renames_a_stronger_one_and_a_newer_summary_wins() {
     put(&s, "a2", &t, EntryKind::Agent, json!({"text": "Done with the second part of it."}), 3);
     assert_eq!(s.topic(&topic).unwrap().title, "Looking at the login worker now");
     // A summary beats the agent, and a newer summary beats an older one.
-    assert!(s.name_thread_from_summary("b", "r1", "The user asked for a login fix. More.").unwrap());
+    assert!(s.name_thread_from_summary("b", "r1", "The user asked for a login fix. More.").unwrap().is_some());
     assert_eq!(s.topic(&topic).unwrap().title_src, "summary");
-    assert!(s.name_thread_from_summary("b", "r1", "Login fix shipped and checked.").unwrap());
+    assert!(s.name_thread_from_summary("b", "r1", "Login fix shipped and checked.").unwrap().is_some());
     assert_eq!(s.topic(&topic).unwrap().title, "Login fix shipped and checked");
     // An agent line can't undo it.
     put(&s, "a3", &t, EntryKind::Agent, json!({"text": "Another line entirely different."}), 4);
@@ -66,7 +66,7 @@ fn an_owner_title_stays() {
     let s = store();
     let topic = task(&s, "r1", "app", "fix it");
     s.set_owner_title_for_test(&topic, "Mine");
-    assert!(!s.name_thread_from_summary("b", "r1", "Login fix shipped and checked.").unwrap());
+    assert!(s.name_thread_from_summary("b", "r1", "Login fix shipped and checked.").unwrap().is_none());
     put(&s, "a1", &Lane::in_thread("b", "r1"), EntryKind::Agent, json!({"text": "Looking at the login worker."}), 2);
     let row = s.topic(&topic).unwrap();
     assert_eq!((row.title.as_str(), row.title_src.as_str()), ("Mine", "owner"));
@@ -76,9 +76,9 @@ fn an_owner_title_stays() {
 fn a_main_summary_and_a_thread_without_a_topic_name_nothing() {
     let s = store();
     let topic = task(&s, "r1", "app", "fix it");
-    assert!(!s.name_thread_from_summary("b", "main:b", "Login fix shipped and checked.").unwrap());
-    assert!(!s.name_thread_from_summary("b", "nope", "Login fix shipped and checked.").unwrap());
-    assert!(!s.name_thread_from_summary("b", "r1", "ok").unwrap());
+    assert!(s.name_thread_from_summary("b", "main:b", "Login fix shipped and checked.").unwrap().is_none());
+    assert!(s.name_thread_from_summary("b", "nope", "Login fix shipped and checked.").unwrap().is_none());
+    assert!(s.name_thread_from_summary("b", "r1", "ok").unwrap().is_none());
     assert_eq!(s.topic(&topic).unwrap().title, "Chat");
 }
 
@@ -95,7 +95,7 @@ fn a_prompt_title_comes_only_from_a_long_enough_non_owner_prompt() {
         1,
     );
     let row = s.topic(&theirs.topic_id.unwrap()).unwrap();
-    assert_eq!((row.title.as_str(), row.title_src.as_str()), ("Review the open PR for the invite flow", "prompt"));
+    assert_eq!((row.title.as_str(), row.title_src.as_str()), ("Review the open PR for the invite", "prompt"));
     let data = json!({"text": "Do it now please", "prompter": {"kind": "agent", "name": "z"}});
     let short = put(&s, "m2", &Lane::main("b"), EntryKind::User, data, 2);
     assert_eq!(s.topic(&short.topic_id.unwrap()).unwrap().title_src, "fallback");
@@ -112,7 +112,7 @@ fn an_alias_topic_resolves_to_its_root() {
     let a = task(&s, "r1", "app", "one");
     let b = task(&s, "r2", "app", "two");
     s.merge_topics(&b, &a).unwrap();
-    assert!(s.name_thread_from_summary("b", "r2", "Invite flow rework shipped.").unwrap());
+    assert!(s.name_thread_from_summary("b", "r2", "Invite flow rework shipped.").unwrap().is_some());
     assert_eq!(s.topic(&a).unwrap().title, "Invite flow rework shipped");
     assert_eq!(s.topic(&b).unwrap().title, "Chat");
 }

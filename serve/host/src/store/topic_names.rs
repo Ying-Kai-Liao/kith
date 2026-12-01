@@ -136,15 +136,15 @@ pub(super) fn name_topic(c: &Connection, topic: &str, title: &str, src: &str, no
 
 impl Store {
     /// Names the topic of thread `root` of `bot` from its freshly written summary. A `main:<bot>` summary, a thread
-    /// with no topic and a summary too short to name anything leave things as they are. Whether the title changed.
-    pub fn name_thread_from_summary(&self, bot: &str, root: &str, summary: &str) -> Result<bool> {
-        let Some(title) = summary_title(summary).filter(|_| !root.starts_with("main:")) else { return Ok(false) };
+    /// with no topic and a summary too short to name anything leave things as they are. The topic whose title changed.
+    pub fn name_thread_from_summary(&self, bot: &str, root: &str, summary: &str) -> Result<Option<String>> {
+        let Some(title) = summary_title(summary).filter(|_| !root.starts_with("main:")) else { return Ok(None) };
         let mut c = self.db.locked();
         let tx = c.transaction()?;
-        let Some(topic) = thread_topic_in(&tx, bot, root) else { return Ok(false) };
+        let Some(topic) = thread_topic_in(&tx, bot, root) else { return Ok(None) };
         let named = name_topic(&tx, &topic, &title, "summary", now_ms())?;
         tx.commit()?;
-        Ok(named)
+        Ok(named.then_some(topic))
     }
 
     /// Test seam: gives a topic an owner title the way the app's rename will.
