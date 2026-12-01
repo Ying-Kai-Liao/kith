@@ -65,7 +65,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let bot = str_arg(&b, "botId")?;
             let before = b["beforeSeq"].as_i64().unwrap_or(i64::MAX);
             let limit = b["limit"].as_i64().unwrap_or(100).clamp(1, 500);
-            let mut entries = hub.store.history(bot, before, limit)?;
+            let mut entries = hub.store.history_owner(bot, before, limit)?;
             crate::chat::room_post::mark_hidden(&hub.store, bot, &mut entries);
             crate::hqmem::summary::hide_forgotten(&hub.store, &mut entries);
             let conversation = lane_conversation(hub, &Lane::main(bot));

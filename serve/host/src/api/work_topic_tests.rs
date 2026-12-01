@@ -62,14 +62,14 @@ async fn what_the_agent_writes_in_a_turn_takes_the_turns_topic_only_while_it_run
     let job = r.hub.store.job_topic("house", "daily", "daily").unwrap();
     let lane = Lane::in_thread(&bot, &root);
     // A turn of the job runs in this lane: its reply, card and notice are the job's; a person's own line is not.
-    r.hub.set_turn_topic(&lane, Some(job.clone()));
+    r.hub.set_turn_topic(&lane, Some(job.clone()), false);
     let reply = r.hub.add_entry(&lane, EntryKind::Agent, 2, &json!({"text": "on it"})).unwrap();
     let card = r.hub.add_entry(&lane, EntryKind::Permission, 2, &json!({"text": "may I?"})).unwrap();
     assert_eq!((reply.topic_id.as_deref(), card.topic_id.as_deref()), (Some(job.as_str()), Some(job.as_str())));
     let own = r.hub.add_entry(&lane, EntryKind::User, 3, &json!({"text": "hm", "prompter": {"kind": "app"}})).unwrap();
     assert_eq!(own.topic_id.as_deref(), Some(topic.as_str()), "a prompt never takes the turn's topic");
     // The turn is over: the thread's topic again, and the old one never stamps a later line.
-    r.hub.set_turn_topic(&lane, None);
+    r.hub.set_turn_topic(&lane, None, false);
     let later = r.hub.add_entry(&lane, EntryKind::Agent, 4, &json!({"text": "later"})).unwrap();
     assert_eq!(later.topic_id.as_deref(), Some(topic.as_str()));
     assert_eq!(r.hub.store.entry(&reply.id).unwrap().topic_id.as_deref(), Some(job.as_str()));

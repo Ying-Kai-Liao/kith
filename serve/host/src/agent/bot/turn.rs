@@ -189,7 +189,8 @@ impl Actor {
         self.turn = Some(turn);
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
-        self.start_turn_topic(&lane, topic);
+        let aside = entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
+        self.start_turn_topic(&lane, topic, aside);
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
         // The opening turn of a call the agent placed (`calls::greet`) is the host's, not the person's words.
@@ -406,10 +407,10 @@ impl Actor {
         entry_ids.iter().find_map(|id| self.hub.store.entry(id).and_then(|e| e.topic_id))
     }
 
-    /// The turn running in `lane` belongs to `topic` (`None`: plain chat) until [`Self::end_turn_topic`].
-    pub(super) fn start_turn_topic(&mut self, lane: &Lane, topic: Option<String>) {
+    /// The turn running in `lane` belongs to `topic` (`None`: plain chat) and is `aside` or not, fixed from its prompt, until [`Self::end_turn_topic`].
+    pub(super) fn start_turn_topic(&mut self, lane: &Lane, topic: Option<String>, aside: bool) {
         self.end_turn_topic();
-        self.hub.set_turn_topic(lane, topic);
+        self.hub.set_turn_topic(lane, topic, aside);
         self.topic_lane = Some(lane.clone());
     }
 
@@ -417,7 +418,7 @@ impl Actor {
     pub(super) fn end_turn_topic(&mut self) {
         self.next_topic = None;
         if let Some(lane) = self.topic_lane.take() {
-            self.hub.set_turn_topic(&lane, None);
+            self.hub.set_turn_topic(&lane, None, false);
         }
     }
 
@@ -587,6 +588,8 @@ impl Actor {
         }
         self.release_turn_claim();
         self.turn = None;
+        // Read before the stamp is cleared: an aside lane (an ask, a brief, a routine run) has no "done" for Kai.
+        let aside = self.hub.turn_stamp(&self.lane).aside;
         self.end_turn_topic();
         if self.routine_completion.is_none() {
             self.set_inflight(false);
@@ -608,6 +611,7 @@ impl Actor {
         if !self.stop_requested
             && !grouped
             && let Some(kind) = turn_alert(failed, &stop_reason, more)
+            && !(aside && kind == AlertKind::Done)
         {
             let body = final_text.unwrap_or_else(|| match kind {
                 AlertKind::Done => "Finished.".into(),

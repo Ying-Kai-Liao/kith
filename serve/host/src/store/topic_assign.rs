@@ -49,7 +49,7 @@ pub(super) fn assign(
     Ok(topic)
 }
 
-fn bot_config(c: &Connection, bot: &str) -> Option<BotConfig> {
+pub(super) fn bot_config(c: &Connection, bot: &str) -> Option<BotConfig> {
     let config: String =
         c.query_row("SELECT config FROM bots WHERE id = ?1 AND deleted = 0", [bot], |r| r.get(0)).optional().ok()??;
     serde_json::from_str(&config).ok()

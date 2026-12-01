@@ -146,7 +146,7 @@ impl Store {
         let c = self.db.locked();
         let n = c.query_row(
             &format!(
-                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND
+                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND aside = 0 AND
                    ((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
                     (kind = 'permission' AND json_extract(data, '$.status') = 'pending')) AND
                    json_extract(data, '$.reactions') IS NULL AND
@@ -188,7 +188,7 @@ impl Store {
     pub fn last_message(&self, id: &str) -> Option<LastMessage> {
         let c = self.db.locked();
         let row = c.query_row(
-            "SELECT kind, data, updated_at FROM entries WHERE bot_id = ?1 AND
+            "SELECT kind, data, updated_at FROM entries WHERE bot_id = ?1 AND aside = 0 AND
                (thread_id IS NULL OR EXISTS (SELECT 1 FROM entries root WHERE root.id = entries.thread_id AND
                  json_extract(root.data, '$.task') = 1)) AND
                (kind = 'user' OR (kind = 'agent' AND json_extract(data, '$.final') = 1))
