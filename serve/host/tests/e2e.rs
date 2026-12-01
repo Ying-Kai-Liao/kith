@@ -62,9 +62,17 @@ impl Host {
 
     /// Polls the bot's history until `pred` matches an entry.
     async fn wait_for(&self, bot: &str, pred: impl Fn(&Value) -> bool) -> Value {
+        self.wait_in(bot, None, pred).await
+    }
+
+    /// [`Self::wait_for`] in the thread rooted at `thread` (a task's turn runs there), or the main chat.
+    async fn wait_in(&self, bot: &str, thread: Option<&Value>, pred: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let h = self.call("history", json!({"botId": bot})).await;
+            let h = match thread {
+                Some(root) => self.call("thread", json!({"botId": bot, "rootId": root})).await,
+                None => self.call("history", json!({"botId": bot})).await,
+            };
             if let Some(e) = h["entries"].as_array().unwrap().iter().rev().find(|e| pred(e)) {
                 return e.clone();
             }
@@ -145,6 +153,46 @@ async fn turn_with_approval_reaches_a_final_reply() {
     let synced = common::snapshot(&host.base, &host.token).await;
     assert_eq!(synced["bots"][0]["status"], "idle");
     assert_eq!(synced["bots"][0]["unread"], 1);
+}
+
+#[cfg_attr(
+    windows,
+    ignore = "the host execs the kernel stand-in tests/fixtures/kernel_agents.py directly and Windows cannot exec a .py (os error 193); returns with retire-python P1-12 (one run path, no Python kernel)"
+)]
+#[tokio::test]
+async fn a_turn_carries_the_topic_of_the_message_that_started_it() {
+    if Command::new(common::python()).arg("--version").output().is_err() {
+        eprintln!("skipping: Python not available");
+        return;
+    }
+    let host = start_host().await;
+    let bot = tester(&host).await;
+    // The test agents run without tasks; a topic is a task thread's, and the owner's words in the main chat have none.
+    host.call("updateBot", json!({"id": bot, "tasks": true})).await;
+
+    // The host decides the topic (the task thread's own); the turn's card and reply carry the message's.
+    let sent = host.call("send", json!({"botId": bot, "text": "go"})).await;
+    let topic = sent["entry"]["topicId"].clone();
+    assert!(topic.as_str().is_some_and(|t| !t.is_empty()), "the first message has a topic: {sent}");
+    let root = sent["entry"]["id"].clone();
+    let card = host.wait_in(&bot, Some(&root), |e| e["kind"] == "permission" && e["data"]["status"] == "pending").await;
+    assert_eq!(card["topicId"], topic, "a card raised in the turn: {card}");
+    host.call("respondPermission", json!({"entryId": card["id"], "optionId": "allow"})).await;
+    let reply = host.wait_in(&bot, Some(&root), |e| e["kind"] == "agent" && e["data"]["final"] == true).await;
+    assert_eq!(reply["topicId"], topic, "the reply: {reply}");
+
+    // A new task is a new turn with a topic of its own; the first turn's never stamps it.
+    let sent = host.call("send", json!({"botId": bot, "text": "again", "newTask": true})).await;
+    let second = sent["entry"]["topicId"].clone();
+    assert!(second.is_string(), "the second message has a topic: {sent}");
+    assert_ne!(second, topic, "a new task, a new topic");
+    let root2 = sent["entry"]["id"].clone();
+    let card2 = host
+        .wait_in(&bot, Some(&root2), |e| {
+            e["kind"] == "permission" && e["data"]["status"] == "pending" && e["id"] != card["id"]
+        })
+        .await;
+    assert_eq!(card2["topicId"], second, "the second turn's card: {card2}");
 }
 
 #[tokio::test]

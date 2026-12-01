@@ -87,15 +87,24 @@ fn routine_of(routines: &Routines, job: &str) -> Option<(String, String, Duratio
     let s = routines.state.locked();
     s.routines
         .iter()
-        .find(|r| {
-            !r.deleted
-                && (if r.triggers.len() == 1 {
-                    r.id == job
-                } else {
-                    (1..=r.triggers.len()).any(|n| format!("{}-{n}", r.id) == job)
-                })
-        })
+        .find(|r| names_job(r, job))
         .map(|r| (r.bot_id.clone(), r.name.clone(), Duration::from_secs(r.timeout_seconds)))
+}
+
+fn names_job(r: &crate::routines::Routine, job: &str) -> bool {
+    !r.deleted
+        && (if r.triggers.len() == 1 {
+            r.id == job
+        } else {
+            (1..=r.triggers.len()).any(|n| format!("{}-{n}", r.id) == job)
+        })
+}
+
+/// The id of the routine a core job id names, the same key the host's own runner gives its topic (a routine of several
+/// triggers is one topic, not one per `<id>-<n>`); the job id itself for a job that is no routine here.
+fn routine_id_of(routines: &Routines, job: &str) -> String {
+    let s = routines.state.locked();
+    s.routines.iter().find(|r| names_job(r, job)).map_or_else(|| job.to_owned(), |r| r.id.clone())
 }
 
 /// Where a pulled turn shows, if anywhere here: `(bot, name, timeout)`. Only an owner's bot (no `person`) of the agent.
@@ -338,7 +347,13 @@ impl Routines {
         if let Err(e) = hub.add_entry_once(&root, &Lane::main(bot), EntryKind::Notice, &notice) {
             return Some(Err(e));
         }
-        Some(Ok(Some(Prepared { lane: Lane::in_thread(bot, &root), prompt, timeout: item.timeout })))
+        Some(Ok(Some(Prepared {
+            lane: Lane::in_thread(bot, &root),
+            prompt,
+            timeout: item.timeout,
+            job: routine_id_of(self, &item.job),
+            name: item.name.clone(),
+        })))
     }
 
     /// [`Routines::mark_started`] for an item: `None` when `id` is not one.

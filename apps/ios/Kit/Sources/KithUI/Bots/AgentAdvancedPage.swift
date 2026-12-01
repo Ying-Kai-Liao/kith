@@ -15,7 +15,7 @@ struct AgentAdvancedRules {
 
 /// The agent page's Advanced page (mock agadv:): how it thinks, where it works, accounts and keys, routines, and what it
 /// is made of. Model, effort, engine and call model are written through to kith and show kith's answer, not the pick.
-/// Skills, tools and MCP servers are view only: changes go through builder.
+/// Skills and tools are view only: changes go through builder.
 struct AgentAdvancedPage: View {
     let name: String
     @Binding var draft: BotDraft
@@ -61,12 +61,6 @@ struct AgentAdvancedPage: View {
             }
             if let info = kith?.info {
                 KithMadeOf(info: info, showsEngine: false)
-                CardSection {
-                    Button { open(.tools) } label: {
-                        SheetRow(icon: "puzzlepiece.extension", title: "Tools and connectors", chevron: true)
-                    }
-                    .buttonStyle(.plain)
-                }
                 CardSection(footer: "Skills and tools change through builder. It shows the change and waits for your Allow.") {
                     Button { askBuilder?("I want to change \(name)'s skills or tools: ") } label: {
                         SheetRow(icon: "sparkles", title: "Ask builder", detail: askBuilder == nil ? "builder isn't on this computer" : nil,

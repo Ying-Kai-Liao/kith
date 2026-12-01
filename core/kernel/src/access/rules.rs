@@ -7,6 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod room;
+
 /// `bots_of`: the bots a person owns, sorted.
 fn bots_of(auth: &Value, person: &str) -> Vec<String> {
     let mut out: Vec<String> = get(auth, "people")

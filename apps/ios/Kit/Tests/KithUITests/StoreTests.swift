@@ -77,8 +77,24 @@ actor FakeRemote: RemoteTransport {
         }
     }
 
+    private var sendsHeld = false
+    private var heldSends: [CheckedContinuation<Void, Never>] = []
+    /// While held, a `send` call waits before the host answers it, so a test can look at the message while it is still "sending".
+    func holdSends() { sendsHeld = true }
+    func releaseSends() {
+        sendsHeld = false
+        let waiting = heldSends
+        heldSends = []
+        for w in waiting { w.resume() }
+    }
+    private func waitIfSendsHeld() async {
+        guard sendsHeld else { return }
+        await withCheckedContinuation { heldSends.append($0) }
+    }
+
     nonisolated func call(_ method: String, body: Data, timeout: TimeInterval) async throws -> Data {
-        try await respond(method, body)
+        if method == "send" { await waitIfSendsHeld() }
+        return try await respond(method, body)
     }
 
     private func addEvents(_ c: AsyncThrowingStream<Data, Error>.Continuation, _ request: HostStreamRequest) {

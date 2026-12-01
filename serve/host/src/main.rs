@@ -2032,6 +2032,8 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
     let hub = hub::Hub::new(store, host_id, identity, token, port);
     hub.start()?;
     runauth::attach(&hub);
+    // The projects topics are named after, known before the first owner turn.
+    tokio::spawn(agent::project::prime());
     {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));

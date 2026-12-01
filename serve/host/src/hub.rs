@@ -105,6 +105,9 @@ pub struct Hub {
     unsaved: Mutex<Unsaved>,
     /// The room turns running as a room person (actor key -> the people each is for), see `room_turns`.
     room_turns: Mutex<HashMap<String, Vec<String>>>,
+    /// The work item each running turn belongs to, by the lane it runs in: what its replies, cards and posts are written
+    /// under (`entries.topic_id`). Set when the turn starts and cleared on every way it ends (see `agent::bot`).
+    turn_topics: Mutex<HashMap<Lane, String>>,
     /// The owner's display name as kith-auth last answered it, and when (see `owner_name`).
     owner_name: Mutex<Option<(std::time::Instant, String)>>,
 }
@@ -123,6 +126,8 @@ struct PendingEntry {
     at: i64,
     /// The room gen the line comes from (a room turn's start gen); `None` is unstamped.
     origin_gen: Option<i64>,
+    /// The work item the line belongs to; `None` is plain chat.
+    topic: Option<String>,
 }
 
 #[derive(Default)]
@@ -204,6 +209,7 @@ impl Hub {
             gate,
             unsaved: Mutex::default(),
             room_turns: Mutex::default(),
+            turn_topics: Mutex::default(),
             owner_name: Mutex::default(),
         })
     }
@@ -562,6 +568,21 @@ impl Hub {
         data: &Value,
         origin_gen: Option<i64>,
     ) -> Option<Entry> {
+        // What the agent writes in a turn takes the turn's topic; a person's own line never does (it names its own).
+        let topic = if kind == EntryKind::User { None } else { self.turn_topic(lane) };
+        self.add_entry_topic(lane, kind, turn, data, origin_gen, topic)
+    }
+
+    /// [`Self::add_entry_from`] naming the work item (`topic`) the line belongs to, written with the row.
+    fn add_entry_topic(
+        &self,
+        lane: &Lane,
+        kind: EntryKind,
+        turn: i64,
+        data: &Value,
+        origin_gen: Option<i64>,
+        topic: Option<String>,
+    ) -> Option<Entry> {
         let (added, mut landed) = {
             let _g = self.emit_lock.locked();
             // Older held entries go first, so a thread's lines stay in order.
@@ -574,6 +595,7 @@ impl Hub {
                 data: data.clone(),
                 at: crate::store::now_ms(),
                 origin_gen,
+                topic,
             };
             let added = if self.unsaved.locked().queue.is_empty() {
                 match self.write_pending(&pending) {
@@ -596,6 +618,20 @@ impl Hub {
             self.update_thread_summary(e);
         }
         added
+    }
+
+    /// The work item the turn running in `lane` belongs to, if any.
+    pub fn turn_topic(&self, lane: &Lane) -> Option<String> {
+        self.turn_topics.locked().get(lane).cloned()
+    }
+
+    /// Says which work item the turn starting in `lane` belongs to (`None`: plain chat, which also forgets an earlier one).
+    pub fn set_turn_topic(&self, lane: &Lane, topic: Option<String>) {
+        let mut m = self.turn_topics.locked();
+        match topic {
+            Some(t) => m.insert(lane.clone(), t),
+            None => m.remove(lane),
+        };
     }
 
     /// A room secret's send, in one step under `emit_lock` (the lock every room edit is saved under): `still_a_member`
@@ -626,6 +662,7 @@ impl Hub {
                 data: notice.clone(),
                 at: crate::store::now_ms(),
                 origin_gen: None,
+                topic: None,
             };
             let written =
                 self.write_pending(&line).and_then(|e| self.store.set_secret_notice(&secret.id, e.seq).map(|()| e));
@@ -647,7 +684,16 @@ impl Hub {
     /// Writes and broadcasts one entry, under `emit_lock`. Clears the store flag when the write lands.
     fn write_pending(&self, p: &PendingEntry) -> Result<Entry> {
         // An entry stored by an attempt that reported an error comes back as it is: no duplicate row.
-        let (e, _) = self.store.insert_entry_stamped(&p.id, &p.lane, p.kind, p.turn, &p.data, p.at, p.origin_gen)?;
+        let (e, _) = self.store.insert_entry_stamped(
+            &p.id,
+            &p.lane,
+            p.kind,
+            p.turn,
+            &p.data,
+            p.at,
+            p.origin_gen,
+            p.topic.as_deref(),
+        )?;
         self.set_store_error(None);
         let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
         Ok(e)
@@ -1087,6 +1133,7 @@ mod unsaved_tests {
             data: json!({"text": "x"}),
             at: 1,
             origin_gen: None,
+            topic: None,
         };
         hub.hold_queued(p);
         hub.store.insert_entry_as("same", &lane, EntryKind::User, 1, &json!({"text": "x"}), 1).unwrap();

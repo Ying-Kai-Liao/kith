@@ -222,6 +222,7 @@ private struct DebugHooks: ViewModifier {
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused": personScreen = screen
                 case "you", "usage", "routines": youScreen = screen
+                case "invitee-you": youScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen

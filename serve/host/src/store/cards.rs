@@ -483,6 +483,27 @@ impl Store {
         Ok(open)
     }
 
+    /// The open asks the card store names `ids` (one person, every id they hold) to answer, oldest first: pending
+    /// permission entries whose open card has one of them as `answerable_by`. The member's side of
+    /// [`Self::open_owner_ask_entries`]; an entry with no card row is never one (a limit card is the owner's).
+    pub fn open_person_ask_entries(&self, ids: &[String]) -> Result<Vec<super::Entry>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {} FROM entries WHERE kind = 'permission' AND json_extract(data, '$.status') = 'pending'
+             ORDER BY created_at, seq",
+            super::entries::ENTRY_COLS
+        ))?;
+        let pending = st.query_map([], super::entries::row_entry)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut open = Vec::new();
+        for e in pending {
+            let card = list(&c, "WHERE entry_id = ?1 ORDER BY created_at DESC LIMIT 1", [&e.id])?.pop();
+            if card.is_some_and(|c| c.state.open() && c.answerable_by.as_ref().is_some_and(|p| ids.contains(p))) {
+                open.push(e);
+            }
+        }
+        Ok(open)
+    }
+
     /// One card's asker is gone with it open: it parks (C6).
     pub fn card_park(&self, id: &str) -> Result<bool> {
         Ok(self

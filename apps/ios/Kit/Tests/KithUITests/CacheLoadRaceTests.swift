@@ -34,8 +34,12 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     let url = try writeCache(storage, computer, entries: (1...5).map { entryJSON("e\($0)", seq: $0) },
                              bots: #"{"id":"dex","name":"Dex","rev":3}"#)
     defer { try? FileManager.default.removeItem(at: url) }
-    let store = BotStore(computer: computer, storage: storage) { FakeRemote(.ready(.direct)) }
-    defer { store.retire() }
+    // The host's answer to the send is held: otherwise, on a loaded machine, it can land before saveCache and the
+    // message is no longer "sending" (it is the host's entry, or failed), which is a different thing to assert.
+    let fake = FakeRemote(.ready(.direct))
+    await fake.holdSends()
+    let store = BotStore(computer: computer, storage: storage) { fake }
+    defer { store.retire(); Task { await fake.releaseSends() } }
     // The file is not in yet.
     #expect(!store.cacheLoaded)
     store.send("sent at launch", to: "dex")
@@ -43,6 +47,7 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     await store.cacheReady()
     #expect(store.allEntries("dex").map(\.id).prefix(5) == ["e1", "e2", "e3", "e4", "e5"])
     #expect(store.allEntries("dex").filter { $0.id.hasPrefix("local-") }.count == 1)
+    #expect(store.allEntries("dex").first { $0.id.hasPrefix("local-") }?.data.status == "sending")
     // The cached bot comes in and the one that arrived meanwhile stays.
     #expect(store.bots["dex"] != nil && store.bots["live"] != nil)
     #expect(store.rev == 77)

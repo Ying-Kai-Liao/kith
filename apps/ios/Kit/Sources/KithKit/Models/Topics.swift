@@ -98,7 +98,7 @@ public enum Topics {
         let said = group.members.filter { $0.kind == "user" || $0.kind == "agent" }
         var authors: [String] = []
         for e in said {
-            let key = e.kind == "user" ? "user" : "agent:\(e.data.author ?? "")"
+            let key = e.kind == "user" ? (e.promptSource() == .others ? "other" : "user") : "agent:\(e.data.author ?? "")"
             if !authors.contains(key) { authors.append(key) }
             if authors.count == 2 { break }
         }

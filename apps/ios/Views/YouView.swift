@@ -22,9 +22,21 @@ struct YouView: View {
     @State private var showSettings = false
     @State private var showKeys = false
     @State private var showNotifications = false
+    @State private var showClaudeAccount = false
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
 
     /// A guest (joined computers by invite only) has no usage, extensions or widgets: those are the owner's.
     private var ownerThings: Bool { accounts.computers.isEmpty || !accounts.ownedComputers.isEmpty }
+
+    /// Someone invited to a computer who owns none: their Claude account and agents are the owner's.
+    private var inviteeOnly: Bool { !accounts.computers.isEmpty && accounts.ownedComputers.isEmpty }
+
+    /// The owner's name, from the computer's rooms, the inviter's contact, or the computer.
+    private var ownerName: String? {
+        guard let store = accounts.computers.compactMap({ accounts.store(for: $0.id) }).first(where: { accounts.role(for: $0.computer.id) == .member }) else { return nil }
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
+    }
 
     /// Every computer you own: the asks come from all of them, as the Feed's Your turn does.
     private var ownedStores: [BotStore] { accounts.ownedComputers.compactMap { accounts.store(for: $0.id) } }
@@ -55,7 +67,11 @@ struct YouView: View {
             }
 
             CardSection {
-                row(account.displayName ?? account.email ?? "Account", "person.crop.circle", detail: account.isSignedIn ? nil : "Local pairing") { showAccount = true }
+                row(account.displayName ?? account.email ?? "Account", "person.crop.circle", detail: account.isSignedIn ? nil : "Local pairing",
+                    subtitle: inviteeOnly ? ownerName.map { InviteeCrew.kithLine(owner: $0) } : nil) { showAccount = true }
+                if inviteeOnly, let owner = ownerName {
+                    row("Claude account", "sparkles", detail: InviteeCrew.possessive(owner)) { showClaudeAccount = true }
+                }
                 row("Computers", "desktopcomputer", detail: ComputerProblem.healthLine(in: accounts, hidden: hiddenComputers)) { showComputers = true }
                 if ownerThings, let store = app.currentStore {
                     row("Keys", "key") { showKeys = true }
@@ -109,18 +125,26 @@ struct YouView: View {
         .navigationDestination(isPresented: $showWidgets) { WidgetsAndActivitiesView() }
         .navigationDestination(isPresented: $showNotifications) { NotificationsSettingsView() }
         .navigationDestination(isPresented: $showSettings) { SettingsView(pushed: true) }
+        .kithSheet(isPresented: $showClaudeAccount) { ClaudeAccountSheet(owner: ownerName ?? "The owner") }
         .kithSheet(isPresented: $showKeys) {
             if let store = app.currentStore { KeysView(keys: KeysStore(store: store), hostName: store.hostName) }
         }
     }
 
-    private func row(_ title: String, _ icon: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, _ icon: String, detail: String? = nil, subtitle: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             LinkRow {
                 HStack(spacing: 8) {
                     // A fixed icon column: SF Symbols differ in width, so the titles would not line up.
                     Image(systemName: icon).frame(width: 24)
-                    Text(title)
+                    if let subtitle {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                            Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
+                    } else {
+                        Text(title)
+                    }
                     if let detail {
                         Spacer(minLength: 8)
                         Text(detail).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
@@ -313,5 +337,22 @@ private struct YouGlance: View {
 
     private func loadAsks() async {
         for s in stores { await s.feed.loadAsks() }
+    }
+}
+
+/// An invited person's Claude account is the owner's: read-only, and each agent has a monthly limit the owner set.
+struct ClaudeAccountSheet: View {
+    let owner: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Claude account: \(InviteeCrew.possessive(owner))").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
+            Text("\(owner) pays for the agents \(owner) shared with you. Each agent has a monthly limit set by \(owner).")
+                .font(.body).foregroundStyle(Palette.secondary)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(KithSpacing.gutter)
+        .presentationDetents([.medium])
     }
 }

@@ -36,7 +36,7 @@ pub mod devices;
 mod error_tests;
 mod events;
 mod feed;
-mod files;
+pub(crate) mod files;
 mod folders;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
@@ -58,6 +58,7 @@ pub(crate) mod native_export;
 #[cfg(unix)]
 mod native_guard_tests;
 mod peers;
+pub(crate) mod person_agents;
 mod person_chats;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
@@ -69,6 +70,9 @@ mod peers_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;
+#[cfg(test)]
+#[cfg(unix)]
+mod person_agents_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod person_chat_tests;
@@ -83,6 +87,9 @@ mod revoke_tests;
 pub(crate) mod rig;
 pub mod roles;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
+mod member_reads;
+#[cfg(test)]
+mod member_reads_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod roles_props;
@@ -113,6 +120,8 @@ mod room_turn_tests;
 #[cfg(test)]
 mod room_withdraw_tests;
 mod scratch;
+#[cfg(test)]
+mod work_topic_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -364,6 +373,10 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Continue(b) => b,
     };
     let b = match room_member::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match member_reads::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
