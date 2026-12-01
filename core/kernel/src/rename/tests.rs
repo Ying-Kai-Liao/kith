@@ -171,3 +171,32 @@ fn files_that_still_ask_the_old_agent_are_listed_not_edited() {
     assert!(says("ask ask-kai", "ask ask-kai") && !says("ask ask-kai.v2", "ask ask-kai"));
     let _ = std::fs::remove_dir_all(&t);
 }
+
+#[test]
+fn a_dry_run_asks_for_one_and_says_nothing_was_changed() {
+    let fake = Fake::new(Ok(json!({
+        "old": "ask-kai", "new": "whos-kai", "seq": 1, "state": "moving",
+        "lines": ["ask-kai is now whos-kai in the core (record 1, moving)"],
+        "dropped": ["leftover memberships of whos-kai/tommy"],
+    })));
+    let (code, out, err) = go(&fake, "ask-kai whos-kai --dry-run");
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(fake.asked.borrow()[0].1["dryRun"], json!(true));
+    assert!(out.contains("Dry run: nothing was changed"), "{out}");
+    assert!(out.contains("Nothing was changed."), "{out}");
+    assert!(!out.contains("has not moved yet"), "{out}");
+    let (_, json_out, _) = go(&fake, "ask-kai whos-kai --dry-run --json");
+    let v: Value = serde_json::from_str(json_out.trim()).unwrap();
+    assert_eq!(v["dryRun"], json!(true));
+    assert_eq!(v["dropped"][0], "leftover memberships of whos-kai/tommy");
+    let _ = go(&fake, "ask-kai whos-kai");
+    assert!(
+        fake.asked
+            .borrow()
+            .last()
+            .unwrap()
+            .1
+            .get("dryRun")
+            .is_none()
+    );
+}
