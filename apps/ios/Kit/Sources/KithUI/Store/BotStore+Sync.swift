@@ -208,7 +208,7 @@ extension BotStore {
             onRosterChanged?()
         case let .entry(e):
             // Before the chat window: a close for an ask outside it must still reach the Feed (only the owner has one).
-            if e.kind == "permission", isOwner { feed.askEvent(e) }
+            if e.kind == "permission" { if isOwner { feed.askEvent(e) } else { feed.memberAskEvent(e) } }
             if Self.isOutsideLoadedWindow(e, floor: windowFloors[e.botId], held: entries[e.botId]?.contains { $0.id == e.id } == true) {
                 bump(e.rev)
                 break

@@ -49,6 +49,9 @@ struct Asks {
     granted: Vec<String>,
     /// `toolCallId` -> the MCP server of each tool call the agent reported (`rawInput.server`).
     servers: std::collections::HashMap<String, String>,
+    /// The usage limit the provider rejected during this run (`usage_update`'s rate-limit info), which is what makes an
+    /// agent's `rate_limit` error depletion rather than a throttle.
+    limit: Option<crate::Depleted>,
 }
 
 impl Asks {
@@ -67,6 +70,7 @@ impl Asks {
             approve: spec.approve,
             granted,
             servers: std::collections::HashMap::new(),
+            limit: None,
         }
     }
 
@@ -354,7 +358,7 @@ async fn session(
                 }
                 handle(acp, inc, &mut text, cost, &mut asks).await?;
             }
-            r = &mut prompt => break r?,
+            r = &mut prompt => break r.map_err(|e| crate::with_rejection(e, asks.limit))?,
         }
     };
     // Whatever the agent streamed before its answer is already queued; a close after the answer is not a failure.
@@ -501,7 +505,11 @@ async fn handle(
             if method == "session/update" {
                 match u["sessionUpdate"].as_str() {
                     Some("agent_message_chunk") => text.push_str(&content_text(&u["content"])),
-                    Some("usage_update") => *cost = cost_of(u).or(*cost),
+                    Some("usage_update") => {
+                        *cost = cost_of(u).or(*cost);
+                        asks.limit =
+                            crate::rejected_limit(&u["_meta"]["_claude/rateLimit"]).or(asks.limit);
+                    }
                     Some("tool_call") => {
                         // An MCP call names its server and its tool; anything less is not one.
                         if let (Some(id), Some(server), Some(_)) = (

@@ -198,6 +198,7 @@ mod tests {
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
             secret_args: None,
+            track: crate::market::Track::default(),
         })
     }
 
@@ -326,6 +327,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            track: crate::market::Track::default(),
         };
         catalog::write(&store, &[c]).unwrap();
         sync_from_catalog(&target, &store);

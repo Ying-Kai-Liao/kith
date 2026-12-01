@@ -10,6 +10,7 @@
 
 use super::Connector;
 use super::composio::{self, Connection};
+use super::updates::Failed;
 use crate::LockExt;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -52,9 +53,18 @@ pub struct Entry {
     pub keys: Vec<Key>,
     /// "none", "signedIn" or "signedOut".
     pub auth: String,
-    /// A newer pinned version, once a later change records it.
+    /// A newer pinned version found by a check but not applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<String>,
+    /// When the pinned version last changed (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    /// The newer version that failed its check, and the masked reason; it is not tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_failed: Option<Failed>,
+    /// The version Roll back would restore (the version only, never its arguments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
     /// The app's logo, for a Composio app (a public URL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
@@ -78,11 +88,14 @@ impl From<&Connector> for Entry {
             description: c.description.clone(),
             registry_name: c.registry_name.clone(),
             kind: public["kind"].as_str().unwrap_or("remote").to_owned(),
-            version: None,
+            version: super::updates::current_version(c),
             command: c.command.clone(),
             keys,
             auth: public["auth"].as_str().unwrap_or("none").to_owned(),
-            available: None,
+            available: c.track.available.clone(),
+            updated_at: c.track.updated_at,
+            update_failed: c.track.update_failed.clone(),
+            previous: c.track.previous.as_ref().map(|p| p.version.clone()),
             logo: None,
         }
     }
@@ -103,6 +116,9 @@ impl Entry {
             keys: vec![],
             auth: "signedIn".to_owned(),
             available: None,
+            updated_at: None,
+            update_failed: None,
+            previous: None,
             logo: c.logo.clone(),
         }
     }
@@ -128,6 +144,10 @@ impl Entry {
             "url": null,
             "keys": self.keys.iter().map(|k| &k.name).collect::<Vec<_>>(),
             "auth": self.auth,
+            "available": self.available,
+            "updatedAt": self.updated_at,
+            "updateFailed": self.update_failed,
+            "previous": self.previous,
             "logo": self.logo,
         })
     }
@@ -220,6 +240,7 @@ pub(crate) mod tests {
             headers: BTreeMap::from([("Authorization".into(), "op://vault/item/HEADERSECRET".into())]),
             oauth: None,
             secret_args: None,
+            track: crate::market::Track::default(),
         }
     }
 

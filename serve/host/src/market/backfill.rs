@@ -133,6 +133,7 @@ mod tests {
             headers: std::collections::BTreeMap::default(),
             oauth: None,
             secret_args: None,
+            track: crate::market::Track::default(),
         }
     }
 

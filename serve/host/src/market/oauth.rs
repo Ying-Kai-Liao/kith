@@ -611,6 +611,7 @@ mod tests {
                 ..OAuth::default()
             }),
             secret_args: None,
+            track: market::Track::default(),
         };
         market::save_connectors(&store, &[linear]).unwrap();
         store

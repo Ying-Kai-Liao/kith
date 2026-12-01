@@ -27,6 +27,9 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var waitsFor: String?
     public var title: String?
     public var toolKind: String?
+    /// permission: the tool that asked (`AskUserQuestion` for an agent's question to the person). Nil from a host that
+    /// doesn't say, so the Feed keeps the allow / not now card for it (`FeedAskCards.isQuestion`).
+    public var toolName: String?
     public var output: String?
     public var diffs: [FileDiff]?
     public var locations: [Location]?

@@ -60,6 +60,7 @@ fn id(person: &str, project: Option<&str>) -> RunIdentity {
         room: Some("1:1:echo:sam".into()),
         project: project.map(Into::into),
         members: Vec::new(),
+        trigger: None,
     }
 }
 

@@ -23,6 +23,7 @@
 use crate::{Method, TypeDef};
 
 mod accounts;
+mod agents;
 mod build;
 mod cards;
 mod children;
@@ -99,6 +100,8 @@ const PARTS: &[&[Method]] = &[
     holder::ROWS,
     // M3-10f: the host's claim rows (host principal, unswitched).
     claims_host::ROWS,
+    // Agent renames (design 2026-12-01-agent-rename).
+    agents::ROWS,
 ];
 
 const LEN: usize = {

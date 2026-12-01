@@ -221,5 +221,6 @@ fn entry_from(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
         updated_at: r.get(9)?,
         thread_id: r.get(10)?,
         topic_id: r.get(11)?,
+        aside: r.get::<_, i64>(12)? != 0,
     })
 }

@@ -500,6 +500,7 @@ impl Shared {
                     .filter(|m| !m.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                trigger: None,
             };
             let switched = self.authority_switched();
             let mut answer = self.with_core(|c| {
@@ -544,6 +545,15 @@ impl Shared {
         if method.starts_with("gate.") {
             let answer =
                 self.with_core(|c| crate::gate::call(c, method, params, &crate::gate::System))?;
+            self.served.fetch_add(1, Ordering::SeqCst);
+            return Ok(answer);
+        }
+        // An agent's rename (P1 of the agent-rename design): a claim transaction over the authority tables and the rows
+        // keyed by the name. The record it leaves is what the folder mover and the host follow.
+        if crate::authority::agents::serves(method) {
+            let answer = self.with_packages(method, params, || {
+                self.with_core(|c| crate::authority::agents::call(c, method, params))
+            })?;
             self.served.fetch_add(1, Ordering::SeqCst);
             return Ok(answer);
         }

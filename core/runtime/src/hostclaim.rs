@@ -191,6 +191,11 @@ pub(crate) fn call_at(core: &mut Core, method: &str, p: &Value, now: i64) -> Res
                 };
             }
             let tx = core.claim_tx()?;
+            if crate::authority::agents::moving_from(&tx, agent)? {
+                return Err(Error::Refused(crate::authority::agents::moving_refusal(
+                    agent,
+                )));
+            }
             // The same insert `enqueue_turn_in` makes; a row that exists keeps its agent and engine.
             tx.execute(
                 "INSERT OR IGNORE INTO conversations (id, agent, engine, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",

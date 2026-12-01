@@ -46,8 +46,28 @@ async fn check_connector(store: &Store, id: &str, port: u16, stage: &Stage) -> R
     if c.oauth.as_ref().is_some_and(|o| !o.signed_in()) {
         bail!("Sign in before checking this connection.");
     }
+    let (command, secrets) = prepare(store, &c, id, port).await?;
+    run_check(command, secrets, &c, stage).await
+}
+
+/// Checks a connector row that is not saved (a newer version about to replace the live one), with the row's own keys.
+/// The outer error means the check could not be run at all (the runtime or a key reference could not be read), which
+/// says nothing about the candidate; the inner one is a check that ran and failed, in the same masked words a client
+/// gets from `verify`.
+pub async fn verify_candidate(store: &Store, c: &super::Connector) -> Result<std::result::Result<(), String>> {
+    let stage = Stage::new("preflight");
+    let (command, secrets) = prepare(store, c, &c.id, 0).await?;
+    let result = run_check(command, secrets, c, &stage).await;
+    if let Err(e) = &result {
+        tracing::warn!(connector = c.id, stage = stage.get(), "connector candidate check failed: {e}");
+    }
+    Ok(result.map(|_| ()).map_err(|e| e.to_string()))
+}
+
+/// The process to start and the values to mask in anything it says.
+async fn prepare(store: &Store, c: &super::Connector, id: &str, port: u16) -> Result<(Command, Vec<String>)> {
     let mut secrets: Vec<String> = c.headers.values().cloned().collect();
-    let mut command = if let Some(exe) = &c.command {
+    let command = if let Some(exe) = &c.command {
         super::runtime::stale_arguments(&c.args)?;
         super::runtime::preflight(exe).await?;
         let mut command = Command::new(crate::shell::program(exe));
@@ -65,6 +85,10 @@ async fn check_connector(store: &Store, id: &str, port: u16, stage: &Stage) -> R
         command.args(["mcp", "remote", "--connector", id, "--port", &port.to_string()]);
         command
     };
+    Ok((command, secrets))
+}
+
+async fn run_check(mut command: Command, secrets: Vec<String>, c: &super::Connector, stage: &Stage) -> Result<Value> {
     stage.set("spawn");
     let mut child = command
         .stdin(Stdio::piped())
@@ -91,8 +115,14 @@ async fn check_connector(store: &Store, id: &str, port: u16, stage: &Stage) -> R
         ] {
             stage.set(if id == 1 { "initialize" } else { "tools-list" });
             let wire = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-            input.write_all(wire.as_bytes()).await?;
-            input.flush().await?;
+            // A connector that already exited closes its input; that is the same "exited" as a closed output.
+            let sent = async {
+                input.write_all(wire.as_bytes()).await?;
+                input.flush().await
+            };
+            sent.await.map_err(|e| {
+                if e.kind() == std::io::ErrorKind::BrokenPipe { anyhow::Error::new(Exited) } else { e.into() }
+            })?;
             loop {
                 let line = lines.next_line().await?.ok_or(Exited)?;
                 if line.len() > 4 * 1024 * 1024 {
@@ -181,6 +211,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            track: crate::market::Track::default(),
         };
         let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();
         let stage = Stage::new("preflight");

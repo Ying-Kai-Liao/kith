@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 24;
+const SCHEMA: i64 = 25;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -96,7 +96,41 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_21(c)?;
     migrate_22(c)?;
     migrate_23(c)?;
-    migrate_24(c)
+    migrate_24(c)?;
+    migrate_25(c)
+}
+
+/// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
+const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
+     AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+fn migrate_25(c: &Connection) -> Result<()> {
+    c.execute_batch("BEGIN;")?;
+    let has: i64 =
+        c.query_row("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = 'aside'", [], |r| r.get(0))?;
+    if has == 0 {
+        c.execute_batch("ALTER TABLE entries ADD COLUMN aside INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    // The one-time backfill (design 8). It only ever sets the mark, so a repeat changes nothing, and nothing is moved or
+    // deleted. Main-lane replies to an aside prompt stay visible: nothing stored proves they share the prompt's turn.
+    c.execute_batch(&format!(
+        "UPDATE entries SET aside = 1 WHERE aside = 0 AND bot_id IN ({OWNER_CHATS}) AND (
+            (kind = 'user' AND (
+               json_extract(data, '$.prompter.kind') IN ('manager', 'schedule', 'agent', 'person')
+               OR (json_extract(data, '$.prompter.kind') IS NULL AND (
+                    json_extract(data, '$.thread.originLabel') LIKE 'scheduled%'
+                 OR json_extract(data, '$.thread.originLabel') LIKE 'asked by%'
+                 OR json_extract(data, '$.thread.originLabel') LIKE 'asked from a terminal%'
+                 OR json_extract(data, '$.thread.originLabel') LIKE 'helper of%'))))
+            OR (kind = 'notice' AND (json_type(data, '$.routineId') IS NOT NULL
+                 OR json_type(data, '$.coreTurn') IS NOT NULL OR json_type(data, '$.botMessage') = 'object')));
+         UPDATE entries SET aside = 1 WHERE aside = 0 AND thread_id IS NOT NULL AND bot_id IN ({OWNER_CHATS})
+           AND EXISTS (SELECT 1 FROM entries root WHERE root.id = entries.thread_id AND root.bot_id = entries.bot_id
+                       AND root.aside = 1);
+         INSERT INTO kv(k, v) VALUES('schema', '25') ON CONFLICT(k) DO UPDATE SET v = '25';
+         COMMIT;"
+    ))?;
+    Ok(())
 }
 
 /// Adds `column` to `table` unless it is there: steps from 13 on run again, so an `ALTER` must not fail the second time.
@@ -577,7 +611,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -598,7 +632,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -621,7 +655,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -641,7 +675,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -668,13 +702,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -709,7 +743,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);

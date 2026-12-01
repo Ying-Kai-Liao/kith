@@ -106,6 +106,7 @@ fn build(specs: &[(usize, usize, usize)], bind: bool) -> (Arc<RunTokens>, Vec<Li
                     room: ROOMS[r].map(Into::into),
                     project: PROJECTS[(p + i) % PROJECTS.len()].map(Into::into),
                     members: Vec::new(),
+                    trigger: None,
                 })
                 .unwrap();
             let pid = BASE + u32::try_from(i).unwrap() * SPACING;
@@ -926,6 +927,7 @@ pub(crate) fn prop_reused_pid_and_unreadable_start() -> Result<(), String> {
                         room: ROOMS[r].map(Into::into),
                         project: None,
                         members: Vec::new(),
+                        trigger: None,
                     })
                     .unwrap();
                 let pid = BASE + u32::try_from(i).unwrap() * SPACING;

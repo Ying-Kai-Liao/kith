@@ -41,8 +41,16 @@ struct BotDetailsView: View {
         return !(bot.hqAgent ?? "").isEmpty
     }
 
+    /// An agent the owner shared with this invited person: a small page of what she has of it.
+    private var usesSharedPage: Bool {
+        guard !model.isOwner, let bot = model.bots[botId], !bot.isGroup, !bot.isFlagged else { return false }
+        return AccessLevel.agentRole(bot.hqAgent, granted: model.hello?.grantedAgents) != nil
+    }
+
     var body: some View {
-        if usesAgentPage {
+        if usesSharedPage {
+            SharedAgentPage(botId: botId, call: call)
+        } else if usesAgentPage {
             AgentPageView(botId: botId, request: request, call: call)
         } else {
             LegacyBotDetailsView(botId: botId, request: request, call: call)

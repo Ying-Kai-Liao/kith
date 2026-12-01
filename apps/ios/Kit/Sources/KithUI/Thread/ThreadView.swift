@@ -87,6 +87,15 @@ public struct ThreadView: View {
                 }
             }
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: model.mismatch)
+            // The glass box is clear: scrolled text read through it as a ghost. Blur what passes under the whole
+            // bottom area (pills and box), fading out upward so the transcript doesn't end in a hard edge.
+            .background(alignment: .bottom) {
+                Rectangle().fill(.ultraThinMaterial)
+                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35)))
+                    .padding(.top, -24)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
         }
         // The call takes the whole screen; ending it, or leaving this chat, comes back here.
         .fullScreenCover(isPresented: $calling) {

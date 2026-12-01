@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
 
+pub(crate) mod agents;
 pub(crate) mod call;
 mod card;
 #[cfg(test)]
@@ -132,9 +133,9 @@ fn refused(d: &secrets::Die) -> Error {
     Error::Refused(format!("authority: {}", d.msg))
 }
 
-/// The keys of auth.json's top level that hold a group room's facts (`write::room_grant`, `write::agent_groups`), each kept
-/// as JSON in `authority_settings`.
-pub(crate) const ROOM_KEYS: &[&str] = &["room_grants", "agent_groups"];
+/// The keys of auth.json's top level that hold a group room's facts (`write::room_grant`, `write::agent_groups`) and the
+/// agent renames (`agents.rs`), each kept as JSON in `authority_settings`.
+pub(crate) const ROOM_KEYS: &[&str] = &["room_grants", "agent_groups", "agent_renames"];
 
 fn bad(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Refused(format!("core.db: authority {what}: {e}"))
