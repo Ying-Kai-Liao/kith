@@ -146,7 +146,7 @@ public enum DemoTopics {
             entry("ag-8", 29, chat: "coder", "agent", thread: "ag-b", ago: 30, topic: agents, aside: true, data: said("Fixed. Checks pass and it's on demo.")),
             entry("ag-9", 30, chat: "coder", "agent", thread: "ag-b", ago: 29, topic: agents, aside: true, data: said("Production when you say.")),
             entry("ag-ask", 31, chat: "coder", "permission", thread: "ag-b", ago: 4, topic: agents, aside: true, data: [
-                "title": "Ship tonight or Monday?", "card": "decision", "status": "pending",
+                "title": "Ship tonight or Monday?", "toolName": "AskUserQuestion", "status": "pending",
                 "options": [["optionId": "o1", "name": "Tonight", "kind": "allow_once"], ["optionId": "o2", "name": "Monday", "kind": "allow_once"]],
             ]),
 

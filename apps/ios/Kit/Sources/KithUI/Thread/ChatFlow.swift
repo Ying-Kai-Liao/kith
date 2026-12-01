@@ -141,11 +141,11 @@ struct PromptNames {
 }
 
 /// What the owner's 1:1 main chat shows (clean-main-chat design, Kai 12-01): his own lines, the agent's replies and its
-/// telling lines. What the host files in a room (`aside`) stays out, and so does a line someone else prompted that an
-/// older host did not mark.
+/// telling lines. What the host files in a room (`aside`) stays out. The rule lives on the host alone (its backfill marked
+/// the old rows), so the client filters on `aside` and nothing else.
 enum MainChat {
     static func visible(_ entries: [Entry]) -> [Entry] {
-        entries.filter { $0.aside != true && !($0.kind == "user" && $0.promptSource() == .others) }
+        entries.filter { $0.aside != true }
     }
 }
 
@@ -177,6 +177,12 @@ enum TopicDivider {
                     var dated = true
                     if case .separator? = out.last?.kind { dated = false }
                     out.append(ChatItem(id: "topic-\(topic)-\(e.id)", kind: .topicDivider(topicId: topic, title: title, date: e.date, dated: dated)))
+                    // A divider breaks the run: the first message after it shows its face and name again.
+                    current = topic
+                    if case let .entry(entry, false) = item.kind {
+                        out.append(ChatItem(id: item.id, kind: .entry(entry, groupStart: true)))
+                        continue
+                    }
                 }
                 current = topic
             }

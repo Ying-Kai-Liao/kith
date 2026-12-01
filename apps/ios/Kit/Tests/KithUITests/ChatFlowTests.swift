@@ -71,10 +71,19 @@ private func shownIds(_ entries: [Entry], visible: Bool = true) -> [String] {
     #expect(MainChat.visible([no]).count == 1)
 }
 
-@Test func aLineSomeoneElseAskedThatAnOlderHostDidNotMarkStaysOutOfTheMainChat() {
+@Test func theClientFiltersOnAsideAloneNotOnWhoPrompted() {
+    // The host's backfill marked the old rows; the client keeps no second rule of its own.
     let entries = [entry(1, "user", "hi", prompter: own), entry(2, "user", "review it", prompter: sam),
                    entry(3, "user", "from the terminal", prompter: EntryPrompter(kind: "terminal"))]
-    #expect(MainChat.visible(entries).map(\.id) == ["e1", "e3"])
+    #expect(MainChat.visible(entries).map(\.id) == ["e1", "e2", "e3"])
+}
+
+@Test func theFirstMessageAfterADividerShowsItsFaceAgain() {
+    let entries = [topical(entry(1, "agent", "a"), "a"), topical(entry(2, "agent", "same agent, same topic"), "a"),
+                   topical(entry(3, "agent", "next topic"), "b")]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { $0 })
+    let starts = divided.compactMap { item -> Bool? in if case let .entry(_, start) = item.kind { start } else { nil } }
+    #expect(starts == [true, false, true])
 }
 
 @Test func botExchangesNoLongerFoldIntoAWorkedWithLine() {
