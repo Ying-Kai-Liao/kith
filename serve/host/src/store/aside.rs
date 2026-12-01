@@ -23,6 +23,10 @@ pub(super) fn decide(c: &Connection, id: &str, lane: &Lane, kind: EntryKind, dat
     if cfg.person.is_some() || cfg.is_group() {
         return false;
     }
+    // The owner's task started from a room (`Store::room_send_origin`): the one prompt the turn mark is given for.
+    if kind == EntryKind::User && turn_aside && lane.thread.is_none() && data["task"] == true {
+        return true;
+    }
     if kind == EntryKind::User
         && matches!(data["prompter"]["kind"].as_str(), Some("manager" | "schedule" | "agent" | "person"))
     {

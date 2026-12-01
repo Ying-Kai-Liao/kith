@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'cfc5f8c034fda146072be43c3d1e9654e3fad05f29abaca08119f7109973ceea'
+export const CONTRACT_SHA256 = '5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -128,6 +128,12 @@ function known<T extends string, U extends string>(values: readonly T[], raw: un
 
 /** An answer with nothing in it. */
 export type Empty = Record<string, never>
+
+/** A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client. */
+export interface SendFrom {
+  botId: string
+  rootId: string
+}
 
 /** Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile. */
 export interface StoreHealth {
@@ -1094,6 +1100,7 @@ export interface SendParams {
   attachments?: string[] | null
   pasted?: string[] | null
   newTask?: boolean | null
+  from?: SendFrom | null
   via?: MessageVia | null
   project?: string | null
   folder?: string | null
@@ -1549,6 +1556,7 @@ export type PeopleParams = Record<string, never>
 
 export interface Types {
   Empty: Empty
+  SendFrom: SendFrom
   StoreHealth: StoreHealth
   GrantedAgent: GrantedAgent
   Hello: Hello
@@ -2067,6 +2075,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   },
   types: {
     Empty: { fields: {} },
+    SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
     Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
@@ -2178,7 +2187,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
-    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
+    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', from: 'SendFrom?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
     ThreadParams: { fields: { botId: 'string', rootId: 'string' } },
     HistoryParams: { fields: { botId: 'string', beforeSeq: 'int?', limit: 'int?' } },
     NewSessionParams: { fields: { botId: 'string' } },
