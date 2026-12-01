@@ -387,7 +387,7 @@ async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the
     let mut owners = card("Owner card");
     owners["fold"] = "same".into();
     let owner_chat = r.owner_bot("house");
-    let owner_id = crate::runauth::ask_identity("house", &format!("run:o:acp:{owner_chat}:"), None);
+    let owner_id = crate::runauth::ask_identity("house", &format!("acp:{owner_chat}:"), None);
     assert_eq!(crate::feed::agent_post(&r.hub, &owner_id, &owners).await["ok"], true);
     let mut mine = card("Room card");
     mine["fold"] = "same".into();

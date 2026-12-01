@@ -138,7 +138,12 @@ fn room_source(hub: &Hub, who: &RunIdentity) -> Result<(BotConfig, Option<String
 fn room_fold(room: &str, fold: &str) -> String {
     use sha2::{Digest, Sha256};
     let d = Sha256::digest(room.as_bytes());
-    format!("r{}-{fold}", d.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
+    let hex: String = d.iter().take(4).fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    format!("r{hex}-{fold}")
 }
 
 /// The chat a run's post points back at, and its thread. A run of an app chat (`run:o:acp:<chat>:<thread>`) is that

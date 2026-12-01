@@ -51,7 +51,7 @@ impl RoomBasis {
         recent.into_iter().rev().find_map(|m| {
             let origin = store.origin_gen(&m.id);
             let ours = m.bot_id == self.room && origin.is_some_and(|g| g <= self.room_gen);
-            (ours && crate::chat::room_post::seen_by(self.floor, &m.kind, origin)).then_some(m.id)
+            (ours && seen_by(self.floor, &m.kind, origin)).then_some(m.id)
         })
     }
 
