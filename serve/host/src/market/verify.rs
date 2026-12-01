@@ -115,8 +115,14 @@ async fn run_check(mut command: Command, secrets: Vec<String>, c: &super::Connec
         ] {
             stage.set(if id == 1 { "initialize" } else { "tools-list" });
             let wire = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-            input.write_all(wire.as_bytes()).await?;
-            input.flush().await?;
+            // A connector that already exited closes its input; that is the same "exited" as a closed output.
+            let sent = async {
+                input.write_all(wire.as_bytes()).await?;
+                input.flush().await
+            };
+            sent.await.map_err(|e| {
+                if e.kind() == std::io::ErrorKind::BrokenPipe { anyhow::Error::new(Exited) } else { e.into() }
+            })?;
             loop {
                 let line = lines.next_line().await?.ok_or(Exited)?;
                 if line.len() > 4 * 1024 * 1024 {
