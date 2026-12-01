@@ -197,6 +197,7 @@ mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
+            track: Default::default(),
         })
     }
 
@@ -321,6 +322,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            track: Default::default(),
         };
         catalog::write(&store, &[c]).unwrap();
         sync_from_catalog(&target, &store);
