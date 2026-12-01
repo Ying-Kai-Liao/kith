@@ -11,9 +11,13 @@
 //! 4. a main-lane prompt outside a task, from a sender other than the app, starts a topic of its own and later ones from
 //!    the same sender continue it while within the task idle time. The owner's own main-lane words outside a task are in no topic.
 //!
+//! A new thread topic is called "Chat" until something names it: a machine prompt's first sentence (25+ characters),
+//! then the agent's first line, then the thread's summary (`topic_names`).
+//!
 //! What the agent writes follows the turn: the running turn's topic (`hint`), else the thread's. Invitee chats, bot
 //! guests' chats and rooms never get a topic.
 
+use super::topic_names::{first_sentence, set_weak_title};
 use super::topics::{make, resolve, thread_topic_in};
 use super::{BotConfig, EntryKind, Lane};
 use anyhow::Result;
@@ -35,7 +39,15 @@ pub(super) fn assign(
         return Ok(None);
     }
     let topic = if kind == EntryKind::User {
-        prompt_topic(c, id, lane, &cfg, data, now)?
+        let topic = prompt_topic(c, id, lane, &cfg, data, now)?;
+        // A machine's prompt names a topic until something stronger does; the owner's own words are never used as typed.
+        if let Some(t) = &topic
+            && !matches!(data["prompter"]["kind"].as_str(), Some("app" | "terminal"))
+            && let Some(title) = first_sentence(data["text"].as_str().unwrap_or_default(), 25)
+        {
+            set_weak_title(c, t, &title, "prompt")?;
+        }
+        topic
     } else {
         // The turn that is running decides, so a prompt that lands meanwhile can't pull its remaining replies.
         match hint {
@@ -45,6 +57,12 @@ pub(super) fn assign(
     };
     if let Some(t) = &topic {
         c.execute("UPDATE topics SET updated_at = MAX(updated_at, ?2) WHERE id = ?1", params![t, now])?;
+        // The first thing the agent says names a topic that has only the placeholder (or a prompt's words).
+        if kind == EntryKind::Agent
+            && let Some(title) = first_sentence(data["text"].as_str().unwrap_or_default(), 12)
+        {
+            set_weak_title(c, t, &title, "agent")?;
+        }
     }
     Ok(topic)
 }
@@ -100,10 +118,14 @@ fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, 
         && !current.as_deref().is_some_and(|t| owner_wrote_in(c, t))
     {
         let topic = make(c, "pr", Some(&format!("pr:{repo}#{n}")), &format!("PR #{n}"), project().as_deref(), now)?;
-        c.execute(
+        let added = c.execute(
             "INSERT OR IGNORE INTO topic_prs(topic, repo, pr) VALUES(?1, ?2, ?3)",
             params![topic, repo, i64::try_from(n).unwrap_or(i64::MAX)],
         )?;
+        if added > 0 {
+            // No GitHub in the insert path: the refresher looks 30 s from now.
+            super::topic_prs::NEW_PR.notify_one();
+        }
         return Ok(Some(topic));
     }
     if let Some(thread) = thread {

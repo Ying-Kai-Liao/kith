@@ -57,6 +57,7 @@ mod supervise;
 mod terminal;
 #[cfg(unix)]
 mod threads_cmd;
+mod topics;
 mod tui;
 mod update;
 mod usage;
@@ -2034,6 +2035,8 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
     runauth::attach(&hub);
     // The projects topics are named after, known before the first owner turn.
     tokio::spawn(agent::project::prime());
+    // Work's PR topics: titles, branches and states from the owner's own gh login.
+    topics::prs::start(&hub);
     {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));

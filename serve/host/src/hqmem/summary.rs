@@ -333,6 +333,8 @@ async fn write_now(
             tracing::info!(bot, thread = key, reason = reason.as_str(), "thread summarised");
             if let Some(root) = thread {
                 show_on_row(hub, root, &summary);
+                // Work names the thread's topic from it (a thread with no topic, or `main:<bot>`, names nothing).
+                crate::topics::namer::on_summary(hub, bot, root, &summary.text);
             }
             // The bot's synced row carries the newest summary (`lastSummary`): refresh it now, not at its next update.
             hub.emit_bot(bot);

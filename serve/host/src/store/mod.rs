@@ -31,6 +31,8 @@ mod threads;
 mod topic_assign;
 #[cfg(test)]
 mod topic_assign_tests;
+pub mod topic_names;
+pub mod topic_prs;
 mod topic_reads;
 mod topics;
 
@@ -137,6 +139,11 @@ impl Store {
 
     pub fn current_rev(&self) -> i64 {
         self.kv_get("rev").and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// The same, on a connection the caller holds.
+    pub(super) fn current_rev_in(&self, c: &Connection) -> i64 {
+        c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'rev'", [], |r| r.get(0)).unwrap_or(0)
     }
 }
 

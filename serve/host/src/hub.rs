@@ -710,15 +710,25 @@ impl Hub {
         }
     }
 
-    /// Merges topic `from` into `into` and tells the owner's apps ({type: topic, id: into, merged: {from, into}}).
-    #[allow(dead_code, reason = "the namer package merges; the read side and its event come first")]
+    /// Merges topic `from` into `into` and tells the owner's apps ({type: topic, id: into, merged: {from, into}}), with
+    /// the rev the merge was stamped with in the same transaction.
     pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {
-        self.store.merge_topics(from, into)?;
-        let root = self.store.topic_root(into);
-        let _ = self.events.send(json!({
-            "type": "topic", "rev": self.store.current_rev(), "id": root, "merged": {"from": from, "into": root},
-        }));
+        let rev = self.store.merge_topics(from, into)?;
+        self.topic_merged(from, &self.store.topic_root(into), rev);
         Ok(())
+    }
+
+    /// Tells the owner's apps `from` was folded into `root` at `rev`.
+    pub fn topic_merged(&self, from: &str, root: &str, rev: i64) {
+        let _ = self.events.send(json!({
+            "type": "topic", "rev": rev, "id": root, "merged": {"from": from, "into": root},
+        }));
+    }
+
+    /// Tells the owner's apps a topic changed (a rename, its project or a PR's state) at `rev`. The owner's stream
+    /// alone gets it (`api::roles`: the default arm of the event route).
+    pub fn topic_changed(&self, id: &str, rev: i64) {
+        let _ = self.events.send(json!({"type": "topic", "rev": rev, "id": id}));
     }
 
     /// Whether the store refused a write (as opposed to a rule such as "the chat was deleted").

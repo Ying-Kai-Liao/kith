@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), allow(dead_code, reason = "the reads package (workItems) and the namer use the readers"))]
 
-use super::{Store, now_ms};
+use super::{Store, next_rev, now_ms};
 use crate::LockExt;
 use anyhow::{Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -23,9 +23,11 @@ pub struct Topic {
     pub merged_into: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The store rev of the topic's last change an app must see (rename, merge, project, PR state); 0 before any.
+    pub rev: i64,
 }
 
-const COLS: &str = "id, kind, title, title_src, project, key, merged_into, created_at, updated_at";
+const COLS: &str = "id, kind, title, title_src, project, key, merged_into, created_at, updated_at, rev";
 
 fn row_topic(r: &rusqlite::Row) -> rusqlite::Result<Topic> {
     Ok(Topic {
@@ -38,6 +40,7 @@ fn row_topic(r: &rusqlite::Row) -> rusqlite::Result<Topic> {
         merged_into: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        rev: r.get(9)?,
     })
 }
 
@@ -73,6 +76,37 @@ pub(super) fn make(
     Ok(resolve(c, &found))
 }
 
+/// Merges `from` into `into` inside the caller's transaction and stamps the surviving topic with a new rev (`None`
+/// when both are the same topic already).
+pub(super) fn merge_in(tx: &Connection, from: &str, into: &str) -> Result<Option<i64>> {
+    let (from, into) = (resolve(tx, from), resolve(tx, into));
+    if from == into {
+        return Ok(None);
+    }
+    let kind = |id: &str| -> Result<String> {
+        Ok(tx.query_row("SELECT kind FROM topics WHERE id = ?1", [id], |r| r.get(0)).optional()?.unwrap_or_default())
+    };
+    let (kf, ki) = (kind(&from)?, kind(&into)?);
+    ensure!(!kf.is_empty() && !ki.is_empty(), "unknown topic");
+    if kf != ki {
+        bail!("topics of different kinds don't merge");
+    }
+    let rev = next_rev(tx)?;
+    tx.execute(
+        "UPDATE topics SET merged_into = ?2, updated_at = ?3, rev = ?4 WHERE id = ?1 OR merged_into = ?1",
+        params![from, into, now_ms(), rev],
+    )?;
+    tx.execute("UPDATE topics SET rev = ?2 WHERE id = ?1", params![into, rev])?;
+    Ok(Some(rev))
+}
+
+/// Stamps topic `id` with a new rev: the apps' watermark sees the change.
+pub(super) fn bump(c: &Connection, id: &str) -> Result<i64> {
+    let rev = next_rev(c)?;
+    c.execute("UPDATE topics SET rev = ?2 WHERE id = ?1", params![id, rev])?;
+    Ok(rev)
+}
+
 pub(super) fn thread_topic_in(c: &Connection, bot: &str, thread: &str) -> Option<String> {
     let id: String = c
         .query_row("SELECT topic FROM thread_topics WHERE bot = ?1 AND thread = ?2", [bot, thread], |r| r.get(0))
@@ -106,31 +140,14 @@ impl Store {
     }
 
     /// Folds topic `from` into `into`: `from` and everything already folded into it become aliases of `into` in one step.
-    /// Within one kind only; entries keep the ids they were written with.
-    pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {
+    /// Within one kind only; entries keep the ids they were written with. The answer is the rev the merge was stamped
+    /// with on `into` (the store's current one when nothing changed).
+    pub fn merge_topics(&self, from: &str, into: &str) -> Result<i64> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
-        let (from, into) = (resolve(&tx, from), resolve(&tx, into));
-        if from == into {
-            return Ok(());
-        }
-        let kind = |id: &str| -> Result<String> {
-            Ok(tx
-                .query_row("SELECT kind FROM topics WHERE id = ?1", [id], |r| r.get(0))
-                .optional()?
-                .unwrap_or_default())
-        };
-        let (kf, ki) = (kind(&from)?, kind(&into)?);
-        ensure!(!kf.is_empty() && !ki.is_empty(), "unknown topic");
-        if kf != ki {
-            bail!("topics of different kinds don't merge");
-        }
-        tx.execute(
-            "UPDATE topics SET merged_into = ?2, updated_at = ?3 WHERE id = ?1 OR merged_into = ?1",
-            params![from, into, now_ms()],
-        )?;
+        let rev = merge_in(&tx, from, into)?;
         tx.commit()?;
-        Ok(())
+        Ok(rev.unwrap_or_else(|| self.current_rev_in(&c)))
     }
 
     /// How many topics exist, for tests.
