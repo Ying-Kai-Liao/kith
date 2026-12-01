@@ -41,5 +41,20 @@ pub fn rekey_agent(
             params![old, new, run_bound],
         )
         .map_err(err)?;
+    // A subagent call is `kith:<agent>:...` (or `hq:<agent>:...`) in `req.agent`, which the ledger's view reads the agent from.
+    let mut req = req;
+    for prefix in ["kith:", "hq:"] {
+        req += c
+            .execute(
+                "update req set agent = ?2 || substr(agent, length(?1) + 1)
+                 where ts <= ?3 and (agent = ?1 or substr(agent, 1, length(?1) + 1) = ?1 || ':')",
+                params![
+                    format!("{prefix}{old}"),
+                    format!("{prefix}{new}"),
+                    req_bound
+                ],
+            )
+            .map_err(err)?;
+    }
     Ok((req, runs))
 }

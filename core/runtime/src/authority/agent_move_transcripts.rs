@@ -1,12 +1,18 @@
 //! The Claude transcripts of a renamed agent (design 2026-12-01-agent-rename, "Disk"). Claude keeps a session under
-//! `<config dir>/projects/<slug(cwd)>/`, and the cwd of an agent's run is its home, so a new name is a new project folder and
-//! `--resume` of an old session finds nothing there. The files are COPIED (never deleted: a later agent under the old name
-//! has the same project folder) into the new slug, for every account's config dir:
+//! `<config dir>/projects/<slug(cwd)>/`, and the cwd of an agent's run is its home or a folder under it (a guest's is
+//! `<home>/files/people/<id>`), so a new name is a new project folder and `--resume` of an old session finds nothing
+//! there. The files are COPIED (never deleted: a later agent under the old name has the same project folder) into the new
+//! slug, for every account's config dir:
 //!
-//! - every session `engine_sessions` holds for a conversation now keyed by the new name that still points at the old home;
-//!   their rows get the new cwd and pointer afterwards;
-//! - every other file there with a modified time up to the record's `at` (the sessions of a terminal the core never saw);
-//!   a file written after it is the later agent's.
+//! - every session `engine_sessions` holds for a conversation now keyed by the new name that still points under the old
+//!   home; their rows get the new cwd and pointer afterwards;
+//! - every other file in the old home's own project folder (and the guests' `files/people` ones) with a modified time up to
+//!   the record's `at` (the sessions of a terminal the core never saw); a file written after it is the later agent's.
+//!
+//! A cwd is matched by PREFIX under the agent's home, in each spelling the agent has (`<agents>/<old>`, its real path when
+//! the agents folder is a link, and the older `<state>/agents/<old>`), and the rest of the path is kept. A folder that is
+//! only named like the agent (`~/Workspace/<old>`) is not the agent's and is never touched. Claude's cwd is the physical
+//! path, so its slug is made from the real one.
 //!
 //! A file already there is left as it is, so a repeat copies nothing.
 
@@ -18,18 +24,51 @@ use super::agent_move::{Job, with};
 use super::agent_move_files::copy_if_absent;
 use crate::transcripts::{SessionPtr, slug};
 
-struct Row {
-    conversation: String,
-    account: String,
-    engine: String,
-    pointer: String,
-    cwd: String,
+/// The spellings of the agent's home, as (old, new) pairs: the agents folder as given and as it really is, and the older
+/// layout under `<state>/agents`.
+pub(super) fn bases(j: &Job<'_>) -> Vec<(PathBuf, PathBuf)> {
+    let f = &j.mv.folders;
+    let mut roots: Vec<PathBuf> = vec![f.agents.clone(), f.agents_real.clone()];
+    if let Ok(real) = std::fs::canonicalize(&f.agents) {
+        roots.push(real);
+    }
+    roots.push(f.state.join("agents"));
+    roots.push(f.state_real.join("agents"));
+    let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for r in roots {
+        let pair = (r.join(&j.old), r.join(&j.new));
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
 }
 
-/// `cwd` with the last part named `old` renamed `new`; `None` for a cwd that is not the old home.
-fn rebase(cwd: &str, old: &str, new: &str) -> Option<String> {
+/// `cwd` under the old home, rebased under the new one; `None` for a folder that is not under it.
+pub(super) fn rebase(cwd: &str, bases: &[(PathBuf, PathBuf)]) -> Option<String> {
     let p = Path::new(cwd);
-    (p.file_name()? == old).then(|| p.with_file_name(new).to_string_lossy().into_owned())
+    bases.iter().find_map(|(old, new)| {
+        let rest = p.strip_prefix(old).ok()?;
+        // `join` of nothing would leave a trailing separator, which Claude's slug keeps as a dash
+        let to = if rest.as_os_str().is_empty() {
+            new.clone()
+        } else {
+            new.join(rest)
+        };
+        Some(to.to_string_lossy().into_owned())
+    })
+}
+
+/// The project folders (old slug, new slug) the agent's runs can have made: the homes' own, and the folders a guest's run
+/// has under `files/people` (the slug is lossy, so a folder is not guessed from its prefix beyond that).
+pub(super) fn homes_slugs(bases: &[(PathBuf, PathBuf)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = bases
+        .iter()
+        .map(|(o, n)| (slug(&o.to_string_lossy()), slug(&n.to_string_lossy())))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 pub(super) fn step(j: &Job<'_>) -> Result<Vec<String>, String> {
@@ -41,37 +80,34 @@ pub(super) fn step(j: &Job<'_>) -> Result<Vec<String>, String> {
         )?;
         let rows = st
             .query_map([&j.new], |r| {
-                Ok(Row {
-                    conversation: r.get(0)?,
-                    account: r.get(1)?,
-                    engine: r.get(2)?,
-                    pointer: r.get(3)?,
-                    cwd: r.get(4)?,
-                })
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
     .map_err(|e| e.to_string())?;
 
-    let agents = &j.mv.folders.agents;
-    let mut slugs = vec![(
-        slug(&agents.join(&j.old).to_string_lossy()),
-        slug(&agents.join(&j.new).to_string_lossy()),
-    )];
+    let bases = bases(j);
+    let mut slugs = homes_slugs(&bases);
     let mut dirs: Vec<PathBuf> = j.mv.config_dirs.clone();
     // (conversation, account, old cwd, new cwd, new pointer)
     let mut rewrites: Vec<(String, String, String, String, String)> = Vec::new();
 
-    for r in &rows {
-        let Some(new_cwd) = rebase(&r.cwd, &j.old, &j.new) else {
+    for (conversation, account, engine, old_pointer, cwd) in &rows {
+        let Some(new_cwd) = rebase(cwd, &bases) else {
             continue;
         };
         let new_slug = slug(&new_cwd);
-        slugs.push((slug(&r.cwd), new_slug.clone()));
-        let mut pointer = r.pointer.clone();
-        if r.engine == "claude"
-            && let Some(p) = SessionPtr::from_text(&r.pointer)
+        slugs.push((slug(cwd), new_slug.clone()));
+        let mut pointer = old_pointer.clone();
+        if engine == "claude"
+            && let Some(p) = SessionPtr::from_text(old_pointer)
         {
             if !dirs.contains(&p.config_dir) {
                 dirs.push(p.config_dir.clone());
@@ -89,17 +125,17 @@ pub(super) fn step(j: &Job<'_>) -> Result<Vec<String>, String> {
             };
             if !moved.jsonl().is_file() {
                 notes.push(format!(
-                    "note: the transcript of {} ({}) is not under {} nor {}: its row is left as it is",
-                    r.conversation, r.account, r.pointer, moved.text()
+                    "note: the transcript of {conversation} ({account}) is not under {old_pointer} nor {}: its row is left as it is",
+                    moved.text()
                 ));
                 continue;
             }
             pointer = moved.text();
         }
         rewrites.push((
-            r.conversation.clone(),
-            r.account.clone(),
-            r.cwd.clone(),
+            conversation.clone(),
+            account.clone(),
+            cwd.clone(),
             new_cwd,
             pointer,
         ));
@@ -130,10 +166,29 @@ pub(super) fn step(j: &Job<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-/// Copies the entries of `projects/<from>` last modified up to `at_ms` into `projects/<to>`.
+/// Copies the entries of `projects/<from>` last modified up to `at_ms` into `projects/<to>`, and the same for the guests'
+/// folders `<from>-files-people-*` (to `<to>-files-people-*`).
 fn copy_older(projects: &Path, from: &str, to: &str, at_ms: i64) -> Result<(), String> {
-    let src = projects.join(from);
-    let Ok(rd) = std::fs::read_dir(&src) else {
+    copy_dir_older(&projects.join(from), &projects.join(to), at_ms)?;
+    let guests = format!("{from}-files-people-");
+    let Ok(rd) = std::fs::read_dir(projects) else {
+        return Ok(());
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix(&guests) {
+            copy_dir_older(
+                &e.path(),
+                &projects.join(format!("{to}-files-people-{rest}")),
+                at_ms,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_older(src: &Path, dst: &Path, at_ms: i64) -> Result<(), String> {
+    let Ok(rd) = std::fs::read_dir(src) else {
         return Ok(());
     };
     for e in rd.flatten() {
@@ -150,7 +205,7 @@ fn copy_older(projects: &Path, from: &str, to: &str, at_ms: i64) -> Result<(), S
                 i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
             });
         if at <= at_ms {
-            copy_if_absent(&e.path(), &projects.join(to).join(&name))?;
+            copy_if_absent(&e.path(), &dst.join(&name))?;
         }
     }
     Ok(())

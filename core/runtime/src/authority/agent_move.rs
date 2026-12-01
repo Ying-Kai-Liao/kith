@@ -15,7 +15,6 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::agent_move_files as files;
-use super::agent_move_transcripts as transcripts;
 use crate::db::Core;
 use crate::error::{Error, Result};
 
@@ -32,8 +31,11 @@ pub(crate) struct AgentMove {
     pub(crate) folders: kith_kernel::paths::Paths,
     pub(crate) kernel: PathBuf,
     /// Every Claude config dir that may hold transcripts: the main login's and each extra account's.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) config_dirs: Vec<PathBuf>,
     pub(crate) seq: i64,
+    /// How many times a run of this record failed already (the folder thread retries with a growing wait).
+    pub(crate) attempt: u32,
 }
 
 impl AgentMove {
@@ -44,6 +46,7 @@ impl AgentMove {
             kernel,
             config_dirs,
             seq,
+            attempt: 0,
         }
     }
 }
@@ -108,6 +111,31 @@ pub(super) fn with<T>(door: &Door, f: impl FnOnce(&mut Core) -> Result<T>) -> Re
     })
 }
 
+#[cfg(unix)]
+fn transcripts_step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
+    super::agent_move_transcripts::step(j)
+}
+
+#[cfg(unix)]
+fn registry_step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
+    super::agent_move_registry::step(j)
+}
+
+/// The core holds no engine sessions or terminal registry on Windows yet, so there is nothing to carry.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps, reason = "a step of the table")]
+fn transcripts_step(_: &Job<'_>) -> std::result::Result<Vec<String>, String> {
+    Ok(vec![
+        "note: the transcripts are not carried on this OS (the core holds none here)".to_owned(),
+    ])
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps, reason = "a step of the table")]
+fn registry_step(_: &Job<'_>) -> std::result::Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
 fn cost(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
     kith_kernel::cost::rekey_agent(&j.mv.folders.machine, &j.old, &j.new, j.at).map(|_| Vec::new())
 }
@@ -126,7 +154,8 @@ type StepFn = fn(&Job<'_>) -> std::result::Result<Vec<String>, String>;
 const STEPS: &[(&str, StepFn)] = &[
     ("folder", files::folder),
     ("ledger", files::ledger),
-    ("transcripts", transcripts::step),
+    ("transcripts", transcripts_step),
+    ("registry", registry_step),
     ("cost", cost),
     ("sched", files::sched),
     ("pins", files::pins),
@@ -245,12 +274,26 @@ pub(crate) fn run(door: &Door, mv: &AgentMove) -> AgentReport {
                 .collect()
         })
         .unwrap_or_default();
+    // What the record keeps of the notes: the leftovers set aside, so the owner can find them.
+    let mut kept: Vec<Value> = rec
+        .get("notes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     for (name, step) in STEPS {
         if steps.iter().any(|s| s == name) {
             continue;
         }
         match step(&job) {
-            Ok(notes) => report.notes.extend(notes),
+            Ok(notes) => {
+                kept.extend(
+                    notes
+                        .iter()
+                        .filter(|n| n.starts_with("leftover"))
+                        .map(|n| json!(n)),
+                );
+                report.notes.extend(notes);
+            }
             Err(e) => {
                 report.notes.push(format!(
                     "note: agent rename {} -> {}: step {name} failed: {e}; it runs again at the next start",
@@ -260,9 +303,14 @@ pub(crate) fn run(door: &Door, mv: &AgentMove) -> AgentReport {
             }
         }
         steps.push((*name).to_owned());
-        let kept = steps.clone();
+        let (done_steps, notes) = (steps.clone(), kept.clone());
         if let Err(e) = with(door, |c| {
-            update_record(c, mv.seq, |r| r["steps"] = json!(kept))
+            update_record(c, mv.seq, |r| {
+                r["steps"] = json!(done_steps);
+                if !notes.is_empty() {
+                    r["notes"] = json!(notes);
+                }
+            })
         }) {
             report.notes.push(format!(
                 "note: agent rename {} -> {}: step {name} is done but not written down: {e}",

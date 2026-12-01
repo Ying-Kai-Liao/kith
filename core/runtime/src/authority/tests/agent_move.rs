@@ -54,6 +54,7 @@ fn world_of(rig: Rig) -> World {
         kernel: rig.c.kernel.clone(),
         config_dirs: vec![cfg.clone()],
         seq: 1,
+        attempt: 0,
     };
     let (state, machine, agents) = (life.state, life.machine, life.agents);
     let rig = Arc::new(Mutex::new(rig));
@@ -120,7 +121,11 @@ fn cost_db(w: &World) -> rusqlite::Connection {
                                 ('r2', 's-before', '2027-01-14T00:00:02.000Z', 'ask-kai', 0.5),
                                 ('r3', 's-after', '2027-01-16T00:00:01.000Z', 'main', 4.0),
                                 ('r4', 's-after', '2027-01-16T00:00:02.000Z', 'ask-kai', 1.0),
-                                ('r5', 's-other', '2027-01-14T00:00:01.000Z', 'main', 9.0);",
+                                ('r5', 's-other', '2027-01-14T00:00:01.000Z', 'main', 9.0),
+                                ('r6', null, '2027-01-14T00:00:03.000Z', 'kith:ask-kai:sub', 1.0),
+                                ('r7', null, '2027-01-16T00:00:03.000Z', 'kith:ask-kai:sub', 1.0),
+                                ('r8', null, '2027-01-14T00:00:04.000Z', 'kith:ask-kai-two:x', 1.0),
+                                ('r9', null, '2027-01-14T00:00:05.000Z', 'hq:ask-kai', 1.0);",
     )
     .unwrap();
     c
@@ -159,6 +164,7 @@ fn a_crash_between_the_commit_and_the_move_is_repaired_at_the_next_start() {
             "folder",
             "ledger",
             "transcripts",
+            "registry",
             "cost",
             "sched",
             "pins",
@@ -246,6 +252,9 @@ fn a_new_ask_kai_made_before_the_repair_keeps_its_own_transcripts_and_cost_rows(
     // the folder moved and the run died before the rest; then someone made a new ask-kai
     std::fs::rename(w.agents.join(OLD), w.agents.join(NEW)).unwrap();
     folder_again(&w);
+    w.exec(
+        "UPDATE authority_settings SET value = json_set(value, '$[0].steps', json('[\"folder\"]')) WHERE key = 'agent_renames'",
+    );
     let report = w.run();
     assert!(report.done, "{:?}", report.notes);
     let new_project = w.project(NEW);
@@ -375,22 +384,22 @@ fn a_hand_moved_record_copies_the_transcripts_and_ends_done() {
 fn a_step_that_fails_leaves_the_record_moving_and_is_retried() {
     let w = world_of(rig_of(&world()));
     w.rename();
-    // a file where the ledger's folder must go makes the ledger step fail after the folder step went through
+    // a ledger that is not a database makes the cost step fail after the steps before it went through
     write(&w.state.join("room-ledger").join(OLD).join("r1.json"), "{}");
-    write(&w.state.join("room-ledger").join(NEW), "in the way");
+    write(&w.machine.join("cost.db"), "not a database");
     let report = w.run();
     assert!(!report.done);
     assert!(
-        report
-            .notes
-            .iter()
-            .any(|n| n.contains("step ledger failed")),
+        report.notes.iter().any(|n| n.contains("step cost failed")),
         "{:?}",
         report.notes
     );
     assert_eq!(w.record()["state"], "moving");
-    assert_eq!(w.record()["steps"], json!(["folder"]));
-    std::fs::remove_file(w.state.join("room-ledger").join(NEW)).unwrap();
+    assert_eq!(
+        w.record()["steps"],
+        json!(["folder", "ledger", "transcripts", "registry"])
+    );
+    std::fs::remove_file(w.machine.join("cost.db")).unwrap();
     let again = w.run();
     assert!(again.done, "{:?}", again.notes);
     assert!(
@@ -561,4 +570,351 @@ fn the_folder_thread_runs_a_queued_rename_and_the_answer_says_done() {
     let late = wait.finish(said, std::time::Duration::from_secs(10));
     assert_eq!(late["state"], "done", "{late}");
     assert!(w.agents.join(NEW).is_dir() && is_done(&w));
+}
+
+fn agent_of(c: &rusqlite::Connection, id: &str) -> String {
+    c.query_row("select agent from req where id = ?1", [id], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn subagent_calls_of_the_old_name_follow_up_to_the_bound_and_only_for_that_name() {
+    let w = world_of(rig_of(&world()));
+    let cost = cost_db(&w);
+    w.rename();
+    assert!(w.run().done);
+    let got: Vec<String> = ["r6", "r7", "r8", "r9"]
+        .iter()
+        .map(|id| agent_of(&cost, id))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "kith:whos-kai:sub",
+            "kith:ask-kai:sub",
+            "kith:ask-kai-two:x",
+            "hq:whos-kai"
+        ]
+    );
+}
+
+/// A conversation of the old agent with an engine session whose files are in the project of `cwd`.
+fn session(w: &World, conv: &str, sid: &str, cwd: &Path, project_of: &Path, body: &str) -> PathBuf {
+    let ptr = w
+        .cfg
+        .join("projects")
+        .join(slug(&project_of.to_string_lossy()))
+        .join(format!("{sid}.jsonl"));
+    w.exec(&format!(
+        "INSERT INTO conversations (id, agent, engine, created_at, updated_at) VALUES ('{conv}', '{OLD}', 'claude', 1, 1);
+         INSERT INTO engine_sessions (conversation, account, engine, session_id, pointer, cwd, created_at)
+         VALUES ('{conv}', 'claude', 'claude', '{sid}', '{}', '{}', 1);",
+        ptr.display(),
+        cwd.display()
+    ));
+    write(&ptr, body);
+    ptr
+}
+
+fn row_of(w: &World, conv: &str) -> (String, String) {
+    w.rig
+        .lock()
+        .unwrap()
+        .core
+        .conn()
+        .query_row(
+            "SELECT cwd, pointer FROM engine_sessions WHERE conversation = ?1",
+            [conv],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_guests_run_under_the_home_is_copied_and_a_folder_named_like_the_agent_is_not_touched() {
+    let w = world_of(rig_of(&world()));
+    let guest_old = w.agents.join(OLD).join("files/people/tommy");
+    let guest_ptr = session(&w, "c-tommy", "sid-t", &guest_old, &guest_old, "tommy");
+    // a project that is only named like the agent
+    let elsewhere = w.cfg.parent().unwrap().join("Workspace").join(OLD);
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let other_ptr = session(&w, "c-other", "sid-o", &elsewhere, &elsewhere, "other");
+    // and a guest's session no row names, found by the sweep of the guests' folders
+    let swept = w
+        .cfg
+        .join("projects")
+        .join(format!(
+            "{}-files-people-veralyn",
+            slug(&w.agents.join(OLD).to_string_lossy())
+        ))
+        .join("sid-v.jsonl");
+    write(&swept, "veralyn");
+    set_mtime(&swept, AT - 1_000);
+    w.rename();
+    assert!(w.run().done);
+    let new_guest = w.agents.join(NEW).join("files/people/tommy");
+    let (cwd, pointer) = row_of(&w, "c-tommy");
+    assert_eq!(Path::new(&cwd), new_guest);
+    assert_eq!(
+        Path::new(&pointer),
+        w.cfg
+            .join("projects")
+            .join(slug(&new_guest.to_string_lossy()))
+            .join("sid-t.jsonl")
+    );
+    assert_eq!(std::fs::read_to_string(&pointer).unwrap(), "tommy");
+    assert!(guest_ptr.is_file());
+    assert!(
+        w.cfg
+            .join("projects")
+            .join(format!(
+                "{}-files-people-veralyn",
+                slug(&w.agents.join(NEW).to_string_lossy())
+            ))
+            .join("sid-v.jsonl")
+            .is_file()
+    );
+    // the folder named like the agent is somebody else's project
+    assert_eq!(
+        row_of(&w, "c-other"),
+        (
+            elsewhere.display().to_string(),
+            other_ptr.display().to_string()
+        )
+    );
+    assert!(
+        !w.cfg
+            .join("projects")
+            .join(slug(
+                &elsewhere.parent().unwrap().join(NEW).to_string_lossy()
+            ))
+            .exists()
+    );
+}
+
+#[test]
+fn an_agents_folder_that_is_a_link_gets_its_slugs_from_the_real_path() {
+    let w = {
+        let mut w = world_of(rig_of(&world()));
+        // the agents folder is reached through a link; Claude's cwd is the real path
+        let link = w.agents.parent().unwrap().join("agents-link");
+        std::os::unix::fs::symlink(&w.agents, &link).unwrap();
+        w.mv.folders.agents = link;
+        w
+    };
+    let real = std::fs::canonicalize(&w.agents).unwrap();
+    let cwd = real.join(OLD);
+    let ptr = session(&w, "c-real", "sid-r", &cwd, &cwd, "real");
+    w.rename();
+    let report = w.run();
+    assert!(report.done, "{:?}", report.notes);
+    assert!(w.agents.join(NEW).is_dir());
+    let (got_cwd, got_ptr) = row_of(&w, "c-real");
+    assert_eq!(Path::new(&got_cwd), real.join(NEW));
+    assert_eq!(
+        Path::new(&got_ptr),
+        w.cfg
+            .join("projects")
+            .join(slug(&real.join(NEW).to_string_lossy()))
+            .join("sid-r.jsonl")
+    );
+    assert!(ptr.is_file() && Path::new(&got_ptr).is_file());
+}
+
+#[test]
+fn the_terminal_registry_names_the_new_agent_so_a_resume_under_it_works() {
+    let w = world_of(rig_of(&world()));
+    let reg = w.state.join("live/terminal");
+    let old_home = w.agents.join(OLD);
+    let old_project = w.project(OLD);
+    let entry = |sid: &str, at_ns: i64| {
+        json!({
+            "v": 1, "sessionId": sid, "agent": OLD, "cwd": old_home.display().to_string(),
+            "transcriptPath": old_project.join(format!("{sid}.jsonl")).display().to_string(),
+            "recordedAt": at_ns, "kind": "terminal",
+        })
+    };
+    // one recorded before the rename, one by a later ask-kai, one the core also holds as a row
+    write(
+        &reg.join("sid-a.json"),
+        &entry("sid-a", (AT - 5_000) * 1_000_000).to_string(),
+    );
+    write(
+        &reg.join("sid-b.json"),
+        &entry("sid-b", (AT + 5_000) * 1_000_000).to_string(),
+    );
+    w.exec(&format!(
+        "INSERT INTO session_records (sid, record, recorded_at, proc_start, updated_at) VALUES ('sid-c', '{}', {}, '', 1);",
+        entry("sid-c", (AT - 6_000) * 1_000_000),
+        (AT - 6_000) * 1_000_000
+    ));
+    w.rename();
+    assert!(w.run().done);
+    let read = |sid: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(reg.join(format!("{sid}.json"))).unwrap())
+            .unwrap()
+    };
+    let a = read("sid-a");
+    assert_eq!(a["agent"], NEW);
+    // what `kith whos-kai --resume sid-a` checks: the session belongs to the agent and its folder is there
+    assert_eq!(Path::new(a["cwd"].as_str().unwrap()), w.agents.join(NEW));
+    assert!(Path::new(a["cwd"].as_str().unwrap()).is_dir());
+    assert_eq!(
+        Path::new(a["transcriptPath"].as_str().unwrap()),
+        w.project(NEW).join("sid-a.jsonl")
+    );
+    assert_eq!(a["recordedAt"], json!((AT - 5_000) * 1_000_000));
+    // the later agent's session is not ours
+    assert_eq!(read("sid-b")["agent"], OLD);
+    let row: String = w
+        .rig
+        .lock()
+        .unwrap()
+        .core
+        .conn()
+        .query_row(
+            "SELECT record FROM session_records WHERE sid = 'sid-c'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let row: Value = serde_json::from_str(&row).unwrap();
+    assert_eq!(
+        (
+            row["agent"].as_str(),
+            Path::new(row["cwd"].as_str().unwrap())
+        ),
+        (Some(NEW), w.agents.join(NEW).as_path())
+    );
+}
+
+#[test]
+fn both_folders_on_the_normal_path_fail_the_step_and_the_record_stays_moving() {
+    let w = world_of(rig_of(&world()));
+    w.rename();
+    // somebody made whos-kai after the commit
+    let d = w.agents.join(NEW).join("role");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("agent.md"), "---\nname: whos-kai\n---\n").unwrap();
+    let report = w.run();
+    assert!(!report.done);
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("step folder failed") && n.contains("both")),
+        "{:?}",
+        report.notes
+    );
+    assert_eq!(w.record()["state"], "moving");
+    assert_eq!(w.record()["steps"], json!([]));
+    assert!(w.agents.join(OLD).is_dir());
+    std::fs::remove_dir_all(w.agents.join(NEW)).unwrap();
+    assert!(w.run().done);
+}
+
+#[test]
+fn what_a_removed_new_name_left_on_disk_is_set_aside_and_never_beats_the_old_ones() {
+    let w = world_of(rig_of(&world()));
+    let pins = w.mv.folders.store.join(".pointers");
+    write(&pins.join("ask-kai.pin"), "7");
+    write(&pins.join("whos-kai.pin"), "3");
+    let ledger = w.state.join("room-ledger");
+    write(
+        &ledger.join(OLD).join("r1.json"),
+        &json!({"n": ["kai"]}).to_string(),
+    );
+    write(
+        &ledger.join(NEW).join("r1.json"),
+        &json!({"n": ["kai", "tommy"]}).to_string(),
+    );
+    let sched = w.machine.join("sched");
+    write(
+        &sched.join("state.json"),
+        &json!({"last": {"ask-kai/tidy": {"at": "old"}, "whos-kai/tidy": {"at": "leftover"}, "whos-kai/other": {"at": "x"}}}).to_string(),
+    );
+    w.rename();
+    let report = w.run();
+    assert!(report.done, "{:?}", report.notes);
+    assert_eq!(
+        std::fs::read_to_string(pins.join("whos-kai.pin")).unwrap(),
+        "7"
+    );
+    assert_eq!(
+        std::fs::read_to_string(pins.join("whos-kai.pin.leftover-1")).unwrap(),
+        "3"
+    );
+    assert!(!pins.join("ask-kai.pin").exists());
+    assert_eq!(
+        std::fs::read_to_string(ledger.join(NEW).join("r1.json"))
+            .unwrap()
+            .replace(char::is_whitespace, ""),
+        r#"{"n":["kai"]}"#
+    );
+    assert!(ledger.join("whos-kai.leftover-1").join("r1.json").is_file());
+    let state: Value =
+        serde_json::from_str(&std::fs::read_to_string(sched.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state["last"]["whos-kai/tidy"]["at"], "old");
+    assert!(state["last"].get("whos-kai/other").is_none());
+    // the record lists them
+    let notes = w.record()["notes"].to_string();
+    assert!(
+        notes.contains("pin") && notes.contains("room ledger") && notes.contains("schedule state"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn on_a_hand_moved_folder_the_ledgers_merge_note_by_note_and_the_narrowest_wins() {
+    let w = world_of({
+        let rig = rig_of(&world());
+        unfolder(&rig, OLD);
+        folder(&rig, NEW);
+        rig
+    });
+    let ledger = w.state.join("room-ledger");
+    write(
+        &ledger.join(OLD).join("r1.json"),
+        &json!({"both": ["kai", "tommy"], "old-only": ["kai"]}).to_string(),
+    );
+    write(
+        &ledger.join(OLD).join("r2.json"),
+        &json!({"x": ["kai"]}).to_string(),
+    );
+    write(
+        &ledger.join(NEW).join("r1.json"),
+        &json!({"both": ["kai", "veralyn"], "new-only": ["veralyn"]}).to_string(),
+    );
+    w.rename();
+    assert!(w.run().done);
+    let read = |f: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(ledger.join(NEW).join(f)).unwrap()).unwrap()
+    };
+    assert_eq!(
+        read("r1.json"),
+        json!({"both": ["kai"], "old-only": ["kai"], "new-only": ["veralyn"]})
+    );
+    assert_eq!(read("r2.json"), json!({"x": ["kai"]}));
+    assert!(!ledger.join(OLD).exists());
+}
+
+#[test]
+fn a_run_that_could_not_reach_the_core_is_retried_on_the_folder_thread() {
+    crate::packages::TEST_RETRY_MS.store(20, std::sync::atomic::Ordering::SeqCst);
+    let w = world_of(rig_of(&world()));
+    let said = w.rename();
+    let cache = crate::packages::PackageCache::start(None);
+    // the core is not reachable (no door): the first run fails and says so
+    let first = cache
+        .queue_agent_move(w.mv.clone())
+        .finish(said, std::time::Duration::from_secs(10));
+    assert_eq!(first["state"], "moving");
+    cache.set_door(w.door.clone());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !is_done(&w) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    crate::packages::TEST_RETRY_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+    assert!(is_done(&w), "the record was not finished by the retry");
+    assert!(w.agents.join(NEW).is_dir());
 }

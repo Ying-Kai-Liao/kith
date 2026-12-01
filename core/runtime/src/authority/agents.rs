@@ -11,8 +11,8 @@
 //! deleted, so a name used again is never at a revision a stale reader saw), run tokens (memory) and profile names.
 //!
 //! The record's `state` is the seam to P2: `moving` (the folder, the room ledger, the transcripts and the cost rows still
-//! have to follow) or `done`. A rename of a folder already moved by hand is `done` at once, with `handMoved: true`, so the
-//! mover can still copy what lives outside the folder.
+//! have to follow) or `done`. A rename of a folder already moved by hand is recorded `moving` too, with `handMoved: true`:
+//! the mover skips the folder and still copies what lives outside it, then marks it `done`.
 
 use kith_kernel::secrets::Ctx;
 use rusqlite::{Connection, OptionalExtension};

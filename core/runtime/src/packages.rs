@@ -259,6 +259,45 @@ impl AgentWait {
     }
 }
 
+/// How long after a failed run of an agent rename's disk work the folder thread tries again: 30 s, doubling, at most an hour,
+/// and for [`RETRY_ATTEMPTS`] tries (a busy core lock or a disk that did not answer is over by then; the next start repairs
+/// whatever is left).
+fn retry_delay(attempt: u32) -> Duration {
+    #[cfg(test)]
+    {
+        let ms = TEST_RETRY_MS.load(Ordering::SeqCst);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    Duration::from_secs(30)
+        .saturating_mul(1u32 << attempt.min(10))
+        .min(Duration::from_secs(3600))
+}
+
+const RETRY_ATTEMPTS: u32 = 12;
+
+/// A test's retry wait in ms (0: the real one).
+#[cfg(test)]
+pub(crate) static TEST_RETRY_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Queues the record again after its wait, from a thread of its own (the folder thread goes on with the person moves meanwhile).
+fn retry_later(tx: &Sender<MoveMsg>, mut mv: AgentMove) {
+    if mv.attempt >= RETRY_ATTEMPTS {
+        return;
+    }
+    let wait = retry_delay(mv.attempt);
+    mv.attempt += 1;
+    let tx = tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("kith-core-agent-retry".into())
+        .spawn(move || {
+            std::thread::sleep(wait);
+            let _ = tx.send(MoveMsg::RepairAgents(vec![mv]));
+        });
+}
+
 /// Runs one record's disk work, or says why it cannot (the core is not reachable yet).
 fn run_agent(door: &Arc<Mutex<Option<Door>>>, mv: &AgentMove) -> AgentReport {
     let door = door
@@ -326,6 +365,7 @@ impl PackageCache {
         let (s, l) = (state.clone(), log.clone());
         let door: Arc<Mutex<Option<Door>>> = Arc::new(Mutex::new(None));
         let door_for_thread = door.clone();
+        let retry_tx = mover_tx.clone();
         let folders = std::thread::Builder::new()
             .name("kith-core-folders".into())
             .spawn(move || {
@@ -352,13 +392,20 @@ impl PackageCache {
                         }
                         MoveMsg::Agent(job) => {
                             let report = run_agent(&door_for_thread, &job.mv);
+                            if !report.done {
+                                retry_later(&retry_tx, job.mv.clone());
+                            }
                             if let Err(lost) = job.report.send(report) {
                                 say(&s, &l, lost.0.notes);
                             }
                         }
                         MoveMsg::RepairAgents(list) => {
                             for mv in list {
-                                say(&s, &l, run_agent(&door_for_thread, &mv).notes);
+                                let report = run_agent(&door_for_thread, &mv);
+                                if !report.done {
+                                    retry_later(&retry_tx, mv);
+                                }
+                                say(&s, &l, report.notes);
                             }
                         }
                     }

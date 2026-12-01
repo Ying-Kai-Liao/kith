@@ -22,6 +22,10 @@ use crate::error::{Error, Result};
 
 pub(crate) mod agent_move;
 mod agent_move_files;
+// The transcripts and the terminal registry are Unix only (`transcripts`), so their steps are too.
+#[cfg(unix)]
+mod agent_move_registry;
+#[cfg(unix)]
 mod agent_move_transcripts;
 pub(crate) mod agents;
 pub(crate) mod call;
