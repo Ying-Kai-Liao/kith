@@ -26,6 +26,10 @@ impl Pinned {
         Self(r)
     }
 
+    fn set(&self, auth: &Value) {
+        std::fs::write(self.0.dir.join("auth.json"), auth.to_string()).unwrap();
+    }
+
     async fn call(&self, method: &str, b: Value) -> anyhow::Result<Value> {
         dispatch(&self.0.hub, &Caller::Local, method, b).await
     }
@@ -90,7 +94,8 @@ async fn a_guest_run_without_an_owner_made_row_is_refused_though_the_agent_holds
     assert!(said.contains("no longer has composio-gmail"), "{said}");
     // With the owner's row for them it goes on.
     let grants = json!({"scout": {"linear": "linear/host"}, "scout@sam": {"linear": "linear/host"}});
-    let p = Pinned::new(&tables(&grants, &people())).await;
+    // The same rig: the tables are read afresh on every call.
+    p.set(&tables(&grants, &people()));
     let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": "sam"})).await;
     assert_eq!(said, "unknown connector");
 }

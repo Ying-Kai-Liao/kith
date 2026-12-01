@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(v["connector"]["registryName"], "io.example/linear");
         assert_eq!(
             v["connector"]["keys"],
-            json!([{"name": "API_KEY", "set": true}, {"name": "Authorization", "set": true}])
+            json!([
+                {"name": "API_KEY", "set": true, "secret": true},
+                {"name": "Authorization", "set": true, "secret": true}
+            ])
         );
         assert_eq!(v["mcp"], json!({"command": "kith", "args": ["serve", "mcp", "remote", "--connector", "linear"]}));
         let local = read(&target.services.join("files.json")).unwrap();
