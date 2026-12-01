@@ -87,7 +87,7 @@ public struct KeysAndAccountsView: View {
             ModalHeader("Keys and accounts")
             PageScroll {
                 if let error = keys.error { PageErrorLine("Couldn't reach \(hostName): \(error)" + (keys.loaded && !keys.keys.isEmpty ? " This list may be old." : "")) }
-                PageSection("Keys", accessory: { if keys.loaded { PageSectionCount(text: "\(keyRowCount)") } }) {
+                PageSection("Keys") {
                     if !keys.loaded {
                         PageSkeleton(rows: 3)
                     } else if keyRowCount == 0 {
@@ -114,13 +114,13 @@ public struct KeysAndAccountsView: View {
                         }
                     }
                 }
-                PageSection("Password managers") {
-                    PageRow(title: "1Password", subtitle: keys.onePassword == true ? "Connected" : "Not connected", trailing: .chevron,
-                            open: { go(.onePassword) }) {
+                // v52: one row, "Password managers · 1Password".
+                PageGrid {
+                    PageRow(title: "Password managers", subtitle: keys.onePassword == true ? "1Password" : "1Password · Not connected",
+                            trailing: .chevron, open: { go(.onePassword) }) {
                         TileIcon(systemName: "lock.shield")
                     }
                 }
-                PageFooter("When an agent needs a key, it asks you in its chat and the key shows here. Keys live in the Keychain on \(hostName); agents never see them.")
             }
             .refreshable { await keys.load() }
         }
@@ -130,10 +130,20 @@ public struct KeysAndAccountsView: View {
         keys.groups.count + keys.connectorRows.count + (keys.composio?.configured == true ? 1 : 0)
     }
 
+    /// v52 shows the agent's face; a holder with no bot here gets a plain tile.
+    @ViewBuilder private func face(_ agent: String) -> some View {
+        if let bot = keys.store.bots.values.first(where: { $0.hqAgent == agent }) {
+            CharacterAvatar(bot: bot, size: 46, animated: false)
+        } else {
+            TileIcon(systemName: "person")
+        }
+    }
+
     private func serviceLine(_ accounts: [KeyRecord]) -> String {
         if accounts.count > 1 { return "\(accounts.count) accounts · " + accounts.map(\.account).joined(separator: ", ") }
-        let who = (accounts.first?.agents ?? []).map(keys.displayName)
-        return who.isEmpty ? "Not in use" : who.formatted(.list(type: .and))
+        // v52 writes the agents' own ids, comma separated.
+        let who = accounts.first?.agents ?? []
+        return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
     }
 
     // MARK: details
@@ -169,10 +179,9 @@ public struct KeysAndAccountsView: View {
                     if key.agents.isEmpty { PageEmptyLine("No agent has it.") }
                     PageGrid {
                         ForEach(key.agents, id: \.self) { agent in
-                            PageRow(title: keys.displayName(agent), subtitle: "Uses it when you allow a task",
-                                    trailing: keys.removing.contains(key.profile + "/" + agent) ? .busy : .pill("Remove", action: {
-                                        removing = KeyRemoval(key: key, agent: agent)
-                                    })) { TileIcon(systemName: "person") }
+                            PageRow(title: agent, subtitle: "Uses it when you allow a task",
+                                    trailing: keys.removing.contains(key.profile + "/" + agent) ? .busy : .text("Remove"),
+                                    open: { removing = KeyRemoval(key: key, agent: agent) }) { face(agent) }
                         }
                     }
                     if accounts.count == 1 { PageEmptyLine(lastUsed(key)) }
@@ -199,17 +208,15 @@ public struct KeysAndAccountsView: View {
                         if who.isEmpty { PageEmptyLine("No agent uses it yet.") }
                         PageGrid {
                             ForEach(who, id: \.self) { agent in
-                                PageRow(title: keys.displayName(agent), subtitle: "Uses it when you allow a task",
-                                        trailing: keys.busy.contains(c.id + "/" + agent) ? .busy : .pill("Remove", action: {
-                                            disconnecting = Disconnect(connector: c, agent: agent)
-                                        })) { TileIcon(systemName: "person") }
+                                PageRow(title: agent, subtitle: "Uses it when you allow a task",
+                                        trailing: keys.busy.contains(c.id + "/" + agent) ? .busy : .text("Remove"),
+                                        open: { disconnecting = Disconnect(connector: c, agent: agent) }) { face(agent) }
                             }
                         }
                     } else {
                         PageEmptyLine("Couldn't read who holds it.")
                     }
                 }
-                PageSection("Manage") {
                     PageGrid {
                         KeyActionRow(title: "Replace the key", systemImage: "arrow.uturn.backward", disabled: clearing || keys.store.isOffline) {
                             replacing = c
@@ -221,7 +228,6 @@ public struct KeysAndAccountsView: View {
                             }
                         }
                     }
-                }
                 if let error = keys.changeError { PageErrorLine(error) }
             }
         } else {

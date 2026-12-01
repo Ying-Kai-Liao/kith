@@ -68,7 +68,7 @@ public struct MarketplaceView: View {
     }
 
     private var skillsLine: String {
-        model.installedSkills.isEmpty ? "None yet" : "\(model.installedSkills.count) added in the app"
+        model.installedSkills.isEmpty ? "None yet" : "\(model.installedSkills.count) added in the app · agents also keep their own"
     }
 
     public var body: some View {
@@ -136,14 +136,18 @@ public struct MarketplaceView: View {
             PageSection("Add") {
                 PageGrid {
                     PageRow(title: "Agents", subtitle: "Claude Code, Codex, Gemini and more", trailing: .chevron, open: { go(.agents) }) {
-                        TileIcon(systemName: "person.crop.circle")
+                        if let builder = model.bots.values.first(where: { $0.hqAgent == "builder" }) {
+                            CharacterAvatar(bot: builder, size: 46, animated: false)
+                        } else {
+                            TileIcon(systemName: "person.crop.circle")
+                        }
                     }
                     // Composio's apps are under Connectors, where its key is set up too.
                     PageRow(title: "Connectors", subtitle: "Notion, GitHub, Gmail and more", trailing: .chevron, open: { go(.connectors) }) {
                         TileIcon(systemName: "plus")
                     }
-                    PageRow(title: "Skills", subtitle: "Instructions an agent can follow", trailing: .chevron, open: { go(.skills) }) { SkillGlyph() }
-                    PageRow(title: "Make your own", subtitle: "A custom connector or a skill", trailing: .chevron, open: { go(.make) }) {
+                    PageRow(title: "Skills", subtitle: "", trailing: .chevron, open: { go(.skills) }) { SkillGlyph() }
+                    PageRow(title: "Make your own", subtitle: "", trailing: .chevron, open: { go(.make) }) {
                         TileIcon(systemName: "square.and.pencil")
                     }
                 }

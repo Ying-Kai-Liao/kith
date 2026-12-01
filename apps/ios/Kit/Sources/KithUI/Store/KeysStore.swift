@@ -46,8 +46,9 @@ public final class KeysStore {
 
     /// The row's sub-line: the agents connected, or "Not in use".
     public func line(for connector: String) -> String {
-        guard let who = holders(of: connector) else { return "Connector" }
-        return who.isEmpty ? "Not in use" : who.formatted(.list(type: .and))
+        guard let who = available?.holders(of: connector) else { return "Connector" }
+        // v52 writes the agents' own ids, comma separated.
+        return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
     }
 
     public func load() async {
