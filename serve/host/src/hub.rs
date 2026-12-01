@@ -631,11 +631,6 @@ impl Hub {
         added
     }
 
-    /// The work item the turn running in `lane` belongs to, if any.
-    pub fn turn_topic(&self, lane: &Lane) -> Option<String> {
-        self.turn_stamp(lane).topic
-    }
-
     /// The topic and aside mark the turn running in `lane` stamps on its lines; plain chat when none runs.
     pub fn turn_stamp(&self, lane: &Lane) -> TurnStamp {
         self.turn_topics.locked().get(lane).cloned().unwrap_or_default()
