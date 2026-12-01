@@ -34,10 +34,14 @@ public actor ChannelTransport: RemoteTransport {
     var closed = false
     var restartRequested = false
     /// The connection loop is waiting out a backoff (no attempt in flight): the only time `kick()` acts.
-    var inBackoff = false
+    var inBackoff = false {
+        didSet { if inBackoff != oldValue { onBackoff?(inBackoff) } }
+    }
     var kickRequested = false
     /// Test seam: replaces the jittered backoff delay.
     let retryDelay: (@Sendable () -> Duration)?
+    /// Test seam: told each time the loop enters or leaves a backoff, so a test waits on that event instead of polling.
+    let onBackoff: (@Sendable (Bool) -> Void)?
     private var supervisor: Task<Void, Never>?
     private var monitor: NWPathMonitor?
     private var lastInterfaces: [String]?
@@ -87,8 +91,9 @@ public actor ChannelTransport: RemoteTransport {
 
     init(computer: Computer, identity: DeviceIdentity, pairingCode: String?, dial: @escaping Dialer = URLSessionSocket.dial,
          directBudget: Duration = .milliseconds(1500), watchesNetwork: Bool = true,
-         retryDelay: (@Sendable () -> Duration)? = nil) {
+         retryDelay: (@Sendable () -> Duration)? = nil, onBackoff: (@Sendable (Bool) -> Void)? = nil) {
         self.retryDelay = retryDelay
+        self.onBackoff = onBackoff
         self.computer = computer
         self.identity = identity
         self.pairingCode = pairingCode
