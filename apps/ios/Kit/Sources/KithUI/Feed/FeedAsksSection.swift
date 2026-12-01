@@ -42,8 +42,9 @@ public struct FeedAskSource: Identifiable {
     }
 }
 
-/// "Your turn": what waits on the owner, pinned above the Feed's stories. One card per ask of every owned computer,
-/// answered in place with the chat's own call, so the chat and Crew clear when the entry's event comes back.
+/// What waits on the person, pinned above the Feed's stories, with no header of its own: a question from an agent is a
+/// post tagged "Your turn", the rest a card. One per ask of every owned computer, answered in place with the chat's
+/// own call, so the chat and Crew clear when the entry's event comes back.
 struct FeedAsksSection: View {
     let sources: [FeedAskSource]
     /// A key row opens the card where it is: the computer, the chat, the entry.
@@ -54,13 +55,6 @@ struct FeedAsksSection: View {
         if !cards.isEmpty {
             let showsHosts = sources.count > 1
             VStack(alignment: .leading, spacing: 0) {
-                Text("YOUR TURN · \(cards.count)")
-                    .kithText(.label).fontWeight(.semibold)
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, KithSpacing.gutter)
-                    .padding(.bottom, 4)
-                    .accessibilityLabel("Your turn, \(cards.count)")
-                    .accessibilityAddTraits(.isHeader)
                 ForEach(cards) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         if showsHosts { Text(item.hostName).kithText(.secondary).foregroundStyle(Palette.muted) }
@@ -77,7 +71,12 @@ struct FeedAsksSection: View {
 
     @ViewBuilder
     private func row(_ item: FeedAskCard, _ source: FeedAskSource) -> some View {
-        if let bot = item.botRequest {
+        if let question = item.question, let entry = item.entry {
+            FeedQuestionPost(question: question, at: item.at, bot: source.feed.agentBot(entry.data.agent ?? ""),
+                             agent: entry.data.agent ?? question.agent, answering: source.answering(entry.id)) {
+                source.respond(entry, $0)
+            }
+        } else if let bot = item.botRequest {
             DecisionCard(item.card, tint: .neutral, answering: source.deciding(bot.botId)) { source.decide(bot, $0) }
         } else if item.opensChat {
             // Never a field here: the key is typed on the agent's own card in the chat.
@@ -122,5 +121,52 @@ struct FeedAsksSection: View {
                 }
             }
         }
+    }
+}
+
+/// An agent's question as a post of the Feed: its face, "video  5 Dec demo · 2m" on the header line, the "Your turn"
+/// tag, the question, and its own answers as buttons. A second tap while one is on its way does nothing.
+struct FeedQuestionPost: View {
+    let question: FeedQuestion
+    let at: Int64
+    let bot: Bot?
+    let agent: String
+    let answering: String?
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            FeedFace(bot: bot, agent: agent, size: 40)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(question.agent).font(KithText.secondary.font).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                    if let group = question.group { Text(group).font(KithText.secondary.font).foregroundStyle(Palette.ink2) }
+                    Text("\u{00B7} " + RelativeTime.short(Date(timeIntervalSince1970: Double(at) / 1000)))
+                        .font(KithText.secondary.font).foregroundStyle(Palette.muted)
+                    Spacer(minLength: 0)
+                }
+                Text("Your turn").font(KithText.label.font).fontWeight(.semibold).foregroundStyle(Palette.muted)
+                Text(question.title).font(KithText.body.font).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    ForEach(question.options) { option in
+                        Button { onChoose(option.id) } label: {
+                            HStack(spacing: 6) {
+                                Text(option.title).font(KithText.secondary.font).fontWeight(.semibold)
+                                if answering == option.id { ProgressView().controlSize(.mini) }
+                            }
+                            .foregroundStyle(option.role == .primary ? Palette.background : Palette.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(option.role == .primary ? Palette.ink : Palette.bubbleAgent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(answering == nil || answering == option.id ? 1 : 0.4)
+                    }
+                }
+                .disabled(answering != nil)
+                .padding(.top, 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }

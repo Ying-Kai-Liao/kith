@@ -76,7 +76,7 @@ extension AccountStore {
         ]
         let feedAsk: [String: Any] = [
             "id": "ask1", "seq": 1, "botId": "demo", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
-            "data": ["title": "Subtitles: Chinese only, or Chinese and English?", "toolKind": "other", "status": "pending", "canAnswer": true,
+            "data": ["title": "Subtitles: Chinese only, or Chinese and English?", "toolKind": "other", "toolName": "AskUserQuestion", "agent": "video", "status": "pending", "canAnswer": true,
                      "options": [["optionId": "o1", "name": "中文", "kind": "allow_once"], ["optionId": "o2", "name": "中文 + English", "kind": "reject_once"]]],
         ]
         if let entry: Entry = decode(ask) { store.entries["demo"] = [entry] }

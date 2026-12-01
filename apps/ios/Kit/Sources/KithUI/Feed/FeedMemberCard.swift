@@ -45,7 +45,8 @@ struct MemberFeedCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Text(label).font(KithText.secondary.font).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                    Text(RelativeTime.short(Date(timeIntervalSince1970: Double(post.updatedAt) / 1000)))
+                    if let context { Text(context).font(KithText.secondary.font).foregroundStyle(Palette.ink2) }
+                    Text("\u{00B7} " + RelativeTime.short(Date(timeIntervalSince1970: Double(post.updatedAt) / 1000)))
                         .font(KithText.secondary.font).foregroundStyle(Palette.muted)
                     Spacer(minLength: 0)
                 }
@@ -55,7 +56,6 @@ struct MemberFeedCard: View {
                         Text(post.line).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Text(context).font(KithText.label.font).foregroundStyle(Palette.muted)
             }
         }
         .padding(.horizontal, KithSpacing.gutter)
@@ -67,8 +67,7 @@ struct MemberFeedCard: View {
         .accessibilityHint("Opens the chat")
     }
 
-    /// The chat it came from: the group's name when it is one the person has here.
-    private var context: String {
-        feed.chat(post.source.chat).map { "In \($0.name)" } ?? "In a chat you\u{2019}re in"
-    }
+    /// The chat it came from, in the header after the agent's name ("video  5 Dec demo · 2m"); nothing when the app
+    /// doesn't know the chat.
+    private var context: String? { feed.chat(post.source.chat)?.name }
 }
