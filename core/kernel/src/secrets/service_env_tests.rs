@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::assert_is_empty)]
 
 use serde_json::{Value, json};
 
