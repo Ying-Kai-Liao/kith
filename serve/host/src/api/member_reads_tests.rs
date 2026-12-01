@@ -386,14 +386,15 @@ async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the
     assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &pr).await["ok"], false);
     let mut owners = card("Owner card");
     owners["fold"] = "same".into();
-    let owner_id = crate::runauth::ask_identity("house", &format!("acp:{}:", r.owner_bot("house")), None);
+    let owner_chat = r.owner_bot("house");
+    let owner_id = crate::runauth::ask_identity("house", &format!("run:o:acp:{owner_chat}:"), None);
     assert_eq!(crate::feed::agent_post(&r.hub, &owner_id, &owners).await["ok"], true);
     let mut mine = card("Room card");
     mine["fold"] = "same".into();
     assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &mine).await["ok"], true);
     let posts = r.hub.store.posts_page(None, 20).unwrap();
     let owner_card = posts.iter().find(|p| p.title == "Owner card").unwrap();
-    assert_eq!(owner_card.source_chat, r.owner_bot("house"), "the room's post did not take the owner's card");
+    assert_eq!(owner_card.source_chat, owner_chat, "the room's post did not take the owner's card");
     assert!(posts.iter().any(|p| p.title == "Room card"));
 
     // A room that is gone, or that is not a group, takes no post from a token that names it.
@@ -401,4 +402,28 @@ async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the
     assert_eq!(missing["ok"], false);
     let not_a_room = crate::feed::agent_post(&r.hub, &room_run(&r.owner_bot("house"), None), &card("1:1")).await;
     assert_eq!(not_a_room["ok"], false);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_room_has_its_own_day_of_posts_and_the_owners_run_keeps_its_own() {
+    let (r, room, _phone) = rig().await;
+    let other = room_of(&r, &["house"]);
+    let joined = add(&r, &room).await;
+    let seen = line(&r, &room, joined);
+    let card = |n: usize| json!({"kind": "note", "title": format!("n{n}"), "line": "ready"});
+    for n in 0..5 {
+        let said = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &card(n)).await;
+        assert_eq!(said["ok"], true, "{said}");
+    }
+    let over = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &card(5)).await;
+    assert_eq!(over["ok"], false, "the room's day is spent");
+    // Another room, and the owner's own run, are not touched by it.
+    let elsewhere = crate::feed::agent_post(&r.hub, &room_run(&other, None), &card(6)).await;
+    assert_eq!(elsewhere["ok"], true, "{elsewhere}");
+    let owner_id = crate::runauth::ask_identity("house", &format!("acp:{}:", r.owner_bot("house")), None);
+    for n in 10..22 {
+        let said = crate::feed::agent_post(&r.hub, &owner_id, &card(n)).await;
+        assert_eq!(said["ok"], true, "the owner's twelve are intact: {said}");
+    }
 }

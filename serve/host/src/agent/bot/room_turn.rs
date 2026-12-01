@@ -47,16 +47,19 @@ impl Actor {
         Some(crate::agent::hq::Members::Room { people: basis.people.clone(), author, room_gen: basis.room_gen })
     }
 
-    /// The room message this turn answers: the newest one of the room's lane that every person of the basis is shown
-    /// (`seen_by` the basis' floor), so the post the run makes is shown to them as well. A turn answering a batch of
-    /// messages stands under the last of them, as its reply does. `None` outside a room turn, or with no such message
-    /// (the post then names none and only the owner sees it).
+    /// The room message this turn answers: the newest one of the room's lane that was written in the gen the turn
+    /// started in or before (a join since stamps its lines later, and the joiner is no one of the basis) and that every
+    /// person of the basis is shown (`seen_by` the basis' floor), so the post the run makes is shown to them as well and
+    /// to nobody who is not in the basis. A turn answering a batch of messages stands under the last of them, as its reply
+    /// does. `None` outside a room turn, or with no such message (the post then names none and only the owner sees it).
     pub(super) fn room_trigger(&self) -> Option<String> {
         let (basis, group) = (self.turn_basis.as_ref().filter(|b| b.level() == Level::Room)?, self.active_group.as_ref()?);
-        let newest = self.hub.store.messages_after(&group.lane, 0, 1).ok()?.pop()?;
-        let origin = self.hub.store.origin_gen(&newest.id);
-        (newest.bot_id == basis.room && crate::chat::room_post::seen_by(basis.floor, &newest.kind, origin))
-            .then_some(newest.id)
+        let recent = self.hub.store.messages_after(&group.lane, 0, 20).ok()?;
+        recent.into_iter().rev().find_map(|m| {
+            let origin = self.hub.store.origin_gen(&m.id);
+            let ours = m.bot_id == basis.room && origin.is_some_and(|g| g <= basis.room_gen);
+            (ours && crate::chat::room_post::seen_by(basis.floor, &m.kind, origin)).then_some(m.id)
+        })
     }
 
     /// Starts `turn` under the room as it is now, or says why not. Checked in this order:

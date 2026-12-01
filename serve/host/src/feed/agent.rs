@@ -17,6 +17,8 @@ use std::sync::atomic::AtomicBool;
 
 /// Cards one agent's tool may start per local day. A post that replaces a card (a fold) is not one.
 const DAILY_CAP: i64 = 12;
+/// Cards one agent's room turns may start per local day in one room: what a room's people prompt never spends the owner's day.
+const ROOM_DAILY_CAP: i64 = 5;
 const LIMIT_ANSWER: &str = "feed limit for today: fold into an earlier post (fold: ...)";
 
 /// Posts what a run's `feed_post` call says and answers it as the run socket does: `{ok, message}` or `{ok: false,
@@ -94,7 +96,8 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     // A write under a key that has a card replaces it, so it is no new card: only new ones count against the day.
     // Checked before the file is copied. A call racing another one may pass it together; one card over is harmless.
     let key = fold_key_for(&w, text("file"));
-    if !hub.store.post_key_exists(&key)? && hub.store.agent_posts_since(agent, day_start(now_ms()))? >= DAILY_CAP {
+    let (cap, in_room) = if room_run { (ROOM_DAILY_CAP, Some(chat.id.as_str())) } else { (DAILY_CAP, None) };
+    if !hub.store.post_key_exists(&key)? && hub.store.agent_posts_since(agent, day_start(now_ms()), in_room)? >= cap {
         bail!(LIMIT_ANSWER);
     }
     let mut snapshot = None;
