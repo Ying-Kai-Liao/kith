@@ -496,13 +496,29 @@
       "fields": { "id": "string", "name": "string" }
     },
     "MyRoom": {
-      "doc": "A group room a person is in right now: they have an open stay and are still granted every agent in it. agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).",
+      "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).",
       "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int" },
       "mayOmit": ["agentList", "ownerName"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",
       "fields": { "rooms": "[MyRoom]" }
+    },
+    "RoomAgentChange": {
+      "doc": "Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so).",
+      "fields": { "changed": "bool" }
+    },
+    "RoomAgentGroup": {
+      "doc": "What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do).",
+      "fields": { "agent": "string", "value": "string" }
+    },
+    "RoomGrant": {
+      "doc": "One allow the owner gave: person may use agent in room (and nowhere else) until taken back, at most budgetCents a month of their turns of it.",
+      "fields": { "room": "string", "person": "string", "agent": "string", "budgetCents": "int", "at": "int" }
+    },
+    "RoomGrants": {
+      "doc": "The allows the owner gave in rooms, oldest first (the Allow in this group of a hold).",
+      "fields": { "grants": "[RoomGrant]" }
     },
     "RoomLeft": {
       "doc": "Whether leaving a room changed anything (false: they had already left).",
@@ -1137,7 +1153,7 @@
       "result": "CreatedInvite"
     },
     "addRoomPerson": {
-      "doc": "Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted every agent in it (asked live).",
+      "doc": "Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).",
       "who": ["owner"],
       "params": { "room": "string", "person": "string" },
       "result": "RoomPersonChange"
@@ -1167,7 +1183,7 @@
       "result": "AgentRules"
     },
     "myRooms": {
-      "doc": "Rooms with people: the group rooms they are in right now (an open stay and every agent of the room still granted). Open them with history, thread, send and react, with the room's id as botId.",
+      "doc": "Rooms with people: the group rooms they are in right now (an open stay and at least one agent of the room still granted). Open them with history, thread, send and react, with the room's id as botId.",
       "who": ["member"],
       "params": {},
       "result": "MyRooms"
@@ -1177,6 +1193,30 @@
       "who": ["member"],
       "params": { "room": "string" },
       "result": "RoomLeft"
+    },
+    "addRoomAgent": {
+      "doc": "Member: adds an agent the owner gave them to a room they sit in (the owner's bot of that agent), in one step with the room's members. A repeat changes nothing. Refused for an agent not shared with them or a room they are not in. When they leave, the agents they added stay.",
+      "who": ["member"],
+      "params": { "room": "string", "agent": "string" },
+      "result": "RoomAgentChange"
+    },
+    "removeRoomAgent": {
+      "doc": "Member: takes back an agent they added to a room. One they did not add is refused, whoever did.",
+      "who": ["member"],
+      "params": { "room": "string", "agent": "string" },
+      "result": "RoomAgentChange"
+    },
+    "roomAgentGroups": {
+      "doc": "Rooms with people: reads an agent's group setting (keep or drop), or sets it when value is given. Owner only.",
+      "who": ["owner"],
+      "params": { "agent": "string", "value": "string?" },
+      "result": "RoomAgentGroup"
+    },
+    "roomGrants": {
+      "doc": "Rooms with people: the allows the owner gave in rooms (all, or one room's), and with remove true takes one back (room, person and agent needed): her access goes first, then her turns of it end. Owner only.",
+      "who": ["owner"],
+      "params": { "room": "string?", "person": "string?", "agent": "string?", "remove": "bool?" },
+      "result": "RoomGrants"
     },
     "memberFeed": {
       "doc": "Member: their Feed, the one read that shows an invited person what their rooms posted and what waits on them (an app has no stream of posts for them). Cut to their rooms and the asks that name them; nothing of the owner's other chats or other people's. Pages as feed does (before, limit).",

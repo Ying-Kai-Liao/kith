@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'c01c5fe77658ecdd7a7504cda08771549775c4f36257fdd697ae08f20282cb87'
+export const CONTRACT_SHA256 = '2e082335d3af8d4183311330f424bb4546cfd2c658ab1b89cec403424871d0a6'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -626,7 +626,7 @@ export interface MyRoomAgent {
   name: string
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted every agent in it. agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). */
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). */
 export interface MyRoom {
   id: string
   name: string
@@ -639,6 +639,31 @@ export interface MyRoom {
 /** The group rooms a person is in right now. */
 export interface MyRooms {
   rooms: MyRoom[]
+}
+
+/** Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so). */
+export interface RoomAgentChange {
+  changed: boolean
+}
+
+/** What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do). */
+export interface RoomAgentGroup {
+  agent: string
+  value: string
+}
+
+/** One allow the owner gave: person may use agent in room (and nowhere else) until taken back, at most budgetCents a month of their turns of it. */
+export interface RoomGrant {
+  room: string
+  person: string
+  agent: string
+  budgetCents: number
+  at: number
+}
+
+/** The allows the owner gave in rooms, oldest first (the Allow in this group of a hold). */
+export interface RoomGrants {
+  grants: RoomGrant[]
 }
 
 /** Whether leaving a room changed anything (false: they had already left). */
@@ -1389,6 +1414,32 @@ export interface LeaveRoomParams {
   room: string
 }
 
+/** What `addRoomAgent` takes. */
+export interface AddRoomAgentParams {
+  room: string
+  agent: string
+}
+
+/** What `removeRoomAgent` takes. */
+export interface RemoveRoomAgentParams {
+  room: string
+  agent: string
+}
+
+/** What `roomAgentGroups` takes. */
+export interface RoomAgentGroupsParams {
+  agent: string
+  value?: string | null
+}
+
+/** What `roomGrants` takes. */
+export interface RoomGrantsParams {
+  room?: string | null
+  person?: string | null
+  agent?: string | null
+  remove?: boolean | null
+}
+
 /** What `memberFeed` takes. */
 export interface MemberFeedParams {
   before?: number | null
@@ -1537,6 +1588,10 @@ export interface Types {
   MyRoomAgent: MyRoomAgent
   MyRoom: MyRoom
   MyRooms: MyRooms
+  RoomAgentChange: RoomAgentChange
+  RoomAgentGroup: RoomAgentGroup
+  RoomGrant: RoomGrant
+  RoomGrants: RoomGrants
   RoomLeft: RoomLeft
   MemberPost: MemberPost
   MemberFeed: MemberFeed
@@ -1640,6 +1695,10 @@ export interface Types {
   AgentRulesParams: AgentRulesParams
   MyRoomsParams: MyRoomsParams
   LeaveRoomParams: LeaveRoomParams
+  AddRoomAgentParams: AddRoomAgentParams
+  RemoveRoomAgentParams: RemoveRoomAgentParams
+  RoomAgentGroupsParams: RoomAgentGroupsParams
+  RoomGrantsParams: RoomGrantsParams
   MemberFeedParams: MemberFeedParams
   AgentCardParams: AgentCardParams
   MyUsageParams: MyUsageParams
@@ -1742,6 +1801,10 @@ export const METHODS = {
   agentRules: { who: ['owner'], params: 'AgentRulesParams', result: 'AgentRules' },
   myRooms: { who: ['member'], params: 'MyRoomsParams', result: 'MyRooms' },
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
+  addRoomAgent: { who: ['member'], params: 'AddRoomAgentParams', result: 'RoomAgentChange' },
+  removeRoomAgent: { who: ['member'], params: 'RemoveRoomAgentParams', result: 'RoomAgentChange' },
+  roomAgentGroups: { who: ['owner'], params: 'RoomAgentGroupsParams', result: 'RoomAgentGroup' },
+  roomGrants: { who: ['owner'], params: 'RoomGrantsParams', result: 'RoomGrants' },
   memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
   agentCard: { who: ['member'], params: 'AgentCardParams', result: 'AgentCard' },
   myUsage: { who: ['member'], params: 'MyUsageParams', result: 'MyUsage' },
@@ -1825,6 +1888,10 @@ export interface Params {
   agentRules: AgentRulesParams
   myRooms: MyRoomsParams
   leaveRoom: LeaveRoomParams
+  addRoomAgent: AddRoomAgentParams
+  removeRoomAgent: RemoveRoomAgentParams
+  roomAgentGroups: RoomAgentGroupsParams
+  roomGrants: RoomGrantsParams
   memberFeed: MemberFeedParams
   agentCard: AgentCardParams
   myUsage: MyUsageParams
@@ -1907,6 +1974,10 @@ export interface Results {
   agentRules: AgentRules
   myRooms: MyRooms
   leaveRoom: RoomLeft
+  addRoomAgent: RoomAgentChange
+  removeRoomAgent: RoomAgentChange
+  roomAgentGroups: RoomAgentGroup
+  roomGrants: RoomGrants
   memberFeed: MemberFeed
   agentCard: AgentCard
   myUsage: MyUsage
@@ -1927,10 +1998,10 @@ export interface Results {
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2040,6 +2111,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyRoomAgent: { fields: { id: 'string', name: 'string' } },
     MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int' }, mayOmit: ['agentList', 'ownerName'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
+    RoomAgentChange: { fields: { changed: 'bool' } },
+    RoomAgentGroup: { fields: { agent: 'string', value: 'string' } },
+    RoomGrant: { fields: { room: 'string', person: 'string', agent: 'string', budgetCents: 'int', at: 'int' } },
+    RoomGrants: { fields: { grants: '[RoomGrant]' } },
     RoomLeft: { fields: { left: 'bool' } },
     MemberPost: { fields: { id: 'string', rev: 'int', agent: 'string', kind: 'string', title: 'string', line: 'string', factAt: 'int', updatedAt: 'int', source: 'PostSource' } },
     MemberFeed: { fields: { asks: '[Entry]', posts: '[MemberPost]', next: 'int?' }, mayOmit: ['next'] },
@@ -2143,6 +2218,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     AgentRulesParams: { fields: { agent: 'string' } },
     MyRoomsParams: { fields: {} },
     LeaveRoomParams: { fields: { room: 'string' } },
+    AddRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
+    RemoveRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
+    RoomAgentGroupsParams: { fields: { agent: 'string', value: 'string?' } },
+    RoomGrantsParams: { fields: { room: 'string?', person: 'string?', agent: 'string?', remove: 'bool?' } },
     MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },
     AgentCardParams: { fields: { agent: 'string' } },
     MyUsageParams: { fields: {} },

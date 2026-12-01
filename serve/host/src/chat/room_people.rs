@@ -5,7 +5,7 @@
 //! join and a room edit already use, so the room has one lock and one gen space.
 //!
 //! Whether a person may be there is never stored. [`room_member_may`] asks the authority live (`roles::may_use`, which
-//! answers for the switched core and for kith-auth alike): an open stay AND a yes for every agent in the room. A revoke
+//! answers for the switched core and for kith-auth alike): an open stay AND a yes for at least one agent in the room. A revoke
 //! writes no room row, so an undo gives back exactly what was there.
 //!
 //! The room's people are Kai's to set (owner-only methods in `api/room_people.rs`), and the whole feature is behind the
@@ -98,15 +98,22 @@ pub async fn live_seat(store: &Store, person: &str, room: &str) -> Option<Seat> 
 pub async fn live_seat_held(store: &Store, person: &str, held: &Held, room: &str) -> Option<Seat> {
     let (under, joined) = store.room_open_stay(room, &held.ids)?;
     let agents = room_agents(store, room).ok()?;
+    // Seated: not set aside under any id, and given at least one agent of the room. An agent she was not given is met in
+    // the room as its reader (`room_access`), so it no longer keeps her out.
+    if held.ids.iter().any(|id| store.is_suspended(id)) {
+        return None;
+    }
+    let mut given = false;
     for agent in &agents {
-        if !may_use(person, agent).await {
-            return None;
+        if may_use(person, agent).await {
+            given = true;
+            break;
         }
     }
-    Some(Seat { joined, agents, under, ids: held.ids.clone() })
+    given.then(|| Seat { joined, agents, under, ids: held.ids.clone() })
 }
 
-/// Whether `person` may be in `room` right now: an open stay AND the live may(person, agent) for every agent in it,
+/// Whether `person` may be in `room` right now: an open stay AND the live may(person, agent) for at least one agent in it,
 /// and a room that takes people at all. Never stored; fails closed on any doubt. The member side asks this before
 /// every read, post and event (the events through `Authority`, which answers the same question synchronously).
 pub async fn room_member_may(store: &Store, person: &str, room: &str) -> bool {
@@ -135,7 +142,7 @@ fn check_person(person: &str) -> Result<&str> {
 }
 
 /// Adds `person` to `room`: one step, one new gen. Refused while the setting is off, for the owner and `room-` ids,
-/// for a room that takes no people ([`room_agents`]), and for a person not granted every agent in it, asked live. A
+/// for a room that takes no people ([`room_agents`]), and for a person not granted any agent in it, asked live. A
 /// person already in the room changes nothing and bumps no gen.
 pub async fn add_person(hub: &Arc<Hub>, room: &str, person: &str) -> Result<Change> {
     add_person_for(hub, room, person, None).await
@@ -154,10 +161,15 @@ pub async fn add_person_for(hub: &Arc<Hub>, room: &str, person: &str, part: Opti
     // room that changed meanwhile is checked again.
     for _ in 0..3 {
         let agents = room_agents(&hub.store, room)?;
+        let mut given = false;
         for agent in &agents {
-            if !may_use(person, agent).await {
-                bail!("{person} isn't granted {agent}; a room's people need every agent in it.");
+            if may_use(person, agent).await {
+                given = true;
+                break;
             }
+        }
+        if !given {
+            bail!("{person} isn't granted any agent in this room; a room's people need at least one.");
         }
         if let Some(change) = commit(hub, room, &held, true, Some(&agents), part)? {
             return Ok(change);
@@ -206,7 +218,11 @@ fn commit(
         Some(_) => hub.commit_room_person_for(room, held, join, &line, part)?,
     };
     Ok(Some(match written {
-        Some(e) => Change { room_gen: e.seq, changed: true },
+        Some(e) => {
+            // Somebody joined or left: what was asked of the owner about this room before is asked again.
+            super::room_hold::room_changed(hub, room, e.seq);
+            Change { room_gen: e.seq, changed: true }
+        }
         None => Change { room_gen: hub.store.room_gen(room), changed: false },
     }))
 }
@@ -253,13 +269,10 @@ pub async fn verify_adds(hub: &Hub, patch: &Value) -> Result<Option<Verified>> {
     if added.is_empty() || people.is_empty() {
         return Ok(None);
     }
+    // An agent a person in the room was not given joins as one they meet but cannot start (`room_access`); it only has to
+    // be a Kith agent.
     for member in &added {
-        let agent = agent_of(&hub.store, member)?;
-        for person in &people {
-            if !may_use(person, &agent).await {
-                bail!("{person} isn't granted {agent}; an agent can join a room only when every person in it has it.");
-            }
-        }
+        agent_of(&hub.store, member)?;
     }
     Ok(Some(Verified { people, added }))
 }

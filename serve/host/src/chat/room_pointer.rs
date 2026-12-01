@@ -25,25 +25,51 @@ pub const NOTICE: &str = "roomCardWaiting";
 pub const SEEN_ROWS_SQL: &str = "(kind IN ('user', 'agent')
     OR (kind = 'notice' AND json_extract(entries.data, '$.notice') = 'roomCardWaiting'
         AND EXISTS (SELECT 1 FROM cards WHERE cards.entry_id = json_extract(entries.data, '$.card')
-                    AND cards.state IN ('pending', 'live', 'parked'))))";
+                    AND cards.state IN ('pending', 'live', 'parked'))
+        -- a hold has no card row: its entry is the card, open while it is pending
+        OR (kind = 'notice' AND json_extract(entries.data, '$.notice') = 'roomCardWaiting'
+            AND EXISTS (SELECT 1 FROM entries h WHERE h.id = json_extract(entries.data, '$.card')
+                        AND json_extract(h.data, '$.roomAllow') IS NOT NULL
+                        AND json_extract(h.data, '$.status') = 'pending')))";
 
 /// Whether the entry of `kind` with `data` is a pointer.
 pub fn is_pointer(kind: &str, data: &Value) -> bool {
     kind == EntryKind::Notice.as_str() && data["notice"] == NOTICE
 }
 
-/// The pointer's `data` as a person is shown it.
-pub fn person_copy(data: &Value) -> Value {
+/// The pointer's `data` as `viewer` is shown it: who it waits on (`waitingOn`: a person's id, or `owner`) and the owner's
+/// name, and, only when it waits on the viewer, the card to answer and what it asks. Nobody else gets a card id.
+pub fn person_copy(data: &Value, viewer: &str) -> Value {
     let state = if data["state"] == "closed" { "closed" } else { "waiting" };
-    json!({"notice": NOTICE, "author": data["author"], "agent": data["agent"], "state": state})
+    let on = data["waitingOn"].as_str().unwrap_or("owner");
+    let mut out = json!({"notice": NOTICE, "author": data["author"], "agent": data["agent"], "state": state, "waitingOn": on});
+    if let Some(name) = data.get("ownerName").filter(|n| n.is_string()) {
+        out["ownerName"] = name.clone();
+    }
+    if on == viewer && on != "owner" {
+        out["card"] = data["card"].clone();
+        out["ask"] = data["ask"].clone();
+    }
+    out
 }
 
-/// The pointer's `data` for the card entry `card`, written by the agent named `name`.
+/// The pointer's `data` for the card entry `card`, written by the agent named `name`, waiting on the owner.
 pub fn data_for(card: &str, name: &str) -> Value {
-    json!({
-        "text": format!("{name} is waiting for the owner to answer a card."), "style": "info",
-        "notice": NOTICE, "card": card, "agent": name, "state": "waiting",
-    })
+    data_waiting(card, name, "owner", None, Value::Null)
+}
+
+/// [`data_for`] for a card that waits on `waiting_on` (a person's id, or `owner`, whose display name is `owner_name`). `ask`
+/// is what the person is asked, kept for the one it waits on.
+pub fn data_waiting(card: &str, name: &str, waiting_on: &str, owner_name: Option<&str>, ask: Value) -> Value {
+    let who = if waiting_on == "owner" { "the owner" } else { "someone in the room" };
+    let mut data = json!({
+        "text": format!("{name} is waiting for {who} to answer a card."), "style": "info",
+        "notice": NOTICE, "card": card, "agent": name, "state": "waiting", "waitingOn": waiting_on, "ask": ask,
+    });
+    if let Some(n) = owner_name {
+        data["ownerName"] = n.into();
+    }
+    data
 }
 
 /// The card entry `card_entry` (raised by a room turn) has left `pending` with `status`: its pointers close. The
@@ -74,7 +100,8 @@ pub fn sweep(hub: &Hub) {
         let open = hub
             .store
             .card_by_entry(card)
-            .is_some_and(|c| matches!(c.state, CardState::Pending | CardState::Live | CardState::Parked));
+            .is_some_and(|c| matches!(c.state, CardState::Pending | CardState::Live | CardState::Parked))
+            || hub.store.entry(card).is_some_and(|e| e.data["roomAllow"].is_object() && e.data["status"] == "pending");
         if !open {
             let status = hub.store.entry(card).and_then(|e| e.data["status"].as_str().map(str::to_owned));
             card_closed(hub, card, status.as_deref().filter(|s| *s != "pending").unwrap_or("expired"));

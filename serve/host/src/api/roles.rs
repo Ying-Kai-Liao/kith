@@ -262,7 +262,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
             if method == "respondPermission" {
                 let card = hub.store.card_by_entry(id).filter(|_| entry.kind == "permission");
                 return match card {
-                    Some(card) if crate::access::may_answer(Some(person), &card).await => Ok(()),
+                    Some(card) if crate::access::may_answer_in_room(hub, person, &card).await => Ok(()),
                     _ => Err(denied(crate::cards::NOT_YOURS)),
                 };
             }

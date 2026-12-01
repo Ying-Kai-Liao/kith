@@ -117,6 +117,8 @@ impl Hub {
     /// revoke): the running turns' ids, and the stored epochs they may have had before a restart. The one place a room
     /// turn's cards close. Returns the room person ids of the turns that were running, for the sweep that follows a revoke.
     pub fn end_room_turns_and_cards_of(&self, person: &str) -> Vec<String> {
+        // Her holds and what waits on them go first (the architect's order): nothing she asked can run after this, then her turns end.
+        crate::chat::room_hold::drop_person(self, &[person.to_owned()], false);
         let running = self.end_room_turns_of(person);
         let mut ids = running.clone();
         for id in self.room_person_ids_holding(person) {

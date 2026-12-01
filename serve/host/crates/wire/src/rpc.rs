@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "c01c5fe77658ecdd7a7504cda08771549775c4f36257fdd697ae08f20282cb87";
+pub const CONTRACT_SHA256: &str = "2e082335d3af8d4183311330f424bb4546cfd2c658ab1b89cec403424871d0a6";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1264,7 +1264,7 @@ pub struct MyRoomAgent {
     pub name: String,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted every agent in it. agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1283,6 +1283,39 @@ pub struct MyRoom {
 #[serde(rename_all = "camelCase")]
 pub struct MyRooms {
     pub rooms: Vec<MyRoom>,
+}
+
+/// Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomAgentChange {
+    pub changed: bool,
+}
+
+/// What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomAgentGroup {
+    pub agent: String,
+    pub value: String,
+}
+
+/// One allow the owner gave: person may use agent in room (and nowhere else) until taken back, at most budgetCents a month of their turns of it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomGrant {
+    pub room: String,
+    pub person: String,
+    pub agent: String,
+    pub budget_cents: i64,
+    pub at: i64,
+}
+
+/// The allows the owner gave in rooms, oldest first (the Allow in this group of a hold).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomGrants {
+    pub grants: Vec<RoomGrant>,
 }
 
 /// Whether leaving a room changed anything (false: they had already left).
@@ -2336,6 +2369,45 @@ pub struct LeaveRoomParams {
     pub room: String,
 }
 
+/// What `addRoomAgent` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AddRoomAgentParams {
+    pub room: String,
+    pub agent: String,
+}
+
+/// What `removeRoomAgent` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveRoomAgentParams {
+    pub room: String,
+    pub agent: String,
+}
+
+/// What `roomAgentGroups` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomAgentGroupsParams {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// What `roomGrants` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomGrantsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove: Option<bool>,
+}
+
 /// What `memberFeed` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2568,7 +2640,7 @@ pub mod method {
     pub const PEER_TO: &str = "peerTo";
     /// Makes an invite for a new person (`name`) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
     pub const CREATE_INVITE: &str = "createInvite";
-    /// Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted every agent in it (asked live).
+    /// Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).
     pub const ADD_ROOM_PERSON: &str = "addRoomPerson";
     /// Rooms with people: takes a person out of a group room, one step with one new gen. Someone who is not in the room changes nothing.
     pub const REMOVE_ROOM_PERSON: &str = "removeRoomPerson";
@@ -2578,10 +2650,18 @@ pub mod method {
     pub const HOST_HEALTH: &str = "hostHealth";
     /// An agent's permission rules as data, read-only: role/settings.json allow, ask and deny, then allowed.json (as allow), each tagged with its source. Placeholders stay as written. An unknown agent, or a malformed settings.json or allowed.json, is an error; a missing file is an empty list.
     pub const AGENT_RULES: &str = "agentRules";
-    /// Rooms with people: the group rooms they are in right now (an open stay and every agent of the room still granted). Open them with history, thread, send and react, with the room's id as botId.
+    /// Rooms with people: the group rooms they are in right now (an open stay and at least one agent of the room still granted). Open them with history, thread, send and react, with the room's id as botId.
     pub const MY_ROOMS: &str = "myRooms";
     /// Rooms with people: leaves a group room they are in. Needs only an open stay, so a person whose agent was taken away can still get out.
     pub const LEAVE_ROOM: &str = "leaveRoom";
+    /// Member: adds an agent the owner gave them to a room they sit in (the owner's bot of that agent), in one step with the room's members. A repeat changes nothing. Refused for an agent not shared with them or a room they are not in. When they leave, the agents they added stay.
+    pub const ADD_ROOM_AGENT: &str = "addRoomAgent";
+    /// Member: takes back an agent they added to a room. One they did not add is refused, whoever did.
+    pub const REMOVE_ROOM_AGENT: &str = "removeRoomAgent";
+    /// Rooms with people: reads an agent's group setting (keep or drop), or sets it when value is given. Owner only.
+    pub const ROOM_AGENT_GROUPS: &str = "roomAgentGroups";
+    /// Rooms with people: the allows the owner gave in rooms (all, or one room's), and with remove true takes one back (room, person and agent needed): her access goes first, then her turns of it end. Owner only.
+    pub const ROOM_GRANTS: &str = "roomGrants";
     /// Member: their Feed, the one read that shows an invited person what their rooms posted and what waits on them (an app has no stream of posts for them). Cut to their rooms and the asks that name them; nothing of the owner's other chats or other people's. Pages as feed does (before, limit).
     pub const MEMBER_FEED: &str = "memberFeed";
     /// Member: the sheet for an agent they meet, to say whose it is and what they have of it. Only for an agent they hold or one in a room they are in (agent is its Kith id or the bot id a room lists it by); any other id is refused as an agent that does not exist is.
@@ -2619,10 +2699,10 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::MEMBER_FEED, method::AGENT_CARD, method::MY_USAGE];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::MEMBER_FEED, method::AGENT_CARD, method::MY_USAGE];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -2720,6 +2800,10 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int")], may_omit: &["agentList", "ownerName"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomAgentGroup", fields: &[("agent", "string"), ("value", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomGrant", fields: &[("room", "string"), ("person", "string"), ("agent", "string"), ("budgetCents", "int"), ("at", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomGrants", fields: &[("grants", "[RoomGrant]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomLeft", fields: &[("left", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "MemberPost", fields: &[("id", "string"), ("rev", "int"), ("agent", "string"), ("kind", "string"), ("title", "string"), ("line", "string"), ("factAt", "int"), ("updatedAt", "int"), ("source", "PostSource")], may_omit: &[] },
         crate::check::TypeSchema { name: "MemberFeed", fields: &[("asks", "[Entry]"), ("posts", "[MemberPost]"), ("next", "int?")], may_omit: &["next"] },
@@ -2823,6 +2907,10 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "AgentRulesParams", fields: &[("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyRoomsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "LeaveRoomParams", fields: &[("room", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "AddRoomAgentParams", fields: &[("room", "string"), ("agent", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RemoveRoomAgentParams", fields: &[("room", "string"), ("agent", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomAgentGroupsParams", fields: &[("agent", "string"), ("value", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "RoomGrantsParams", fields: &[("room", "string?"), ("person", "string?"), ("agent", "string?"), ("remove", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "MemberFeedParams", fields: &[("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "AgentCardParams", fields: &[("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "MyUsageParams", fields: &[], may_omit: &[] },
@@ -2903,6 +2991,10 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "agentRules", who: &["owner"], params: "AgentRulesParams", result: "AgentRules" },
         crate::check::MethodSchema { name: "myRooms", who: &["member"], params: "MyRoomsParams", result: "MyRooms" },
         crate::check::MethodSchema { name: "leaveRoom", who: &["member"], params: "LeaveRoomParams", result: "RoomLeft" },
+        crate::check::MethodSchema { name: "addRoomAgent", who: &["member"], params: "AddRoomAgentParams", result: "RoomAgentChange" },
+        crate::check::MethodSchema { name: "removeRoomAgent", who: &["member"], params: "RemoveRoomAgentParams", result: "RoomAgentChange" },
+        crate::check::MethodSchema { name: "roomAgentGroups", who: &["owner"], params: "RoomAgentGroupsParams", result: "RoomAgentGroup" },
+        crate::check::MethodSchema { name: "roomGrants", who: &["owner"], params: "RoomGrantsParams", result: "RoomGrants" },
         crate::check::MethodSchema { name: "memberFeed", who: &["member"], params: "MemberFeedParams", result: "MemberFeed" },
         crate::check::MethodSchema { name: "agentCard", who: &["member"], params: "AgentCardParams", result: "AgentCard" },
         crate::check::MethodSchema { name: "myUsage", who: &["member"], params: "MyUsageParams", result: "MyUsage" },
@@ -2986,6 +3078,10 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "MyRoomAgent" => serde_json::from_value::<MyRoomAgent>(value).map(drop),
         "MyRoom" => serde_json::from_value::<MyRoom>(value).map(drop),
         "MyRooms" => serde_json::from_value::<MyRooms>(value).map(drop),
+        "RoomAgentChange" => serde_json::from_value::<RoomAgentChange>(value).map(drop),
+        "RoomAgentGroup" => serde_json::from_value::<RoomAgentGroup>(value).map(drop),
+        "RoomGrant" => serde_json::from_value::<RoomGrant>(value).map(drop),
+        "RoomGrants" => serde_json::from_value::<RoomGrants>(value).map(drop),
         "RoomLeft" => serde_json::from_value::<RoomLeft>(value).map(drop),
         "MemberPost" => serde_json::from_value::<MemberPost>(value).map(drop),
         "MemberFeed" => serde_json::from_value::<MemberFeed>(value).map(drop),
@@ -3089,6 +3185,10 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "AgentRulesParams" => serde_json::from_value::<AgentRulesParams>(value).map(drop),
         "MyRoomsParams" => serde_json::from_value::<MyRoomsParams>(value).map(drop),
         "LeaveRoomParams" => serde_json::from_value::<LeaveRoomParams>(value).map(drop),
+        "AddRoomAgentParams" => serde_json::from_value::<AddRoomAgentParams>(value).map(drop),
+        "RemoveRoomAgentParams" => serde_json::from_value::<RemoveRoomAgentParams>(value).map(drop),
+        "RoomAgentGroupsParams" => serde_json::from_value::<RoomAgentGroupsParams>(value).map(drop),
+        "RoomGrantsParams" => serde_json::from_value::<RoomGrantsParams>(value).map(drop),
         "MemberFeedParams" => serde_json::from_value::<MemberFeedParams>(value).map(drop),
         "AgentCardParams" => serde_json::from_value::<AgentCardParams>(value).map(drop),
         "MyUsageParams" => serde_json::from_value::<MyUsageParams>(value).map(drop),
