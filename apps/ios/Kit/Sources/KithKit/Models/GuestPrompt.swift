@@ -73,6 +73,21 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
         edge != nil && !option.name.isEmpty ? option.name : label(option)
     }
 
+    /// The options of one card with the title each button shows, never two the same. Kinds that collide ("Always allow"
+    /// twice, or the exit-plan card's several) go by the host's own names; options that would still read the same
+    /// (older cards stored two identical allow_always) keep only the first, since the second does the same.
+    public static func titled(_ options: [PermissionOption], edge: PermissionEdge?) -> [(option: PermissionOption, title: String)] {
+        let base = options.map { label($0, edge: edge) }
+        var seen = Set<String>()
+        var out: [(option: PermissionOption, title: String)] = []
+        for (i, option) in options.enumerated() {
+            let clash = base.filter { $0 == base[i] }.count > 1
+            let title = clash && !option.name.isEmpty ? option.name : base[i]
+            if seen.insert(title).inserted { out.append((option, title)) }
+        }
+        return out
+    }
+
     /// Pending cards outside this account's bots that wait for it, oldest first: on a computer it owns those for the
     /// owner, elsewhere those the host says it may answer (`canAnswer`). `known` is the account's own bots: a card in one
     /// of those is that bot's card. One whose approver changed drops out with the host's update.
