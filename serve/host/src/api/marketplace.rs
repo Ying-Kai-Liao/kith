@@ -74,7 +74,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             for (k, v) in &c.env {
                 env.insert(k.clone(), market::passwords::resolve(&hub.store, v).await?.into());
             }
-            json!({"command":c.command,"args":c.args,"env":env})
+            json!({"command":c.command,"args":c.args,"env":env,"secretArgs":c.secret_args})
         }
         "connectorInfo" => market::connector_info(&hub.store, str_arg(&b, "registryName")?).await?,
         "connectorRequestFinish" => market::requests::finish(hub, &b).await?,

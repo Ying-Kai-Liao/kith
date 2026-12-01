@@ -87,6 +87,10 @@ pub struct Connector {
     /// Remote servers that want sign-in; see `oauth`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<oauth::OAuth>,
+    /// Positions of `args` that hold a secret (a positional one too), recorded at install so an error masks them. `None`:
+    /// installed before marks existed, so the name of the flag in front of a value stands in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_args: Option<Vec<usize>>,
 }
 
 impl Connector {
@@ -262,6 +266,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            secret_args: None,
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");
         c.command = None;

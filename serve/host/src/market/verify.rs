@@ -58,7 +58,7 @@ async fn check_connector(store: &Store, id: &str, port: u16, stage: &Stage) -> R
             env.push(value.clone());
             command.env(name, value);
         }
-        secrets.extend(super::runtime::secret_values(&env, &c.args));
+        secrets.extend(super::runtime::secret_values(&env, &c.args, c.secret_args.as_deref()));
         command
     } else {
         let mut command = Command::new(std::env::current_exe()?);
@@ -180,6 +180,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            secret_args: None,
         };
         let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();
         let stage = Stage::new("preflight");

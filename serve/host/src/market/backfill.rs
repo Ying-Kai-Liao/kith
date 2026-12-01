@@ -132,6 +132,7 @@ mod tests {
             url: None,
             headers: std::collections::BTreeMap::default(),
             oauth: None,
+            secret_args: None,
         }
     }
 

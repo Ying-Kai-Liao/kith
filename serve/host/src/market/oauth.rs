@@ -610,6 +610,7 @@ mod tests {
                 expires_at: Some(now() + 3600),
                 ..OAuth::default()
             }),
+            secret_args: None,
         };
         market::save_connectors(&store, &[linear]).unwrap();
         store

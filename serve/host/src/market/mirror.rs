@@ -30,7 +30,7 @@ static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The mirror of a connector, or None when its id can't be a file name.
 fn service(c: &Entry) -> Option<Value> {
-    let keys: Vec<Value> = c.keys.iter().map(|k| json!({"name": k.name, "set": k.set})).collect();
+    let keys: Vec<Value> = c.keys.iter().map(|k| json!({"name": k.name, "set": k.set, "secret": k.secret})).collect();
     if c.kind == catalog::COMPOSIO {
         // Toolkit slugs have underscores, which `slug` would turn into dashes; kith-auth's service names take them,
         // up to 40 characters.
@@ -197,6 +197,7 @@ mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
+            secret_args: None,
         })
     }
 
@@ -321,6 +322,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            secret_args: None,
         };
         catalog::write(&store, &[c]).unwrap();
         sync_from_catalog(&target, &store);
