@@ -225,10 +225,10 @@ impl Store {
         // notices are aside, and its result line (`routine-result-*`) is not.
         let topic = super::topic_assign::assign(&tx, id, lane, kind, data, hint, now)?;
         // A run's root names its thread's topic, so Kai's replies in the room stay in it.
-        if let Some(t) = topic.as_deref().filter(|_| kind == EntryKind::Notice && lane.thread.is_none()) {
+        if let Some(t) = topic.as_deref().filter(|_| hint.is_some() && kind == EntryKind::Notice && lane.thread.is_none()) {
             tx.execute(
                 "INSERT INTO thread_topics(bot, thread, topic) VALUES(?1, ?2, ?3)
-                 ON CONFLICT(bot, thread) DO UPDATE SET topic = excluded.topic",
+                 ON CONFLICT(bot, thread) DO NOTHING",
                 params![lane.chat, id, t],
             )?;
         }

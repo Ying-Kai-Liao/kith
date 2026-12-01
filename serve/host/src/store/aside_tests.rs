@@ -164,6 +164,13 @@ fn a_routines_root_and_result_are_in_the_job_topic_root_aside_result_the_one_pla
 }
 
 #[test]
+fn a_plain_once_notice_maps_no_thread_to_a_topic() {
+    let s = store();
+    s.insert_entry_once("plain-1", &Lane::main("b"), EntryKind::Notice, &json!({"text": "hi"})).unwrap();
+    assert_eq!(s.thread_topic("b", "plain-1"), None);
+}
+
+#[test]
 fn person_chats_and_group_rooms_never_get_the_mark_and_the_json_carries_it_only_when_set() {
     let s = store();
     for chat in ["sam", "room"] {
