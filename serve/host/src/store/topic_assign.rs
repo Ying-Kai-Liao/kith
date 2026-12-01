@@ -16,7 +16,8 @@
 
 use super::topic_names::{agent_title, name_topic, prompt_title};
 use super::topics::{make, resolve, thread_topic_in};
-use super::{BotConfig, EntryKind, Lane};
+use super::{BotConfig, EntryKind, Lane, Store};
+use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -36,7 +37,7 @@ pub(super) fn assign(
         return Ok(None);
     }
     let topic = if kind == EntryKind::User {
-        prompt_topic(c, id, lane, &cfg, data, now)?
+        prompt_topic(c, id, lane, &cfg, data, hint, now)?
     } else {
         // The turn that is running decides, so a prompt that lands meanwhile can't pull its remaining replies.
         match hint {
@@ -70,9 +71,14 @@ fn prompt_topic(
     lane: &Lane,
     cfg: &BotConfig,
     data: &Value,
+    hint: Option<&str>,
     now: i64,
 ) -> Result<Option<String>> {
-    let topic = decide(c, id, lane, cfg, data, now)?;
+    // A task the owner starts from a room (`Store::room_send_origin`) is written into that room's topic.
+    let topic = match hint {
+        Some(h) if lane.thread.is_none() && data["task"] == true => Some(resolve(c, h)),
+        _ => decide(c, id, lane, cfg, data, now)?,
+    };
     if let Some(t) = &topic {
         // A thread's id is its root's id: a main-lane prompt's own entry id when it has not got a thread yet.
         let root = lane.thread.as_deref().unwrap_or(id);
@@ -226,4 +232,34 @@ fn number_after(text: &str, marker: &str) -> Option<u64> {
 fn number_after_min(text: &str, marker: &str, min: usize) -> Option<u64> {
     text.match_indices(marker)
         .find_map(|(i, _)| leading_number(&text[i + marker.len()..]).filter(|n| n.to_string().len() >= min))
+}
+
+impl Store {
+    /// Where a message the owner sends from a room goes: the topic and aside mark of the thread (`bot`, `root`) the room
+    /// shows. The topic is the host's own fact (`thread_topics`, through merges); the mark is that of the root, or of
+    /// any line in the topic, so the new thread stays out of the main chat wherever the room's talk is. Refused unless
+    /// the root is a thread root of an owner's agent chat that has a topic.
+    pub fn room_send_origin(&self, bot: &str, root: &str) -> Result<(String, bool)> {
+        let c = self.db.locked();
+        let cfg = bot_config(&c, bot).ok_or_else(|| anyhow::anyhow!("unknown thread"))?;
+        anyhow::ensure!(cfg.person.is_none() && !cfg.is_group() && cfg.hq_agent.is_some(), "not an agent's thread");
+        let row: Option<(i64, Option<String>)> = c
+            .query_row("SELECT aside, thread_id FROM entries WHERE id = ?1 AND bot_id = ?2", [root, bot], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let (aside, thread) = row.ok_or_else(|| anyhow::anyhow!("unknown thread"))?;
+        anyhow::ensure!(thread.is_none(), "that is not a thread's root");
+        let topic = thread_topic_in(&c, bot, root).ok_or_else(|| anyhow::anyhow!("that thread has no topic"))?;
+        let any_aside = aside != 0
+            || c.query_row(
+                "SELECT 1 FROM entries WHERE aside = 1
+                   AND topic_id IN (SELECT id FROM topics WHERE id = ?1 OR merged_into = ?1) LIMIT 1",
+                [&topic],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        Ok((topic, any_aside))
+    }
 }

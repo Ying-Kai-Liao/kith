@@ -60,14 +60,15 @@ pub fn is_task(entry: &Entry) -> bool {
 
 /// The bot's newest task, if one is recent enough to look at.
 fn current(hub: &Hub, bot: &str) -> Option<Entry> {
-    let recent = match hub.store.history(bot, i64::MAX, LOOKBACK) {
+    let recent = match hub.store.history_owner(bot, i64::MAX, LOOKBACK) {
         Ok(recent) => recent,
         Err(e) => {
             tracing::warn!(bot, error = format!("{e:#}"), "couldn't read the chat for its current task");
             return None;
         }
     };
-    // A terminal session's thread is continued by naming it, never by the next burst of talk.
+    // A terminal session's thread is continued by naming it, never by the next burst of talk; a thread kept out of the
+    // main chat (aside: a room's) is never the one the next plain message goes on with.
     recent
         .into_iter()
         .rev()
