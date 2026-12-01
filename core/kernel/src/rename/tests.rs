@@ -164,7 +164,10 @@ fn files_that_still_ask_the_old_agent_are_listed_not_edited() {
     };
     let hits = mentions_of(&t.join("kernel"), &env, "ask-kai");
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!(hits[0].ends_with("skills/x/SKILL.md"), "{hits:?}");
+    assert!(
+        hits[0].replace('\\', "/").ends_with("skills/x/SKILL.md"),
+        "{hits:?}"
+    );
     assert!(says("ask ask-kai", "ask ask-kai") && !says("ask ask-kai.v2", "ask ask-kai"));
     let _ = std::fs::remove_dir_all(&t);
 }
