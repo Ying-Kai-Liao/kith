@@ -53,13 +53,10 @@ impl Actor {
     /// to nobody who is not in the basis. A turn answering a batch of messages stands under the last of them, as its reply
     /// does. `None` outside a room turn, or with no such message (the post then names none and only the owner sees it).
     pub(super) fn room_trigger(&self) -> Option<String> {
-        let (basis, group) = (self.turn_basis.as_ref().filter(|b| b.level() == Level::Room)?, self.active_group.as_ref()?);
+        let (basis, group) =
+            (self.turn_basis.as_ref().filter(|b| b.level() == Level::Room)?, self.active_group.as_ref()?);
         let recent = self.hub.store.messages_after(&group.lane, 0, 20).ok()?;
-        recent.into_iter().rev().find_map(|m| {
-            let origin = self.hub.store.origin_gen(&m.id);
-            let ours = m.bot_id == basis.room && origin.is_some_and(|g| g <= basis.room_gen);
-            (ours && crate::chat::room_post::seen_by(basis.floor, &m.kind, origin)).then_some(m.id)
-        })
+        basis.trigger_among(&self.hub.store, recent)
     }
 
     /// Starts `turn` under the room as it is now, or says why not. Checked in this order:

@@ -657,7 +657,15 @@ pub fn grant_for_env(
             }
             _ => Vec::new(),
         };
-        grant_via_core(&person, agent, get("KITH_ROOM").as_deref(), &members, None, session, get("KITH_PROJECT").as_deref())?
+        grant_via_core(
+            &person,
+            agent,
+            get("KITH_ROOM").as_deref(),
+            &members,
+            None,
+            session,
+            get("KITH_PROJECT").as_deref(),
+        )?
     } else {
         owner_ask_grant(agent, session, reply)?
     };
@@ -1729,11 +1737,8 @@ mod tests {
             "the request's agent, chat, room and entry are dropped"
         );
         // An invitee's own run, a room-shaped token with nobody it is for, and a room person without a room are refused.
-        let refused: [(&str, &[&str], Option<&str>); 3] = [
-            ("sam", &["ann"], Some("grp1")),
-            ("room-grp1-9", &[], Some("grp1")),
-            ("room-grp1-9", &["ann"], None),
-        ];
+        let refused: [(&str, &[&str], Option<&str>); 3] =
+            [("sam", &["ann"], Some("grp1")), ("room-grp1-9", &[], Some("grp1")), ("room-grp1-9", &["ann"], None)];
         for (i, (person, members, room)) in refused.into_iter().enumerate() {
             let mut who = room_id(person, members);
             who.room = room.map(str::to_owned);

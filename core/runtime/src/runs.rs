@@ -523,8 +523,16 @@ mod tests {
         assert_eq!(who.trigger.as_deref(), Some("e-1"));
         assert_eq!(who.to_json()["trigger"], "e-1");
         let plain = t
-            .owner_run("run.mint", &serde_json::json!({"agent": "echo", "person": "sam", "conversation": "c"}))
+            .owner_run(
+                "run.mint",
+                &serde_json::json!({"agent": "echo", "person": "sam", "conversation": "c"}),
+            )
             .unwrap();
-        assert_eq!(t.identity_of(plain["runId"].as_str().unwrap()).unwrap().trigger, None);
+        assert_eq!(
+            t.identity_of(plain["runId"].as_str().unwrap())
+                .unwrap()
+                .trigger,
+            None
+        );
     }
 }

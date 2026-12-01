@@ -72,7 +72,10 @@ pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
 
 /// Whether this is a room person's run: a guest token and a person that is a room's (`room-...`). The host judges it again.
 pub fn room_run(env: &Env) -> bool {
-    credentials(env).is_some() && env.get("KITH_PERSON").is_some_and(crate::launch::room::is_room_person)
+    credentials(env).is_some()
+        && env
+            .get("KITH_PERSON")
+            .is_some_and(crate::launch::room::is_room_person)
 }
 
 /// The host's reply, or why there is none.

@@ -1131,7 +1131,15 @@ mod tests {
 
     #[cfg(unix)]
     fn who(person: &str) -> RunWho<'_> {
-        RunWho { person, agent: "echo", conversation: "run:g:3:sam:t1", room: Some("g1"), project: None, members: &[], trigger: None }
+        RunWho {
+            person,
+            agent: "echo",
+            conversation: "run:g:3:sam:t1",
+            room: Some("g1"),
+            project: None,
+            members: &[],
+            trigger: None,
+        }
     }
 
     /// The host mints through a real core daemon, binds and ends there, is refused for a revoked person, and where no

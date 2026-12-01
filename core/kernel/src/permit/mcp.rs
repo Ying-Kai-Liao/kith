@@ -174,7 +174,9 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             // the Feed is the owner's: only a run with an owner token (and no person) is offered the tool. A convenience;
             // the host refuses any other token whatever the listing says
             // or a room person's run (a turn of a group room with people), which holds a guest token and posts as the room
-            if (ask_credentials(env).is_some() && env.get("KITH_PERSON").is_none()) || feed::room_run(env) {
+            if (ask_credentials(env).is_some() && env.get("KITH_PERSON").is_none())
+                || feed::room_run(env)
+            {
                 tools.push(feed_def());
             }
             // a guest's tools: guests are refused on Windows, so no run there is offered them

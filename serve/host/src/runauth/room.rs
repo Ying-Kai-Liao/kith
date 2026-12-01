@@ -45,9 +45,9 @@ pub async fn grant_for_room_async(
     tokio::task::spawn_blocking(move || {
         grant_for_room(&person, &agent, &room, &basis, trigger.as_deref(), &session, project.as_deref())
     })
-        .await
-        .ok()
-        .flatten()
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

@@ -427,3 +427,19 @@ async fn a_room_has_its_own_day_of_posts_and_the_owners_run_keeps_its_own() {
         assert_eq!(said["ok"], true, "the owner's twelve are intact: {said}");
     }
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_post_stands_under_a_line_of_the_turns_gen_that_all_its_people_see_and_never_a_later_one() {
+    let (r, room, _phone) = rig().await;
+    let before = line(&r, &room, 0);
+    let joined = add(&r, &room).await;
+    let basis = crate::chat::room_turn::RoomBasis::read(&r.hub.store, &room);
+    let seen = line(&r, &room, joined);
+    // A person joins after the turn began: her line is stamped with a later gen and is not the basis' to be shown.
+    let later = line(&r, &room, joined + 1);
+    let pick = |lines: Vec<&Entry>| basis.trigger_among(&r.hub.store, lines.into_iter().cloned().collect());
+    assert_eq!(pick(vec![&before, &seen, &later]), Some(seen.id.clone()), "the later join's line is skipped");
+    assert_eq!(pick(vec![&before]), None, "a line from before her stay is shown to her: it is no trigger");
+    assert_eq!(pick(vec![&before, &seen]), Some(seen.id.clone()));
+}

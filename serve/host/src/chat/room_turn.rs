@@ -44,6 +44,17 @@ pub struct RoomBasis {
 }
 
 impl RoomBasis {
+    /// The newest of `recent` (oldest first) that is a line of this room, written in the turn's gen or before it, and shown
+    /// to every person of the basis: the line a post of the turn may stand under. A line stamped later is a join's, and the
+    /// joiner is no one of the basis, so it is never picked.
+    pub fn trigger_among(&self, store: &Store, recent: Vec<crate::store::Entry>) -> Option<String> {
+        recent.into_iter().rev().find_map(|m| {
+            let origin = store.origin_gen(&m.id);
+            let ours = m.bot_id == self.room && origin.is_some_and(|g| g <= self.room_gen);
+            (ours && crate::chat::room_post::seen_by(self.floor, &m.kind, origin)).then_some(m.id)
+        })
+    }
+
     /// The room now, its people and gen read together under the membership lock (no join or leave lands between).
     pub fn read(store: &Store, room: &str) -> Self {
         let _members = membership_lock();
