@@ -47,6 +47,18 @@ impl Actor {
         Some(crate::agent::hq::Members::Room { people: basis.people.clone(), author, room_gen: basis.room_gen })
     }
 
+    /// The room message this turn answers: the newest one of the room's lane that every person of the basis is shown
+    /// (`seen_by` the basis' floor), so the post the run makes is shown to them as well. A turn answering a batch of
+    /// messages stands under the last of them, as its reply does. `None` outside a room turn, or with no such message
+    /// (the post then names none and only the owner sees it).
+    pub(super) fn room_trigger(&self) -> Option<String> {
+        let (basis, group) = (self.turn_basis.as_ref().filter(|b| b.level() == Level::Room)?, self.active_group.as_ref()?);
+        let newest = self.hub.store.messages_after(&group.lane, 0, 1).ok()?.pop()?;
+        let origin = self.hub.store.origin_gen(&newest.id);
+        (newest.bot_id == basis.room && crate::chat::room_post::seen_by(basis.floor, &newest.kind, origin))
+            .then_some(newest.id)
+    }
+
     /// Starts `turn` under the room as it is now, or says why not. Checked in this order:
     ///
     /// 1. the room's people are the ones the turn's prompt was composed for (a join, or a leave of the last, between

@@ -1,12 +1,13 @@
 //! `feed_post`, the agent's way onto the Feed (design section 2.1). The run socket's `feedPost` arm (`runauth`) has
-//! already checked that the token is an owner's; what arrives here is the identity (host-issued, never the request's)
+//! already checked that the token is an owner's or a room person's (a turn of a group room with people: its post is the
+//! room's, the message the token carries is its source, `room_source`); what arrives here is the identity (host-issued, never the request's)
 //! and the arguments. The author is `identity.agent`, the chat comes from the token's session, and the daily cap is
 //! the host's. Every failure is an answer the agent can read, never a panic or a silent drop.
 
 use super::{By, Fold, PostSource, PostWrite, fold, put_post};
 use crate::chat::files::Snapshot;
 use crate::hub::Hub;
-use crate::runauth::RunIdentity;
+use crate::runauth::{RunIdentity, TokenScope};
 use crate::store::{BotConfig, now_ms};
 use anyhow::{Context as _, Result, bail};
 use chrono::{Local, TimeZone};
@@ -32,7 +33,17 @@ pub async fn agent_post(hub: &Hub, who: &RunIdentity, args: &Value) -> Value {
 
 async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     let agent = who.agent.as_str();
-    let (chat, thread) = source_chat(hub, who)?;
+    let room_run = who.scope == TokenScope::Guest;
+    let (chat, thread, entry) = if room_run {
+        room_source(hub, who)?
+    } else {
+        let (chat, thread) = source_chat(hub, who)?;
+        (chat, thread, None)
+    };
+    if room_run && (!args["file"].is_null() || !args["pr"].is_null()) {
+        // A file is copied under the owner's chat and a merges card folds every chat's PRs: neither is a room's to make.
+        bail!("a post from a room has no file and no pr: give a line, a link or a number");
+    }
     let text = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let (Some(kind), Some(title)) = (text("kind"), text("title")) else { bail!("a post needs a kind and a title") };
     let line = text("line").unwrap_or_default();
@@ -42,13 +53,13 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     }
     let pr = text("pr");
     let mut w = PostWrite {
-        fold: Fold::Tool { fold: text("fold").map(str::to_owned) },
+        fold: Fold::Tool { fold: text("fold").map(|f| if room_run { room_fold(&chat.id, f) } else { f.to_owned() }) },
         agent: agent.to_owned(),
         kind: kind.to_owned(),
         title: title.to_owned(),
         line: line.to_owned(),
         attachment: None,
-        source: PostSource { chat: chat.id.clone(), thread, entry: None },
+        source: PostSource { chat: chat.id.clone(), thread, entry },
         by: By::Agent,
         fact_at: now_ms(),
         fact_id: uuid::Uuid::new_v4().simple().to_string(),
@@ -105,6 +116,26 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
         Some(p) => format!("Posted to the Feed: {} ({})", p.title, p.id),
         None => "Already on the Feed: nothing changed.".to_owned(),
     })
+}
+
+/// A room run's post: the room (from the token), no thread, and the message the turn answers (from the token, which only
+/// the host minted: read again here, it must be an entry of this very room). The room must be a live group the owner owns.
+fn room_source(hub: &Hub, who: &RunIdentity) -> Result<(BotConfig, Option<String>, Option<String>)> {
+    let room = who.room.as_deref().context("this run has no room")?;
+    let row = hub.store.bot(room)?.filter(|r| !r.deleted && r.config.is_group()).context("that room is gone")?;
+    if row.config.person.is_some() {
+        bail!("the Feed is the owner's: nothing is posted from a chat of an invited person");
+    }
+    let entry = who.trigger.as_deref().filter(|id| hub.store.entry(id).is_some_and(|e| e.bot_id == room));
+    Ok((row.config, None, entry.map(str::to_owned)))
+}
+
+/// A room run's fold, kept in the room's own names: the same fold of the same agent in the owner's chat, or in another
+/// room, is another card, so a room's post can never take over (and move to the room) a card that is not its own.
+fn room_fold(room: &str, fold: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(room.as_bytes());
+    format!("r{}-{fold}", d.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// The chat a run's post points back at, and its thread. A run of an app chat (`run:o:acp:<chat>:<thread>`) is that

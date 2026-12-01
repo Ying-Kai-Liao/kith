@@ -9,7 +9,7 @@ use super::bug::report_bug;
 use super::decide::{decide, deny};
 #[cfg(unix)]
 use super::door::run_door;
-use super::feed::feed_post;
+use super::feed::{self, feed_post};
 #[cfg(unix)]
 use super::helper::ask_helper;
 use super::host::{ask_credentials, credentials};
@@ -173,7 +173,8 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             }
             // the Feed is the owner's: only a run with an owner token (and no person) is offered the tool. A convenience;
             // the host refuses any other token whatever the listing says
-            if ask_credentials(env).is_some() && env.get("KITH_PERSON").is_none() {
+            // or a room person's run (a turn of a group room with people), which holds a guest token and posts as the room
+            if (ask_credentials(env).is_some() && env.get("KITH_PERSON").is_none()) || feed::room_run(env) {
                 tools.push(feed_def());
             }
             // a guest's tools: guests are refused on Windows, so no run there is offered them

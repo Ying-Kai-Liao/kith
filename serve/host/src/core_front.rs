@@ -408,6 +408,8 @@ pub struct RunWho<'a> {
     pub project: Option<&'a str>,
     /// A room person's run: the people the turn is for (empty for everyone else).
     pub members: &'a [String],
+    /// A room person's run: the room's message the turn answers (stored in the token, `feedPost` reads it).
+    pub trigger: Option<&'a str>,
 }
 
 /// A run token the core minted. The token is shown once, here, and goes into the run's environment; Debug leaves it out.
@@ -448,7 +450,7 @@ pub fn mint_run(who: &RunWho<'_>) -> Minted {
 
 pub fn mint_run_in(paths: &Paths, who: &RunWho<'_>) -> Minted {
     let mut params = json!({"agent": who.agent, "person": who.person, "conversation": who.conversation});
-    for (k, v) in [("room", who.room), ("project", who.project)] {
+    for (k, v) in [("room", who.room), ("project", who.project), ("trigger", who.trigger)] {
         if let Some(v) = v.filter(|v| !v.is_empty()) {
             params[k] = json!(v);
         }
@@ -499,6 +501,7 @@ pub fn resolve_run_in(paths: &Paths, token: &str, pid: u32) -> Option<crate::run
         session: text("conversation")?,
         project: text("project"),
         reply: None,
+        trigger: text("trigger"),
         members: a
             .get("members")
             .and_then(Value::as_array)
@@ -1128,7 +1131,7 @@ mod tests {
 
     #[cfg(unix)]
     fn who(person: &str) -> RunWho<'_> {
-        RunWho { person, agent: "echo", conversation: "run:g:3:sam:t1", room: Some("g1"), project: None, members: &[] }
+        RunWho { person, agent: "echo", conversation: "run:g:3:sam:t1", room: Some("g1"), project: None, members: &[], trigger: None }
     }
 
     /// The host mints through a real core daemon, binds and ends there, is refused for a revoked person, and where no

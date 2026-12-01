@@ -331,3 +331,74 @@ async fn nobody_but_a_proven_person_reads_and_a_revoke_cuts_all_three() {
         call(&r, &phone, m, b.clone()).await.unwrap_or_else(|e| panic!("{m} after the undo: {e:#}"));
     }
 }
+
+/// A room turn's run of `house` in `room`, answering the line `trigger`: what the host holds for its token.
+fn room_run(room: &str, trigger: Option<&Entry>) -> crate::runauth::RunIdentity {
+    crate::runauth::RunIdentity {
+        person: format!("room-{room}-1"),
+        agent: "house".into(),
+        room: Some(room.to_owned()),
+        run_id: "run-room".into(),
+        scope: crate::runauth::TokenScope::Guest,
+        session: "run:g:x".into(),
+        project: None,
+        reply: None,
+        members: vec!["sam".into()],
+        trigger: trigger.map(|e| e.id.clone()),
+    }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the_token_decides_where() {
+    let (r, room, phone) = rig().await;
+    let before = line(&r, &room, 0);
+    let joined = add(&r, &room).await;
+    let seen = line(&r, &room, joined);
+    let other = room_of(&r, &["money"]);
+    let theirs = line(&r, &other, 1);
+    let card = |title: &str| json!({"kind": "note", "title": title, "line": "ready"});
+    let said = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &card("From her room")).await;
+    assert_eq!(said["ok"], true, "{said}");
+    // The turn answered a line from before her stay: the owner has the post, she does not (no backfill of old posts).
+    let old = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&before)), &card("Before her stay")).await;
+    assert_eq!(old["ok"], true, "{old}");
+    // No line, and a line of another room (a forged source): the post names no entry, so only the owner has it.
+    let none = crate::feed::agent_post(&r.hub, &room_run(&room, None), &card("No line")).await;
+    let forged = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&theirs)), &card("Forged")).await;
+    assert_eq!((none["ok"].as_bool(), forged["ok"].as_bool()), (Some(true), Some(true)));
+    let v = call(&r, &phone, "memberFeed", json!({})).await.unwrap();
+    let titles: Vec<&str> = v["posts"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["From her room"]);
+    assert_eq!(v["posts"][0]["source"]["chat"], room.as_str());
+    let owner = call(&r, &Caller::Local, "feed", json!({})).await.unwrap();
+    assert_eq!(owner["posts"].as_array().unwrap().len(), 4, "the owner has every one");
+    for p in r.hub.store.posts_page(None, 10).unwrap() {
+        assert_eq!((p.agent.as_str(), p.source_chat.as_str()), ("house", room.as_str()), "the token's author and room");
+    }
+
+    // A file and a PR are not a room's to post; and a room's fold is its own, so it takes over no other card.
+    let mut file = card("File");
+    file["file"] = "/etc/hosts".into();
+    assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &file).await["ok"], false);
+    let mut pr = card("Merged");
+    pr["pr"] = "a/b#1".into();
+    assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &pr).await["ok"], false);
+    let mut owners = card("Owner card");
+    owners["fold"] = "same".into();
+    let owner_id = crate::runauth::ask_identity("house", &format!("acp:{}:", r.owner_bot("house")), None);
+    assert_eq!(crate::feed::agent_post(&r.hub, &owner_id, &owners).await["ok"], true);
+    let mut mine = card("Room card");
+    mine["fold"] = "same".into();
+    assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &mine).await["ok"], true);
+    let posts = r.hub.store.posts_page(None, 20).unwrap();
+    let owner_card = posts.iter().find(|p| p.title == "Owner card").unwrap();
+    assert_eq!(owner_card.source_chat, r.owner_bot("house"), "the room's post did not take the owner's card");
+    assert!(posts.iter().any(|p| p.title == "Room card"));
+
+    // A room that is gone, or that is not a group, takes no post from a token that names it.
+    let missing = crate::feed::agent_post(&r.hub, &room_run("nope", Some(&seen)), &card("Gone")).await;
+    assert_eq!(missing["ok"], false);
+    let not_a_room = crate::feed::agent_post(&r.hub, &room_run(&r.owner_bot("house"), None), &card("1:1")).await;
+    assert_eq!(not_a_room["ok"], false);
+}

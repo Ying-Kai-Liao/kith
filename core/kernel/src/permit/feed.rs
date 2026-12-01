@@ -1,10 +1,11 @@
-//! `feed_post`: one card on the owner's Feed, from an owner run. The MCP tool (`mcp.rs`) and the `feed-post` verb (what
+//! `feed_post`: one card on the owner's Feed, from an owner run (or a room person's: a turn of a group room with people). The MCP tool (`mcp.rs`) and the `feed-post` verb (what
 //! `kith feed post` runs, so a tool such as kith-merge can post as a child of an owner run) are the same call: one
-//! `feedPost` line on the owner's socket (`KITH_ASK_TOKEN`, `KITH_ASK_SOCKET`), never the guest's. The host judges it:
+//! `feedPost` line on the owner's socket (`KITH_ASK_TOKEN`, `KITH_ASK_SOCKET`); only a room person's run sends it on its guest
+//! token (`KITH_RUN_TOKEN`), and no other guest does. The host judges it:
 //! the token's scope, the author, the chat and the daily cap are its, so nothing here is authority.
 
 use super::access::said;
-use super::host::call_host_ask;
+use super::host::{call_host, call_host_ask, credentials};
 use super::{Env, Out};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -69,10 +70,22 @@ pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
+/// Whether this is a room person's run: a guest token and a person that is a room's (`room-...`). The host judges it again.
+pub fn room_run(env: &Env) -> bool {
+    credentials(env).is_some() && env.get("KITH_PERSON").is_some_and(crate::launch::room::is_room_person)
+}
+
 /// The host's reply, or why there is none.
 fn ask(a: &Map<String, Value>, env: &Env) -> Result<Map<String, Value>, String> {
     let body = body(a)?;
-    call_host_ask(env, "feedPost", &body, Duration::from_secs(CALL_S)).ok_or_else(|| {
+    let timeout = Duration::from_secs(CALL_S);
+    // A room person's run holds the guest's token only; the host reads the room and the message from it, not from here.
+    let reply = if room_run(env) {
+        call_host(env, "feedPost", &body, timeout)
+    } else {
+        call_host_ask(env, "feedPost", &body, timeout)
+    };
+    reply.ok_or_else(|| {
         "No Feed for this run (it has no owner token): nothing was posted. Say what you would have posted and carry on.".to_owned()
     })
 }
