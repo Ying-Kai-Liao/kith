@@ -583,6 +583,7 @@ mod tests {
             message: "Authentication required".into(),
             kind: None,
             resets_at: None,
+            rejected: false,
         });
         assert_eq!(code(&auth), ("sign_in", None));
         let rpc = anyhow::Error::new(RpcError {
@@ -590,6 +591,7 @@ mod tests {
             message: "Internal error: /Users/me".into(),
             kind: None,
             resets_at: None,
+            rejected: false,
         });
         assert_eq!(code(&rpc), ("agent_error", Some(-32603)));
         let limited = anyhow::Error::new(RpcError {
@@ -597,6 +599,7 @@ mod tests {
             message: "x".into(),
             kind: Some("rate_limit".into()),
             resets_at: None,
+            rejected: false,
         });
         assert_eq!(failure_kind(&limited).1.and_then(|r| r.kind.as_deref()), Some("rate_limit"));
         assert_eq!(code(&anyhow::anyhow!("something else")), ("other", None));

@@ -197,10 +197,9 @@ impl Actor {
             }
             "usage_update" => {
                 let info = &u["_meta"]["_claude/rateLimit"];
-                if info["status"] == "rejected" {
+                if let Some(rejected) = acp::rejected_limit(info) {
                     // Which turn ended on it is for `failover`; the reset time is what it needs to mark the entry.
-                    let resets_at = info["resetsAt"].as_i64().filter(|t| *t > 0).map(acp::epoch_secs);
-                    self.limit_seen = Some(acp::Depleted { resets_at });
+                    self.limit_seen = Some(rejected);
                 }
                 if info.is_object() {
                     crate::usage::ingest_claude_rate_limit(&self.hub, info, self.answering_account());

@@ -195,6 +195,15 @@ async fn a_spent_plan_is_depletion_with_its_reset_time() {
 }
 
 #[tokio::test]
+async fn a_throttle_is_not_depletion() {
+    let e = run_once(spec(&[("FAKE_ACP_MODE", "throttled")]))
+        .await
+        .unwrap_err();
+    assert!(depleted(&e).is_none());
+    assert!(kith_acp::throttled(&e));
+}
+
+#[tokio::test]
 async fn an_engine_that_dies_says_why() {
     let e = run_once(spec(&[("FAKE_ACP_MODE", "crash")]))
         .await

@@ -316,6 +316,28 @@ fn the_account_row_is_not_written_while_the_core_is_not_the_writer_but_the_turn_
 }
 
 #[test]
+fn a_guessed_end_is_not_told_as_a_precise_wait() {
+    let mut w = world(&["claude", "claude:a"]);
+    w.switch();
+    let turn = w.turn();
+    let (first, _) = w.claimed(turn, "s-main", 100);
+    w.out_report(first, 100, None);
+    let (second, _) = w.claimed(turn, "s-backup", 101);
+    w.out_report(second, 101, Some(T0 + 600));
+    match w.next(turn, "s-none").expect("next") {
+        Started::Exhausted(text) => {
+            assert!(
+                text.contains("claude (hit a usage limit; checking again in "),
+                "{text}"
+            );
+            assert!(text.contains("claude:a (back in 10m)"), "{text}");
+            assert!(text.ends_with("The first is back in 10m."), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn no_backup_left_ends_the_turn_with_the_out_of_usage_notice() {
     let mut w = world(&["claude", "claude:a"]);
     w.switch();
