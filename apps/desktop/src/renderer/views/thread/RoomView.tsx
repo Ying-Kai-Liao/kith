@@ -26,7 +26,8 @@ function Message({ m }: { m: RoomMessage }) {
   if (m.gist === null) return <div className="room-text"><MarkdownText text={m.text} /></div>
   return (
     <div className="room-text">
-      {open ? <MarkdownText text={m.text} /> : <p className="room-gist">{m.gist}</p>}
+      {/* The summary reads through the same markdown as every other message, so its size matches. */}
+      <MarkdownText text={open ? m.text : m.gist} />
       <button className="room-more press" onClick={() => setOpen((o) => !o)}>{open ? 'less' : `more · ${m.lines} lines`}</button>
     </div>
   )
