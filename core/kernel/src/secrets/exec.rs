@@ -12,7 +12,9 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
+use regex::Regex;
 use serde_json::Value;
 
 use super::authority::Authority;
@@ -88,13 +90,19 @@ pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String])
     let mut env = s.env.clone();
     let settings = s.settings(agent, svc)?;
     let secrets = s.secrets(svc, &profile, agent)?;
+    let mut own = Env::new();
     for (var, value) in settings {
         let Value::String(v) = value else {
             return die(format!("{svc}: the setting {var} is not a string"));
         };
-        env.insert(var, v);
+        own.insert(var, v);
     }
-    env.extend(secrets);
+    own.extend(secrets);
+    let mut cmd = cmd.to_vec();
+    for a in cmd.iter_mut().skip(1) {
+        *a = expand_args(svc, a, &own)?;
+    }
+    env.extend(own);
     crate::launch::assemble::sync_env(&mut env);
     let person = s.acting();
     let mut cwd = None;
@@ -120,13 +128,46 @@ pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String])
         };
         env.insert("PWD".to_owned(), now.to_string_lossy().into_owned());
     }
+    // a name, never a value: a proxy says which account it runs as
+    env.insert("KITH_CONNECTOR_PROFILE".to_owned(), profile.clone());
     let audit = audit_line(&s.env, agent, svc, &profile);
     Ok(Start {
-        cmd: cmd.to_vec(),
+        cmd,
         env,
         cwd,
         audit,
     })
+}
+
+/// `expand_args`: `${NAME}` in an argument is the value of NAME in the service's own environment (its settings and the
+/// account's secrets), at spawn only. `$${` is a literal `${`. A name the service does not have is a refusal naming the
+/// variable, never a value.
+fn expand_args(svc: &str, arg: &str, own: &Env) -> R<String> {
+    static VAR: OnceLock<Regex> = OnceLock::new();
+    let re = VAR.get_or_init(|| {
+        Regex::new(r"\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}").expect("the pattern is a constant")
+    });
+    let mut out = String::new();
+    let mut last = 0;
+    for m in re.captures_iter(arg) {
+        let whole = m.get(0).expect("group 0 is the match");
+        out.push_str(&arg[last..whole.start()]);
+        last = whole.end();
+        match m.get(1) {
+            None => out.push_str("${"),
+            Some(name) => match own.get(name.as_str()) {
+                Some(v) => out.push_str(v),
+                None => {
+                    return die(format!(
+                        "{svc}: an argument uses ${{{}}}, which is no setting or secret of {svc} (write $${{ for a literal ${{)",
+                        name.as_str()
+                    ));
+                }
+            },
+        }
+    }
+    out.push_str(&arg[last..]);
+    Ok(out)
 }
 
 /// `access_of(row_of(auth, agent, person) or {})['write']`: the folders the membership was granted to write.
