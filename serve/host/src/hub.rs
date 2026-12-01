@@ -856,9 +856,21 @@ impl Hub {
     }
 
     pub fn add_entry_once(&self, id: &str, lane: &Lane, kind: EntryKind, data: &Value) -> Result<(Entry, bool)> {
+        self.add_entry_once_in(id, lane, kind, data, None)
+    }
+
+    /// [`Self::add_entry_once`] under the topic `hint` (a routine's job topic).
+    pub fn add_entry_once_in(
+        &self,
+        id: &str,
+        lane: &Lane,
+        kind: EntryKind,
+        data: &Value,
+        hint: Option<&str>,
+    ) -> Result<(Entry, bool)> {
         let (entry, added) = {
             let _guard = self.emit_lock.locked();
-            let (entry, added) = self.store.insert_entry_once(id, lane, kind, data)?;
+            let (entry, added) = self.store.insert_entry_once_in(id, lane, kind, data, hint)?;
             if added {
                 let _ = self.events.send(json!({"type":"entry","rev":entry.rev,"entry":entry}));
             }

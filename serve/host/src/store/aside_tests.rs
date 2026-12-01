@@ -119,6 +119,51 @@ fn the_once_writers_use_the_same_rule_and_a_replay_keeps_the_first_mark() {
 }
 
 #[test]
+fn a_routines_root_and_result_are_in_the_job_topic_root_aside_result_the_one_plain_line() {
+    let s = store();
+    let main = Lane::main("b");
+    let job = s.job_topic_in_chat("b", "r1", "Nightly").unwrap();
+    let (root, _) = s
+        .insert_entry_once_in("routine-run1", &main, EntryKind::Notice, &json!({"routineId": "r1"}), Some(&job))
+        .unwrap();
+    assert!(root.aside);
+    assert_eq!(root.topic_id.as_deref(), Some(job.as_str()));
+    let (result, _) = s
+        .insert_entry_once_in("routine-result-run1", &main, EntryKind::Agent, &json!({"text": "hi"}), Some(&job))
+        .unwrap();
+    assert!(!result.aside);
+    assert_eq!(result.kind, "agent");
+    assert_eq!(result.topic_id.as_deref(), Some(job.as_str()));
+    let (core, _) = s
+        .insert_entry_once_in(
+            "schedule-result-7",
+            &main,
+            EntryKind::Agent,
+            &json!({"text": "hi", "coreTurn": 7}),
+            Some(&job),
+        )
+        .unwrap();
+    assert!(!core.aside);
+    assert_eq!(core.topic_id.as_deref(), Some(job.as_str()));
+    // A failure is aside, in the job topic.
+    let (failed, _) = s
+        .insert_entry_once_in(
+            "routine-result-run2",
+            &main,
+            EntryKind::Notice,
+            &json!({"text": "could not finish", "style": "error", "routineId": "r1"}),
+            Some(&job),
+        )
+        .unwrap();
+    assert!(failed.aside);
+    assert_eq!(failed.topic_id.as_deref(), Some(job.as_str()));
+    // Kai's reply in the run's thread stays in the job topic, and in the room (aside).
+    let reply = put(&s, "k1", &Lane::in_thread("b", "routine-run1"), EntryKind::User, says("app"), false);
+    assert_eq!(reply.topic_id.as_deref(), Some(job.as_str()));
+    assert!(reply.aside);
+}
+
+#[test]
 fn person_chats_and_group_rooms_never_get_the_mark_and_the_json_carries_it_only_when_set() {
     let s = store();
     for chat in ["sam", "room"] {

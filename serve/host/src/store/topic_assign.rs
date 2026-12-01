@@ -107,9 +107,7 @@ fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, 
         return Ok(Some(topic));
     }
     if let Some(thread) = thread {
-        // The owner writing in a schedule's thread is a conversation of his own, not another run of the job.
-        let reusable = current.clone().filter(|t| !(owner && kind_of(c, t).as_deref() == Some("schedule")));
-        if let Some(t) = reusable {
+        if let Some(t) = current.clone() {
             return Ok(Some(t));
         }
         let topic = make(c, "thread", None, "Chat", project().as_deref(), now)?;
@@ -144,10 +142,6 @@ fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, 
         return Ok(Some(resolve(c, &topic)));
     }
     make(c, "thread", None, "Chat", project().as_deref(), now).map(Some)
-}
-
-fn kind_of(c: &Connection, topic: &str) -> Option<String> {
-    c.query_row("SELECT kind FROM topics WHERE id = ?1", [topic], |r| r.get(0)).optional().ok().flatten()
 }
 
 /// Whether the owner (app or terminal) wrote in topic `t`, or in one merged into it: a thread they started is theirs, a
