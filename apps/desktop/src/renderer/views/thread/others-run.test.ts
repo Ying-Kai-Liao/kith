@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Entry } from '../../../shared/models.ts'
 import { buildChat } from './flat-chat.ts'
 import { gistOf, ownFold } from './own-fold.ts'
-import { classifyPrompt, prompterWords, isWake, lineCopy, listOf, summarize, type OthersRun, type Who } from './others-run.ts'
+import { classifyPrompt, prompterWords, isWake } from './others-run.ts'
 
 const entry = (id: string, kind: Entry['kind'], at: number, turn: number, data: Entry['data'] = {}): Entry =>
   ({ id, seq: at, botId: 'b', threadId: null, rev: 1, kind, turn, data, createdAt: at * 1000, updatedAt: 0 })
@@ -16,47 +16,24 @@ test('Kai\'s messages and the agent\'s replies to them stay in the flow', () => 
   assert.deepEqual(kinds([mine('u', 1, 1), reply('a', 2, 1)]), ['entry', 'entry'])
 })
 
-test('what another party prompted, and the replies to it, fold into one line', () => {
-  const items = buildChat([mine('u1', 1, 1), reply('a1', 2, 1), theirs('m', 3, 2), reply('a2', 4, 2), reply('a3', 5, 2), mine('u2', 6, 3), reply('a4', 7, 3)])
-  const shown = items.filter((i) => i.kind !== 'separator')
-  assert.deepEqual(shown.map((i) => i.kind), ['entry', 'entry', 'others', 'entry', 'entry'])
-  const run = shown[2]!
-  assert.ok(run.kind === 'others')
-  assert.deepEqual(run.inner.map((i) => i.id), ['m', 'a2', 'a3'])
-  assert.deepEqual(run.inner.map((i) => i.kind === 'entry' && i.prompt === true), [true, false, false])
+test('what another party prompted is for its topic\'s room: no fold, no prompt line, in a 1:1 chat', () => {
+  const entries = [mine('u1', 1, 1), reply('a1', 2, 1), theirs('m', 3, 2), reply('a2', 4, 2), mine('u2', 6, 3), reply('a4', 7, 3)]
+  assert.deepEqual(buildChat(entries).filter((i) => i.kind === 'entry').map((i) => i.id), ['u1', 'a1', 'a2', 'u2', 'a4'])
 })
 
-test('two runs separated by Kai are two lines; a schedule, an agent and a person all fold', () => {
-  const entries = [theirs('s', 1, 1, 'schedule', 'nightly'), reply('a1', 2, 1), mine('u', 3, 2), reply('a2', 4, 2), theirs('g', 5, 3, 'agent', 'egan'), theirs('p', 6, 4, 'person', 'sam'), reply('a3', 7, 4)]
-  assert.deepEqual(kinds(entries), ['others', 'entry', 'entry', 'others'])
+test('a schedule, an agent and a person prompting never show their prompt', () => {
+  const entries = [theirs('s', 1, 1, 'schedule', 'nightly'), mine('u', 3, 2), theirs('g', 5, 3, 'agent', 'egan'), theirs('p', 6, 4, 'person', 'sam')]
+  assert.deepEqual(buildChat(entries).filter((i) => i.kind === 'entry').map((i) => i.id), ['u'])
 })
 
-test('entries without a prompter never fold', () => {
+test('entries without a prompter stay', () => {
   const old = entry('u', 'user', 1, 1, { text: 'hi' })
   assert.deepEqual(kinds([old, reply('a', 2, 1)]), ['entry', 'entry'])
 })
 
-test('a terminal at Kai\'s Mac is Kai: it does not fold', () => {
+test('a terminal at Kai\'s Mac is Kai', () => {
   const t = entry('u', 'user', 1, 1, { text: 'hi', prompter: { kind: 'terminal' } })
   assert.deepEqual(kinds([t, reply('a', 2, 1)]), ['entry', 'entry'])
-})
-
-test('bot-to-bot exchanges join the run', () => {
-  const x = entry('x', 'notice', 2, 0, { text: 'Messaged Owen', status: 'completed', botMessage: { sourceBotId: 'b', targetBotId: 'owen', text: 'Look at the login bug. Then reply.' } })
-  const items = buildChat([theirs('m', 1, 1), x, reply('a', 3, 1)]).filter((i) => i.kind !== 'separator')
-  assert.deepEqual(items.map((i) => i.kind), ['others'])
-})
-
-test('a pending ask, an error and an unanswered reply stay out of the fold, under its line', () => {
-  const ask = entry('ask', 'permission', 3, 2, { status: 'pending', title: 'npm test' })
-  const err = entry('err', 'notice', 4, 2, { text: 'It broke', style: 'error' })
-  const failed = entry('f', 'agent', 5, 2, { text: 'could not answer', final: true, unanswered: true })
-  const items = buildChat([theirs('m', 1, 2), reply('a', 2, 2), ask, err, failed, mine('u', 6, 3)]).filter((i) => i.kind !== 'separator')
-  assert.deepEqual(items.map((i) => i.kind), ['others', 'entry'])
-  const run = items[0]!
-  assert.ok(run.kind === 'others')
-  assert.deepEqual(run.inner.map((i) => i.id), ['m', 'a'])
-  assert.deepEqual(run.needs.map((i) => i.id), ['ask', 'err', 'f'])
 })
 
 test('a group chat keeps its rows', () => {
@@ -74,52 +51,16 @@ test('wake-ups are dropped, other notices stay', () => {
   assert.deepEqual(kinds([mine('u', 1, 1), wake, reply('a', 3, 1)], true), ['entry', 'entry'])
 })
 
-test('a task\'s first message and a topic root keep their place', () => {
-  const task = entry('t', 'user', 1, 1, { text: 'fix it', task: true, prompter: { kind: 'manager' } })
+test('a task\'s thread sits in the flow, with no card', () => {
+  const task = entry('t', 'user', 1, 1, { text: 'fix it', task: true, prompter: { kind: 'app' } })
   const thread = { ...reply('r', 2, 1), threadId: 't' }
-  assert.deepEqual(kinds([task, thread]), ['task'])
+  assert.deepEqual(kinds([task, thread]), ['entry', 'entry'])
 })
 
 test('a topic change gets a divider before its card', () => {
   const topic = { id: 'tp', title: 'Billing', untilId: 'x', untilAt: 5000, turns: [], createdAt: 1 }
   const root = entry('r', 'user', 1, 1, { text: 'billing?', topic, prompter: { kind: 'app' } })
   assert.deepEqual(kinds([mine('u', 0, 0), root, reply('a', 2, 1)]), ['entry', 'topicDivider', 'topic'])
-})
-
-const run = (extra: Entry[]): OthersRun => {
-  const items = buildChat(extra)
-  const o = items.find((i) => i.kind === 'others')
-  assert.ok(o && o.kind === 'others')
-  return o.run
-}
-const name = (w: Who) => ({ manager: 'Claude', schedule: 'Nightly', agent: w.name ?? '?', person: 'Sam', bot: w.name ?? '?' })[w.kind]
-
-test('the line: who (two, then +N), replies and topics', () => {
-  const r = run([
-    theirs('m', 1, 1, 'manager', undefined, 'Fix the login bug'),
-    reply('a1', 2, 1, 'egan'),
-    theirs('s', 3, 2, 'schedule', 'n', 'Nightly digest of the board'),
-    reply('a2', 4, 2, 'owen'),
-    theirs('g', 5, 3, 'agent', 'sam', 'Update the docs'),
-    reply('a3', 6, 3, 'owen'),
-  ])
-  const s = summarize(r)
-  assert.equal(s.replies, 3)
-  assert.equal(s.face, 'owen')
-  assert.deepEqual(lineCopy(s, name), { lead: 'Worked with Claude, Nightly +1', rest: '3 replies · Fix the login bug, Nightly digest of the board +1' })
-})
-
-test('the line with one reply, none, and a long topic', () => {
-  const one = lineCopy(summarize(run([theirs('m', 1, 1, 'manager', undefined, 'A'), reply('a', 2, 1)])), name)
-  assert.deepEqual(one, { lead: 'Worked with Claude', rest: '1 reply · A' })
-  const none = lineCopy(summarize(run([theirs('m', 1, 1, 'manager', undefined, 'x'.repeat(80))])), name)
-  assert.equal(none.rest, `no replies yet · ${'x'.repeat(35)}…`)
-})
-
-test('listOf: two then +N', () => {
-  assert.equal(listOf(['a']), 'a')
-  assert.equal(listOf(['a', 'b']), 'a, b')
-  assert.equal(listOf(['a', 'b', 'c', 'd']), 'a, b +2')
 })
 
 test('own messages: four lines stay, five fold to a gist', () => {

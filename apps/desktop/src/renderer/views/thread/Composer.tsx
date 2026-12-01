@@ -3,7 +3,7 @@ import { isGroup, isWorkingIn, normalizeBot, type Bot } from '@shared/models'
 import type { BotStore } from '../../store/bot-store'
 import { defaultFolderOf } from '@shared/place-folders'
 import { roomAgentNames } from '@shared/room-people'
-import { currentTask, sendInTask, takesOver, taskTitle } from '@shared/tasks'
+import { currentTask, sendInTask } from '@shared/tasks'
 import { threadWriterMessage } from '@shared/thread-writer'
 import { useDimmedAgents } from './room-facts'
 import { BotAvatar } from '../../components/Avatar'
@@ -18,7 +18,6 @@ import { StartingFolderChip, type StartingPick } from '../bots/PlaceFolderPicker
 import { pluginsFor } from '../marketplace/plugins'
 import { quotesOf, withQuote } from './reply-quote'
 import { targetsOf, useDestination } from './task-target'
-import './task-card.css'
 import { composerEnter } from './composer-keyboard'
 import { CommandMenu, useCommandMenu } from './CommandMenu'
 import { TurnsChip, TurnsPopover } from './ConversationLine'
@@ -72,13 +71,11 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine }: {
   /** Text pasted into this draft since the last send. */
   const pasted = useRef<string[]>([])
   // The chat's one box sends into a task: the one a card's Reply picked, else the newest while it goes on (as the host
-  // would route it). "New task" starts another; with no task going on, the message starts one anyway.
+  // would route it); with no task going on, the message starts one. v52 has no "Continues" pill or "New task" button.
   const tasks = !!bot && bot.tasks
   const targets = targetsOf(store)
-  const { going, picked, newTask, target } = useDestination(store, botId)
+  const { going, picked, newTask } = useDestination(store, botId)
   const goesOn = newTask ? null : going
-  // Only a task the user picked is taken over from an idle terminal; the pill says so before the send.
-  const takeOver = !!goesOn && takesOver(goesOn.data.thread, picked)
   const startsNew = tasks && newTask
   const place = tasks ? goesOn?.id ?? currentTask(store.chat(botId))?.id ?? null : null
   const [taking, setTaking] = useState(false)
@@ -239,21 +236,6 @@ function DestinationComposer({ botId, onCall, onInterrupt, liveLine }: {
               {m.hqAgent && dimmed.has(m.hqAgent) ? <Text size="footnote" tone="secondary">won't answer here</Text> : null}
             </button>
           ))}
-        </div>
-      </ComposerReveal>
-      <ComposerReveal open={tasks && (!empty || !!target)}>
-        <div className="task-pills" role="radiogroup" aria-label="Where this message goes">
-          {going ? (
-            <button className={`press task-pill ${newTask ? '' : 'on'}`} role="radio" aria-checked={!newTask} onClick={() => { targets.set(botId, going.id); field.current?.focus() }}>
-              <span aria-hidden>↳</span>
-              Continues <b>{taskTitle(going)}</b>
-              {takeOver && !newTask ? <span className="task-pill-note">· takes over from the terminal</span> : null}
-            </button>
-          ) : null}
-          <button className={`press task-pill ${newTask || !goesOn ? 'on' : ''}`} role="radio" aria-checked={newTask || !goesOn} onClick={() => { targets.set(botId, 'new'); field.current?.focus() }}>
-            <Icon name="plus" size={10} weight="semibold" />
-            New task
-          </button>
         </div>
       </ComposerReveal>
       <div
