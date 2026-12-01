@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "b7956a8c6167ea43370c391cd99f9807f61c85afc7d0acff675fab7984b2a8b3"
+    public static let sha256 = "cfc5f8c034fda146072be43c3d1e9654e3fad05f29abaca08119f7109973ceea"
 }
 
 extension HostContract {
@@ -589,8 +589,9 @@ extension HostContract {
         public var createdAt: Int64
         public var updatedAt: Int64
         public var topicId: String?
+        public var aside: Bool?
 
-        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil) {
+        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil, aside: Bool? = nil) {
             self.id = id
             self.seq = seq
             self.botId = botId
@@ -602,6 +603,7 @@ extension HostContract {
             self.createdAt = createdAt
             self.updatedAt = updatedAt
             self.topicId = topicId
+            self.aside = aside
         }
     }
 

@@ -463,11 +463,13 @@ impl Actor {
                         // A room person's token holds the turn's basis, which only a room turn has (see `runauth::room`).
                         match &members {
                             hq::Members::Room { people, .. } => {
+                                let trigger = self.room_trigger();
                                 crate::runauth::room::grant_for_room_async(
                                     p,
                                     &agent,
                                     &room,
                                     people,
+                                    trigger.as_deref(),
                                     &conversation,
                                     project,
                                 )

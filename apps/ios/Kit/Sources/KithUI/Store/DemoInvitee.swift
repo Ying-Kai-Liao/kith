@@ -1,6 +1,7 @@
 #if DEBUG
 import KithKit
 import Foundation
+import SwiftUI
 
 /// The `invitee-crew` and `invitee-you` demos: Jasmine, invited into Kai's Kith. Kai shared five agents with her
 /// (four as member, whos-kai as guest) and she is in one group. She owns no computer.
@@ -15,6 +16,25 @@ extension DemoScreens {
     }
 }
 
+extension DemoScreens {
+    /// What `myUsage` says for her shared agents: $0 of $20 on each, as the spec has it.
+    static func inviteeUsage(_ agent: String) -> HostContract.MyUsageAgent {
+        HostContract.MyUsageAgent(agent: agent, name: agent, spentCents: 0, limitCents: 2000)
+    }
+}
+
+/// `-kithDemoScreens invitee-agent`: her shared agent's page (designer) over the invitee demo computer.
+public struct DemoInviteeAgentSheet: View {
+    let store: BotStore
+    public init(store: BotStore) { self.store = store }
+
+    public var body: some View {
+        BotDetailsView(botId: "designer", request: DetailsRequest(), call: CallAction(blocked: nil) {})
+            .environment(store)
+            .tint(Palette.accent)
+    }
+}
+
 extension AccountStore {
     @MainActor
     static func seedInvitee(_ accounts: AccountStore, _ store: BotStore, now: Int64) {
@@ -22,10 +42,12 @@ extension AccountStore {
             (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
         }
         accounts.demoMarkMember(store.computer.id)
-        let shared: [(id: String, name: String, role: String, avatar: String)] = [
-            ("designer", "Designer", "member", "crew:designer"), ("product-lead", "Product lead", "member", "crew:house"),
-            ("sound", "Sound", "member", "crew:image"), ("video", "Video", "member", "crew:image"),
-            ("whos-kai", "Who's Kai", "guest", "crew:house"),
+        let shared: [(id: String, name: String, role: String, avatar: String, line: String)] = [
+            ("designer", "Designer", "member", "crew:designer", "Designs screens and pages"),
+            ("product-lead", "Product lead", "member", "crew:house", "Keeps the product plan and backlog"),
+            ("sound", "Sound", "member", "crew:image", "Music, sound effects and voice"),
+            ("video", "Video", "member", "crew:image", "Makes and edits videos"),
+            ("whos-kai", "Who's Kai", "guest", "crew:house", "Answers questions about Kai"),
         ]
         store.hello = decode([
             "hostId": "kai-mac", "name": "Kai's Mac", "version": "0.1.0", "os": "macOS", "rev": 1,
@@ -35,7 +57,7 @@ extension AccountStore {
         for (i, agent) in shared.enumerated() {
             let json: [String: Any] = [
                 "id": agent.id, "name": agent.name, "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
-                "pinned": false, "lastAt": now - Int64(i + 1) * 3_600_000, "avatarSource": agent.avatar, "hqAgent": agent.id,
+                "pinned": false, "lastAt": now - Int64(i + 1) * 3_600_000, "avatarSource": agent.avatar, "hqAgent": agent.id, "description": agent.line,
             ]
             if let bot: Bot = decode(json) { store.bots[agent.id] = bot }
         }
@@ -52,7 +74,21 @@ extension AccountStore {
             "data": ["title": "Which cut do you want first?", "toolKind": "other", "status": "pending",
                      "options": [["optionId": "o1", "name": "Short", "kind": "allow_once"], ["optionId": "o2", "name": "Long", "kind": "reject_once"]]],
         ]
+        let feedAsk: [String: Any] = [
+            "id": "ask1", "seq": 1, "botId": "demo", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
+            "data": ["title": "Subtitles: Chinese only, or Chinese and English?", "toolKind": "other", "toolName": "AskUserQuestion", "agent": "video", "status": "pending", "canAnswer": true,
+                     "options": [["optionId": "o1", "name": "中文", "kind": "allow_once"], ["optionId": "o2", "name": "中文 + English", "kind": "reject_once"]]],
+        ]
         if let entry: Entry = decode(ask) { store.entries["demo"] = [entry] }
+        // Her Feed, as `memberFeed` answers it: the ask that names her, then the posts of chats she is in.
+        func post(_ id: String, _ agent: String, _ title: String, _ line: String, minutes: Int64) -> HostContract.MemberPost? {
+            decode(["id": id, "rev": 1, "agent": agent, "kind": "page", "title": title, "line": line, "factAt": now - minutes * 60_000,
+                    "updatedAt": now - minutes * 60_000, "source": ["chat": "demo", "entry": "e-\(id)"]])
+        }
+        store.feed.seedMember(
+            posts: [post("m1", "video", "The 30 s LinkedIn cut is ready", "It ends on the dashboard, then the report download.", minutes: 3),
+                    post("m2", "coder", "PDF export is on demo", "HR → Reports → Download PDF.", minutes: 40)].compactMap { $0 },
+            asks: [decode(feedAsk) as Entry?].compactMap { $0 })
         store.connection = .online
         store.caughtUp = true
     }

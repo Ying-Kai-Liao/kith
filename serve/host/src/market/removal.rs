@@ -168,6 +168,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            track: crate::market::Track::default(),
         }
     }
 

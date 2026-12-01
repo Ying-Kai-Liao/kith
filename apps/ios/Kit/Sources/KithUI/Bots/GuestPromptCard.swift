@@ -25,11 +25,12 @@ public struct GuestPromptCard: View {
                     .lineLimit(4)
             }
             VStack(spacing: 0) {
-                ForEach(Array(prompt.options.enumerated()), id: \.element.id) { i, option in
+                ForEach(Array(GuestPrompt.titled(prompt.options, edge: prompt.entry.data.edge).enumerated()), id: \.element.option.id) { i, item in
+                    let (option, title) = (item.option, item.title)
                     if i > 0 { Rectangle().fill(Palette.border).frame(height: 0.5) }
                     Button { respond(option.optionId) } label: {
                         HStack(spacing: 8) {
-                            Text(GuestPrompt.label(option, edge: prompt.entry.data.edge))
+                            Text(title)
                                 .font(.body.weight(option.kind == "allow_once" ? .semibold : .regular))
                                 .foregroundStyle(option.kind.hasPrefix("allow") ? Palette.text : Palette.danger)
                             Spacer(minLength: 0)

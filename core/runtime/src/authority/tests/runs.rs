@@ -18,6 +18,7 @@ fn who(person: &str) -> RunIdentity {
         room: None,
         project: Some("alpha".into()),
         members: Vec::new(),
+        trigger: None,
     }
 }
 

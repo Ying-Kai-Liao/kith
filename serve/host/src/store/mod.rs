@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod agent_name_tests;
+mod aside;
 mod botguests;
 mod bots;
 mod cards;
@@ -28,6 +29,9 @@ mod schema;
 mod session_grants;
 mod suspended;
 mod threads;
+
+#[cfg(test)]
+mod aside_tests;
 mod topic_assign;
 #[cfg(test)]
 mod topic_assign_tests;

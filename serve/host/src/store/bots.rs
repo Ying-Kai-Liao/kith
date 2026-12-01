@@ -136,8 +136,10 @@ impl Store {
     pub fn unread(&self, id: &str, read_rev: i64, scope: ReadScope) -> i64 {
         let mut args: Vec<&dyn rusqlite::ToSql> = vec![&id, &read_rev];
         let filter = match &scope {
-            ReadScope::All => "",
-            ReadScope::Chat => "AND thread_id IS NULL",
+            // Aside lines stay out of the main chat's count; a thread under an aside root keeps its own, so a room
+            // still shows unread replies.
+            ReadScope::All => "AND aside = 0",
+            ReadScope::Chat => "AND thread_id IS NULL AND aside = 0",
             ReadScope::Thread(root) => {
                 args.push(root);
                 "AND thread_id = ?3"
@@ -188,7 +190,7 @@ impl Store {
     pub fn last_message(&self, id: &str) -> Option<LastMessage> {
         let c = self.db.locked();
         let row = c.query_row(
-            "SELECT kind, data, updated_at FROM entries WHERE bot_id = ?1 AND
+            "SELECT kind, data, updated_at FROM entries WHERE bot_id = ?1 AND aside = 0 AND
                (thread_id IS NULL OR EXISTS (SELECT 1 FROM entries root WHERE root.id = entries.thread_id AND
                  json_extract(root.data, '$.task') = 1)) AND
                (kind = 'user' OR (kind = 'agent' AND json_extract(data, '$.final') = 1))
