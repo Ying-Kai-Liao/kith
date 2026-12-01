@@ -171,11 +171,6 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.room-gist {
-  margin: 0;
-  font-size: inherit;
-  line-height: inherit;
-}
 .room-more {
   padding: 2px 0;
   color: var(--secondary);
