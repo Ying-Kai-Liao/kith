@@ -191,9 +191,20 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
         #expect(options.map(\.title) == names)
         #expect(options.map(\.id) == ids)
     }
-    // An agent's own card goes by kind.
+    // An agent's own card goes by kind; two allow_always the host names differently keep their names, and identical
+    // twins from older cards collapse to one button.
     entry.data.edge = nil
-    #expect(PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).cardModel.options.map(\.title) == ["Allow", "Always allow", "Always allow", "Deny"])
+    #expect(PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).cardModel.options.map(\.title) == ["Allow", "Always for Sam", "Turn on Make videos: fonts.example.org, money", "Deny"])
+    entry.data.options = [
+        PermissionOption(optionId: "a", name: "Allow", kind: "allow_once"),
+        PermissionOption(optionId: "w", name: "Always allow", kind: "allow_always"),
+        PermissionOption(optionId: "w2", name: "Always allow", kind: "allow_always"),
+        PermissionOption(optionId: "s", name: "This session", kind: "allow_session"),
+        PermissionOption(optionId: "d", name: "Deny", kind: "reject_once"),
+    ]
+    let twins = PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).cardModel.options
+    #expect(twins.map(\.title) == ["Allow", "Always allow", "This session", "Deny"])
+    #expect(Set(twins.map(\.title)).count == twins.count)
 }
 
 @Test func theInviteesChatShowsWaitingTextInPlaceOfButtons() {
