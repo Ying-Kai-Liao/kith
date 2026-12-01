@@ -1098,6 +1098,7 @@ async fn the_mirror_waits_for_the_lock_of_an_access_change() {
     tokio::time::timeout(Duration::from_secs(10), mirror).await.unwrap().unwrap();
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_stdio_start_makes_no_registry_call() {
     use crate::market::{Connector, save_connectors};
