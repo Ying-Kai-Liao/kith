@@ -188,3 +188,66 @@ fn the_command_line_is_the_scripts() {
         assert_eq!((d.code, d.msg.as_str()), (code, msg), "{a:?}");
     }
 }
+
+fn args(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn the_server_gets_its_account_name_and_var_args_are_filled_at_spawn() {
+    let (h, mut env) = home("exec-vars");
+    env.insert("KITH_CONNECTOR_PROFILE".to_owned(), "spoofed/x".to_owned());
+    let c = args(&[
+        "env",
+        "--token",
+        "${TOKEN}",
+        "${WHO}-${TOKEN}",
+        "$${TOKEN}",
+        "$TOKEN",
+        "${a-b}",
+    ]);
+    let s = prepare(&h.ctx(), env, "echo", "svca", &c).unwrap();
+    assert_eq!(
+        s.cmd,
+        [
+            "env",
+            "--token",
+            "tok",
+            "agent-echo-tok",
+            "${TOKEN}",
+            "$TOKEN",
+            "${a-b}"
+        ]
+    );
+    assert_eq!(
+        s.env["KITH_CONNECTOR_PROFILE"], "p1",
+        "a name, and the run's own is replaced"
+    );
+}
+
+#[test]
+fn an_unknown_var_arg_is_refused_by_name() {
+    let (h, env) = home("exec-unknown");
+    let d = prepare(&h.ctx(), env, "echo", "svca", &args(&["env", "${NOPE}"])).unwrap_err();
+    assert_eq!(d.code, 1);
+    assert!(
+        d.msg.contains("${NOPE}") && !d.msg.contains("tok"),
+        "{}",
+        d.msg
+    );
+}
+
+#[test]
+fn a_cut_person_s_grant_starts_nothing_and_an_undo_starts_it_again() {
+    let (h, mut env) = home("exec-cut");
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let mut t = tables();
+    t["grants"]["echo@sam"] = json!({"svca": "p1"});
+    t["people"]["sam"]["revoked"] = json!(true);
+    h.tables(&t);
+    let d = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap_err();
+    assert_eq!((d.code, d.msg.as_str()), (1, "sam's access was removed"));
+    t["people"]["sam"]["revoked"] = json!(false);
+    h.tables(&t);
+    assert!(prepare(&h.ctx(), env, "echo", "svca", &cmd()).is_ok());
+}
