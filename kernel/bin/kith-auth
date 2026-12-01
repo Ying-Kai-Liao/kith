@@ -1332,9 +1332,10 @@ def cmd_exec(args):
     svc, cmd = args[0], args[2:]
     auth = load_auth()
     profile = grant_for(auth, agent, svc)
+    base = dict(os.environ)   # taken first: settings() sets $KITH_AGENT and the folders in os.environ, and the run keeps what it had
     own = {**settings(auth, agent, svc), **secrets(auth, svc, profile, agent)}
     cmd = [cmd[0], *expand_args(svc, cmd[1:], own)]
-    env = sync_env({**os.environ, **own})
+    env = sync_env({**base, **own})
     person = acting(auth)
     if not is_owner(auth, person) and person != '-':
         # A guest's server runs outside their sandbox: nothing in its environment or its working folder may lead into a
