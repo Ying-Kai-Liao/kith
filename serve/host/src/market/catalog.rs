@@ -250,10 +250,13 @@ pub(crate) mod tests {
             assert!(!raw.contains(secret), "{secret} leaked");
         }
         let all = read(&store).unwrap().unwrap();
-        let shown = all[0].public().to_string();
-        assert!(shown.contains(
-            r#""keyStatus":[{"name":"API_KEY","op":false,"set":true},{"name":"EMPTY","op":false,"set":false}"#
-        ));
+        let public = all[0].public();
+        let shown = public.to_string();
+        // Compare as JSON: member order depends on the serde_json features in the build.
+        assert_eq!(
+            public["keyStatus"].as_array().unwrap()[..2],
+            [json!({"name": "API_KEY", "set": true, "op": false}), json!({"name": "EMPTY", "set": false, "op": false})]
+        );
         for secret in ["ENVSECRET", "HEADERSECRET", "URLSECRET", "QUERYSECRET", "ARGSECRET", "op://"] {
             assert!(!shown.contains(secret), "{secret} leaked in the public row");
         }
