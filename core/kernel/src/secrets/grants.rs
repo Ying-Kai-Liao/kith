@@ -8,7 +8,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::session::Session;
-use super::{Die, R, arr, canonical, die, get, is_owner, owner, run_command_with_timeout, truthy};
+use super::{
+    Die, R, arr, canonical, cut_off, die, get, is_owner, owner, run_command_with_timeout, truthy,
+};
 
 /// A locked Keychain or an access prompt must not hang a headless run.
 const KEYCHAIN_LIMIT: Duration = Duration::from_secs(10);
@@ -60,7 +62,14 @@ impl Session<'_> {
     /// `granted(auth, agent, svc, person)`: the person's own grant (`<agent>@<person>`) first, then the agent's. A profile that
     /// belongs to someone else is never handed over, so a missing personal grant can't fall back to another person's account.
     pub fn granted(&self, agent: &str, svc: &str, person: Option<&str>) -> R<Granted> {
+        // a run's own read (mcp-config, exec) as against a listing for some person
+        let run = person.is_none();
         let person = person.map_or_else(|| self.acting(), str::to_owned);
+        if run && !person.is_empty() && !is_owner(self.auth, &person) && cut_off(self.auth, &person)
+        {
+            // the person's revoke or suspend, checked in this same read of their grant: nothing of theirs starts
+            return Ok((None, format!("{person}'s access was removed"), true));
+        }
         let grants = get(self.auth, "grants");
         let pick = |v: &Value| -> Option<Value> { truthy(v).then(|| v.clone()) };
         let mut found = if person.is_empty() {
