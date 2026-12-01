@@ -1,0 +1,150 @@
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+
+use super::kit::{Home, tables};
+use super::service_env::{apply, service_env};
+use super::session::Env;
+
+/// A home with `echo` needing `jev`, opting into `env_from`, and the service spec.
+fn home(name: &str, env_from: &str, spec: &Value, tbl: &Value) -> Home {
+    let h = Home::new(name);
+    h.agent("echo", &["jev"]);
+    h.write(
+        "kith/agents/echo/role/capabilities.yaml",
+        &format!("needs: [jev]\nenv_from: [{env_from}]\n"),
+    );
+    h.service("jev", spec);
+    h.tables(tbl);
+    h
+}
+
+fn spec() -> Value {
+    json!({
+        "kind": "mcp",
+        "browsers": ["chrome"],
+        "secrets": ["API_KEY"],
+        "mcp": {"command": "x", "env": {
+            "JEV_BROWSER": "$KITH_BROWSER",
+            "JEV_BROWSER_PROFILE": "$KITH_BROWSER_PROFILE",
+            "WHO": "agent-$KITH_AGENT",
+            "API_KEY": "plain-but-secret",
+            "LEAK": "$SECRET_X"
+        }}
+    })
+}
+
+fn tbl() -> Value {
+    let mut t = tables();
+    t["grants"] = json!({"echo": {"jev": "p1"}});
+    t["profiles"] = json!({"p1": {"API_KEY": "env:API_KEY"}});
+    t
+}
+
+fn run(h: &Home, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut env = h.env();
+    env.extend(
+        extra
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+    );
+    service_env(&h.ctx(), &env, "echo").vars
+}
+
+fn val<'a>(vars: &'a [(String, String)], k: &str) -> Option<&'a str> {
+    vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn an_opted_in_granted_service_exports_its_browser_and_settings() {
+    let h = home("ok", "jev", &spec(), &tbl());
+    let vars = run(&h, &[]);
+    assert!(
+        val(&vars, "JEV_BROWSER_PROFILE")
+            .unwrap()
+            .ends_with("/browsers/echo")
+    );
+    assert_eq!(val(&vars, "JEV_BROWSER"), Some("chrome"));
+    assert_eq!(val(&vars, "WHO"), Some("agent-echo"));
+    // nothing was created on disk
+    assert!(!h.0.join("home/.kith/browsers").exists());
+}
+
+#[test]
+fn a_secret_var_is_never_exported_even_when_an_override_names_it() {
+    let mut t = tbl();
+    t["env"] = json!({"echo": {"jev": {"API_KEY": "override", "OTHER": "ok"}}});
+    let h = home("secret", "jev", &spec(), &t);
+    let vars = run(&h, &[("API_KEY", "launcher-secret")]);
+    assert_eq!(val(&vars, "API_KEY"), None);
+    assert_eq!(val(&vars, "OTHER"), Some("ok"));
+    assert!(!format!("{vars:?}").contains("launcher-secret"));
+}
+
+#[test]
+fn a_reference_value_is_never_exported_or_resolved() {
+    let mut t = tbl();
+    t["env"] = json!({"echo": {"jev": {
+        "R1": "keychain:kith/p1#X", "R2": "op://v/i/f", "R3": "env-file:/f#X", "R4": "env:SECRET_X"}}});
+    let h = home("refs", "jev", &spec(), &t);
+    let vars = run(&h, &[("SECRET_X", "s3cret")]);
+    for k in ["R1", "R2", "R3", "R4"] {
+        assert_eq!(val(&vars, k), None, "{k}");
+    }
+    assert!(!format!("{vars:?}").contains("s3cret"));
+}
+
+#[test]
+fn dollar_vars_expand_only_from_the_fixed_set() {
+    let h = home("expand", "jev", &spec(), &tbl());
+    let vars = run(&h, &[("SECRET_X", "s3cret")]);
+    assert_eq!(val(&vars, "LEAK"), None);
+    assert!(!format!("{vars:?}").contains("s3cret"));
+}
+
+#[test]
+fn needs_without_env_from_exports_nothing() {
+    let h = home("noopt", "", &spec(), &tbl());
+    assert!(run(&h, &[]).is_empty());
+}
+
+#[test]
+fn a_service_not_in_needs_or_not_granted_exports_nothing() {
+    let h = home("notneeded", "jev", &spec(), &tbl());
+    h.write(
+        "kith/agents/echo/role/capabilities.yaml",
+        "needs: []\nenv_from: [jev]\n",
+    );
+    assert!(run(&h, &[]).is_empty());
+    let mut t = tbl();
+    t["grants"] = json!({});
+    let h = home("ungranted", "jev", &spec(), &t);
+    let made = service_env(&h.ctx(), &h.env(), "echo");
+    assert!(made.vars.is_empty());
+    assert_eq!(made.notes.len(), 1);
+}
+
+#[test]
+fn a_guest_launch_exports_nothing() {
+    let h = home("guest", "jev", &spec(), &tbl());
+    let mut env = h.env();
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    assert!(service_env(&h.ctx(), &env, "echo").vars.is_empty());
+}
+
+#[test]
+fn a_name_already_set_is_not_overwritten() {
+    let mut env = Env::from([
+        ("A".to_owned(), "mine".to_owned()),
+        ("E".to_owned(), String::new()),
+    ]);
+    let vars = vec![
+        ("A".to_owned(), "theirs".to_owned()),
+        ("B".to_owned(), "new".to_owned()),
+        ("E".to_owned(), "filled".to_owned()),
+    ];
+    apply(&mut env, vars);
+    assert_eq!(env["A"], "mine");
+    assert_eq!(env["B"], "new");
+    assert_eq!(env["E"], "filled");
+}
