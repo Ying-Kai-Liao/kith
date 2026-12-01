@@ -802,7 +802,18 @@ fn service_names<'a>(method: &str, params: &'a Value) -> Vec<&'a str> {
 /// (a spec that only a row of the database names) is missed, rolled back and asked for on the next round.
 pub(crate) fn first_wants(method: &str, params: &Value, state: Option<&Path>) -> Vec<Want> {
     let mut out = Vec::new();
-    let list = named(params);
+    let mut list = named(params);
+    // A rename looks both folders up (`old`, and `to` as the agent that may already be there).
+    if method == "agents.rename" {
+        for k in ["old", "to"] {
+            if let Some(s) = params.get(k).and_then(Value::as_str)
+                && !s.is_empty()
+                && !list.iter().any(|o| o == s)
+            {
+                list.push(s.to_owned());
+            }
+        }
+    }
     if !list.is_empty() {
         out.push(Want::Agents(list));
     }

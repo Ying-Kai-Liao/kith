@@ -615,6 +615,10 @@ const CORE_CALL_METHODS: &[&str] = &[
     "wake.queueStatus",
     "wake.wait",
     "wake.released",
+    // `kith rename` (`kernel rename`): the owner's rename of an agent and the record read the host follows. Daemon only; no embedded
+    // run, because the rename must never run beside the Python `kith-auth` (the core refuses it unless authority is switched).
+    "agents.rename",
+    "agents.renames",
     // `kith ask` once the asks are the core's (`kernel ask`, kernel/bin/kith-ask forwards there): the ledger's rows. Daemon only,
     // like the wake rows: a core that does not answer is a refusal, nothing is written. `ask.unpark` is here for `--reply`; `ask.revokeEverywhere` is
     // the revoke order's, not here.

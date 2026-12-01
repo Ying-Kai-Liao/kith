@@ -1170,6 +1170,11 @@ pub(super) fn enqueue_turn_with_in(
             t.person
         )));
     }
+    if crate::authority::agents::moving_from(tx, t.agent)? {
+        return Err(Error::Refused(crate::authority::agents::moving_refusal(
+            t.agent,
+        )));
+    }
     tx.execute(
         "INSERT OR IGNORE INTO conversations (id, agent, engine, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
         params![t.conversation, t.agent, t.engine, now],

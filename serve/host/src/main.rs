@@ -43,6 +43,7 @@ mod mcp;
 mod pkg_cmd;
 mod prompter;
 mod remote;
+mod rename_cmd;
 mod rich_card;
 mod routines;
 mod run_outbox;
@@ -573,6 +574,14 @@ enum KernelCmd {
     // kith-wake's own usage errors (exit 2) belong to the verb, so clap must not answer -h.
     #[command(disable_help_flag = true)]
     Wake {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// `kith rename OLD NEW`: a client of the core's `agents.rename` row (the core re-keys every row held under the agent's name and
+    /// records `old -> new`). `kernel/bin/kith` routes `kith rename` here when the program lists the `rename` module.
+    // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
+    #[command(disable_help_flag = true)]
+    Rename {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -1816,6 +1825,9 @@ async fn main() -> Result<()> {
             if let KernelCmd::Wake { args } = cmd {
                 std::process::exit(wake_cmd::main(&args));
             }
+            if let KernelCmd::Rename { args } = cmd {
+                std::process::exit(rename_cmd::main(&args));
+            }
             if let KernelCmd::Ask { kernel, args } = cmd {
                 std::process::exit(ask_cmd::main(kernel, &args));
             }
@@ -1927,6 +1939,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::Threads { .. }
                     | KernelCmd::Lifecycle { .. }
                     | KernelCmd::Wake { .. }
+                    | KernelCmd::Rename { .. }
                     | KernelCmd::Ask { .. }
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
