@@ -14,6 +14,7 @@ fn store() -> Store {
     s
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn put(s: &Store, id: &str, lane: &Lane, kind: EntryKind, data: Value, at: i64) -> Entry {
     s.insert_entry_stamped(id, lane, kind, 1, &data, at, None, None, false).unwrap().0
 }
