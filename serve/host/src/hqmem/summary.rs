@@ -333,6 +333,15 @@ async fn write_now(
             tracing::info!(bot, thread = key, reason = reason.as_str(), "thread summarised");
             if let Some(root) = thread {
                 show_on_row(hub, root, &summary);
+                // The topic takes its title from the summary just written (no model call); a failure costs a title only.
+                if let Err(e) = hub.store.name_thread_from_summary(bot, root, &summary.text) {
+                    tracing::warn!(
+                        bot,
+                        thread = key,
+                        error = format!("{e:#}"),
+                        "couldn't name the topic from the summary"
+                    );
+                }
             }
             // The bot's synced row carries the newest summary (`lastSummary`): refresh it now, not at its next update.
             hub.emit_bot(bot);
