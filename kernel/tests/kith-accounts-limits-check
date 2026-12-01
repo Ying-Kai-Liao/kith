@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# kith-accounts-limits-check: an out mark lasts until the reset the limit message states, and no longer than the evidence
+# (lib/kith_accounts.py limit_reset, out_marks, same_login, account_status, known_ids, rows). The Python half of the Rust
+# core/kernel/src/accounts/limits.rs tests; the chain itself is corpus/accounts-chain.json (chain-reset-*). Throwaway
+# machine folder and HOME: nothing real is touched, and no uuid is ever printed.
+#
+#   kernel/tests/kith-accounts-limits-check
+set -uo pipefail
+
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-accounts-limits-check.XXXXXX")
+T=$(cd "$T" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+export PYTHONPYCACHEPREFIX=$T/pycache PYTHONDONTWRITEBYTECODE=1
+export HOME=$T/home KITH_HOME=$T/kith
+unset KITH_STATE HQ_STATE KITH_MACHINE HQ_MACHINE KITH_PROJECT KITH_PERSON KITH_AGENT CLAUDE_CONFIG_DIR CODEX_HOME HQ_HOME
+export KITH_STATE=$KITH_HOME/state
+M=$KITH_STATE
+mkdir -p "$HOME" "$M/accounts/claude/a" "$M/accounts/claude/twin" "$M/accounts/claude/c" "$M/accounts/claude/school.lock"
+for n in a twin; do printf '{"oauthAccount": {"accountUuid": "uuid-one"}}' > "$M/accounts/claude/$n/.claude.json"; done
+printf '{"oauthAccount": {"accountUuid": "uuid-two"}}' > "$M/accounts/claude/c/.claude.json"
+printf '{"oauthAccount": {"accountUuid": "uuid-one"}}' > "$HOME/.claude.json"   # the default login is the same one too
+printf '{"accounts": ["claude:a", "claude:twin", "claude:c"]}' > "$M/settings.json"
+
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; sed 's/^/     | /' "$T/out" 2>/dev/null | tail -6; fails=$((fails + 1)); fi; }
+# py CODE: runs CODE with kith_accounts as a; prints what it prints
+py() { python3 -I -c "import sys, datetime, zoneinfo; sys.path.insert(0, '$KERNEL/lib'); import kith_accounts as a
+$1" > "$T/out" 2>&1; }
+
+SYD="zoneinfo.ZoneInfo('Australia/Sydney')"
+NOW="int(datetime.datetime(2026, 12, 1, 10, 46, tzinfo=$SYD).timestamp())"
+reset() { py "tz = $SYD
+now = $NOW
+r = a.limit_reset('''$1''', now)
+print(datetime.datetime.fromtimestamp(r, tz).strftime('%Y-%m-%d %H:%M') if r else None)"; cat "$T/out"; }
+
+check "resets 10:50am (zone): today"          "[ \"\$(reset \"You've hit your 5-hour limit · resets 10:50am (Australia/Sydney)\")\" = '2026-12-01 10:50' ]"
+check "resets 10am, passed today: tomorrow"   "[ \"\$(reset 'resets 10am (Australia/Sydney)')\" = '2026-12-02 10:00' ]"
+check "resets 5pm"                            "[ \"\$(reset 'resets 5pm (Australia/Sydney)')\" = '2026-12-01 17:00' ]"
+check "resets Dec 3, 5pm (zone)"              "[ \"\$(reset 'resets Dec 3, 5pm (Australia/Sydney)')\" = '2026-12-03 17:00' ]"
+check "12am is midnight, 12pm is noon"        "[ \"\$(reset 'resets 12am (Australia/Sydney)')\" = '2026-12-02 00:00' ] && [ \"\$(reset 'resets 12pm (Australia/Sydney)')\" = '2026-12-01 12:00' ]"
+check "a named zone beats the local one"      "[ \"\$(reset 'resets 9:00 am (UTC)')\" = '2026-12-01 20:00' ]"
+check "unparseable keeps the default"         "[ \"\$(reset 'usage limit reached')\" = None ] && [ \"\$(reset 'resets 13pm')\" = None ] && [ \"\$(reset 'resets Feb 30, 5pm')\" = None ]"
+
+# out_marks: a newer reading with room lifts a rate_limit mark (a view; the row stays), nothing else does
+marks() { py "
+now = 1900000100
+def st(reason, usage):
+    e = {'out_until': 1900003600, 'reason': reason, 'since': 1900000000}
+    if usage is not None:
+        e['usage'] = usage
+    return {'x': e}
+def reading(at, pct):
+    return {'read_at': at, 'windows': [{'name': 'five_hour', 'percent': pct}, {'name': 'seven_day', 'percent': 32}]}
+print(sorted(a.out_marks(st('rate_limit', None), now)),
+      sorted(a.out_marks(st('rate_limit', reading(1899999000, 64)), now)),
+      sorted(a.out_marks(st('rate_limit', reading(1900000050, 100)), now)),
+      sorted(a.out_marks(st('usage_95', reading(1900000050, 64)), now)),
+      sorted(a.out_marks(st('rate_limit', {'read_at': 1900000050, 'windows': []}), now)),
+      sorted(a.out_marks(st('rate_limit', reading(1900000050, 64)), now)))"; cat "$T/out"; }
+check "evidence: only a newer reading with room lifts a rate_limit mark" "[ \"\$(marks)\" = \"['x'] ['x'] ['x'] ['x'] ['x'] []\" ]"
+
+# twins
+check "same_login: ids of one login are twins, never the uuid in the output" "py \"print(a.same_login('claude:a', 'claude:twin'), a.same_login('claude:a', 'claude:c'), a.same_login('claude', 'claude:a'), a.same_login('claude:a', 'claude:a'), a.same_login('claude:a@sonnet', 'claude:twin'), a.same_login('claude:a', 'claude:gone'))\" && [ \"\$(cat $T/out)\" = 'True False True False False False' ]"
+check "a twin of an out account is out, with its time and reason" "py \"
+s = a.account_status('claude:twin', 'echo', {'claude:a': {'out_until': 1900003600, 'reason': 'rate_limit'}}, deep=False)
+print(s['status'], s['out_until'], s['reason'], s['why'])\" && [ \"\$(cat $T/out)\" = 'out 1900003600 rate_limit out of usage (same login as claude:a)' ]"
+
+# listing: no account for a .lock folder, same_login_as on twins only
+check "a .lock folder is no account; twins say so in the rows" "py \"
+import os
+ids = a.known_ids()
+rows = {r['id']: r for r in a.rows(deep=False, ids=['claude:a', 'claude:twin', 'claude:c'])}
+print('claude:school.lock' in ids, rows['claude:a'].get('same_login_as'), rows['claude:twin'].get('same_login_as'), rows['claude:c'].get('same_login_as'))\" && [ \"\$(cat $T/out)\" = \"False ['claude:twin'] ['claude:a'] None\" ]"
+
+echo
+[ "$fails" = 0 ] && echo "kith-accounts-limits-check: all passed" || { echo "kith-accounts-limits-check: $fails failed"; exit 1; }
