@@ -102,11 +102,13 @@ struct AskPill: Equatable {
         // "Allowed, and remembered for personal: mcp__x__tool" reads "Always allowed · tool", as the prototype's
         // approvals do ("Always allowed", the tool without its server prefix), so the tool name has room to show.
         if d.card != "decision", let colon = said.range(of: ": ") {
-            var tool = String(said[colon.upperBound...])
+            let full = String(said[colon.upperBound...])
+            var tool = full
             if said.contains("remembered") { said = "Always allowed" } else { said = String(said[..<colon.lowerBound]) }
             if tool.hasPrefix("mcp__"), let last = tool.range(of: "__", options: .backwards), last.upperBound < tool.endIndex {
                 tool = String(tool[last.upperBound...])
             }
+            if question == full { question = tool }
             if !tool.isEmpty, !question.contains(tool) { question = question.isEmpty ? tool : "\(tool) · \(question)" }
         }
         return AskPill(answer: said, question: question, ok: fold.ok)
