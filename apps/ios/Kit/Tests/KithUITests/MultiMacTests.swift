@@ -203,7 +203,7 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
         PermissionOption(optionId: "d", name: "Deny", kind: "reject_once"),
     ]
     let twins = PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).cardModel.options
-    #expect(twins.map(\.title) == ["Allow", "Always allow", "This session", "Deny"])
+    #expect(twins.map(\.title) == ["Allow", "Always allow", "Deny", "This session"])
     #expect(Set(twins.map(\.title)).count == twins.count)
 }
 
