@@ -2,6 +2,7 @@
 //! every [`EVERY`] and when the app asks (`syncHqBots`).
 
 use super::Hub;
+use crate::LockExt as _;
 use crate::agent::hq::{self, AgentExt as _, HqAgent};
 use crate::store::BotConfig;
 use anyhow::Result;
@@ -30,11 +31,13 @@ pub struct Synced {
     pub updated: Vec<String>,
     pub hidden: Vec<String>,
     pub unhidden: Vec<String>,
+    /// Agents whose bot couldn't be brought up to date (logged); the rest of the sync went on.
+    pub failed: Vec<String>,
 }
 
 impl Synced {
     pub fn json(&self) -> Value {
-        json!({"created": self.created, "updated": self.updated, "hidden": self.hidden, "unhidden": self.unhidden})
+        json!({"created": self.created, "updated": self.updated, "hidden": self.hidden, "unhidden": self.unhidden, "failed": self.failed})
     }
 }
 
@@ -83,71 +86,10 @@ impl Hub {
         let mut done = Synced::default();
         let rows = self.store.bots()?;
         for agent in agents {
-            // The built-in agent's folder is made when it first runs; its bot is there before that.
-            if agent.is_builtin() && !Path::new(&agent.home).is_dir() {
-                std::fs::create_dir_all(&agent.home)?;
-            }
-            // A row without a name would be a native one: never make one.
-            if agent.name.trim().is_empty() {
-                tracing::warn!("hq agent with no name; no bot");
-                continue;
-            }
-            if !agent.runnable() {
-                tracing::debug!(agent = %agent.name, harness = ?agent.harness, "hq agent is not a Claude agent; no bot");
-                continue;
-            }
-            if !Path::new(&agent.home).is_dir() {
-                tracing::info!(agent = %agent.name, home = %agent.home, "hq agent folder missing; no bot");
-                continue;
-            }
-            // An invitee's chat with the agent is not the agent's own bot.
-            let mine = |b: &&crate::store::BotRow| {
-                b.config.hq_agent.as_deref() == Some(agent.name.as_str()) && b.config.person.is_none()
-            };
-            let Some(row) = rows.iter().find(mine) else {
-                let made = self.create_bot(new_bot(agent))?;
-                // Born with tasks on: the one-time turn-on is done, so a later "off" from the user stays off.
-                if let Some(id) = made["id"].as_str() {
-                    self.store.kv_set(&tasks_key(id), "1")?;
-                }
-                done.created.push(agent.name.clone());
-                continue;
-            };
-            // A bot the user deleted stays deleted.
-            if row.deleted {
-                continue;
-            }
-            let mut patch = serde_json::Map::new();
-            if row.config.description != agent.description {
-                patch.insert("description".into(), agent.description.clone().into());
-            }
-            if row.config.cwd != agent.home {
-                patch.insert("cwd".into(), agent.home.clone().into());
-            }
-            if row.config.builtin != agent.is_builtin() {
-                patch.insert("builtin".into(), agent.is_builtin().into());
-            }
-            // Chats with hq bots auto-thread (a task per burst) like any bot's; older bots were created with it off.
-            if self.store.kv_get(&tasks_key(&row.config.id)).is_none() {
-                if row.config.tasks == Some(false) {
-                    patch.insert("tasks".into(), true.into());
-                }
-                self.store.kv_set(&tasks_key(&row.config.id), "1")?;
-            }
-            let came_back = row.config.hidden && self.store.kv_get(&gone_key(&row.config.id)).is_some();
-            if came_back {
-                patch.insert("hidden".into(), false.into());
-            }
-            if patch.is_empty() {
-                continue;
-            }
-            patch.insert("id".into(), row.config.id.clone().into());
-            self.update_bot(&Value::Object(patch))?;
-            if came_back {
-                self.store.kv_delete(&gone_key(&row.config.id))?;
-                done.unhidden.push(agent.name.clone());
-            } else {
-                done.updated.push(agent.name.clone());
+            // One agent's failure is logged and the rest still sync.
+            if let Err(error) = self.apply_hq_agent(agent, &rows, &mut done) {
+                tracing::warn!(agent = %agent.name, error = format!("{error:#}"), "hq agent not synced");
+                done.failed.push(agent.name.clone());
             }
         }
         for row in &rows {
@@ -156,12 +98,117 @@ impl Hub {
             if listed || row.deleted || row.config.hidden {
                 continue;
             }
-            // A running turn goes on: hiding only takes the bot off the roster.
-            self.store.kv_set(&gone_key(&row.config.id), "1")?;
-            self.update_bot(&json!({"id": row.config.id, "hidden": true}))?;
-            done.hidden.push(name.to_owned());
+            match self.hide_gone_bot(row) {
+                Ok(()) => done.hidden.push(name.to_owned()),
+                Err(error) => {
+                    tracing::warn!(agent = %name, error = format!("{error:#}"), "gone hq bot not hidden");
+                    if !done.failed.iter().any(|f| f == name) {
+                        done.failed.push(name.to_owned());
+                    }
+                }
+            }
         }
         Ok(done)
+    }
+
+    /// Hides a bot whose agent left `hq ls`. Not through `update_bot`: its folder may be gone (the agent was renamed
+    /// or removed), which `validate` refuses for an edit, and a hide must not wait for a folder. A running turn goes
+    /// on: hiding only takes the bot off the roster.
+    fn hide_gone_bot(&self, row: &crate::store::BotRow) -> Result<()> {
+        let id = &row.config.id;
+        self.store.kv_set(&gone_key(id), "1")?;
+        let hidden = (|| -> Result<()> {
+            let mut cfg = row.config.clone();
+            cfg.hidden = true;
+            {
+                let _g = self.emit_lock.locked();
+                self.store.save_bot(&cfg)?;
+            }
+            // Best effort: a bot with no live actor has nothing to tell.
+            let _ = self.send_cmd(id, crate::agent::bot::Cmd::Reconfigure(Box::new(cfg)));
+            self.emit_bot(id);
+            Ok(())
+        })();
+        if hidden.is_err() {
+            // Not hidden, so a later return must not read as "came back".
+            let _ = self.store.kv_delete(&gone_key(id));
+        }
+        hidden
+    }
+
+    fn apply_hq_agent(
+        self: &Arc<Self>,
+        agent: &HqAgent,
+        rows: &[crate::store::BotRow],
+        done: &mut Synced,
+    ) -> Result<()> {
+        // The built-in agent's folder is made when it first runs; its bot is there before that.
+        if agent.is_builtin() && !Path::new(&agent.home).is_dir() {
+            std::fs::create_dir_all(&agent.home)?;
+        }
+        // A row without a name would be a native one: never make one.
+        if agent.name.trim().is_empty() {
+            tracing::warn!("hq agent with no name; no bot");
+            return Ok(());
+        }
+        if !agent.runnable() {
+            tracing::debug!(agent = %agent.name, harness = ?agent.harness, "hq agent is not a Claude agent; no bot");
+            return Ok(());
+        }
+        if !Path::new(&agent.home).is_dir() {
+            tracing::info!(agent = %agent.name, home = %agent.home, "hq agent folder missing; no bot");
+            return Ok(());
+        }
+        // An invitee's chat with the agent is not the agent's own bot.
+        let mine = |b: &&crate::store::BotRow| {
+            b.config.hq_agent.as_deref() == Some(agent.name.as_str()) && b.config.person.is_none()
+        };
+        let Some(row) = rows.iter().find(mine) else {
+            let made = self.create_bot(new_bot(agent))?;
+            // Born with tasks on: the one-time turn-on is done, so a later "off" from the user stays off.
+            if let Some(id) = made["id"].as_str() {
+                self.store.kv_set(&tasks_key(id), "1")?;
+            }
+            done.created.push(agent.name.clone());
+            return Ok(());
+        };
+        // A bot the user deleted stays deleted.
+        if row.deleted {
+            return Ok(());
+        }
+        let mut patch = serde_json::Map::new();
+        if row.config.description != agent.description {
+            patch.insert("description".into(), agent.description.clone().into());
+        }
+        if row.config.cwd != agent.home {
+            patch.insert("cwd".into(), agent.home.clone().into());
+        }
+        if row.config.builtin != agent.is_builtin() {
+            patch.insert("builtin".into(), agent.is_builtin().into());
+        }
+        // Chats with hq bots auto-thread (a task per burst) like any bot's; older bots were created with it off.
+        if self.store.kv_get(&tasks_key(&row.config.id)).is_none() {
+            if row.config.tasks == Some(false) {
+                patch.insert("tasks".into(), true.into());
+            }
+            self.store.kv_set(&tasks_key(&row.config.id), "1")?;
+        }
+        let came_back = row.config.hidden && self.store.kv_get(&gone_key(&row.config.id)).is_some();
+        if came_back {
+            patch.insert("hidden".into(), false.into());
+        }
+        if patch.is_empty() {
+            return Ok(());
+        }
+        patch.insert("id".into(), row.config.id.clone().into());
+        self.update_bot(&Value::Object(patch))?;
+        if came_back {
+            self.store.kv_delete(&gone_key(&row.config.id))?;
+            done.unhidden.push(agent.name.clone());
+        } else {
+            done.updated.push(agent.name.clone());
+        }
+        Ok(())
     }
 }
 
@@ -338,5 +385,49 @@ mod tests {
         let done = hub.apply_hq_agents(&[house, ghost]).unwrap();
         assert_eq!(done, Synced::default());
         assert!(bots(&hub).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_renamed_agent_whose_folder_is_gone_is_hidden_and_the_sync_goes_on() {
+        let (hub, dir) = hub();
+        let old = agent(&dir, "ask-kai", "");
+        hub.apply_hq_agents(std::slice::from_ref(&old)).unwrap();
+        // An invitee's chat with the same agent.
+        let mut person = bots(&hub).remove(0);
+        person.id = "person-bot".into();
+        person.person = Some("tommy".into());
+        hub.store.save_bot(&person).unwrap();
+
+        std::fs::remove_dir_all(&old.home).unwrap();
+        let new = agent(&dir, "whos-kai", "");
+        let done = hub.apply_hq_agents(std::slice::from_ref(&new)).unwrap();
+        assert_eq!(done.created, ["whos-kai"]);
+        assert_eq!(done.hidden, ["ask-kai", "ask-kai"], "the owner's bot and the person's");
+        assert_eq!(done.failed, Vec::<String>::new());
+        let hidden: Vec<_> = bots(&hub).into_iter().filter(|b| b.hidden).collect();
+        assert_eq!(hidden.len(), 2);
+        assert!(hidden.iter().all(|b| hub.store.kv_get(&gone_key(&b.id)).is_some()));
+        // Nothing left to hide: the next sync is quiet.
+        assert_eq!(hub.apply_hq_agents(std::slice::from_ref(&new)).unwrap(), Synced::default());
+    }
+
+    #[tokio::test]
+    async fn one_agent_failing_does_not_stop_the_others() {
+        let (hub, dir) = hub();
+        let (bad, good) = (agent(&dir, "bad", "old"), agent(&dir, "good", "old"));
+        hub.apply_hq_agents(&[bad.clone(), good.clone()]).unwrap();
+        // A stored row no edit can pass (`validate` refuses its project id).
+        let mut row = bots(&hub).into_iter().find(|b| b.name == "bad").unwrap();
+        row.project = Some("Not A Project".into());
+        hub.store.save_bot(&row).unwrap();
+
+        let fresh = agent(&dir, "fresh", "");
+        let (mut bad, mut good) = (bad, good);
+        bad.description = "new".into();
+        good.description = "new".into();
+        let done = hub.apply_hq_agents(&[bad, good, fresh]).unwrap();
+        assert_eq!(done.failed, ["bad"]);
+        assert_eq!(done.updated, ["good"]);
+        assert_eq!(done.created, ["fresh"]);
     }
 }
