@@ -37,7 +37,7 @@ mod hook_keys_tests;
 mod hooks;
 #[cfg(all(test, unix))]
 mod hooks_tests;
-mod running;
+pub(crate) mod running;
 #[cfg(unix)]
 mod sync;
 // The import it is tested with is Unix-only for now (like the authority one).

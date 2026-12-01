@@ -1121,3 +1121,153 @@ fn a_verb_reads_the_state_once_so_a_second_read_cannot_show_every_account_ready(
     // the flaky source itself would have said "nothing is out" on the second read
     assert!(src.accounts(&h.machine()).is_empty());
 }
+
+/// Two folders signed in as one Anthropic login, one as another (the uuid only needs to compare).
+fn logins(h: &Home, same: &[&str], other: &[&str]) {
+    for (names, uuid) in [(same, "uuid-one"), (other, "uuid-two")] {
+        for n in names {
+            std::fs::write(
+                h.account("claude", n).join(".claude.json"),
+                format!(r#"{{"oauthAccount": {{"accountUuid": "{uuid}"}}}}"#),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_same_login_under_two_ids_is_out_together_and_says_so() {
+    let h = Home::new("twins");
+    h.agent("echo", "claude");
+    logins(&h, &["a", "twin"], &["c"]);
+    h.account("claude", "school.lock"); // the lock folder Claude Code keeps beside a config dir
+    h.settings(r#"{"accounts": ["claude:a", "claude:twin", "claude:c"]}"#);
+    h.put_state(r#"{"accounts": {"claude:a": {"out_until": 1900000500, "reason": "rate_limit", "since": 1900000000}}}"#);
+    let mut fake = Fake::new();
+    fake.login(&[
+        h.account_dir("claude", "a"),
+        h.account_dir("claude", "twin"),
+        h.account_dir("claude", "c"),
+    ]);
+    let p = picked(&h, &fake, "echo", true, 1_900_000_100.0);
+    assert_eq!(p.candidates, ["claude:c"]);
+    let twin = p.skipped.iter().find(|s| s.id == "claude:twin").unwrap();
+    assert_eq!(twin.status.status, "out");
+    assert_eq!(twin.status.out_until, Some(1_900_000_500));
+    assert_eq!(
+        twin.status.why.as_deref(),
+        Some("out of usage (same login as claude:a)")
+    );
+    // the list says which ids are one login, never the uuid, and has no account for the lock folder
+    let ctx = h.ctx(&fake);
+    let s = settings::read(&ctx);
+    let rows = rows_from(&ctx, &s, "echo", true, 1_900_000_100.0, &FileState);
+    let ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert!(!ids.contains(&"claude:school.lock"), "{ids:?}");
+    let of = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(
+        of("claude:a")["same_login_as"],
+        serde_json::json!(["claude:twin"])
+    );
+    assert_eq!(
+        of("claude:twin")["same_login_as"],
+        serde_json::json!(["claude:a"])
+    );
+    assert!(of("claude:c").get("same_login_as").is_none());
+    assert!(!serde_json::to_string(&rows).unwrap().contains("uuid-"));
+    // a model of its own, or a folder with no login file, is never a twin
+    assert_eq!(limits::login_uuid(&ctx, "claude:a@sonnet"), None);
+    assert_eq!(limits::login_uuid(&ctx, "claude:nobody"), None);
+}
+
+#[test]
+fn a_newer_reading_with_room_lifts_a_rate_limit_mark_in_pick_and_the_list() {
+    let h = Home::new("evidence");
+    h.agent("echo", "claude");
+    let a = h.account("claude", "a");
+    h.settings(r#"{"accounts": ["claude:a"]}"#);
+    let mut fake = Fake::new();
+    fake.login(&[a]);
+    let mark = |usage: &str, reason: &str| {
+        h.put_state(&format!(
+            r#"{{"accounts": {{"claude:a": {{"out_until": 1900003600, "reason": "{reason}", "since": 1900000000{usage}}}}}}}"#
+        ));
+    };
+    let out_now = || picked(&h, &fake, "echo", true, 1_900_000_100.0).all_out;
+    let reading = |at: i64, pct: i64| {
+        format!(
+            r#", "usage": {{"read_at": {at}, "windows": [{{"name": "five_hour", "percent": {pct}}}, {{"name": "seven_day", "percent": 32}}]}}"#
+        )
+    };
+    mark("", "rate_limit");
+    assert!(out_now(), "no reading: out");
+    mark(&reading(1_899_999_000, 64), "rate_limit");
+    assert!(out_now(), "a reading older than the mark: out");
+    mark(&reading(1_900_000_050, 100), "rate_limit");
+    assert!(out_now(), "a full window: out");
+    mark(&reading(1_900_000_050, 64), "usage_95");
+    assert!(out_now(), "another reason is not lifted by a reading");
+    mark(&reading(1_900_000_050, 64), "rate_limit");
+    assert!(!out_now(), "a newer reading with room: ready");
+    let ctx = h.ctx(&fake);
+    let s = settings::read(&ctx);
+    let rows = rows_from(&ctx, &s, "", true, 1_900_000_100.0, &FileState);
+    assert_eq!(rows[0]["status"], "ready");
+    // a view only: the stored mark stays
+    assert_eq!(
+        h.state()["accounts"]["claude:a"]["out_until"],
+        1_900_003_600
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_limit_message_marks_the_account_out_until_its_reset_and_the_chain_skips_its_twin() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let h = Home::new("chain-reset");
+    let md = h.agent("echo", "claude");
+    logins(&h, &["a", "b"], &["c"]);
+    h.settings(r#"{"accounts": ["claude:a", "claude:b", "claude:c"]}"#);
+    let mut fake = Fake::new();
+    fake.login(&[
+        h.account_dir("claude", "a"),
+        h.account_dir("claude", "b"),
+        h.account_dir("claude", "c"),
+    ]);
+    let kith = h.dir.join("fakekith");
+    std::fs::write(
+        &kith,
+        "#!/bin/sh\ncase \" $* \" in *\" --account claude:c \"*) echo ran-c; exit 0;; esac\necho \"You've hit your 5-hour limit · resets 10:50am (UTC)\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&kith, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ctx = h.ctx(&fake);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = chain::run(&ctx, "echo", &md, &kith, &[], &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(
+        (code, String::from_utf8(out).unwrap().as_str()),
+        (0, "ran-c\n"),
+        "{err}"
+    );
+    assert!(
+        err.contains("claude:a is out of usage; moving to claude:c"),
+        "{err}"
+    );
+    let st = h.state();
+    let until = st["accounts"]["claude:a"]["out_until"].as_i64().unwrap();
+    let now = change::now_secs();
+    assert!(
+        now < until && until <= now + 86_400,
+        "until {until}, now {now}"
+    );
+    assert_eq!(until % 60, 0, "a reset on the minute, not the default hour");
+    assert_eq!(
+        Some(until),
+        limits::limit_reset("resets 10:50am (UTC)", now)
+    );
+    assert!(
+        st["accounts"].get("claude:b").is_none(),
+        "the twin was never tried: {st}"
+    );
+}

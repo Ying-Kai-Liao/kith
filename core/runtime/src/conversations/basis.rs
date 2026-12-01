@@ -371,6 +371,9 @@ fn create_room_conversation(
             "room {room} already has conversation {other} for {agent} at join epoch {join_epoch}; a second one is refused"
         )));
     }
+    if crate::authority::agents::moving_from(tx, agent)? {
+        return Err(refused(&crate::authority::agents::moving_refusal(agent)));
+    }
     tx.execute(
         "INSERT INTO conversations (id, agent, engine, room, join_epoch, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",

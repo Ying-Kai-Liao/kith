@@ -547,6 +547,15 @@ impl Shared {
             self.served.fetch_add(1, Ordering::SeqCst);
             return Ok(answer);
         }
+        // An agent's rename (P1 of the agent-rename design): a claim transaction over the authority tables and the rows
+        // keyed by the name. The record it leaves is what the folder mover and the host follow.
+        if crate::authority::agents::serves(method) {
+            let answer = self.with_packages(method, params, || {
+                self.with_core(|c| crate::authority::agents::call(c, method, params))
+            })?;
+            self.served.fetch_add(1, Ordering::SeqCst);
+            return Ok(answer);
+        }
         // The owner's authority writes are claim transactions too (M2-2).
         {
             if crate::authority::call::serves(method) {

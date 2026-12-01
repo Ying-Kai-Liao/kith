@@ -108,7 +108,7 @@ s = a.read_state()
 assert s['codex:b']['out_until'] == $FAR, s
 assert 'out_until' not in s['claude:work'], s
 a.record_started('claude')
-a.mark_out('claude', until=$FAR, reason='rate_limit')
+a.mark_out('claude', until=$FAR, reason='manual')
 assert a.read_state()['claude']['last_started'] > 1000000000
 assert a.read_state()['claude']['out_until'] == $FAR" > "$T/out" 2>&1
 check "kith_accounts.py read_state/record_started/mark_out go through the core" "[ \$? = 0 ]"
@@ -133,6 +133,7 @@ KITH_BIN=$T/bin/kith-old KITH_CORE=python "$KITH" account list > "$T/out" 2>&1
 check "KITH_CORE=python is refused once the module moved" "grep -q 'has moved to the core' '$T/out'"
 
 # 5. Rollback: the file again, with the marks made after the step.
+# (claude's mark above is a manual one: a rate_limit mark stops counting once a newer usage reading, the 9% written above, proves room.)
 "$REAL" kernel cutover rollback accounts > "$T/out" 2>&1
 check "rollback writes state.json back" "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d[\"accounts\"]; assert a[\"codex:b\"][\"out_until\"]==$FAR and a[\"claude\"][\"last_started\"]>1000000000, d' '$S'"
 KITH_BIN=$W "$KITH" account list --json > "$T/out" 2>&1

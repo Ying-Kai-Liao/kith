@@ -33,6 +33,8 @@ pub mod procstart;
 pub mod project;
 // Unix only in the module list below: the hook is written into a unix launch's settings.
 pub mod readfence;
+// `kith rename`: a thin client of the core's `agents.rename` row, not Unix-only.
+pub mod rename;
 pub mod room_ledger;
 pub mod schedule;
 // Unix only, whole: the access decision runs `kith-auth`, reads the password database and writes auth.json with modes. Windows
@@ -94,6 +96,8 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         // `kernel project-id` answers a guest run (the run-socket client, project/guest.rs); the stub bin/project-id needs it.
         "project-guest",
         "readfence",
+        // `kernel rename OLD NEW`: `kith rename` as a client of the core's `agents.rename` row.
+        "rename",
         "room-ledger",
         // `kernel launch AGENT --exec --kernel K --turn N --claim C`: the core's turn of a cron job, its spec on stdin; the launch attaches
         // the claim before the engine. Listed only by a program whose `launch --exec` takes the flags (the host checks it).
@@ -137,6 +141,7 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "permit",
         "pkg",
         "project",
+        "rename",
         "room-ledger",
         "settings",
         "wake",
@@ -165,7 +170,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","launch","launch-exec","launch-exec-term","lifecycle","paths","permit","permit-feed","pkg","project","project-guest","readfence","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","launch","launch-exec","launch-exec-term","lifecycle","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }

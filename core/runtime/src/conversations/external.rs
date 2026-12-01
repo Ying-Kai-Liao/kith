@@ -204,6 +204,11 @@ fn know_in(
         None if agent.is_empty() => Err(bad(&format!(
             "agent is required for {conversation}, which the core does not know yet"
         ))),
+        // A rename of the agent is under way: its folder is on its way to the new name (`authority::agents`).
+        None if crate::authority::agents::moving_from(tx, agent)? => Ok(Some(json!({
+            "refused": "moving",
+            "why": crate::authority::agents::moving_refusal(agent),
+        }))),
         None => {
             tx.execute(
                 "INSERT INTO conversations (id, agent, engine, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
