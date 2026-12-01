@@ -171,6 +171,17 @@ func until(_ condition: @MainActor () async -> Bool) async -> Bool {
     return false
 }
 
+/// Like `until`, for waits that end on the store's own timers: the bound is only a backstop for a hang, past the store's
+/// 20 s action patience, since the store settles every tap itself (a result or `lastError`).
+@MainActor
+func untilSettled(_ condition: @MainActor () async -> Bool) async -> Bool {
+    for _ in 0..<3000 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+}
+
 private func botEvent(_ id: String, name: String, rev: Int) -> String {
     #"{"type":"bot","bot":{"id":"\#(id)","name":"\#(name)","rev":\#(rev),"lastAt":\#(rev)}}"#
 }
@@ -590,11 +601,18 @@ extension FakeRemote {
     }
     defer { store.retire() }
     store.setActive(true)
-    #expect(await until { store.connection == .offline("Can't reach") })
+    // The failure reaches the store at once but is only shown after `initialConnectionGrace` (a wall-clock timer), so
+    // the test waits for the store to have taken it (held), not for the timer: under a loaded runner the 2 s poll
+    // raced that timer. The tap then waits the grace out inside `ready`, whose own patience is the bound.
+    #expect(await until { store.heldDrop == .offline("Can't reach") || store.connection == .offline("Can't reach") })
     store.stop("b1")
-    #expect(await until { await up.subscribed })
+    // `stop` either reconnects (a second link is made and subscribed) or gives up with an error: wait for either.
+    #expect(await untilSettled { await up.subscribed || store.lastError != nil })
+    #expect(store.lastError == nil)
+    #expect(made == 2)
     await up.emit(botEvent("b1", name: "Bot", rev: 1))
-    #expect(await until { await up.calls.contains("stop") })
+    #expect(await untilSettled { await up.calls.contains("stop") || store.lastError != nil })
+    #expect(await up.calls.contains("stop"))
     #expect(store.lastError == nil)
 }
 
