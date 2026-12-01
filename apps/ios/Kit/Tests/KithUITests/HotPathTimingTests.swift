@@ -154,7 +154,8 @@ func longMarkdown(_ chars: Int) -> String {
 /// A scroll back over rows already seen must not parse their markdown again.
 @Test func theSameMarkdownIsParsedOnce() {
     // Unique text, so a parallel test's own markdown never lands in the same cache entries.
-    let source = "unique \(UUID().uuidString)\n\n" + longMarkdown(20_000)
+    let id = UUID().uuidString
+    let source = "unique \(id)\n\n" + longMarkdown(20_000)
     var parses = 0
     let counted: (String) -> [MarkdownBlocks.Block] = { parses += 1; return MarkdownBlocks.parse($0) }
     let first = time("MarkdownCache.blocks first (parse)", runs: 1) { _ = MarkdownCache.blocks(source, parse: counted) }
@@ -166,7 +167,7 @@ func longMarkdown(_ chars: Int) -> String {
     var inlines = 0
     let countedInline: (String) -> AttributedString = { inlines += 1; return AttributedString($0) }
     _ = time("MarkdownCache.inline all paragraphs (first pass parses, the rest hit)", runs: 5) {
-        for t in paragraphs { _ = MarkdownCache.inline("u\(source.count)" + t, parse: countedInline) }
+        for t in paragraphs { _ = MarkdownCache.inline("u\(id)" + t, parse: countedInline) }
     }
     // Five passes over the paragraphs parsed each distinct one once.
     #expect(inlines == Set(paragraphs).count)
