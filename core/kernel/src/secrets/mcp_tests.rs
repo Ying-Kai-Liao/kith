@@ -389,3 +389,44 @@ fn an_op_reference_is_read_by_op_with_the_service_account_token() {
         );
     }
 }
+
+#[test]
+fn a_secret_var_in_an_argument_stays_as_written_whatever_the_run_has() {
+    let (h, mut env) = home("keeps-var");
+    h.service(
+        "svca",
+        &json!({
+            "kind": "mcp", "secrets": ["TOKEN"],
+            "mcp": {"command": "npx", "args": ["--token", "${TOKEN}", "$TOKEN", "--who", "$KITH_AGENT"], "env": {}}
+        }),
+    );
+    env.insert("TOKEN".to_owned(), "env-leak".to_owned());
+    let (text, _) = config(&h, &env, &Starter::Script);
+    assert!(!text.contains("env-leak"), "{text}");
+    assert!(
+        text.contains("\"--token\", \"${TOKEN}\", \"$TOKEN\", \"--who\", \"echo\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_cut_person_s_grant_is_left_out_and_an_undo_brings_it_back() {
+    let (h, mut env) = home("cut");
+    let mut t = tables();
+    t["grants"]["echo@sam"] = json!({"svca": "p1"});
+    t["people"]["sam"]["revoked"] = json!(true);
+    h.tables(&t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    assert_eq!(made.config, json!({"mcpServers": {}}));
+    assert_eq!(
+        made.notes,
+        ["kith: echo: svca left out this run: sam's access was removed"]
+    );
+    t["people"]["sam"]["revoked"] = json!(false);
+    h.tables(&t);
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    assert!(made.config["mcpServers"]["svca"].is_object());
+}

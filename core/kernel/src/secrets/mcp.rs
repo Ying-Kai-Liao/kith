@@ -161,7 +161,16 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
         }
         let mcp = get(&spec, "mcp");
         let mut start = vec![Value::String(mcp_command(&c.kernel, &spec)?)];
-        start.extend(arr(get(mcp, "args")).iter().map(|a| s.expand(a)));
+        // ${SECRET} stays as written: exec fills it at spawn
+        let keep: Vec<String> = arr(get(&s.service(&svc, Some(agent))?, "secrets"))
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        start.extend(
+            arr(get(mcp, "args"))
+                .iter()
+                .map(|a| s.expand_keep(a, &keep)),
+        );
         servers.insert(
             svc.clone(),
             server(c, starter, agent, &svc, &start, server_env),
