@@ -26,7 +26,7 @@
 //! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized".
 //!
 //! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"?, "fold"?, "pr"?}`)
-//! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token only; the
+//! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
 //! author is the token's agent and the chat comes from its session, neither from the request.
 //!
 //! `consumeOnce` (`{"token", "method": "consumeOnce", "tool", "input"}`) is the owner run's `PreToolUse` hook using up the
@@ -104,6 +104,9 @@ pub struct RunIdentity {
     /// every one of them may see: `kith recall` for it gets them as `KITH_ROOM_MEMBERS` (`run_kernel`), never from a
     /// request. Empty for everyone else's.
     pub members: Vec<String>,
+    /// A room person's run: the room message the turn answers (`feed_post` points the post at it), fixed when the token
+    /// is minted, never taken from a request. `None` for everyone else's.
+    pub trigger: Option<String>,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -390,6 +393,7 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             project: None,
             reply,
             members: Vec::new(),
+            trigger: None,
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -555,7 +559,7 @@ pub fn grant_for(
     session: &str,
     project: Option<&str>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
-    grant_via_core(person, agent, room, &[], session, project)
+    grant_via_core(person, agent, room, &[], None, session, project)
 }
 
 /// [`grant_for`] for async code: minting asks the core and may wait for it, so it runs on a blocking thread.
@@ -580,11 +584,12 @@ pub(crate) fn grant_via_core(
     agent: &str,
     room: Option<&str>,
     members: &[String],
+    trigger: Option<&str>,
     session: &str,
     project: Option<&str>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
     let conversation = session_of(person, session);
-    let who = crate::core_front::RunWho { person, agent, conversation: &conversation, room, project, members };
+    let who = crate::core_front::RunWho { person, agent, conversation: &conversation, room, project, members, trigger };
     match crate::core_front::mint_run(&who) {
         crate::core_front::Minted::Run(run) => {
             let grant = RunGrant::from_core(run);
@@ -616,6 +621,7 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         project: None,
         reply,
         members: Vec::new(),
+        trigger: None,
     }
 }
 
@@ -651,7 +657,15 @@ pub fn grant_for_env(
             }
             _ => Vec::new(),
         };
-        grant_via_core(&person, agent, get("KITH_ROOM").as_deref(), &members, session, get("KITH_PROJECT").as_deref())?
+        grant_via_core(
+            &person,
+            agent,
+            get("KITH_ROOM").as_deref(),
+            &members,
+            None,
+            session,
+            get("KITH_PROJECT").as_deref(),
+        )?
     } else {
         owner_ask_grant(agent, session, reply)?
     };
@@ -739,6 +753,15 @@ impl Response {
         };
         format!("{v}\n")
     }
+}
+
+/// Whether the token is a room person's run: a guest token of a room turn, minted by the core for a room person's id, with a
+/// room and the people the turn is for. Nothing else of a guest's is one.
+fn is_room_run(identity: &RunIdentity) -> bool {
+    identity.scope == TokenScope::Guest
+        && identity.room.is_some()
+        && !identity.members.is_empty()
+        && crate::chat::room_turn::is_room_person(&identity.person)
 }
 
 /// What a request is allowed to do: the identity (from the token alone) and the card or access call it makes.
@@ -875,8 +898,10 @@ pub fn authorize_with(
             Ok(Authorized { identity, ask: None, access: Some(call) })
         }
         "feedPost" => {
-            // The Feed is the owner's: a guest's run never posts, and it is not told why (as for `requestSecret`).
-            if identity.scope != TokenScope::OwnerAsk {
+            // The Feed is the owner's: a guest's run never posts, and it is not told why (as for `requestSecret`). The one
+            // guest that may is a room person's run (a turn of a group room with people in it): its post is the room's,
+            // by the token (`feed::agent_post`), and an invitee's own run or a bot guest's still gets nothing.
+            if identity.scope != TokenScope::OwnerAsk && !is_room_run(&identity) {
                 return Err(Response::refused("not authorized"));
             }
             let mut post = serde_json::Map::new();
@@ -1230,6 +1255,7 @@ mod tests {
             project: Some("alpha".into()),
             reply: None,
             members: Vec::new(),
+            trigger: None,
         }
     }
 
@@ -1686,6 +1712,62 @@ mod tests {
         g.bind_local(6);
         let guest = json!({"token": g.token, "method": "feedPost", "kind": "k", "title": "t"});
         assert_eq!(authorize(&t, guest.to_string().as_bytes(), peer(6)), Err(Response::refused("not authorized")));
+    }
+
+    #[test]
+    fn a_room_person_run_may_post_and_nothing_of_the_request_names_where() {
+        let t = open_table();
+        let room_id = |person: &str, members: &[&str]| RunIdentity {
+            room: Some("grp1".into()),
+            members: members.iter().map(|m| (*m).to_owned()).collect(),
+            trigger: Some("e-1".into()),
+            ..id(person)
+        };
+        let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
+        g.bind_local(6);
+        let line = json!({"token": g.token, "method": "feedPost", "kind": "number", "title": "Cut", "line": "ready",
+                          "agent": "other", "chat": "grp2", "room": "grp2", "entry": "e-9", "trigger": "e-9"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(6)).unwrap();
+        assert_eq!(job.identity.agent, "echo", "the author is the token's");
+        assert_eq!(job.identity.room.as_deref(), Some("grp1"), "the room is the token's");
+        assert_eq!(job.identity.trigger.as_deref(), Some("e-1"), "the source message is the token's");
+        assert_eq!(
+            job.access,
+            Some(AccessCall::Post(json!({"kind": "number", "title": "Cut", "line": "ready"}))),
+            "the request's agent, chat, room and entry are dropped"
+        );
+        // An invitee's own run, a room-shaped token with nobody it is for, and a room person without a room are refused.
+        let refused: [(&str, &[&str], Option<&str>); 3] =
+            [("sam", &["ann"], Some("grp1")), ("room-grp1-9", &[], Some("grp1")), ("room-grp1-9", &["ann"], None)];
+        for (i, (person, members, room)) in refused.into_iter().enumerate() {
+            let mut who = room_id(person, members);
+            who.room = room.map(str::to_owned);
+            who.run_id = format!("r-{i}");
+            let g = RunGrant::issue(&t, who).unwrap();
+            g.bind_local(7);
+            let line = json!({"token": g.token, "method": "feedPost", "kind": "k", "title": "t"});
+            assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(7)), Err(Response::refused("not authorized")));
+        }
+    }
+
+    #[test]
+    fn a_room_person_run_gets_no_other_owner_method() {
+        let t = open_table();
+        let who = RunIdentity {
+            room: Some("grp1".into()),
+            members: vec!["ann".into()],
+            trigger: Some("e-1".into()),
+            ..id("room-grp1-9")
+        };
+        let g = RunGrant::issue(&t, who).unwrap();
+        g.bind_local(8);
+        for line in [
+            json!({"token": g.token, "method": "requestSecret", "service": "github", "purpose": "x"}),
+            json!({"token": g.token, "method": "consumeOnce", "tool": "Bash", "input": {}}),
+            json!({"token": g.token, "method": "cardsHistory"}),
+        ] {
+            assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(8)), Err(Response::refused("not authorized")));
+        }
     }
 
     #[test]

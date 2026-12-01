@@ -39,6 +39,7 @@ fn guest(person: &str, session: &str) -> RunIdentity {
         project: None,
         reply: None,
         members: Vec::new(),
+        trigger: None,
     }
 }
 
