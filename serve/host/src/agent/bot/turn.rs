@@ -15,6 +15,10 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+/// Said when the provider throttled a turn (Claude `rate_limit` with no rejected limit): not a spent plan.
+const THROTTLED: &str =
+    "Claude is rate-limiting requests right now (the account is not out of usage). Try again in a minute.";
+
 impl Actor {
     /// The group room the current turn is in: memory loads for that room (a bot's own chat and threads are none).
     pub(super) fn memory_room(&self) -> Option<String> {
@@ -532,6 +536,8 @@ impl Actor {
                 if let Some(text) = self.exhausted.take() {
                     // Every account for this agent is out of usage: say who and until when, not the adapter's error.
                     self.notice(&text, NoticeStyle::Info);
+                } else if self.throttle(done) {
+                    self.notice(THROTTLED, NoticeStyle::Info);
                 } else if !self.invite_sign_in(e) {
                     let detail = tail.map(|t| format!("\n\n{}", acp::truncate(&t, 1200))).unwrap_or_default();
                     self.notice(&format!("The agent failed: {e}{detail}"), NoticeStyle::Error);

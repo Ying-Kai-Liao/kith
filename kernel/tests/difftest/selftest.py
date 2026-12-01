@@ -214,6 +214,18 @@ class SelfTest(unittest.TestCase):
             n = D.Normalizer(Path(t))
         self.assertEqual(n.text(f"'{old}/bin/kith' {os.path.realpath(old)}/lib/x"), "<KERNEL>/bin/kith <KERNEL>/lib/x")
 
+    def test_session_date_is_masked_so_a_midnight_straddle_is_not_a_difference(self):
+        # The two sides of a launch run a moment apart; across 00:00 UTC they print two days in the session tag.
+        with tempfile.TemporaryDirectory() as t:
+            n = D.Normalizer(Path(t))
+        a = n.text('<session cwd=\\"/h\\" date=\\"2026-11-30\\" person=\\"sam\\"/>')
+        b = n.text('<session cwd=\\"/h\\" date=\\"2026-12-01\\" person=\\"sam\\"/>')
+        self.assertEqual(a, b)
+        self.assertIn('date=\\"<DATE>\\"', a)
+        self.assertEqual(n.text('date="2026-11-30"'), 'date="<DATE>"')
+        # only the attribute: a date elsewhere in a record is not touched here
+        self.assertEqual(n.text('born 2026-11-30 here'), 'born 2026-11-30 here')
+
     def test_kernel_path_is_unquoted_whatever_the_checkout_path_is(self):
         # A checkout path with a space is shlex-quoted into a command line; the record must read the same without one.
         with tempfile.TemporaryDirectory() as t:

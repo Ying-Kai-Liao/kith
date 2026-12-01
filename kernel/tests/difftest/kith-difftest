@@ -81,6 +81,9 @@ GIT_NOISE = [r'/\.git/(index|objects/|hooks/|config$)']
 
 # What changes between two runs of the same line and means nothing. Order matters: longest shapes first.
 GENERIC = [
+    # The session tag's `date="YYYY-MM-DD"` is the day the launch ran. The two sides run a moment apart, so a pair that
+    # straddles midnight UTC (CI runs on UTC) holds two days; the attribute's shape is still compared, the day is not.
+    (r'(\bdate=(?:\\)*")\d{4}-\d\d-\d\d', r'\1<DATE>'),
     (r'\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?', '<TS>'),
     (r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b', '<UUID>'),
     (r'\b[0-9a-f]{40}\b', '<SHA>'),

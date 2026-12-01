@@ -63,7 +63,7 @@ impl Setup {
 
     /// `account` (`primary`, `claude:work`…) fails its next prompts like this.
     fn limit(&self, account: &str, resets_in: i64) {
-        let limit = json!({"kind": "rate_limit", "resetsAt": now() + resets_in, "via": "error"});
+        let limit = json!({"kind": "rate_limit", "resetsAt": now() + resets_in, "via": "both"});
         std::fs::write(self.home.join("limits.json"), json!({ account: limit }).to_string()).unwrap();
     }
 
