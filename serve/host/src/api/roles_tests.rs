@@ -1098,9 +1098,34 @@ async fn the_mirror_waits_for_the_lock_of_an_access_change() {
     tokio::time::timeout(Duration::from_secs(10), mirror).await.unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn a_stdio_start_makes_no_registry_call() {
+    use crate::market::{Connector, save_connectors};
+    let r = Rig::new().await;
+    let c = Connector {
+        id: "github".into(),
+        name: "GitHub".into(),
+        description: String::new(),
+        registry_name: Some("io.github.github/github-mcp-server".into()),
+        command: Some("npx".into()),
+        args: vec!["-y".into(), "github-mcp@1.0.0".into()],
+        env: [("TOKEN".to_string(), "x".to_string())].into(),
+        url: None,
+        headers: std::collections::BTreeMap::default(),
+        oauth: None,
+        track: crate::market::Track::default(),
+    };
+    save_connectors(&r.hub.store, &[c]).unwrap();
+    // A lookup now panics; the start must still answer, from the row alone.
+    crate::market::registry_no_lookups(true);
+    let out = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "github"})).await;
+    crate::market::registry_no_lookups(false);
+    assert_eq!(out.unwrap()["args"], json!(["-y", "github-mcp@1.0.0"]));
+}
+
 #[test]
 fn update_connector_is_the_owners_not_a_members_or_a_bots() {
-    for m in ["updateConnector", "removeConnector"] {
+    for m in ["updateConnector", "removeConnector", "rollbackConnector"] {
         assert!(!roles::member_may(m), "{m} is the owner's");
         assert!(!roles::bot_may(m), "{m} is not for bot guests");
     }

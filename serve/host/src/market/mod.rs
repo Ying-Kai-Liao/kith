@@ -34,6 +34,7 @@ mod registry;
 mod skills;
 mod template;
 mod updates;
+pub use updates::Track;
 
 pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors};
 pub use registry::{browse_connectors, connector_info, refresh_first_page};
@@ -42,7 +43,13 @@ pub use skills::{
     slash_command, turn_on_installed_once,
 };
 
-pub use updates::{automatic_loop, refresh_connector, update_connector};
+/// Test switch: while on, a registry lookup on this thread panics.
+#[cfg(test)]
+pub fn registry_no_lookups(on: bool) {
+    registry::NO_LOOKUPS.set(on);
+}
+
+pub use updates::{automatic_loop, rollback_connector, update_connector};
 
 use crate::LockExt;
 use anyhow::{Result, bail};
@@ -86,6 +93,9 @@ pub struct Connector {
     /// Remote servers that want sign-in; see `oauth`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<oauth::OAuth>,
+    /// What the update loop knows about this row's version; rows from before it load as empty.
+    #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
+    pub track: Track,
 }
 
 impl Connector {
@@ -261,6 +271,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");
         c.command = None;
