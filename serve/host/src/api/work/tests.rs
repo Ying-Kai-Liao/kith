@@ -114,20 +114,21 @@ fn an_ask_older_than_three_days_is_stale_and_not_the_owners_turn() {
 }
 
 #[test]
-fn only_topics_the_owner_wrote_in_are_listed_and_the_rest_are_counted() {
+fn every_topic_but_small_is_listed_and_small_ones_are_counted() {
     let f = Fixture::new();
     f.chat("dev", None, None);
     f.say("dev", None, "app", EntryKind::User, "mine", NOW - HOUR);
-    // A manager's thread the owner never wrote in, and a small chat.
+    // A manager's thread the owner never wrote in (listed), and a small chat (counted only).
     let run = f.say("dev", None, "manager", EntryKind::User, "build it", NOW - HOUR);
     f.say("dev", Some(&run), "", EntryKind::Agent, "built", NOW - HOUR);
     let chat = f.say("dev", None, "app", EntryKind::User, "hi", NOW - HOUR);
     let small = f.hub.store.entry(&chat).unwrap().topic_id.unwrap();
     f.hub.store.exec_for_test(&format!("UPDATE topics SET kind = 'small' WHERE id = '{small}'"));
     let out = f.items(&json!({}));
-    assert_eq!(out["counts"], json!({"agentRunsWithoutYou": 1, "smallChats": 1}));
-    assert_eq!(out["sections"][0]["topics"].as_array().unwrap().len(), 1);
-    assert_eq!(out["sections"][0]["topics"][0]["kaiCount"], 1);
+    assert_eq!(out["counts"], json!({"agentRunsWithoutYou": 0, "smallChats": 1}));
+    let topics = out["sections"][0]["topics"].as_array().unwrap();
+    assert_eq!(topics.len(), 2);
+    assert!(topics.iter().any(|t| t["kaiCount"] == 1), "the owner's own topic keeps its kaiCount");
 }
 
 #[test]
