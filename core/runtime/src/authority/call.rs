@@ -177,7 +177,7 @@ pub(crate) fn ctx_from(folders: &kith_kernel::paths::Paths, kernel: PathBuf) -> 
     }
 }
 
-fn life_of(core: &Core, params: &Value) -> Result<Life> {
+pub(super) fn life_of(core: &Core, params: &Value) -> Result<Life> {
     let (folders, kernel) = core.folders_for(params)?;
     Ok(Life {
         agents: folders.agents.clone(),
@@ -188,12 +188,12 @@ fn life_of(core: &Core, params: &Value) -> Result<Life> {
     })
 }
 
-fn word<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn word<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
 }
 
 /// A required param: its absence is the request's fault, like a usage error of `kith-auth`.
-fn need<'a>(params: &'a Value, key: &str) -> std::result::Result<&'a str, Die> {
+pub(super) fn need<'a>(params: &'a Value, key: &str) -> std::result::Result<&'a str, Die> {
     word(params, key).ok_or_else(|| Die {
         msg: format!("{key} is required"),
         code: 2,
@@ -254,7 +254,7 @@ pub(crate) const NOT_SWITCHED: &str = "not switched: authority is back on auth.j
     not(unix),
     allow(dead_code, reason = "a Windows core has no record to damage")
 )]
-enum Record {
+pub(super) enum Record {
     /// Phase `switched` or `rollingBack`. A rollback that failed or is stuck leaves the tombstone in auth.json and the
     /// phase at `RollingBack` (a running one can not coexist with the daemon: the lifetime lock excludes it, so
     /// `RollingBack` seen here is always a stuck one), and the core is still the only store there.
@@ -266,7 +266,7 @@ enum Record {
 }
 
 #[cfg(not(unix))]
-fn authority_record(_machine: &Path) -> Record {
+pub(super) fn authority_record(_machine: &Path) -> Record {
     // Born switched (WI13): no record, no tombstone, no rollback. The core is the only store.
     if crate::switched::on_windows("authority") {
         Record::Switched
@@ -276,7 +276,7 @@ fn authority_record(_machine: &Path) -> Record {
 }
 
 #[cfg(unix)]
-fn authority_record(machine: &Path) -> Record {
+pub(super) fn authority_record(machine: &Path) -> Record {
     use crate::cutover::state::Phase;
     let layout = crate::layout::Layout::new(machine);
     match crate::cutover::state::read(&layout, "authority") {

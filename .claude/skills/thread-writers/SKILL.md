@@ -529,3 +529,6 @@ spawn of this program, which waits for go and runs claude as its child, so the c
 (the part the stub plays on a Mac). Differences, none a new writer: no stub lock on Windows yet (the stub's status pipe is Unix only;
 the compaction runs unlocked and says so, `KITH_REQUIRE_STUB=1` refuses), `threads run` stays Unix only (W12-5/W12-6). Drift
 lists `proc_win.rs` and `winsys/src/procs.rs` now. SYNC not moved; the model needed no change.
+
+## Agent rename (2026-12-01, flow/agent-rename-sync-core, P1) - model unchanged, SYNC not moved
+`conversations/external.rs` (`know_in`), `conversations/claims.rs` (`enqueue_turn_with_in`), `conversations/basis.rs` (`create_room_conversation`) and `hostclaim.rs` (`ensure`) now refuse, before any conversation insert, a new conversation under an agent name that a `moving` rename record names as its old name. These refusals only narrow: they come before the insert, take no claim and release none, and add no writer. `agents.rename` re-keys `conversations.agent` and refuses (naming what to stop) while a claim of the old name is queued, claimed, running or ending, so no claim moves under a live writer. No model row added. SYNC stays: other covered changes since it were not read here.
