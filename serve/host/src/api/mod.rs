@@ -111,6 +111,8 @@ mod room_points_props;
 #[cfg(test)]
 #[cfg(unix)]
 mod room_rename_tests;
+#[cfg(test)]
+mod room_send_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).
 #[cfg(test)]
 #[cfg(unix)]

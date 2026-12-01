@@ -5,7 +5,7 @@
 //! it ends. A revoke writes no room row, so this ordering is what closes the race: a revoke after the registration finds
 //! the turn here and stops it; a revoke before it is seen by the live check that follows.
 
-use super::Hub;
+use super::{Hub, TurnStamp};
 use crate::LockExt;
 use crate::agent::bot::{Cmd, person_of};
 use crate::chat::group::membership_lock;
@@ -33,6 +33,11 @@ impl Hub {
         let _members = membership_lock();
         let room_gen = self.store.room_gen(&lane.chat);
         self.add_entry_from(lane, EntryKind::User, turn, data, Some(room_gen))
+    }
+
+    /// The owner's task started from a room: written into `topic`, aside or not as the room is.
+    pub fn add_owner_task_in(&self, lane: &Lane, turn: i64, data: &Value, topic: String, aside: bool) -> Option<Entry> {
+        self.add_entry_topic(lane, EntryKind::User, turn, data, None, TurnStamp { topic: Some(topic), aside })
     }
 
     /// Whether the actor `key` still has a turn in the registry (a revoke takes an ended one out first).
