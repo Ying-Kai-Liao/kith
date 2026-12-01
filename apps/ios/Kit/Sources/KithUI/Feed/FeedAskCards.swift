@@ -40,6 +40,8 @@ public struct FeedAskCard: Identifiable, Equatable, Sendable {
     /// The bot's colour, for the card's tint.
     public var color: String
     public var at: Int64
+    /// An agent's question with its own answers: drawn as a post tagged "Your turn", not as a permission card.
+    public var question: FeedQuestion?
 
     /// A key or account card: the Feed only points at it (see `FeedAskCards.secretRow`).
     public var opensChat: Bool { entry?.data.isSecretCard == true }
@@ -62,7 +64,33 @@ public struct FeedAskCard: Identifiable, Equatable, Sendable {
     }
 }
 
+/// An agent's question to the person (AskUserQuestion), as the Feed's post shows it: who asked, in which group, the
+/// question and its own answers as buttons.
+public struct FeedQuestion: Equatable, Sendable {
+    public var agent: String
+    /// The group the agent asked in, when it did: "video  5 Dec demo".
+    public var group: String?
+    public var title: String
+    public var options: [DecisionOption]
+}
+
 public enum FeedAskCards {
+    /// A question the agent put to the person, with at least two answers of its own, as the host says (`toolName`).
+    /// A host that doesn't send the name, or a question without options, stays a permission card.
+    public static func isQuestion(_ entry: Entry) -> Bool {
+        entry.data.toolName == "AskUserQuestion" && (entry.data.options ?? []).count >= 2
+    }
+
+    /// The question's answers as the post's buttons: the first one filled, the rest quiet. Its own words, never "Not now".
+    static func question(for entry: Entry, bot: Bot?, bots: [String: Bot]) -> FeedQuestion? {
+        guard isQuestion(entry) else { return nil }
+        let agent = entry.data.agent.map { bots[$0]?.name ?? $0 } ?? bot?.name ?? "The agent"
+        let options = (entry.data.options ?? []).enumerated().map { index, option in
+            DecisionOption(id: option.optionId, title: option.name, role: index == 0 ? .primary : .normal)
+        }
+        return FeedQuestion(agent: agent, group: bot?.isGroup == true ? bot?.name : nil, title: entry.data.title ?? "", options: options)
+    }
+
     /// A permission card waiting on this account, as the host says (`canAnswer`). From an older host, a guest's card in
     /// a chat of this account's own is the owner's to answer, not this one's.
     public static func isWaiting(_ entry: Entry) -> Bool {
@@ -91,7 +119,7 @@ public enum FeedAskCards {
                 card.heading = heading(for: entry, bot: bot)
                 out.append(FeedAskCard(id: "\(computer.id)/\(entry.id)", computerId: computer.id, hostName: computer.hostName,
                                        chat: entry.botId, entry: entry, botRequest: nil, card: card, color: bot?.avatarColor ?? "",
-                                       at: entry.createdAt))
+                                       at: entry.createdAt, question: question(for: entry, bot: bot, bots: computer.bots)))
             }
         }
         return out.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.at != $1.at ? $0.at < $1.at : $0.id < $1.id }
