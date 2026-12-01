@@ -23,10 +23,15 @@ const ENV: Param = caller(
 pub(super) const ROWS: &[Method] = &[
     row(
         "agents.rename",
-        "Rename an agent: every core row keyed by its name (memberships, secret grants and env, agent access, room grants, conversations, schedules, cards, doors, wake sessions, asks) takes the new name in one transaction, and `old -> new` is recorded for the host and the folder mover. Where the new name already has a row for the same key the new name's row wins and the dropped old one is listed. With the old folder gone and the new one there (moved by hand) it records the rename as done, on the owner's word. Run again, it answers the same record.",
+        "Rename an agent: every core row keyed by its name (memberships, secret grants and env, agent access, room grants, conversations, schedules, cards, doors, wake sessions, asks) takes the new name in one transaction, and `old -> new` is recorded for the host and the folder mover. Where the new name already has a row for the same key the new name's row wins and the dropped old one is listed. With the old folder gone and the new one there (moved by hand) it is recorded with `handMoved` and the mover still does the copies outside the folder. Run again, it answers the same record. After the commit the core moves the folder and the files outside it (room ledger, transcripts, cost rows, schedule keys) and then marks the record `done`; a crash is repaired at the next start. With `dryRun` nothing is kept.",
         &[
             pos("old", "string", true, "The agent's name now."),
             pos("to", "string", true, "The new name."),
+            sw(
+                "dryRun",
+                &["--dry-run"],
+                "Run every re-key and refusal, then roll it all back: the answer is what the real run would change and drop, with no record, no queue and no disk work.",
+            ),
             KERNEL,
             HOME,
             ENV,

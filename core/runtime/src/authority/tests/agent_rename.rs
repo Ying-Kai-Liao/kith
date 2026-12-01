@@ -15,15 +15,15 @@ use crate::error::Error;
 use crate::gate::System;
 use crate::layout::Layout;
 
-const OLD: &str = "ask-kai";
-const NEW: &str = "whos-kai";
+pub(super) const OLD: &str = "ask-kai";
+pub(super) const NEW: &str = "whos-kai";
 
 fn presets() -> Value {
     json!({"member": {"mode": "acceptEdits"}, "guest": {"mode": "default"}})
 }
 
 /// tommy is on the old agent, veralyn on both (a different row on each), and the owner on neither.
-fn world() -> Value {
+pub(super) fn world() -> Value {
     json!({
         "people": {"kai": {"owner": true}, "tommy": {"name": "Tommy"}, "veralyn": {"name": "Veralyn"}},
         "presets": presets(),
@@ -34,13 +34,13 @@ fn world() -> Value {
     })
 }
 
-fn folder(rig: &Rig, name: &str) {
+pub(super) fn folder(rig: &Rig, name: &str) {
     let d = rig.c.agents.join(name).join("role");
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("agent.md"), format!("---\nname: {name}\n---\n")).unwrap();
 }
 
-fn unfolder(rig: &Rig, name: &str) {
+pub(super) fn unfolder(rig: &Rig, name: &str) {
     std::fs::remove_dir_all(rig.c.agents.join(name)).unwrap();
 }
 
@@ -55,7 +55,7 @@ fn switched(rig: &Rig) {
 }
 
 /// A switched core with the old agent's folder (the normal path).
-fn rig_of(auth: &Value) -> Rig {
+pub(super) fn rig_of(auth: &Value) -> Rig {
     let rig = Rig::new(auth);
     switched(&rig);
     folder(&rig, OLD);
@@ -63,7 +63,7 @@ fn rig_of(auth: &Value) -> Rig {
 }
 
 /// One call as the daemon runs it: the package facts come from the cache, asked for before the lock.
-fn call(rig: &mut Rig, method: &str, params: &Value) -> Result<Value, String> {
+pub(super) fn call(rig: &mut Rig, method: &str, params: &Value) -> Result<Value, String> {
     let mut cached = rig.c.clone();
     cached.packages = kith_kernel::secrets::Packages::Source(rig.cache.clone());
     let roots = (cached.agents.clone(), cached.kernel.clone());
@@ -84,15 +84,15 @@ fn may(rig: &mut Rig, agent: &str, person: &str) -> bool {
         .is_ok_and(|v| v["allowed"] == true)
 }
 
-fn rename(rig: &mut Rig, old: &str, new: &str) -> Result<Value, String> {
+pub(super) fn rename(rig: &mut Rig, old: &str, new: &str) -> Result<Value, String> {
     call(rig, "agents.rename", &json!({"old": old, "to": new}))
 }
 
-fn exec(rig: &Rig, sql: &str) {
+pub(super) fn exec(rig: &Rig, sql: &str) {
     rig.core.conn().execute_batch(sql).unwrap();
 }
 
-fn count(rig: &Rig, sql: &str) -> i64 {
+pub(super) fn count(rig: &Rig, sql: &str) -> i64 {
     rig.core.conn().query_row(sql, [], |r| r.get(0)).unwrap()
 }
 

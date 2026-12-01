@@ -4,7 +4,8 @@
 //!
 //! Like `wake`, the crate never reaches the socket: the program passes a [`Call`]. Not Unix-only: nothing here forks.
 //!
-//! `kith rename OLD NEW [--json] [--kernel DIR]`. Exit 0 renamed (or the same rename again), 1 the core refused or did not
+//! `kith rename OLD NEW [--dry-run] [--json] [--kernel DIR]`. `--dry-run` asks the core to run every re-key and refusal and roll
+//! it back: it prints what would change and what would be dropped, and changes nothing. Exit 0 renamed (or the same rename again), 1 the core refused or did not
 //! answer, 2 usage.
 
 use std::io::Write;
@@ -25,7 +26,7 @@ const ENV_NAMES: [&str; 6] = [
     "HQ_AGENTS",
 ];
 
-const USAGE: &str = "usage: kith rename <old> <new> [--json]   rename an agent: its folder and everything kith keeps under its name";
+const USAGE: &str = "usage: kith rename <old> <new> [--dry-run] [--json]   rename an agent: its folder and everything kith keeps under its name (--dry-run: say what would change and be dropped, change nothing)";
 
 /// The words each Mac needs: the record is per core, and the folder is per Mac.
 const EACH_MAC: &str = "Run `kith rename OLD NEW` on your other Macs too: the folder is on each Mac, and the record is in each Mac's own core.";
@@ -39,11 +40,12 @@ pub fn run(
     err: &mut dyn Write,
 ) -> i32 {
     let mut words: Vec<&str> = Vec::new();
-    let (mut json_out, mut kernel) = (false, None::<String>);
+    let (mut json_out, mut dry, mut kernel) = (false, false, None::<String>);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json_out = true,
+            "--dry-run" => dry = true,
             "--kernel" => match it.next() {
                 Some(k) => kernel = Some(k.clone()),
                 None => return usage(err, "--kernel needs a folder"),
@@ -60,6 +62,9 @@ pub fn run(
         return usage(err, "two agent names are needed");
     };
     let mut params = json!({"old": old, "to": new});
+    if dry {
+        params["dryRun"] = json!(true);
+    }
     if let Some(k) = &kernel {
         params["kernel"] = json!(k);
     }
@@ -101,9 +106,16 @@ pub fn run(
     if json_out {
         let mut v = said;
         v["mentions"] = json!(mentions);
+        v["dryRun"] = json!(dry);
         v["eachMac"] = json!(EACH_MAC);
         let _ = writeln!(out, "{v}");
         return 0;
+    }
+    if dry {
+        let _ = writeln!(
+            out,
+            "Dry run: nothing was changed. Run for real, `kith rename {old} {new}` would do this:"
+        );
     }
     for l in said
         .get("lines")
@@ -113,6 +125,17 @@ pub fn run(
         .filter_map(Value::as_str)
     {
         let _ = writeln!(out, "{l}");
+    }
+    if dry {
+        if !mentions.is_empty() {
+            let _ = writeln!(
+                out,
+                "These files say `{old}` and would not be edited: {}",
+                mentions.join(", ")
+            );
+        }
+        let _ = writeln!(out, "Nothing was changed.");
+        return 0;
     }
     if said["state"] == "moving" {
         let _ = writeln!(

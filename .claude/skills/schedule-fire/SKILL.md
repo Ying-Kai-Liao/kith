@@ -423,3 +423,6 @@ reports its end (`run_over`) or `end_gone` does. The launch truncates and heads 
 `GroupGoneC`, `TimeoutEndFirstC`, `ReportC` with `tk`; property `KilledBeforeReport`; rows `hr-timeout`, `hr-timeout-endfirst`),
 with `Timeout = FALSE` in the base so every earlier row is unchanged. SYNC not moved: `drift.sh` lists many covered files changed
 since it that this package did not read.
+
+## Agent rename mover (2026-12-01, flow/agent-rename-sync-mover, P2) - model unchanged, SYNC not moved
+`agents.rename` (P1) re-keys `sched_fires` and `sched_runs` in its transaction, so the current slot keeps its row and does not fire again under the new name. The mover only carries the Python scheduler's own keys (`<machine>/sched/state.json` `last["old/job"]`, under `tick.lock`; a tombstone is left alone) and `<old>.jobs.lock`. It writes none of the fire path's tables. No covered file changed.
