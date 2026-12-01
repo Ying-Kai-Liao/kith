@@ -28,77 +28,58 @@ private let sam = EntryPrompter(kind: "person", name: "sam")
 private let manager = EntryPrompter(kind: "manager")
 private let own = EntryPrompter(kind: "app")
 
-private func flow(_ entries: [Entry], working: Bool = false) -> [ChatItem] {
-    OthersRun.fold(ChatItem.build(entries, groupingExchanges: true), working: working, botId: "helper")
+private func aside(_ e: Entry) -> Entry {
+    var e = e
+    e.aside = true
+    return e
 }
 
-private func runs(_ items: [ChatItem]) -> [OthersRunGroup] {
-    items.compactMap { if case let .othersRun(group) = $0.kind { group } else { nil } }
+private func topical(_ e: Entry, _ topic: String) -> Entry {
+    var e = e
+    e.topicId = topic
+    return e
+}
+
+private func shownIds(_ entries: [Entry], visible: Bool = true) -> [String] {
+    ChatItem.build(visible ? MainChat.visible(entries) : entries, groupingExchanges: true).compactMap { item -> String? in
+        if case let .entry(e, _) = item.kind { e.id } else { nil }
+    }
 }
 
 // MARK: the main flow
 
-@Test func theMainFlowKeepsOnlyKaiAndTheAgentRepliesToKai() {
-    let items = flow([entry(1, "user", "hi", prompter: own), entry(2, "agent", "hello"),
-                      entry(3, "user", "digest", prompter: EntryPrompter(kind: "schedule", name: "daily")), entry(4, "agent", "done"),
-                      entry(5, "user", "back", prompter: own), entry(6, "agent", "yes")])
-    let shown = items.compactMap { item -> String? in if case let .entry(e, _) = item.kind { e.id } else { nil } }
-    #expect(shown == ["e1", "e2", "e5", "e6"])
-    #expect(runs(items).count == 1)
+@Test func theMainChatKeepsOnlyKaiTheAgentsRepliesAndItsTellingLines() {
+    let ids = shownIds([entry(1, "user", "hi", prompter: own), entry(2, "agent", "hello"), entry(5, "user", "back", prompter: own),
+                        entry(6, "agent", "yes"), entry(7, "agent", "Nightly archive is done.")])
+    #expect(ids == ["e1", "e2", "e5", "e6", "e7"])
 }
 
-@Test func botExchangesJoinTheRunInsteadOfShowingALine() {
-    let items = flow([entry(1, "user", "hi", prompter: own), exchange(2), exchange(3), entry(4, "agent", "back to you")])
-    #expect(items.contains { if case .exchanges = $0.kind { true } else { false } } == false)
-    let group = runs(items).first
-    #expect(group?.line.who == ["dex"])
-    #expect(group?.line.replies == 2)
-    // A reply to Kai after the exchanges is in the main flow, outside the run.
-    #expect(items.contains { if case let .entry(e, _) = $0.kind { e.id == "e4" } else { false } })
+@Test func whatTheHostFilesAsideNeverShowsInTheMainChat() {
+    let entries = [entry(1, "user", "hi", prompter: own), aside(entry(2, "user", "brief", prompter: manager)),
+                   aside(entry(3, "agent", "working on it")), entry(4, "agent", "hello")]
+    #expect(shownIds(entries) == ["e1", "e4"])
+    // The store's own readers leave aside rows out too, so a live event for one never flashes into the chat.
+    #expect(MainChat.visible(entries).map(\.id) == ["e1", "e4"])
 }
 
-@Test func anAnswerToKaiAfterOthersPromptedIsOutsideTheRun() {
-    let items = flow([entry(1, "user", "a", prompter: sam), entry(2, "agent", "r"),
-                      entry(3, "user", "mine", prompter: own), entry(4, "agent", "r2")])
-    #expect(runs(items).first?.items.map(\.id) == ["e1", "e2"])
+@Test func anEntryFromAnOlderHostWithoutAsideCountsAsNotAside() {
+    var plain = entry(1, "agent", "hello")
+    plain.aside = nil
+    #expect(MainChat.visible([plain]).count == 1)
+    var no = plain
+    no.aside = false
+    #expect(MainChat.visible([no]).count == 1)
 }
 
-@Test func aTaskCardEndsARunAndIsNeverSwallowed() {
-    var root = entry(3, "user", "task", prompter: own)
-    root.data.task = true
-    let items = flow([entry(1, "user", "a", prompter: sam), entry(2, "agent", "r"), root, entry(4, "agent", "t1")])
-    #expect(runs(items).count == 1)
-    #expect(items.contains { if case .task = $0.kind { true } else { false } })
+@Test func aLineSomeoneElseAskedThatAnOlderHostDidNotMarkStaysOutOfTheMainChat() {
+    let entries = [entry(1, "user", "hi", prompter: own), entry(2, "user", "review it", prompter: sam),
+                   entry(3, "user", "from the terminal", prompter: EntryPrompter(kind: "terminal"))]
+    #expect(MainChat.visible(entries).map(\.id) == ["e1", "e3"])
 }
 
-// MARK: the line
-
-@Test func theLineNamesAtMostTwoThenCountsTheRest() {
-    var line = RunLine(who: ["Dex", "Ana", "Bo", "Cy"], replies: 3, topics: ["Trip", "Budget", "Pets"], live: false, botId: "x")
-    #expect(line.headline == "Worked with Dex, Ana +2")
-    #expect(line.detail == " · 3 replies · Trip, Budget +1")
-    line.live = true
-    #expect(line.headline == "Working with Dex, Ana +2")
-    #expect(RunLine(who: ["Dex"], replies: 1).detail == " · 1 reply")
-    #expect(RunLine(who: ["Dex"]).detail == "")
-    #expect(RunLine().headline == "Worked with others")
-}
-
-@Test func theLineFollowsTheLastReplyingBot() {
-    let items = flow([entry(1, "user", "a", prompter: sam), entry(2, "agent", "r", author: "helper"),
-                      entry(3, "agent", "r2", author: "dex")])
-    #expect(runs(items).first?.line.botId == "dex")
-}
-
-@Test func topicTitlesOfTheRunReachTheLine() {
-    var topical = entry(2, "agent", "r")
-    topical.data.topic = EntryTopic(id: "t", title: "Trip planning", untilAt: 0)
-    let group = runs(OthersRun.fold(flowItemsWithoutTopics([entry(1, "user", "a", prompter: sam), topical]), working: false)).first
-    #expect(group?.line.topics == ["Trip planning"])
-}
-
-private func flowItemsWithoutTopics(_ entries: [Entry]) -> [ChatItem] {
-    ChatItem.build(entries, groupingExchanges: true, foldingTopics: false)
+@Test func botExchangesNoLongerFoldIntoAWorkedWithLine() {
+    let items = ChatItem.build([entry(1, "user", "hi", prompter: own), exchange(2), entry(4, "agent", "back to you")], groupingExchanges: true)
+    #expect(items.contains { if case .exchanges = $0.kind { true } else { false } })
 }
 
 // MARK: wake-ups, own messages
@@ -169,12 +150,13 @@ private func ask(_ status: String, selected: String? = nil, title: String = "npm
     #expect(AskPill.of(ask("answered", selected: "no"))?.ok == false)
 }
 
-@Test func aRememberedAllowReadsAlwaysAllowedWithTheShortToolName() {
+@Test func aRememberedAllowReadsAlwaysAllowedForTheAgentWithTheShortToolName() {
     var e = ask("answered", selected: "yes", title: "")
     e.data.outcome = "Allowed, and remembered for personal: mcp__hermes-tools__skill_view"
     let pill = AskPill.of(e)
-    #expect(pill?.answer == "Always allowed")
+    #expect(pill?.answer == "Always allowed for personal")
     #expect(pill?.question == "skill_view")
+    #expect(pill?.text == "Always allowed for personal · skill_view")
 }
 
 @Test func nobodyAnsweringReadsNoAnswerMuted() {
@@ -224,9 +206,46 @@ private func ask(_ status: String, selected: String? = nil, title: String = "npm
     if case .separator = divided[at - 1].kind {} else { Issue.record("no separator above") }
 }
 
-@Test func foldLinesGetNoDivider() {
-    let divided = TopicDivider.insert(into: flow([entry(1, "user", "a", prompter: sam), entry(2, "agent", "r")]))
-    #expect(!divided.contains { if case .subject = $0.kind { true } else { false } })
+private func dividers(_ items: [ChatItem]) -> [String] {
+    items.compactMap { if case let .topicDivider(topic, title, _, _) = $0.kind { "\(topic):\(title)" } else { nil } }
+}
+
+@Test func aDividerStandsWhereTheFlowGoesIntoAnotherHostTopic() {
+    let titles = ["a": "Nightly archive", "b": "Tide table"]
+    let entries = [topical(entry(1, "agent", "Archive is done."), "a"), topical(entry(2, "agent", "More."), "a"),
+                   topical(entry(3, "user", "now the tide table", prompter: own), "b"), topical(entry(4, "agent", "Done."), "b"),
+                   topical(entry(5, "agent", "Archive again."), "a")]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { titles[$0] })
+    #expect(dividers(divided) == ["a:Nightly archive", "b:Tide table", "a:Nightly archive"])
+    // Each divider sits right before the entry that opens its topic.
+    let order = divided.map { item -> String in
+        switch item.kind {
+        case let .entry(e, _): e.id
+        case .topicDivider: "divider"
+        default: "other"
+        }
+    }
+    #expect(order.filter { $0 != "other" } == ["divider", "e1", "e2", "divider", "e3", "e4", "divider", "e5"])
+}
+
+@Test func smallTalkWithoutAListedTopicGetsNoDivider() {
+    let entries = [topical(entry(1, "agent", "ok"), "small"), entry(2, "agent", "no topic at all")]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { _ in nil })
+    #expect(dividers(divided).isEmpty)
+}
+
+@Test func anEntryWithNoTopicLeavesTheCurrentTopicAlone() {
+    let entries = [topical(entry(1, "agent", "a"), "a"), entry(2, "user", "thanks", prompter: own), topical(entry(3, "agent", "a again"), "a")]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { _ in "Nightly archive" })
+    #expect(dividers(divided).count == 1)
+}
+
+@Test func aTellingLineIsAPlainAgentMessageUnderItsDivider() {
+    // A routine's result: an agent line with the job's topic, no routine chrome, nothing before it in the flow.
+    let divided = TopicDivider.insert(into: ChatItem.build([topical(entry(1, "agent", "Nightly archive can't reach Notion."), "job")],
+                                                           groupingExchanges: true), titles: { _ in "Nightly archive" })
+    #expect(dividers(divided) == ["job:Nightly archive"])
+    #expect(MainChat.visible([topical(entry(1, "agent", "x"), "job")]).count == 1)
 }
 
 // MARK: levels and pinch

@@ -71,7 +71,7 @@ public final class WorkStore {
     /// A read at `rev`; older than the newest applied is stale. A newer read is the host's whole list at that rev, so an
     /// id it leaves out is gone. An equal one only refreshes the ids it lists. Either way an item keeps the copy held
     /// when that one is newer, so two overlapping reads never bring an old state back.
-    func apply(_ answer: WorkAnswer) {
+    public func apply(_ answer: WorkAnswer) {
         guard answer.rev >= floor else { return }
         var merged = answer.rev > floor ? [:] : items
         let held = items

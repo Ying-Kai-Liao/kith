@@ -99,12 +99,18 @@ struct AskPill: Equatable {
         guard d.status == "answered" else { return AskPill(answer: noAnswer, question: question, ok: false) }
         let option = d.options?.first { $0.optionId == d.selected }?.name
         var said = d.outcome.flatMap { $0.isEmpty ? nil : $0 } ?? option ?? "Answered"
-        // "Allowed, and remembered for personal: mcp__x__tool" reads "Always allowed · tool", as the prototype's
-        // approvals do ("Always allowed", the tool without its server prefix), so the tool name has room to show.
+        // "Allowed, and remembered for personal: mcp__x__tool" reads "Always allowed for personal · tool" (the agent it
+        // was remembered for, then the tool without its server prefix), so the tool name has room to show.
         if d.card != "decision", let colon = said.range(of: ": ") {
             let full = String(said[colon.upperBound...])
             var tool = full
-            if said.contains("remembered") { said = "Always allowed" } else { said = String(said[..<colon.lowerBound]) }
+            if said.contains("remembered") {
+                let head = String(said[..<colon.lowerBound])
+                let agent = head.range(of: "remembered for ").map { String(head[$0.upperBound...]).trimmingCharacters(in: .whitespaces) } ?? ""
+                said = agent.isEmpty ? "Always allowed" : "Always allowed for \(agent)"
+            } else {
+                said = String(said[..<colon.lowerBound])
+            }
             if tool.hasPrefix("mcp__"), let last = tool.range(of: "__", options: .backwards), last.upperBound < tool.endIndex {
                 tool = String(tool[last.upperBound...])
             }
@@ -112,40 +118,6 @@ struct AskPill: Equatable {
             if !tool.isEmpty, !question.contains(tool) { question = question.isEmpty ? tool : "\(tool) · \(question)" }
         }
         return AskPill(answer: said, question: question, ok: fold.ok)
-    }
-}
-
-/// What the "Worked with" line says. Names are resolved by the caller, so this stays free of the store.
-struct RunLine: Equatable {
-    /// Who prompted, in order, each once.
-    var who: [String] = []
-    /// The agent's replies (an exchange with another bot counts as one each).
-    var replies = 0
-    var topics: [String] = []
-    /// The agent is still working on it.
-    var live = false
-    /// The face on the line: the last bot that replied.
-    var botId: String?
-
-    /// "Worked with Dex, a flow manager +1".
-    var headline: String {
-        let verb = live ? "Working with" : "Worked with"
-        return who.isEmpty ? "\(verb) others" : "\(verb) \(Self.list(who))"
-    }
-
-    /// " · 3 replies · Trip planning, Budget +1"; empty when there is nothing to add.
-    var detail: String {
-        var parts: [String] = []
-        if replies > 0 { parts.append(replies == 1 ? "1 reply" : "\(replies) replies") }
-        if !topics.isEmpty { parts.append(Self.list(topics)) }
-        return parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
-    }
-
-    var accessibilityLabel: String { headline + detail + (live ? ", still going" : "") }
-
-    /// At most two, then "+N".
-    static func list(_ names: [String]) -> String {
-        names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " +\(names.count - 2)" : "")
     }
 }
 
@@ -168,9 +140,18 @@ struct PromptNames {
     }
 }
 
+/// What the owner's 1:1 main chat shows (clean-main-chat design, Kai 12-01): his own lines, the agent's replies and its
+/// telling lines. What the host files in a room (`aside`) stays out, and so does a line someone else prompted that an
+/// older host did not mark.
+enum MainChat {
+    static func visible(_ entries: [Entry]) -> [Entry] {
+        entries.filter { $0.aside != true && !($0.kind == "user" && $0.promptSource() == .others) }
+    }
+}
+
 /// The topic divider of v52 (`f-subj`): the topic's title between hairlines, where the flow goes into a topic.
 enum TopicDivider {
-    /// `items` with a divider before each topic card; dated unless a time separator sits right above.
+    /// `items` with a divider before each folded topic card; dated unless a time separator sits right above.
     static func insert(into items: [ChatItem]) -> [ChatItem] {
         var out: [ChatItem] = []
         for item in items {
@@ -178,6 +159,26 @@ enum TopicDivider {
                 var dated = true
                 if case .separator? = out.last?.kind { dated = false }
                 out.append(ChatItem(id: "subj-\(group.id)", kind: .subject(group, dated: dated)))
+            }
+            out.append(item)
+        }
+        return out
+    }
+
+    /// `items` with a divider where the flow goes into another host topic (an entry's `topicId`), so a task, a routine's
+    /// telling line or an overlapping task reads under its topic's title. A topic the host lists no title for (small
+    /// talk) makes none. Entries with no topic leave the current one as it is.
+    static func insert(into items: [ChatItem], titles: (String) -> String?) -> [ChatItem] {
+        var out: [ChatItem] = []
+        var current: String?
+        for item in items {
+            if case let .entry(e, _) = item.kind, e.kind == "user" || e.kind == "agent" || e.kind == "permission", let topic = e.topicId {
+                if topic != current, let title = titles(topic), !title.isEmpty {
+                    var dated = true
+                    if case .separator? = out.last?.kind { dated = false }
+                    out.append(ChatItem(id: "topic-\(topic)-\(e.id)", kind: .topicDivider(topicId: topic, title: title, date: e.date, dated: dated)))
+                }
+                current = topic
             }
             out.append(item)
         }
