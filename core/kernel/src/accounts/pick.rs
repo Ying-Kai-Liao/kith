@@ -64,6 +64,16 @@ pub fn account_status(
             reason: Some(o.reason.clone()),
         };
     }
+    // The same login under another id is out when that id is: one limit, whichever folder it was asked in.
+    if let Some((twin, o)) = super::limits::twin_mark(ctx, entry, out) {
+        return Status {
+            status: "out",
+            why: Some(format!("out of usage (same login as {twin})")),
+            fix: None,
+            out_until: Some(o.until),
+            reason: Some(o.reason.clone()),
+        };
+    }
     let (ready, why) = if assume_default && name.is_none() && harness != "claude-api" {
         (true, None)
     } else if deep {

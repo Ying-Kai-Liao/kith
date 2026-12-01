@@ -17302,6 +17302,136 @@
         },
         "hidden": true
       }
+    },
+    {
+      "name": "agents.rename",
+      "summary": "Rename an agent: every core row keyed by its name (memberships, secret grants and env, agent access, room grants, conversations, schedules, cards, doors, wake sessions, asks) takes the new name in one transaction, and `old -> new` is recorded for the host and the folder mover. Where the new name already has a row for the same key the new name's row wins and the dropped old one is listed. With the old folder gone and the new one there (moved by hand) it records the rename as done, on the owner's word. Run again, it answers the same record.",
+      "params": [
+        {
+          "name": "old",
+          "summary": "The agent's name now.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "to",
+          "summary": "The new name.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "rename"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "old": {
+            "kind": "positional"
+          },
+          "to": {
+            "kind": "positional"
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "agents.renames",
+      "summary": "The recorded agent renames after a cursor, oldest first: `{seq, old, new, at, state, steps}`, `state` being `moving` (the folder still has to follow) or `done`. The host polls this with the last `seq` it applied.",
+      "params": [
+        {
+          "name": "after",
+          "summary": "Only records with a `seq` above this (default 0: all).",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "agents",
+          "renames"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "after": {
+            "kind": "flag",
+            "spellings": [
+              "--after"
+            ]
+          }
+        }
+      }
     }
   ],
   "components": {

@@ -23,6 +23,8 @@ pub enum Row {
 /// verb is an agent's name there, and running an agent is the run path.
 pub const ROWS: &[(&[&str], Row)] = &[
     (&["engines"], Row::Ported(&["kernel", "engines"])),
+    // A client of the core's `agents.rename` row: nothing in it forks or needs Unix.
+    (&["rename"], Row::Ported(&["kernel", "rename"])),
     // The run path: `kith <agent> ...`, held terminals, the agent list.
     (&["attach", "ls"], Row::Refused("P1-12")),
     (&["account"], Row::Refused("P1-14")),
@@ -154,7 +156,9 @@ mod tests {
             match answer(&routed) {
                 Answer::Refuse(m) if m == kith_kernel::GUESTS_NOT_ON_WINDOWS => {}
                 Answer::Refuse(m) => assert!(m.starts_with("not on Windows yet: ") && m.ends_with(')'), "{m}"),
-                Answer::Run(a) => assert_eq!(a, v(&["kernel", "engines", "x"])),
+                Answer::Run(a) => {
+                    assert!(a == v(&["kernel", "engines", "x"]) || a == v(&["kernel", "rename", "x"]), "{a:?}");
+                }
             }
         }
         assert!(kernel_lines > 20, "{kernel_lines}");

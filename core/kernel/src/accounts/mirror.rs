@@ -30,7 +30,7 @@ const PLUGIN_FILES: [&str; 3] = [
 ];
 const PLUGIN_DIRS: [&str; 3] = ["marketplaces", "cache", "data"];
 
-fn read_json(path: &Path) -> Option<Map> {
+pub(super) fn read_json(path: &Path) -> Option<Map> {
     match serde_json::from_slice::<Value>(&std::fs::read(path).ok()?) {
         Ok(Value::Object(d)) => Some(d),
         _ => None,

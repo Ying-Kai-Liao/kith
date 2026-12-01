@@ -69,6 +69,12 @@ a new file (temp + rename, mode 0600). A missing or corrupt file means nothing i
 ```
 
 `reason` is a short word (`rate_limit`, `usage_95`, `manual`). A usage reading older than 30 minutes counts for nothing.
+A run that hits a usage limit marks the account out until the reset its message names (`resets 10:50am (Australia/Sydney)`,
+`resets Dec 3, 5pm`; a time of day already past means tomorrow); without one it is out for an hour. A `rate_limit` mark is a
+guess, so a usage reading newer than its `since` with every window under 100% lifts it in `pick` and `list` (the row stays).
+Ids signed in as one Anthropic login (the same `oauthAccount.accountUuid` in their `.claude.json`, compared and never shown)
+share one limit: one out makes the others out, `list` says `same_login_as`, and a run chain does not fail over between them.
+A folder named `*.lock` beside an account folder (Claude Code's own lock) is not an account.
 The old out files are folded in: `serve/kernel-backups-out.json` is imported once (renamed `.imported`); the host's
 `serve/backups.json` is read live, for as long as the host keeps one, and ignored for an account cleared after it was marked, until the host marks it again or extends the mark (`cleared_host_until`).
 
@@ -89,7 +95,7 @@ folders, every id in a set or pin, bad ids too):
 `status` is `ready`, `out` (with `out_until` epoch seconds and `reason`), `signed_out` (`why`, `fix`: the command that makes it
 ready), `unsupported` or `invalid`. `kind` is `subscription`, `api-key` or `unknown`; `harness` is `null` for an invalid id.
 `in_set`/`order` are the global set's, or with `--agent` that agent's order (pin first); with `--agent` each row also has
-`candidate` (its place in pick, or null). `logged_in`, `name` and `dir` are the older fields (`name`/`dir` for folders only).
+`candidate` (its place in pick, or null); `same_login_as` (ids on the same login) only when there are any. `logged_in`, `name` and `dir` are the older fields (`name`/`dir` for folders only).
 
 **`kith account pick AGENT --json`**:
 
