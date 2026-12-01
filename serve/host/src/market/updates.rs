@@ -1,9 +1,9 @@
 //! Track Registry package releases without interrupting running connectors.
 
 use super::{Connector, connectors, install::package_reference, registry::registry_server, update_connectors};
-use crate::{hub::Hub, store::Store};
+use crate::{LockExt, hub::Hub, store::Store};
 use anyhow::{Result, anyhow, bail};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -25,21 +25,101 @@ pub async fn automatic_loop(hub: Arc<Hub>) {
     }
 }
 
-/// Refresh one connector immediately before its process is launched. A failed
-/// lookup is deliberately ignored by callers so an installed version remains
-/// usable while the Registry or network is unavailable.
-pub async fn refresh_connector(store: &Store, id: &str) {
-    let Some(before) = connectors(store).ok().and_then(|all| all.into_iter().find(|c| c.id == id)) else {
-        return;
-    };
-    let Some(name) = before.registry_name.as_deref().filter(|_| PackageKind::for_connector(&before).is_some()) else {
-        return;
-    };
-    match registry_server(name).await.and_then(|server| apply_latest(store, &before, &server)) {
-        Ok(true) => tracing::info!(connector = id, "connector updated for its next launch"),
-        Ok(false) => {}
-        Err(error) => tracing::debug!(connector = id, error = format!("{error:#}"), "connector update unavailable"),
+/// What the update loop records on a connector row. Public fields only reach the catalog; `previous`'s arguments
+/// stay in the vault with the rest of the row.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    /// The pinned version in use, once a check passed on it or a roll back restored it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// A newer pinned version a check found and has not applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    /// The last version that passed its check before the current one: what Roll back restores (I7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Previous>,
+    /// A newer version that failed its check. It is never tried again; a still newer one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_failed: Option<Failed>,
+    /// The version the owner rolled off. It is not tried again until a newer one comes out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_off: Option<String>,
+}
+
+impl Track {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Previous {
+    pub version: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Failed {
+    pub version: String,
+    /// The check's own masked message.
+    pub why: String,
+}
+
+/// How one `apply_latest` ended.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// Already on the newest pinned version, or not a package this tracks.
+    Same,
+    Applied,
+    /// The newer version failed its check; nothing live changed. The text is the masked reason.
+    Failed(String),
+    /// A version already failed or was rolled off: not tried again.
+    Held,
+    /// The row was removed or edited during the check; the result is dropped and the next round tries again.
+    Changed,
+}
+
+/// The version in use: the recorded one, else read from the package argument.
+pub fn current_version(c: &Connector) -> Option<String> {
+    if let Some(v) = &c.track.version {
+        return Some(v.clone());
+    }
+    let kind = PackageKind::for_connector(c)?;
+    c.args.iter().filter(|a| !a.starts_with('-')).find_map(|a| {
+        let (name, version) = kind.split_reference(a)?;
+        let digit = |v: &str| v.strip_prefix('v').unwrap_or(v).starts_with(|ch: char| ch.is_ascii_digit());
+        (!name.is_empty() && digit(version)).then(|| version.to_owned())
+    })
+}
+
+/// `rollbackConnector`: put back the version that was live before the last update, and hold the one it replaces off
+/// until a newer one comes out. `previous` is only ever set from a version that passed its check (I7).
+pub fn rollback_connector(store: &Store, id: &str) -> Result<Value> {
+    update_connectors(store, |all| {
+        let c = all.iter_mut().find(|c| c.id == id).ok_or_else(|| anyhow!("{id} is not installed"))?;
+        let previous = c.track.previous.take().ok_or_else(|| anyhow!("{id} has no earlier version to go back to"))?;
+        let rolled_off = current_version(c);
+        c.command = previous.command;
+        c.args = previous.args;
+        c.track.version = Some(previous.version.clone());
+        c.track.held_off.clone_from(&rolled_off);
+        c.track.updated_at = Some(crate::store::now_ms());
+        c.track.update_failed = None;
+        c.track.available = None;
+        Ok(json!({"id": id, "version": previous.version, "heldOff": rolled_off}))
+    })
+}
+
+/// One check at a time per connector: the loop, `updateConnector` and a second host process's loop must not run
+/// two scratch spawns of the same package against one set of keys.
+fn gate(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    GATES.locked().entry(id.to_owned()).or_default().clone()
 }
 
 /// One row of the `updateConnector` answer.
@@ -60,7 +140,7 @@ pub struct UpdateItem {
 /// With `id`, an unknown or untracked connector is an error. Applying goes through `apply_latest`, the
 /// loop's own step, so whatever makes that safe covers this too.
 pub async fn update_connector(store: &Store, id: Option<&str>, check: bool) -> Result<Vec<UpdateItem>> {
-    update_connector_with(store, id, check, registry_server).await
+    update_connector_with(store, id, check, registry_server, candidate_check).await
 }
 
 async fn update_connector_with(
@@ -68,6 +148,7 @@ async fn update_connector_with(
     id: Option<&str>,
     check: bool,
     lookup: impl AsyncFn(&str) -> Result<Value>,
+    verify: impl for<'a> Fn(&'a Store, &'a Connector) -> Check<'a>,
 ) -> Result<Vec<UpdateItem>> {
     let installed = connectors(store)?;
     let tracked = |c: &Connector| {
@@ -94,12 +175,22 @@ async fn update_connector_with(
         let mut item =
             UpdateItem { id: c.id.clone(), from: String::new(), to: String::new(), applied: false, error: None };
         let looked = match lookup(name).await {
-            Ok(server) => versions(&c, &server).and_then(|(from, to)| {
-                if !check {
-                    item.applied = apply_latest(store, &c, &server)?;
+            Ok(server) => match versions(&c, &server) {
+                Ok((from, to)) => {
+                    if !check {
+                        match apply_latest_with(store, &c, &server, &verify).await {
+                            Ok(Outcome::Applied) => item.applied = true,
+                            Ok(Outcome::Failed(why)) => item.error = Some(why),
+                            Ok(_) => {}
+                            Err(error) => item.error = Some(format!("{error:#}")),
+                        }
+                    } else if from != to {
+                        note_available(store, &c, &to)?;
+                    }
+                    Ok((from, to))
                 }
-                Ok((from, to))
-            }),
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         };
         match looked {
@@ -146,15 +237,22 @@ impl Tracker {
                 continue;
             }
             let result = match lookup(name).await {
-                Ok(server) => apply_latest(store, &c, &server),
+                Ok(server) => apply_latest(store, &c, &server).await,
                 Err(error) => Err(error),
             };
             let interval = match result {
-                Ok(changed) => {
-                    if changed {
-                        tracing::info!(connector = c.id, "connector updated for its next launch");
+                Ok(outcome) => {
+                    match &outcome {
+                        Outcome::Applied => tracing::info!(connector = c.id, "connector updated for its next launch"),
+                        Outcome::Failed(_) => {
+                            tracing::warn!(
+                                connector = c.id,
+                                "a newer connector version failed its check; kept the old one"
+                            );
+                        }
+                        _ => {}
                     }
-                    CHECK_INTERVAL
+                    if outcome == Outcome::Changed { RETRY_INTERVAL } else { CHECK_INTERVAL }
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -251,29 +349,104 @@ fn replacement(c: &Connector, server: &Value) -> Result<Option<Replacement>> {
     matched.map(Some).ok_or_else(|| anyhow!("installed package is no longer offered by the Registry"))
 }
 
-fn apply_latest(store: &Store, before: &Connector, server: &Value) -> Result<bool> {
-    if before.registry_name.is_none() || before.command.is_none() {
-        return Ok(false);
-    }
-    if server["name"].as_str() != before.registry_name.as_deref() {
-        bail!("Registry returned a different server");
-    }
-    let Some(change) = replacement(before, server)? else { return Ok(false) };
-    if before.args[change.index] == change.reference {
-        return Ok(false);
+/// Remember on the row that a newer pinned version exists, unless it already failed or was rolled off.
+fn note_available(store: &Store, c: &Connector, to: &str) -> Result<()> {
+    let wanted = (c.track.update_failed.as_ref().is_none_or(|f| f.version != to)
+        && c.track.held_off.as_deref() != Some(to))
+    .then(|| to.to_owned());
+    if c.track.available == wanted {
+        return Ok(());
     }
     update_connectors(store, |all| {
-        let Some(current) = all.iter_mut().find(|c| c.id == before.id) else { return Ok(false) };
-        // A concurrent credential edit is preserved. A removal or replacement
-        // must never be undone by a lookup that started before it.
-        if current.registry_name != before.registry_name
-            || current.command != before.command
-            || current.args != before.args
-        {
-            return Ok(false);
+        if let Some(row) = all.iter_mut().find(|r| r.id == c.id) {
+            row.track.available = wanted;
         }
-        current.args[change.index] = change.reference;
-        Ok(true)
+        Ok(())
+    })
+}
+
+/// The one path for the loop and `updateConnector`. A newer pinned version is started in a scratch process with the
+/// row's current keys and put through the same handshake and tool listing as an install; only a pass writes it.
+async fn apply_latest(store: &Store, seen: &Connector, server: &Value) -> Result<Outcome> {
+    apply_latest_with(store, seen, server, candidate_check).await
+}
+
+/// A candidate check: `Err` means it could not run, `Ok(Err(why))` that it ran and failed. Boxed because a
+/// borrowed-argument async closure does not satisfy the `Send` the spawned loop needs.
+type Check<'a> = futures::future::BoxFuture<'a, Result<std::result::Result<(), String>>>;
+
+fn candidate_check<'a>(store: &'a Store, c: &'a Connector) -> Check<'a> {
+    Box::pin(super::verify::verify_candidate(store, c))
+}
+
+async fn apply_latest_with(
+    store: &Store,
+    seen: &Connector,
+    server: &Value,
+    check: impl for<'a> Fn(&'a Store, &'a Connector) -> Check<'a>,
+) -> Result<Outcome> {
+    if seen.registry_name.is_none() || seen.command.is_none() {
+        return Ok(Outcome::Same);
+    }
+    if server["name"].as_str() != seen.registry_name.as_deref() {
+        bail!("Registry returned a different server");
+    }
+    let gate = gate(&seen.id);
+    let _turn = gate.lock().await;
+    // Read again once it is our turn: the row may have been updated, rolled back or removed while we waited.
+    let Some(before) = connectors(store)?.into_iter().find(|c| c.id == seen.id) else { return Ok(Outcome::Changed) };
+    let Some(kind) = PackageKind::for_connector(&before) else { return Ok(Outcome::Same) };
+    let Some(change) = replacement(&before, server)? else { return Ok(Outcome::Same) };
+    if before.args[change.index] == change.reference {
+        return Ok(Outcome::Same);
+    }
+    let version = |r: &str| kind.split_reference(r).map_or(r, |(_, v)| v).to_owned();
+    let (from, to) = (version(&before.args[change.index]), version(&change.reference));
+    if before.track.held_off.as_deref() == Some(&to)
+        || before.track.update_failed.as_ref().is_some_and(|f| f.version == to)
+    {
+        return Ok(Outcome::Held);
+    }
+    let mut candidate = before.clone();
+    candidate.args[change.index].clone_from(&change.reference);
+    // A check that could not run (the core is down, the runtime is missing) says nothing about the candidate: no record.
+    let verdict = check(store, &candidate).await?.map_err(|why| {
+        if kind == PackageKind::Oci {
+            // The scratch container can collide with one an agent is running on the same port; say so, don't loop.
+            format!("{why}\nA running agent using this connector can block this check.")
+        } else {
+            why
+        }
+    });
+    let unchanged = |c: &Connector| {
+        c.registry_name == before.registry_name
+            && c.command == before.command
+            && c.args == before.args
+            && c.env == before.env
+    };
+    update_connectors(store, |all| {
+        // A removal, a replacement or a key edit during the check wins: drop the result, try again next round.
+        let Some(row) = all.iter_mut().find(|c| c.id == before.id).filter(|c| unchanged(c)) else {
+            return Ok(Outcome::Changed);
+        };
+        row.track.available = None;
+        match verdict {
+            Ok(()) => {
+                row.track.previous =
+                    Some(Previous { version: from, command: row.command.clone(), args: row.args.clone() });
+                row.args[change.index] = change.reference;
+                row.track.version = Some(to);
+                row.track.updated_at = Some(crate::store::now_ms());
+                row.track.update_failed = None;
+                row.track.held_off = None;
+                Ok(Outcome::Applied)
+            }
+            Err(why) => {
+                let why: String = why.chars().take(600).collect();
+                row.track.update_failed = Some(Failed { version: to, why: why.clone() });
+                Ok(Outcome::Failed(why))
+            }
+        }
     })
 }
 

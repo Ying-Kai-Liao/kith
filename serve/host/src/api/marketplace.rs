@@ -61,9 +61,6 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
-            // Registry-backed packages may advance between background checks;
-            // refresh just before launch so the new version applies next run.
-            market::refresh_connector(&hub.store, id).await;
             let c = market::connectors(&hub.store)?
                 .into_iter()
                 .find(|c| c.id == id)
@@ -164,6 +161,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 market::update_connector(&hub.store, b["id"].as_str(), b["check"].as_bool().unwrap_or(true)).await?;
             json!({"items": items})
         }
+        // Owner-only, like updateConnector: puts back the last version that passed its check and holds the other off.
+        "rollbackConnector" => market::rollback_connector(&hub.store, str_arg(&b, "id")?)?,
         "skills" => market::list_skills(&hub.store),
         "skillDetails" => market::skill_details(&hub.store, &b).await?,
         "installSkill" => {
