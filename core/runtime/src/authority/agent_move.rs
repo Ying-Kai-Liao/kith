@@ -82,6 +82,8 @@ fn config_dirs(p: &kith_kernel::paths::Paths) -> Vec<PathBuf> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AgentReport {
     pub(crate) done: bool,
+    /// Nothing more to try: the record is gone, so a retry would find nothing.
+    pub(crate) gone: bool,
     pub(crate) notes: Vec<String>,
 }
 
@@ -237,6 +239,7 @@ pub(crate) fn run(door: &Door, mv: &AgentMove) -> AgentReport {
             report
                 .notes
                 .push(format!("note: agent rename record {} is gone", mv.seq));
+            report.gone = true;
             return report;
         }
         Err(e) => {

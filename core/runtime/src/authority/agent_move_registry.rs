@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use super::agent_move::{Job, with};
 use super::agent_move_transcripts::{bases, homes_slugs, rebase};
 use crate::error::Result;
-use crate::transcripts::{project, record};
+use crate::transcripts::{project, record, slug};
 
 pub(super) fn step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
     let dir = kith_kernel::threads::registry_dir(&j.mv.folders.state);
@@ -52,18 +52,31 @@ pub(super) fn step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
                 return false;
             }
             rec.insert("agent".into(), Value::from(j.new.as_str()));
-            if let Some(cwd) = rec.get("cwd").and_then(Value::as_str)
-                && let Some(new) = rebase(cwd, &bases)
-            {
-                rec.insert("cwd".into(), Value::from(new));
-            }
-            if let Some(tp) = rec
+            let tp = rec
                 .get("transcriptPath")
                 .and_then(Value::as_str)
-                .map(str::to_owned)
-                && let Some(new) = retarget(&tp, &slugs)
-            {
-                rec.insert("transcriptPath".into(), Value::from(new));
+                .map(str::to_owned);
+            let cwd = rec.get("cwd").and_then(Value::as_str).map(str::to_owned);
+            match cwd {
+                // The project folder is the slug of the cwd (a guest's is under `files/people`): the new path is built from the
+                // new cwd, when the old one was in the folder the old cwd names.
+                Some(cwd) => {
+                    if let Some(new) = rebase(&cwd, &bases) {
+                        if let Some(tp) = tp
+                            && let Some(path) = rebuilt(&tp, &cwd, &new)
+                        {
+                            rec.insert("transcriptPath".into(), Value::from(path));
+                        }
+                        rec.insert("cwd".into(), Value::from(new));
+                    }
+                }
+                None => {
+                    if let Some(tp) = tp
+                        && let Some(new) = retarget(&tp, &slugs)
+                    {
+                        rec.insert("transcriptPath".into(), Value::from(new));
+                    }
+                }
             }
             true
         };
@@ -77,6 +90,9 @@ pub(super) fn step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
                 if let Some((mut obj, mtime)) = project::read_file(&path)
                     && mine(&mut obj, mtime)
                 {
+                    // A file the core writes carries its key's `recordedAt` (A6).
+                    let key = record::Key::of(&obj, mtime);
+                    record::stamp(&mut obj, &key);
                     project::write_atomic(&path, &Value::Object(obj))?;
                 }
                 Ok(())
@@ -85,6 +101,22 @@ pub(super) fn step(j: &Job<'_>) -> std::result::Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?;
     }
     Ok(Vec::new())
+}
+
+/// A transcript path whose project folder is the slug of `old_cwd`, moved to the slug of `new_cwd`.
+fn rebuilt(path: &str, old_cwd: &str, new_cwd: &str) -> Option<String> {
+    let p = Path::new(path);
+    let project = p.parent()?;
+    if project.file_name()?.to_string_lossy() != slug(old_cwd) {
+        return None;
+    }
+    Some(
+        project
+            .with_file_name(slug(new_cwd))
+            .join(p.file_name()?)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// A transcript path with its project folder (the parent's name) replaced when it is one of the old slugs.

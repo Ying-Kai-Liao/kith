@@ -129,6 +129,16 @@ fn merge_ledgers(src: &Path, dst: &Path, notes: &mut Vec<String>) -> Result<(), 
             std::fs::rename(&from, &to).map_err(|e| io("room ledger", &e))?;
             continue;
         }
+        // The ledger's own lock (`<file>.lock`), as the room-note hook takes it, around the read and the write.
+        let mut lock_name = to.as_os_str().to_owned();
+        lock_name.push(".lock");
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(false)
+            .create(true)
+            .open(&lock_name)
+            .map_err(|e| io("room ledger lock", &e))?;
+        fs2::FileExt::lock_exclusive(&lock).map_err(|e| io("room ledger lock", &e))?;
         let (Some(theirs), Some(mut mine)) = (read(&from), read(&to)) else {
             notes.push(format!(
                 "note: {} cannot be read as a room ledger in both places; left as it is",

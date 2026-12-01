@@ -308,6 +308,7 @@ fn run_agent(door: &Arc<Mutex<Option<Door>>>, mv: &AgentMove) -> AgentReport {
         Some(d) => agent_move::run(&d, mv),
         None => AgentReport {
             done: false,
+            gone: false,
             notes: vec![format!(
                 "note: agent rename {}: the core is not open yet; it runs at the next start",
                 mv.seq
@@ -392,7 +393,7 @@ impl PackageCache {
                         }
                         MoveMsg::Agent(job) => {
                             let report = run_agent(&door_for_thread, &job.mv);
-                            if !report.done {
+                            if !report.done && !report.gone {
                                 retry_later(&retry_tx, job.mv.clone());
                             }
                             if let Err(lost) = job.report.send(report) {
@@ -402,7 +403,7 @@ impl PackageCache {
                         MoveMsg::RepairAgents(list) => {
                             for mv in list {
                                 let report = run_agent(&door_for_thread, &mv);
-                                if !report.done {
+                                if !report.done && !report.gone {
                                     retry_later(&retry_tx, mv);
                                 }
                                 say(&s, &l, report.notes);

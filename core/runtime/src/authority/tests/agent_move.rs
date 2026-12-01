@@ -650,6 +650,16 @@ fn a_guests_run_under_the_home_is_copied_and_a_folder_named_like_the_agent_is_no
         .join("sid-v.jsonl");
     write(&swept, "veralyn");
     set_mtime(&swept, AT - 1_000);
+    // the terminal registry holds the guest's session too
+    let reg = w.state.join("live/terminal/sid-t.json");
+    write(
+        &reg,
+        &json!({
+            "v": 1, "sessionId": "sid-t", "agent": OLD, "cwd": guest_old.display().to_string(),
+            "transcriptPath": guest_ptr.display().to_string(), "recordedAt": (AT - 5_000) * 1_000_000,
+        })
+        .to_string(),
+    );
     w.rename();
     assert!(w.run().done);
     let new_guest = w.agents.join(NEW).join("files/people/tommy");
@@ -663,6 +673,10 @@ fn a_guests_run_under_the_home_is_copied_and_a_folder_named_like_the_agent_is_no
             .join("sid-t.jsonl")
     );
     assert_eq!(std::fs::read_to_string(&pointer).unwrap(), "tommy");
+    let entry: Value = serde_json::from_str(&std::fs::read_to_string(&reg).unwrap()).unwrap();
+    assert_eq!(Path::new(entry["cwd"].as_str().unwrap()), new_guest);
+    assert_eq!(entry["transcriptPath"].as_str().unwrap(), pointer);
+    assert_eq!(entry["agent"], NEW);
     assert!(guest_ptr.is_file());
     assert!(
         w.cfg
