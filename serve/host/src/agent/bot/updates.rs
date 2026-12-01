@@ -11,14 +11,14 @@ use crate::store::{EntryKind, NewCard, Opened};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// What an invited person may pick on a card: allow or reject this once. Everything else the adapter offers changes
-/// more than the one call: "don't ask again" writes a rule into the agent's shared folder, and the exit-plan options
-/// switch the session to bypass, auto or accept-edits.
 /// The tool name the engine puts on a permission request (`_meta.claudeCode.toolName`), when it gave one.
 fn engine_tool_name(tool: &Value) -> Option<&str> {
     tool["_meta"]["claudeCode"]["toolName"].as_str().filter(|n| !n.is_empty())
 }
 
+/// What an invited person may pick on a card: allow or reject this once. Everything else the adapter offers changes
+/// more than the one call: "don't ask again" writes a rule into the agent's shared folder, and the exit-plan options
+/// switch the session to bypass, auto or accept-edits.
 fn once_only(options: Vec<Value>) -> Vec<Value> {
     options.into_iter().filter(|o| matches!(o["kind"].as_str(), Some("allow_once" | "reject_once"))).collect()
 }
