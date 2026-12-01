@@ -75,17 +75,11 @@ pub(crate) fn work_items(hub: &Hub, b: &Value, now: i64) -> Result<Value> {
         asks.entry(&t.topic).or_default().push(&t.entry);
     }
 
-    let (mut runs_without_you, mut small) = (0, 0);
+    let mut small = 0;
     let mut sections: Vec<Section> = vec![];
     for t in &read.topics {
         if t.kind == "small" {
             small += 1;
-            continue;
-        }
-        if t.kai_count == 0 {
-            if t.kind == "thread" {
-                runs_without_you += 1;
-            }
             continue;
         }
         if project_filter.is_some_and(|p| t.project.as_deref() != Some(p)) {
@@ -154,7 +148,8 @@ pub(crate) fn work_items(hub: &Hub, b: &Value, now: i64) -> Result<Value> {
         .collect();
     Ok(json!({
         "sections": sections,
-        "counts": {"agentRunsWithoutYou": runs_without_you, "smallChats": small},
+        // agentRunsWithoutYou stays on the wire at 0 for the apps that still read it; agent-only topics are listed now.
+        "counts": {"agentRunsWithoutYou": 0, "smallChats": small},
         "rev": rev,
     }))
 }
