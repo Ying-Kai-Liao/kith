@@ -41,9 +41,14 @@ struct FoldedCard<Full: View>: View {
     /// "**Allowed** · npm test", the answer in bold; "No answer" muted.
     @ViewBuilder private var label: some View {
         if let pill {
-            let answer = Text(pill.answer).fontWeight(.semibold)
-            let question = pill.question.isEmpty ? Text("") : Text(" · \(pill.question)").foregroundStyle(Palette.secondary)
-            Text("\(answer)\(question)").kithText(.secondary).foregroundStyle(pill.muted ? Palette.muted : Palette.ink)
+            // The answer keeps its width; only the question gives way.
+            HStack(spacing: 0) {
+                Text(pill.answer).fontWeight(.semibold).lineLimit(1).layoutPriority(1)
+                if !pill.question.isEmpty {
+                    Text(" · \(pill.question)").foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .kithText(.secondary).foregroundStyle(pill.muted ? Palette.muted : Palette.ink)
         } else {
             Text(fold.text).kithText(.secondary).foregroundStyle(Palette.ink)
         }

@@ -107,6 +107,7 @@ mod tests {
             created_at,
             updated_at: created_at,
             topic_id: None,
+            aside: false,
         }
     }
 

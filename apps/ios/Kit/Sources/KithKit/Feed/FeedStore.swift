@@ -32,6 +32,12 @@ public final class FeedStore {
     /// The rev of the newest state seen per ask id above `floor`; at or below it, `floor` says it.
     @ObservationIgnored private(set) var known: [String: Int64] = [:]
 
+    /// An invited person's posts on this computer (`memberFeed`), newest first. Empty on an owner's computer.
+    public private(set) var memberPosts: [HostContract.MemberPost] = []
+    /// A first `memberFeed` read has come back, whatever it said: until then a Feed with nothing else shows a spinner.
+    public private(set) var memberLoaded = false
+    @ObservationIgnored private var memberNext: Int64?
+    @ObservationIgnored private var memberLoading = false
     @ObservationIgnored private var next: Int64?
     @ObservationIgnored private var likesPending: Set<String> = []
     @ObservationIgnored private var storiesTask: Task<Void, Never>?
@@ -109,6 +115,53 @@ public final class FeedStore {
         let ms = Int64(now.timeIntervalSince1970 * 1000)
         return stories.filter { $0.isLive(nowMs: ms) }
     }
+
+    // MARK: an invited person's Feed
+
+    public var memberHasMore: Bool { memberNext != nil }
+
+    /// The newest page of what the person is shown here, and the asks that name them. One request at a time; a host
+    /// without `memberFeed` or one that is away leaves it empty, with no error.
+    public func loadMember() async {
+        guard !memberLoading else { return }
+        memberLoading = true
+        defer { memberLoading = false; memberLoaded = true }
+        guard let host = host() else { return }
+        guard let page = try? await host.memberFeed(before: nil, limit: pageSize) else { return }
+        memberPosts = page.posts.sorted { $0.updatedAt > $1.updatedAt }
+        memberNext = page.next
+        asks = Dictionary(page.asks.filter(Self.isOpenMemberAsk).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+    }
+
+    public func loadMoreMember() async {
+        guard let before = memberNext, !memberLoading, let host = host() else { return }
+        memberLoading = true
+        defer { memberLoading = false }
+        guard let page = try? await host.memberFeed(before: before, limit: pageSize) else { return }
+        let known = Set(memberPosts.map(\.id))
+        memberPosts = (memberPosts + page.posts.filter { !known.contains($0.id) }).sorted { $0.updatedAt > $1.updatedAt }
+        memberNext = page.next
+    }
+
+    /// A pending permission the host says this person can answer.
+    static func isOpenMemberAsk(_ e: Entry) -> Bool {
+        e.kind == "permission" && e.data.status == "pending" && (e.data.canAnswer ?? true)
+    }
+
+    /// A permission `entry` event on an invited-to computer: the ask opens or closes at once.
+    public func memberAskEvent(_ e: Entry) {
+        guard e.kind == "permission" else { return }
+        if Self.isOpenMemberAsk(e) { asks[e.id] = e } else { asks[e.id] = nil }
+    }
+
+    #if DEBUG
+    /// The invitee demo's Feed: posts and asks as a host would have answered.
+    public func seedMember(posts: [HostContract.MemberPost], asks: [Entry]) {
+        memberPosts = posts
+        self.asks = Dictionary(asks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        memberLoaded = true
+    }
+    #endif
 
     // MARK: asks (design: feed-your-turn.md section 2)
 

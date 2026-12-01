@@ -510,6 +510,7 @@ impl Shared {
                     .filter(|m| !m.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                trigger: None,
             };
             let switched = self.authority_switched();
             let mut answer = self.with_core(|c| {
