@@ -696,6 +696,41 @@
       "doc": "The owner's open asks: Permission entries that wait on the owner now, oldest first, at most 50, shaped as the owner's event stream shapes them (canAnswer set). rev is the host rev read before the entries; more counts the asks past the 50. The app applies the entry events it gets on top, by rev.",
       "fields": { "asks": "[Entry]", "rev": "int", "more": "int" }
     },
+    "WorkProject": {
+      "doc": "A project a topic belongs to: hq's id and the name shown (the id until hq names it).",
+      "fields": { "id": "string", "name": "string" }
+    },
+    "WorkAsk": {
+      "doc": "Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread.",
+      "fields": { "text": "string", "entryId": "string", "chat": "string", "thread": "string?" },
+      "mayOmit": ["thread"]
+    },
+    "WorkStop": {
+      "doc": "A PR of a PR topic; state is merged once it landed, else what the host last saw (absent: unknown).",
+      "fields": { "n": "int", "title": "string?", "state": "string?" },
+      "mayOmit": ["title", "state"]
+    },
+    "WorkTopic": {
+      "doc": "One topic of Work: a thread, PR or schedule the owner wrote in. kind is thread, pr, schedule or small. agents are the chats that spoke, last speaker last (bot ids). An ask older than three days is staleAsk (its text) and not ask. lastLine is the first sentence of the newest agent reply. Counts add a topic and the topics merged into it.",
+      "fields": {
+        "id": "string", "kind": "string", "title": "string", "project": "WorkProject?", "agents": "[string]",
+        "ask": "WorkAsk?", "staleAsk": "string?", "kaiCount": "int", "msgCount": "int", "threadCount": "int",
+        "stops": "[WorkStop]", "updatedAt": "int", "lastLine": "string?"
+      },
+      "mayOmit": ["project", "ask", "staleAsk", "lastLine"]
+    },
+    "WorkSection": {
+      "doc": "The topics of one project; project is null for \"Not in a project\". Topics with an ask first, then newest.",
+      "fields": { "project": "WorkProject?", "topics": "[WorkTopic]" }
+    },
+    "WorkCounts": {
+      "doc": "What the answer leaves out: thread topics the owner never wrote in, and small chats.",
+      "fields": { "agentRunsWithoutYou": "int", "smallChats": "int" }
+    },
+    "WorkAnswer": {
+      "doc": "The owner's Work: a section per project (none last), the counts left out, and the host rev read before the entries.",
+      "fields": { "sections": "[WorkSection]", "counts": "WorkCounts", "rev": "int" }
+    },
     "FeedRoute": {
       "doc": "The agent the text fits best, why, and up to two others to pick instead.",
       "fields": { "agent": "string", "why": "string", "others": "[string]" }
@@ -1232,6 +1267,18 @@
       "who": ["owner"],
       "params": { "text": "string" },
       "result": "FeedRoute"
+    },
+    "workItems": {
+      "doc": "The owner's Work page: topics the owner wrote in (app or terminal), by project, asks first then newest, with the counts of what is left out. project and agent narrow the list. Invitees' chats are never in it. A `topic` event on the owner's stream says a topic changed or merged ({type, id, merged?: {from, into}}). A host from before the work package refuses it.",
+      "who": ["owner"],
+      "params": { "project": "string?", "agent": "string?" },
+      "result": "WorkAnswer"
+    },
+    "topicEntries": {
+      "doc": "A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.",
+      "who": ["owner"],
+      "params": { "topicId": "string", "before": "int?", "limit": "int?" },
+      "result": "Entries"
     },
     "personChats": {
       "doc": "The owner's person chats: each contact with its last message, unread count, live or ended, and devices the other person added after the chat began. Read from the history this computer keeps. A host from before person chats refuses it.",

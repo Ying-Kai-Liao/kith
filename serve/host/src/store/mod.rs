@@ -35,6 +35,7 @@ mod aside_tests;
 mod topic_assign;
 #[cfg(test)]
 mod topic_assign_tests;
+mod topic_reads;
 mod topics;
 
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
