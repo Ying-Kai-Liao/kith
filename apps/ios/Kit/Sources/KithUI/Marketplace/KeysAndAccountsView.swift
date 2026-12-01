@@ -116,8 +116,8 @@ public struct KeysAndAccountsView: View {
                 }
                 // v52: one row, "Password managers · 1Password".
                 PageGrid {
-                    PageRow(title: "Password managers", subtitle: keys.onePassword == true ? "1Password" : "1Password · Not connected",
-                            trailing: .chevron, open: { go(.onePassword) }) {
+                    PageRow(title: "Password managers", subtitle: "",
+                            trailing: .text(keys.onePassword == true ? "1Password" : "Not connected"), open: { go(.onePassword) }) {
                         TileIcon(systemName: "lock.shield")
                     }
                 }
