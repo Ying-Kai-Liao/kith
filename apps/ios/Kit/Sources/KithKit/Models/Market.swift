@@ -20,6 +20,31 @@ public struct InstalledConnector: Codable, Hashable, Sendable, Identifiable {
     public var auth: String?
 
     public var needsSignIn: Bool { auth == "signedOut" }
+
+    /// Each key's name and whether it is set, never a value. Nil from a host that predates it.
+    public var keyStatus: [ConnectorKey]?
+
+    /// The keys with their state; an older host only names the ones that are set.
+    public var keyList: [ConnectorKey] { keyStatus ?? keys.map { ConnectorKey(name: $0, set: true) } }
+}
+
+/// One key of a connector: its name, whether a value is saved, and whether that value is a 1Password reference.
+public struct ConnectorKey: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var set: Bool
+    public var op: Bool
+    public var id: String { name }
+
+    public init(name: String, set: Bool, op: Bool = false) {
+        self.name = name; self.set = set; self.op = op
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        set = try c.decode(Bool.self, forKey: .set)
+        op = try c.decodeIfPresent(Bool.self, forKey: .op) ?? false
+    }
 }
 
 /// Where a connector's sign-in page is and who catches its return: `app` (the phone's

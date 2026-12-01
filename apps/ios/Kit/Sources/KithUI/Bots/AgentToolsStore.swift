@@ -27,6 +27,14 @@ final class AgentToolsStore {
     }
 
     func refresh(_ model: BotStore) async {
+        #if DEBUG
+        if ConnectorsDemo.on {
+            connectors = ConnectorsDemo.agentConnectors
+            available = ConnectorsDemo.available
+            load = .loaded
+            return
+        }
+        #endif
         do {
             let client = try await model.ready()
             let tools = try await client.kithTools(botId: botId)

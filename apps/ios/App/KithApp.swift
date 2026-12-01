@@ -103,6 +103,8 @@ private struct DebugHooks: ViewModifier {
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
+    /// The connector demo shots (`keys-accounts`, `keys-connector`, `extensions`, `installed`, `who-can-use`).
+    @State private var connectorScreen: String?
 
     func body(content: Content) -> some View {
         content
@@ -139,6 +141,15 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
             if let screen = botScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 DemoBotScreen(store: store, screen: screen).environment(app.accounts)
+            }
+        }
+        .kithSheet(isPresented: Binding(get: { connectorScreen != nil }, set: { if !$0 { connectorScreen = nil } })) {
+            if let screen = connectorScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                switch screen {
+                case "keys-accounts", "keys-connector": DemoKeysScreen(store: store, screen: screen)
+                case "who-can-use": DemoWhoCanUseScreen(store: store)
+                default: DemoExtensionsScreen(store: store)
+                }
             }
         }
         .kithSheet(isPresented: Binding(get: { roomScreen != nil }, set: { if !$0 { roomScreen = nil } })) {
@@ -206,6 +217,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list": app.showSettings = true
+                case "keys-accounts", "keys-connector", "extensions", "installed", "who-can-use": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
@@ -226,7 +238,7 @@ private struct DebugHooks: ViewModifier {
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }

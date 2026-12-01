@@ -22,6 +22,9 @@ pub struct Key {
     pub name: String,
     /// Non-empty, or an `op://` reference (which is non-empty too).
     pub set: bool,
+    /// The value is an `op://` reference (1Password), so the screen can say where the key lives.
+    #[serde(default)]
+    pub op: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -63,7 +66,11 @@ impl From<&Connector> for Entry {
             .env
             .iter()
             .chain(c.headers.iter())
-            .map(|(name, value)| Key { name: name.clone(), set: !value.trim().is_empty() })
+            .map(|(name, value)| Key {
+                name: name.clone(),
+                set: !value.trim().is_empty(),
+                op: value.trim().starts_with("op://"),
+            })
             .collect();
         Entry {
             id: c.id.clone(),
@@ -120,6 +127,8 @@ impl Entry {
             "command": self.command,
             "url": null,
             "keys": self.keys.iter().map(|k| &k.name).collect::<Vec<_>>(),
+            // Names and whether each is set, for the Keys screen; never a value.
+            "keyStatus": self.keys.iter().map(|k| json!({"name": k.name, "set": k.set, "op": k.op})).collect::<Vec<_>>(),
             "auth": self.auth,
             "logo": self.logo,
         })
@@ -241,15 +250,22 @@ pub(crate) mod tests {
             assert!(!raw.contains(secret), "{secret} leaked");
         }
         let all = read(&store).unwrap().unwrap();
+        let shown = all[0].public().to_string();
+        assert!(shown.contains(
+            r#""keyStatus":[{"name":"API_KEY","op":false,"set":true},{"name":"EMPTY","op":false,"set":false}"#
+        ));
+        for secret in ["ENVSECRET", "HEADERSECRET", "URLSECRET", "QUERYSECRET", "ARGSECRET", "op://"] {
+            assert!(!shown.contains(secret), "{secret} leaked in the public row");
+        }
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].kind, "local");
         assert_eq!(all[0].command.as_deref(), Some("npx"));
         assert_eq!(
             all[0].keys,
             [
-                Key { name: "API_KEY".into(), set: true },
-                Key { name: "EMPTY".into(), set: false },
-                Key { name: "Authorization".into(), set: true }
+                Key { name: "API_KEY".into(), set: true, op: false },
+                Key { name: "EMPTY".into(), set: false, op: false },
+                Key { name: "Authorization".into(), set: true, op: true }
             ]
         );
         assert_eq!(all[1].auth, "signedOut");

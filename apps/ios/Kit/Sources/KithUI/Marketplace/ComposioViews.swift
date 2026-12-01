@@ -20,39 +20,31 @@ struct ComposioSection: View {
     @State private var connecting: ComposioApp?
 
     var body: some View {
-        MarketSection(title: "Apps") {
+        PageSection("Apps") {
             VStack(alignment: .leading, spacing: 10) {
                 if status?.configured != true {
-                    ItemGrid {
-                        MarketRow(
+                    PageGrid {
+                        PageRow(
                             title: "Composio",
                             subtitle: "Gmail, Slack, GitHub, Notion and 1,000 more apps",
-                            added: false,
-                            busy: status == nil && loading,
-                            addLabel: "Set up"
+                            trailing: status == nil && loading ? .busy : .pill("Set up", action: { withAnimation(Motion.layout) { settingUp = true } })
                         ) {
                             TileIcon(systemName: "square.grid.3x3")
-                        } add: {
-                            withAnimation(Motion.layout) { settingUp = true }
                         }
                     }
                 } else if loading {
-                    SkeletonGrid()
+                    PageSkeleton(rows: 4)
                 } else if apps.isEmpty {
-                    Text(query.isEmpty ? "Couldn't load apps." : "No apps match “\(query)”.")
-                        .foregroundStyle(Palette.secondary)
+                    PageEmptyLine(query.isEmpty ? "Couldn't load apps." : "No apps match “\(query)”.")
                 } else {
-                    ItemGrid {
+                    PageGrid {
                         ForEach(apps.visible) { app in
-                            MarketRow(
+                            PageRow(
                                 title: app.name,
                                 subtitle: app.description ?? app.slug,
-                                added: app.connected,
-                                addLabel: "Connect"
+                                trailing: app.connected ? .done(label: "Added") : .pill("Connect", action: { withAnimation(Motion.layout) { connecting = app } })
                             ) {
                                 AppLogo(url: app.logo, name: app.name)
-                            } add: {
-                                withAnimation(Motion.layout) { connecting = app }
                             }
                         }
                     }
@@ -64,9 +56,7 @@ struct ComposioSection: View {
                     .buttonStyle(SecondaryButtonStyle())
                     .frame(maxWidth: .infinity)
                 }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(Palette.danger)
-                }
+                if let error { PageErrorLine(error) }
                 if status?.configured == true {
                     Button("Composio settings", systemImage: "key") { withAnimation(Motion.layout) { settingUp = true } }
                         .labelStyle(.titleAndIcon)

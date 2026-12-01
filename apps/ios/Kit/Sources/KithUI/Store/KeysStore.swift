@@ -1,8 +1,9 @@
 import KithKit
 import Observation
 
-/// Settings › Keys: the owner's saved keys on one computer, grouped by service, with Remove access per agent. Only
-/// names, agents and dates ever arrive here; there is no value to show.
+/// You › Keys and accounts: the owner's saved keys on one computer, kith-auth keys grouped by service plus one row
+/// per installed connector that has keys, with who holds each. Only names, agents and dates ever arrive here; there
+/// is no value to show.
 @MainActor
 @Observable
 public final class KeysStore {
@@ -11,26 +12,74 @@ public final class KeysStore {
     public var error: String?
     /// "<profile>/<agent>" pairs whose removal is on its way.
     public private(set) var removing: Set<String> = []
-    private let store: BotStore
+    /// `kithConnectorsAvailable`: which agents hold each connector. Nil until read; a failed read keeps the last one.
+    public internal(set) var available: [KithAvailableConnector]?
+    /// Whether 1Password is connected; nil until read.
+    public internal(set) var onePassword: Bool?
+    /// The Composio key's state (held by Kith itself); nil until read.
+    public internal(set) var composio: ComposioStatus?
+    /// Connector changes on their way ("<id>/<agent>" for a disconnect, "<id>:<key>" for a delete), so a double tap does nothing.
+    public private(set) var busy: Set<String> = []
+    public var changeError: String?
+    let store: BotStore
 
     public init(store: BotStore) { self.store = store }
 
     public var groups: [(service: String, keys: [KeyRecord])] { KeyRecord.grouped(keys) }
 
+    /// Installed connectors that have keys. A Composio app has none: Composio's own key is the one row for them all.
+    public var connectorRows: [InstalledConnector] {
+        store.installedConnectors.filter { $0.kind != "composio" && !$0.keyList.isEmpty }
+    }
+
+    public func connector(_ id: String) -> InstalledConnector? { store.installedConnectors.first { $0.id == id } }
+
+    /// The names the owner knows the agents by; a kith name with no bot here shows as it is.
+    public func displayName(_ agent: String) -> String {
+        store.bots.values.first { $0.hqAgent == agent }?.name ?? agent
+    }
+
+    /// The agents that hold the connector, by display name; nil when `kithConnectorsAvailable` could not be read.
+    public func holders(of connector: String) -> [String]? {
+        available.map { $0.holders(of: connector).map(displayName) }
+    }
+
+    /// The row's sub-line: the agents connected, or "Not in use".
+    public func line(for connector: String) -> String {
+        guard let who = holders(of: connector) else { return "Connector" }
+        return who.isEmpty ? "Not in use" : who.formatted(.list(type: .and))
+    }
+
     public func load() async {
         #if DEBUG
         if DemoScreens.active {
-            if !loaded { keys = Self.demoKeys }
+            if !loaded {
+                keys = Self.demoKeys
+                if ConnectorsDemo.on {
+                    ConnectorsDemo.seed(store)
+                    available = ConnectorsDemo.available
+                    onePassword = true
+                    composio = ConnectorsDemo.composio
+                }
+            }
             loaded = true
             return
         }
         #endif
+        async let plugins: Void = store.refreshPlugins()
         do {
             keys = try await store.withLink { try await $0.listKeys() }
             error = nil
         } catch {
+            // The list from before stays; the page says why it may be old.
             self.error = error.localizedDescription
         }
+        if let client = try? await store.ready() {
+            if let rows = try? await client.kithConnectorsAvailable() { available = rows }
+            if let status = try? await client.credentialStatus() { onePassword = status.onePasswordConnected }
+            if let status = try? await client.composioStatus() { composio = status }
+        }
+        await plugins
         loaded = true
     }
 
@@ -54,6 +103,64 @@ public final class KeysStore {
         }
     }
 
+    /// Takes the connector off one agent (`kithDisconnect`); the list is read again after, never patched.
+    public func disconnect(agent: String, connector: String) async {
+        let token = connector + "/" + agent
+        guard !busy.contains(token) else { return }
+        guard let bot = store.bots.values.first(where: { $0.hqAgent == agent }) else {
+            changeError = "\(displayName(agent)) isn't on this computer."
+            return
+        }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            available = available?.map { row in
+                var row = row
+                if row.name == connector { row = KithAvailableConnector(name: row.name, display: row.display, auth: row.auth, connected: row.connected.filter { $0 != agent }) }
+                return row
+            }
+            return
+        }
+        #endif
+        do {
+            let client = try await store.ready()
+            try await client.kithDisconnect(botId: bot.id, connector: connector)
+            available = try await client.kithConnectorsAvailable()
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
+    /// Clears one field of a connector (`credentialUpdateConnector` with an empty value). The value was never here.
+    public func clear(key: String, of connector: String) async {
+        let token = connector + ":" + key
+        guard !busy.contains(token) else { return }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            store.installedConnectors = store.installedConnectors.map { c in
+                guard c.id == connector else { return c }
+                var c = c
+                c.keyStatus = c.keyList.map { $0.name == key ? ConnectorKey(name: key, set: false) : $0 }
+                return c
+            }
+            return
+        }
+        #endif
+        do {
+            try await store.ready().updateConnectorCredentials(connector, fields: [key: ""])
+            await store.refreshPlugins()
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
     #if DEBUG
     /// Obvious fakes for the `keys` demo.
     static let demoKeys: [KeyRecord] = [
@@ -61,7 +168,7 @@ public final class KeysStore {
                   lastUsed: "2026-10-25T08:12:00Z"),
         KeyRecord(profile: "github/personal", service: "github", account: "personal", owner: "kai", vars: ["GITHUB_TOKEN"], agents: ["personal"],
                   lastUsed: nil),
-        KeyRecord(profile: "notion/team", service: "notion", account: "team", owner: "kai", vars: ["NOTION_TOKEN"], agents: ["designer"],
+        KeyRecord(profile: "stripe/team", service: "stripe", account: "team", owner: "kai", vars: ["STRIPE_KEY"], agents: ["designer"],
                   lastUsed: "2026-10-23T17:40:00Z"),
     ]
     #endif
