@@ -133,6 +133,6 @@ private func computer(_ id: String = "mac", bots: [Bot] = [], asks: [Entry]) -> 
     // An older host sends no tool name; a question with one option has nothing to choose between.
     #expect(!FeedAskCards.isQuestion(permission("a", chat: "x")))
     #expect(!FeedAskCards.isQuestion(permission("b", chat: "x") { $0.toolName = "AskUserQuestion"; $0.options = [PermissionOption(optionId: "y", name: "Yes", kind: "allow_once")] }))
-    #expect(FeedAskCards.isQuestion(permission("c", chat: "x") { $0.toolName = "AskUserQuestion" }))
+    #expect(FeedAskCards.isQuestion(permission("c", chat: "x") { $0.toolName = "AskUserQuestion"; $0.options = [PermissionOption(optionId: "y", name: "Yes", kind: "allow_once"), PermissionOption(optionId: "n", name: "No", kind: "reject_once")] }))
     #expect(!FeedAskCards.isQuestion(permission("d", chat: "x") { $0.toolName = "Bash" }))
 }
