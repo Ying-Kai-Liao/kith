@@ -189,8 +189,11 @@ fn keyed_by(conn: &Connection, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn every_table_takes_the_new_name_and_where_the_new_name_has_a_row_it_wins() {
-    let mut rig = rig_of(&world());
+fn on_a_hand_moved_folder_the_new_names_own_row_wins_in_every_table() {
+    // the folder is already at whos-kai: its rows are the live agent's, so they stay and the old ones are dropped
+    let mut rig = Rig::new(&world());
+    switched(&rig);
+    folder(&rig, NEW);
     set_tables(
         &mut rig,
         &json!({
@@ -319,6 +322,92 @@ fn every_table_takes_the_new_name_and_where_the_new_name_has_a_row_it_wins() {
 }
 
 #[test]
+fn on_the_normal_path_what_the_new_name_already_held_is_dropped_and_listed() {
+    // the new folder does not exist: rows under whos-kai belong to an earlier agent of that name
+    let mut rig = rig_of(&world());
+    set_tables(
+        &mut rig,
+        &json!({
+            "grants": {OLD: {"github": "github/old"}, NEW: {"github": "github/new", "slack": "slack/x"}, "whos-kai@veralyn": {"github": "github/v"}},
+            "env": {OLD: {"github": {"TOKEN": "old"}}, NEW: {"github": {"TOKEN": "new"}, "mail": {"A": "1"}}},
+            "agent_access": {OLD: {"domains": ["old.example"], "since": "s", "by": "kai"}, NEW: {"domains": ["new.example"], "since": "s", "by": "kai"}},
+            "room_grants": {
+                OLD: {"grp1": {"tommy": {"by": "kai", "since": 1}, "veralyn": {"by": "kai", "since": 2}}},
+                NEW: {"grp1": {"veralyn": {"by": "kai", "since": 9}}, "grp2": {"veralyn": {"by": "kai", "since": 9}}},
+            },
+            "agent_groups": {OLD: "drop", NEW: "keep"},
+        }),
+    );
+    other_tables(&rig);
+    let said = rename(&mut rig, OLD, NEW).unwrap();
+    assert_eq!(said["state"], "moving");
+    let t = rig.tables();
+    // veralyn is a GUEST on whos-kai, carried from ask-kai; her leftover member row is gone
+    assert_eq!(t["members"][NEW]["veralyn"]["preset"], "guest");
+    assert_eq!(t["members"][NEW]["tommy"]["preset"], "member");
+    assert_eq!(t["grants"][NEW], json!({"github": "github/old"}));
+    assert!(t["grants"].get("whos-kai@veralyn").is_none());
+    assert_eq!(t["env"][NEW], json!({"github": {"TOKEN": "old"}}));
+    assert_eq!(t["agent_access"][NEW]["domains"], json!(["old.example"]));
+    assert_eq!(t["room_grants"][NEW]["grp1"]["veralyn"]["since"], 2);
+    assert!(t["room_grants"][NEW].get("grp2").is_none());
+    assert_eq!(t["agent_groups"][NEW], "drop");
+    assert_eq!(
+        every(&rig, "SELECT job FROM sched_jobs ORDER BY job"),
+        ["daily", "tidy"]
+    );
+    assert_eq!(
+        every(&rig, "SELECT def FROM sched_jobs WHERE job = 'tidy'"),
+        ["{\"from\":\"old\"}"]
+    );
+    let dropped: Vec<&str> = said["dropped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d.as_str().unwrap())
+        .collect();
+    for want in [
+        "leftover memberships of whos-kai/veralyn",
+        "leftover secret grants of whos-kai/github",
+        "leftover secret grants of whos-kai@veralyn/github",
+        "leftover secret env of whos-kai/mail",
+        "leftover agent access of whos-kai",
+        "leftover room grants of whos-kai/grp2/veralyn",
+        "leftover agent groups of whos-kai",
+    ] {
+        assert!(dropped.contains(&want), "{want} not in {dropped:?}");
+    }
+    assert!(
+        dropped.iter().any(|d| d.contains("schedule jobs")),
+        "{dropped:?}"
+    );
+}
+
+#[test]
+fn a_rename_bumps_the_grant_revisions_of_both_names() {
+    let mut rig = rig_of(&world());
+    set_tables(
+        &mut rig,
+        &json!({"grants": {OLD: {"github": "github/old"}}}),
+    );
+    let rev = |rig: &Rig, a: &str| -> i64 {
+        rig.core
+            .conn()
+            .query_row(
+                "SELECT COALESCE((SELECT rev FROM secret_grant_revs WHERE agent = ?1 AND service = 'github'), 0)",
+                [a],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let (o, n) = (rev(&rig, OLD), rev(&rig, NEW));
+    rename(&mut rig, OLD, NEW).unwrap();
+    // old: the grant is gone (a stale reader's revision is passed); new: the grant arrived
+    assert!(rev(&rig, OLD) > o, "old revision did not move");
+    assert!(rev(&rig, NEW) > n, "new revision did not move");
+}
+
+#[test]
 fn a_new_agent_made_under_the_old_name_gets_nothing() {
     let mut rig = rig_of(&world());
     set_tables(
@@ -369,21 +458,23 @@ fn a_new_agent_made_under_the_old_name_gets_nothing() {
 }
 
 #[test]
-fn a_folder_already_moved_by_hand_is_recorded_done_on_the_owners_word() {
+fn a_folder_already_moved_by_hand_is_recorded_moving_with_hand_moved_on_the_owners_word() {
     let mut rig = Rig::new(&world());
     switched(&rig);
     folder(&rig, NEW);
     let said = rename(&mut rig, OLD, NEW).unwrap();
     assert_eq!(
         (said["state"].as_str(), said["handMoved"].as_bool()),
-        (Some("done"), Some(true))
+        (Some("moving"), Some(true))
     );
     let t = rig.tables();
     assert_eq!(t["members"][NEW]["tommy"]["preset"], "member");
-    assert_eq!(t["agent_renames"][0]["state"], "done");
+    // the mover still has the transcripts, the room ledger and the cost rows to carry, so it is not done
+    assert_eq!(t["agent_renames"][0]["state"], "moving");
     assert_eq!(t["agent_renames"][0]["handMoved"], true);
-    // done at once: nothing is left moving, so the old name takes new conversations again
-    assert!(!agents::moving_from(rig.core.conn(), OLD).unwrap());
+    // moving blocks new conversations under the OLD name only; the new name is not blocked
+    assert!(agents::moving_from(rig.core.conn(), OLD).unwrap());
+    assert!(!agents::moving_from(rig.core.conn(), NEW).unwrap());
 }
 
 #[test]
@@ -430,7 +521,7 @@ fn an_agent_renamed_elsewhere_before_is_refused_and_a_rename_back_is_allowed() {
     let back = rename(&mut rig, NEW, OLD).unwrap();
     assert_eq!(
         (back["seq"].clone(), back["state"].clone()),
-        (json!(2), json!("done"))
+        (json!(2), json!("moving"))
     );
     // and forward once more is a new record, not the first one answered again
     let again = rename(&mut rig, OLD, NEW).unwrap();

@@ -195,12 +195,7 @@ fn rename(core: &mut Core, c: &Ctx, life: &Life, params: &Value) -> Result<Value
     }
     #[allow(clippy::cast_possible_truncation)]
     let now = c.now_ms as i64;
-    let done = store::run_with(
-        core,
-        c,
-        |a| edit(a, c, old, new, now),
-        follow,
-    )?;
+    let done = store::run_with(core, c, |a| edit(a, c, old, new, now), follow)?;
     Ok(answer(&done))
 }
 
@@ -269,7 +264,7 @@ fn edit(auth: &mut Value, c: &Ctx, old: &str, new: &str, now: i64) -> R<Edit> {
     let (has_old, has_new) = (c.agent_exists(old), c.agent_exists(new));
     let (state, hand_moved) = match (has_old, has_new) {
         (true, false) => ("moving", false),
-        (false, true) => ("done", true),
+        (false, true) => ("moving", true),
         (true, true) => {
             return die(format!(
                 "both {old} and {new} exist: rename needs one of them (move or remove the other first)"
@@ -356,8 +351,57 @@ fn top<'a>(auth: &'a mut Value, key: &str) -> Option<&'a mut Map<String, Value>>
     auth.get_mut(key).and_then(Value::as_object_mut)
 }
 
+/// On the normal path the new folder does not exist, so whatever rows the new name already holds are leftovers of an earlier
+/// agent of that name: keeping them would hand its guests the renamed agent (and keeping them beside the carried rows
+/// would widen it). They are all dropped and listed. Only a hand-moved folder (the new one exists) keeps the new name's rows.
+fn clear_leftovers(auth: &mut Value, new: &str, e: &mut Edit) {
+    for (key, label) in [
+        ("members", "memberships"),
+        ("agent_access", "agent access"),
+        ("env", "secret env"),
+        ("room_grants", "room grants"),
+        ("agent_groups", "agent groups"),
+        ("grants", "secret grants"),
+    ] {
+        let Some(t) = top(auth, key) else { continue };
+        let keys: Vec<String> = t
+            .keys()
+            .filter(|k| {
+                *k == new
+                    || (key == "grants" && k.strip_prefix(new).is_some_and(|r| r.starts_with('@')))
+            })
+            .cloned()
+            .collect();
+        for k in keys {
+            let Some(v) = t.shift_remove(&k) else {
+                continue;
+            };
+            let mut inner: Vec<String> = Vec::new();
+            if let (Value::Object(o), true) = (&v, key != "agent_access") {
+                for (a, b) in o {
+                    match b {
+                        Value::Object(o2) if key == "room_grants" => {
+                            inner.extend(o2.keys().map(|p| format!("{a}/{p}")));
+                        }
+                        _ => inner.push(a.clone()),
+                    }
+                }
+            }
+            if inner.is_empty() {
+                e.dropped.push(format!("leftover {label} of {k}"));
+            }
+            for i in inner {
+                e.dropped.push(format!("leftover {label} of {k}/{i}"));
+            }
+        }
+    }
+}
+
 fn rekey_tables(auth: &mut Value, e: &mut Edit) {
     let (old, new) = (e.old.clone(), e.new.clone());
+    if !e.hand_moved {
+        clear_leftovers(auth, &new, e);
+    }
     // memberships: `{agent: {person: row}}`; who approved an always (`access_by`) names persons, not agents
     if let Some(t) = top(auth, "members") {
         rekey(t, &old, &new, 1, "memberships", e);
@@ -453,6 +497,21 @@ fn follow(tx: &Connection, e: &mut Edit) -> Result<()> {
     let (old, new) = (e.old.clone(), e.new.clone());
     if let Some(why) = busy(tx, &old)? {
         return Err(Error::Refused(format!("authority: {why}")));
+    }
+    // Normal path: the new name's schedule rows are an earlier agent's leftovers; none is kept.
+    if !e.hand_moved {
+        for (table, what) in [
+            ("sched_index", "schedule index"),
+            ("sched_jobs", "schedule jobs"),
+            ("sched_fires", "schedule fires"),
+            ("sched_runs", "schedule runs"),
+        ] {
+            let n = tx.execute(&format!("DELETE FROM {table} WHERE agent = ?1"), [&new])?;
+            if n > 0 {
+                e.dropped
+                    .push(format!("leftover {n} {what} row(s) of {new}"));
+            }
+        }
     }
     // A room conversation is the one session of (agent, room, join epoch): two of them cannot be one.
     let clash: Option<(String, String)> = tx

@@ -243,7 +243,7 @@ case $1 in
                       # A client of the core's `agents.rename` row (no Python twin): the program answers when it lists the `rename` module.
                       . "$KITH/lib/kith-core.sh"
                       kith_core_exec rename --kernel "$KITH" "${@:---help}" || true
-                      echo "kith rename: needs the kith program, and this Mac has none that answers it (install or update kith)" >&2; exit 1 ;;
+                      echo "kith rename: not switched on yet on this Mac (it waits for the folder mover and the host to land), or this Mac has no kith program that lists it (update kith)" >&2; exit 1 ;;
   remote)             shift; exec "$KITH/bin/kith-remote" "${@:---help}" ;;
   recall)             shift; exec "$KITH/bin/kith-recall" "${@:---help}" ;;
   summarise|forget)   exec "$KITH/bin/kith-recall" "$@" ;;
