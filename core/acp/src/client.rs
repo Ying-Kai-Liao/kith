@@ -86,6 +86,8 @@ pub struct RpcError {
     pub kind: Option<String>,
     /// When the adapter says a usage limit lifts (epoch seconds), if it does.
     pub resets_at: Option<i64>,
+    /// The turn saw the provider reject on its usage limit (see [`rejected_limit`]); [`with_rejection`] sets it.
+    pub rejected: bool,
 }
 
 /// ACP's "authentication required".
@@ -127,21 +129,60 @@ pub struct Depleted {
     pub resets_at: Option<i64>,
 }
 
-/// Whether `e` is a usage limit: Claude's `rate_limit`, Codex's `usage_limit_reached` (either spelling of the
-/// identifier, snake or camel case).
+/// Whether `e` is a usage limit: Codex's `usage_limit_reached` (either spelling of the identifier, snake or camel
+/// case), or Claude's `rate_limit` that the turn saw rejected ([`with_rejection`]). Claude's adapter gives `rate_limit`
+/// for any 429, a short throttle from many runs at once included, and never says when a limit lifts in the error: a bare
+/// `rate_limit` is a [`throttled`] request, not depletion. Its `rate_limit_event` with status `rejected` is what says the
+/// plan's limit was hit.
 pub fn depleted(e: &anyhow::Error) -> Option<Depleted> {
     e.chain()
         .filter_map(|c| c.downcast_ref::<RpcError>())
         .find_map(|r| {
             let kind = r.kind.as_deref()?.replace('_', "").to_ascii_lowercase();
-            matches!(
-                kind.as_str(),
-                "ratelimit" | "usagelimitreached" | "usagelimitexceeded"
-            )
-            .then_some(Depleted {
+            let limit = match kind.as_str() {
+                "usagelimitreached" | "usagelimitexceeded" => true,
+                "ratelimit" => r.rejected,
+                _ => false,
+            };
+            limit.then_some(Depleted {
                 resets_at: r.resets_at,
             })
         })
+}
+
+/// Whether `e` is Claude's `rate_limit` with no rejected limit seen: the provider is throttling requests and the account
+/// is not out of usage.
+pub fn throttled(e: &anyhow::Error) -> bool {
+    depleted(e).is_none()
+        && e.chain()
+            .filter_map(|c| c.downcast_ref::<RpcError>())
+            .any(|r| {
+                r.kind
+                    .as_deref()
+                    .is_some_and(|k| k.replace('_', "").eq_ignore_ascii_case("ratelimit"))
+            })
+}
+
+/// A usage limit the provider rejected, read from the `_claude/rateLimit` info of a `usage_update` (the adapter's
+/// `rate_limit_event`: status `allowed`, `allowed_warning` or `rejected`).
+pub fn rejected_limit(info: &Value) -> Option<Depleted> {
+    (info["status"] == "rejected").then(|| Depleted {
+        resets_at: info["resetsAt"].as_i64().filter(|t| *t > 0).map(epoch_secs),
+    })
+}
+
+/// `e` with the rejection its turn saw: an agent error of kind `rate_limit` then reads as depletion (with the reset time
+/// the rejection gave, unless the error has its own). Any other error comes back as it was.
+pub fn with_rejection(e: anyhow::Error, seen: Option<Depleted>) -> anyhow::Error {
+    let Some(seen) = seen else { return e };
+    match e.downcast::<RpcError>() {
+        Ok(mut r) => {
+            r.rejected = true;
+            r.resets_at = r.resets_at.or(seen.resets_at);
+            r.into()
+        }
+        Err(e) => e,
+    }
 }
 
 /// An epoch given in seconds or milliseconds, in seconds.
@@ -222,6 +263,7 @@ impl Answer {
                     message,
                     kind,
                     resets_at,
+                    rejected: false,
                 }
                 .into())
             }
@@ -588,16 +630,37 @@ mod tests {
             ));
             Answer { rx }.response().await.expect_err("an error answer")
         };
-        let limited = depleted(
-            &failed(json!({"errorKind": "rate_limit", "resetsAt": 1_790_000_000_000_i64})).await,
-        );
+        let seen = Some(Depleted {
+            resets_at: Some(1_790_000_000),
+        });
+        let throttle = failed(json!({"errorKind": "rate_limit"})).await;
+        assert!(depleted(&throttle).is_none(), "a bare 429 is a throttle");
+        assert!(throttled(&throttle));
+        let limited = depleted(&with_rejection(throttle, seen));
+        assert_eq!(limited, seen, "a rejected limit's reset is the error's");
+        let own =
+            failed(json!({"errorKind": "rate_limit", "resetsAt": 1_790_000_000_000_i64})).await;
         assert_eq!(
-            limited,
-            Some(Depleted {
-                resets_at: Some(1_790_000_000)
-            }),
+            depleted(&with_rejection(own, Some(Depleted { resets_at: None }))),
+            seen,
             "milliseconds become seconds"
         );
+        assert!(!throttled(&with_rejection(
+            failed(json!({"errorKind": "rate_limit"})).await,
+            seen
+        )));
+        assert!(!throttled(
+            &failed(json!({"errorKind": "overloaded"})).await
+        ));
+        assert_eq!(
+            rejected_limit(&json!({"status": "rejected", "resetsAt": 1_790_000_000})),
+            seen
+        );
+        assert_eq!(
+            rejected_limit(&json!({"status": "rejected"})),
+            Some(Depleted { resets_at: None })
+        );
+        assert!(rejected_limit(&json!({"status": "allowed_warning", "resetsAt": 5})).is_none());
         assert_eq!(
             depleted(&failed(json!({"errorKind": "usage_limit_reached"})).await),
             Some(Depleted { resets_at: None })
@@ -613,6 +676,7 @@ mod tests {
             message: "rate limit reached".into(),
             kind: None,
             resets_at: None,
+            rejected: false,
         });
         assert!(depleted(&by_text).is_none());
     }

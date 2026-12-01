@@ -3,8 +3,9 @@
 The account it runs as comes from KITH_BACKUP (the chain entry the stub kith launched; empty is the agent's main account:
 `primary` when that is the default login, else its id from KITH_ACCOUNT_ID).
 `limits.json` in the working folder maps an account (`primary`, `claude:work`, `codex`…) to how its next prompts fail:
-`{"kind": "rate_limit", "resetsAt": <epoch seconds or null>, "via": "error" | "rejected"}`. `rejected` also sends
-Claude's `_claude/rateLimit` update with status `rejected` first, and then fails with no category at all. A prompt
+`{"kind": "rate_limit", "resetsAt": <epoch seconds or null>, "via": "error" | "rejected" | "both"}`. `rejected` sends
+Claude's `_claude/rateLimit` update with status `rejected` first, and then fails with no category at all; `both` does
+that and fails with the category (a spent plan as Claude's adapter reports it); `error` alone is a throttle. A prompt
 containing FILL95 answers, and reports the 5-hour window 97% used (resetting in 30 minutes). Every request is appended
 to `requests.jsonl` with the account that got it.
 """
@@ -62,10 +63,12 @@ for line in sys.stdin:
                 # It did something before the limit hit.
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit", "kind": "edit",
                              "status": "completed"})
-            if limit.get("via") == "rejected":
+            if limit.get("via") in ("rejected", "both"):
                 info = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": limit.get("resetsAt")}
                 update(sid, {"sessionUpdate": "usage_update", "used": 1, "size": 200000}, {"_claude/rateLimit": info})
                 error = {"code": -32603, "message": "Internal error"}
+                if limit["via"] == "both":
+                    error["data"] = {"errorKind": limit["kind"]}
             else:
                 data = {"errorKind": limit["kind"]}
                 if limit.get("resetsAt"):

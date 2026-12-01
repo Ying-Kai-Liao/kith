@@ -180,6 +180,9 @@ struct Inner {
     out: BTreeMap<String, Out>,
     chains: HashMap<String, (Instant, Vec<ChainEntry>)>,
     readings: HashMap<String, Reading>,
+    /// Marks whose end is our guess ([`UNKNOWN_RESET_SECS`]), not a reset the provider reported: id -> its `out_until`. A
+    /// mark the kernel hands back with another end counts as reported. Kept here, not in `backups.json` or the kernel.
+    guessed: BTreeMap<String, i64>,
     /// (agent, entry) -> when to ask again.
     unavailable: HashMap<(String, String), Instant>,
     /// Agents whose chain is being fetched in the background.
@@ -361,7 +364,8 @@ impl Backups {
 
     fn mark_here(&self, id: &str, until: Option<i64>, reason: &str) -> bool {
         self.with(|inner, now| {
-            let until = until.filter(|u| *u > now).unwrap_or(now + UNKNOWN_RESET_SECS);
+            let reported = until.filter(|u| *u > now);
+            let until = reported.unwrap_or(now + UNKNOWN_RESET_SECS);
             let since = inner.out.get(id).map_or(now, |o| o.since);
             if let Some(o) = inner.out.get(id)
                 && o.out_until >= until
@@ -373,6 +377,10 @@ impl Backups {
                 RATE_LIMIT
             } else {
                 reason
+            };
+            match reported {
+                Some(_) => inner.guessed.remove(id),
+                None => inner.guessed.insert(id.to_owned(), until),
             };
             inner.out.insert(id.to_owned(), Out { out_until: until, reason: reason.to_owned(), since });
             tracing::info!(entry = id, reason, until, "backup entry marked out");
@@ -662,19 +670,41 @@ impl Backups {
         }
     }
 
-    /// The notice for a turn with nothing to run on: who is out and when the first is back.
+    /// The notice for a turn with nothing to run on: who is out and when the first is back. An end we only guessed is
+    /// said as a time to look again, not as a promise.
     pub fn all_out_text(&self, outs: &[(String, i64)]) -> String {
-        let now = self.now();
+        let (now, guessed) = (self.now(), self.with(|inner, _| inner.guessed.clone()));
+        let is_guess = |id: &str, until: i64| guessed.get(id) == Some(&until);
         let when = |until: i64| humanize(until - now);
         if outs.is_empty() {
             return "No account is ready to run this agent: none of its backup accounts is signed in and available."
                 .into();
         }
-        let list =
-            outs.iter().map(|(id, until)| format!("{id} (back in {})", when(*until))).collect::<Vec<_>>().join(", ");
-        let first = outs.iter().map(|(_, until)| *until).min().unwrap_or(now);
-        format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first))
+        let list = outs
+            .iter()
+            .map(|(id, until)| {
+                if is_guess(id, *until) {
+                    format!("{id} (hit a usage limit; checking again at {})", time_of_day(*until))
+                } else {
+                    format!("{id} (back in {})", when(*until))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (first_id, first) =
+            outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
+        if is_guess(first_id, first) {
+            format!("Every account for this agent is out of usage: {list}.")
+        } else {
+            format!("Every account for this agent is out of usage: {list}. The first is back in {}.", when(first))
+        }
     }
+}
+
+/// The local time of day of an epoch second, "11:46".
+fn time_of_day(epoch: i64) -> String {
+    chrono::DateTime::from_timestamp(epoch, 0)
+        .map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
 }
 
 /// "2h 15m", "40m", "less than a minute".
@@ -964,6 +994,25 @@ mod tests {
         assert_eq!(humanize(20), "1m");
         assert_eq!(humanize(0), "less than a minute");
         assert_eq!(humanize(3600 * 30), "1d 6h");
+    }
+
+    #[test]
+    fn a_guessed_end_is_not_told_as_a_precise_wait() {
+        let rig = Rig::new();
+        let b = rig.backups();
+        b.mark_out("claude", None, RATE_LIMIT);
+        b.mark_out("codex", Some(rig.now() + 600), RATE_LIMIT);
+        let outs: Vec<_> = b.out().into_iter().map(|(id, o)| (id, o.out_until)).collect();
+        let text = b.all_out_text(&outs);
+        assert!(text.contains("claude (hit a usage limit; checking again at "), "{text}");
+        assert!(text.contains("codex (back in 10m)") && text.ends_with("The first is back in 10m."), "{text}");
+        // Only guesses: no "back in" promise at all.
+        let only = b.all_out_text(&outs[..1]);
+        assert!(!only.contains("back in"), "{only}");
+        // A reported end later replaces the guess.
+        b.mark_out("claude", Some(rig.now() + 7200), RATE_LIMIT);
+        let outs: Vec<_> = b.out().into_iter().map(|(id, o)| (id, o.out_until)).collect();
+        assert!(b.all_out_text(&outs[..1]).contains("claude (back in 2h)"));
     }
 
     #[test]

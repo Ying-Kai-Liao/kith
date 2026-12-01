@@ -158,8 +158,10 @@ impl Setup {
     }
 }
 
+/// A turn that fails with `kind`; a `rate_limit` comes with the rejected-limit update Claude's adapter sends first.
 fn limited(kind: &str, resets_in: i64) -> Value {
-    json!({"kind": kind, "resetsAt": now() + resets_in, "via": "error"})
+    let via = if kind == "rate_limit" { "both" } else { "error" };
+    json!({"kind": kind, "resetsAt": now() + resets_in, "via": via})
 }
 
 #[tokio::test]
@@ -203,6 +205,16 @@ async fn a_rejected_rate_limit_update_counts_even_when_the_error_has_no_category
     assert_eq!(s.answers().await[0].1, json!("claude:work"));
     let out = s.backups_file()["claude"]["out_until"].as_i64().unwrap();
     assert!((out - (now() + 600)).abs() < 30, "the update's reset time marks the entry: {out}");
+}
+
+#[tokio::test]
+async fn a_throttle_is_not_out_of_usage() {
+    let s = start(&["claude:work"]).await;
+    s.limit("primary", Some(json!({"kind": "rate_limit", "via": "error"})));
+    let notice = s.ask_for_notice("hello", "rate-limiting").await;
+    assert!(notice.contains("not out of usage"), "{notice}");
+    assert_eq!(s.prompts("claude:work"), Vec::<String>::new(), "no failover");
+    assert_eq!(s.backups_file(), json!({}), "nothing marked out");
 }
 
 #[tokio::test]
