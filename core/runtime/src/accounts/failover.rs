@@ -176,13 +176,35 @@ pub(crate) fn next_account(
     let first = p.candidates.iter().find(|c| !tried.contains(c));
     match first {
         Some(c) if tried.is_empty() || !p.all_out => Ok(Next::Account(c.clone())),
-        _ => Ok(Next::Exhausted(all_out_text(&p, &tried, now_ms / 1000))),
+        _ => {
+            // Marks of a row that cannot be read count as reported: the notice then says the plain "back in".
+            let since = super::read_all(core.conn()).unwrap_or_default();
+            Ok(Next::Exhausted(all_out_text(
+                &p,
+                &tried,
+                now_ms / 1000,
+                &since,
+            )))
+        }
     }
 }
 
 /// The notice for a turn with nothing to run on: who is out and when the first is back, and the accounts this turn ran
 /// out on that carry no mark (unswitched, a mark already past, one cleared meanwhile).
-fn all_out_text(p: &accounts::Pick, tried: &[String], now: i64) -> String {
+fn all_out_text(
+    p: &accounts::Pick,
+    tried: &[String],
+    now: i64,
+    rows: &serde_json::Map<String, serde_json::Value>,
+) -> String {
+    // No provider reset is stored with a mark. One whose end is exactly `OUT_FOR` past its `since` is our default guess
+    // (a reported reset is almost never that), and a guess is not worth a promise of "back in".
+    let is_guess = |id: &str, until: i64| {
+        rows.get(id)
+            .and_then(|r| r.get("since"))
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|since| until - since == super::OUT_FOR)
+    };
     let outs: Vec<(&str, i64)> = p
         .skipped
         .iter()
@@ -199,7 +221,16 @@ fn all_out_text(p: &accounts::Pick, tried: &[String], now: i64) -> String {
     }
     let mut list: Vec<String> = outs
         .iter()
-        .map(|(id, until)| format!("{id} (back in {})", humanize(until - now)))
+        .map(|(id, until)| {
+            if is_guess(id, *until) {
+                format!(
+                    "{id} (hit a usage limit; checking again in {})",
+                    humanize(until - now)
+                )
+            } else {
+                format!("{id} (back in {})", humanize(until - now))
+            }
+        })
         .collect();
     list.extend(
         unmarked
@@ -207,10 +238,13 @@ fn all_out_text(p: &accounts::Pick, tried: &[String], now: i64) -> String {
             .map(|id| format!("{id} (ran out on this turn)")),
     );
     let list = list.join(", ");
-    match outs.iter().map(|(_, u)| *u).min() {
-        Some(first) => format!(
+    match outs.iter().min_by_key(|(_, u)| *u) {
+        Some((id, first)) if is_guess(id, *first) => {
+            format!("Every account for this agent is out of usage: {list}.")
+        }
+        Some((_, first)) => format!(
             "Every account for this agent is out of usage: {list}. The first is back in {}.",
-            humanize(first - now)
+            humanize(*first - now)
         ),
         None => format!("Every account for this agent is out of usage: {list}."),
     }

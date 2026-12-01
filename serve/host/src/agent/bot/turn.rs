@@ -536,7 +536,7 @@ impl Actor {
                 if let Some(text) = self.exhausted.take() {
                     // Every account for this agent is out of usage: say who and until when, not the adapter's error.
                     self.notice(&text, NoticeStyle::Info);
-                } else if self.throttle(&done) {
+                } else if self.throttle(done) {
                     self.notice(THROTTLED, NoticeStyle::Info);
                 } else if !self.invite_sign_in(e) {
                     let detail = tail.map(|t| format!("\n\n{}", acp::truncate(&t, 1200))).unwrap_or_default();

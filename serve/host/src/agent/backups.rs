@@ -684,14 +684,15 @@ impl Backups {
             .iter()
             .map(|(id, until)| {
                 if is_guess(id, *until) {
-                    format!("{id} (hit a usage limit; checking again at {})", clock(*until))
+                    format!("{id} (hit a usage limit; checking again at {})", time_of_day(*until))
                 } else {
                     format!("{id} (back in {})", when(*until))
                 }
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let (first_id, first) = outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
+        let (first_id, first) =
+            outs.iter().min_by_key(|(_, until)| *until).map_or(("", now), |(i, u)| (i.as_str(), *u));
         if is_guess(first_id, first) {
             format!("Every account for this agent is out of usage: {list}.")
         } else {
@@ -701,7 +702,7 @@ impl Backups {
 }
 
 /// The local time of day of an epoch second, "11:46".
-fn clock(epoch: i64) -> String {
+fn time_of_day(epoch: i64) -> String {
     chrono::DateTime::from_timestamp(epoch, 0)
         .map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
 }
