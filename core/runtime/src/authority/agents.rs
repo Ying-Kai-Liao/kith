@@ -11,13 +11,14 @@
 //! deleted, so a name used again is never at a revision a stale reader saw), run tokens (memory) and profile names.
 //!
 //! The record's `state` is the seam to P2: `moving` (the folder, the room ledger, the transcripts and the cost rows still
-//! have to follow) or `done`. A rename of a folder already moved by hand is `done` at once, with `handMoved: true`, so the
-//! mover can still copy what lives outside the folder.
+//! have to follow) or `done`. A rename of a folder already moved by hand is recorded `moving` too, with `handMoved: true`:
+//! the mover skips the folder and still copies what lives outside it, then marks it `done`.
 
 use kith_kernel::secrets::Ctx;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
+use super::agent_move::AgentMove;
 use super::call::{Record, authority_record, life_of, need};
 use super::revoke::Life;
 use super::store;
@@ -87,10 +88,45 @@ pub(crate) fn serves(method: &str) -> bool {
 
 /// One call, as the caller's view (`kernel`, `home`, `env` in the params) sees the folders. `agents.renames` is a read;
 /// `agents.rename` is the write.
-pub(crate) fn call(core: &mut Core, method: &str, params: &Value) -> Result<Value> {
+pub(crate) fn call(
+    core: &mut Core,
+    method: &str,
+    params: &Value,
+) -> Result<(Value, Option<AgentMove>)> {
     let c = super::call::ctx_of(core, params)?;
     let life = life_of(core, params)?;
-    call_in(core, &c, &life, method, params)
+    let mut said = call_in(core, &c, &life, method, params)?;
+    let mv = take_move(&mut said, core, &life);
+    Ok((said, mv))
+}
+
+/// The disk work a committed (or repeated) rename leaves, taken out of the answer. The caller queues it while it still holds
+/// the core lock, so the moves run in the order the renames committed.
+fn take_move(said: &mut Value, core: &Core, life: &Life) -> Option<AgentMove> {
+    let seq = said.as_object_mut()?.remove("agentMove")?.as_i64()?;
+    let folders = core.folders().cloned().unwrap_or_else(|| paths_of(life));
+    Some(AgentMove::new(folders, life.kernel.clone(), seq))
+}
+
+/// The folders as the caller sees them, when the core has none of its own (tests).
+fn paths_of(life: &Life) -> kith_kernel::paths::Paths {
+    let home = life
+        .state
+        .parent()
+        .map_or_else(|| life.state.clone(), std::path::Path::to_path_buf);
+    kith_kernel::paths::Paths {
+        home: home.clone(),
+        state: life.state.clone(),
+        agents: life.agents.clone(),
+        home_real: home.clone(),
+        state_real: life.state.clone(),
+        agents_real: life.agents.clone(),
+        machine: life.machine.clone(),
+        secrets: home.join("secrets"),
+        logs: home.join("logs"),
+        cache: home.join("cache"),
+        store: home.join("store"),
+    }
 }
 
 /// [`call`] over the rules' context and folders already worked out (the tests give theirs).
@@ -193,10 +229,40 @@ fn rename(core: &mut Core, c: &Ctx, life: &Life, params: &Value) -> Result<Value
                 .into(),
         ));
     }
+    // With the claims still files the core has no claim rows, so `busy` could not see a live terminal of the agent, and the
+    // mover would move a folder under it. Refuse until the claims are the core's.
+    if !claims_are_rows(core) {
+        return Err(Error::Refused(
+            "authority: agents.rename: the claims are still files on this Mac, so the core cannot see a live terminal of the agent; run `kith migrate step claims` first"
+                .into(),
+        ));
+    }
     #[allow(clippy::cast_possible_truncation)]
     let now = c.now_ms as i64;
+    // A dry run does all of it, the refusals and the collisions too, and drops the transaction: its answer is the real run's.
+    if params.get("dryRun").and_then(Value::as_bool) == Some(true) {
+        let seen = store::run_dry(core, c, |a| edit(a, c, old, new, now), follow)?;
+        return Ok(answer(&seen));
+    }
     let done = store::run_with(core, c, |a| edit(a, c, old, new, now), follow)?;
-    Ok(answer(&done))
+    let mut said = answer(&done);
+    // The disk work is the record's own (its seq); the caller queues it. A record already `done` has none.
+    if done.state == "moving" {
+        said["agentMove"] = json!(done.seq);
+    }
+    Ok(said)
+}
+
+#[cfg(not(test))]
+fn claims_are_rows(core: &Core) -> bool {
+    crate::conversations::external::switched(core)
+}
+
+/// The tests' cores have no folders to read a switch from: they stand for a Mac with the claims switched, unless one says
+/// otherwise.
+#[cfg(test)]
+fn claims_are_rows(_core: &Core) -> bool {
+    !tests_support::CLAIMS_ARE_FILES.with(std::cell::Cell::get)
 }
 
 // --- the tables, as the auth.json-shaped value -------------------------------------------------------------------------
@@ -631,4 +697,11 @@ fn answer(e: &Edit) -> Value {
         "old": e.old, "new": e.new, "seq": e.seq, "state": e.state, "handMoved": e.hand_moved,
         "repeat": e.repeat, "moved": e.moved, "dropped": e.dropped, "lines": lines,
     })
+}
+
+#[cfg(test)]
+pub(crate) mod tests_support {
+    thread_local! {
+        pub(crate) static CLAIMS_ARE_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 }
