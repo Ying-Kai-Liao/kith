@@ -156,6 +156,8 @@ fn the_owner_reads_leave_aside_lines_out_and_the_internal_history_does_not() {
     // Only Kai's line counts for the badge: the room's reply and the quiet turn's are aside.
     assert_eq!(s.unread("b", 0, ReadScope::All), 1);
     assert_eq!(s.unread("b", 0, ReadScope::Chat), 1);
+    // A thread under an aside root keeps its own count (a room still shows unread replies).
+    assert_eq!(s.unread("b", 0, ReadScope::Thread("r1")), 1);
     let last = s.last_message("b").unwrap();
     assert_eq!(last.text, "to kai", "the roster preview skips aside lines");
 }

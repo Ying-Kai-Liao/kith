@@ -136,8 +136,10 @@ impl Store {
     pub fn unread(&self, id: &str, read_rev: i64, scope: ReadScope) -> i64 {
         let mut args: Vec<&dyn rusqlite::ToSql> = vec![&id, &read_rev];
         let filter = match &scope {
-            ReadScope::All => "",
-            ReadScope::Chat => "AND thread_id IS NULL",
+            // Aside lines stay out of the main chat's count; a thread under an aside root keeps its own, so a room
+            // still shows unread replies.
+            ReadScope::All => "AND aside = 0",
+            ReadScope::Chat => "AND thread_id IS NULL AND aside = 0",
             ReadScope::Thread(root) => {
                 args.push(root);
                 "AND thread_id = ?3"
@@ -146,7 +148,7 @@ impl Store {
         let c = self.db.locked();
         let n = c.query_row(
             &format!(
-                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND aside = 0 AND
+                "SELECT COUNT(*) FROM entries WHERE bot_id = ?1 {filter} AND
                    ((kind = 'agent' AND json_extract(data, '$.final') = 1) OR
                     (kind = 'permission' AND json_extract(data, '$.status') = 'pending')) AND
                    json_extract(data, '$.reactions') IS NULL AND
