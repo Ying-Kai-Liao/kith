@@ -42,10 +42,12 @@ extension AccountStore {
             (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
         }
         accounts.demoMarkMember(store.computer.id)
-        let shared: [(id: String, name: String, role: String, avatar: String)] = [
-            ("designer", "Designer", "member", "crew:designer"), ("product-lead", "Product lead", "member", "crew:house"),
-            ("sound", "Sound", "member", "crew:image"), ("video", "Video", "member", "crew:image"),
-            ("whos-kai", "Who's Kai", "guest", "crew:house"),
+        let shared: [(id: String, name: String, role: String, avatar: String, line: String)] = [
+            ("designer", "Designer", "member", "crew:designer", "Designs screens and pages"),
+            ("product-lead", "Product lead", "member", "crew:house", "Keeps the product plan and backlog"),
+            ("sound", "Sound", "member", "crew:image", "Music, sound effects and voice"),
+            ("video", "Video", "member", "crew:image", "Makes and edits videos"),
+            ("whos-kai", "Who's Kai", "guest", "crew:house", "Answers questions about Kai"),
         ]
         store.hello = decode([
             "hostId": "kai-mac", "name": "Kai's Mac", "version": "0.1.0", "os": "macOS", "rev": 1,
@@ -55,7 +57,7 @@ extension AccountStore {
         for (i, agent) in shared.enumerated() {
             let json: [String: Any] = [
                 "id": agent.id, "name": agent.name, "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
-                "pinned": false, "lastAt": now - Int64(i + 1) * 3_600_000, "avatarSource": agent.avatar, "hqAgent": agent.id,
+                "pinned": false, "lastAt": now - Int64(i + 1) * 3_600_000, "avatarSource": agent.avatar, "hqAgent": agent.id, "description": agent.line,
             ]
             if let bot: Bot = decode(json) { store.bots[agent.id] = bot }
         }
