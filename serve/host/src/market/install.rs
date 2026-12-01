@@ -143,7 +143,7 @@ fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Ve
         }
         let secret = a["isSecret"].as_bool().unwrap_or(false)
             || part.slots.iter().any(|s| s.spec["isSecret"].as_bool().unwrap_or(false))
-            || (named && super::runtime::credential_flag(name));
+            || (named && runtime::credential_flag(name));
         out.extend(value.map(|v| (v, secret)));
     }
     Ok(out)
@@ -211,11 +211,11 @@ pub(super) fn package_reference(p: &Value) -> Result<String> {
     Ok(if p["registryType"] == "pypi" { format!("{id}=={version}") } else { format!("{id}@{version}") })
 }
 
+/// Command, arguments, env and the positions of the secret arguments.
+type PackageCommand = (String, Vec<String>, BTreeMap<String, String>, Vec<usize>);
+
 /// The command, arguments and env that run one registry package with the user's inputs.
-fn package_command(
-    p: &Value,
-    input: &dyn Fn(&str) -> Option<String>,
-) -> Result<(String, Vec<String>, BTreeMap<String, String>, Vec<usize>)> {
+fn package_command(p: &Value, input: &dyn Fn(&str) -> Option<String>) -> Result<PackageCommand> {
     let plan = Plan::of(p);
     let reference = package_reference(p)?;
     let mut env = BTreeMap::new();
@@ -445,7 +445,7 @@ async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Conne
     c.command = words.next();
     c.args = words.collect();
     // Nobody said which of a custom connector's words are secret: the flag's name is all there is to go on.
-    c.secret_args = Some(super::runtime::credential_marks(&c.args));
+    c.secret_args = Some(runtime::credential_marks(&c.args));
     Ok(c)
 }
 
@@ -605,10 +605,7 @@ mod tests {
         let (_, args, _, marks) = package_command(&p, &given).unwrap();
         assert_eq!(args, ["-y", "srv@1.2.3", "POSITIONALSECRET", "--mode", "ro"]);
         assert_eq!(marks, [2]);
-        let shown = super::runtime::redact(
-            "failed: POSITIONALSECRET",
-            &super::runtime::secret_values(&[], &args, Some(&marks)),
-        );
+        let shown = runtime::redact("failed: POSITIONALSECRET", &runtime::secret_values(&[], &args, Some(&marks)));
         assert_eq!(shown, "failed: ***");
     }
 
@@ -647,7 +644,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["token", "token_2"]);
         let input = |k: &str| Some(format!("v-{k}"));
-        let (_, args, _) = package_command(&p, &input).unwrap();
+        let (_, args, _, _) = package_command(&p, &input).unwrap();
         assert_eq!(args, ["srv==1.0.0", "--a", "v-token", "--b", "v-token_2"]);
     }
 

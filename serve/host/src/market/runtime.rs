@@ -124,12 +124,11 @@ pub fn secret_values<'a>(
         }
     }
     let guessed;
-    let marks = match marks {
-        Some(m) => m,
-        None => {
-            guessed = credential_marks(args);
-            &guessed
-        }
+    let marks = if let Some(m) = marks {
+        m
+    } else {
+        guessed = credential_marks(args);
+        &guessed
     };
     out.extend(marks.iter().filter_map(|i| args.get(*i)).map(|a| secret_part(a)));
     out
@@ -201,10 +200,10 @@ mod tests {
         let shown = redact("bad arg POSITIONALSECRET on 8085", &secret_values(&[], &args, Some(&[2])));
         assert_eq!(shown, "bad arg *** on 8085");
         // No marks (an old row), no flag in front: the guess cannot know it, which is why marks are recorded.
-        assert!(secret_values(&[], &args, None).is_empty());
+        assert_eq!(secret_values(&[], &args, None), Vec::<String>::new());
         // Marks recorded and empty: nothing is guessed on top.
         let flagged: Vec<String> = ["--api-key", "FLAGGED"].map(String::from).to_vec();
-        assert!(secret_values(&[], &flagged, Some(&[])).is_empty());
+        assert_eq!(secret_values(&[], &flagged, Some(&[])), Vec::<String>::new());
         assert_eq!(secret_values(&[], &flagged, None), ["FLAGGED"]);
     }
 
