@@ -227,8 +227,18 @@ enum Seat {
     Skip,
 }
 
-/// One seated person of a turn started by `author` (empty: the owner), from their `resolve --room` answer.
-fn seat(r: &Value, author: &str) -> Result<Seat, Refusal> {
+/// Whose turn it is, to one seated person.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Owner,
+    /// This seat's own: found by the basis entry the host seated them under, never by the answer's `person`, which is
+    /// their current id while the host names the author by their first one (R-rename).
+    Theirs,
+    Another,
+}
+
+/// One seated person of a turn, from their `resolve --room` answer.
+fn seat(r: &Value, whose: Whose) -> Result<Seat, Refusal> {
     let allowed = r.get("allowed").and_then(Value::as_bool) == Some(true);
     let room = r.get("room").filter(|x| x.is_object());
     let reader = room
@@ -242,16 +252,16 @@ fn seat(r: &Value, author: &str) -> Result<Seat, Refusal> {
     ) else {
         return read_basis(r).map(|b| Seat::Row(Box::new(b)));
     };
-    let id = r.get("person").and_then(Value::as_str).unwrap_or_default();
     // Her own turn needs the grant: without it she is refused, whoever else is seated.
-    if !author.is_empty() && id == author {
+    if whose == Whose::Theirs {
+        let id = r.get("person").and_then(Value::as_str).unwrap_or_default();
         return Err(Refusal::Person {
             person: id.to_owned(),
             why: "they were not given this agent in this room".to_owned(),
         });
     }
     // The owner's turn keeps the owner's level unless the agent's setting says drop to theirs.
-    if author.is_empty() && room.get("drop").and_then(Value::as_bool) != Some(true) {
+    if whose == Whose::Owner && room.get("drop").and_then(Value::as_bool) != Some(true) {
         return Ok(Seat::Skip);
     }
     let mut row = r.clone();
@@ -279,17 +289,33 @@ fn owner_basis() -> Basis {
     }
 }
 
-/// [`room_grant`] for a turn started by `author` (empty: the owner), from the `resolve --room` answers of the people seated:
-/// a seated person who is not on the agent is the reader's answer in a turn that is theirs to be narrowed by (`drop`, or a
-/// person started it), is left out of the meet in the owner's turn under `keep`, and refuses their own turn.
-pub fn room_grant_in(agent: &str, basis: &[Value], author: &str) -> Result<RoomGrant, Refusal> {
+/// [`room_grant`] for a turn started by the person of `basis[author]` (`None`: the owner), from the `resolve --room` answers
+/// of the people seated: a seated person who is not on the agent is the reader's answer in a turn that is theirs to be
+/// narrowed by (`drop`, or a person started it), is left out of the meet in the owner's turn under `keep`, and refuses their
+/// own turn.
+pub fn room_grant_in(
+    agent: &str,
+    basis: &[Value],
+    author: Option<usize>,
+) -> Result<RoomGrant, Refusal> {
     if basis.is_empty() {
         return Err(Refusal::NoBasis);
     }
+    if author.is_some_and(|a| a >= basis.len()) {
+        return Err(Refusal::Person {
+            person: String::new(),
+            why: "they are not in the room".to_owned(),
+        });
+    }
     let mut rows = Vec::new();
     let mut skipped = false;
-    for r in basis {
-        match seat(r, author)? {
+    for (i, r) in basis.iter().enumerate() {
+        let whose = match author {
+            None => Whose::Owner,
+            Some(a) if a == i => Whose::Theirs,
+            Some(_) => Whose::Another,
+        };
+        match seat(r, whose)? {
             Seat::Row(b) => rows.push(*b),
             Seat::Skip => skipped = true,
         }
@@ -423,7 +449,8 @@ pub fn launch_answer(
     Ok(answer)
 }
 
-/// Runs `kith-auth resolve AGENT` for each person through the router, then `room_grant`. Any call that fails or prints
+/// Runs `kith-auth resolve AGENT` for each person through the router, then `room_grant_in` with the author's turn marked on
+/// the basis entry that is `author` (the comparison `launch_answer`'s in-basis check makes). Any call that fails or prints
 /// something that is not JSON refuses the whole launch.
 pub fn resolve_basis(
     sctx: &secrets::Ctx,
@@ -456,7 +483,16 @@ pub fn resolve_basis(
         };
         answers.push(r);
     }
-    room_grant_in(agent, &answers, author)
+    let at = if author.is_empty() {
+        None
+    } else {
+        let at = people.iter().position(|p| p == author);
+        Some(at.ok_or_else(|| Refusal::Person {
+            person: author.to_owned(),
+            why: "they are not in the room".to_owned(),
+        })?)
+    };
+    room_grant_in(agent, &answers, at)
 }
 
 #[cfg(test)]
