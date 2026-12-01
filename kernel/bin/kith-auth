@@ -72,6 +72,9 @@
                                           isn't granted for this run's person gets ask (owner's session) or deny (anyone
                                           else's); other tools pass
   kith-auth exec [--for AGENT] <service> -- CMD...   run CMD with that service's secrets in its environment only
+                                          also KITH_CONNECTOR_PROFILE (the account's name, never a value); ${NAME} in CMD's
+                                          arguments is NAME of the service's settings or secrets, filled at spawn only
+                                          (unknown: refused); $${ is a literal ${; mcp-config keeps ${NAME} as written
   kith-auth exec [--for AGENT] --secret <id> [--as VAR] -- CMD...   run CMD with a secret a room member was handed once
                                           (rs_<hex>, from `once put`) in VAR (default KITH_SECRET), in its environment only;
                                           the owner's runs only, for the agent it was handed to, once: it is deleted first
@@ -625,7 +628,11 @@ def owner_of(auth, profile):
 def granted(auth, agent, svc, person=None):
     """(profile, why not, refused): the person's own grant (<agent>@<person>) first, then the agent's. A profile that belongs
     to someone else is never handed over, so a missing personal grant can't fall back to another person's account."""
-    person = acting(auth) if person is None else person
+    run = person is None   # a run's own read (mcp-config, exec) as against a listing for some person
+    person = acting(auth) if run else person
+    if run and person and not is_owner(auth, person) and cut_off(auth, person):
+        # the person's revoke or suspend, checked in this same read of their grant: nothing of theirs starts (AccountGrants R-rev)
+        return None, f"{person}'s access was removed", True
     profile = (auth['grants'].get(f'{agent}@{person}', {}).get(svc) if person else None) \
         or auth['grants'].get(agent, {}).get(svc)
     if isinstance(profile, list):   # several (the channels' bots): the first, unless the caller picks one (--profile)
@@ -786,6 +793,15 @@ def expand(text):
     return os.path.expandvars(os.path.expanduser(text)) if isinstance(text, str) else text
 
 
+def expand_keep(text, keep):
+    """expand(), except that a variable named in keep stays as written (a secret never lands in a config)."""
+    hidden = {k: os.environ.pop(k) for k in keep if k in os.environ}
+    try:
+        return expand(text)
+    finally:
+        os.environ.update(hidden)
+
+
 def take_for(args):
     agent = os.environ.get('KITH_AGENT', '')
     if args[:1] == ['--for']:
@@ -901,13 +917,15 @@ def cmd_mcp_config(agent):
             print(f'kith: {agent}: {svc} skipped this run', file=sys.stderr)
             continue
         mcp = spec['mcp']
+        keep = service(svc, agent).get('secrets', [])   # ${SECRET} stays as written: exec fills it at spawn
         if os.environ.get('KITH_PERSON'):
             env['KITH_PERSON'] = os.environ['KITH_PERSON']   # the server's own kith-auth exec decides for the same person
         # Secrets are resolved when the server starts, inside kith-auth exec, so they never land in a config file
         # or in the agent's own environment.
         servers[svc] = {
             'command': str(KITH / 'bin' / 'kith-auth'),
-            'args': ['exec', '--for', agent, svc, '--', mcp_command(spec), *[expand(a) for a in mcp.get('args', [])]],
+            'args': ['exec', '--for', agent, svc, '--', mcp_command(spec),
+                     *[expand_keep(a, keep) for a in mcp.get('args', [])]],
             'env': env,
         }
     print(json.dumps({'mcpServers': servers}))
@@ -1289,6 +1307,22 @@ def cmd_connectors(args):
         print(f'{r["name"]:<20} {r["source"] or "-":<7} {r["profile"] or "-":<22} {r["state"]}{extra}{fix}')
 
 
+ARG_VAR = re.compile(r'\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}')
+
+
+def expand_args(svc, args, env):
+    """${NAME} in an argument is the value of NAME in the service's own environment (its settings and the account's
+    secrets), at spawn only: mcp-config leaves it as written, so no config the engine sees holds a value. $${ is a
+    literal ${. A name the service doesn't have is a refusal (naming the variable, never a value), not a literal."""
+    def one(m):
+        if m.group(1) is None:
+            return '${'
+        if m.group(1) not in env:
+            die(f'{svc}: an argument uses ${{{m.group(1)}}}, which is no setting or secret of {svc} (write $${{ for a literal ${{)')
+        return env[m.group(1)]
+    return [ARG_VAR.sub(one, a) for a in args]
+
+
 def cmd_exec(args):
     agent, args = take_for(args)
     if args[:1] == ['--secret']:
@@ -1298,7 +1332,10 @@ def cmd_exec(args):
     svc, cmd = args[0], args[2:]
     auth = load_auth()
     profile = grant_for(auth, agent, svc)
-    env = sync_env({**os.environ, **settings(auth, agent, svc), **secrets(auth, svc, profile, agent)})
+    base = dict(os.environ)   # taken first: settings() sets $KITH_AGENT and the folders in os.environ, and the run keeps what it had
+    own = {**settings(auth, agent, svc), **secrets(auth, svc, profile, agent)}
+    cmd = [cmd[0], *expand_args(svc, cmd[1:], own)]
+    env = sync_env({**base, **own})
     person = acting(auth)
     if not is_owner(auth, person) and person != '-':
         # A guest's server runs outside their sandbox: nothing in its environment or its working folder may lead into a
@@ -1308,6 +1345,7 @@ def cmd_exec(args):
         if in_guest_folders(os.getcwd(), person, extra):
             os.chdir(Path.home())
         env['PWD'] = os.getcwd()
+    env['KITH_CONNECTOR_PROFILE'] = profile   # a name, never a value: a proxy says which account it runs as
     audit(agent, svc, profile, 'exec')
     os.execvpe(cmd[0], cmd, env)
 
