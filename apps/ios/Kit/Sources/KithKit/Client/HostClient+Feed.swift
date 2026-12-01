@@ -14,6 +14,19 @@ public struct FeedAsksAnswer: Decodable, Sendable {
     }
 }
 
+/// `memberFeed`' answer with the app's own `Entry` for the asks that name the person (same reason as `FeedAsksAnswer`).
+public struct MemberFeedAnswer: Decodable, Sendable {
+    public var asks: [Entry]
+    public var posts: [HostContract.MemberPost]
+    public var next: Int64?
+
+    public init(asks: [Entry], posts: [HostContract.MemberPost], next: Int64? = nil) {
+        self.asks = asks
+        self.posts = posts
+        self.next = next
+    }
+}
+
 /// What the Feed screen asks of the computer (serve/host/src/api/feed.rs, owner only). A host from before the Feed
 /// answers "unknown method" (`isUnknownMethod`); one before likes or the route answers "not yet".
 public protocol FeedHost: Sendable {
@@ -25,7 +38,7 @@ public protocol FeedHost: Sendable {
     /// The owner's open asks (an older host answers "unknown method").
     func feedAsks() async throws -> FeedAsksAnswer
     /// An invited person's Feed on this computer (an older host answers "unknown method").
-    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> MemberFeedAnswer
     /// An invited person's own use this month, per agent they hold.
     func myUsage() async throws -> HostContract.MyUsage
     /// The existing `send`, for a reply in a post's chat and thread and for the bottom box.
@@ -36,7 +49,7 @@ public protocol FeedHost: Sendable {
 
 /// A host double that predates the member methods answers as an older host does.
 public extension FeedHost {
-    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed {
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> MemberFeedAnswer {
         throw NSError(domain: "kith", code: 1, userInfo: [NSLocalizedDescriptionKey: "unknown method"])
     }
 
@@ -46,12 +59,17 @@ public extension FeedHost {
 }
 
 public extension HostClient {
-    func memberFeed(before: Int64?, limit: Int64?) async throws -> HostContract.MemberFeed {
+    func memberFeed(before: Int64?, limit: Int64?) async throws -> MemberFeedAnswer {
         try await call(.memberFeed, HostContract.MemberFeedParams(before: before, limit: limit))
     }
 
     func myUsage() async throws -> HostContract.MyUsage {
         try await call(.myUsage, HostContract.MyUsageParams())
+    }
+
+    /// The owner's agent as an invited person is told of it (its owner's name, among other things).
+    func agentCard(agent: String) async throws -> HostContract.AgentCard {
+        try await call(.agentCard, HostContract.AgentCardParams(agent: agent))
     }
 
     func feed(before: Int64?, limit: Int64?) async throws -> HostContract.Feed {
