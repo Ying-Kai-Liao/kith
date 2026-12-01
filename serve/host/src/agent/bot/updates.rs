@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 /// What an invited person may pick on a card: allow or reject this once. Everything else the adapter offers changes
 /// more than the one call: "don't ask again" writes a rule into the agent's shared folder, and the exit-plan options
 /// switch the session to bypass, auto or accept-edits.
+/// The tool name the engine puts on a permission request (`_meta.claudeCode.toolName`), when it gave one.
+fn engine_tool_name(tool: &Value) -> Option<&str> {
+    tool["_meta"]["claudeCode"]["toolName"].as_str().filter(|n| !n.is_empty())
+}
+
 fn once_only(options: Vec<Value>) -> Vec<Value> {
     options.into_iter().filter(|o| matches!(o["kind"].as_str(), Some("allow_once" | "reject_once"))).collect()
 }
@@ -276,7 +281,7 @@ impl Actor {
         let mut in_grants = false;
         let mut answerable_by = None;
         if let Some((person, agent)) = &whose {
-            let name = tool["_meta"]["claudeCode"]["toolName"].as_str().unwrap_or_default();
+            let name = engine_tool_name(tool).unwrap_or_default();
             let kind = tool["kind"].as_str().unwrap_or("other");
             let ask = Request {
                 person,
@@ -337,6 +342,10 @@ impl Actor {
             "selected": Value::Null,
         });
         let mut data = data;
+        // The engine's own tool name: an app tells an agent's question (`AskUserQuestion`) from an ordinary approval by it.
+        if let Some(name) = engine_tool_name(tool) {
+            data["toolName"] = name.into();
+        }
         if let Some((_, edge)) = kept {
             data["edge"] = edge;
         }
@@ -675,6 +684,14 @@ pub fn diff_summary(path: &str, old: &str, new: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engines_tool_name_is_kept_only_when_it_is_there() {
+        let ask = json!({"_meta": {"claudeCode": {"toolName": "AskUserQuestion"}}});
+        assert_eq!(engine_tool_name(&ask), Some("AskUserQuestion"));
+        assert_eq!(engine_tool_name(&json!({"title": "Run ls"})), None);
+        assert_eq!(engine_tool_name(&json!({"_meta": {"claudeCode": {"toolName": ""}}})), None);
+    }
 
     #[test]
     fn an_invitee_card_keeps_only_the_once_choices() {
