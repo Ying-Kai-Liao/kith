@@ -70,7 +70,7 @@ struct PersonChatComposer: View {
                 ForEach(suggestions) { choice in
                     Button { text = PersonChatMentions.inserting(choice, into: text) } label: {
                         HStack(spacing: 6) {
-                            PersonChatAgentFace(agent: choice.agent, size: 20)
+                            PersonChatAgentFace(agent: choice.agent, name: choice.name, size: 20)
                             Text(choice.name).kithText(.secondary).foregroundStyle(Palette.ink)
                         }
                         .padding(.horizontal, 10).frame(minHeight: 32)

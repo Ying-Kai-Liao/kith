@@ -247,3 +247,17 @@ public final class PersonChatStore {
         persist()
     }
 }
+
+#if DEBUG
+extension PersonChatStore {
+    /// The demo screens (`-kithDemoScreens person-agents-*`) have no cloud to ask: the contacts are set directly.
+    func seedDemo(contacts: [Contact]) {
+        self.contacts = contacts
+        contactsLoaded = true
+    }
+
+    func seedDemoAgents(_ levels: [String: String], in contactId: String) {
+        agents[contactId] = levels.reduce(into: [:]) { $0[$1.key] = HostContract.PersonChatAgent(agent: $1.key, name: $1.key, level: $1.value, joinedAt: 0) }
+    }
+}
+#endif

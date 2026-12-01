@@ -86,7 +86,7 @@ public struct PersonChatCodec: Sendable {
         return try Self.decodeBody(body)
     }
 
-    private static func decodeBody(_ body: Data) throws -> PersonChatBody {
+    static func decodeBody(_ body: Data) throws -> PersonChatBody {
         guard let plain = try? JSONDecoder().decode(Plain.self, from: body) else { throw Failure.badBody }
         return PersonChatBody(text: plain.text, ts: plain.ts, author: plain.author, system: plain.system)
     }
