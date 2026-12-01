@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "b7956a8c6167ea43370c391cd99f9807f61c85afc7d0acff675fab7984b2a8b3";
+pub const CONTRACT_SHA256: &str = "cfc5f8c034fda146072be43c3d1e9654e3fad05f29abaca08119f7109973ceea";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -752,6 +752,8 @@ pub struct Entry {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
 }
 
 /// A page of a chat or a thread. folder is where it works on this computer: the owner's alone. conversation is the room conversation of that lane (the chat's main lane, or the thread) that was opened last, so a reconnecting app can draw the live line; null when the lane never had one. A host from before it leaves the field out.
@@ -2774,7 +2776,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "BotGuestRef", fields: &[("botId", "string"), ("name", "string"), ("provider", "BotProvider"), ("ownerPerson", "string?"), ("ownerName", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?")], may_omit: &["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest"] },
         crate::check::TypeSchema { name: "BotAnswer", fields: &[("bot", "Bot")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?")], may_omit: &["topicId"] },
+        crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?"), ("aside", "bool?")], may_omit: &["topicId", "aside"] },
         crate::check::TypeSchema { name: "Entries", fields: &[("entries", "[Entry]"), ("folder", "json?"), ("conversation", "RoomConversation?")], may_omit: &["folder", "conversation"] },
         crate::check::TypeSchema { name: "RoomConversation", fields: &[("conversation", "string"), ("chat", "string"), ("lane", "string?"), ("budget", "int"), ("left", "int"), ("state", "RoomConversationState"), ("endedWhy", "RoomConversationEnd?"), ("current", "RoomSpeaker?"), ("waitUntil", "int?"), ("opening", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomSpeaker", fields: &[("id", "string"), ("kind", "RoomSpeakerKind"), ("name", "string")], may_omit: &[] },
