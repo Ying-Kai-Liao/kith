@@ -696,7 +696,29 @@ impl Hub {
         )?;
         self.set_store_error(None);
         let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
+        self.topic_touched(&e);
         Ok(e)
+    }
+
+    /// Tells the owner's apps a topic's counts or ask moved: a message or an ask, not the tool lines and thoughts
+    /// between them. The owner's stream alone gets it (`api::roles`); the app reads `workItems` again.
+    fn topic_touched(&self, e: &Entry) {
+        if let Some(topic) = &e.topic_id
+            && matches!(e.kind.as_str(), "user" | "agent" | "permission")
+        {
+            let _ = self.events.send(json!({"type": "topic", "rev": e.rev, "id": topic}));
+        }
+    }
+
+    /// Merges topic `from` into `into` and tells the owner's apps ({type: topic, id: into, merged: {from, into}}).
+    #[allow(dead_code, reason = "the namer package merges; the read side and its event come first")]
+    pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {
+        self.store.merge_topics(from, into)?;
+        let root = self.store.topic_root(into);
+        let _ = self.events.send(json!({
+            "type": "topic", "rev": self.store.current_rev(), "id": root, "merged": {"from": from, "into": root},
+        }));
+        Ok(())
     }
 
     /// Whether the store refused a write (as opposed to a rule such as "the chat was deleted").
