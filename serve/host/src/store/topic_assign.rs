@@ -14,6 +14,7 @@
 //! What the agent writes follows the turn: the running turn's topic (`hint`), else the thread's. Invitee chats, bot
 //! guests' chats and rooms never get a topic.
 
+use super::topic_names::{agent_title, name_topic, prompt_title};
 use super::topics::{make, resolve, thread_topic_in};
 use super::{BotConfig, EntryKind, Lane, Store};
 use crate::LockExt;
@@ -45,6 +46,12 @@ pub(super) fn assign(
         }
     };
     if let Some(t) = &topic {
+        // A first agent line names a topic that has no better title yet.
+        if kind == EntryKind::Agent
+            && let Some(title) = data["text"].as_str().and_then(agent_title)
+        {
+            name_topic(c, t, &title, "agent", now)?;
+        }
         c.execute("UPDATE topics SET updated_at = MAX(updated_at, ?2) WHERE id = ?1", params![t, now])?;
     }
     Ok(topic)
@@ -118,7 +125,7 @@ fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, 
         if let Some(t) = reusable {
             return Ok(Some(t));
         }
-        let topic = make(c, "thread", None, "Chat", project().as_deref(), now)?;
+        let topic = new_chat(c, project().as_deref(), owner, data, now)?;
         if current.is_some() {
             return Ok(Some(topic));
         }
@@ -149,7 +156,17 @@ fn decide(c: &Connection, id: &str, lane: &Lane, cfg: &BotConfig, data: &Value, 
     {
         return Ok(Some(resolve(c, &topic)));
     }
-    make(c, "thread", None, "Chat", project().as_deref(), now).map(Some)
+    new_chat(c, project().as_deref(), owner, data, now).map(Some)
+}
+
+/// A new thread topic: "Chat" until a better name comes, or the first sentence of a machine prompt that says enough.
+/// The owner's own words never name it as typed.
+fn new_chat(c: &Connection, project: Option<&str>, owner: bool, data: &Value, now: i64) -> Result<String> {
+    let topic = make(c, "thread", None, "Chat", project, now)?;
+    if !owner && let Some(title) = data["text"].as_str().and_then(prompt_title) {
+        name_topic(c, &topic, &title, "prompt", now)?;
+    }
+    Ok(topic)
 }
 
 fn kind_of(c: &Connection, topic: &str) -> Option<String> {
