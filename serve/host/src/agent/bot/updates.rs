@@ -34,10 +34,12 @@ fn derived_always(options: Vec<Value>, derived: Option<&autoallow::Derived>) -> 
         return options;
     }
     let mut out = Vec::with_capacity(options.len());
+    // Claude can offer several native always options (one per settings scope); they all mean the same one rule here.
+    let mut placed = false;
     for o in options {
         if !native_always(&o) {
             out.push(o);
-        } else if let Some(d) = derived {
+        } else if let Some(d) = derived.filter(|_| !std::mem::replace(&mut placed, true)) {
             let rule: String = d.rule.chars().filter(|c| !c.is_control()).take(120).collect();
             out.push(
                 json!({"optionId": DERIVED_ALWAYS, "name": format!("Always allow: {rule}"), "kind": "allow_always"}),
@@ -727,6 +729,16 @@ mod tests {
         assert_eq!(ids(&out), ["allow", DERIVED_ALWAYS, "reject", "reject-always"]);
         assert_eq!(out[1]["name"], "Always allow: Bash(grep:*)");
         assert_eq!(out[1]["kind"], "allow_always");
+    }
+
+    #[test]
+    fn two_native_always_options_become_one_derived_option() {
+        let d = autoallow::Derived { kind: "rule".into(), rule: "Bash(grep:*)".into() };
+        let mut options = claude_options();
+        options
+            .insert(2, json!({"optionId": "allow-always-project", "name": "Always (project)", "kind": "allow_always"}));
+        let out = derived_always(options, Some(&d));
+        assert_eq!(ids(&out), ["allow", DERIVED_ALWAYS, "reject", "reject-always"]);
     }
 
     #[test]
