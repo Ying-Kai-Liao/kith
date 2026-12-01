@@ -39,7 +39,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 let (room, person, agent) = (str_arg(&b, "room")?, str_arg(&b, "person")?, str_arg(&b, "agent")?);
                 room_access::disallow(hub, room, person, agent).await?;
                 // Her turns on it end after the access went (the order of every take-away).
-                hub.end_room_turns_and_cards_of(person);
+                hub.end_room_turns_and_cards_keeping_holds(person);
             }
             let room = b["room"].as_str().filter(|r| !r.is_empty());
             let grants: Vec<Value> = room_access::list(&hub.store)

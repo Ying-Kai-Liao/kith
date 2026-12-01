@@ -119,6 +119,11 @@ impl Hub {
     pub fn end_room_turns_and_cards_of(&self, person: &str) -> Vec<String> {
         // Her holds and what waits on them go first (the architect's order): nothing she asked can run after this, then her turns end.
         crate::chat::room_hold::drop_person(self, &[person.to_owned()], false);
+        self.end_room_turns_and_cards_keeping_holds(person)
+    }
+
+    /// [`Self::end_room_turns_and_cards_of`] without touching her holds: an access taken away that is not hers as a whole.
+    pub fn end_room_turns_and_cards_keeping_holds(&self, person: &str) -> Vec<String> {
         let running = self.end_room_turns_of(person);
         let mut ids = running.clone();
         for id in self.room_person_ids_holding(person) {

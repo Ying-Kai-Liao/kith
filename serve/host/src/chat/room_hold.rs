@@ -1,8 +1,8 @@
 //! A person's @ of an agent they were not given, held for the owner (multi-agent people, host half).
 //!
 //! In a room the owner shares with a person, an agent the person was not given does not run on her message. The message is
-//! held: marked `heldFor` that agent (so the agent's prompt never shows it), and the owner gets ONE card in his own chat with
-//! that agent, "<person> asks <agent> in <room>: Allow in this group / Not now" (`data.roomAllow`, the limits.rs card
+//! held: marked `heldFor` that agent (so the agent's prompt never shows it), and the owner gets ONE card in the room (never in his chat with
+//! the agent), "<person> asks <agent> in <room>: Allow in this group / Not now" (`data.roomAllow`, the limits.rs card
 //! pattern: a Permission entry with no card row, answered through `respondPermission`). The room shows a "waiting on the
 //! owner" pointer beside it (`room_pointer`), which stays visible while the card is pending.
 //!
@@ -63,7 +63,7 @@ pub fn pending(hub: &Hub, room: &str, person: &str, bot: &str) -> Option<Entry> 
 }
 
 /// The card's words and answers.
-fn card(chat: &str, agent: &str, name: &str, person: &str, room: &BotConfig, bot: &str, gen: i64, ids: &[String], budget: f64) -> Value {
+fn card(chat: &str, agent: &str, name: &str, person: &str, room: &BotConfig, bot: &str, room_gen: i64, ids: &[String], budget: f64) -> Value {
     let money = if budget.fract() == 0.0 { format!("${budget:.0}") } else { format!("${budget:.2}") };
     json!({
         "author": chat, "agent": agent, "approver": "owner", "person": person, "personName": name, "room": room.id,
@@ -77,36 +77,49 @@ fn card(chat: &str, agent: &str, name: &str, person: &str, room: &BotConfig, bot
             {"optionId": "allow", "name": "Allow in this group", "kind": "roomAllow"},
             {"optionId": "notnow", "name": "Not now", "kind": "roomAllow"},
         ],
-        "roomAllow": {"room": room.id, "person": person, "agent": agent, "bot": bot, "gen": gen, "entryIds": ids, "budget": budget},
+        "roomAllow": {"room": room.id, "person": person, "agent": agent, "bot": bot, "gen": room_gen, "entryIds": ids, "budget": budget},
     })
 }
 
 /// Holds `ids` (messages of `person` in `room`) for the agent bot `bot`: marks them, and opens the owner's card unless one is
 /// already pending for this room, person and agent, which takes them.
-pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, ids: &[String], gen: i64) {
+pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, ids: &[String], room_gen: i64) {
     let Some(agent) = bot.hq_agent.as_deref().map(str::to_owned) else { return };
     mark_messages(hub, ids, &bot.id);
-    if let Some(mut open) = pending(hub, &room.id, person, &bot.id) {
-        let mut all = ids_of(&open);
-        all.extend(ids.iter().filter(|i| !all.contains(i)).cloned());
-        open.data["roomAllow"]["entryIds"] = json!(all);
-        hub.set_entry(&open.id, &open.data);
-        return;
+    // One hold per room, person and agent, kept by the store's unique key: two @s at once cannot make two cards. The loser
+    // waits for the winner's card and joins it.
+    let key = key_of(&room.id, person, &bot.id);
+    for _ in 0..40 {
+        if let Some(mut open) = pending(hub, &room.id, person, &bot.id) {
+            let mut all = ids_of(&open);
+            all.extend(ids.iter().filter(|i| !all.contains(i)).cloned());
+            open.data["roomAllow"]["entryIds"] = json!(all);
+            hub.set_entry(&open.id, &open.data);
+            return;
+        }
+        if hub.store.kv_claim(&key, "opening").unwrap_or(false) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
+    // A key nobody opened a card under for a second is left over from a stop mid-way: it is taken over.
+    let _ = hub.store.kv_set(&key, "opening");
     let name = hub.store.person(person).map_or_else(|| person.to_owned(), |p| p.name);
     let budget = room_access::budget_for(person, &agent).await;
-    let chat = crate::cards::chat_for(hub, "", &agent);
-    let data = card(&chat.id, &agent, &name, person, room, &bot.id, gen, ids, budget);
-    let own = Lane::main(&chat.id);
-    let Some(entry) = hub.add_entry(&own, EntryKind::Permission, hub.store.max_turn(&chat.id), &data) else {
+    // The card lives in the room, never in the owner's chat with the agent (that holds only him and the agent); it is also
+    // in his feed's asks, like any open card.
+    let data = card(&room.id, &agent, &name, person, room, &bot.id, room_gen, ids, budget);
+    let own = Lane::main(&room.id);
+    let Some(entry) = hub.add_entry(&own, EntryKind::Permission, hub.store.max_turn(&room.id), &data) else {
         tracing::warn!(room = %room.id, "couldn't save the room hold card");
+        let _ = hub.store.kv_delete(&key);
         return;
     };
-    // The pointer in the room carries the gen of the message, so only a person seated then is shown it (rule R1).
+    // The pointer in the room carries the room_gen of the message, so only a person seated then is shown it (rule R1).
     let owner = hub.owner_name(&agent).await;
     let pointer = super::room_pointer::data_waiting(&entry.id, &bot.name, "owner", owner.as_deref(), Value::Null);
-    hub.add_entry_from(&Lane::main(&room.id), EntryKind::Notice, hub.store.max_turn(&room.id), &pointer, Some(gen));
-    push::notify(hub, &chat, Some(&bot.id), &format!("{name} asks {agent}"), data["title"].as_str().unwrap_or_default(), AlertKind::NeedsInput);
+    hub.add_entry_from(&Lane::main(&room.id), EntryKind::Notice, hub.store.max_turn(&room.id), &pointer, Some(room_gen));
+    push::notify(hub, room, Some(&bot.id), &format!("{name} asks {agent}"), data["title"].as_str().unwrap_or_default(), AlertKind::NeedsInput);
 }
 
 static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -119,6 +132,13 @@ fn close(hub: &Hub, hold: &Entry, status: &str, selected: &str, outcome: Option<
         data["outcome"] = o.into();
     }
     hub.set_entry(&hold.id, &data);
+    // The room, person and agent may be held again.
+    let a = &hold.data["roomAllow"];
+    let _ = hub.store.kv_delete(&key_of(a["room"].as_str().unwrap_or_default(), a["person"].as_str().unwrap_or_default(), a["bot"].as_str().unwrap_or_default()));
+}
+
+fn key_of(room: &str, person: &str, bot: &str) -> String {
+    format!("room.hold.{room}.{person}.{bot}")
 }
 
 fn say(hub: &Hub, room: &str, bot: &BotConfig, ids: &[String], text: &str) {
@@ -193,13 +213,41 @@ pub fn drop_person(hub: &Hub, ids: &[String], forget: bool) {
 }
 
 /// A join or a leave changed `room` after a hold was made: its holds close ("the room changed, ask again").
-pub fn room_changed(hub: &Hub, room: &str, gen: i64) {
+pub fn room_changed(hub: &Hub, room: &str, room_gen: i64) {
     for h in hub.store.pending_room_holds() {
-        if h.data["roomAllow"]["room"] == room && h.data["roomAllow"]["gen"].as_i64() != Some(gen) {
+        if h.data["roomAllow"]["room"] == room && h.data["roomAllow"]["gen"].as_i64() != Some(room_gen) {
             let bot = h.data["roomAllow"]["bot"].as_str().and_then(|b| hub.store.bot(b).ok().flatten()).map(|b| b.config);
             if let Some(bot) = bot {
                 let _ = changed(hub, &h, &bot, room, &ids_of(&h));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_belongs_to_the_room_and_only_the_owner_answers() {
+        let room: BotConfig = serde_json::from_value(json!({"id": "room-1", "name": "5 Dec demo", "backend": "group", "cwd": "/tmp"})).unwrap();
+        let c = card(&room.id, "coder", "Jasmine", "jas", &room, "bot-coder", 3, &["m1".into()], 5.0);
+        assert_eq!(c["author"], "room-1", "never the owner's chat with the agent");
+        assert_eq!(c["approver"], "owner");
+        assert_eq!(c["title"], "Jasmine asks coder in 5 Dec demo");
+        assert!(c["detail"].as_str().unwrap().contains("$5 a month"), "the amount is on the card");
+        assert_eq!(ids_of(&Entry {
+            id: "e".into(), seq: 1, bot_id: "room-1".into(), thread_id: None, rev: 1, kind: "permission".into(), turn: 1, data: c,
+            created_at: 0, updated_at: 0, topic_id: None,
+        }), vec!["m1".to_owned()]);
+    }
+
+    #[test]
+    fn a_hold_key_is_one_per_room_person_and_agent() {
+        let s = crate::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+        let k = key_of("r", "jas", "b");
+        assert!(s.kv_claim(&k, "opening").unwrap());
+        assert!(!s.kv_claim(&k, "opening").unwrap(), "a second @ at once cannot open a second card");
+        assert!(s.kv_claim(&key_of("r", "ann", "b"), "opening").unwrap());
     }
 }

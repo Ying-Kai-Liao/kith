@@ -459,7 +459,7 @@ impl Store {
     /// The pending Permission entries that wait on the owner now, oldest first (the Feed's "your turn"). Judged by the
     /// card store, not only the entry: a `pending` entry whose card closed (older code, a crash) is not open. A card
     /// row in `pending|live|parked` with nobody else named to answer it counts; an entry with no row counts only when
-    /// it is a limit or delegation card (those have none) with the owner as approver.
+    /// it is a limit, delegation or room-hold card (those have none) with the owner as approver.
     pub fn open_owner_ask_entries(&self) -> Result<Vec<super::Entry>> {
         let c = self.db.locked();
         let mut st = c.prepare(&format!(
@@ -474,7 +474,7 @@ impl Store {
             let owner = !matches!(e.data["approver"].as_str(), Some(a) if a != "owner");
             let keep = match card {
                 Some(card) => owner && card.state.open() && card.answerable_by.is_none(),
-                None => owner && (e.data["limit"].is_object() || e.data["delegation"].is_object()),
+                None => owner && (e.data["limit"].is_object() || e.data["delegation"].is_object() || e.data["roomAllow"].is_object()),
             };
             if keep {
                 open.push(e);

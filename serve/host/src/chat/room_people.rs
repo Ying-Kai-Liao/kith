@@ -98,11 +98,6 @@ pub async fn live_seat(store: &Store, person: &str, room: &str) -> Option<Seat> 
 pub async fn live_seat_held(store: &Store, person: &str, held: &Held, room: &str) -> Option<Seat> {
     let (under, joined) = store.room_open_stay(room, &held.ids)?;
     let agents = room_agents(store, room).ok()?;
-    // Seated: not set aside under any id, and given at least one agent of the room. An agent she was not given is met in
-    // the room as its reader (`room_access`), so it no longer keeps her out.
-    if held.ids.iter().any(|id| store.is_suspended(id)) {
-        return None;
-    }
     let mut given = false;
     for agent in &agents {
         if may_use(person, agent).await {
@@ -110,7 +105,15 @@ pub async fn live_seat_held(store: &Store, person: &str, held: &Held, room: &str
             break;
         }
     }
-    given.then(|| Seat { joined, agents, under, ids: held.ids.clone() })
+    seated(store, &held.ids, room, given).then(|| Seat { joined, agents, under, ids: held.ids.clone() })
+}
+
+/// The one seat rule, for the live check above and the synchronous one ([`super::room_post::seat_now`]): not set aside under
+/// any of the person's ids (a fact about the person, never only "every agent answers no"), and either given at least one
+/// agent of the room (`any_given`) or allowed one in this room by the owner. An agent she was not given is met in the room
+/// as its reader, so it does not keep her out.
+pub fn seated(store: &Store, ids: &[String], room: &str, any_given: bool) -> bool {
+    !ids.iter().any(|id| store.is_suspended(id)) && (any_given || super::room_access::has_allow(store, ids, room))
 }
 
 /// Whether `person` may be in `room` right now: an open stay AND the live may(person, agent) for at least one agent in it,

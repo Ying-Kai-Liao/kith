@@ -67,7 +67,8 @@ pub fn seat_now(access: &dyn Authority, store: &Store, person: &str, ids: &[Stri
     }
     let (_, seat) = store.room_open_stay(room, ids)?;
     let agents = room_people::room_agents(store, room).ok()?;
-    agents.iter().any(|agent| access.granted(person, agent)).then_some(seat)
+    let any = agents.iter().any(|agent| access.granted(person, agent));
+    room_people::seated(store, ids, room, any).then_some(seat)
 }
 
 /// An entry's `data` cut to what a person is shown.

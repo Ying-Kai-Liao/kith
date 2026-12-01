@@ -74,5 +74,8 @@ pub async fn remove(hub: &Hub, person: &str, room: &str, agent: &str) -> Result<
     let members: Vec<String> = row.config.members.iter().filter(|m| **m != bot).cloned().collect();
     hub.update_bot(&json!({"id": room, "members": members}))?;
     let _ = hub.store.kv_delete(&key(room, &bot));
+    // The agent is out first; then the turns that were running with her in them end and what she could still answer is
+    // withdrawn (a question of the agent's to her goes back to the owner with them).
+    hub.end_room_turns_and_cards_keeping_holds(person);
     Ok(json!({"changed": true}))
 }

@@ -71,6 +71,11 @@ fn edit(store: &Store, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
     store.kv_set(KEY, &serde_json::to_string(&all)?)
 }
 
+/// Whether the owner let a person (under any of `ids`) use an agent in `room`, from the host's own list of allows.
+pub fn has_allow(store: &Store, ids: &[String], room: &str) -> bool {
+    list(store).iter().any(|g| g["room"] == room && ids.iter().any(|id| g["person"] == id.as_str()))
+}
+
 /// What the owner set `person` as a monthly limit on `agent`, in dollars: theirs on the agent, else the fixed fallback.
 pub async fn budget_for(person: &str, agent: &str) -> f64 {
     match crate::limits::members_of(agent).await {

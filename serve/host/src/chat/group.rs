@@ -989,11 +989,11 @@ async fn runnable(
 }
 
 /// The owner said yes to a hold: ONE turn of the agent bot `bot_id` on the messages held for it, as `author`'s turn. Under the
-/// membership lock it checks the room is as it was (`gen`) and the person still has their stay (under any of `ids`);
+/// membership lock it checks the room is as it was (`room_gen`) and the person still has their stay (under any of `ids`);
 /// `false` when not. It never opens a conversation: that would end the one the owner may be in.
-pub fn run_held(hub: &Hub, room: &str, bot_id: &str, author: &str, ids: &[String], gen: i64, held: &[String]) -> Result<bool> {
+pub fn run_held(hub: &Hub, room: &str, bot_id: &str, author: &str, ids: &[String], room_gen: i64, held: &[String]) -> Result<bool> {
     let _members = membership_lock();
-    if hub.store.room_gen(room) != gen || hub.store.room_open_stay(room, ids).is_none() {
+    if hub.store.room_gen(room) != room_gen || hub.store.room_open_stay(room, ids).is_none() {
         return Ok(false);
     }
     let Some(group) = hub.store.bot(room)?.filter(|r| !r.deleted).map(|r| r.config) else { bail!("no such room") };

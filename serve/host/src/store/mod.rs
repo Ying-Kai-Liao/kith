@@ -106,6 +106,13 @@ impl Store {
         Ok(())
     }
 
+    /// Takes the key `k` for `v` when nobody has it: `false` when it is taken. The store's own unique key, so two callers at
+    /// once cannot both win.
+    pub fn kv_claim(&self, k: &str, v: &str) -> Result<bool> {
+        let n = self.db.locked().execute("INSERT OR IGNORE INTO kv(k, v) VALUES(?1, ?2)", params![k, v])?;
+        Ok(n > 0)
+    }
+
     pub fn kv_delete(&self, k: &str) -> Result<()> {
         self.db.locked().execute("DELETE FROM kv WHERE k = ?1", [k])?;
         Ok(())
