@@ -15,7 +15,7 @@ fn connector(command: &str, args: &[&str]) -> Connector {
         url: None,
         headers: BTreeMap::new(),
         oauth: None,
-        track: Default::default(),
+        track: Track::default(),
     }
 }
 
@@ -133,8 +133,7 @@ async fn a_failing_candidate_never_goes_live_and_is_recorded_once() {
 async fn a_check_that_could_not_run_records_nothing() {
     let store = stored(&["-y", "github-mcp@1.0.0"]);
     let new = server("npm", "github-mcp", Some("1.1.0"));
-    let result = apply_latest_with(&store, &row(&store), &new, cannot_run)
-    .await;
+    let result = apply_latest_with(&store, &row(&store), &new, cannot_run).await;
     assert!(result.is_err());
     assert!(row(&store).track.is_empty());
 }
@@ -143,9 +142,7 @@ async fn a_check_that_could_not_run_records_nothing() {
 async fn keys_changed_during_the_check_discard_the_result() {
     let store = stored(&["-y", "github-mcp@1.0.0"]);
     let new = server("npm", "github-mcp", Some("1.1.0"));
-    let out = apply_latest_with(&store, &row(&store), &new, rotates)
-    .await
-    .expect("update");
+    let out = apply_latest_with(&store, &row(&store), &new, rotates).await.expect("update");
     assert_eq!(out, Outcome::Changed);
     assert_eq!(row(&store).args, ["-y", "github-mcp@1.0.0"]);
 }
@@ -154,11 +151,9 @@ async fn keys_changed_during_the_check_discard_the_result() {
 async fn a_connector_removed_during_the_check_is_not_resurrected() {
     let store = stored(&["-y", "github-mcp@1.0.0"]);
     let new = server("npm", "github-mcp", Some("1.1.0"));
-    let out = apply_latest_with(&store, &row(&store), &new, removes)
-    .await
-    .expect("update");
+    let out = apply_latest_with(&store, &row(&store), &new, removes).await.expect("update");
     assert_eq!(out, Outcome::Changed);
-    assert!(connectors(&store).expect("read").is_empty());
+    assert_eq!(connectors(&store).expect("read").len(), 0);
 }
 
 #[tokio::test]

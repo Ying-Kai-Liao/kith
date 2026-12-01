@@ -232,7 +232,7 @@ pub(crate) mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "op://vault/item/HEADERSECRET".into())]),
             oauth: None,
-            track: Default::default(),
+            track: crate::market::Track::default(),
         }
     }
 

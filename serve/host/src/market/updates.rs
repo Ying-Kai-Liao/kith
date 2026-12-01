@@ -106,7 +106,7 @@ pub fn rollback_connector(store: &Store, id: &str) -> Result<Value> {
         c.command = previous.command;
         c.args = previous.args;
         c.track.version = Some(previous.version.clone());
-        c.track.held_off = rolled_off.clone();
+        c.track.held_off.clone_from(&rolled_off);
         c.track.updated_at = Some(crate::store::now_ms());
         c.track.update_failed = None;
         c.track.available = None;

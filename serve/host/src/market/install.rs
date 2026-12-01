@@ -290,7 +290,7 @@ async fn install_registry(store: &crate::store::Store, name: &str, option: &str,
         url: None,
         headers: BTreeMap::new(),
         oauth: None,
-        track: Default::default(),
+        track: crate::market::Track::default(),
     };
     match kind {
         "package" => {
@@ -400,7 +400,7 @@ async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Conne
         url: None,
         headers: map(&b["headers"]),
         oauth: None,
-        track: Default::default(),
+        track: crate::market::Track::default(),
     };
     let url =
         ["url", "serverUrl", "httpUrl"].iter().find_map(|k| b[*k].as_str()).map(str::trim).filter(|s| !s.is_empty());

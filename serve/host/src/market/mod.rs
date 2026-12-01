@@ -34,6 +34,7 @@ mod registry;
 mod skills;
 mod template;
 mod updates;
+pub use updates::Track;
 
 pub use install::{add_custom_connector, import_connectors, install_connector, list_connectors};
 pub use registry::{browse_connectors, connector_info, refresh_first_page};
@@ -94,7 +95,7 @@ pub struct Connector {
     pub oauth: Option<oauth::OAuth>,
     /// What the update loop knows about this row's version; rows from before it load as empty.
     #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
-    pub track: updates::Track,
+    pub track: Track,
 }
 
 impl Connector {
@@ -270,7 +271,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
-            track: Default::default(),
+            track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");
         c.command = None;

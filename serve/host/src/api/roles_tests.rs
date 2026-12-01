@@ -1106,11 +1106,11 @@ async fn a_stdio_start_makes_no_registry_call() {
         registry_name: Some("io.github.github/github-mcp-server".into()),
         command: Some("npx".into()),
         args: vec!["-y".into(), "github-mcp@1.0.0".into()],
-        env: std::collections::BTreeMap::from([("TOKEN".into(), "x".into())]),
+        env: [("TOKEN".to_string(), "x".to_string())].into(),
         url: None,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         oauth: None,
-        track: Default::default(),
+        track: crate::market::Track::default(),
     };
     save_connectors(&r.hub.store, &[c]).unwrap();
     // A lookup now panics; the start must still answer, from the row alone.

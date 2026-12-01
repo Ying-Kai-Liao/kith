@@ -204,7 +204,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
-            track: Default::default(),
+            track: crate::market::Track::default(),
         };
         let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();
         let stage = Stage::new("preflight");
