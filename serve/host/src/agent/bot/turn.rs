@@ -189,7 +189,8 @@ impl Actor {
         self.turn = Some(turn);
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
-        self.start_turn_topic(&lane, topic);
+        let aside = entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
+        self.start_turn_topic(&lane, topic, aside);
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
         // The opening turn of a call the agent placed (`calls::greet`) is the host's, not the person's words.
@@ -406,10 +407,10 @@ impl Actor {
         entry_ids.iter().find_map(|id| self.hub.store.entry(id).and_then(|e| e.topic_id))
     }
 
-    /// The turn running in `lane` belongs to `topic` (`None`: plain chat) until [`Self::end_turn_topic`].
-    pub(super) fn start_turn_topic(&mut self, lane: &Lane, topic: Option<String>) {
+    /// The turn running in `lane` belongs to `topic` (`None`: plain chat) and is `aside` or not, fixed from its prompt, until [`Self::end_turn_topic`].
+    pub(super) fn start_turn_topic(&mut self, lane: &Lane, topic: Option<String>, aside: bool) {
         self.end_turn_topic();
-        self.hub.set_turn_topic(lane, topic);
+        self.hub.set_turn_topic(lane, topic, aside);
         self.topic_lane = Some(lane.clone());
     }
 
@@ -417,7 +418,7 @@ impl Actor {
     pub(super) fn end_turn_topic(&mut self) {
         self.next_topic = None;
         if let Some(lane) = self.topic_lane.take() {
-            self.hub.set_turn_topic(&lane, None);
+            self.hub.set_turn_topic(&lane, None, false);
         }
     }
 
@@ -587,6 +588,8 @@ impl Actor {
         }
         self.release_turn_claim();
         self.turn = None;
+        // Read before the stamp is cleared: an aside lane (an ask, a brief, a routine run) has no "done" for Kai.
+        let aside = self.hub.turn_stamp(&self.lane).aside;
         self.end_turn_topic();
         if self.routine_completion.is_none() {
             self.set_inflight(false);
@@ -607,7 +610,7 @@ impl Actor {
         let more = self.queue.iter().any(|q| matches!(q, Queued::User { .. }));
         if !self.stop_requested
             && !grouped
-            && let Some(kind) = turn_alert(failed, &stop_reason, more)
+            && let Some(kind) = turn_alert(failed, &stop_reason, more, aside)
         {
             let body = final_text.unwrap_or_else(|| match kind {
                 AlertKind::Done => "Finished.".into(),
@@ -686,12 +689,13 @@ fn tag_context(hub: &crate::hub::Hub, id: &str, pct: i64) {
 }
 
 /// A finished turn alerts once the user's work is done: not while their next message
-/// is already queued. A turn that ended short of `end_turn` always reports the failure.
-fn turn_alert(failed: bool, stop_reason: &str, more: bool) -> Option<AlertKind> {
+/// is already queued. A turn that ended short of `end_turn` always reports the failure. An aside turn (not Kai's own
+/// talk) finishes quietly: no Done push, but a failure still goes.
+fn turn_alert(failed: bool, stop_reason: &str, more: bool, aside: bool) -> Option<AlertKind> {
     if failed || !matches!(stop_reason, "end_turn" | "cancelled") {
         return Some(AlertKind::Failed);
     }
-    (stop_reason == "end_turn" && !more).then_some(AlertKind::Done)
+    (stop_reason == "end_turn" && !more && !aside).then_some(AlertKind::Done)
 }
 
 #[cfg(test)]
@@ -732,11 +736,17 @@ mod tests {
 
     #[test]
     fn only_finished_tasks_alert() {
-        assert_eq!(turn_alert(false, "end_turn", false), Some(AlertKind::Done));
-        assert_eq!(turn_alert(false, "end_turn", true), None, "next message queued");
-        assert_eq!(turn_alert(false, "cancelled", false), None);
-        assert_eq!(turn_alert(false, "max_turn_requests", false), Some(AlertKind::Failed));
-        assert_eq!(turn_alert(true, "error", true), Some(AlertKind::Failed));
+        assert_eq!(turn_alert(false, "end_turn", false, false), Some(AlertKind::Done));
+        assert_eq!(turn_alert(false, "end_turn", true, false), None, "next message queued");
+        assert_eq!(turn_alert(false, "cancelled", false, false), None);
+        assert_eq!(turn_alert(false, "max_turn_requests", false, false), Some(AlertKind::Failed));
+        assert_eq!(turn_alert(false, "end_turn", false, true), None, "an aside turn sends no Done");
+        assert_eq!(
+            turn_alert(false, "max_turn_requests", false, true),
+            Some(AlertKind::Failed),
+            "a failure still goes"
+        );
+        assert_eq!(turn_alert(true, "error", true, false), Some(AlertKind::Failed));
     }
 }
 
