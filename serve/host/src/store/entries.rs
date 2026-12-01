@@ -199,6 +199,7 @@ impl Store {
     }
 
     /// Deterministic IDs make routine transcript publication retryable after a crash.
+    #[cfg(test)]
     pub fn insert_entry_once(&self, id: &str, lane: &Lane, kind: EntryKind, data: &Value) -> Result<(Entry, bool)> {
         self.insert_entry_once_in(id, lane, kind, data, None)
     }
