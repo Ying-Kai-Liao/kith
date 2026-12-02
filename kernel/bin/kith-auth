@@ -1436,7 +1436,7 @@ def op_ref_ok(ref):
 def refuse_closing(view, profile):
     """A connector being removed, or an account being deleted, takes no new key: refused before any Keychain item is
     written, so a purge never misses one. A close landing between this read and the write is still possible; the core's
-    secretSet refuses it, and its items are then left for the owner's `connector purge` run again."""
+    secretSet refuses it, and its items are then left as orphan Keychain items (a narrow race)."""
     svc = profile.partition('/')[0]
     if svc in (view.get('closing_services') or {}) or profile in (view.get('closing_profiles') or {}):
         die(f'{profile} is being removed: nothing is set on it (try again once it is gone)')
