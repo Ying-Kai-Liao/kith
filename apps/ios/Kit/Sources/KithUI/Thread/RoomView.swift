@@ -61,6 +61,7 @@ struct RoomView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 RoomComposer(topicId: topicId, entries: entries, topicAgents: topic?.agents ?? []) { sent in room.merge([sent]) }
             }
+            .askChatHost(chat: nil)
             .task { await room.load() }
             .task { if model.work.phase == .idle { await model.work.load() } }
     }
