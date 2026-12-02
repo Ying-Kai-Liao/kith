@@ -375,6 +375,7 @@ mod tests {
     }
 
     /// The file through the real kith-auth: `mcp-config` keeps `${VAR}` as written, `exec` fills it from the account.
+    #[cfg(unix)]
     #[tokio::test]
     async fn kith_auth_reads_the_migrated_file_and_fills_the_variables() {
         let r = crate::api::rig::Rig::new().await;
