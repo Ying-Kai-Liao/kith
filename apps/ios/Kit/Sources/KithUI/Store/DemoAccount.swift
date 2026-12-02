@@ -43,7 +43,7 @@ public enum DemoScreens {
     public static let botGuestChatId = "personal"
     public static let botGuestRoot = "bg-root"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
-    public static var chatBotId: String { name == "mainchat" ? "folder" : "coder" }
+    public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.

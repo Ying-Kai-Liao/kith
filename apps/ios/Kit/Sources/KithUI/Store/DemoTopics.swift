@@ -19,7 +19,7 @@ public enum DemoTopics {
         }
     }
 
-    public static func seeds(_ screen: String?) -> Bool { screen == "mainchat" || screen?.hasPrefix("topic-") == true }
+    public static func seeds(_ screen: String?) -> Bool { screen == "mainchat" || screen == "mainchat-top" || screen?.hasPrefix("topic-") == true }
 
     private static func decode<T: Decodable>(_ json: [String: Any]) -> T? {
         (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
@@ -73,7 +73,7 @@ public enum DemoTopics {
         func said(_ text: String) -> [String: Any] { ["text": text, "final": true] }
         func asked(_ text: String, _ prompter: [String: Any]) -> [String: Any] { ["text": text, "prompter": prompter] }
 
-        if screen == "mainchat" {
+        if screen == "mainchat" || screen == "mainchat-top" {
             // The agent's own chat: only Kai's lines, the agent's replies and its telling lines. The rows filed in rooms are
             // in the store too (aside), and none of them shows.
             let id = DemoScreens.chatBotId
@@ -104,7 +104,8 @@ public enum DemoTopics {
                     "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"], ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
                 ]),
             ].compactMap { $0 }
-            store.entries[id] = list
+            // `mainchat-top`: only the oldest rows, so the long title and the day change are on screen without scrolling.
+            store.entries[id] = screen == "mainchat-top" ? Array(list.prefix(6)) : list
             store.historyComplete.insert(id)
             return
         }
