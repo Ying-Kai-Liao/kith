@@ -31,7 +31,7 @@ fn agent(dir: &Path, name: &str) -> HqAgent {
     }
 }
 
-fn bot(hub: &Hub, id: &str, agent: Option<&str>, person: Option<&str>, extra: Value, dir: &Path) {
+fn bot(hub: &Hub, id: &str, agent: Option<&str>, person: Option<&str>, extra: &Value, dir: &Path) {
     let mut v = json!({"id": id, "name": agent.unwrap_or(id), "backend": "claude", "cwd": dir.join(agent.unwrap_or("x")),
         "createdAt": 1, "tasks": true});
     if let Some(a) = agent {
@@ -48,11 +48,11 @@ fn bot(hub: &Hub, id: &str, agent: Option<&str>, person: Option<&str>, extra: Va
 
 /// Kai's Mac: the owner's and tommy's bots on the dead name, the fresh owner bot and veralyn's on the new one, a group.
 fn kai(hub: &Hub, dir: &Path) {
-    bot(hub, OWNER_OLD, Some("ask-kai"), None, json!({"hidden": true}), dir);
-    bot(hub, TOMMY_OLD, Some("ask-kai"), Some("tommy"), json!({"createdAt": 2}), dir);
-    bot(hub, OWNER_FRESH, Some("whos-kai"), None, json!({"createdAt": 3}), dir);
-    bot(hub, VERALYN, Some("whos-kai"), Some("veralyn"), json!({"createdAt": 4}), dir);
-    bot(hub, GROUP, None, None, json!({"kind": "group", "name": "ask-kai", "members": [OWNER_OLD]}), dir);
+    bot(hub, OWNER_OLD, Some("ask-kai"), None, &json!({"hidden": true}), dir);
+    bot(hub, TOMMY_OLD, Some("ask-kai"), Some("tommy"), &json!({"createdAt": 2}), dir);
+    bot(hub, OWNER_FRESH, Some("whos-kai"), None, &json!({"createdAt": 3}), dir);
+    bot(hub, VERALYN, Some("whos-kai"), Some("veralyn"), &json!({"createdAt": 4}), dir);
+    bot(hub, GROUP, None, None, &json!({"kind": "group", "name": "ask-kai", "members": [OWNER_OLD]}), dir);
     hub.store.kv_set(&super::super::hq::gone_key(OWNER_OLD), "1").unwrap();
     hub.store.kv_set(&super::super::hq::gone_key(TOMMY_OLD), "1").unwrap();
     for (bot, text) in [(OWNER_OLD, "old"), (OWNER_FRESH, "fresh")] {

@@ -14,7 +14,7 @@ const OWNER_FRESH: &str = "5ca4abbe";
 const VERALYN: &str = "a43b056f";
 const GROUP: &str = "c88e2d4a";
 
-fn bot(s: &Store, id: &str, agent: Option<&str>, person: Option<&str>, extra: Value) {
+fn bot(s: &Store, id: &str, agent: Option<&str>, person: Option<&str>, extra: &Value) {
     let mut v = json!({"id": id, "name": agent.unwrap_or(id), "backend": "claude", "cwd": format!("/agents/{}", agent.unwrap_or("none")),
         "createdAt": 1});
     if let Some(a) = agent {
@@ -60,11 +60,11 @@ fn never_busy(_: &str) -> bool {
 /// a fresh owner bot on the new name with a thread and aside lines, and veralyn's bot on the new name.
 fn kai() -> Store {
     let s = temp_store();
-    bot(&s, OWNER_OLD, Some("ask-kai"), None, json!({"hidden": true, "createdAt": 1}));
-    bot(&s, TOMMY_OLD, Some("ask-kai"), Some("tommy"), json!({"createdAt": 2}));
-    bot(&s, OWNER_FRESH, Some("whos-kai"), None, json!({"createdAt": 3, "cwd": "/agents/whos-kai"}));
-    bot(&s, VERALYN, Some("whos-kai"), Some("veralyn"), json!({"createdAt": 4, "cwd": "/agents/whos-kai"}));
-    bot(&s, GROUP, None, None, json!({"kind": "group", "name": "ask-kai", "members": [OWNER_OLD]}));
+    bot(&s, OWNER_OLD, Some("ask-kai"), None, &json!({"hidden": true, "createdAt": 1}));
+    bot(&s, TOMMY_OLD, Some("ask-kai"), Some("tommy"), &json!({"createdAt": 2}));
+    bot(&s, OWNER_FRESH, Some("whos-kai"), None, &json!({"createdAt": 3, "cwd": "/agents/whos-kai"}));
+    bot(&s, VERALYN, Some("whos-kai"), Some("veralyn"), &json!({"createdAt": 4, "cwd": "/agents/whos-kai"}));
+    bot(&s, GROUP, None, None, &json!({"kind": "group", "name": "ask-kai", "members": [OWNER_OLD]}));
     s.kv_set(&crate::hub::hq::gone_key(OWNER_OLD), "1").unwrap();
     say(&s, OWNER_OLD, "old-1", "app");
     say(&s, TOMMY_OLD, "tommy-1", "person");
@@ -131,7 +131,7 @@ fn kais_bots_move_and_the_fresh_owner_bot_folds_into_the_old_one() {
     let on_old = rows(&s, &format!("SELECT id FROM entries WHERE bot_id = '{OWNER_OLD}' ORDER BY id"));
     assert_eq!(on_old, ["fresh-1", "fresh-aside", "fresh-reply", "fresh-root", "old-1"]);
     assert_eq!(aside_ids(&s, OWNER_OLD), aside_before, "aside rows stay aside, never recomputed");
-    assert!(rows(&s, &format!("SELECT id FROM entries WHERE bot_id = '{OWNER_FRESH}'")).is_empty());
+    assert_eq!(rows(&s, &format!("SELECT id FROM entries WHERE bot_id = '{OWNER_FRESH}'")).len(), 0);
     let moved_lane = crate::store::lane_key("session", OWNER_OLD, &Lane::in_thread(OWNER_OLD, "fresh-root"));
     assert_eq!(s.kv_get(&moved_lane).as_deref(), Some("thread-session"));
     assert_eq!(s.kv_get(&format!("thread-engine:{OWNER_OLD}:fresh-root")).as_deref(), Some("engine"));
@@ -213,10 +213,10 @@ fn a_new_agent_named_like_the_old_one_gets_its_own_bot_and_tommy_none() {
 fn the_merge_is_per_principal_and_only_where_both_sides_exist() {
     let s = temp_store();
     // Tommy has a bot on the old name and a fresh one on the new; the owner has only an old bot; veralyn only a fresh one.
-    bot(&s, "o-old", Some("ask-kai"), None, json!({}));
-    bot(&s, "t-old", Some("ask-kai"), Some("tommy"), json!({"createdAt": 2}));
-    bot(&s, "t-new", Some("whos-kai"), Some("tommy"), json!({"createdAt": 5}));
-    bot(&s, "v-new", Some("whos-kai"), Some("veralyn"), json!({"createdAt": 6}));
+    bot(&s, "o-old", Some("ask-kai"), None, &json!({}));
+    bot(&s, "t-old", Some("ask-kai"), Some("tommy"), &json!({"createdAt": 2}));
+    bot(&s, "t-new", Some("whos-kai"), Some("tommy"), &json!({"createdAt": 5}));
+    bot(&s, "v-new", Some("whos-kai"), Some("veralyn"), &json!({"createdAt": 6}));
     say(&s, "t-new", "t-new-1", "person");
     let done = applied(s.apply_agent_rename(&rec(true), None, &never_busy).unwrap());
     assert_eq!(done.merged, [("t-new".to_owned(), "t-old".to_owned(), 1)]);
@@ -229,8 +229,8 @@ fn the_merge_is_per_principal_and_only_where_both_sides_exist() {
 #[test]
 fn a_hide_the_user_made_stays_but_a_gone_hide_is_lifted() {
     let s = temp_store();
-    bot(&s, "mine", Some("ask-kai"), None, json!({"hidden": true}));
-    bot(&s, "tommy-hid", Some("ask-kai"), Some("tommy"), json!({"hidden": true}));
+    bot(&s, "mine", Some("ask-kai"), None, &json!({"hidden": true}));
+    bot(&s, "tommy-hid", Some("ask-kai"), Some("tommy"), &json!({"hidden": true}));
     s.kv_set(&crate::hub::hq::gone_key("mine"), "1").unwrap();
     applied(s.apply_agent_rename(&rec(true), None, &never_busy).unwrap());
     assert!(!cfg(&s, "mine").hidden);

@@ -251,10 +251,12 @@ fn merges_of(rec: &RenameRec, rows: &BTreeMap<String, BotRow>, moving: &[String]
     let mut out = Vec::new();
     for row in rows.values() {
         let on_new = row.config.hq_agent.as_deref() == Some(rec.new.as_str());
-        if on_new && row.is_hq_live() && !moving.contains(&row.config.id) {
-            if let Some(into) = target.get(&row.config.person) {
-                out.push((row.config.id.clone(), into.config.id.clone()));
-            }
+        if on_new
+            && row.is_hq_live()
+            && !moving.contains(&row.config.id)
+            && let Some(into) = target.get(&row.config.person)
+        {
+            out.push((row.config.id.clone(), into.config.id.clone()));
         }
     }
     out
