@@ -105,6 +105,7 @@ mod roles_tests;
 #[cfg(test)]
 mod room_hold_tests;
 #[cfg(test)]
+#[cfg(unix)]
 mod room_invite_tests;
 mod room_member;
 #[cfg(test)]
