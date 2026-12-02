@@ -1,21 +1,21 @@
-//! Removing a connector takes every agent's access with it, and its id is never used again (plan F3, model
-//! `AccountGrants.tla`).
+//! Removing a connector closes it in the core first, then purges every account's Keychain items, then drops them, and only
+//! then deletes the row (plan F3 and O5a, model `AccountGrants.tla`, rule R-live).
 //!
-//! The order is: read who holds it, let each go (one that can't be let go refuses the remove and names the agent), write
-//! the tombstone and delete the row, then read the holders again and let go of any that connected meanwhile. A connect
-//! that saw the service file before the delete can still land after the second read. Until the core can close a
-//! connector (R-live) the answer is the tombstone: a removed id is never handed out again (`connector_id`), so such a
-//! late grant points at a service that no longer exists, which `mcp-config` skips with a note, and a reinstall of the
-//! same server gets a fresh id with no agents (I5). Tombstones are never removed.
+//! The order is: (1) `close`: the core marks the connector as being removed and drops every grant of it in one step, so a
+//! connect, a `set` or a re-point that arrives later is refused, which also closes F3's late-connect residual; (2) `purge`:
+//! each account's own Keychain items go; (3) `drop`: the accounts' references go; (4) the tombstone and the row (vault,
+//! catalog, mirror). The mark is never reopened for a tombstoned id, and a removed id is never used again (`connector_id`),
+//! which is what the model relies on. `people.secretReopen` is never called for a tombstoned id.
 //!
-//! A crash between the steps leaves a connector nobody holds, or a tombstone with the row still there; both are safe.
-//! A read that fails never deletes anything (I4).
+//! Every step is safe to repeat. A crash between steps leaves a connector that nobody holds and that can't be connected,
+//! still listed; the next remove runs all four again and finishes. A step that fails (the core is down, the Keychain
+//! doesn't let go) refuses the remove and names what failed; nothing is deleted before the close, and the row stays until
+//! the three before it are done. A read or write that fails never deletes anything (I4).
 
 use super::{connectors, update_connectors};
 use crate::store::Store;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// The host store's key of the removed ids. Not a catalog field: the catalog is rewritten from the vault on every update.
 const KEY: &str = "connectors.removed";
@@ -50,95 +50,72 @@ pub(super) fn tombstone(store: &Store, id: &str) -> Result<()> {
     store.kv_set(KEY, &serde_json::to_string(&all)?)
 }
 
-/// Who holds a connector, and how to let one go. The real one asks kith-auth; the tests stand in for it.
-pub trait Grants {
-    /// Every grant row that holds `connector`: agents, `agent@person` rows and retired agents' rows.
-    async fn holders(&self, connector: &str) -> Result<Vec<String>>;
-    /// Lets `row` go of `connector`. Letting go of what it doesn't hold is fine.
-    async fn disconnect(&self, row: &str, connector: &str) -> Result<()>;
+/// The three steps that take a connector's accounts away, in order. The real one asks kith-auth (which routes to the core
+/// when the Mac runs on it); the tests stand in for it. Each step is safe to repeat.
+pub trait Accounts {
+    /// Marks the connector as being removed and drops every grant of it (agents, `agent@person` rows, retired agents').
+    async fn close(&self, connector: &str) -> Result<()>;
+    /// Deletes each account's own Keychain items. Refused by kith-auth unless the connector is closed.
+    async fn purge(&self, connector: &str) -> Result<()>;
+    /// Removes the accounts' references. The close mark stays.
+    async fn drop_accounts(&self, connector: &str) -> Result<()>;
 }
 
-/// kith-auth, which routes to the core when the Mac runs on it. `kith <agent> disconnect` is this same verb; it is
-/// called here directly because the CLI's agent argument refuses an `agent@person` row.
+/// kith-auth `connector close|purge|drop`: its own verbs (and not `accounts --rm`, which is one account at a time and
+/// would leave a connect free to add another between two of them). No value is on any argv or in any answer.
 pub struct AuthCli;
 
 async fn auth_bin() -> Result<std::path::PathBuf> {
     crate::remote::account::bin().await.ok_or_else(|| anyhow!("kith-auth isn't available on this computer"))
 }
 
-impl Grants for AuthCli {
-    async fn holders(&self, connector: &str) -> Result<Vec<String>> {
-        let bin = auth_bin().await?;
-        let out = crate::remote::account::run(&bin, &["holders", connector, "--all", "--json"]).await?;
-        let rows: Value = serde_json::from_str(out.trim()).context("kith-auth didn't print JSON")?;
-        let rows = rows.as_array().ok_or_else(|| anyhow!("kith-auth didn't print a list"))?;
-        rows.iter()
-            .map(|r| {
-                r["agent"].as_str().map(str::to_owned).ok_or_else(|| anyhow!("kith-auth printed a row with no agent"))
-            })
-            .collect()
+async fn step(verb: &str, connector: &str) -> Result<()> {
+    let bin = auth_bin().await?;
+    crate::remote::account::run(&bin, &["connector", verb, connector]).await.map(drop)
+}
+
+impl Accounts for AuthCli {
+    async fn close(&self, connector: &str) -> Result<()> {
+        step("close", connector).await
     }
 
-    async fn disconnect(&self, row: &str, connector: &str) -> Result<()> {
-        let bin = auth_bin().await?;
-        crate::remote::account::run(&bin, &["disconnect", row, connector, "--json"]).await.map(drop)
+    async fn purge(&self, connector: &str) -> Result<()> {
+        step("purge", connector).await
+    }
+
+    async fn drop_accounts(&self, connector: &str) -> Result<()> {
+        step("drop", connector).await
     }
 }
 
-/// Removes the connector `id` and every grant of it. Not installed (a second remove): nothing to do, and no error.
-pub async fn remove(store: &Store, id: &str, grants: &impl Grants) -> Result<()> {
+/// Removes the connector `id` and everything of it. Not installed (a second remove): nothing to do, and no error.
+pub async fn remove(store: &Store, id: &str, accounts: &impl Accounts) -> Result<()> {
     if !connectors(store)?.iter().any(|c| c.id == id) {
         // A remove that crashed after its tombstone leaves only this to clean up: best effort, never an error.
         if removed_ids(store)?.iter().any(|r| r == id)
-            && let Err(e) = release_all(grants, id).await
+            && let Err(e) = take_accounts(accounts, id).await
         {
             tracing::warn!(connector = id, error = format!("{e:#}"), "couldn't clear what a removed connector left");
         }
         return Ok(());
     }
-    // 1 and 2: nothing is deleted while anyone still holds it, or while who holds it can't be read.
-    release_all(grants, id).await.map_err(|e| anyhow!("Couldn't remove {id}: {e:#} Nothing was removed."))?;
-    // 3: the tombstone first, then the row (vault, catalog, mirror).
+    // 1 to 3: nothing is deleted before the core has closed it, and the row stays while any step is undone.
+    take_accounts(accounts, id).await.map_err(|e| anyhow!("Couldn't remove {id}: {e:#} Remove it again to finish."))?;
+    // 4: the tombstone first, then the row (vault, catalog, mirror).
     update_connectors(store, |all| {
         if all.iter().any(|c| c.id == id) {
             tombstone(store, id)?;
             all.retain(|c| c.id != id);
         }
         Ok(())
-    })?;
-    // 4: a grant made between the read and the delete. The id is tombstoned, so one that still slips in later points at a
-    // service that no longer exists.
-    if let Err(e) = release_late(grants, id).await {
-        tracing::warn!(connector = id, error = format!("{e:#}"), "a removed connector may still be granted");
-    }
-    Ok(())
+    })
 }
 
-/// Steps 1 and 2: each holder let go; the first that can't be refuses the remove.
-async fn release_all(grants: &impl Grants, id: &str) -> Result<()> {
-    let holders = grants.holders(id).await.map_err(|e| anyhow!("Kith couldn't read who uses it ({e:#})."))?;
-    for row in holders {
-        if let Err(e) = grants.disconnect(&row, id).await {
-            bail!("{row} still has it and couldn't be disconnected ({e:#}).");
-        }
-    }
-    Ok(())
-}
-
-/// Step 4: whoever holds it now is let go, each logged.
-async fn release_late(grants: &impl Grants, id: &str) -> Result<()> {
-    let mut failed = Vec::new();
-    for row in grants.holders(id).await? {
-        tracing::warn!(
-            connector = id,
-            agent = row,
-            "a grant of a removed connector appeared meanwhile; disconnecting it"
-        );
-        if let Err(e) = grants.disconnect(&row, id).await {
-            failed.push(format!("{row}: {e:#}"));
-        }
-    }
-    if failed.is_empty() { Ok(()) } else { bail!("couldn't disconnect {}", failed.join("; ")) }
+/// Steps 1 to 3, each only when the one before it went through.
+async fn take_accounts(accounts: &impl Accounts, id: &str) -> Result<()> {
+    accounts.close(id).await.map_err(|e| anyhow!("Kith couldn't close it ({e:#})."))?;
+    accounts.purge(id).await.map_err(|e| anyhow!("its keys couldn't be deleted ({e:#})."))?;
+    accounts.drop_accounts(id).await.map_err(|e| anyhow!("its accounts couldn't be dropped ({e:#})."))
 }
 
 #[cfg(test)]
@@ -146,6 +123,7 @@ async fn release_late(grants: &impl Grants, id: &str) -> Result<()> {
 mod tests {
     use super::super::{Connector, add_connector, connector_id, save_connectors};
     use super::*;
+    use anyhow::bail;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
@@ -174,15 +152,16 @@ mod tests {
         }
     }
 
-    /// The grants as kith-auth keeps them: (row, connector). `late` rows connect on the second read of the holders, as a
-    /// connect that saw the service file before the delete would. `stuck` is a row whose disconnect fails.
+    /// kith-auth's three steps as the core and the Keychain keep their effect: `calls` is what was asked, in order, as
+    /// `step connector`. `closed` is the core's mark (never reopened); `fail` makes one step fail until `heal` is called,
+    /// as a core that is down or a Keychain that won't let go would. A connect after the close is refused here as the core
+    /// refuses it (`connect`).
     #[derive(Default)]
     struct Fake {
+        calls: Mutex<Vec<String>>,
+        closed: Mutex<Vec<String>>,
         held: Mutex<Vec<(String, String)>>,
-        late: Mutex<Vec<(String, String)>>,
-        reads: Mutex<u32>,
-        stuck: Option<String>,
-        unreadable: bool,
+        fail: Mutex<Option<&'static str>>,
     }
 
     impl Fake {
@@ -192,28 +171,47 @@ mod tests {
         fn of(&self, id: &str) -> Vec<String> {
             self.held.lock().unwrap().iter().filter(|(_, c)| c == id).map(|(a, _)| a.clone()).collect()
         }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn failing(step: &'static str) -> Self {
+            Self { fail: Mutex::new(Some(step)), ..Self::default() }
+        }
+        fn heal(&self) {
+            *self.fail.lock().unwrap() = None;
+        }
+        fn record(&self, step: &'static str, connector: &str) -> Result<()> {
+            self.calls.lock().unwrap().push(format!("{step} {connector}"));
+            if *self.fail.lock().unwrap() == Some(step) {
+                bail!("the {step} step failed");
+            }
+            Ok(())
+        }
+        /// A connect of `agent`: refused once the connector is closed, as `secretGrant` is (core: the `secret_accounts` tests).
+        fn connect(&self, agent: &str, connector: &str) -> Result<()> {
+            if self.closed.lock().unwrap().iter().any(|c| c == connector) {
+                bail!("{connector} is being removed");
+            }
+            self.held.lock().unwrap().push((agent.into(), connector.into()));
+            Ok(())
+        }
     }
 
-    impl Grants for Fake {
-        async fn holders(&self, connector: &str) -> Result<Vec<String>> {
-            if self.unreadable {
-                bail!("Kith's core isn't answering");
+    impl Accounts for Fake {
+        async fn close(&self, connector: &str) -> Result<()> {
+            self.record("close", connector)?;
+            let mut closed = self.closed.lock().unwrap();
+            if !closed.iter().any(|c| c == connector) {
+                closed.push(connector.into());
             }
-            let mut reads = self.reads.lock().unwrap();
-            *reads += 1;
-            if *reads == 2 {
-                let late = std::mem::take(&mut *self.late.lock().unwrap());
-                self.held.lock().unwrap().extend(late);
-            }
-            drop(reads);
-            Ok(self.of(connector))
-        }
-        async fn disconnect(&self, row: &str, connector: &str) -> Result<()> {
-            if self.stuck.as_deref() == Some(row) {
-                bail!("the core said no");
-            }
-            self.held.lock().unwrap().retain(|(a, c)| !(a == row && c == connector));
+            self.held.lock().unwrap().retain(|(_, c)| c != connector);
             Ok(())
+        }
+        async fn purge(&self, connector: &str) -> Result<()> {
+            self.record("purge", connector)
+        }
+        async fn drop_accounts(&self, connector: &str) -> Result<()> {
+            self.record("drop", connector)
         }
     }
 
@@ -222,15 +220,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removing_a_connector_two_agents_hold_leaves_no_grant() {
+    async fn removing_a_connector_closes_before_it_deletes_anything() {
         let store = store();
         let id = install(&store, "Notion");
         let grants = Fake::holding(&[("nova", &id), ("house@sam", &id), ("ghost", "other")]);
         remove(&store, &id, &grants).await.expect("removed");
+        assert_eq!(
+            grants.calls(),
+            [format!("close {id}"), format!("purge {id}"), format!("drop {id}")],
+            "close, then purge, then drop"
+        );
         assert!(grants.of(&id).is_empty(), "no grant is left, retired agents' and agent@person rows included");
         assert_eq!(grants.of("other"), ["ghost"], "another connector's grants stay");
         assert_eq!(connectors(&store).unwrap().len(), 0);
         assert_eq!(removed_ids(&store).unwrap(), [id]);
+    }
+
+    #[tokio::test]
+    async fn a_connector_with_no_accounts_removes_cleanly() {
+        let store = store();
+        let id = install(&store, "Notion");
+        remove(&store, &id, &Fake::default()).await.expect("removed");
+        assert_eq!(connectors(&store).unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_connect_after_the_close_is_refused_and_stays_refused() {
+        let store = store();
+        let id = install(&store, "Notion");
+        let grants = Fake::holding(&[("nova", &id)]);
+        *grants.fail.lock().unwrap() = Some("purge");
+        remove(&store, &id, &grants).await.expect_err("stopped after the close");
+        assert!(grants.connect("sam", &id).is_err(), "the connector is closed: a late connect is refused");
+        grants.heal();
+        remove(&store, &id, &grants).await.expect("finished");
+        assert!(grants.connect("sam", &id).is_err(), "the mark is never reopened for a removed id");
+        assert!(grants.of(&id).is_empty(), "no grant is left");
     }
 
     #[tokio::test]
@@ -243,43 +268,47 @@ mod tests {
         assert_ne!(again, id, "a removed id is never used again");
         assert_eq!(again, "notion-2");
         assert_eq!(grants.of(&again), Vec::<String>::new());
-        // And a grant that landed late on the old id doesn't follow the reinstall.
-        grants.held.lock().unwrap().push(("nova".into(), id.clone()));
+        // And a connect of the old id is refused, so it can't follow the reinstall.
+        assert!(grants.connect("nova", &id).is_err());
         assert_eq!(grants.of(&again), Vec::<String>::new());
     }
 
     #[tokio::test]
-    async fn a_failed_disconnect_refuses_and_keeps_the_row() {
-        let store = store();
-        let id = install(&store, "Notion");
-        let grants = Fake { stuck: Some("sam".into()), ..Fake::holding(&[("nova", &id), ("sam", &id)]) };
-        let e = remove(&store, &id, &grants).await.expect_err("refused");
-        assert!(format!("{e:#}").contains("sam"), "names the agent: {e:#}");
-        assert_eq!(connectors(&store).unwrap().len(), 1, "the row stays");
-        assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone yet");
-        let again = remove(&store, &id, &grants).await;
-        assert!(again.is_err(), "still refused while it is stuck");
+    async fn a_remove_that_stopped_at_any_step_finishes_when_run_again() {
+        for step in ["close", "purge", "drop"] {
+            let store = store();
+            let id = install(&store, "Notion");
+            let grants = Fake { held: Mutex::new(vec![("nova".into(), id.clone())]), ..Fake::failing(step) };
+            let e = remove(&store, &id, &grants).await.expect_err("refused");
+            assert!(format!("{e:#}").contains(&format!("the {step} step failed")), "{e:#}");
+            assert_eq!(connectors(&store).unwrap().len(), 1, "the row stays when {step} failed");
+            assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone when {step} failed");
+            let after: Vec<String> = ["close", "purge", "drop"]
+                .iter()
+                .take_while(|s| **s != step)
+                .chain([&step])
+                .map(|s| format!("{s} {id}"))
+                .collect();
+            assert_eq!(grants.calls(), after, "no step ran after the one that failed ({step})");
+            grants.heal();
+            remove(&store, &id, &grants).await.expect("finished");
+            assert_eq!(connectors(&store).unwrap().len(), 0, "removed after a failed {step}");
+            assert_eq!(removed_ids(&store).unwrap(), std::slice::from_ref(&id));
+            assert!(grants.of(&id).is_empty(), "no grant is left");
+            remove(&store, &id, &grants).await.expect("a third remove is no error");
+        }
     }
 
     #[tokio::test]
-    async fn a_holders_read_that_fails_deletes_nothing() {
+    async fn a_core_that_is_down_refuses_the_remove_and_deletes_nothing() {
         let store = store();
         let id = install(&store, "Notion");
-        let grants = Fake { unreadable: true, ..Fake::holding(&[("nova", &id)]) };
+        let grants = Fake::failing("close");
         let e = remove(&store, &id, &grants).await.expect_err("refused");
-        assert!(format!("{e:#}").contains("core isn't answering"), "{e:#}");
+        assert!(format!("{e:#}").contains("couldn't close"), "{e:#}");
+        assert_eq!(grants.calls(), [format!("close {id}")], "nothing was purged or dropped");
         assert_eq!(connectors(&store).unwrap().len(), 1);
-        assert_eq!(grants.of(&id), ["nova"]);
-    }
-
-    #[tokio::test]
-    async fn a_connect_that_lands_after_the_delete_is_cleared() {
-        let store = store();
-        let id = install(&store, "Notion");
-        let grants = Fake::holding(&[("nova", &id)]);
-        grants.late.lock().unwrap().push(("sam".into(), id.clone()));
-        remove(&store, &id, &grants).await.expect("removed");
-        assert!(grants.of(&id).is_empty(), "the late connect was cleared by the re-check");
+        assert!(removed_ids(&store).unwrap().is_empty(), "no tombstone");
     }
 
     #[tokio::test]
@@ -289,7 +318,7 @@ mod tests {
         let grants = Fake::holding(&[("nova", &id)]);
         remove(&store, &id, &grants).await.expect("removed");
         remove(&store, &id, &grants).await.expect("not installed, no error");
-        remove(&store, "never-was", &Fake { unreadable: true, ..Fake::default() }).await.expect("unknown id");
+        remove(&store, "never-was", &Fake::failing("close")).await.expect("unknown id");
     }
 
     #[test]
