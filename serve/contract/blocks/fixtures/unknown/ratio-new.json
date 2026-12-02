@@ -1,0 +1,13 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "image",
+      "file": "img_cup_0001",
+      "ratio": "panorama",
+      "alt": "The cup.",
+      "fallback": "[image] The cup."
+    }
+  ]
+}

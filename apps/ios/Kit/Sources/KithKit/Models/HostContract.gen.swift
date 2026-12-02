@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de"
+    public static let sha256 = "5306a46007f8ab1ea13eb644307852b4df10f4183ddb604f7c92ee230565cdf6"
 }
 
 extension HostContract {
@@ -1279,7 +1279,7 @@ extension HostContract {
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted every agent in it. agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1304,6 +1304,52 @@ extension HostContract {
 
         public init(rooms: [MyRoom]) {
             self.rooms = rooms
+        }
+    }
+
+    /// Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so).
+    public struct RoomAgentChange: Codable, Hashable, Sendable {
+        public var changed: Bool
+
+        public init(changed: Bool) {
+            self.changed = changed
+        }
+    }
+
+    /// What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do).
+    public struct RoomAgentGroup: Codable, Hashable, Sendable {
+        public var agent: String
+        public var value: String
+
+        public init(agent: String, value: String) {
+            self.agent = agent
+            self.value = value
+        }
+    }
+
+    /// One allow the owner gave: person may use agent in room (and nowhere else) until taken back, at most budgetCents a month of their turns of it.
+    public struct RoomGrant: Codable, Hashable, Sendable {
+        public var room: String
+        public var person: String
+        public var agent: String
+        public var budgetCents: Int64
+        public var at: Int64
+
+        public init(room: String, person: String, agent: String, budgetCents: Int64, at: Int64) {
+            self.room = room
+            self.person = person
+            self.agent = agent
+            self.budgetCents = budgetCents
+            self.at = at
+        }
+    }
+
+    /// The allows the owner gave in rooms, oldest first (the Allow in this group of a hold).
+    public struct RoomGrants: Codable, Hashable, Sendable {
+        public var grants: [RoomGrant]
+
+        public init(grants: [RoomGrant]) {
+            self.grants = grants
         }
     }
 
@@ -2820,6 +2866,54 @@ extension HostContract {
         }
     }
 
+    /// What `addRoomAgent` takes.
+    public struct AddRoomAgentParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var agent: String
+
+        public init(room: String, agent: String) {
+            self.room = room
+            self.agent = agent
+        }
+    }
+
+    /// What `removeRoomAgent` takes.
+    public struct RemoveRoomAgentParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var agent: String
+
+        public init(room: String, agent: String) {
+            self.room = room
+            self.agent = agent
+        }
+    }
+
+    /// What `roomAgentGroups` takes.
+    public struct RoomAgentGroupsParams: Codable, Hashable, Sendable {
+        public var agent: String
+        public var value: String?
+
+        public init(agent: String, value: String? = nil) {
+            self.agent = agent
+            self.value = value
+        }
+    }
+
+    /// What `roomGrants` takes.
+    public struct RoomGrantsParams: Codable, Hashable, Sendable {
+        public var room: String?
+        public var person: String?
+        public var agent: String?
+        public var remove: Bool?
+
+        public init(room: String? = nil, person: String? = nil, agent: String? = nil, remove: Bool? = nil) {
+            self.room = room
+            self.person = person
+            self.agent = agent
+            self.remove = remove
+        }
+    }
+
     /// What `memberFeed` takes.
     public struct MemberFeedParams: Codable, Hashable, Sendable {
         public var before: Int64?
@@ -3069,6 +3163,10 @@ extension HostContract {
         case agentRules
         case myRooms
         case leaveRoom
+        case addRoomAgent
+        case removeRoomAgent
+        case roomAgentGroups
+        case roomGrants
         case memberFeed
         case agentCard
         case myUsage
@@ -3091,10 +3189,10 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .memberFeed, .agentCard, .myUsage]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .memberFeed, .agentCard, .myUsage]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -3173,6 +3271,10 @@ extension HostContract {
         case "MyRoomAgent": _ = try d.decode(MyRoomAgent.self, from: data)
         case "MyRoom": _ = try d.decode(MyRoom.self, from: data)
         case "MyRooms": _ = try d.decode(MyRooms.self, from: data)
+        case "RoomAgentChange": _ = try d.decode(RoomAgentChange.self, from: data)
+        case "RoomAgentGroup": _ = try d.decode(RoomAgentGroup.self, from: data)
+        case "RoomGrant": _ = try d.decode(RoomGrant.self, from: data)
+        case "RoomGrants": _ = try d.decode(RoomGrants.self, from: data)
         case "RoomLeft": _ = try d.decode(RoomLeft.self, from: data)
         case "MemberPost": _ = try d.decode(MemberPost.self, from: data)
         case "MemberFeed": _ = try d.decode(MemberFeed.self, from: data)
@@ -3283,6 +3385,10 @@ extension HostContract {
         case "AgentRulesParams": _ = try d.decode(AgentRulesParams.self, from: data)
         case "MyRoomsParams": _ = try d.decode(MyRoomsParams.self, from: data)
         case "LeaveRoomParams": _ = try d.decode(LeaveRoomParams.self, from: data)
+        case "AddRoomAgentParams": _ = try d.decode(AddRoomAgentParams.self, from: data)
+        case "RemoveRoomAgentParams": _ = try d.decode(RemoveRoomAgentParams.self, from: data)
+        case "RoomAgentGroupsParams": _ = try d.decode(RoomAgentGroupsParams.self, from: data)
+        case "RoomGrantsParams": _ = try d.decode(RoomGrantsParams.self, from: data)
         case "MemberFeedParams": _ = try d.decode(MemberFeedParams.self, from: data)
         case "AgentCardParams": _ = try d.decode(AgentCardParams.self, from: data)
         case "MyUsageParams": _ = try d.decode(MyUsageParams.self, from: data)

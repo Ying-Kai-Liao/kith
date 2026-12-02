@@ -6,12 +6,16 @@
 #[cfg(test)]
 #[cfg(unix)]
 mod access_core_tests;
+// O5b: the migration's re-point through a real core daemon (shares access_core_tests' Core).
 mod accounts;
 mod agent_rules;
 pub mod authority;
 #[cfg(test)]
 pub(crate) mod authority_props;
 mod backups;
+#[cfg(test)]
+#[cfg(unix)]
+mod migrate_core_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -98,6 +102,8 @@ mod member_reads_tests;
 mod roles_props;
 #[cfg(test)]
 mod roles_tests;
+#[cfg(test)]
+mod room_hold_tests;
 mod room_member;
 #[cfg(test)]
 mod room_member_tests;

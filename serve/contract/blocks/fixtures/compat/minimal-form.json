@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "A: -\nReply \"send\" or tell me what to change.",
+      "type": "form",
+      "fields": [
+        {
+          "id": "a",
+          "label": "A",
+          "kind": "text"
+        }
+      ],
+      "submit": "Send"
+    }
+  ]
+}

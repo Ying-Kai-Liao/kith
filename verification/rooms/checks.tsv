@@ -32,3 +32,16 @@ rename-today-sticks	RoomsRename	fail	before #1013, the id handed in only: Kai's 
 rename-today	RoomsRename	fail	before #1013: two open stays for one person (OneStay)
 rename-heldkey	RoomsRename	fail	a join keyed by the devices' id else the current one: two joins either side of a rename write two stays (OneStay)
 rename-givenkey	RoomsRename	fail	a join keyed by the id handed in, over all ids: OneStay fails
+# --- PR #1439 (core half): a seated person who was not given the agent. RoomGrants.tla is the architect's (2026-12-01): resolve --room
+# (access/rules/room.rs), seat/room_grant_in/launch_answer (launch/room.rs), room_grants/agent_groups/rename (authority/rooms.rs), as a
+# pure function of the facts in every state a join, leave, grant, --rm, keep/drop, revoke, undo and rename reach -----
+grants-design	RoomGrants	pass	the agreed rule: her own turn needs the grant; revoke refuses before any row, undo restores; keep is room shaped; drop narrows (27,264 states)
+grants-code-norename	RoomGrants	pass	the code at cc432094c with no rename: every property holds (6,816)
+grants-code	RoomGrants	fail	FINDING, the code at cc432094c: seat matches her own turn by the answer's current id against KITH_ROOM_AUTHOR, which the host fills with the stay's FIRST id (R-rename); after a rename her ungranted turn runs as the reader, and with no budget (her resolve --room is refused, so launch_answer reads none) (HerTurnNeedsGrant, 3 steps). Flip to pass with the fix
+grants-grantfirst	RoomGrants	fail	the grant read before the revoked check: a revoked person with a grant runs her turn (HerTurnNeedsGrant, 672)
+grants-revokedeletes	RoomGrants	fail	a revoke that drops her grant: the undo does not give back her turn (UndoRestores, 1,422)
+grants-nograntcheck	RoomGrants	fail	her own turn not refused without a grant: she runs the agent as the reader (HerTurnNeedsGrant, 34)
+grants-keepowner	RoomGrants	fail	keep with nobody else answers the owner's own resolve: keys and memory in a room she reads (KeepRoomShaped, 34)
+grants-dropignored	RoomGrants	fail	drop read as keep: the owner's turn runs at acceptEdits beside a person who lacks the agent (DropNarrows, 40)
+grants-keepdoors	RoomGrants	fail	a Skip that keeps the others' jobs and doors: the grant lists a door the start would refuse her for (KeepRoomShaped, 175)
+grants-grant-narrows-keep	RoomGrants	fail	QUESTION for Kai, the agreed rule as built: under keep, giving her the agent in the room makes the owner's turns the reader's (a granted person is a row of the meet) (GrantKeepsOwnerLevel, 269)

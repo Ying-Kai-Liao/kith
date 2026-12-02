@@ -458,6 +458,13 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 let by = b["asPerson"].as_str().unwrap_or("owner");
                 return Ok(ControlFlow::Break(crate::delegation::respond(hub, &e, option_id.as_deref(), by).await?));
             }
+            // A room hold (a person's @ of an agent they were not given) holds messages, not a process: allow or not now.
+            if e.data["roomAllow"].is_object() {
+                let by = b["asPerson"].as_str().unwrap_or("owner");
+                return Ok(ControlFlow::Break(
+                    crate::chat::room_hold::respond(hub, &e, option_id.as_deref(), by).await?,
+                ));
+            }
             // A limit card holds messages, not a process: its answer runs them, raises the limit, or keeps them.
             if e.data["limit"].is_object() {
                 let by = b["asPerson"].as_str().unwrap_or("owner");
@@ -467,7 +474,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let bot = e.data["author"].as_str().unwrap_or(&e.bot_id);
             // In an invited person's chat only what the card offered can be picked, by anyone (the owner included).
             let invitee_chat = hub.store.bot(bot).ok().flatten().is_some_and(|r| r.config.person.is_some());
-            if invitee_chat && option_id.as_deref().is_some_and(|o| !super::roles::offered(&e.data, o)) {
+            // A person answering a card in the owner's chat (a room's question to them) is held to what it offered too.
+            if (invitee_chat || b["asPerson"].is_string())
+                && option_id.as_deref().is_some_and(|o| !super::roles::offered(&e.data, o))
+            {
                 bail!("That isn't one of the choices on this request.");
             }
             // The card store decides whether the answer counts (A1) and records it; an answer for a process that is up

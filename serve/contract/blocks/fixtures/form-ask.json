@@ -1,0 +1,61 @@
+{
+  "place": "ask",
+  "body": [
+    {
+      "id": "b0",
+      "type": "form",
+      "title": "Book the 485 check",
+      "submit": "Book it",
+      "fields": [
+        {
+          "id": "day",
+          "label": "Day",
+          "kind": "date",
+          "value": "2026-12-05",
+          "required": true
+        },
+        {
+          "id": "time",
+          "label": "Time",
+          "kind": "time",
+          "value": "10:00"
+        },
+        {
+          "id": "who",
+          "label": "Who",
+          "kind": "pickOne",
+          "value": "family",
+          "options": [
+            {
+              "id": "me",
+              "label": "You"
+            },
+            {
+              "id": "family",
+              "label": "You + family"
+            }
+          ]
+        },
+        {
+          "id": "seats",
+          "label": "Seats",
+          "kind": "number",
+          "value": "2"
+        },
+        {
+          "id": "remind",
+          "label": "Remind me",
+          "kind": "toggle",
+          "value": "true"
+        },
+        {
+          "id": "note",
+          "label": "Note",
+          "kind": "text"
+        }
+      ],
+      "fallback": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: You + family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
+    }
+  ],
+  "twin": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: You + family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
+}

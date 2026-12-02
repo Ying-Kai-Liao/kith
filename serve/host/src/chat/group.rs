@@ -19,6 +19,9 @@
 //! Threads work the same way inside a group: the room turn runs in the thread's lane and
 //! only sees the thread.
 
+use super::room_access;
+use super::room_author::{self, OWNER};
+use super::room_hold;
 use super::room_input::{readable, unanswered_note, unreadable};
 use super::room_turn::{Level, RoomBasis};
 use crate::agent::bot::Cmd;
@@ -405,6 +408,9 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         // queued from before).
         let latest = latest_message_seq(hub, &lane);
         conv.queue.waiting.retain(|id| sees(hub, &group_id, id, latest));
+        // A wake chained from an agent's reply that a person may not start (an agent she was not given) is dropped quietly.
+        let waiting = std::mem::take(&mut conv.queue.waiting);
+        conv.queue.waiting = runnable(hub, conv, &group, &members, &basis, &stays, waiting, &[], false).await;
         // The speaker a restart interrupted goes first, already charged. Otherwise the next in the queue, charged now:
         // a turn that is sent costs one even if the member passes, times out or fails.
         let member_id = if let Some(id) = conv.queue.current.clone() {
@@ -438,6 +444,8 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                         .filter(|m| m.is_native() && guest_member(hub, &m.id).is_none());
                     native.inspect(|m| skip_native(hub, &lane, &conv.id, m)).is_none()
                 });
+                // An agent a person @-mentioned and may not start is held for the owner instead (`room_hold`).
+                speakers = runnable(hub, conv, &group, &members, &basis, &stays, speakers, &since_user, true).await;
                 // Each round starts one member later, so the same bot doesn't always speak first.
                 if !speakers.is_empty() {
                     let offset = conv.queue.round as usize % speakers.len();
@@ -489,13 +497,23 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
         } else {
             let prompt = member_prompt(hub, &group, &members, member, &lane, &basis, &stays)?;
             let (reply, answer) = oneshot::channel();
+            let author = turn_author(hub, conv, member, &basis, &stays);
+            if author != OWNER {
+                // The agent's session now carries her line: every later turn on it is hers too.
+                room_author::mark(
+                    &hub.store,
+                    &member.id,
+                    &super::room_turn::room_person_id(&group_id, basis.join_gen),
+                    &author,
+                );
+            }
             let turn = GroupTurn {
                 lane: lane.clone(),
                 prompt,
                 epoch: conv.epoch,
                 conversation: Some(conv.id.clone()),
                 basis: Some(basis.clone()),
-                author: conv.opened_by.clone(),
+                author,
                 reply,
             };
             if hub.send_cmd(&member.id, Cmd::Group(turn)).is_err() {
@@ -913,6 +931,115 @@ fn mentions(text: &str, handle: &str) -> bool {
         .any(|(i, _)| lower[i + needle.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_')))
 }
 
+/// The room lines `me` is shown as new in its next turn: since it last spoke, what this turn may read, and never a message
+/// held for it (`room_hold`: the owner has not said yes to it yet).
+fn new_lines(hub: &Hub, lane: &Lane, me: &BotConfig, basis: &RoomBasis, stays: &[Stay]) -> Result<Vec<Entry>> {
+    let seen = hub.store.last_spoke(lane, &me.id);
+    let mut lines = readable(hub, basis, stays, hub.store.messages_after(lane, seen, HISTORY_LINES)?);
+    lines.retain(|e| !room_hold::held_for(e, &me.id));
+    Ok(lines)
+}
+
+/// Whose turn the next turn of `me` is (`room_author`): the owner's at owner level, else from what it will be shown.
+fn turn_author(hub: &Hub, conv: &Conversation, me: &BotConfig, basis: &RoomBasis, stays: &[Stay]) -> String {
+    if basis.level() != Level::Room {
+        return OWNER.to_owned();
+    }
+    let lines = new_lines(hub, &conv.lane, me, basis, stays).unwrap_or_default();
+    let room_person = super::room_turn::room_person_id(&conv.lane.chat, basis.join_gen);
+    let marked = room_author::marked(&hub.store, &me.id, &room_person);
+    room_author::author_of(&lines, &conv.opened_by, marked.as_deref())
+}
+
+/// Of the members `ids` queued to answer, those whose turn may start. A turn that is a person's needs her to hold the agent
+/// (given, or allowed in this room); one she may not start is held for the owner when `hold` (and her message is in
+/// `trigger`), and dropped otherwise. The owner's own turns and outside bots always pass.
+#[allow(clippy::too_many_arguments, reason = "the step's whole view of the room")]
+async fn runnable(
+    hub: &Hub,
+    conv: &Conversation,
+    group: &BotConfig,
+    members: &[BotConfig],
+    basis: &RoomBasis,
+    stays: &[Stay],
+    ids: Vec<String>,
+    trigger: &[Entry],
+    hold: bool,
+) -> Vec<String> {
+    if basis.level() != Level::Room {
+        return ids;
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(m) = members.iter().find(|m| m.id == id).filter(|m| guest_member(hub, &m.id).is_none()) else {
+            out.push(id);
+            continue;
+        };
+        let author = turn_author(hub, conv, m, basis, stays);
+        let (Some(agent), true) = (m.hq_agent.as_deref(), author != OWNER) else {
+            out.push(id);
+            continue;
+        };
+        if room_access::standing(&author, agent, &group.id).await.is_some_and(room_access::Standing::may_run) {
+            out.push(id);
+        } else if hold {
+            let mine: Vec<String> = trigger
+                .iter()
+                .filter(|e| room_author::person_of(e) == Some(author.as_str()))
+                .map(|e| e.id.clone())
+                .collect();
+            if !mine.is_empty() {
+                room_hold::hold(hub, group, m, &author, &mine, basis.room_gen).await;
+            }
+        }
+    }
+    out
+}
+
+/// The owner said yes to a hold: ONE turn of the agent bot `bot_id` on the messages held for it, as `author`'s turn. Under the
+/// membership lock it checks the room is as it was (`room_gen`) and the person still has their stay (under any of `ids`);
+/// `false` when not. It never opens a conversation: that would end the one the owner may be in.
+pub fn run_held(
+    hub: &Hub,
+    room: &str,
+    bot_id: &str,
+    author: &str,
+    ids: &[String],
+    room_gen: i64,
+    held: &[String],
+) -> Result<bool> {
+    let _members = membership_lock();
+    if hub.store.room_gen(room) != room_gen || hub.store.room_open_stay(room, ids).is_none() {
+        return Ok(false);
+    }
+    let Some(group) = hub.store.bot(room)?.filter(|r| !r.deleted).map(|r| r.config) else { bail!("no such room") };
+    let members = members(hub, &group);
+    let Some(agent) = members.iter().find(|m| m.id == bot_id) else { bail!("that agent isn't in this room any more") };
+    let (basis, stays) = (RoomBasis::read_held(&hub.store, room), hub.store.room_stays(room));
+    let lane = Lane::main(room);
+    // Her messages are shown to it now.
+    for id in held {
+        if let Some(mut e) = hub.store.entry(id) {
+            let kept: Vec<Value> =
+                e.data["heldFor"].as_array().into_iter().flatten().filter(|b| *b != bot_id).cloned().collect();
+            e.data["heldFor"] = Value::Array(kept);
+            hub.set_entry(id, &e.data);
+        }
+    }
+    let prompt = member_prompt(hub, &group, &members, agent, &lane, &basis, &stays)?;
+    room_author::mark(&hub.store, bot_id, &super::room_turn::room_person_id(room, basis.join_gen), author);
+    let (reply, answer) = oneshot::channel();
+    let epoch = hub.store.lane_epoch(&lane);
+    let turn =
+        GroupTurn { lane, prompt, epoch, conversation: None, basis: Some(basis), author: author.to_owned(), reply };
+    hub.send_cmd(bot_id, Cmd::Group(turn))?;
+    // The turn is skipped once nobody holds its reply, so something has to.
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(ASK_TIMEOUT, answer).await;
+    });
+    Ok(true)
+}
+
 fn member_prompt(
     hub: &Hub,
     group: &BotConfig,
@@ -959,7 +1086,7 @@ fn member_prompt(
     }
     // Only what this turn may read: with people in the room, what every one of them can see; at owner level, nothing
     // written while any person was there (rule 3).
-    for e in readable(hub, basis, stays, hub.store.messages_after(lane, seen, HISTORY_LINES)?) {
+    for e in new_lines(hub, lane, me, basis, stays)? {
         lines.push(line(hub, group, &e, me));
     }
     out.push(header);

@@ -87,13 +87,13 @@ fn stored(r: &Rig, pointer: &Entry) -> Value {
     r.hub.store.entry(&pointer.id).unwrap().data
 }
 
-/// Exactly what a person may be told: no card, no title, no command, no owner's name.
+/// Exactly what a person may be told: who it waits on, but no card, no title, no command.
 fn assert_bare(entry: &Value, state: &str) {
     // The history call adds `thread` (null here) to every entry it shapes.
     let keys: std::collections::BTreeSet<_> =
         entry["data"].as_object().unwrap().keys().filter(|k| *k != "thread").cloned().collect();
     let want: std::collections::BTreeSet<_> =
-        ["notice", "author", "agent", "state"].iter().map(|k| (*k).to_owned()).collect();
+        ["notice", "author", "agent", "state", "waitingOn"].iter().map(|k| (*k).to_owned()).collect();
     assert_eq!(keys, want, "{entry}");
     assert_eq!(entry["data"]["state"], state);
     assert_eq!(entry["data"]["agent"], "House");

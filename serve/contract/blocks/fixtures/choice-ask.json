@@ -1,0 +1,22 @@
+{
+  "place": "ask",
+  "body": [
+    {
+      "id": "b0",
+      "type": "choice",
+      "ask": "Lo-fi or acoustic for v3?",
+      "options": [
+        {
+          "id": "o1",
+          "label": "Keep the lo-fi bed"
+        },
+        {
+          "id": "o2",
+          "label": "Try the acoustic one"
+        }
+      ],
+      "fallback": "Lo-fi or acoustic for v3?\n1. Keep the lo-fi bed\n2. Try the acoustic one\nReply 1 or 2."
+    }
+  ],
+  "twin": "Lo-fi or acoustic for v3?\n1. Keep the lo-fi bed\n2. Try the acoustic one\nReply 1 or 2."
+}

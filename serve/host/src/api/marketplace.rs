@@ -4,7 +4,7 @@ use super::devices::Caller;
 use super::str_arg;
 use crate::hub::Hub;
 use crate::market;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -24,22 +24,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "credentialUpdateConnector" => {
             let id = str_arg(&b, "id")?;
             let fields = b["fields"].as_object().ok_or_else(|| anyhow!("Credential fields are required"))?;
-            market::update_connectors(&hub.store, |all| {
-                let c = all.iter_mut().find(|c| c.id == id).ok_or_else(|| anyhow!("Unknown connector"))?;
-                let values = if c.command.is_some() { &mut c.env } else { &mut c.headers };
-                for (key, value) in fields {
-                    if !values.contains_key(key) {
-                        bail!("Unknown credential field");
-                    }
-                    // An empty value clears the field (the Keys screen's Delete).
-                    let value = value
-                        .as_str()
-                        .filter(|s| s.len() <= 64 * 1024)
-                        .ok_or_else(|| anyhow!("Invalid credential value"))?;
-                    values.insert(key.clone(), value.to_owned());
-                }
-                Ok(())
-            })?;
+            // On a blocking thread: a migrated row's account is written by a child process under the connector lock.
+            let (edit_hub, edit_id, edit_fields, handle) =
+                (hub.clone(), id.to_owned(), fields.clone(), tokio::runtime::Handle::current());
+            tokio::task::spawn_blocking(move || {
+                market::credentials::edit(&edit_hub.store, &handle, &edit_id, &edit_fields)
+            })
+            .await??;
             // Nothing left to check when every submitted field was cleared.
             if fields.values().all(|v| v.as_str() == Some("")) {
                 json!({"status": "cleared"})
@@ -68,17 +59,22 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
             // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
-            market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
             let c = market::connectors(&hub.store)?
                 .into_iter()
                 .find(|c| c.id == id)
                 .ok_or_else(|| anyhow!("Unknown connector"))?;
-            // Plan 7.5 step 4: from here its keys are an account's, and the host serves no value for it.
-            if market::launch::through_auth(&c) {
-                bail!(
-                    "{} now starts through kith-auth with its account's keys; connect it to the agent instead",
-                    c.name
-                );
+            // Plan 7.5 step 4, environment first (O5, MUST 4): a migrated row's keys are an account's. The old-form proxy
+            // is given the launch with no value and fills it from its own environment, which `kith-auth exec` filled from
+            // the agent's current account. Only a proxy whose environment lacks a declared name asks again with `vault`.
+            if let Some(launch) = market::launch::Launch::of(&c) {
+                if b["vault"].as_bool() != Some(true) {
+                    return Ok(ControlFlow::Break(json!({
+                        "command": c.command, "args": launch.args, "env": {},
+                        "secretArgs": c.secret_args, "secrets": launch.secrets,
+                    })));
+                }
+                market::launch::fallback_ok(&c, &held)?;
             }
             let mut env = serde_json::Map::new();
             for (k, v) in &c.env {
@@ -160,17 +156,28 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorTarget" => {
             let id = str_arg(&b, "id")?;
             let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
-            market::oauth::target(&hub.store, id, b["stale"].as_bool().unwrap_or(false), &held).await?
+            // A proxy whose environment lacks a header variable asks again with `vault` (O5, MUST 4): the vault's headers
+            // go only to the account the migration copied them to.
+            let vault = b["vault"].as_bool() == Some(true);
+            if vault
+                && let Some(c) = market::connectors(&hub.store)?.into_iter().find(|c| c.id == id)
+                && market::launch::through_auth(&c)
+            {
+                market::launch::fallback_ok(&c, &held)?;
+            }
+            market::oauth::target_with_vault(&hub.store, id, b["stale"].as_bool().unwrap_or(false), &held, vault)
+                .await?
         }
         "removeConnector" => {
             let id = str_arg(&b, "id")?;
-            match id.strip_prefix(market::composio::PREFIX) {
-                Some(toolkit) => {
-                    // Grants first: an agent must not keep a connector that is gone (a failure names the agent).
-                    super::kith_tools::disconnect_everywhere(id).await?;
-                    market::composio::disconnect(&hub.store, toolkit).await?;
-                }
-                None => market::removal::remove(&hub.store, id, &market::removal::AuthCli).await?,
+            if let Some(toolkit) = id.strip_prefix(market::composio::PREFIX) {
+                // Grants first: an agent must not keep a connector that is gone (a failure names the agent).
+                super::kith_tools::disconnect_everywhere(id).await?;
+                market::composio::disconnect(&hub.store, toolkit).await?;
+            } else {
+                // Key and Access cards of the connector first: its accounts are answerable cards' targets now (O5).
+                crate::cards::withdraw_service(hub, id);
+                market::removal::remove(&hub.store, id, &market::removal::AuthCli).await?;
             }
             json!({})
         }

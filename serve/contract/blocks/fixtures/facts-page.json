@@ -1,0 +1,30 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "facts",
+      "items": [
+        {
+          "label": "PR",
+          "value": "#1146"
+        },
+        {
+          "label": "Files",
+          "value": "7 · +412 −96"
+        },
+        {
+          "label": "Checks",
+          "value": "214 pass",
+          "tone": "good"
+        },
+        {
+          "label": "Demo",
+          "value": "up 20 min"
+        }
+      ],
+      "fallback": "PR: #1146\nFiles: 7 · +412 −96\nChecks: 214 pass\nDemo: up 20 min"
+    }
+  ],
+  "twin": "PR: #1146\nFiles: 7 · +412 −96\nChecks: 214 pass\nDemo: up 20 min"
+}

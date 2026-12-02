@@ -215,3 +215,18 @@ fn feed_asks_rev_is_not_newer_than_the_entries_read_with_it() {
     assert!(got["asks"].as_array().unwrap().iter().all(|e| e["rev"].as_i64().unwrap() <= rev));
     assert_eq!(rev, f.hub.store.current_rev());
 }
+
+#[test]
+fn feed_asks_lists_a_room_hold_that_has_no_card_row() {
+    let f = Fixture::new();
+    f.chat("room", None);
+    let hold = ask(
+        &f,
+        "room",
+        1,
+        json!({"approver": "owner", "roomAllow": {"room": "room", "person": "jas", "agent": "coder"}}),
+        None,
+    );
+    let got = f.answer("feedAsks", json!({})).unwrap();
+    assert_eq!(ask_ids(&got), vec![hold], "the owner answers it from the feed as well as in the room");
+}

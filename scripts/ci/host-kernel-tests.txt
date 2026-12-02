@@ -27,6 +27,7 @@ src/api/room_people_tests.rs	api::room_people_tests::
 src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
+src/api/room_hold_tests.rs	api::room_hold_tests::
 src/api/room_turn_tests.rs	api::room_turn_tests::
 src/api/room_pointer_tests.rs	api::room_pointer_tests::
 src/api/room_withdraw_tests.rs	api::room_withdraw_tests::
@@ -65,3 +66,5 @@ src/cards/resume/wake_clock_core_tests.rs	cards::resume::wake_clock::core_tests:
 src/detached/launch_turn_e2e_tests.rs	detached::launch_turn_e2e_tests::
 src/detached/core_ask_launch_tests.rs	detached::core_ask_launch_tests::
 src/market/mirror.rs	market::mirror::tests::
+src/market/migrate_tests.rs	market::migrate::tests::
+src/api/migrate_core_tests.rs	api::migrate_core_tests::

@@ -1,0 +1,15 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "1. One",
+      "type": "rows",
+      "items": [
+        {
+          "title": "One"
+        }
+      ]
+    }
+  ]
+}

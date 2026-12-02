@@ -400,7 +400,7 @@ impl<'a> World<'a> {
                     g["entry"]["data"].as_object().unwrap().keys().filter(|k| *k != "thread").collect();
                 keys.sort();
                 let state = if a.closed { "closed" } else { "waiting" };
-                if keys != ["agent", "author", "notice", "state"] || g["entry"]["data"]["state"] != state {
+                if keys != ["agent", "author", "notice", "state", "waitingOn"] || g["entry"]["data"]["state"] != state {
                     return Err(fail(format!("pointer shown to {who} as {}", g["entry"]["data"])));
                 }
             }

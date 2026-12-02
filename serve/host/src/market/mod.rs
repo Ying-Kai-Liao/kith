@@ -20,8 +20,10 @@ pub mod access;
 pub mod backfill;
 pub mod catalog;
 pub mod composio;
+pub mod credentials;
 pub mod launch;
 pub mod logins;
+pub mod migrate;
 pub mod mirror;
 pub mod oauth;
 pub mod passwords;
@@ -104,6 +106,11 @@ pub struct Connector {
     /// rows from before it load as false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub migrated: bool,
+    /// The incarnation of `<id>/default` the migration copied the keys to (`profile_incs`; `"0"` for an account made before
+    /// incarnations), set with `migrated`. The old-form proxies' fallback serves the vault only to that account at that
+    /// incarnation (R-incRefs). An older host ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated_inc: Option<String>,
     /// What the update loop knows about this row's version; rows from before it load as empty.
     #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
     pub track: Track,
@@ -206,7 +213,10 @@ pub fn update_connectors<T>(
     save_connectors(store, &all)?;
     // The vault is the truth; a catalog that can't be written is put right the next time the vault opens.
     match catalog::write(store, &all) {
-        Ok(entries) => mirror::refresh(&entries),
+        Ok(entries) => {
+            mirror::refresh(&entries);
+            migrate::wake_for(&entries);
+        }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the connector catalog"),
     }
     Ok(result)
@@ -284,6 +294,7 @@ mod tests {
             oauth: None,
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");

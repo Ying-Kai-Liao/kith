@@ -7,6 +7,8 @@
 //! stdio one as its real command with `${VAR}` for each secret and `secrets: [VAR…]`, a key remote one as
 //! `kith serve mcp remote --header-env Header=VAR`; `kith-auth exec` fills the variables from the agent's account.
 //!
+//! A key connector that could be migrated and is not yet carries `migrating: [VAR…]` (names only; see `migrate`).
+//!
 //! A file is ours when it has a `connector` key. Files without one (a service the owner wrote) are never touched, and
 //! their names count as taken when a connector gets its id. A connected Composio app is mirrored too, as
 //! `composio-<toolkit>` served by `kith serve mcp composio`; it holds no secret, the host keeps the key.
@@ -88,7 +90,7 @@ fn service(c: &Entry) -> Option<Value> {
             )
         }
     };
-    Some(json!({
+    let mut file = json!({
         "description": description,
         "kind": "mcp",
         "connector": {
@@ -97,7 +99,13 @@ fn service(c: &Entry) -> Option<Value> {
         },
         "mcp": mcp,
         "secrets": secrets,
-    }))
+    });
+    // A key row that is not migrated yet names what its account will hold, so kith-auth's `set` takes the migration's copy
+    // into `<id>/default` (O5, MUST 1). Names only; `connect`, `mcp-config` and `exec` read `secrets` alone.
+    if !c.migrated && !c.migrating.is_empty() {
+        file["migrating"] = json!(c.migrating);
+    }
+    Some(file)
 }
 
 fn read(file: &Path) -> Option<Value> {
@@ -229,6 +237,7 @@ mod tests {
             oauth: None,
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         })
     }
@@ -283,6 +292,7 @@ mod tests {
             oauth: None,
             secret_args: Some(vec![2]),
             migrated: true,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         };
         if remote {
@@ -328,6 +338,41 @@ mod tests {
     }
 
     #[test]
+    fn a_key_row_that_could_migrate_names_what_its_account_will_hold_until_it_has() {
+        // O5, MUST 1: names only, so kith-auth's `set` takes the migration's copy; nothing else in the file changes.
+        let (dir, target) = setup();
+        let row = |migrated: bool| Connector {
+            id: "files".into(),
+            name: "FILES".into(),
+            description: String::new(),
+            registry_name: None,
+            command: Some("npx".into()),
+            args: vec!["-y".into(), "POSITIONALSECRET".into()],
+            env: BTreeMap::from([("API_KEY".into(), "ENVSECRET".into())]),
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+            secret_args: Some(vec![1]),
+            migrated,
+            migrated_inc: migrated.then(|| "0".to_owned()),
+            track: crate::market::Track::default(),
+        };
+        sync(&target, &[Entry::from(&row(false))]).unwrap();
+        let text = std::fs::read_to_string(target.services.join("files.json")).unwrap();
+        assert!(!text.contains("ENVSECRET") && !text.contains("POSITIONALSECRET"));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["migrating"], json!(["API_KEY", "ARG_1"]));
+        assert_eq!(v["secrets"], json!([]), "connect, mcp-config and exec read `secrets` alone");
+        assert_eq!(v["mcp"]["args"], json!(["serve", "mcp", "local", "--connector", "files"]));
+        sync(&target, &[Entry::from(&row(true))]).unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(target.services.join("files.json")).unwrap()).unwrap();
+        assert!(v.get("migrating").is_none(), "nothing is left to move once it has");
+        assert_eq!(v["secrets"], json!(["API_KEY", "ARG_1"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn what_is_not_migrated_or_cannot_be_cut_keeps_the_proxy_form() {
         let (dir, target) = setup();
         let plain = [connector("linear", true), connector("files", false)];
@@ -349,6 +394,7 @@ mod tests {
             oauth: None,
             secret_args: None,
             migrated: true,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         };
         let mut signin = unmarked.clone();
@@ -502,6 +548,7 @@ mod tests {
             oauth: None,
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         };
         catalog::write(&store, &[c]).unwrap();

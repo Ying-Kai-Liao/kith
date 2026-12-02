@@ -1,0 +1,15 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "link",
+      "to": "url",
+      "href": "https://claude.ai/artifact/retire-python-plan-december-draft",
+      "label": "Retire Python plan",
+      "thumb": "thm_plan_0001",
+      "fallback": "Retire Python plan\nclaude.ai/artifact/retire-python-plan-d…"
+    }
+  ],
+  "twin": "Retire Python plan\nclaude.ai/artifact/retire-python-plan-d…"
+}

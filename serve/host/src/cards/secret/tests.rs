@@ -587,6 +587,34 @@ async fn a_withdrawal_waits_for_a_key_being_written() {
     assert_eq!(f.card(&card).state, CardState::Withdrawn);
 }
 
+#[tokio::test]
+async fn removing_a_connector_withdraws_its_open_key_cards_and_no_other_services() {
+    // O5: Key and Access cards of `<id>/<account>` exist once connectors are migrated; a remove ends them first.
+    let f = Fake::new().await;
+    f.state(NONE);
+    f.ask("github").await;
+    let (card, _) = f.open();
+    for other in ["git", "githubby", "slack"] {
+        super::super::withdraw_service(&f.r.hub, other);
+        assert!(f.card(&card).state.open(), "{other} is another service");
+    }
+    super::super::withdraw_service(&f.r.hub, "github");
+    assert_eq!(f.card(&card).state, CardState::Withdrawn);
+}
+
+#[tokio::test]
+async fn a_key_being_written_is_left_to_its_own_steps_when_its_connector_is_removed() {
+    // The core's closing mark refuses that write.
+    let f = Fake::new().await;
+    f.state(NONE);
+    f.ask("github").await;
+    let (card, _) = f.open();
+    let slot = Slot::take(&card.id).expect("the slot");
+    super::super::withdraw_service(&f.r.hub, "github");
+    assert!(f.card(&card).state.open());
+    drop(slot);
+}
+
 // ---- respondPermission on a secret card
 
 #[tokio::test]
