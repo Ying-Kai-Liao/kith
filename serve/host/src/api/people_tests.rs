@@ -68,6 +68,7 @@ async fn changing_access_survives_a_lost_agent_folder() {
 
 /// An agent rename folds a fresh bot into the older one of the same principal: no lookup of a bot by its agent finds the
 /// folded one, whichever of the two is older.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_bot_folded_by_an_agent_rename_is_never_the_chat_of_its_agent() {
     let r = Rig::new().await;
