@@ -423,6 +423,20 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
             )?;
         }
     }
+    // the retired host profiles: set by a re-point, gone with the profile a delete drops
+    let (old, new) = (
+        table(before, "retired_profiles"),
+        table(after, "retired_profiles"),
+    );
+    for name in old.keys().filter(|k| !new.contains_key(*k)) {
+        conn.execute("DELETE FROM secret_retired WHERE profile = ?1", [name])?;
+    }
+    for (name, to) in new.iter().filter(|(k, v)| old.get(*k) != Some(v)) {
+        conn.execute(
+            "INSERT OR REPLACE INTO secret_retired (profile, to_profile) VALUES (?1, ?2)",
+            params![name, to.as_str()],
+        )?;
+    }
     if before.get("inc_next") != after.get("inc_next")
         && let Some(n) = after.get("inc_next")
     {

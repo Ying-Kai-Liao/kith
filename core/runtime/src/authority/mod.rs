@@ -186,6 +186,7 @@ pub(crate) fn snapshot_rows(conn: &Connection) -> Result<Value> {
             "profile_incs",
             "closing_profiles",
             "closing_services",
+            "retired_profiles",
             "inc_next",
         ] {
             o.remove(k);
@@ -396,6 +397,10 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
             Value::Object(closing_services),
         );
     }
+    let retired_hosts = read_retired(tx)?;
+    if !retired_hosts.is_empty() {
+        auth.insert("retired_profiles".to_owned(), Value::Object(retired_hosts));
+    }
     let inc_next: Option<String> = tx
         .query_row(
             "SELECT value FROM authority_settings WHERE key = 'secret_inc_next'",
@@ -571,6 +576,17 @@ fn read_profile_incs(tx: &Connection) -> Result<Map<String, Value>> {
     let mut q = tx.prepare(
         "SELECT profile, inc FROM secret_profiles WHERE inc IS NOT NULL ORDER BY profile",
     )?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        out.insert(r.get::<_, String>(0)?, Value::String(r.get(1)?));
+    }
+    Ok(out)
+}
+
+/// The retired host profiles (`people.secretRepoint`): profile -> the account its grants went to.
+fn read_retired(tx: &Connection) -> Result<Map<String, Value>> {
+    let mut out = Map::new();
+    let mut q = tx.prepare("SELECT profile, to_profile FROM secret_retired ORDER BY profile")?;
     let mut rows = q.query([])?;
     while let Some(r) = rows.next()? {
         out.insert(r.get::<_, String>(0)?, Value::String(r.get(1)?));

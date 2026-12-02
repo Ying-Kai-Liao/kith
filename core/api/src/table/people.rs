@@ -894,6 +894,41 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "secret-reopen"],
     ),
     people(
+        "people.secretRepoint",
+        "The connector migration's step (connectors plan, section 7.5): every grant row naming the connector's `<service>/host` profile (`from`) names `<service>/default` (`to`) instead, and the host profile is retired, in one transaction. It reaches every row: an agent's, an `agent@person` row of a person who is revoked or suspended too (it neither widens nor narrows what they hold; an undo then restores rows that work) and a retired agent's. Each row it changes moves its revision, so a stale `ifRev` connect is refused. It is refused while the connector or `to` is being deleted (`people.secretClose`), when `to` does not exist, and when `to` is not the incarnation `toInc` (it was re-made since the values were copied). A retired host profile keeps its refs and refuses no read; from then on `people.secretGrant` writes a grant that names it as `to`, and refuses it when `to` is missing or being deleted. Asking again for what is retired changes nothing and answers the same, so a migration that crashed resumes here. The answer carries `moved`, the rows changed. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            pos("service", "string", true, "The connector."),
+            flag(
+                "from",
+                "string",
+                &["--from"],
+                "The host profile, `<service>/host`.",
+            ),
+            flag(
+                "to",
+                "string",
+                &["--to"],
+                "The account that holds the values now, `<service>/<account>`.",
+            ),
+            flag(
+                "toInc",
+                "string",
+                &["--to-inc"],
+                "The incarnation of `to` the values were copied to; another is refused.",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-repoint"],
+    ),
+    people(
         "people.link",
         "Spend a `/link` code: bind the code's person to the caller's account on a chat platform, in one step. A code that is unknown, ran out, or whose person was removed or cut off since, is refused with the same words and stays; so is an account that is another person's. Answers the person. Only through the daemon, for the host (`viaSwitch`).",
         &[

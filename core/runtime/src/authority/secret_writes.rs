@@ -20,7 +20,7 @@ use kith_kernel::secrets::{self, Ctx, Die, Found, Rules};
 use serde_json::{Map, Value, json};
 
 use super::revoke::Life;
-use super::secret_closing::{check_inc, give_inc, inc_of, refuse_closing, rev_of};
+use super::secret_closing::{check_inc, give_inc, inc_of, refuse_closing, retired_to, rev_of};
 use super::write::{self, R, die, entry, need_person, truthy, usage};
 
 /// The keys of a profile that are not variables.
@@ -130,7 +130,7 @@ pub(super) fn owner_only(c: &Ctx, auth: &Value) -> R<()> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Origin {
+pub(super) enum Origin {
     Kernel,
     Mac,
     Agent,
@@ -185,7 +185,12 @@ fn spec_of(c: &Ctx, life: &Life, svc: &str, agent: Option<&str>) -> R<Option<(Or
     Ok(None)
 }
 
-fn need_service(c: &Ctx, life: &Life, svc: &str, agent: Option<&str>) -> R<(Origin, Value)> {
+pub(super) fn need_service(
+    c: &Ctx,
+    life: &Life,
+    svc: &str,
+    agent: Option<&str>,
+) -> R<(Origin, Value)> {
     spec_of(c, life, svc, agent)?.map_or_else(
         || {
             die(format!(
@@ -278,13 +283,21 @@ pub(crate) fn secret_set(
         );
     }
     let (_, spec) = need_service(c, life, svc, grant)?;
-    let declared: Vec<&str> = spec
-        .get("secrets")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+    let names_of = |key: &str| {
+        spec.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<&str>>()
+    };
+    let mut declared = names_of("secrets");
+    // The connector migration (O5) copies the host vault's values into `<id>/default` before the service file names them
+    // in `secrets` (it writes that only for a migrated row). Only that profile may, and never with a grant: a Key card
+    // (`--grant`) cannot use these names. Everything else refuses an undeclared name as before.
+    if profile == format!("{svc}/default") && grant.is_none() {
+        declared.extend(names_of("migrating"));
+    }
     if vars
         .iter()
         .chain(ops.iter().map(|(v, _)| v))
@@ -409,13 +422,32 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
     {
         return usage(format!("a {svc} grant takes {svc}/<account> profiles"));
     }
+    // A host profile the connector migration retired (`people.secretRepoint`) is written as the account its grants went to,
+    // so a `connect` that read the file before the move still lands on a working account. That account missing or being
+    // deleted refuses the write (the model: a grant never names an account with no values).
+    let mut profiles: Vec<String> = Vec::with_capacity(a.profiles.len());
+    for p in a.profiles {
+        let to = retired_to(auth, p).map(str::to_owned);
+        if let Some(to) = &to {
+            refuse_closing(auth, to)?;
+            if !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(to.as_str())) {
+                return die(format!(
+                    "{p} moved to {to}, which does not exist; look again and retry"
+                ));
+            }
+        }
+        let p = to.unwrap_or_else(|| (*p).to_owned());
+        if !profiles.contains(&p) {
+            profiles.push(p);
+        }
+    }
     // A stale connect names a profile the caller saw; one that is gone since (a delete finished and its mark with it) is
     // not made again by it. Only a host connector's profile may be made here, by a checked write (`ifRev`, or `ifHave`
     // from an older caller); a plain grant, which checks nothing, still makes a profile (`kith-auth grant`).
     if (a.if_rev.is_some() || a.if_have.is_some())
-        && let Some(p) = a.profiles.iter().find(|p| {
+        && let Some(p) = profiles.iter().find(|p| {
             **p != format!("{svc}/host")
-                && !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(**p))
+                && !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(p.as_str()))
         })
     {
         return die(format!(
@@ -460,10 +492,10 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
         }
     }
     let first = a.agents.first().map(|n| base(n));
-    for p in a.profiles {
+    for p in &profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
     }
-    let list: Vec<String> = a.profiles.iter().map(|p| (*p).to_owned()).collect();
+    let list = profiles;
     for agent in a.agents {
         entry(top(auth, "grants"), agent).insert(svc.to_owned(), grant_value(&list));
     }

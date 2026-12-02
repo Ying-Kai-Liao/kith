@@ -74,6 +74,7 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.secretClose"
             | "people.secretDrop"
             | "people.secretReopen"
+            | "people.secretRepoint"
             | "people.link"
             | "people.revision"
     )
@@ -98,6 +99,7 @@ fn routed_write(method: &str) -> bool {
             | "people.secretClose"
             | "people.secretDrop"
             | "people.secretReopen"
+            | "people.secretRepoint"
     )
 }
 
@@ -1213,6 +1215,15 @@ pub(super) fn write_in(
             secret_closing::secret_drop(a, c, closing_target(params)?, word(params, "inc"))
         }
         "people.secretReopen" => secret_closing::secret_reopen(a, c, need(params, "service")?),
+        "people.secretRepoint" => secret_closing::secret_repoint(
+            a,
+            c,
+            life,
+            need(params, "service")?,
+            need(params, "from")?,
+            need(params, "to")?,
+            need(params, "toInc")?,
+        ),
         "people.secretEnv" => {
             let pairs = pairs(params)?;
             secret_writes::secret_env(

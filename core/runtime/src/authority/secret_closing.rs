@@ -18,7 +18,8 @@
 use kith_kernel::secrets::Ctx;
 use serde_json::{Map, Value, json};
 
-use super::secret_writes::{grant_list, grant_value, owner_only, peek, plain, top};
+use super::revoke::Life;
+use super::secret_writes::{grant_list, grant_value, need_service, owner_only, peek, plain, top};
 use super::write::{R, die, usage};
 
 /// The incarnation of a profile that has none (every one made before incarnations).
@@ -253,6 +254,7 @@ pub(crate) fn secret_drop(
             top(auth, "profiles").shift_remove(p);
             top(auth, "profile_incs").shift_remove(p);
             top(auth, "closing_profiles").shift_remove(p);
+            top(auth, "retired_profiles").shift_remove(p);
         }
         Target::Service(s) => {
             if !service_closing(auth, s) {
@@ -276,9 +278,109 @@ pub(crate) fn secret_drop(
                 top(auth, "profile_incs").shift_remove(p);
                 top(auth, "closing_profiles").shift_remove(p);
             }
+            top(auth, "retired_profiles").shift_remove(&format!("{s}/host"));
         }
     }
     Ok(json!({ "ok": true }))
+}
+
+/// The account a retired host profile's grants went to (`secret_repoint`), if `profile` is retired.
+pub(super) fn retired_to<'a>(auth: &'a Value, profile: &str) -> Option<&'a str> {
+    peek(auth, "retired_profiles")
+        .and_then(|m| m.get(profile))
+        .and_then(Value::as_str)
+}
+
+/// The connector migration's step (O5, model: M3s with M2c): every grant row naming `<service>/host` names
+/// `<service>/default` instead, and the host profile is retired, in this one step.
+///
+/// - It reaches every row: an agent's, an `agent@person` row of a person who is revoked or suspended too, and a retired
+///   agent's. It adds no row and gives no one anything the row did not already say (the account holds the same values), so
+///   a person who is cut stays cut: `resolve` and `access::decide` check the cut when they read. An undo then restores
+///   rows that work.
+/// - Each row it changes moves its revision (the store bumps it), so a `connect` that read the row before is refused.
+/// - Refused while the connector or `to` is being deleted, and when `to` is missing or is not the incarnation `to_inc` (the
+///   one the caller copied the values to): a re-made account holds none of them.
+/// - Retiring keeps the host profile's refs and what it grants readable and refuses no read. From then on a grant that
+///   names it is written as `to` (`secret_grant`).
+/// - Asking again is a no-op that answers the same, so a driver that crashed resumes here. A host profile retired to
+///   another account is refused.
+pub(crate) fn secret_repoint(
+    auth: &mut Value,
+    c: &Ctx,
+    life: &Life,
+    service: &str,
+    from: &str,
+    to: &str,
+    to_inc: &str,
+) -> R<Value> {
+    owner_only(c, auth)?;
+    named(Target::Service(service))?;
+    if !plain(from) || !plain(to) || !plain(to_inc) {
+        return usage("a name may not be empty or hold a control character");
+    }
+    if from != format!("{service}/host") || !to.starts_with(&format!("{service}/")) || from == to {
+        return usage(format!(
+            "a re-point moves {service}/host to another {service}/<account>"
+        ));
+    }
+    refuse_closing(auth, to)?;
+    refuse_closing(auth, from)?;
+    if !profile_exists(auth, to) {
+        return die(format!("no profile '{to}'"));
+    }
+    if inc_of(auth, to) != to_inc {
+        return die(format!(
+            "{to} was re-made since its values were written; nothing was re-pointed"
+        ));
+    }
+    // A `connect --profile <id>/default` that ran before the migration can have made `to` empty (a grant makes a missing
+    // profile): its refs must cover every name the connector declares or will migrate, or the grants would name an account
+    // with missing values (model: A3Vals).
+    let (_, spec) = need_service(c, life, service, None)?;
+    let names = |key: &str| {
+        spec.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+    };
+    let refs = peek(auth, "profiles").and_then(|p| p.get(to));
+    if names("secrets")
+        .into_iter()
+        .chain(names("migrating"))
+        .any(|n| refs.is_none_or(|r| r.get(&n).is_none()))
+    {
+        return die(format!(
+            "{to} does not hold every key of {service} yet; nothing was re-pointed"
+        ));
+    }
+    if let Some(other) = retired_to(auth, from).filter(|t| *t != to) {
+        return die(format!("{from} was retired to {other}, not {to}"));
+    }
+    let mut moved = 0_u64;
+    if let Some(grants) = auth.get_mut("grants").and_then(Value::as_object_mut) {
+        for by_service in grants.values_mut().filter_map(Value::as_object_mut) {
+            let have = grant_list(by_service.get(service));
+            if !have.iter().any(|p| p == from) {
+                continue;
+            }
+            // `to` takes the place of `from`; a row that has `to` already keeps the one
+            let mut now: Vec<String> = Vec::with_capacity(have.len());
+            for p in have {
+                let p = if p == from { to.to_owned() } else { p };
+                if !now.contains(&p) {
+                    now.push(p);
+                }
+            }
+            by_service.insert(service.to_owned(), grant_value(&now));
+            moved += 1;
+        }
+    }
+    top(auth, "retired_profiles").insert(from.to_owned(), Value::String(to.to_owned()));
+    Ok(json!({ "ok": true, "moved": moved }))
 }
 
 /// Ends a connector's mark once its accounts are gone (model: the reinstall). Refused while one is left, so the order
