@@ -550,7 +550,7 @@ extension FakeRemote {
     let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
     defer { store.retire() }
     store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
-        store.dropGraceDuration = .seconds(600) // the drop stays inside its grace for the whole test
+    store.dropGraceDuration = .seconds(600) // the drop stays inside its grace for the whole test
     store.setActive(true)
     #expect(await untilSettled { await fake.subscribed })
     await fake.emit(botEvent("b1", name: "Bot", rev: 1))
@@ -576,7 +576,7 @@ extension FakeRemote {
     let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
     defer { store.retire() }
     store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
-        store.setActive(true)
+    store.setActive(true)
     #expect(await untilSettled { await fake.subscribed })
     await fake.emit(botEvent("b1", name: "Bot", rev: 1))
     #expect(await untilSettled { store.connection == .online })
@@ -604,7 +604,7 @@ extension FakeRemote {
     }
     defer { store.retire() }
     store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
-        store.initialGraceDuration = .milliseconds(50) // the failure shows at once; the tap still goes through `ready`
+    store.initialGraceDuration = .milliseconds(50) // the failure shows at once; the tap still goes through `ready`
     store.setActive(true)
     // The failure reaches the store at once but is only shown after `initialConnectionGrace` (a wall-clock timer), so
     // the test waits for the store to have taken it (held), not for the timer: under a loaded runner the 2 s poll
