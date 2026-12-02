@@ -68,9 +68,18 @@ struct Composer: View {
 
     private var canAttach: Bool { bot != nil }
 
+    /// An invited person's group: the agents in the room, and the one the box is tagged for (the one who spoke last) until she
+    /// @'s another. Her @ of an agent she wasn't given is allowed: the owner is asked once (the host holds it).
+    private var memberAgents: [GroupAgent] { model.myRooms[botId] != nil && thread == nil ? model.groupAgents(botId) : [] }
+    private var memberTag: GroupAgent? {
+        guard !memberAgents.isEmpty, !memberAgents.contains(where: { MemberRoomLogic.mentions(draft, agent: $0.name) }) else { return nil }
+        return MemberGroupLogic.defaultTag(entries: model.chat(botId), agents: memberAgents)
+    }
+
     private var placeholder: String {
         let name = bot?.name ?? ""
         if thread != nil { return "Reply…" }
+        if let tag = memberTag { return "Tell \(tag.name)…" }
         if model.myRooms[botId] != nil { return "Message, or @ an agent" }
         if bot?.isGroup == true { return "Message everyone · @ to ask one bot" }
         if working { return "Queue a message for \(name)" }
@@ -218,10 +227,27 @@ struct Composer: View {
             if let quote {
                 quoteChip(quote).transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if let tag = memberTag {
+                memberTagChip(tag).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if !files.isEmpty {
                 fileChips.transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+    }
+
+    /// The @tag over the field: who the message goes to when it @'s no one.
+    private func memberTagChip(_ tag: GroupAgent) -> some View {
+        HStack(spacing: 5) {
+            PersonChatAgentFace(agent: tag.id, name: tag.name, size: 16)
+            Text("@\(tag.name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(Palette.panel, in: Capsule())
+        .padding(.leading, 14)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Sending to \(tag.name)")
     }
 
     /// Beside the mic while the box is empty: cut the voice off in a call, or stop the bot's work here.
@@ -334,6 +360,7 @@ struct Composer: View {
         guard canSend, !taking else { return }
         let destination = destination
         let into = destination?.into
+        if let tag = memberTag { model.setComposerDraft(MemberGroupLogic.tagged(draft, tag: tag, agents: memberAgents), for: botId, thread: thread) }
         let send = {
             withAnimation(Motion.reduced(Motion.conversation, reduceMotion)) {
                 guard model.sendComposerDraft(to: botId, thread: thread, into: into?.id, files: files,

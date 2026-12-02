@@ -147,26 +147,38 @@ struct FeedQuestionPost: View {
                 }
                 Text("Your turn").font(KithText.label.font).fontWeight(.semibold).foregroundStyle(Palette.muted)
                 Text(question.title).font(KithText.body.font).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    ForEach(question.options) { option in
-                        Button { onChoose(option.id) } label: {
-                            HStack(spacing: 6) {
-                                Text(option.title).font(KithText.secondary.font).fontWeight(.semibold)
-                                if answering == option.id { ProgressView().controlSize(.mini) }
-                            }
-                            .foregroundStyle(option.role == .primary ? Palette.background : Palette.ink)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(option.role == .primary ? Palette.ink : Palette.bubbleAgent, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(answering == nil || answering == option.id ? 1 : 0.4)
-                    }
-                }
-                .disabled(answering != nil)
-                .padding(.top, 2)
+                QuestionAnswerButtons(options: question.options, answering: answering, onChoose: onChoose)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// An agent's own answers to its question as buttons: the first filled, the rest quiet. A second tap while one is on its
+/// way does nothing.
+struct QuestionAnswerButtons: View {
+    let options: [DecisionOption]
+    let answering: String?
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(options) { option in
+                Button { onChoose(option.id) } label: {
+                    HStack(spacing: 6) {
+                        Text(option.title).font(KithText.secondary.font).fontWeight(.semibold)
+                        if answering == option.id { ProgressView().controlSize(.mini) }
+                    }
+                    .foregroundStyle(option.role == .primary ? Palette.background : Palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(option.role == .primary ? Palette.ink : Palette.bubbleAgent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .opacity(answering == nil || answering == option.id ? 1 : 0.4)
+            }
+        }
+        .disabled(answering != nil)
+        .padding(.top, 2)
     }
 }

@@ -28,6 +28,16 @@ public extension HostClient {
         return res.rooms
     }
 
+    /// An invited person brings one of the agents they were given into a room they are in. A repeat changes nothing.
+    func addRoomAgent(room: String, agent: String) async throws {
+        let _: HostContract.RoomAgentChange = try await call(.addRoomAgent, HostContract.AddRoomAgentParams(room: room, agent: agent), timeout: 60)
+    }
+
+    /// Takes back an agent they added; the host refuses any other.
+    func removeRoomAgent(room: String, agent: String) async throws {
+        let _: HostContract.RoomAgentChange = try await call(.removeRoomAgent, HostContract.RemoveRoomAgentParams(room: room, agent: agent), timeout: 60)
+    }
+
     func leaveRoom(_ room: String) async throws {
         let _: HostContract.RoomLeft = try await call(.leaveRoom, HostContract.LeaveRoomParams(room: room))
     }

@@ -25,6 +25,7 @@ public struct ThreadView: View {
     @State var botChat: BotChatTarget?
     @State var editingGroup = false
     @State var roomInfo = false
+    @State var addToGroup = false
     @State var details: DetailsRequest?
     @State var confirmNewSession = false
     @State var confirmDelete: Bot?
@@ -128,6 +129,7 @@ public struct ThreadView: View {
             .kithSheet(isPresented: $roomInfo) {
                 if model.myRooms[botId] != nil { MemberRoomInfoView(roomId: botId) } else { RoomInfoView(groupId: botId) }
             }
+            .kithSheet(isPresented: $addToGroup) { MemberGroupAddSheet(roomId: botId) }
             .memberRoomRefresh(botId)
             .overlay { if let name = model.closedRooms[botId] { MemberRoomClosed(name: name) } }
             .kithSheet(item: Binding<FileDownloads.Export?>(get: {
@@ -622,6 +624,7 @@ extension ThreadView {
         }
         if !moreOnComputer, let bot, model.myRooms[botId] != nil {
             rows.append(ConversationRow("member-start") { MemberStartLines(room: bot.name, owner: MemberRoomLogic.ownerName(model.myRooms[botId])) })
+            rows.append(ConversationRow("member-top") { MemberGroupTopNote(room: botId) })
         }
         if items.isEmpty, let bot {
             rows.append(ConversationRow("intro") {
@@ -730,16 +733,25 @@ extension ThreadView {
         // The name sits in the middle of the bar; the narrow layout (small phones, long names) gives the buttons room first.
         ViewThatFits(in: .horizontal) {
             ZStack {
-                HStack(spacing: 8) { backButton; Spacer(minLength: 0); callButton; menuButton }
+                HStack(spacing: 8) { backButton; Spacer(minLength: 0); callOrAddButton; menuButton }
                 titleButton.padding(.horizontal, 108)
             }
-            HStack(spacing: 8) { backButton; titleButton.frame(maxWidth: .infinity); callButton; menuButton }
+            HStack(spacing: 8) { backButton; titleButton.frame(maxWidth: .infinity); callOrAddButton; menuButton }
         }
         .padding(.horizontal, KithSpacing.gutter)
         .padding(.top, 4)
     }
 
     private var backButton: some View { TopGlassButton("Back", systemImage: "chevron.left") { dismiss() } }
+
+    /// An invited person's group has no call: its + brings in one of her agents.
+    @ViewBuilder private var callOrAddButton: some View {
+        if model.myRooms[botId] != nil {
+            TopGlassButton("Add to this group", systemImage: "plus") { addToGroup = true }
+        } else {
+            callButton
+        }
+    }
 
     @ViewBuilder private var callButton: some View {
         if bot?.isReadOnly != true { callTopButton }
@@ -790,6 +802,10 @@ extension ThreadView {
     /// Under a group's title: who is in it, agents then the bots someone brought in. Nil when the title already says so.
     private var groupNames: String? {
         guard let bot, bot.isGroup else { return nil }
+        // An invited person has no bots of the room's: Kai, you, then its agents.
+        if let room = model.myRooms[botId] {
+            return MemberGroupLogic.subtitle(owner: MemberRoomLogic.ownerName(room), agents: model.groupAgents(botId))
+        }
         let names = (model.members(of: bot).map(\.name) + model.guestMembers(of: bot).map(\.name)).joined(separator: ", ")
         return names.isEmpty || names == bot.name ? nil : names
     }

@@ -152,6 +152,16 @@ public struct KaiAgentSheet: View {
         footer: "It isn't in your Crew and has no page for you, because it isn't yours.", ask: ask)
     }
 
+    /// The sheet for one of the owner's agents in a group she is in (designer K['jvag:coder']): hers to read, not to start.
+    public static func group(agent: String, agentName: String, ownerName: String, room: String, ask: @escaping () -> Void) -> KaiAgentSheet {
+        KaiAgentSheet(agent: agent, agentName: agentName, ownerName: ownerName, lines: [
+            Line("Where you see it", "\(room): \(ownerName) brought it in, and it is a member of \(room)"),
+            Line("What it sees", "Only this group. Nothing of yours outside it"),
+            Line("What you can do", "Read what it says here. Your @\(agentName) asks \(ownerName) first"),
+        ], askTitle: "Ask \(ownerName) to share \(agentName) with you",
+        footer: "It isn't in your Crew and has no page for you, because it isn't yours.", ask: ask)
+    }
+
     public var body: some View {
         CardForm {
             HStack(spacing: 12) {

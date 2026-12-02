@@ -49,6 +49,9 @@ struct ChatRow: View {
             // An outside bot someone brought into the room: its own face, name in Inter and the Bot tag.
             RoomBotRow(entry: entry, groupStart: groupStart, lateQuote: lateQuote)
                 .padding(.top, groupStart || entry.data.isLate ? 12 : 4)
+        case "user" where model.myRooms[entry.botId] != nil && entry.data.clientNonce == nil:
+            // In her group the host gives a message's `clientNonce` to its sender alone: one without it is somebody else's.
+            MemberOtherLine(entry: entry).padding(.top, groupStart ? 12 : 4)
         case "user" where entry.promptSource(thread: promptThread) == .others:
             // Someone or something else asked: not the owner's bubble. Who started it leads the line.
             PromptLine(who: model.promptNames.label(entry.resolvedPrompter(thread: promptThread)), text: entry.data.text ?? "", lines: nil)
@@ -66,7 +69,14 @@ struct ChatRow: View {
             UnansweredLine(entry: entry).padding(.top, 8)
         case "agent":
             VStack(alignment: .leading, spacing: 4) {
-                if groupStart || entry.data.isLate { AuthorLabel(botId: entry.data.author ?? chat?.id, late: entry.data.isLate) }
+                if groupStart || entry.data.isLate {
+                    // An invited person has no bots of the room's to read: her agents by name, the owner's as "coder · Kai's".
+                    if model.myRooms[entry.botId] != nil {
+                        MemberAgentLabel(room: entry.botId, agentId: entry.data.author ?? chat?.id)
+                    } else {
+                        AuthorLabel(botId: entry.data.author ?? chat?.id, late: entry.data.isLate)
+                    }
+                }
                 if let card = entry.data.richCard, card.drawsInChat, !(card.type == "result" && resultAsText) {
                     if card.type == "news" {
                         NewsCard(entry: entry, card: card)
@@ -127,6 +137,8 @@ struct ChatRow: View {
                 ScheduleCard(entry: entry, card: card).padding(.top, 10)
             } else if RoomPeopleLogic.isPersonNotice(entry) {
                 PersonLine(entry: entry).padding(.top, 10)
+            } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
+                MemberPointerRow(entry: entry).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
                 WaitingPointer(entry: entry, agent: agent).padding(.top, 8)
             } else {
