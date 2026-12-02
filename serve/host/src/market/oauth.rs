@@ -442,14 +442,28 @@ fn sign_out(store: &Store, id: &str) -> Result<Connector> {
 /// What the `remote` MCP proxy sends to connector `id`: its URL and headers, with a fresh token.
 /// `stale`: the server just said 401, so refresh even if the token looks valid. `held`: the account the caller's grant
 /// names (the caller has been checked, see `market::access`); the owner's terminal has none and gets the host account.
+#[cfg(test)]
 pub async fn target(store: &Store, id: &str, stale: bool, held: &market::access::Held) -> Result<Value> {
+    target_with_vault(store, id, stale, held, false).await
+}
+
+/// [`target`], and for a migrated key connector the vault's headers when `vault` (see below).
+pub async fn target_with_vault(
+    store: &Store,
+    id: &str,
+    stale: bool,
+    held: &market::access::Held,
+    vault: bool,
+) -> Result<Value> {
     let c = market::connectors(store)?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("unknown connector"))?;
     let url = c.url.clone().ok_or_else(|| anyhow!("{} isn't a remote connector", c.name))?;
     let mut headers = std::collections::BTreeMap::new();
     // A migrated key connector's headers are the account's: the proxy reads them from its own environment (kith-auth exec
     // filled it), so the host gives only the URL. A sign-in one keeps its headers.
-    let from_account = market::launch::through_auth(&c);
-    for (k, v) in c.headers.iter().filter(|_| !from_account) {
+    // `vault`: the proxy found a variable missing and the caller has been checked as the account the keys were copied to
+    // (`launch::fallback_ok`, by the caller).
+    let launch = market::launch::Launch::of(&c).filter(|_| !vault);
+    for (k, v) in c.headers.iter().filter(|_| launch.is_none()) {
         headers.insert(k.clone(), market::passwords::resolve(store, v).await?);
     }
     if let Some(o) = &c.oauth {
@@ -457,7 +471,12 @@ pub async fn target(store: &Store, id: &str, stale: bool, held: &market::access:
         let access = fresh(store, &c, o, &place, stale).await?;
         headers.insert("Authorization".into(), format!("Bearer {access}"));
     }
-    Ok(json!({"url": url, "headers": headers}))
+    let mut target = json!({"url": url, "headers": headers});
+    // Which header reads which variable, for a proxy started without `--header-env` (names only, never a value).
+    if let Some(launch) = launch {
+        target["headerEnv"] = json!(launch.headers);
+    }
+    Ok(target)
 }
 
 /// Where this account's tokens are. A non-host account has its slot. The host account has its slot once it has signed in
@@ -615,6 +634,7 @@ mod tests {
             }),
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: market::Track::default(),
         };
         market::save_connectors(&store, &[linear]).unwrap();

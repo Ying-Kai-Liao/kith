@@ -2058,6 +2058,7 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));
     }
     market::backfill::start(&hub);
+    market::migrate::start(&hub);
     cards::start(&hub);
     background::start(&hub);
     watchdog::start();

@@ -77,6 +77,11 @@ pub struct Entry {
     /// For a migrated key connector, how the mirror starts it (names and `${VAR}` words only); None keeps the proxy form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<super::launch::Launch>,
+    /// For a key connector that is not migrated yet and could be: the names (never a value) its keys will have in the
+    /// account `<id>/default`. The mirror writes them into the service file so kith-auth's `set` takes the migration's
+    /// copy (O5, MUST 1), and the driver runs for exactly these rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrating: Vec<String>,
 }
 
 /// `kind` of a Composio app's row.
@@ -113,6 +118,11 @@ impl From<&Connector> for Entry {
             logo: None,
             migrated: c.migrated,
             launch: super::launch::Launch::of(c),
+            migrating: if c.migrated {
+                vec![]
+            } else {
+                super::migrate::movable(c).map(|(l, _)| l.secrets).unwrap_or_default()
+            },
         }
     }
 }
@@ -138,6 +148,7 @@ impl Entry {
             logo: c.logo.clone(),
             migrated: false,
             launch: None,
+            migrating: vec![],
         }
     }
 }
@@ -236,6 +247,7 @@ pub fn rebuild(store: &crate::store::Store) -> Result<()> {
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps for the catalog"),
     }
     super::mirror::refresh(&entries);
+    super::migrate::wake_for(&entries);
     Ok(())
 }
 
@@ -261,6 +273,7 @@ pub(crate) mod tests {
             oauth: None,
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         }
     }

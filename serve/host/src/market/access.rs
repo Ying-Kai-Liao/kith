@@ -124,8 +124,11 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
     let profile = if who.profile.is_empty() {
         held.first().cloned()
     } else {
-        // The server started with this account; a grant that now names another (or none) is not the one it held.
-        held.iter().find(|p| **p == who.profile).cloned()
+        // The server started with this account; a grant that now names another (or none) is not the one it held. A
+        // session that started before the keys moved names the retired host profile; it holds what that profile became
+        // (one hop), so migrating doesn't cut off running sessions.
+        let started = view["retired_profiles"][who.profile.as_str()].as_str().unwrap_or(&who.profile);
+        held.iter().find(|p| p.as_str() == started).cloned()
     };
     let Some(profile) = profile else {
         return Err(if held.is_empty() {
@@ -254,6 +257,20 @@ mod tests {
         assert!(decide(&view(), "linear", &who("scout", "", "linear/work")).is_ok());
         let e = decide(&view(), "linear", &who("scout", "", "linear/home")).unwrap_err();
         assert!(e.contains("another account"), "{e}");
+    }
+
+    #[test]
+    fn a_session_that_started_on_the_retired_host_profile_holds_what_it_became() {
+        let mut v = view();
+        v["retired_profiles"] = json!({"linear/host": "linear/work"});
+        let held = decide(&v, "linear", &who("scout", "", "linear/host")).unwrap();
+        assert_eq!(held.profile.as_deref(), Some("linear/work"));
+        // Only that one account: a retired name whose target the agent doesn't hold is still refused.
+        v["retired_profiles"] = json!({"linear/host": "linear/other"});
+        assert!(decide(&v, "linear", &who("scout", "", "linear/host")).is_err());
+        // And not a hop of hops.
+        v["retired_profiles"] = json!({"linear/host": "linear/x", "linear/x": "linear/work"});
+        assert!(decide(&v, "linear", &who("scout", "", "linear/host")).is_err());
     }
 
     #[test]

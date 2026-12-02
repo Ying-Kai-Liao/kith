@@ -827,6 +827,24 @@ pub fn withdraw_room_person(hub: &Hub, person_id: &str) {
     }
 }
 
+/// A connector is being removed (O5): its open Key and Access cards (an agent asking for a key of it, or for another of its
+/// accounts) are withdrawn first, so none is answered into an account the close is about to refuse. The waiting call is told
+/// so and the entry closes "cancelled". A card whose key is being written is left to its own steps: the core's closing mark
+/// refuses that write.
+pub fn withdraw_service(hub: &Hub, service: &str) {
+    let on = |resource: &str| {
+        resource.strip_prefix("secret:").is_some_and(|r| {
+            r.strip_prefix(service).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '>']))
+        })
+    };
+    for card in hub.store.cards_open_all().into_iter().filter(|c| c.tool == secret::TOOL && on(&c.resource)) {
+        if !secret::claimed(&card.id) && hub.store.card_withdraw(&card.id).unwrap_or(false) {
+            deliver(&card.id, &Verdict::Deny("That connector was removed.".into()));
+            close_entry(hub, &card, "cancelled");
+        }
+    }
+}
+
 /// Past their deadline, cards expire: silence is no (A1).
 pub fn sweep(hub: &Hub) {
     expire(hub, now_ms());

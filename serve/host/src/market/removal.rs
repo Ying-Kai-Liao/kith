@@ -148,6 +148,7 @@ mod tests {
             oauth: None,
             secret_args: None,
             migrated: false,
+            migrated_inc: None,
             track: crate::market::Track::default(),
         }
     }

@@ -17,6 +17,7 @@ fn connector(command: &str, args: &[&str]) -> Connector {
         oauth: None,
         secret_args: None,
         migrated: false,
+        migrated_inc: None,
         track: Track::default(),
     }
 }
