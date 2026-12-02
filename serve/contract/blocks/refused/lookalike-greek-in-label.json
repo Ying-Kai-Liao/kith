@@ -1,0 +1,21 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "facts",
+      "items": [
+        {
+          "label": "P\u03b1ss",
+          "value": "x"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].label",
+      "code": "BadChars"
+    }
+  ]
+}

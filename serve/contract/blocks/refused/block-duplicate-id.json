@@ -1,0 +1,22 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "x"
+    },
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "x"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 1,
+      "path": "id",
+      "code": "DuplicateId"
+    }
+  ]
+}

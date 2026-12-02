@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "color": "red"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "color",
+      "code": "UnknownField"
+    }
+  ]
+}

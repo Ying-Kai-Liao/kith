@@ -1,0 +1,24 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A",
+          "line": "Approve it"
+        },
+        {
+          "label": "B"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "options[0].line",
+      "code": "HostCardWords"
+    }
+  ]
+}

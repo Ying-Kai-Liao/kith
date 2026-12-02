@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "image",
+      "file": "cat.png",
+      "alt": "a picture"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "file",
+      "code": "BadFile"
+    }
+  ]
+}

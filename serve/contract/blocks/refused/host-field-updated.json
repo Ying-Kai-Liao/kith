@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "updated": 1764662400000
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "updated",
+      "code": "HostField"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "lead": {
+            "kind": "icon",
+            "icon": "doc",
+            "agent": "coder"
+          }
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].lead.agent",
+      "code": "LeadPayload"
+    }
+  ]
+}

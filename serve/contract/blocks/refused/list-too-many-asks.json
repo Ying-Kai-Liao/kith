@@ -1,0 +1,36 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ],
+      "id": "a"
+    },
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ],
+      "id": "b"
+    }
+  ],
+  "refusals": [
+    {
+      "index": null,
+      "path": "",
+      "code": "TooManyBlocks"
+    }
+  ]
+}

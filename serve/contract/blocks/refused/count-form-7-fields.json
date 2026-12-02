@@ -1,0 +1,53 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f0",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f1",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f2",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f3",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f4",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f5",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f6",
+          "label": "Name",
+          "kind": "text"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields",
+      "code": "TooMany"
+    }
+  ]
+}

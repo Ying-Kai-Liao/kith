@@ -1,0 +1,23 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "Fine"
+        },
+        {
+          "label": "Sign in"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "options[1].label",
+      "code": "HostCardWords"
+    }
+  ]
+}

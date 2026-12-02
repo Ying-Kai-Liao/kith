@@ -1,0 +1,33 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "metric",
+      "items": [
+        {
+          "label": "L",
+          "value": "1"
+        },
+        {
+          "label": "L",
+          "value": "1"
+        },
+        {
+          "label": "L",
+          "value": "1"
+        },
+        {
+          "label": "L",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items",
+      "code": "TooMany"
+    }
+  ]
+}

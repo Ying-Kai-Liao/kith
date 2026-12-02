@@ -1,0 +1,32 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "pickOne",
+          "value": "zz",
+          "options": [
+            {
+              "label": "Option 0"
+            },
+            {
+              "label": "Option 1"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[0].value",
+      "code": "BadId"
+    }
+  ]
+}

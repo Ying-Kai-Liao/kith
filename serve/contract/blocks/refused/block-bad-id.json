@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "a b"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "id",
+      "code": "BadId"
+    }
+  ]
+}

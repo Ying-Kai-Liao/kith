@@ -1,0 +1,28 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text"
+        },
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[1].id",
+      "code": "DuplicateId"
+    }
+  ]
+}
