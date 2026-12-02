@@ -107,7 +107,7 @@ private final class WorkHostStub: WorkHost, @unchecked Sendable {
             snap("a", [], counts: WorkCounts(agentRunsWithoutYou: 5, smallChats: 2)),
             snap("b", [], counts: WorkCounts(agentRunsWithoutYou: 7, smallChats: 1)),
         ])
-        #expect(n == WorkNotShown(agentRuns: 12, smallChats: 3))
+        #expect(n == WorkNotShown(smallChats: 3))
         #expect(WorkBoard.notShown([snap("a", [])]) == nil)
     }
 
@@ -247,6 +247,6 @@ private final class WorkHostStub: WorkHost, @unchecked Sendable {
         ]
         let sections = WorkBoard.home(snaps)
         #expect(sections.count == 1 && sections[0].entries.count == 2)
-        #expect(WorkBoard.notShown(snaps) == WorkNotShown(agentRuns: 5, smallChats: 4))
+        #expect(WorkBoard.notShown(snaps) == WorkNotShown(smallChats: 4))
     }
 }

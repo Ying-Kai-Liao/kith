@@ -33,14 +33,59 @@ struct PersonChatComposer: View {
     @Binding var text: String
     let placeholder: String
     var focus: FocusState<Bool>.Binding
+    /// The owner's agents to @; empty for the invited person, whose composer has no picker.
+    var agents: [PersonChatAgentChoice] = []
     let send: () -> Void
 
+    private var suggestions: [PersonChatAgentChoice] { PersonChatMentions.suggestions(for: text, among: agents) }
     private var remaining: Int { PersonChatStore.characterLimit - text.count }
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var canSend: Bool { !blank && remaining >= 0 }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !suggestions.isEmpty { suggestionStrip }
+            box
+        }
+    }
+
+    /// The @ button: the owner's agents, each inserting "@name".
+    private var mentionMenu: some View {
+        Menu {
+            ForEach(agents) { choice in
+                Button(choice.name) { text = PersonChatMentions.inserting(choice, into: text) }
+            }
+        } label: {
+            Image(systemName: "at").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.muted)
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("Mention an agent"))
+    }
+
+    /// The agents the trailing "@arc" could mean, one tap each.
+    private var suggestionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(suggestions) { choice in
+                    Button { text = PersonChatMentions.inserting(choice, into: text) } label: {
+                        HStack(spacing: 6) {
+                            PersonChatAgentFace(agent: choice.agent, name: choice.name, size: 20)
+                            Text(choice.name).kithText(.secondary).foregroundStyle(Palette.ink)
+                        }
+                        .padding(.horizontal, 10).frame(minHeight: 32)
+                        .background(Palette.panel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, KithSpacing.gutter)
+        }
+    }
+
+    private var box: some View {
         HStack(alignment: .bottom, spacing: 4) {
+            if !agents.isEmpty { mentionMenu }
             TextField(placeholder, text: $text, axis: .vertical)
                 .kithText(.body)
                 .foregroundStyle(Palette.ink)

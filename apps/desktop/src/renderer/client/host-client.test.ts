@@ -69,3 +69,17 @@ test('a routine says its cadence in words', async () => {
   assert.match(cadenceWords(job({ trigger: { type: 'once', at: Date.UTC(2026, 11, 3, 9) } })), /^Once, \d+ Dec \d\d:\d\d$/)
   assert.equal(newRoutineId('Morning summary!', 'ab12'), 'morning-summary-ab12')
 })
+
+test('a send from a room carries from {botId, rootId}, and a plain send has none', async () => {
+  const { HostClient } = await import('./host-client.ts')
+  const sent: unknown[][] = []
+  const entry = { id: 'e', seq: 1, botId: 'owen', rev: 1, kind: 'user', turn: 1, data: {}, createdAt: 1, updatedAt: 1, aside: true }
+  const transport = { call: async (...args: unknown[]) => { sent.push(args); return { entry } }, stream: () => () => {} }
+  const client = new HostClient(transport)
+  await client.send('owen', 'ship it', 'n1', null, null, [], false, null, null, null, null, null, { botId: 'egan', rootId: 'r7' })
+  await client.send('owen', 'hi', 'n2', null, null)
+  const body = (i: number) => sent[i]![1] as Record<string, unknown>
+  assert.equal(sent[0]![0], 'send')
+  assert.deepEqual(body(0).from, { botId: 'egan', rootId: 'r7' })
+  assert.equal('from' in body(1), false)
+})

@@ -4,7 +4,7 @@ import SwiftUI
 // The Page style's numbers (designer's DESIGN.md), kept local to Work until the shared PageStyle views land; each of
 // these is a drop-in for its shared twin.
 
-/// The page frame: a scroll view on the ground, blocks 28 apart, gutter 20 on a phone and 44 from 700 pt wide,
+/// The page frame: a transparent scroll view (the sky behind it shows; the home draws it under the tabs, a pushed page adds its own), blocks 28 apart, gutter 20 on a phone and 44 from 700 pt wide,
 /// content at most 980 wide and centred.
 struct WorkPageScroll<Content: View>: View {
     @ViewBuilder let content: Content
@@ -18,7 +18,6 @@ struct WorkPageScroll<Content: View>: View {
                 .frame(maxWidth: 980)
                 .frame(maxWidth: .infinity)
         }
-        .background(Palette.background)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

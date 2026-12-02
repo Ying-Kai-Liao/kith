@@ -11,6 +11,7 @@ import { useStore as useLiveStore } from '../../store/context'
 import type { BotStore } from '../../store/bot-store'
 import { OpenCard } from './ChatRows'
 import { relativeTime } from './chat-items'
+import { OPEN_ROOM } from './room-model'
 import type { ChatItem } from './flat-chat'
 import { askRenameTopic } from './TopicPrompt'
 import './topic.css'
@@ -41,9 +42,9 @@ const firstLine = plainFirstLine
 const OPEN_TOPIC = 'kith:open-topic'
 
 /** The flow's topic change: the title between hairlines. A click opens the topic's card. */
-export function TopicDivider({ topic }: { topic: Topic }) {
+export function TopicDivider({ topic, room = false }: { topic: Pick<Topic, 'id' | 'title'>; room?: boolean }) {
   return (
-    <button className="topic-divider press" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_TOPIC, { detail: topic.id }))} title="Open the topic">
+    <button className="topic-divider press" onClick={() => window.dispatchEvent(new CustomEvent(room ? OPEN_ROOM : OPEN_TOPIC, { detail: topic.id }))} title="Open the topic">
       <span>{topic.title}</span>
     </button>
   )

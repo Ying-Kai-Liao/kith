@@ -23,6 +23,13 @@ pub struct Key {
     pub name: String,
     /// Non-empty, or an `op://` reference (which is non-empty too).
     pub set: bool,
+    /// The value is a secret. Every env value and header is; a row from before marks existed says so too.
+    #[serde(default = "yes")]
+    pub secret: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -73,7 +80,7 @@ impl From<&Connector> for Entry {
             .env
             .iter()
             .chain(c.headers.iter())
-            .map(|(name, value)| Key { name: name.clone(), set: !value.trim().is_empty() })
+            .map(|(name, value)| Key { name: name.clone(), set: !value.trim().is_empty(), secret: true })
             .collect();
         Entry {
             id: c.id.clone(),
@@ -232,6 +239,7 @@ pub(crate) mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "op://vault/item/HEADERSECRET".into())]),
             oauth: None,
+            secret_args: None,
             track: crate::market::Track::default(),
         }
     }
@@ -268,9 +276,9 @@ pub(crate) mod tests {
         assert_eq!(
             all[0].keys,
             [
-                Key { name: "API_KEY".into(), set: true },
-                Key { name: "EMPTY".into(), set: false },
-                Key { name: "Authorization".into(), set: true }
+                Key { name: "API_KEY".into(), set: true, secret: true },
+                Key { name: "EMPTY".into(), set: false, secret: true },
+                Key { name: "Authorization".into(), set: true, secret: true }
             ]
         );
         assert_eq!(all[1].auth, "signedOut");

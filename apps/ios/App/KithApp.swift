@@ -103,6 +103,8 @@ private struct DebugHooks: ViewModifier {
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
+    /// The topic room demo shots (`topic-routine`, `topic-agents`, `topic-ask`).
+    @State private var topicScreen: String?
 
     func body(content: Content) -> some View {
         content
@@ -141,6 +143,12 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
             if let screen = botScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 DemoBotScreen(store: store, screen: screen).environment(app.accounts)
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { topicScreen != nil }, set: { if !$0 { topicScreen = nil } })) {
+            if let screen = topicScreen, let topic = DemoTopics.topic(for: screen), let computer = app.accounts.computers.first,
+               let store = app.accounts.store(for: computer.id) {
+                RoomScreen(store: store, topicId: topic).background(Palette.background)
             }
         }
         .kithSheet(isPresented: Binding(get: { roomScreen != nil }, set: { if !$0 { roomScreen = nil } })) {
@@ -191,7 +199,7 @@ private struct DebugHooks: ViewModifier {
                     app.showSettings = true
                     try? await Task.sleep(for: .seconds(1.5))
                     app.openWidgets = true
-                case "chat", "chatbugs", "chatbugs-scroll", "mermaid", "news", "fold":
+                case "chat", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
                     }
@@ -216,6 +224,7 @@ private struct DebugHooks: ViewModifier {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
+                case "topic-routine", "topic-agents", "topic-ask": topicScreen = screen
                 case "share-chat":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
@@ -223,6 +232,8 @@ private struct DebugHooks: ViewModifier {
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused": personScreen = screen
+                case "person-agents-owner", "person-agents-invitee":
+                    app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you": youScreen = screen
                 case "invitee-agent": agentScreen = screen
@@ -299,6 +310,7 @@ final class AppStore {
         // Screenshots in CI have no host: `-kithDemoScreens <name>` swaps in a fixed account (see DemoScreens).
         if DemoScreens.active {
             (accounts, cloud) = (AccountStore.demo(storage: storage), nil)
+            if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             return
         }
         #endif

@@ -22,7 +22,7 @@ import { threadWriterCode, threadWriterMessage, type TakeOverResult, type Thread
 import type { QuickEngine } from '@shared/quick-chat'
 import { parseKernelStatus, parseNewAgentResult, type KernelStatus, type NewAgentResult } from '@shared/new-agent'
 import type { PlaceFolder, PlaceSelection, ProjectInfo, RecentFolder, StartingFolder } from '@shared/place-folders'
-import { METHODS, receive, type MethodName, type Params, type Received, type Results } from '@shared/host-contract.gen'
+import { METHODS, receive, type MethodName, type SendFrom, type Params, type Received, type Results } from '@shared/host-contract.gen'
 import {
   asEntry,
   normalizeBot,
@@ -316,12 +316,22 @@ export class HostClient {
   }
 
   /** `pasted`: what the user pasted rather than typed, which memory never takes as their own words. */
-  async send(botId: string, text: string, clientNonce: string, threadId: string | null, attachments: string[] | null, pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null, stay: number | null = null) {
+  async send(botId: string, text: string, clientNonce: string, threadId: string | null, attachments: string[] | null, pasted: string[] = [], newTask = false, place: StartingFolder | null = null, via: 'call' | null = null, budget: number | null = null, engine: QuickEngine | null = null, stay: number | null = null, from: SendFrom | null = null) {
     try {
-      return asEntry((await this.callHost('send', { botId, text, clientNonce, threadId, attachments, ...(stay !== null ? { stay } : {}), ...(pasted.length ? { pasted } : {}), ...(newTask ? { newTask } : {}), ...(place ?? {}), ...(via ? { via } : {}), ...(budget !== null ? { budget: clampTurns(budget) } : {}), ...(engine ?? {}) })).entry)
+      return asEntry((await this.callHost('send', { botId, text, clientNonce, threadId, attachments, ...(stay !== null ? { stay } : {}), ...(from ? { from } : {}), ...(pasted.length ? { pasted } : {}), ...(newTask ? { newTask } : {}), ...(place ?? {}), ...(via ? { via } : {}), ...(budget !== null ? { budget: clampTurns(budget) } : {}), ...(engine ?? {}) })).entry)
     } catch (e) {
       throw typedWriterError(e)
     }
+  }
+
+  /** A page of a topic's room (every thread of it, aside lines too), oldest first; the owner's. */
+  async topicEntries(topicId: string, before: number | null = null, limit: number | null = null) {
+    return (await this.callHost('topicEntries', { topicId, ...(before !== null ? { before } : {}), ...(limit !== null ? { limit } : {}) })).entries.map(asEntry)
+  }
+
+  /** The owner's Work: every topic with its title, agents and PRs. Here it names topics and fills a room's strip. */
+  workItems() {
+    return this.callHost('workItems', {})
   }
 
   /** Keeps a quick chat (a thread of the built-in scratch agent) as a real agent. Owner only; a refusal throws the host's own text. */

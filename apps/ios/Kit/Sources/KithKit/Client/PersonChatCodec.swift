@@ -6,7 +6,18 @@ public struct PersonChatBody: Equatable, Sendable {
     public var text: String
     /// Milliseconds since 1970, the sender's clock.
     public var ts: Int64
-    public init(text: String, ts: Int64) { (self.text, self.ts) = (text, ts) }
+    /// What the sealed body claims: an agent of the sender's wrote this, or the host wrote this line. Not yet trusted:
+    /// `trustedAuthor` and `trustedSystem` keep one only when its `ofUser` is the account that sealed the message.
+    public var author: HostContract.PersonChatAuthor?
+    public var system: HostContract.PersonChatSystem?
+    public init(text: String, ts: Int64, author: HostContract.PersonChatAuthor? = nil, system: HostContract.PersonChatSystem? = nil) {
+        (self.text, self.ts, self.author, self.system) = (text, ts, author, system)
+    }
+
+    /// The agent author, only when it says it is of the account that sealed this message (as the host does): an agent's
+    /// reply is the owner's, so the other person's message can't pass as one.
+    public func trustedAuthor(sender: String) -> HostContract.PersonChatAuthor? { author.flatMap { $0.ofUser == sender ? $0 : nil } }
+    public func trustedSystem(sender: String) -> HostContract.PersonChatSystem? { system.flatMap { $0.ofUser == sender ? $0 : nil } }
 }
 
 /// Seals and opens person-chat messages for this device (phase4a-build.md §3): `PersonChatCrypto` plus this device's keys
@@ -37,6 +48,9 @@ public struct PersonChatCodec: Sendable {
         var v = 1
         var text: String
         var ts: Int64
+        /// Only an agent's reply or a line the host wrote carries these; a message from a person has neither.
+        var author: HostContract.PersonChatAuthor?
+        var system: HostContract.PersonChatSystem?
     }
 
     public func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend {
@@ -72,9 +86,9 @@ public struct PersonChatCodec: Sendable {
         return try Self.decodeBody(body)
     }
 
-    private static func decodeBody(_ body: Data) throws -> PersonChatBody {
+    static func decodeBody(_ body: Data) throws -> PersonChatBody {
         guard let plain = try? JSONDecoder().decode(Plain.self, from: body) else { throw Failure.badBody }
-        return PersonChatBody(text: plain.text, ts: plain.ts)
+        return PersonChatBody(text: plain.text, ts: plain.ts, author: plain.author, system: plain.system)
     }
 
     /// For the Notification Service Extension: opens the inbox row a person-chat push carries (`data.pc`) with this

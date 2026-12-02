@@ -1,0 +1,283 @@
+//! The check every host-made connector call makes (plan section 7.3, invariant I8; model `AccountGrants.tla`, rules
+//! checkedOld and incRefs): the agent that asks, and the person the run is for, still hold the connector, and that person
+//! is not cut off. It is asked of the core's tables on every call, so a disconnect or a revoke stops the next call, not the
+//! next session.
+//!
+//! The proxies (`kith serve mcp local|remote|composio`) send who they run for: `agent` (`KITH_AGENT`), `person`
+//! (`KITH_PERSON`, absent for the owner's runs) and `profile` (`KITH_CONNECTOR_PROFILE`, which exec puts in the child once
+//! the account is named). The host does not believe a name it can't match to a row:
+//!
+//! - an agent and no person (or the owner): the agent's own row `grants[agent][<id>]`;
+//! - another person: only the owner-made row `grants[agent@person][<id>]`, never the agent's own (I2), and the person
+//!   must exist and not be revoked, nor a bot of one who is;
+//! - no agent and no person: the owner's own `kith serve mcp` in a terminal. The local API token that got the call here
+//!   is the owner's (a guest's sandbox can't read it), and there is no grant to check for a caller that is no agent;
+//! - a person with no agent, or the core not answering: refused.
+
+use crate::api::authority;
+use anyhow::{Result, anyhow};
+use serde_json::Value;
+
+/// Who a call is made for, as the proxy sent it. Empty strings are "not sent".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Who {
+    pub agent: String,
+    pub person: String,
+    /// The account profile the server started with (`<id>/<account>`), once exec says it.
+    pub profile: String,
+}
+
+impl Who {
+    pub fn from_body(b: &Value) -> Self {
+        let get = |k: &str| b[k].as_str().map(str::trim).unwrap_or_default().to_owned();
+        Self { agent: get("agent"), person: get("person"), profile: get("profile") }
+    }
+}
+
+/// What a call may use: the account the grant names. No account for the owner's terminal, which holds no grant.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The grant's profile (`<id>/<account>`), when there is a grant.
+    pub profile: Option<String>,
+    /// That profile's incarnation (`profile_incs`), when it has one: the host slot of the account names it.
+    pub inc: Option<String>,
+}
+
+impl Held {
+    /// The account name (`work` of `linear/work`); None without a grant.
+    pub fn account(&self) -> Option<&str> {
+        let p = self.profile.as_deref()?;
+        Some(p.split_once('/').map_or("host", |(_, a)| a))
+    }
+
+    /// Whether this is the account the old single sign-in slot (the connector row's own tokens) stands for.
+    pub fn is_host(&self) -> bool {
+        self.account().is_none_or(|a| matches!(a, "host" | "default"))
+    }
+}
+
+/// An agent or person name as the tables hold it: one word, no `@`.
+fn word(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn grants_of(row: &Value, id: &str) -> Vec<String> {
+    match &row[id] {
+        Value::String(s) if !s.is_empty() => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+        _ => vec![],
+    }
+}
+
+/// Whether `person` or the person a bot of theirs answers to is revoked or suspended (`kith-auth cut_off`).
+fn cut_off(view: &Value, person: &str) -> bool {
+    let mut seen = vec![person.to_owned()];
+    let mut at = person.to_owned();
+    loop {
+        let row = &view["people"][at.as_str()];
+        if row["revoked"].as_bool() == Some(true) {
+            return true;
+        }
+        match row["bot_of"].as_str().filter(|p| !p.is_empty()) {
+            Some(parent) if !seen.iter().any(|s| s == parent) => {
+                seen.push(parent.to_owned());
+                parent.clone_into(&mut at);
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// The decision over the tables. Pure: `Err` is the sentence the caller reads.
+pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
+    if who.agent.is_empty() {
+        return if who.person.is_empty() && who.profile.is_empty() {
+            Ok(Held::default())
+        } else {
+            Err("this call named no agent, so Kith can't tell what it may use".to_owned())
+        };
+    }
+    if !word(&who.agent) || (!who.person.is_empty() && !word(&who.person)) {
+        return Err("this call's agent or person isn't a name Kith knows".to_owned());
+    }
+    let owner_run = who.person.is_empty() || view["people"][who.person.as_str()]["owner"].as_bool() == Some(true);
+    let row = if owner_run {
+        who.agent.clone()
+    } else {
+        if view["people"][who.person.as_str()].is_null() {
+            return Err(format!("{} isn't a person Kith knows, so {} can't use {id} for them", who.person, who.agent));
+        }
+        if cut_off(view, &who.person) {
+            return Err(format!("{}'s access was removed, so {} can't use {id} for them", who.person, who.agent));
+        }
+        format!("{}@{}", who.agent, who.person)
+    };
+    let held = grants_of(&view["grants"][row.as_str()], id);
+    // A connector being removed: its grants are going, and nothing new may start on it.
+    if view["closing_services"].get(id).is_some() {
+        return Err(format!("{id} is being removed"));
+    }
+    let who_for = if owner_run { who.agent.clone() } else { format!("{} for {}", who.agent, who.person) };
+    let profile = if who.profile.is_empty() {
+        held.first().cloned()
+    } else {
+        // The server started with this account; a grant that now names another (or none) is not the one it held.
+        held.iter().find(|p| **p == who.profile).cloned()
+    };
+    let Some(profile) = profile else {
+        return Err(if held.is_empty() {
+            format!("{who_for} no longer has {id}; connect it again to use it")
+        } else {
+            format!("{who_for} now uses another account of {id}; start the agent again to pick it up")
+        });
+    };
+    if view["closing_profiles"].get(profile.as_str()).is_some() {
+        return Err(format!("the account {profile} is being deleted"));
+    }
+    let inc = view["profile_incs"][profile.as_str()].as_str().filter(|i| !i.is_empty() && *i != "0").map(str::to_owned);
+    Ok(Held { profile: Some(profile), inc })
+}
+
+/// Checks one call. `Err` carries a sentence for the agent to read and has been logged (connector, agent, person; never a
+/// value). Asking the core is skipped for the owner's own terminal, which holds no grant to read.
+pub async fn check(id: &str, who: &Who) -> Result<Held> {
+    if who.agent.is_empty() && who.person.is_empty() && who.profile.is_empty() {
+        return Ok(Held::default());
+    }
+    let refuse = |why: &str| {
+        tracing::warn!(connector = id, agent = %who.agent, person = %who.person, why, "a connector call was refused");
+        anyhow!("{why}")
+    };
+    let view = match authority::secrets_view().await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(connector = id, agent = %who.agent, person = %who.person, error = %e, "couldn't check a connector call");
+            return Err(anyhow!(
+                "Kith can't check whether this agent still has {id} (the core isn't answering), so the call was refused"
+            ));
+        }
+    };
+    decide(&view, id, who).map_err(|why| refuse(&why))
+}
+
+/// What an account sign-in needs of the tables: the account exists, is not being deleted, and its incarnation. `host` and
+/// `default` are the connector's own slot and need no profile.
+pub async fn account(id: &str, account: &str) -> Result<Held> {
+    if matches!(account, "host" | "default") {
+        return Ok(Held { profile: Some(format!("{id}/{account}")), inc: None });
+    }
+    let view = authority::secrets_view()
+        .await
+        .map_err(|_| anyhow!("Kith can't look at the accounts of {id} (the core isn't answering)"))?;
+    let profile = format!("{id}/{account}");
+    if !view["profiles"][profile.as_str()].is_object() {
+        return Err(anyhow!("{id} has no account {account} (kith connector accounts {id})"));
+    }
+    if view["closing_profiles"].get(profile.as_str()).is_some() || view["closing_services"].get(id).is_some() {
+        return Err(anyhow!("the account {account} of {id} is being deleted"));
+    }
+    let inc = view["profile_incs"][profile.as_str()].as_str().filter(|i| !i.is_empty() && *i != "0").map(str::to_owned);
+    Ok(Held { profile: Some(profile), inc })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn view() -> Value {
+        json!({
+            "people": {
+                "kai": {"owner": true},
+                "sam": {},
+                "gone": {"revoked": true},
+                "samsbot": {"bot_of": "gone"},
+            },
+            "grants": {
+                "scout": {"linear": "linear/work", "files": ["files/a", "files/b"]},
+                "scout@sam": {"linear": "linear/sam"},
+                "scout@gone": {"linear": "linear/host"},
+                "scout@samsbot": {"linear": "linear/host"},
+                "other": {},
+            },
+            "profile_incs": {"linear/work": "ab12", "linear/sam": "0"},
+            "closing_profiles": {},
+            "closing_services": {},
+        })
+    }
+
+    fn who(agent: &str, person: &str, profile: &str) -> Who {
+        Who { agent: agent.into(), person: person.into(), profile: profile.into() }
+    }
+
+    #[test]
+    fn an_agent_with_a_grant_gets_its_account_and_incarnation() {
+        let held = decide(&view(), "linear", &who("scout", "", "")).unwrap();
+        assert_eq!(held.profile.as_deref(), Some("linear/work"));
+        assert_eq!(held.inc.as_deref(), Some("ab12"));
+        assert_eq!(held.account(), Some("work"));
+        assert!(!held.is_host());
+        // The owner named as the person is the owner's run: the agent's own row.
+        assert!(decide(&view(), "linear", &who("scout", "kai", "")).is_ok());
+    }
+
+    #[test]
+    fn a_disconnected_agent_is_refused() {
+        let e = decide(&view(), "linear", &who("other", "", "")).unwrap_err();
+        assert!(e.contains("no longer has linear"), "{e}");
+        assert!(decide(&view(), "linear", &who("nobody", "", "")).is_err());
+    }
+
+    #[test]
+    fn a_person_needs_the_owner_made_row_and_not_the_agents_own() {
+        assert_eq!(decide(&view(), "linear", &who("scout", "sam", "")).unwrap().profile.as_deref(), Some("linear/sam"));
+        // `other` holds nothing; a guest with no agent@person row gets nothing even where the agent itself holds it.
+        let mut v = view();
+        v["grants"]["scout@sam"] = json!({});
+        let e = decide(&v, "linear", &who("scout", "sam", "")).unwrap_err();
+        assert!(e.contains("no longer has linear"), "{e}");
+    }
+
+    #[test]
+    fn a_revoked_person_or_their_bot_is_refused_and_an_unknown_one_too() {
+        let e = decide(&view(), "linear", &who("scout", "gone", "")).unwrap_err();
+        assert!(e.contains("access was removed"), "{e}");
+        assert!(decide(&view(), "linear", &who("scout", "samsbot", "")).unwrap_err().contains("access was removed"));
+        assert!(decide(&view(), "linear", &who("scout", "stranger", "")).unwrap_err().contains("isn't a person"));
+    }
+
+    #[test]
+    fn a_server_that_started_on_another_account_is_refused() {
+        assert!(decide(&view(), "linear", &who("scout", "", "linear/work")).is_ok());
+        let e = decide(&view(), "linear", &who("scout", "", "linear/home")).unwrap_err();
+        assert!(e.contains("another account"), "{e}");
+    }
+
+    #[test]
+    fn closing_marks_refuse() {
+        let mut v = view();
+        v["closing_profiles"] = json!({"linear/work": 1});
+        assert!(decide(&v, "linear", &who("scout", "", "")).unwrap_err().contains("being deleted"));
+        let mut v = view();
+        v["closing_services"] = json!({"linear": 1});
+        assert!(decide(&v, "linear", &who("scout", "", "")).unwrap_err().contains("being removed"));
+    }
+
+    #[test]
+    fn no_identity_is_the_owners_terminal_only_when_nothing_at_all_was_sent() {
+        assert_eq!(decide(&view(), "linear", &Who::default()).unwrap(), Held::default());
+        assert!(decide(&view(), "linear", &who("", "sam", "")).is_err());
+        assert!(decide(&view(), "linear", &who("", "", "linear/work")).is_err());
+        assert!(decide(&view(), "linear", &who("a@b", "", "")).is_err());
+    }
+
+    #[test]
+    fn the_old_single_slot_is_the_host_account() {
+        let held = Held { profile: Some("linear/host".into()), inc: None };
+        assert!(held.is_host());
+        assert!(Held::default().is_host());
+    }
+}

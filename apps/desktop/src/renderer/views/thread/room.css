@@ -1,0 +1,265 @@
+/* A topic's room (RoomView.tsx): a page over the chat with its own title, PR strip, messages and box. v52's `mline`
+   for prompts, one face and name for a run of one agent's replies. */
+.room-view {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+.room-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+.room-back {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  color: var(--text);
+}
+.room-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.room-title b {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-title small {
+  color: var(--secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-prs {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 8px;
+  overflow-x: auto;
+}
+.room-pr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  font-size: 12px;
+  color: var(--secondary);
+  max-width: 280px;
+}
+.room-pr > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-pr b {
+  color: var(--text);
+}
+.room-pr em {
+  font-style: normal;
+}
+.room-pr.merged em {
+  color: var(--text);
+}
+.room-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.room-content {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 6px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.room-day,
+.room-empty {
+  text-align: center;
+  padding: 14px 0 4px;
+  color: var(--tertiary);
+  font-size: 11px;
+}
+.room-earlier {
+  align-self: center;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.room-mline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--secondary);
+  text-align: left;
+}
+.room-mline b {
+  flex: none;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.room-mline span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-mline.open span {
+  white-space: normal;
+}
+.room-kai {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 7px 12px;
+  border-radius: 16px;
+  background: var(--hover);
+  white-space: pre-wrap;
+}
+.room-group {
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+}
+.room-face-blank {
+  flex: none;
+  border-radius: 50%;
+  background: var(--hover);
+}
+.room-body {
+  min-width: 0;
+  flex: 1;
+}
+.room-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+}
+.room-head b {
+  font-weight: 600;
+}
+.room-to,
+.room-head time {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.room-head time {
+  margin-left: auto;
+}
+.room-text {
+  padding-top: 2px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.room-more {
+  padding: 2px 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.room-error {
+  padding: 6px 4px;
+  color: var(--danger, #c0392b);
+  font-size: 12px;
+}
+.room-box {
+  flex: none;
+  position: relative;
+  max-width: var(--column);
+  width: 100%;
+  margin: 0 auto;
+  padding: 6px 14px 14px;
+}
+.room-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 22px;
+  background: var(--background);
+  box-shadow: var(--shadow-m), inset 0 0 0 1px var(--kith-line);
+}
+.room-field textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  max-height: 120px;
+  padding: 4px 0;
+}
+.room-tag {
+  flex: none;
+  align-self: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  font-size: 13px;
+  font-weight: 600;
+}
+.room-send {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--text);
+  color: var(--background);
+}
+.room-send:disabled {
+  opacity: 0.3;
+}
+.room-pick {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 64px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--background);
+  box-shadow: var(--shadow-m), inset 0 0 0 1px var(--kith-line);
+}
+.room-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 14px;
+}
+.room-pick-row[aria-selected='true'],
+.room-pick-row:hover {
+  background: var(--hover);
+}
+.room-pick-row em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--secondary);
+}

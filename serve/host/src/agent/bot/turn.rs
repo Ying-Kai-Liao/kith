@@ -193,7 +193,9 @@ impl Actor {
         self.turn = Some(turn);
         // The topic of what the owner sent: the turn's replies, cards and posts are written under it.
         let topic = self.next_topic.take().or_else(|| self.topic_of(entry_ids).filter(|_| from_person));
-        let aside = entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
+        // A routine run has no prompt entry; it is aside all the same (no Done push for it).
+        let aside = self.active_routine.is_some()
+            || entry_ids.iter().any(|id| self.hub.store.entry(id).is_some_and(|e| e.aside));
         self.start_turn_topic(&lane, topic, aside);
         self.project_divider();
         // Only the user's own words feed memory: not another bot's, a room's or a routine's.
