@@ -12,15 +12,18 @@ public struct WorkSource: Identifiable {
     let store: BotStore?
     /// Topic id to the agents working in it now, for the live line.
     let live: () -> [String: [String]]
+    /// The asks, when they are not the store's own (the demo's).
+    let askSource: FeedAskSource?
 
     public init(id: ComputerID, hostName: String, work: WorkStore, bots: @escaping () -> [String: Bot] = { [:] },
-                store: BotStore? = nil, live: @escaping () -> [String: [String]] = { [:] }) {
+                store: BotStore? = nil, live: @escaping () -> [String: [String]] = { [:] }, askSource: FeedAskSource? = nil) {
         self.id = id
         self.hostName = hostName
         self.work = work
         self.bots = bots
         self.store = store
         self.live = live
+        self.askSource = askSource
     }
 
     public init(store: BotStore) {

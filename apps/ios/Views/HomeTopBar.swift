@@ -61,7 +61,7 @@ struct HomeFeedStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name == "feed"
+        DemoScreens.name.map { ["feed", "asks-feed", "asks-sheet", "asks-key"].contains($0) } == true
         #else
         false
         #endif
@@ -236,7 +236,7 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name == "work" || DemoScreens.name == "work-project"
+        DemoScreens.name.map { ["work", "work-project", "asks-work"].contains($0) } == true
         #else
         false
         #endif

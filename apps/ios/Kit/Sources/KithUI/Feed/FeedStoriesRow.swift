@@ -5,20 +5,27 @@ import SwiftUI
 /// It re-reads the clock every minute so a ring ends on time without a refetch.
 struct FeedStoriesRow: View {
     let feed: FeedStore
+    /// The permission asks waiting on this person: the ring that leads the row (none: no ring).
+    var asks: [FeedAskCard] = []
+    var askFace: Bot?
+    var askFaceName = ""
+    var onOpenAsks: () -> Void = {}
     let onOpenChat: (_ chat: String, _ entry: String?) -> Void
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             let live = feed.liveStories(now: context.date)
-            if !live.isEmpty {
+            if !live.isEmpty || !asks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
+                        if !asks.isEmpty { AskStory(cards: asks, face: askFace, faceName: askFaceName, action: onOpenAsks) }
                         ForEach(live, id: \.chat) { story in
                             Button { onOpenChat(story.chat, story.lastEntryId) } label: { ring(story) }
                                 .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, KithSpacing.gutter)
+                    .padding(.top, 6)
                 }
             }
         }

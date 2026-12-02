@@ -561,6 +561,7 @@ struct IntroCard: View {
 extension ThreadView {
     public var body: some View {
         conversation
+            .askChatHost(chat: botId)
             #if DEBUG
             // Simulator checks cannot pinch: `-kithDemoPinch` spreads, pinches and spreads again, then pinches past the limit.
             .task {
@@ -766,7 +767,7 @@ extension ThreadView {
                         if bot.isGroup {
                             GroupAvatar(members: model.members(of: bot), size: KithSize.botAvatarTopBar)
                         } else {
-                            BotAvatar(bot: bot, size: KithSize.botAvatarTopBar)
+                            BotAvatar(bot: bot, size: KithSize.botAvatarTopBar).overlay { ChatAskRing(chat: botId) }
                         }
                     }
                     Text(bot?.name ?? "")
