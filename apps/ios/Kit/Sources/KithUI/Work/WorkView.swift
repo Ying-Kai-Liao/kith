@@ -11,6 +11,10 @@ public struct WorkProjectRoute: Hashable {
 /// back here.
 public struct WorkView: View {
     let sources: [WorkSource]
+    @State private var askSheet: AskSheetRequest?
+
+    /// The asks of the computers Work reads from; the demo has no store, so no strip.
+    private var askSources: [FeedAskSource] { sources.compactMap { $0.askSource ?? $0.store.map { FeedAskSource(store: $0) } } }
 
     public init(sources: [WorkSource]) {
         self.sources = sources
@@ -23,6 +27,7 @@ public struct WorkView: View {
     public var body: some View {
         content
             .task { await load() }
+            .askSheet($askSheet, sources: askSources)
             .navigationDestination(for: WorkProjectRoute.self) { route in
                 WorkProjectView(projectId: route.projectId, sources: sources)
             }
@@ -35,8 +40,10 @@ public struct WorkView: View {
 
     private func load() async {
         let owned = sources.map(\.work)
+        let feeds = sources.compactMap(\.store).map(\.feed)
         await withTaskGroup(of: Void.self) { group in
             for store in owned { group.addTask { await store.load() } }
+            for feed in feeds { group.addTask { await feed.loadAsks() } }
         }
     }
 
@@ -60,7 +67,10 @@ public struct WorkView: View {
         let snapshots = sources.map(\.snapshot)
         let sections = WorkBoard.home(snapshots)
         let notShown = WorkBoard.notShown(snapshots)
+        let asks = AskQueue.cards(computers: askSources.map(\.computer))
+        let face = FeedAskSource.face(of: asks, in: askSources)
         return WorkPageScroll {
+            AskStrip(cards: asks, face: face.bot, faceName: face.name) { askSheet = AskSheetRequest() }
             if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 12) {
