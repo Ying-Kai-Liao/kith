@@ -35,7 +35,7 @@ struct ServiceLogo: View {
     var registryName: String?
     var size: CGFloat = 46
 
-    private var domain: String? {
+    var domain: String? {
         if let site { return site }
         if let website, let host = URL(string: website)?.host(), host != "github.com" { return host }
         guard let owner = registryName?.split(separator: "/").first else { return nil }

@@ -73,6 +73,7 @@ modes=(
   "demo-keys-list|-kithDemoScreens keys-list"
   "demo-keys-accounts|-kithDemoScreens keys-accounts"
   "demo-keys-connector|-kithDemoScreens keys-connector"
+  "demo-keys-connector-signedout|-kithDemoScreens keys-connector-signedout"
   "demo-extensions|-kithDemoScreens extensions"
   "demo-extensions-installed|-kithDemoScreens installed"
   "demo-who-can-use|-kithDemoScreens who-can-use"

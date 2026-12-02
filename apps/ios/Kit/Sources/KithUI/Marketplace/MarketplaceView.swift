@@ -76,6 +76,13 @@ public struct MarketplaceView: View {
         .task { await model.refreshBackends() }
         .task { await loadConnectors() }
         .task {
+            #if DEBUG
+            if ConnectorsDemo.on {
+                skills = ConnectorsDemo.catalogueSkills
+                loadingSkills = false
+                return
+            }
+            #endif
             do { skills = try await model.marketSkills() } catch { self.error = error.localizedDescription }
             loadingSkills = false
         }
@@ -387,6 +394,13 @@ public struct MarketplaceView: View {
         loadingConnectors = true
         loadingMore = false
         defer { if connectorRequest == request { loadingConnectors = false } }
+        #if DEBUG
+        if ConnectorsDemo.on {
+            connectors.replace(with: ConnectorsDemo.catalogue)
+            connectorCursor = nil
+            return
+        }
+        #endif
         do {
             let page = try await model.marketConnectors(search: connectorQuery)
             guard !Task.isCancelled, connectorRequest == request else { return }

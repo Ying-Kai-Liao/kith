@@ -115,9 +115,7 @@ public struct KeysAndAccountsView: View {
                             PageGrid {
                                 ForEach(accounts) { account in
                                     PageRow(title: Self.modelName(account), subtitle: Self.modelLine(account)) {
-                                        AgentIcon(registry: account.harness, size: 30)
-                                            .frame(width: 46, height: 46)
-                                            .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        modelTile(account)
                                     }
                                 }
                             }
@@ -130,7 +128,7 @@ public struct KeysAndAccountsView: View {
                             PageGrid {
                                 // A signed-out connector first: it is the one that needs you.
                                 ForEach(keys.connectorRows) { c in
-                                    PageRow(title: c.name, subtitle: connectorLine(c), trailing: .chevron, open: { go(.connector(c.id)) }) {
+                                    PageRow(title: c.name, subtitle: connectorLine(c), trailing: .chevron, warning: c.needsSignIn, open: { go(.connector(c.id)) }) {
                                         connectorLogo(c)
                                     }
                                 }
@@ -178,15 +176,26 @@ public struct KeysAndAccountsView: View {
         return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key comes" : "keys come") from it"
     }
 
-    private func connectorLine(_ c: InstalledConnector) -> String {
-        c.needsSignIn ? "Signed out · " + keys.line(for: c.id) : keys.line(for: c.id)
+    /// A letter tile: "C" on coral for Claude, "X" on ink for ChatGPT.
+    @ViewBuilder private func modelTile(_ a: HarnessAccount) -> some View {
+        let codex = a.harness == "codex"
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Text(codex ? "X" : Self.modelName(a).prefix(1).uppercased())
+            .font(.system(size: 18, weight: .semibold, design: .rounded))
+            .foregroundStyle(codex ? Color.white : Color(hex: 0xC4552D))
+            .frame(width: 46, height: 46)
+            .background(codex ? AnyShapeStyle(Color(hex: 0x1F1F23)) : AnyShapeStyle(Color(hex: 0xC4552D).opacity(0.16)), in: shape)
     }
 
-    @ViewBuilder private func connectorLogo(_ c: InstalledConnector) -> some View {
+    private func connectorLine(_ c: InstalledConnector) -> String {
+        c.needsSignIn ? "Signed out" : keys.line(for: c.id)
+    }
+
+    @ViewBuilder private func connectorLogo(_ c: InstalledConnector, size: CGFloat = 46) -> some View {
         if c.kind == "composio" {
-            AppLogo(url: c.logo, name: c.name, size: 46)
+            AppLogo(url: c.logo, name: c.name, size: size)
         } else {
-            ServiceLogo(website: nil, name: c.name, registryName: c.registryName)
+            ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: size)
         }
     }
 
@@ -311,7 +320,22 @@ public struct KeysAndAccountsView: View {
     @ViewBuilder private func connectorDetail(_ id: String) -> some View {
         if let c = keys.connector(id) {
             let clearing = c.keyList.contains { keys.busy.contains(c.id + ":" + $0.name) }
-            subpage(c.name) {
+            subpage("") {
+                IdentityHeader(name: c.name) {
+                    connectorLogo(c, size: 64)
+                } context: {
+                    if let site = ServiceLogo(website: nil, name: c.name, registryName: c.registryName).domain, let url = URL(string: "https://" + site) {
+                        Button { openURL(url) } label: {
+                            HStack(spacing: 4) {
+                                Text(site).lineLimit(1)
+                                Image(systemName: "arrow.up.right").font(.caption2.weight(.semibold))
+                            }
+                            .font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open \(site)")
+                    }
+                }
                 if c.needsSignIn {
                     // The problem first, with the one button that fixes it.
                     HStack(spacing: 12) {
@@ -329,9 +353,11 @@ public struct KeysAndAccountsView: View {
                 if !c.keyList.isEmpty {
                     PageSection("Accounts") {
                         PageGrid {
+                            // The host sends no account name yet, so a lone key is just "Key"; the state shows once.
                             ForEach(c.keyList) { key in
-                                PageRow(title: key.name, subtitle: key.op ? "1Password" : key.set ? "Set" : "Not set",
-                                        trailing: .text(key.set ? "Set" : "Not set")) { TileIcon(systemName: "key") }
+                                PageRow(title: c.keyList.count == 1 ? "Key" : key.name, subtitle: key.op ? "From 1Password" : key.set ? "Set" : "Not set") {
+                                    TileIcon(systemName: "key")
+                                }
                             }
                         }
                         PageEmptyLine("Values stay on \(hostName) and are never shown.")
@@ -342,7 +368,7 @@ public struct KeysAndAccountsView: View {
                         if who.isEmpty { PageEmptyLine("No agent has it yet.") }
                         PageGrid {
                             ForEach(who, id: \.self) { agent in
-                                PageRow(title: keys.displayName(agent), subtitle: "When you allow a task",
+                                PageRow(title: agent, subtitle: who.count > 1 ? "When you allow a task" : "",
                                         trailing: keys.busy.contains(c.id + "/" + agent) ? .busy : .pill("Remove", action: { disconnecting = Disconnect(connector: c, agent: agent) })) { face(agent) }
                             }
                         }
@@ -362,7 +388,7 @@ public struct KeysAndAccountsView: View {
                             }
                         }
                     }
-                    KeyActionRow(title: "Remove \(c.name)", systemImage: "trash", destructive: true,
+                    KeyActionRow(title: "Remove \(c.name)", systemImage: nil, destructive: true,
                                  disabled: removingConnectorBusy || keys.store.isOffline) {
                         removingConnector = c
                     }
@@ -383,7 +409,7 @@ public struct KeysAndAccountsView: View {
 /// A row that does something: Replace the key, Delete. Destructive ones read in the danger colour.
 private struct KeyActionRow: View {
     let title: String
-    let systemImage: String
+    let systemImage: String?
     var destructive = false
     var disabled = false
     let action: () -> Void
@@ -391,7 +417,9 @@ private struct KeyActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: systemImage).frame(width: 46, height: 46).foregroundStyle(destructive ? Palette.danger : Palette.text)
+                if let systemImage {
+                    Image(systemName: systemImage).frame(width: 46, height: 46).foregroundStyle(destructive ? Palette.danger : Palette.text)
+                }
                 Text(title).font(.body.weight(.medium)).foregroundStyle(destructive ? Palette.danger : Palette.text)
                 Spacer(minLength: 8)
             }
