@@ -199,7 +199,20 @@ impl Store {
     }
 
     /// Deterministic IDs make routine transcript publication retryable after a crash.
+    #[cfg(test)]
     pub fn insert_entry_once(&self, id: &str, lane: &Lane, kind: EntryKind, data: &Value) -> Result<(Entry, bool)> {
+        self.insert_entry_once_in(id, lane, kind, data, None)
+    }
+
+    /// [`Self::insert_entry_once`] written under the topic `hint` (a routine's job topic), the way a turn's lines are.
+    pub fn insert_entry_once_in(
+        &self,
+        id: &str,
+        lane: &Lane,
+        kind: EntryKind,
+        data: &Value,
+        hint: Option<&str>,
+    ) -> Result<(Entry, bool)> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         if let Some(entry) =
@@ -209,11 +222,22 @@ impl Store {
         }
         let rev = next_rev(&tx)?;
         let now = now_ms();
-        // No topic here (these writers have no turn), but the mark is the same rule: a routine's root and failure notices
-        // are aside, and its result line (`routine-result-*`) is not.
+        // A routine's lines name their job topic (`hint`); the mark is the same rule as a turn's: its root and failure
+        // notices are aside, and its result line (`routine-result-*`) is not.
+        let topic = super::topic_assign::assign(&tx, id, lane, kind, data, hint, now)?;
+        // A run's root names its thread's topic, so Kai's replies in the room stay in it.
+        if let Some(t) =
+            topic.as_deref().filter(|_| hint.is_some() && kind == EntryKind::Notice && lane.thread.is_none())
+        {
+            tx.execute(
+                "INSERT INTO thread_topics(bot, thread, topic) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(bot, thread) DO NOTHING",
+                params![lane.chat, id, t],
+            )?;
+        }
         let aside = super::aside::decide(&tx, id, lane, kind, data, false);
-        let added = tx.execute(&format!("INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, aside) SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7, ?8 {LIVE_CHAT}"),
-            params![id, lane.chat, lane.thread, rev, kind.as_str(), data.to_string(), now, aside])?;
+        let added = tx.execute(&format!("INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, aside, topic_id) SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7, ?8, ?9 {LIVE_CHAT}"),
+            params![id, lane.chat, lane.thread, rev, kind.as_str(), data.to_string(), now, aside, topic])?;
         ensure!(added == 1, "the chat was deleted");
         let entry = tx.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?"), [id], row_entry)?;
         tx.commit()?;

@@ -339,12 +339,14 @@ impl Routines {
         }
         let root = root_of(item.turn);
         let prompt = format!(
-            "Scheduled routine: {}\n\n{}\n\nThis is an autonomous routine run. Follow its saved instruction. If there is nothing to report and the instruction permits silence, return exactly (pass). Otherwise give the user your final result. Do not recreate this routine.",
+            "Scheduled routine: {}\n\n{}\n\nThis is an autonomous routine run. Follow its saved instruction. If there is nothing to report and the instruction permits silence, return exactly (pass). If the user needs to hear something, end with a short message to him in your own words; the full work stays in this run's thread. Else return (pass). Do not recreate this routine.",
             item.name, item.prompt
         );
         let notice =
             json!({"text": format!("Scheduled · {}", item.name), "coreTurn": item.turn, "runId": id, "style": "info"});
-        if let Err(e) = hub.add_entry_once(&root, &Lane::main(bot), EntryKind::Notice, &notice) {
+        let job = routine_id_of(self, &item.job);
+        let topic = hub.store.job_topic_in_chat(bot, &job, &item.name).ok();
+        if let Err(e) = hub.add_entry_once_in(&root, &Lane::main(bot), EntryKind::Notice, &notice, topic.as_deref()) {
             return Some(Err(e));
         }
         Some(Ok(Some(Prepared {
@@ -401,7 +403,14 @@ impl Routines {
                        "style": "error", "coreTurn": item.turn, "runId": id}),
             ),
         };
-        let said = hub.add_entry_once(&format!("schedule-result-{}", item.turn), &Lane::main(&item.bot), kind, &data);
+        let topic = hub.store.job_topic_in_chat(&item.bot, &routine_id_of(self, &item.job), &item.name).ok();
+        let said = hub.add_entry_once_in(
+            &format!("schedule-result-{}", item.turn),
+            &Lane::main(&item.bot),
+            kind,
+            &data,
+            topic.as_deref(),
+        );
         if let Ok((entry, true)) = &said {
             crate::feed::host::run_post(
                 hub,
