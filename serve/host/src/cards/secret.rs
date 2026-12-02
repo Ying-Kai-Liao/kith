@@ -743,7 +743,7 @@ fn owner_chat(hub: &Hub, agent: &str) -> (crate::store::BotConfig, bool) {
         .bots()
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| !r.deleted)
+        .filter(crate::store::BotRow::is_hq_live)
         .map(|r| r.config)
         .filter(|c| c.person.is_none() && !c.is_group() && c.hq_agent.is_some())
         .collect();

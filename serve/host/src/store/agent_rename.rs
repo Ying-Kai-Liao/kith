@@ -1,0 +1,481 @@
+//! The host follows an agent rename (design 2026-12-01-agent-rename, section 4). The core records `old -> new` and re-keys
+//! its own rows; this moves the host's: the bots of `old` become bots of `new` (the ids stay), a fresh bot already on
+//! `new` is folded into the old bot of the SAME principal, and the host tables that name the agent follow.
+//!
+//! One serve.db transaction that ends with kv [`SEQ_KEY`] = the record's seq, so a rerun after a crash repeats nothing.
+//! Nothing here widens what anyone reaches: a bot's `person` never changes (owner chats stay the owner's), a bot of
+//! another principal is never touched, and a row that `new` already held is a leftover of an earlier agent of that name
+//! and is dropped on the normal path (the record's `handMoved` false), exactly as the core drops its own. Only a
+//! hand-moved folder (`handMoved` true) lets `new`'s rows win, as they are the owner's later decisions.
+
+use super::bots::bots_in;
+use super::model::{AgentName, BotRow};
+use super::{Store, next_rev, now_ms};
+use crate::LockExt;
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// Kv key: the highest record of the core's `agent_renames` this host has applied.
+pub const SEQ_KEY: &str = "hq.renames.seq";
+
+/// One record of `agents.renames` the host acts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameRec {
+    pub seq: i64,
+    pub old: String,
+    pub new: String,
+    /// The owner moved the folder by hand: `new`'s rows win a collision. Otherwise they are leftovers and are dropped.
+    pub hand_moved: bool,
+}
+
+impl RenameRec {
+    /// A record the core says is `done`; a `moving` one (or a malformed one) is None: it waits.
+    pub fn done_from(v: &Value) -> Option<Self> {
+        let name = |k: &str| v[k].as_str().map(str::to_owned).filter(|s| !s.is_empty());
+        (v["state"] == "done").then_some(())?;
+        Some(Self {
+            seq: v["seq"].as_i64()?,
+            old: name("old")?,
+            new: name("new")?,
+            hand_moved: v["handMoved"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+/// The agent's folder before and after, to carry a bot's `cwd` across.
+#[derive(Clone, Debug)]
+pub struct Homes {
+    pub old: PathBuf,
+    pub new: PathBuf,
+}
+
+impl Homes {
+    fn carry(&self, cwd: &str) -> Option<String> {
+        let rest = Path::new(cwd).strip_prefix(&self.old).ok()?;
+        // `join("")` would add a trailing separator to the folder itself.
+        let to = if rest.as_os_str().is_empty() { self.new.clone() } else { self.new.join(rest) };
+        Some(to.to_string_lossy().into_owned())
+    }
+}
+
+/// What one apply changed (and, for a dry run, would change).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Bots that took the new name, `(id, person)`.
+    pub moved: Vec<(String, Option<String>)>,
+    /// `(fresh bot, the old bot it was folded into)`, with how many entries moved.
+    pub merged: Vec<(String, String, usize)>,
+    /// Bots a rename gave back to the roster (they were hidden for a missing folder).
+    pub unhidden: Vec<String>,
+    /// Host tables re-keyed, with the rows.
+    pub rekeyed: Vec<(String, usize)>,
+    /// What `new` held that was dropped or lost a collision, one line each.
+    pub dropped: Vec<String>,
+}
+
+impl Applied {
+    /// The words of a dry run and of the log.
+    pub fn lines(&self, old: &str, new: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (id, person) in &self.moved {
+            let whose = person.as_deref().map_or_else(|| "the owner's".to_owned(), |p| format!("person {p}'s"));
+            out.push(format!("host: bot {id} ({whose} chat) goes from {old} to {new}"));
+        }
+        for (fresh, into, entries) in &self.merged {
+            out.push(format!(
+                "host: bot {fresh} (already on {new}) folds into {into}: {entries} entries move, {fresh} is hidden"
+            ));
+        }
+        for (table, n) in &self.rekeyed {
+            out.push(format!("host: {table}: {n} row(s) renamed to {new}"));
+        }
+        for d in &self.dropped {
+            out.push(format!("host: dropped {d}"));
+        }
+        out
+    }
+}
+
+/// What an attempt did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Applied(Applied),
+    /// The record was applied before (its seq is not above the cursor).
+    Already,
+    /// A fresh bot has a turn in flight: nothing was applied, the next pass tries again.
+    Busy(Vec<String>),
+}
+
+impl Store {
+    /// The highest rename record applied so far.
+    pub fn renames_seen(&self) -> i64 {
+        self.kv_get(SEQ_KEY).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// Applies one `done` record, in one transaction. `homes` carries the bots' folder when the new one is known (the
+    /// next sync sets a `cwd` that still differs). `busy` says whether a bot has a turn in flight.
+    pub fn apply_agent_rename(
+        &self,
+        rec: &RenameRec,
+        homes: Option<&Homes>,
+        busy: &dyn Fn(&str) -> bool,
+    ) -> Result<Outcome> {
+        let c = self.db.locked();
+        let tx = c.unchecked_transaction()?;
+        let seen: i64 = tx
+            .query_row("SELECT v FROM kv WHERE k = ?1", [SEQ_KEY], |r| r.get::<_, String>(0))
+            .optional()?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if rec.seq <= seen {
+            return Ok(Outcome::Already);
+        }
+        let mut rows: BTreeMap<String, BotRow> = bots_in(&tx)?.into_iter().map(|r| (r.config.id.clone(), r)).collect();
+        let moving: Vec<String> = rows
+            .values()
+            .filter(|r| r.config.hq_agent.as_deref() == Some(rec.old.as_str()))
+            .map(|r| r.config.id.clone())
+            .collect();
+        let merges = merges_of(rec, &rows, &moving);
+        let busy_now: Vec<String> = merges.iter().map(|(fresh, _)| fresh.clone()).filter(|f| busy(f)).collect();
+        if !busy_now.is_empty() {
+            return Ok(Outcome::Busy(busy_now));
+        }
+
+        let mut done = Applied::default();
+        let mut dirty: BTreeSet<String> = BTreeSet::new();
+        // 1. Every bot of the old name takes the new one (the ids stay).
+        for id in &moving {
+            let row = rows.get_mut(id).expect("listed above");
+            let cfg = &mut row.config;
+            cfg.hq_agent = Some(AgentName::new(rec.new.as_str())?);
+            if let Some(cwd) = homes.and_then(|h| h.carry(&cfg.cwd)) {
+                cfg.cwd = cwd;
+            }
+            if cfg.name == rec.old {
+                cfg.name.clone_from(&rec.new);
+            }
+            done.moved.push((id.clone(), cfg.person.clone()));
+            dirty.insert(id.clone());
+        }
+        // 2. Per principal, the fresh bot of the new name is folded into the moved one.
+        for (fresh, into) in &merges {
+            let n = fold(&tx, fresh, into)?;
+            done.merged.push((fresh.clone(), into.clone(), n));
+            let row = rows.get_mut(fresh).expect("a merge names a row");
+            row.config.hidden = true;
+            row.config.merged_into = Some(into.clone());
+            dirty.insert(fresh.clone());
+        }
+        // 3. The host's tables.
+        rekey_tables(&tx, rec, &mut done)?;
+        // 4. A bot hidden because its folder was gone is back; the user's own hide stays.
+        for id in &moving {
+            let row = rows.get_mut(id).expect("listed above");
+            let hid = tx.execute("DELETE FROM kv WHERE k = ?1", [crate::hub::hq::gone_key(id)])?;
+            if hid > 0 && row.config.hidden && row.config.merged_into.is_none() {
+                row.config.hidden = false;
+                done.unhidden.push(id.clone());
+                dirty.insert(id.clone());
+            }
+        }
+        for (fresh, _) in &merges {
+            tx.execute("DELETE FROM kv WHERE k = ?1", [crate::hub::hq::gone_key(fresh)])?;
+        }
+        for id in &dirty {
+            let rev = next_rev(&tx)?;
+            tx.execute(
+                "UPDATE bots SET config = ?2, rev = ?3 WHERE id = ?1",
+                params![id, serde_json::to_string(&rows[id].config)?, rev],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO kv(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = ?2",
+            params![SEQ_KEY, rec.seq.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(Outcome::Applied(done))
+    }
+}
+
+impl Store {
+    /// What [`Self::apply_agent_rename`] would do, run on a copy of this database made in `dir` (and removed again): the
+    /// real code on the real rows, so the answer is the apply's own, and nothing here is written. No turn is in flight
+    /// on a copy.
+    pub fn preview_agent_rename(&self, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
+        let c = self.db.locked();
+        preview(&c, rec, homes, dir)
+    }
+
+    /// [`Self::preview_agent_rename`] for the database file at `db`, read-only: for `kith rename --dry-run`, which runs
+    /// beside a host that may be writing to it.
+    pub fn preview_agent_rename_at(db: &Path, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
+        let c = Connection::open_with_flags(
+            db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        preview(&c, rec, homes, dir)
+    }
+}
+
+fn preview(c: &Connection, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
+    std::fs::create_dir_all(dir)?;
+    let copy = dir.join(format!("preview-{}.db", uuid::Uuid::new_v4()));
+    let outcome = (|| {
+        c.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])?;
+        Store::open(&copy)?.apply_agent_rename(rec, homes, &|_| false)
+    })();
+    for suffix in ["", "-wal", "-shm"] {
+        drop(std::fs::remove_file(format!("{}{suffix}", copy.display())));
+    }
+    outcome
+}
+
+/// `(fresh, into)`: per principal, the live bots already on the new name and the old bot each folds into.
+fn merges_of(rec: &RenameRec, rows: &BTreeMap<String, BotRow>, moving: &[String]) -> Vec<(String, String)> {
+    // The old bot a principal keeps: the oldest live one.
+    let mut target: BTreeMap<Option<String>, &BotRow> = BTreeMap::new();
+    for id in moving {
+        let row = &rows[id];
+        if !row.is_hq_live() {
+            continue;
+        }
+        let best = target.entry(row.config.person.clone()).or_insert(row);
+        if (row.config.created_at, &row.config.id) < (best.config.created_at, &best.config.id) {
+            *best = row;
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows.values() {
+        let on_new = row.config.hq_agent.as_deref() == Some(rec.new.as_str());
+        if on_new && row.is_hq_live() && !moving.contains(&row.config.id) {
+            if let Some(into) = target.get(&row.config.person) {
+                out.push((row.config.id.clone(), into.config.id.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Moves a fresh bot's chat onto the old bot. Its entries keep every column but the bot (`aside` is never recomputed);
+/// its threads' lane state, engines and topics follow. Its main chat's session stays on it: two main sessions can't be
+/// joined, so the old one wins. Returns how many entries moved.
+fn fold(tx: &Connection, fresh: &str, into: &str) -> Result<usize> {
+    let n = tx.execute("UPDATE entries SET bot_id = ?1 WHERE bot_id = ?2", params![into, fresh])?;
+    tx.execute(
+        "UPDATE bots SET read_rev = MAX(read_rev, (SELECT read_rev FROM bots WHERE id = ?2)) WHERE id = ?1",
+        params![into, fresh],
+    )?;
+    tx.execute("UPDATE OR REPLACE thread_topics SET bot = ?1 WHERE bot = ?2", params![into, fresh])?;
+    let kv: Vec<String> = tx
+        .prepare("SELECT k FROM kv WHERE substr(k, 1, 5) = 'lane.' OR substr(k, 1, 14) = 'thread-engine:'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for k in kv {
+        let Some(to) = lane_key_moved(&k, fresh, into) else { continue };
+        tx.execute("UPDATE OR REPLACE kv SET k = ?2 WHERE k = ?1", params![k, to])?;
+    }
+    Ok(n)
+}
+
+/// A kv key of a thread lane (`lane.<what>.<bot>@<bot>/<root>`) or a thread's engine (`thread-engine:<bot>:<root>`) of
+/// `fresh`, as it reads for `into`. A main lane (`lane.<what>.<bot>@<bot>`) and a lane in a room are None: they stay.
+fn lane_key_moved(k: &str, fresh: &str, into: &str) -> Option<String> {
+    if let Some(root) = k.strip_prefix(&format!("thread-engine:{fresh}:")) {
+        return Some(format!("thread-engine:{into}:{root}"));
+    }
+    let (what, tail) = k.strip_prefix("lane.")?.split_once('.')?;
+    let root = tail.strip_prefix(&format!("{fresh}@{fresh}/"))?;
+    Some(format!("lane.{what}.{into}@{into}/{root}"))
+}
+
+fn rekey_tables(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    for (table, id_col) in [("people", "person_id"), ("invites", "invite_id"), ("suspended_invites", "invite_id")] {
+        rekey_map(tx, table, id_col, rec, done)?;
+    }
+    rekey_list(tx, rec, done)?;
+    rekey_pc_agents(tx, rec, done)?;
+    rekey_open_rows(tx, rec, done)?;
+    rekey_topics(tx, rec, done)?;
+    let n = tx.execute("UPDATE bot_conversations SET agent = ?2 WHERE agent = ?1", [&rec.old, &rec.new])?;
+    note(done, "bot_conversations", n);
+    Ok(())
+}
+
+fn note(done: &mut Applied, table: &str, n: usize) {
+    if n > 0 {
+        done.rekeyed.push((table.to_owned(), n));
+    }
+}
+
+/// `people`, `invites`, `suspended_invites`: `agents` is `{agent: role}`.
+fn rekey_map(tx: &Connection, table: &str, id_col: &str, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    let rows: Vec<(String, String)> = tx
+        .prepare(&format!("SELECT {id_col}, agents FROM {table}"))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
+    for (id, agents) in rows {
+        let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&agents) else { continue };
+        let before = map.clone();
+        let old = map.remove(&rec.old);
+        let leftover = map.contains_key(&rec.new);
+        if rec.hand_moved {
+            // The owner's later decisions on `new` win; the old entry is dropped.
+            if let Some(old) = old {
+                if leftover {
+                    done.dropped.push(format!("{table} {id}: {} (the entry on {} stays)", rec.old, rec.new));
+                } else {
+                    map.insert(rec.new.clone(), old);
+                }
+            }
+        } else {
+            // Whatever `new` held is a leftover of an earlier agent of that name.
+            if leftover {
+                map.remove(&rec.new);
+                done.dropped.push(format!("{table} {id}: leftover entry on {}", rec.new));
+            }
+            if let Some(old) = old {
+                map.insert(rec.new.clone(), old);
+            }
+        }
+        if map != before {
+            tx.execute(
+                &format!("UPDATE {table} SET agents = ?2 WHERE {id_col} = ?1"),
+                params![id, serde_json::to_string(&map)?],
+            )?;
+            changed += 1;
+        }
+    }
+    note(done, table, changed);
+    Ok(())
+}
+
+/// `bot_guests.agents` is a list of names.
+fn rekey_list(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    let rows: Vec<(String, String)> = tx
+        .prepare("SELECT bot_id, agents FROM bot_guests")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
+    for (id, agents) in rows {
+        let Ok(list) = serde_json::from_str::<Vec<String>>(&agents) else { continue };
+        let (has_old, has_new) = (list.contains(&rec.old), list.contains(&rec.new));
+        // A leftover entry of `new` (normal path) goes; the old one, if any, takes its place.
+        let mut out: Vec<String> = list.iter().filter(|a| **a != rec.old && **a != rec.new).cloned().collect();
+        if has_old || (has_new && rec.hand_moved) {
+            out.push(rec.new.clone());
+        }
+        if has_new && !has_old && !rec.hand_moved {
+            done.dropped.push(format!("bot_guests {id}: leftover entry on {}", rec.new));
+        }
+        if out != list {
+            tx.execute(
+                "UPDATE bot_guests SET agents = ?2 WHERE bot_id = ?1",
+                params![id, serde_json::to_string(&out)?],
+            )?;
+            changed += 1;
+        }
+    }
+    note(done, "bot_guests", changed);
+    Ok(())
+}
+
+fn rekey_pc_agents(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    let (old, new) = (&rec.old, &rec.new);
+    if !rec.hand_moved {
+        let n = tx.execute("DELETE FROM pc_agents WHERE agent = ?1", [new])?;
+        if n > 0 {
+            done.dropped.push(format!("{n} pc_agents row(s) left on {new}"));
+        }
+    }
+    let n = tx.execute("UPDATE OR IGNORE pc_agents SET agent = ?2 WHERE agent = ?1", [old, new])?;
+    note(done, "pc_agents", n);
+    // A collision (hand-moved path): `new`'s row stayed, so the old one is dropped.
+    let n = tx.execute("DELETE FROM pc_agents WHERE agent = ?1", [old])?;
+    if n > 0 {
+        done.dropped.push(format!("{n} pc_agents row(s) of {old} (the contact already had {new})"));
+    }
+    Ok(())
+}
+
+/// Open cards, live "this session" grants and open room secrets name an agent; they are the only ones that still act.
+fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    let (old, new) = (&rec.old, &rec.new);
+    let now = now_ms();
+    if !rec.hand_moved {
+        // Leftovers of an earlier agent of the name: nothing of theirs may act for the renamed one.
+        let n = tx.execute(
+            "UPDATE cards SET state = 'withdrawn' WHERE agent = ?1 AND state IN ('pending','live','parked')",
+            [new],
+        )?;
+        if n > 0 {
+            done.dropped.push(format!("{n} open card(s) of an earlier {new}"));
+        }
+        let n = tx.execute(
+            "UPDATE session_grants SET state = 'ended', end_reason = 'renamed', ended_at = ?2 WHERE agent = ?1 AND state = 'live'",
+            params![new, now],
+        )?;
+        if n > 0 {
+            done.dropped.push(format!("{n} live session grant(s) of an earlier {new}"));
+        }
+        let n = tx.execute(
+            "UPDATE room_secrets SET state = 'dropped', done_at = ?2 WHERE state IN ('pending','taking') AND
+               (agent = ?1 OR (sender_kind = 'agent' AND sender = ?1) OR (recipient_kind = 'agent' AND recipient = ?1))",
+            params![new, now],
+        )?;
+        if n > 0 {
+            done.dropped.push(format!("{n} open room secret(s) of an earlier {new}"));
+        }
+    }
+    let n = tx
+        .execute("UPDATE cards SET agent = ?2 WHERE agent = ?1 AND state IN ('pending','live','parked')", [old, new])?;
+    note(done, "cards", n);
+    let n = tx.execute("UPDATE session_grants SET agent = ?2 WHERE agent = ?1 AND state = 'live'", [old, new])?;
+    note(done, "session_grants", n);
+    let open = "state IN ('pending','taking')";
+    let mut n = tx.execute(&format!("UPDATE room_secrets SET agent = ?2 WHERE agent = ?1 AND {open}"), [old, new])?;
+    n += tx.execute(
+        &format!("UPDATE room_secrets SET sender = ?2 WHERE sender_kind = 'agent' AND sender = ?1 AND {open}"),
+        [old, new],
+    )?;
+    n += tx.execute(
+        &format!("UPDATE room_secrets SET recipient = ?2 WHERE recipient_kind = 'agent' AND recipient = ?1 AND {open}"),
+        [old, new],
+    )?;
+    note(done, "room_secrets", n);
+    Ok(())
+}
+
+/// A routine's topic `job:<agent>:<job>`. A name that is taken already stays with the topic that has it, and the
+/// old topic becomes its alias (a topic row holds a title and a history, no access).
+fn rekey_topics(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
+    let prefix = format!("job:{}:", rec.old);
+    let rows: Vec<(String, String)> = tx
+        .prepare("SELECT id, key FROM topics WHERE key IS NOT NULL AND substr(key, 1, length(?1)) = ?1")?
+        .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for (id, key) in rows {
+        let to = format!("job:{}:{}", rec.new, &key[prefix.len()..]);
+        let taken: Option<String> =
+            tx.query_row("SELECT id FROM topics WHERE key = ?1", [&to], |r| r.get(0)).optional()?;
+        match taken {
+            Some(existing) => {
+                tx.execute("UPDATE topics SET merged_into = ?2, key = NULL WHERE id = ?1", [&id, &existing])?;
+            }
+            None => {
+                tx.execute("UPDATE topics SET key = ?2 WHERE id = ?1", [&id, &to])?;
+            }
+        }
+        n += 1;
+    }
+    note(done, "topics", n);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

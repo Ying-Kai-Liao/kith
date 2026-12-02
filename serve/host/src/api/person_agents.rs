@@ -89,7 +89,7 @@ struct Mentionable {
 /// The owner's agents on this computer, one each.
 fn agents_here(hub: &Hub) -> Vec<Mentionable> {
     let mut out: Vec<Mentionable> = Vec::new();
-    for row in hub.store.bots().unwrap_or_default().iter().filter(|r: &&BotRow| !r.deleted) {
+    for row in hub.store.bots().unwrap_or_default().iter().filter(|r: &&BotRow| r.is_hq_live()) {
         let Some(agent) = row.config.hq_agent.as_deref().filter(|_| row.config.person.is_none()) else { continue };
         if !out.iter().any(|m| m.agent == agent) {
             out.push(Mentionable { agent: agent.to_owned(), name: row.config.name.clone() });

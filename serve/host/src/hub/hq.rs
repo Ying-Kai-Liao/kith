@@ -74,6 +74,11 @@ impl Hub {
         // taken before listing so an older answer can't be applied after a newer one.
         let _one = self.hq_sync.lock().await;
         let agents = hq::list(bin).await?;
+        // The core's renames first: the old bots move to the new name before the roster looks, or it would make a second
+        // bot and hide the first for a folder that is gone. One that fails is logged; the roster sync goes on.
+        if let Err(error) = self.follow_renames(&agents).await {
+            tracing::warn!(error = format!("{error:#}"), "agent renames not applied");
+        }
         // Rosters carry each place's folder; knowing the projects now lets them name a project's path.
         tokio::spawn(async { drop(hq::projects(true).await) });
         let hub = self.clone();
@@ -82,7 +87,7 @@ impl Hub {
 
     /// Brings the bots to `agents`: a new agent gets a bot; a known one keeps what the user set and takes hq's
     /// description and folder; one that left `hq ls` is hidden, and shown again when it comes back.
-    fn apply_hq_agents(self: &Arc<Self>, agents: &[HqAgent]) -> Result<Synced> {
+    pub(super) fn apply_hq_agents(self: &Arc<Self>, agents: &[HqAgent]) -> Result<Synced> {
         let mut done = Synced::default();
         let rows = self.store.bots()?;
         for agent in agents {
@@ -95,7 +100,7 @@ impl Hub {
         for row in &rows {
             let Some(name) = row.config.hq_agent.as_deref() else { continue };
             let listed = agents.iter().any(|a| a.name == name && a.runnable() && Path::new(&a.home).is_dir());
-            if listed || row.deleted || row.config.hidden {
+            if listed || !row.is_hq_live() || row.config.hidden {
                 continue;
             }
             match self.hide_gone_bot(row) {
@@ -160,10 +165,13 @@ impl Hub {
             return Ok(());
         }
         // An invitee's chat with the agent is not the agent's own bot.
+        // A bot an agent rename folded into another is never the agent's bot; a deleted one still is (it stays deleted).
         let mine = |b: &&crate::store::BotRow| {
-            b.config.hq_agent.as_deref() == Some(agent.name.as_str()) && b.config.person.is_none()
+            b.config.merged_into.is_none()
+                && b.config.hq_agent.as_deref() == Some(agent.name.as_str())
+                && b.config.person.is_none()
         };
-        let Some(row) = rows.iter().find(mine) else {
+        let Some(row) = rows.iter().find(|b| mine(b) && b.is_hq_live()).or_else(|| rows.iter().find(mine)) else {
             let made = self.create_bot(new_bot(agent))?;
             // Born with tasks on: the one-time turn-on is done, so a later "off" from the user stays off.
             if let Some(id) = made["id"].as_str() {

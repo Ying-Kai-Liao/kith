@@ -94,8 +94,9 @@ async fn ask_method(hub: &Arc<Hub>, computer_id: &str, method: &'static str, b: 
 fn owner_agents(hub: &Hub) -> Vec<Value> {
     let mut seen = std::collections::BTreeMap::new();
     for row in hub.store.bots().unwrap_or_default() {
+        let live = row.is_hq_live();
         let c = row.config;
-        if let (false, None, Some(agent)) = (row.deleted, &c.person, c.hq_agent) {
+        if let (true, None, Some(agent)) = (live, &c.person, c.hq_agent) {
             seen.entry(agent).or_insert(c.name);
         }
     }

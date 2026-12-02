@@ -186,7 +186,7 @@ fn agents_here(hub: &Hub) -> Vec<String> {
         .bots()
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| !r.deleted && r.config.person.is_none())
+        .filter(|r| r.is_hq_live() && r.config.person.is_none())
         .filter_map(|r| r.config.hq_agent.map(String::from))
         .collect();
     agents.sort();

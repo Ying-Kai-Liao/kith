@@ -109,7 +109,7 @@ fn routine_id_of(routines: &Routines, job: &str) -> String {
 
 /// Where a pulled turn shows, if anywhere here: `(bot, name, timeout)`. Only an owner's bot (no `person`) of the agent.
 fn place(hub: &Hub, routines: &Routines, agent: &str, job: Option<&str>) -> Option<(String, String, Duration)> {
-    let mine = |b: &crate::store::BotRow| !b.deleted && b.config.person.is_none() && agent_of(&b.config) == agent;
+    let mine = |b: &crate::store::BotRow| b.is_hq_live() && b.config.person.is_none() && agent_of(&b.config) == agent;
     let owners = |bot: &str| hub.store.bot(bot).ok().flatten().is_some_and(|b| mine(&b));
     if let Some(routine) = job.and_then(|job| routine_of(routines, job))
         && owners(&routine.0)

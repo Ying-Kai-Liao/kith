@@ -253,7 +253,7 @@ pub fn chat_of(hub: &Hub, agent: &str, person: Option<&str>) -> Option<String> {
     hub.store.bots().ok().and_then(|rows| {
         rows.into_iter()
             .find(|r| {
-                !r.deleted
+                r.is_hq_live()
                     && !r.config.is_group()
                     && r.config.hq_agent.as_deref() == Some(agent)
                     && r.config.person.as_deref() == person

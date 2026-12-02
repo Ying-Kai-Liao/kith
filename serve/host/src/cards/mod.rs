@@ -168,8 +168,14 @@ fn lane_of(agent: &str) -> crate::store::BotConfig {
 /// yet) the owner's chat with it, else the agent's card lane. Cards are Permission entries, so the apps already show
 /// them in a chat, and the lane's in Needs-you.
 pub(crate) fn chat_for(hub: &Hub, person: &str, agent: &str) -> crate::store::BotConfig {
-    let rows: Vec<_> =
-        hub.store.bots().unwrap_or_default().into_iter().filter(|r| !r.deleted).map(|r| r.config).collect();
+    let rows: Vec<_> = hub
+        .store
+        .bots()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(crate::store::BotRow::is_hq_live)
+        .map(|r| r.config)
+        .collect();
     let of_agent = |c: &&crate::store::BotConfig| c.hq_agent.as_deref() == Some(agent);
     if !person.is_empty()
         && let Some(c) = rows.iter().filter(of_agent).find(|c| c.person.as_deref() == Some(person))
@@ -925,6 +931,15 @@ pub(crate) async fn poll_authority(hub: &Arc<Hub>, seen: &mut Option<AuthStamp>)
     }
     *seen = Some(now);
     crate::access::rederive(hub).await;
+    // A rename of an agent is a change of authority: the host's bots follow it (sync takes it from the cursor).
+    if hub.renames_after_cursor().await.is_some_and(|records| !records.is_empty()) {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            if let Err(error) = hub.sync_hq_bots().await {
+                tracing::info!(error = format!("{error:#}"), "hq bots not synced after a rename");
+            }
+        });
+    }
     true
 }
 

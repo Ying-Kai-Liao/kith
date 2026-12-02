@@ -1106,13 +1106,13 @@ async fn start_chat(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value>
 /// agent. The caller has checked the person may use the agent. Shared with bot guests, whose runs are a person's too.
 pub(super) async fn chat_with(hub: &Arc<Hub>, person: &str, agent: &str) -> Result<Value> {
     let rows = hub.store.bots()?;
-    let mine = |r: &&crate::store::BotRow| r.config.hq_agent.as_deref() == Some(agent) && !r.deleted;
+    let mine = |r: &&crate::store::BotRow| r.config.hq_agent.as_deref() == Some(agent) && r.is_hq_live();
     if let Some(row) = rows.iter().filter(mine).find(|r| r.config.person.as_deref() == Some(person)) {
         return Ok(hub.bot_json(row));
     }
     let template = rows
         .iter()
-        .find(|r| r.config.hq_agent.as_deref() == Some(agent) && r.config.person.is_none() && !r.deleted)
+        .find(|r| r.config.hq_agent.as_deref() == Some(agent) && r.config.person.is_none() && r.is_hq_live())
         .ok_or_else(|| anyhow!("{agent} isn't set up on this computer."))?;
     let c = &template.config;
     let cfg = serde_json::from_value(json!({

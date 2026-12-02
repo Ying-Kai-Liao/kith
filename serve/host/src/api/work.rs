@@ -60,7 +60,7 @@ pub(crate) fn work_items(hub: &Hub, b: &Value, now: i64) -> Result<Value> {
             .bots()
             .unwrap_or_default()
             .into_iter()
-            .filter(|r| r.config.id == a || r.config.hq_agent.as_deref() == Some(a))
+            .filter(|r| r.is_hq_live() && (r.config.id == a || r.config.hq_agent.as_deref() == Some(a)))
             .map(|r| r.config.id)
             .collect()
     });

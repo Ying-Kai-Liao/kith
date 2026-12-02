@@ -105,11 +105,10 @@ async fn make(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if let Err(error) = hub.sync_hq_bots_with(&bin).await {
         tracing::warn!(error = format!("{error:#}"), "made an agent; the roster will catch up");
     }
-    let row = hub
-        .store
-        .bots()?
-        .into_iter()
-        .find(|r| !r.deleted && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(agent.as_str()));
+    let row =
+        hub.store.bots()?.into_iter().find(|r| {
+            r.is_hq_live() && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(agent.as_str())
+        });
     let Some(row) = row else {
         return Ok(json!({"agent": agent, "botId": null, "bot": null}));
     };

@@ -27,6 +27,13 @@ fn parse_bot((id, cfg, rev, deleted, session_id, read_rev): RawBot) -> Option<Bo
 
 const BOT_COLS: &str = "id, config, rev, deleted, session_id, read_rev";
 
+/// Every row, read on a connection the caller holds (a transaction of its own).
+pub(super) fn bots_in(c: &rusqlite::Connection) -> Result<Vec<BotRow>> {
+    let mut st = c.prepare(&format!("SELECT {BOT_COLS} FROM bots"))?;
+    let rows = st.query_map([], row_bot)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter_map(parse_bot).collect())
+}
+
 impl Store {
     pub fn bots(&self) -> Result<Vec<BotRow>> {
         let c = self.db.locked();
@@ -262,6 +269,7 @@ mod tests {
             builtin: false,
             project: None,
             person: None,
+            merged_into: None,
             created_at: 0,
         };
         s.save_bot(&cfg).unwrap();

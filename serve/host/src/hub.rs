@@ -22,6 +22,7 @@ mod actors;
 mod folders;
 pub(crate) mod hq;
 mod order;
+mod rename;
 mod room_people;
 mod room_turns;
 pub use room_people::PostRefused;
@@ -355,6 +356,9 @@ impl Hub {
         cfg.hq_agent.clone_from(&row.config.hq_agent);
         // Whose chat it is can't be edited either.
         cfg.person.clone_from(&row.config.person);
+        // A bot an agent rename folded into another stays folded and out of sight (see `BotRow::is_hq_live`).
+        cfg.merged_into.clone_from(&row.config.merged_into);
+        cfg.hidden |= cfg.merged_into.is_some();
         if cfg.is_hq() {
             refuse_cli_owned(&row.config, &cfg)?;
             cfg.backend.clone_from(&row.config.backend);
