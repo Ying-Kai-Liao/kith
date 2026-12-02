@@ -97,6 +97,8 @@ mod roles_props;
 mod roles_tests;
 mod room_member;
 #[cfg(test)]
+mod room_hold_tests;
+#[cfg(test)]
 mod room_member_tests;
 mod room_people;
 #[cfg(test)]

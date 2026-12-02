@@ -692,6 +692,8 @@ fn nothing_to_check(m: &str) -> bool {
             // The room methods of a person: each room is judged inside (`chat::room_post`), by the live stay and grant.
             | "myRooms"
             | "leaveRoom"
+            | "addRoomAgent"
+            | "removeRoomAgent"
             // Reads of their own rows, each judged inside by the live grant and seat (`api/member_reads.rs`).
             | "memberFeed"
             | "agentCard"
@@ -1567,6 +1569,8 @@ fn a_bot_guest_may_call_only_its_short_list() {
         // The room methods of a person: a bot guest reads a room by its own door, never theirs.
         "myRooms",
         "leaveRoom",
+        "addRoomAgent",
+        "removeRoomAgent",
         "createBot",
         "newKithAgent",
         "exportHostBot",
@@ -1686,6 +1690,8 @@ fn the_key_methods_are_on_no_guest_list() {
         "addRoomPerson",
         "removeRoomPerson",
         "roomPeople",
+        "roomAgentGroups",
+        "roomGrants",
         "hostHealth",
         "agentRules",
     ] {
