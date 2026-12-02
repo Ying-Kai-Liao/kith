@@ -136,22 +136,23 @@ fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
     if let Some(l) = present(m, "lead") {
         o.insert("lead".into(), lead(cx, &at(path, "lead"), l));
     }
-    put(
-        &mut o,
-        "title",
-        cx.string(
-            path,
-            m,
-            &Str::new(
-                "title",
-                "Row.title",
-                ROW_TITLE_MIN_CHARS,
-                ROW_TITLE_MAX_CHARS,
-                true,
-            )
-            .label(),
-        ),
+    let title = cx.string(
+        path,
+        m,
+        &Str::new(
+            "title",
+            "Row.title",
+            ROW_TITLE_MIN_CHARS,
+            ROW_TITLE_MAX_CHARS,
+            true,
+        )
+        .label(),
     );
+    // A row that opens something is tapped, so its title is tappable text.
+    if present(m, "open").is_some() {
+        cx.tappable(path, "title", title.as_ref());
+    }
+    put(&mut o, "title", title);
     put(
         &mut o,
         "sub",
@@ -412,13 +413,19 @@ fn one_metric(cx: &mut Cx, path: &str, v: &Value) -> Value {
     };
     let spark = cx.list(path, m, &l);
     let spark = each(cx, &at(path, "spark"), spark, |cx, p, v| {
-        v.as_i64().map_or_else(
-            || {
-                cx.refuse(p, Code::BadNumber, "a whole number is expected");
-                Value::Null
-            },
-            Value::from,
-        )
+        v.as_i64()
+            .filter(|y| y.unsigned_abs() <= METRIC_SPARK_ABS_MAX as u64)
+            .map_or_else(
+                || {
+                    cx.refuse(
+                        p,
+                        Code::BadNumber,
+                        "a whole number within the limit is expected",
+                    );
+                    Value::Null
+                },
+                Value::from,
+            )
     });
     put_all(&mut o, "spark", spark);
     Value::Object(o)
@@ -565,7 +572,11 @@ fn point(cx: &mut Cx, path: &str, v: &Value) -> Value {
             &Str::new("x", "Point.x", 0, POINT_X_MAX_CHARS, true),
         ),
     );
-    put(&mut o, "y", cx.int(path, m, "y", true, i64::MIN, i64::MAX));
+    put(
+        &mut o,
+        "y",
+        cx.int(path, m, "y", true, -n(POINT_Y_ABS_MAX), n(POINT_Y_ABS_MAX)),
+    );
     Value::Object(o)
 }
 
@@ -671,7 +682,7 @@ fn options(cx: &mut Cx, path: &str, m: &M, l: &Lst) -> (Option<Vec<Value>>, Vec<
                     )
                     .label(),
                 );
-                cx.host_card(&p, "label", label.as_ref());
+                cx.tappable(&p, "label", label.as_ref());
                 put(&mut o, "label", label);
                 let line = cx.string(
                     &p,
@@ -684,7 +695,7 @@ fn options(cx: &mut Cx, path: &str, m: &M, l: &Lst) -> (Option<Vec<Value>>, Vec<
                         false,
                     ),
                 );
-                cx.host_card(&p, "line", line.as_ref());
+                cx.tappable(&p, "line", line.as_ref());
                 put(&mut o, "line", line);
                 Value::Object(o)
             })
@@ -706,7 +717,7 @@ fn choice(cx: &mut Cx, m: &M) -> M {
             false,
         ),
     );
-    cx.host_card("", "ask", ask.as_ref());
+    cx.tappable("", "ask", ask.as_ref());
     put(&mut o, "ask", ask);
     let l = Lst {
         key: "options",
@@ -736,7 +747,7 @@ fn form(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    cx.host_card("", "title", title.as_ref());
+    cx.tappable("", "title", title.as_ref());
     put(&mut o, "title", title);
     let l = Lst {
         key: "fields",
@@ -764,7 +775,7 @@ fn form(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    cx.host_card("", "submit", submit.as_ref());
+    cx.tappable("", "submit", submit.as_ref());
     put(&mut o, "submit", submit);
     o
 }
@@ -805,7 +816,7 @@ fn field(cx: &mut Cx, path: &str, v: &Value, seen: &mut BTreeSet<String>) -> Val
         .label(),
     );
     if !secret_id && !cx.secret(path, "label", label.as_ref()) {
-        cx.host_card(path, "label", label.as_ref());
+        cx.tappable(path, "label", label.as_ref());
     }
     put(&mut o, "label", label);
     let kind = cx.word(path, m, "kind", true, FieldKind::as_str);
@@ -972,7 +983,7 @@ fn link(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    cx.host_card("", "label", label.as_ref());
+    cx.tappable("", "label", label.as_ref());
     put(&mut o, "label", label);
     put(&mut o, "thumb", cx.file("", m, "thumb", false));
     o

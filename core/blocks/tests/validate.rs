@@ -368,3 +368,173 @@ fn files_lists_what_the_blocks_draw() {
     let got = validate(Place::Page, &sent).expect("valid");
     assert_eq!(files(&got), ["img_abc_0001", "thumb_00001", "link_thumb_1"]);
 }
+
+fn option_refused(label: &str) -> bool {
+    validate(
+        Place::Ask,
+        &json!([{"type": "choice", "options": [{"label": "Fine"}, {"label": label}]}]),
+    )
+    .is_err()
+}
+
+#[test]
+fn look_alike_spellings_of_a_card_word_are_refused() {
+    for bad in [
+        "\u{43a}\u{435}\u{443}",                         // Cyrillic "key"
+        "\u{430}\u{4cf}\u{4cf}\u{43e}\u{51d}", // Cyrillic "allow" with a palochka and a we
+        "\u{1D400}\u{1D425}\u{1D425}\u{1D428}\u{1D430}", // mathematical bold
+        "\u{24D0}\u{24DB}\u{24DB}\u{24DE}\u{24E6}", // circled
+        "\u{1D00}\u{29F}\u{29F}\u{1D0F}\u{1D21}", // small caps
+        "Al\u{034F}low",
+        "Al\u{2062}low",
+        "S\u{130}GN \u{130}N",
+        "AIIow",
+        "t0ken",
+        "Al\u{3164}low",
+        "Al\u{E0041}low",
+    ] {
+        assert!(option_refused(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn inflected_card_words_are_refused_and_other_words_are_not() {
+    for bad in [
+        "Keys",
+        "API keys",
+        "Passwords",
+        "Tokens",
+        "Allowing",
+        "Granted",
+        "Permissions",
+        "Approves",
+        "Denied",
+        "Denies",
+        "Approving",
+    ] {
+        assert!(option_refused(bad), "{bad}");
+    }
+    for fine in ["monkey", "Keyboard", "pine", "Keep it", "Pick two"] {
+        assert!(!option_refused(fine), "{fine}");
+    }
+}
+
+#[test]
+fn a_secret_in_a_camel_case_id_is_found() {
+    for id in ["apiKey", "accessToken", "passwd"] {
+        let sent = json!([{"type": "form", "submit": "Send", "fields": [{"id": id, "label": "Name", "kind": "text"}]}]);
+        assert_eq!(refused(Place::Ask, &sent)[0].2, Code::SecretField, "{id}");
+    }
+}
+
+#[test]
+fn mixed_scripts_are_only_judged_in_tappable_text() {
+    let sent = json!([{"type": "metric", "items": [{"label": "50\u{3bc}s", "value": "1", "unit": "\u{394}t"}]}]);
+    assert!(validate(Place::Page, &sent).is_ok());
+}
+
+#[test]
+fn a_lone_star_is_not_emphasis() {
+    let got = validate(
+        Place::Page,
+        &json!([{"type": "text", "md": "5 * 3 = 15, **ok** and 2 * 3 * 4"}]),
+    )
+    .expect("valid");
+    assert_eq!(got[0].fallback, "5 * 3 = 15, ok and 2 * 3 * 4");
+}
+
+#[test]
+fn oversize_input_is_cut_short() {
+    let items = vec![json!({"title": "x"}); 5000];
+    let err =
+        validate(Place::Page, &json!([{"type": "rows", "items": items}])).expect_err("too many");
+    assert_eq!(err.len(), 1);
+    // A flood of bad rows reports a bounded number of them.
+    let bad = vec![json!({"title": "x".repeat(500)}); 12];
+    let many: Vec<Value> = (0..4)
+        .map(|i| json!({"type": "rows", "id": format!("r{i}"), "items": bad}))
+        .collect();
+    assert!(
+        validate(Place::Page, &Value::Array(many))
+            .expect_err("refused")
+            .len()
+            <= 50
+    );
+}
+
+/// Every string and number of every fixture, swapped for something hostile: the answer is Ok or Err, never a panic.
+fn leaves(v: &Value, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                path.push(k.clone());
+                leaves(x, path, out);
+                path.pop();
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                path.push(i.to_string());
+                leaves(x, path, out);
+                path.pop();
+            }
+        }
+        Value::String(_) | Value::Number(_) => out.push(path.clone()),
+        _ => {}
+    }
+}
+
+fn set(v: &mut Value, path: &[String], to: Value) {
+    let Some((head, rest)) = path.split_first() else {
+        *v = to;
+        return;
+    };
+    let next = match v {
+        Value::Object(m) => m.get_mut(head),
+        Value::Array(a) => head.parse::<usize>().ok().and_then(|i| a.get_mut(i)),
+        _ => None,
+    };
+    if let Some(next) = next {
+        set(next, rest, to);
+    }
+}
+
+#[test]
+fn hostile_values_never_panic() {
+    let strings = [
+        String::new(),
+        "\u{0}".into(),
+        "x".repeat(10_000),
+        "\u{1F600}".repeat(2000),
+        "\u{1F600}".repeat(81),
+        "\u{202E}\u{0307}\u{200B}".into(),
+        "https://".into(),
+        "-".into(),
+    ];
+    let numbers = [
+        json!(i64::MIN),
+        json!(i64::MAX),
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!(u64::MAX),
+    ];
+    for (name, file) in json_files("fixtures") {
+        let p = place(file["place"].as_str().expect("place"));
+        let body = as_sent(&file["body"]);
+        let mut all = Vec::new();
+        leaves(&body, &mut Vec::new(), &mut all);
+        assert!(!all.is_empty(), "{name}");
+        for path in &all {
+            for to in strings
+                .iter()
+                .map(|s| json!(s))
+                .chain(numbers.iter().cloned())
+            {
+                let mut mutated = body.clone();
+                set(&mut mutated, path, to);
+                let _ = validate(p, &mutated);
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "url",
+      "href": "https://printer.local/a"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "href",
+      "code": "BadHref"
+    }
+  ]
+}

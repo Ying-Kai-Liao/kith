@@ -1,28 +1,108 @@
 //! How text is judged: the words it holds (after the folds that stop look-alike spelling), the characters it may not
 //! hold, and whether a label starts with an emoji. Written by hand, no regex.
+//!
+//! A word is matched by its skeleton: invisible characters and combining marks gone, fullwidth folded, lowercased,
+//! Cyrillic and Greek look-alikes written as the Latin letter they imitate, `i l 1 |` one letter and `0 o` one letter,
+//! and the ending (-s, -es, -ed, -ing, -e, -y) stemmed. The same skeleton is made of the lists, so both sides agree.
 
 use crate::r#gen::{WORDS_HOST_CARD, WORDS_REFUSED_CHARS, WORDS_SECRET};
 
-/// The words of `text`, lowercased, with zero-width and soft-hyphen characters removed, fullwidth letters folded to
-/// ASCII and curly apostrophes made straight. A word is letters, digits and `'`.
-pub fn words(text: &str) -> Vec<String> {
+/// Characters that draw nothing, or only change how their neighbours draw: they never split or join a word.
+fn invisible(u: u32) -> bool {
+    matches!(
+        u,
+        0x200B..=0x200F | 0x2060..=0x2064 | 0x206A..=0x206F | 0xFEFF | 0x00AD | 0x180E | 0x115F | 0x1160
+            | 0x3164 | 0xFFA0 | 0xFFF9..=0xFFFB | 0xE0000..=0xE007F
+            // Combining marks.
+            | 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+    )
+}
+
+/// The words of `text`: lowercased, invisible characters removed, fullwidth letters folded to ASCII and curly
+/// apostrophes made straight. A word is letters, digits, `'` and `|`. Scripts are kept as written.
+fn plain_words(text: &str) -> Vec<String> {
     let mut folded = String::with_capacity(text.len());
     for c in text.chars() {
         match u32::from(c) {
-            0x200B..=0x200F | 0x2060 | 0xFEFF | 0x00AD => {}
+            u if invisible(u) => {}
             u @ 0xFF01..=0xFF5E => folded.push(char::from_u32(u - 0xFEE0).unwrap_or(c)),
             _ if c == '\u{2019}' || c == '\u{2018}' => folded.push('\''),
             _ => folded.push(c),
         }
     }
-    folded
+    // Lowercasing can make a combining mark (İ is i and U+0307), so the marks go after it.
+    let lower: String = folded
         .to_lowercase()
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .chars()
+        .filter(|c| !invisible(u32::from(*c)))
+        .collect();
+    lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '|'))
         .map(|w| w.trim_matches('\'').to_string())
         .filter(|w| !w.is_empty())
         .collect()
 }
 
+/// A Cyrillic or Greek letter written as the Latin one it imitates.
+fn latin_of(c: char) -> char {
+    match c {
+        'а' | 'α' => 'a',
+        'е' => 'e',
+        'о' | 'ο' => 'o',
+        'р' | 'ρ' => 'p',
+        'с' => 'c',
+        'у' | 'υ' => 'y',
+        'х' | 'χ' => 'x',
+        'к' | 'κ' => 'k',
+        'і' | 'ι' | 'ӏ' => 'i',
+        'ј' => 'j',
+        'ѕ' => 's',
+        'ԁ' => 'd',
+        'һ' => 'h',
+        'ԝ' => 'w',
+        'ν' => 'v',
+        'τ' => 't',
+        _ => c,
+    }
+}
+
+/// The ending of a word taken off (the longest of ing, ed, es, s, e that leaves enough), then a final y as i.
+fn stem(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    let ends = |s: &str| word.ends_with(s);
+    // An -e needs four letters left, or "pine" would be "pin".
+    let cut = if ends("ing") && chars.len() >= 6 {
+        3
+    } else if (ends("ed") || ends("es")) && chars.len() >= 5 {
+        2
+    } else {
+        usize::from((ends("s") && chars.len() >= 4) || (ends("e") && chars.len() >= 5))
+    };
+    let mut out: String = chars[..chars.len() - cut].iter().collect();
+    if out.ends_with('y') {
+        out.pop();
+        out.push('i');
+    }
+    out
+}
+
+/// The skeleton of each word of `text`.
+pub fn words(text: &str) -> Vec<String> {
+    plain_words(text)
+        .iter()
+        .map(|w| {
+            let latin: String = w.chars().map(latin_of).collect();
+            stem(&latin)
+                .chars()
+                .map(|c| match c {
+                    'i' | '1' | '|' => 'l',
+                    '0' => 'o',
+                    c => c,
+                })
+                .collect()
+        })
+        .collect()
+}
 /// Whether any phrase of `list` appears in `text` as consecutive words.
 pub fn has_phrase(text: &str, list: &[&str]) -> bool {
     let have = words(text);
@@ -39,7 +119,21 @@ pub fn host_card(text: &str) -> bool {
 
 /// Text that asks for a secret (password, token, card number ...): no form field may.
 pub fn secret(text: &str) -> bool {
-    has_phrase(text, WORDS_SECRET)
+    has_phrase(&split_camel(text), WORDS_SECRET)
+}
+
+/// `apiKey` as `api Key`: a field id is often camelCase.
+fn split_camel(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_lower = false;
+    for c in text.chars() {
+        if prev_lower && c.is_uppercase() {
+            out.push(' ');
+        }
+        prev_lower = c.is_lowercase();
+        out.push(c);
+    }
+    out
 }
 
 /// A character the contract refuses anywhere: bidi controls and lock, key and shield emoji.
@@ -83,7 +177,7 @@ fn script(c: char) -> Option<Script> {
 
 /// A word that mixes Latin letters with Cyrillic or Greek ones: a look-alike spelling ("Аllow" with a Cyrillic A).
 pub fn mixed_script(text: &str) -> bool {
-    words(text).iter().any(|w| {
+    plain_words(text).iter().any(|w| {
         let mut seen: Option<Script> = None;
         w.chars().filter_map(script).any(|s| match seen {
             Some(first) if first != s => true,

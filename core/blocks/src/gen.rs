@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb";
+pub const CONTRACT_SHA256: &str = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e";
 
 /// Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -775,6 +775,8 @@ pub const METRIC_DELTA_MAX_CHARS: usize = 24;
 pub const METRIC_SPARK_MIN: usize = 2;
 /// `Metric.spark` max.
 pub const METRIC_SPARK_MAX: usize = 30;
+/// `Metric.spark` absMax.
+pub const METRIC_SPARK_ABS_MAX: usize = 9_007_199_254_740_991;
 /// `ChartBlock.series` min.
 pub const CHART_BLOCK_SERIES_MIN: usize = 1;
 /// `ChartBlock.series` max.
@@ -803,6 +805,8 @@ pub const CHART_BLOCK_PREFIX_MAX_CHARS: usize = 4;
 pub const CHART_BLOCK_SUFFIX_MAX_CHARS: usize = 4;
 /// `Point.x` maxChars.
 pub const POINT_X_MAX_CHARS: usize = 24;
+/// `Point.y` absMax.
+pub const POINT_Y_ABS_MAX: usize = 9_007_199_254_740_991;
 /// `Series.name` maxChars.
 pub const SERIES_NAME_MAX_CHARS: usize = 24;
 /// `ImageBlock.alt` minChars.
@@ -869,6 +873,10 @@ pub const LINK_BLOCK_HREF_MAX_CHARS: usize = 2048;
 pub const TARGET_REF_MAX_CHARS: usize = 128;
 /// `Target.href` maxChars.
 pub const TARGET_HREF_MAX_CHARS: usize = 2048;
+/// `FileRef` minChars.
+pub const FILE_REF_MIN_CHARS: usize = 8;
+/// `FileRef` maxChars.
+pub const FILE_REF_MAX_CHARS: usize = 64;
 /// `Fallback` maxChars.
 pub const FALLBACK_MAX_CHARS: usize = 1000;
 
@@ -915,10 +923,10 @@ pub const fn place_rules(place: Place) -> Option<PlaceRules> {
 
 // ---- words: only the validator judges them, so only Rust has them ----
 
-pub const WORDS_HOST_CARD: &[&str] = &["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token"];
-pub const WORDS_SECRET: &[&str] = &["password", "passcode", "pin", "key", "api key", "private key", "secret", "token", "otp", "one-time code", "verification code", "2fa", "card number", "cvv", "cvc", "security code", "seed phrase", "recovery phrase", "ssn"];
+pub const WORDS_HOST_CARD: &[&str] = &["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token", "access", "auto mode", "trust", "bypass"];
+pub const WORDS_SECRET: &[&str] = &["password", "passcode", "pin", "key", "api key", "private key", "secret", "token", "otp", "one-time code", "verification code", "2fa", "card number", "cvv", "cvc", "security code", "seed phrase", "recovery phrase", "ssn", "passphrase", "passwd", "pwd", "credential", "login", "card", "iban", "bsb", "account number", "routing number", "security question"];
 /// Characters (first, last) a label or text may not hold.
-pub const WORDS_REFUSED_CHARS: &[(char, char)] = &[('\u{1F510}', '\u{1F513}'), ('\u{1F5DD}', '\u{1F5DD}'), ('\u{1F6E1}', '\u{1F6E1}'), ('\u{202A}', '\u{202E}'), ('\u{2066}', '\u{2069}')];
+pub const WORDS_REFUSED_CHARS: &[(char, char)] = &[('\u{1F510}', '\u{1F513}'), ('\u{1F5DD}', '\u{1F5DD}'), ('\u{1F6E1}', '\u{1F6E1}'), ('\u{202A}', '\u{202E}'), ('\u{2066}', '\u{2069}'), ('\u{115F}', '\u{115F}'), ('\u{1160}', '\u{1160}'), ('\u{3164}', '\u{3164}'), ('\u{FFA0}', '\u{FFA0}'), ('\u{2061}', '\u{2064}'), ('\u{206A}', '\u{206F}'), ('\u{180E}', '\u{180E}'), ('\u{FFF9}', '\u{FFFB}'), ('\u{E0000}', '\u{E007F}'), ('\u{1D400}', '\u{1D7FF}'), ('\u{2460}', '\u{24FF}'), ('\u{1F130}', '\u{1F189}'), ('\u{1D00}', '\u{1D2B}')];
 
 /// Decodes `value` as the contract type `name`; None when the contract has no such type. For the fixtures' tests.
 pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_json::Error>> {

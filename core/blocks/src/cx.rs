@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use crate::r#gen::{BLOCK_ID_MAX_CHARS, PlaceRules, TARGET_HREF_MAX_CHARS};
+use crate::r#gen::{
+    BLOCK_ID_MAX_CHARS, FILE_REF_MAX_CHARS, FILE_REF_MIN_CHARS, PlaceRules, TARGET_HREF_MAX_CHARS,
+};
 use crate::validate::{Code, Limit, Refusal, Rules};
 use crate::words;
 
@@ -125,6 +127,9 @@ impl Cx {
     }
 
     pub fn refuse(&mut self, path: &str, code: Code, message: impl Into<String>) {
+        if self.out.len() >= REFUSALS_MAX {
+            return;
+        }
         self.out.push(Refusal {
             index: self.index,
             path: path.to_string(),
@@ -187,14 +192,6 @@ impl Cx {
                 &here,
                 Code::BadChars,
                 "bidi controls and lock, key and shield emoji are refused",
-            );
-            return None;
-        }
-        if words::mixed_script(text) {
-            self.refuse(
-                &here,
-                Code::BadChars,
-                "a word mixes Latin with Cyrillic or Greek letters",
             );
             return None;
         }
@@ -310,7 +307,8 @@ impl Cx {
         } else if items.len() > hi {
             self.refuse(&here, Code::TooMany, format!("at most {hi} items"));
         }
-        Some(items)
+        // Past the limit the rest is not looked at: one more than it allows is proof enough.
+        Some(&items[..items.len().min(hi.saturating_add(1))])
     }
 
     /// An id the host issued for a file: never a path or an address.
@@ -330,7 +328,7 @@ impl Cx {
             );
             return None;
         }
-        let ok = (FILE_MIN..=FILE_MAX).contains(&s.chars().count())
+        let ok = (FILE_REF_MIN_CHARS..=FILE_REF_MAX_CHARS).contains(&s.chars().count())
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !ok {
@@ -407,8 +405,15 @@ impl Cx {
         Some(s)
     }
 
-    pub fn host_card(&mut self, path: &str, key: &str, s: Option<&String>) {
-        if s.is_some_and(|s| words::host_card(s)) {
+    /// Text a person may tap: no look-alike spelling, and none of a host card's words.
+    pub fn tappable(&mut self, path: &str, key: &str, s: Option<&String>) {
+        if s.is_some_and(|s| words::mixed_script(s)) {
+            self.refuse(
+                &at(path, key),
+                Code::BadChars,
+                "a word mixes Latin with Cyrillic or Greek letters",
+            );
+        } else if s.is_some_and(|s| words::host_card(s)) {
             self.refuse(
                 &at(path, key),
                 Code::HostCardWords,
@@ -430,9 +435,8 @@ impl Cx {
     }
 }
 
-/// A file id's length: the host issues ids of this size (the design's `^[A-Za-z0-9_-]{8,64}$`).
-const FILE_MIN: usize = 8;
-const FILE_MAX: usize = 64;
+/// The most refusals one validation reports: a flood of them says nothing more.
+const REFUSALS_MAX: usize = 50;
 
 fn href_ok(s: &str) -> bool {
     if s.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -452,7 +456,12 @@ fn href_ok(s: &str) -> bool {
         return false;
     }
     let host = host.to_ascii_lowercase();
-    if !host.contains('.') || host == "localhost" || host.ends_with(".localhost") {
+    if !host.contains('.')
+        || host == "localhost"
+        || [".localhost", ".local", ".internal", ".lan", ".home.arpa"]
+            .iter()
+            .any(|s| host.ends_with(s))
+    {
         return false;
     }
     if !host

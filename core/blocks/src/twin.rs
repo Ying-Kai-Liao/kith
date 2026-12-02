@@ -88,7 +88,7 @@ fn cap(text: &str) -> String {
 }
 
 fn text(md: &str) -> String {
-    let mut out: String = md.replace("**", "").replace(['*', '`'], "");
+    let mut out = strip_pairs(&strip_pairs(&strip_pairs(md, "**"), "*"), "`");
     while out.contains("\n\n\n") {
         out = out.replace("\n\n\n", "\n\n");
     }
@@ -211,4 +211,36 @@ fn link(b: &LinkBlock) -> String {
         Some(l) => format!("{l}\n{address}"),
         None => address,
     }
+}
+
+/// `text` without the markers that come in pairs: one opens at a non-space and one closes after a non-space, with
+/// something between. A lone `*` ("5 * 3 = 15") stays.
+fn strip_pairs(text: &str, marker: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(marker) {
+        let after = &rest[i + marker.len()..];
+        let opens = after.chars().next().is_some_and(|c| !c.is_whitespace());
+        let close = opens
+            .then(|| {
+                after.match_indices(marker).map(|(j, _)| j).find(|&j| {
+                    j > 0
+                        && after[..j]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| !c.is_whitespace())
+                })
+            })
+            .flatten();
+        if let Some(j) = close {
+            out.push_str(&rest[..i]);
+            out.push_str(&after[..j]);
+            rest = &after[j + marker.len()..];
+        } else {
+            out.push_str(&rest[..i + marker.len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
