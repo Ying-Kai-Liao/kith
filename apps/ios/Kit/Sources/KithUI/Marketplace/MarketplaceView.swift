@@ -59,18 +59,6 @@ public struct MarketplaceView: View {
         query.isEmpty ? skills : skills.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.description.localizedCaseInsensitiveContains(query) }
     }
 
-    private var connectorCount: Int { model.installedConnectors.count }
-
-    private var connectorsLine: String {
-        guard connectorCount > 0 else { return "None yet" }
-        guard let available else { return "\(connectorCount) installed" }
-        return "\(available.reduce(0) { $0 + $1.connected.count }) across your agents"
-    }
-
-    private var skillsLine: String {
-        model.installedSkills.isEmpty ? "None yet" : "\(model.installedSkills.count) added in the app"
-    }
-
     public var body: some View {
         ZStack {
             if let route {
@@ -121,45 +109,114 @@ public struct MarketplaceView: View {
 
     // MARK: the page
 
-    /// Installed, then Add (v52). Credentials live in You › Keys and accounts; the footer says so.
+    /// The catalogue (B1): who you are on this Mac, one summary row for what is installed, search, then Agents,
+    /// Connectors and Skills to add. Keys live in You › Keys and accounts; the footer says so.
     private var page: some View {
         PageScroll {
             header
-            PageSection("Installed") {
-                PageGrid {
-                    PageRow(title: "Connectors", subtitle: connectorsLine, trailing: .chevron, open: { go(.installedConnectors) }) {
-                        TileIcon(systemName: "puzzlepiece.extension")
-                    }
-                    PageRow(title: "Skills", subtitle: skillsLine, trailing: .chevron, open: { go(.installedSkills) }) { SkillGlyph() }
-                }
-            }
-            PageSection("Add") {
-                PageGrid {
-                    PageRow(title: "Agents", subtitle: "Claude Code, Codex", trailing: .chevron, open: { go(.agents) }) {
-                        if let builder = model.bots.values.first(where: { $0.hqAgent == "builder" }) {
-                            CharacterAvatar(bot: builder, size: 46, animated: false)
-                        } else {
-                            TileIcon(systemName: "person.crop.circle")
-                        }
-                    }
-                    // Composio's apps are under Connectors, where its key is set up too.
-                    PageRow(title: "Connectors", subtitle: "Notion, GitHub, Gmail", trailing: .chevron, open: { go(.connectors) }) {
-                        TileIcon(systemName: "plus")
-                    }
-                    PageRow(title: "Skills", subtitle: "", trailing: .chevron, open: { go(.skills) }) { SkillGlyph() }
-                    PageRow(title: "Make your own", subtitle: "", trailing: .chevron, open: { go(.make) }) {
-                        TileIcon(systemName: "square.and.pencil")
-                    }
-                }
-            }
+            installedSummary
+            searchField
+            catalogue
             if let error { PageErrorLine(error) }
-            PageFooter("Credentials moved to Keys and accounts.")
+            PageFooter("Connectors come from Kith's list and the MCP registry. Their keys are kept in Keys and accounts.")
         }
         .overlay(alignment: .topTrailing) {
             // dismissModal slides the sheet away; clearing the binding would cut it off.
             IconButton("Close", systemImage: "xmark") { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .padding(8)
+        }
+    }
+
+    /// "5 installed · Connectors and skills", with the first logos stacked; opens Installed.
+    private var installedSummary: some View {
+        let count = model.installedConnectors.count + model.installedSkills.count
+        return Button { go(.installedConnectors) } label: {
+            HStack(spacing: 12) {
+                HStack(spacing: -8) {
+                    ForEach(model.installedConnectors.prefix(3)) { c in
+                        Group {
+                            if c.kind == "composio" {
+                                AppLogo(url: c.logo, name: c.name, size: 24)
+                            } else {
+                                ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 24)
+                            }
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: 24 * 0.26, style: .continuous).stroke(Palette.background, lineWidth: 2))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("\(count) installed").font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
+                    Text("Connectors and skills").font(.caption).foregroundStyle(Palette.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(PageRowPressStyle())
+        .accessibilityLabel("\(count) installed, connectors and skills")
+    }
+
+    /// Searching shows every match; browsing shows a few of each with See all.
+    private var preview: Int { query.isEmpty ? 4 : .max }
+
+    @ViewBuilder private var catalogue: some View {
+        if !agents.isEmpty {
+            PageSection("Agents", accessory: { if query.isEmpty { PageSeeAll { go(.agents) } } }) {
+                PageCardCarousel {
+                    ForEach(agents.prefix(query.isEmpty ? 6 : agentLimit)) { b in
+                        AgentCard(backend: b, width: PageLayout.carouselCardWidth) { agent = b }
+                    }
+                }
+            }
+        }
+        PageSection("Connectors", accessory: { if query.isEmpty { PageSeeAll { go(.connectors) } } }) {
+            if loadingConnectors {
+                PageSkeleton(rows: 3)
+            } else if connectors.isEmpty {
+                PageEmptyLine(query.isEmpty ? "Couldn't load connectors." : "No connectors match “\(query)”.")
+            } else {
+                PageGrid {
+                    ForEach(connectors.visible.prefix(preview)) { c in connectorRow(c) }
+                }
+            }
+        }
+        PageSection("Skills", accessory: { if query.isEmpty { PageSeeAll { go(.skills) } } }) {
+            if loadingSkills {
+                PageSkeleton(rows: 2)
+            } else if shownSkills.isEmpty {
+                PageEmptyLine(query.isEmpty ? "Couldn't load skills." : "No skills match “\(query)”.")
+            } else {
+                PageGrid {
+                    ForEach(shownSkills.prefix(query.isEmpty ? 3 : .max)) { s in skillRow(s) }
+                }
+            }
+        }
+        if query.isEmpty {
+            PageGrid {
+                PageRow(title: "Make your own", subtitle: "A connector or a skill", trailing: .chevron, open: { go(.make) }) {
+                    TileIcon(systemName: "square.and.pencil")
+                }
+            }
+        }
+    }
+
+    private func connectorRow(_ c: MarketConnector) -> some View {
+        PageRow(title: c.title, subtitle: MarketText.oneLine(c.description ?? c.name),
+                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c })) {
+            ServiceLogo(website: c.website, name: c.title, registryName: c.name)
+        }
+    }
+
+    private func skillRow(_ s: MarketSkill) -> some View {
+        let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
+        return PageRow(title: s.name, subtitle: MarketText.oneLine(s.description),
+                       trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }),
+                       open: { viewingSkill = SkillRef(s, installed: added) }) {
+            SkillGlyph()
         }
     }
 
@@ -186,9 +243,9 @@ public struct MarketplaceView: View {
         Group {
             switch route {
             case .installedConnectors:
-                InstalledView(focus: .connectors) { go(nil) }
+                InstalledView(focus: .all) { go(nil) }
             case .installedSkills:
-                InstalledView(focus: .skills) { go(nil) }
+                InstalledView(focus: .all) { go(nil) }
             case .agents:
                 addPage("Agents") { agentsContent }
             case .connectors:
@@ -248,12 +305,7 @@ public struct MarketplaceView: View {
                 PageEmptyLine(query.isEmpty ? "Couldn't load connectors." : "No connectors match “\(query)”.")
             } else {
                 PageGrid {
-                    ForEach(connectors.visible) { c in
-                        PageRow(title: c.title, subtitle: c.description ?? c.name,
-                                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c })) {
-                            ServiceLogo(website: c.website, name: c.title, registryName: c.name)
-                        }
-                    }
+                    ForEach(connectors.visible) { c in connectorRow(c) }
                 }
                 if connectors.hasHiddenItems || connectorCursor != nil {
                     Button(loadingMore ? "Loading…" : "Load more connectors") { Task { await loadMoreConnectors() } }
@@ -275,14 +327,7 @@ public struct MarketplaceView: View {
                 PageEmptyLine(query.isEmpty ? "Couldn't load skills." : "No skills match “\(query)”.")
             } else {
                 PageGrid {
-                    ForEach(shownSkills) { s in
-                        let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
-                        PageRow(title: s.name, subtitle: s.description,
-                                trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }),
-                                open: { viewingSkill = SkillRef(s, installed: added) }) {
-                            SkillGlyph()
-                        }
-                    }
+                    ForEach(shownSkills) { s in skillRow(s) }
                 }
             }
         }
@@ -313,7 +358,7 @@ public struct MarketplaceView: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondary)
-            TextField("Search", text: $search)
+            TextField("Search agents, connectors and skills", text: $search)
                 .textFieldStyle(.plain)
                 .plainTextInput()
                 .onSubmit { searchToken += 1; Task { await loadConnectors() } }

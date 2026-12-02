@@ -18,7 +18,7 @@ enum ConnectorsDemo {
          {"id":"slack","name":"Slack","description":"Channels and messages","registryName":"com.slack/mcp","kind":"remote","url":"https://api.example.com/mcp",
           "keys":["Authorization"],"keyStatus":[{"name":"Authorization","set":true,"op":true}],"auth":"none"},
          {"id":"linear","name":"Linear","description":"Issues and projects","registryName":"app.linear/mcp","kind":"remote",
-          "keys":[],"keyStatus":[],"auth":"signedIn"},
+          "keys":[],"keyStatus":[],"auth":"signedOut"},
          {"id":"files","name":"Files","description":"Local files","kind":"local","command":"npx",
           "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"}]
         """) ?? []
@@ -27,7 +27,7 @@ enum ConnectorsDemo {
     static var available: [KithAvailableConnector] {
         [KithAvailableConnector(name: "notion", display: "Notion", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "slack", display: "Slack", connected: ["coder"]),
-         KithAvailableConnector(name: "linear", display: "Linear", auth: "signedIn", connected: ["designer"]),
+         KithAvailableConnector(name: "linear", display: "Linear", auth: "signedOut", connected: ["designer"]),
          KithAvailableConnector(name: "files", display: "Files", connected: [])]
     }
 
@@ -35,6 +35,11 @@ enum ConnectorsDemo {
         decode("""
         [{"id":"pdf","name":"pdf","description":"Read and fill PDF files","source":"anthropics/skills","path":"/skills/pdf"}]
         """) ?? []
+    }
+
+    static var modelAccounts: [HarnessAccount] {
+        [HarnessAccount(id: "claude", harness: "claude", windows: [.init(name: "seven_day", percent: 38)]),
+         HarnessAccount(id: "codex", harness: "codex")]
     }
 
     static var composio: ComposioStatus? { decode(#"{"configured":true,"keyUrl":"https://platform.composio.dev"}"#) }

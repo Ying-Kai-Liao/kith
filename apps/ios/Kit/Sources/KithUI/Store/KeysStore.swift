@@ -16,6 +16,8 @@ public final class KeysStore {
     public internal(set) var available: [KithAvailableConnector]?
     /// Whether 1Password is connected; nil until read.
     public internal(set) var onePassword: Bool?
+    /// The Claude and Codex accounts agents run on (the host's `accounts` method); nil until read or on a host without it.
+    public internal(set) var modelAccounts: [HarnessAccount]?
     /// The Composio key's state (held by Kith itself); nil until read.
     public internal(set) var composio: ComposioStatus?
     /// Connector changes on their way ("<id>/<agent>" for a disconnect, "<id>:<key>" for a delete), so a double tap does nothing.
@@ -29,7 +31,8 @@ public final class KeysStore {
 
     /// Installed connectors that have keys. A Composio app has none: Composio's own key is the one row for them all.
     public var connectorRows: [InstalledConnector] {
-        store.installedConnectors.filter { $0.kind != "composio" && !$0.keyList.isEmpty }
+        store.installedConnectors.filter { $0.kind != "composio" && (!$0.keyList.isEmpty || $0.needsSignIn) }
+            .sorted { $0.needsSignIn && !$1.needsSignIn }
     }
 
     public func connector(_ id: String) -> InstalledConnector? { store.installedConnectors.first { $0.id == id } }
@@ -72,6 +75,7 @@ public final class KeysStore {
                     available = ConnectorsDemo.available
                     onePassword = true
                     composio = ConnectorsDemo.composio
+                    modelAccounts = ConnectorsDemo.modelAccounts
                 }
             }
             loaded = true
@@ -90,6 +94,7 @@ public final class KeysStore {
             if let rows = try? await client.kithConnectorsAvailable() { available = rows }
             if let status = try? await client.credentialStatus() { onePassword = status.onePasswordConnected }
             if let status = try? await client.composioStatus() { composio = status }
+            if let rows = try? await client.accounts() { modelAccounts = rows.accounts }
         }
         await plugins
         loaded = true
