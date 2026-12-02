@@ -47,7 +47,15 @@ public enum WorkDemo {
         let store = WorkStore(host: { host })
         let bots = Dictionary(uniqueKeysWithValues: FeedDemo.bots.map { ($0.id, $0) })
         // Otto is on the tide table now, Mira on the gallery grid: their rows get the live line.
-        return WorkSource(id: "demo", hostName: "Studio Mac", work: store, bots: { bots }, live: { ["w1": ["otto"], "w5": ["mira"]] })
+        // `-kithDemoScreens asks-work`: the strip over the same three invented asks as the Feed demo.
+        var asks: FeedAskSource?
+        if DemoScreens.name == "asks-work" {
+            let parts = FeedDemo.make()
+            for entry in FeedDemo.asks() { parts.feed.askEvent(entry) }
+            asks = parts.asks
+        }
+        return WorkSource(id: "demo", hostName: "Studio Mac", work: store, bots: { bots }, live: { ["w1": ["otto"], "w5": ["mira"]] },
+                          askSource: asks)
     }
 }
 

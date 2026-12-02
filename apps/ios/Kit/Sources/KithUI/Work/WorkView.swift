@@ -14,7 +14,7 @@ public struct WorkView: View {
     @State private var askSheet: AskSheetRequest?
 
     /// The asks of the computers Work reads from; the demo has no store, so no strip.
-    private var askSources: [FeedAskSource] { sources.compactMap(\.store).map { FeedAskSource(store: $0) } }
+    private var askSources: [FeedAskSource] { sources.compactMap { $0.askSource ?? $0.store.map { FeedAskSource(store: $0) } } }
 
     public init(sources: [WorkSource]) {
         self.sources = sources

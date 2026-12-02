@@ -73,6 +73,12 @@ public struct FeedView: View {
             for member in invited { group.addTask { await member.loadMember() } }
         }
         firstLoadDone = true
+        #if DEBUG
+        // `-kithDemoScreens asks-sheet` / `asks-key`: the sheet open on the Command card, or on the Key card.
+        if let name = DemoScreens.name, name == "asks-sheet" || name == "asks-key", askSheet == nil {
+            askSheet = AskSheetRequest(entryId: name == "asks-key" ? "ask-3" : "ask-1")
+        }
+        #endif
     }
 
     @ViewBuilder
