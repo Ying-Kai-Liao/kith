@@ -103,6 +103,7 @@ components:
 > Boards named below but not copied (`agent-sheet.png`, `call-dark.png`, `call.png`, `home-v3.png`, `home-v4.png`, `mac-call.png`, `mac-main.png`, `mac-settings.png`, `rooms.png`, `settings.png`) stay in the designer's folder. The sky images are in the apps (iOS `Sky.xcassets`, desktop `renderer/assets/sky`).
 > The text below is verbatim, including its mentions of the previous design by its old name.
 > 2026-11-30: designer added the Page style section here and in the source; the source and this copy have drifted since 1 Nov, so re-copy section by section, not wholesale.
+> 2026-12-02: designer added the Blocks section (docs/plans/dynamic-ui.md P1) and reworded the host-builds-every-card rule in Reply cards, Don'ts and Open; the board is `docs/design/mocks/blocks.jpg`.
 > Terminal threads (continue anywhere): ~/Workspace/design/kith/app-style/continue-anywhere/spec.md. Feature mapping and build order: `feature-inventory.md`.
 
 # Design System: Kith app
@@ -252,10 +253,13 @@ Board: `docs/design/mocks/context3.png` (B).
 An agent's question as buttons, tinted with that agent's colours; permission prompts use the same card (Allow /
 Deny / Always). Free text still works in the chat box. Answerable without opening the chat.
 ### Reply cards
-Agents talk in text and use their tools as usual; when the answer is really a plan, a result, a choice, a number, a
-form, or something only you can give, the host builds one card from this **closed set** out of what it already knows
-and the app draws it natively (KithUI on iPhone and Mac; agents send nothing new and never draw a card, a new card is
-a design decision). At most one card per reply. Boards: `docs/design/mocks/replies.jpg`,
+Agents talk in text and use their tools as usual; when the answer is really a result, a choice, a number, a form, or
+something only you can give, the host builds one card from this **closed set** out of what it already knows and the
+app draws it natively (KithUI on iPhone and Mac; agents never draw a card, and a new card is a design decision). At
+most one card per reply. **Blocks are the exception** (2026-12-02, Kai: "YES"): a template's flow fills blocks with
+data through `kith page fill`, and Kith draws them (see Blocks). The agent picks values, never a look. The host-only
+cards below (Approval, Access, Key, Command, Draft) stay host-built, and no block may copy them. The Plan card is
+dropped (no steps); the other cards map onto blocks as Blocks lists. Boards: `docs/design/mocks/replies.jpg`,
 `docs/design/mocks/access.jpg`; generators `replies_gen.py`, `access_gen.py`. Kai kept every card on both boards (2026-10-24).
 - **One colour rule:** tinted in the agent's pair at low strength (the decision card's tint) = it waits on you; panel
   grey `#F6F6FA` = it is reporting. Inside a card: white groups (radius 12, hairline `#ECEDF2` rows), ink primary
@@ -521,6 +525,181 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
 6. **Feed:** does not adopt it (conflict 4).
 7. **Extensions itself:** iPhone gutter 44 → 20.
 
+## Blocks
+Added 2026-12-02 by designer, for `docs/plans/dynamic-ui.md` (Kai approved it 2026-12-02). Blocks are the parts a
+project page is built from. A template picks the blocks for each section (up to 4), its flow and script fill the block's fields through
+`kith page fill`, and Kith draws it natively (KithUI on iPhone, the React renderer on Mac and web). The agent supplies
+values, never a look. Board: `docs/design/mocks/blocks.jpg` (each block in each place, the states, dark, AX3, the
+fallback); source `~/Workspace/design/kith/dynamic-ui/gen.py`. The drawn project pages:
+https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (`gen2.py`). Fields and closed lists live in
+`serve/contract/blocks/contract.json`: on a field the contract wins, on a look this section wins.
+
+### What a block is
+- Data, never code: a `type`, an `id` (stable in its section; the same `id` again updates the block in place), the
+  type's fields, and a required `fallback` (plain text, always written by the host from the fields; an agent's own fallback is replaced). `alt`
+  is required on `image` and `chart`.
+- The host adds `agent`, `topic`, `updated` and `answered`. An agent can't set them.
+- Flat, one level: a section holds blocks, blocks never hold blocks. Items inside `rows`, `facts`, `choice` and `form`
+  are fields, not blocks.
+- **Tones**, where a block lists them: `neutral` (default), `good` (positive), `bad` (negative), `waiting` (the 7 pt
+  ink dot). `good` and `bad` always come with a word or a sign (+, −, a check); colour is never the only signal.
+- **Colour comes from roles:** ink, muted, line, panel, positive, negative, and on asks the author agent's pair, which
+  the host applies. A block carries no colour, so dark mode is the same roles (Colors).
+
+### The ten blocks
+- **text** (words): `md` with paragraphs, bold, italic, inline code and one level of bullets (links go in a `link` block). No headings: the section
+  has the title. `body` in Body; `note` in `.footnote`, muted. Past 600 characters it folds to its first lines +
+  "more · N lines".
+- **rows** (a short list: what's in a release, bookings, applications): 1-12 items of `lead`, `title`, `sub`?,
+  `trail`?, `tone`?, `open`?.
+  - On a page: no container, rows at least 46 pt, 9 vertical padding, no side padding (rows align with the section
+    title), a hairline between rows and none above the first or below the last.
+  - Lead kinds: `none`, `icon`, `face`, `logo`, `thumb`, `time`, `letter`. `face` is an agent's or a person's picture
+    (no tile); `logo` is a service logo (`ServiceLogo`); `thumb` is a host file (radius 8); `icon` is a symbol from the
+    closed list on a panel tile (radius 8, the symbol 15 medium, muted); `letter` is one character on the same tile
+    (Inter 700, muted: a company with no logo); `time` is JetBrains Mono 12, muted, in a column sized to the longest
+    time (min 52). Lead 28 pt, 12 from the text, top-aligned with the title.
+  - Title `.subheadline` semibold, ink, one line. Sub `.footnote` muted, up to two lines. Trail `.caption` tertiary,
+    on the right, top-aligned, in the tone's colour when it has one.
+  - A row with `open` is a button with the pressed fill (Page style, Row).
+  - Six rows show; then the section title's right side reads "12 ›" and opens the rest.
+- **facts** (label and value pairs; the Info card): 1-8 items of `label`, `value`, `tone`?. The Info card's group as
+  it ships (Reply cards, Info): a white (night) group, radius 12, a 1 pt line ring because it sits on white, rows at
+  least 38 pt, padding 10 / 10, hairlines between rows. The label column fits the longest label (min 52, max 40% of the
+  width), 12 gap. Label `.footnote` muted; value `.footnote` medium ink with tabular figures; a `good` or `bad` value
+  in positive or negative (the value is already words). A pair with no label spans both columns.
+- **metric** (one to three numbers): 1-3 items of `label`, `value`, `unit`?, `delta`?, `tone`?, `spark`? (at most 30
+  points). Equal cells side by side, 8 apart, each a panel fill, radius 14, padding 10 / 11. Label `.caption` muted;
+  value `.title3` semibold ink with monospaced digits; delta `.caption2` in the tone's colour with its sign
+  ("+$17 today"); spark an 18 pt high, 2 pt ink line, no axes, no dots. Never a dashboard: three numbers is the most.
+- **chart** (a trend or a comparison a number can't carry): `kind`, `series[]` (1-2 of `name`, `points[]`, whole
+  numbers), `prefix`?, `suffix`?, `decimals`? (0-2), `alt`. An optional one-line heading above it in `.caption` muted
+  ("Spend by agent · December").
+  - `bars`: up to 7 horizontal bars, one per line, 7 apart: label column 72, the bar, value column 44 right-aligned.
+    Bars 8 pt high, radius 4, ink on a panel track. Label and value `.footnote` (value medium, tabular).
+  - `line`: up to 60 points, 160 pt high on a page. Series 1 ink 2 pt, series 2 muted 2 pt dashed. Axis labels
+    `.caption2` tertiary; one baseline hairline, no grid.
+  - No pie, stacked, area or dual axis.
+- **image** (one picture or a video poster): `file` (a host file, never a URL), `alt`, `caption`?, `ratio` (`wide`
+  16:9, `square` 1:1, `tall` 4:5), `video`? (its duration). The column's full width, radius 14, a panel fill while it
+  loads. A video gets a 40 pt play disc in the centre (ink at 45%, white `play.fill`) and its duration bottom right
+  (`.caption2` semibold white on ink at 50%, radius 6, 8 from the corner). Caption `.footnote` muted, 6 under it.
+- **choice** (a question only the person can answer): `ask`?, `options[]` (2-4 of `{id, label, line?}`), `multi`?,
+  `until`?.
+  - It is the tinted decision card (Decision card; Reply cards' one colour rule): the author agent's pair at low
+    strength, applied by the host, on the same surface as the shipped decision card.
+  - Header: the agent's face (22) + the ask in `.subheadline` semibold, ink. An optional line under it in `.footnote`
+    muted.
+  - Options stacked, 6 apart, each at least 44 pt, radius 12, white (night) with a 1 pt border; label `.subheadline`
+    medium. An option with a `line` shows it under the label in `.caption` muted.
+  - **All options look the same.** No option is primary, ink or tinted, so an agent can't steer the answer by
+    emphasis. A picked option gets a 1.5 pt ink border and semibold until the card folds.
+  - Only in the `ask` place, at most one per container, and last.
+- **form** (a few things at once): `fields[]` (1-6 of `label`, `kind` = text | number | date | time | toggle | pickOne,
+  `value`?, `options`?) and `submit` (a verb). On the same tinted surface, the Reply cards Form layout: a white group,
+  radius 12, rows at least 42 pt, label 52 `.footnote` muted, value `.subheadline` medium, chevron or up-down in faint.
+  Then two buttons 10 under it, equal width, 40 high: `submit` primary (ink) and "Not now" secondary. Stock controls
+  for editing. Never a password, key or secret field: those go only through the Key card.
+- **progress** (how far an outcome has got): `done`, `total`, `label`. One line: the label in `.subheadline` semibold
+  on the left, "14 of 16 merged" in JetBrains Mono `.caption` tertiary on the right. Under it, 6 apart, a 4 pt bar,
+  radius 2, ink on a line track. It counts things done for the person; never tool steps, step lists or a percent of
+  thinking.
+- **link** (somewhere else in Kith or on the web): `to` (topic | project | page | agent | person | file | url), `ref` or
+  `href`, `label`?.
+  - A topic, project, agent or person is a chip: panel fill, radius 9, padding 5 / 9, a 13 pt symbol, `.caption`
+    medium muted with the name in semibold ink ("from **Migrations run once**").
+  - A page, file or url is a row: a 1 pt line ring, radius 12, padding 8 / 10, a 40 pt thumbnail (radius 8) or a `doc`
+    tile, the title in `.subheadline` semibold, the domain in `.footnote` secondary ink (`#3A3D45`), and
+    `arrow.up.right` (11, faint) on the right, never a boxed arrow.
+  - The host resolves each target for the viewer and drops one she can't reach; nothing shows greyed out. `https` only.
+
+Old cards map onto blocks: Info → `facts`, News → `rows`, Numbers → `metric` + `chart`, Options and Decision →
+`choice`, Form → `form`, Result → `rows`, or `link` + `facts`. The Plan card is gone (no steps, 2026-11-29).
+
+### Where blocks go
+- **Glance** (Work): under a project's title, whose right side reads its kind + chevron ("Release ›", opening the
+  project page). The template's `glance` place: up to 4 blocks, read-only; a `metric` there holds at most 2 items, and
+  only `metric` or `progress` blocks go there. Then the project's topic rows. A project with no template keeps its
+  topic rows only.
+- **Page section** (a project page): Page style. Section title `.headline`, 12 to its content, sections 28 apart, no
+  container, gutter 20 on iPhone. A section holds up to 4 blocks, 10 apart. Up to 20 blocks across the page. No
+  `choice` or `form` in a section. The title's right side carries the source (the filling agent's face 16 + "as of
+  9:12" in `.caption` tertiary) or a count + chevron.
+- **Waiting on you** (the template's `ask` place, fixed, top of a project page): holds `choice` and `form` blocks, 8
+  apart, ranked by the host. The Work list shows the same asks as Your turn rows, never as cards.
+- **Later** (drawn on the board, not built): chat and room (text + up to 3 blocks, at most one `choice` or `form`,
+  last; blocks sit under the bubble at the column's width, 9 apart) and Feed (one attachment: `image`, `metric`,
+  `chart`, `rows` with 3 shown, `choice` or `link`; never `form`, `facts` or `progress`, so Feed stays posts).
+
+### States
+- **Loading:** a skeleton shaped like the block (Page style, Loading), only while the host fetches a file or a
+  section's first data. An agent at work is never a block state.
+- **Update:** a block resent with the same `id` replaces the old one, and changed values crossfade (`Motion.fade`,
+  120 ms). No new message, no "updated" row.
+- **Empty:** the section's `empty` sentence in `.footnote` muted ("No applications yet."), or the section is left out.
+- **Fails checks, or a type this app doesn't know:** the block's `fallback`, drawn as `text` body, with no warning. An
+  unknown block with options still shows them numbered, and a typed reply answers it.
+- **Couldn't refresh:** the last good blocks stay, with one line under them in `.footnote` muted with
+  `arrow.clockwise`: "Couldn't refresh · 2h ago". Tapping it retries (44 pt target).
+- **Stale:** past the section's `fresh_for`, its right side reads "as of 9:40". Nothing is dimmed or greyed.
+- **Answered:** `choice` and `form` fold to one pill (card-folded): a positive check, "You picked **Ship tonight**",
+  the time. The answer goes into the topic as the person's own message.
+- **Expired:** past `until`, or replaced by a newer block with the same `id`: the pill reads "No longer needed · 9:41",
+  with no check.
+- **Missing image:** a panel tile at the block's ratio, the `photo` symbol in faint, and the `alt` in `.caption` muted.
+- **New section:** a "New" tag beside its title (`.caption2` semibold, white on ink, radius 6) until the person leaves
+  the page.
+
+### Accessibility
+- Text styles everywhere, so Dynamic Type works. No fixed sizes in a renderer.
+- At accessibility sizes (AX1 and up): `rows` move `trail` under the title, `facts` put the label above the value,
+  `metric` cells stack one per line, and `chart` draws as `facts` (label, value).
+- VoiceOver:
+  - `rows`: one element per row ("title, sub, trail"); a row with `open` is a button.
+  - `facts`: "label, value". `metric`: "label, value, delta", with the sparkline hidden.
+  - `chart`: an `AXChartDescriptor` on iPhone, a table with the `alt` as its caption on desktop.
+  - `image`: its `alt`; a video's play disc is a labelled button.
+  - `choice`: each option is a button, and the fold is announced. `form`: stock controls.
+  - `progress`: the value "14 of 16 merged". `link`: the link trait, with a label that names where it goes.
+- Every target is at least 44 pt. With Reduce Motion the crossfade stays and nothing moves.
+
+### What a block may not control
+- **Look:** font, size, weight, colour (no hex, no tint: the host adds the author's pair to asks), padding, alignment,
+  width, height, position, order inside a section, radius, animation, or which option stands out.
+- **Content outside its fields:** icons off the closed list, emoji as icons, raw HTML, scripts, expressions or
+  conditions, remote URLs (images come only as host files), and deep links outside `link`'s targets.
+- **What the host owns:** the author (face, name), Waiting on you and Your turn and their rank, Feed order,
+  notification loudness, badges and counts, the page frame, and section order (that is the person's).
+- **Host-only cards.** Approval, Access, Key, Command and Draft stay host-built (Reply cards) and are never blocks:
+  they carry a grant, a secret, a command on the Mac, or a send as you. No block may say Allow / Deny / Always allow,
+  show a lock, shield or key, ask for a secret, or show a command to run. The icon list leaves those symbols out, and
+  the host refuses a `choice` whose words copy a host card. The cards that change a page (Make template, Add to page)
+  are host-drawn too.
+
+### Renderer tokens
+One metrics type per app holds the literal values below (iOS `BlockMetrics` in `KithUI/Blocks/`, desktop
+`--kith-block-*` in `renderer/blocks/blocks.css`), so nothing is typed twice. Desktop sizes are the iOS defaults
+times `var(--scale)`.
+
+| Block | Type | Spacing, sizes | Radius | Colours (iOS `Palette.` / desktop `--kith-`) |
+|---|---|---|---|---|
+| Section frame | title `.headline`; source `.caption` | title → content 12; sections 28; blocks 10; source face 16; gutter 20 (44 at ≥ 700) | none | title `ink`; source `tertiary` / `muted` |
+| text | Body; note `.footnote` | fold past 600 chars | none | `ink`; note `muted` |
+| rows | title `.subheadline` semibold; sub `.footnote`; trail `.caption`; time lead mono 12; letter lead Inter 700 13 | min row height **46**; padding 9 v (`KithSpacing.rowV`), 0 h; lead 28, gap 12; time column min 52; 6 shown | lead tile and thumbnail 8; pressed fill 16 (Page style) | title `ink`; sub `muted`; trail `tertiary` / `muted`, or the tone; tile `panel`; hairline `line` |
+| facts | label `.footnote`; value `.footnote` medium, tabular | row min 38; padding 10/10; label column 52 to 40%; gap 12 | 12 | group `background` / `ground` + 1 pt `line` ring; label `muted`; value `ink`, `positive` or `negative` |
+| metric | label `.caption`; value `.title3` semibold, monospaced digits; delta `.caption2` | cells 8 apart; padding 10/11; spark 18 high, 2 pt | 14 (`card-report`) | cell `panel`; value `ink`; delta `positive` / `negative` / `tertiary`; spark `ink` |
+| chart | heading `.caption`; labels and values `.footnote`; axis `.caption2` | bars: columns 72 / flex / 44, gap 8, 7 apart, bar 8 high; line: 160 high | bar 4 | bar `ink` on `panel`; series 2 `muted` dashed; baseline `line` |
+| image | caption `.footnote`; duration `.caption2` semibold | play disc 40; duration inset 8; caption +6 | 14; duration 6 | placeholder `panel`; disc `ink` 45%; duration chip `ink` 50%, white text; missing: symbol `faint` / new `--kith-faint` |
+| choice | ask `.subheadline` semibold; line `.footnote`; option `.subheadline` medium, its line `.caption` | surface padding 14; face 22; options 6 apart, min 44, 13 side padding | surface `KithRadius.card` 18; option 12 | surface: iOS `DecisionCard` tint (`AgentTint.resolve(agent)`, `tint.b.opacity(0.32)`), desktop `.kc-decision.asking` + `pairStyle(pairOf(...))`; option `background` / `ground` with 1 pt `border` / new `--kith-border` (#E7E8EE / #2C303A); picked 1.5 pt `ink` |
+| form | label `.footnote`; value `.subheadline` medium; buttons `.subheadline` semibold | rows min 42; label 52; buttons 40 high, 10 below the group, 8 apart | group 12; buttons 12 (`button-primary`) | same surface as choice; group `background`; chevron `faint`; submit `ink` with `background` text; Not now `background` + `border` |
+| progress | label `.subheadline` semibold; count mono `.caption` | bar 4 high, 6 under the label | 2 | bar `ink` on `line`; count `tertiary` / `muted` |
+| link (chip) | `.caption` medium; name semibold | padding 5/9; symbol 13 | 9 | `panel`; text `muted`; name `ink` |
+| link (row) | title `.subheadline` semibold; domain `.footnote` | padding 8/10; thumbnail 40; arrow 11 | ring 12; thumbnail 8 | 1 pt `line` ring; domain `ink2` / new `--kith-ink2` (#3A3D45 / #D5D9E0); arrow `faint` |
+| Folded pill | `.footnote`; bold part semibold | padding 6/11 (`card-folded`) | `KithRadius.chip` | `panel`; check `positive`; text `muted`, bold part `ink` |
+| Couldn't refresh, empty, "as of" | `.footnote` / `.caption` | 44 pt tap target on retry | none | `muted` / `tertiary`; never dimmed |
+| New tag | `.caption2` semibold | padding 2/6 | 6 | `background` text on `ink` |
+| Motion | | update crossfade `Motion.fade` 120 ms; fold `Motion.layout`; press `Motion.press` + `PressScale`; skeleton pulse 0.9 s via `phaseAnimator` / `TimelineView`, never `.repeatForever` | | |
+
 ## Do's and Don'ts
 ### Do:
 - Keep the bottom to the chat box (+ attach, field, mic).
@@ -536,12 +715,15 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
 - Floating bots or decorative motion on home.
 - Emoji or Unicode glyphs as icons.
 - Secrets in a chat, a card the agent can read, or a text twin; keys go only through the Key card's secure field.
-- Cards an agent composes itself, or more than one card per reply.
+- Blocks an agent styles itself (an agent fills a block's fields; Kith picks every look), a block that copies a
+  host-only card (Allow / Deny, a lock or key, a secret field, a command to run), or more than one host card per reply.
 - A topic per message, or topics inside topics.
 - An always-on context ring or percent on lists, top bars or Board.
 
 ## Open
-- Reply cards need backend. The host builds every card; agents send nothing new (no card block, no PROTOCOL rule).
+- Reply cards need backend. The host builds every reply card and every host-only card. Blocks are the one thing runs
+  send, as data through `kith page fill` into a template's slots (Blocks; settled with Kai 2026-12-02); chat, room and
+  Feed blocks wait for the Later phase of `docs/plans/dynamic-ui.md`.
   Report cards: code projectors for known tools (routines, message_bot, plan, send_file), then Jev (pick-only model:
   it picks the type and which strings fill each slot, never writes a word) sorting other tool results and finished
   replies into report cards, behind one owner opt-in. Asking cards (Options, Form, Approval, Access, Key, Command)
