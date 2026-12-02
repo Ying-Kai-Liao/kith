@@ -69,7 +69,7 @@ async fn the_card_is_in_the_room_and_the_owners_feed_never_in_the_agents_chat() 
         "nothing in the agent's chat"
     );
     assert_eq!(all[0].data["approver"], "owner");
-    assert!(all[0].data["detail"].as_str().unwrap().contains("$5 a month"), "the amount is on the card");
+    assert!(all[0].data["detail"].as_str().unwrap().contains("$10 a month"), "the amount is on the card");
     let asks = call(&r, "feedAsks", json!({})).await.unwrap();
     assert_eq!(asks["asks"].as_array().unwrap().len(), 1, "Your turn shows it");
     assert!(room_hold::held_for(&r.hub.store.entry(&m).unwrap(), &coder.id), "the agent never shows the message");

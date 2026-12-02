@@ -272,11 +272,11 @@ mod tests {
         let room: BotConfig =
             serde_json::from_value(json!({"id": "room-1", "name": "5 Dec demo", "backend": "group", "cwd": "/tmp"}))
                 .unwrap();
-        let c = card(&room.id, "coder", "Jasmine", "jas", &room, "bot-coder", 3, &["m1".into()], 5.0);
+        let c = card(&room.id, "coder", "Jasmine", "jas", &room, "bot-coder", 3, &["m1".into()], 10.0);
         assert_eq!(c["author"], "room-1", "never the owner's chat with the agent");
         assert_eq!(c["approver"], "owner");
         assert_eq!(c["title"], "Jasmine asks coder in 5 Dec demo");
-        assert!(c["detail"].as_str().unwrap().contains("$5 a month"), "the amount is on the card");
+        assert!(c["detail"].as_str().unwrap().contains("$10 a month"), "the amount is on the card");
         assert_eq!(
             ids_of(&Entry {
                 id: "e".into(),

@@ -32,7 +32,7 @@ impl Standing {
 }
 
 /// The monthly dollars an allow carries when the owner has set none for her on the agent: small and fixed, never unlimited.
-pub const FALLBACK_BUDGET: f64 = 5.0;
+pub const FALLBACK_BUDGET: f64 = 10.0;
 
 /// `person`'s standing for `agent` in `room`; `None` when they are refused (revoked, held, a bot, not asked in time) or
 /// the core is not the authority (kith-auth's file has no room rows, so only a given agent counts there).
