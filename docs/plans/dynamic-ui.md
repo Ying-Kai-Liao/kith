@@ -4,7 +4,7 @@ Status: **proposed** (2026-12-02), awaiting Kai's approval. Design only: no code
 Drawn design: https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (source `~/Workspace/design/kith/dynamic-ui/gen2.py`).
 Inputs: the designer's templates and blocks (2026-12-02), the architect's templates placement (2026-12-02, code read at
 origin/main 7c2d16b47). This version replaces the first draft of #1520 (blocks agents compose per message, a personal
-shaped Work page); that draft's pieces that still apply are kept, the rest moved to Later or dropped (section 6).
+shaped Work page); that draft's pieces that still apply are kept, the rest moved to Later or dropped (section 7).
 
 ## Kai's words
 
@@ -32,7 +32,7 @@ instructions) and a **script** (a deterministic step that needs no model) fill i
 - Blocks join a new contract (`serve/contract/blocks/`), so iOS, desktop and web draw the same blocks. The CLI and
   core stay the authority.
 - The designer owns the block set and the styling. A template chooses blocks and slots; an agent fills values.
-- Build order: P1 to P5 below. Chat and Feed blocks, and the personal Work page, are later (section 6).
+- Build order: P1 to P5 below. Chat and Feed blocks, and the personal Work page, are later (section 7).
 
 **Rules for every phase:**
 - No mock content outside `#if DEBUG`. Fixtures and gallery screens are debug-only.
@@ -58,7 +58,7 @@ instructions) and a **script** (a deterministic step that needs no model) fill i
   Kai: "YES". Host-only cards (Approval, Access, Key, Command, Draft) stay host-built, and a block may never copy
   them. The designer edits DESIGN.md in phase P1.
 - settles 2026-12-02: one layout per Mac now, open to one shared later. Kai: "one layout per max, but will move to one
-  shared in future". See 4.1 for what keeps it open.
+  shared in future". See 5.1 for what keeps it open.
 - settles 2026-12-02: the preview is a Kith-drawn host card. Kai: "kith draw it". Every change (a new kind, a binding,
   a section) shows a card Kith draws from the template's samples, with real host sections. An agent cannot make or copy
   the card.
