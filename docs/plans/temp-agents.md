@@ -13,7 +13,8 @@ rebuild agent, which is a temp agent? and could eb reserved or deleted?" Then: "
 
 ## Visuals
 
-Visuals: <artifact link to come>
+Visuals: https://claude.ai/artifact/8p87gNhSZJNvEvJbCzfvqX (private; create, working project page, done Keep / Delete /
+Make permanent, archived list, reopen)
 
 ## 1. The idea
 
