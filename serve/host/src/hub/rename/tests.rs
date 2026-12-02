@@ -149,7 +149,8 @@ async fn the_apps_see_the_folded_bot_as_gone_and_the_owners_as_one_chat() {
     assert_eq!(state(OWNER_OLD)["deleted"], false);
     assert_eq!(state(OWNER_OLD)["hqAgent"], "whos-kai");
     // An app can't bring it back.
-    hub.update_bot(&json!({"id": OWNER_FRESH, "hidden": false, "mergedInto": null})).unwrap();
+    // (No actor runs in this rig, so the call may fail after it saved; the row is what counts.)
+    drop(hub.update_bot(&json!({"id": OWNER_FRESH, "hidden": false, "mergedInto": null})));
     let folded = hub.store.bot(OWNER_FRESH).unwrap().unwrap();
     assert!(folded.config.hidden && folded.config.merged_into.as_deref() == Some(OWNER_OLD));
 }

@@ -60,9 +60,15 @@ impl Hub {
             let outcome = {
                 let rec = rec.clone();
                 tokio::task::spawn_blocking(move || {
-                    let busy = |id: &str| {
-                        hub.store.bot(id).ok().flatten().is_some_and(|r| !hub.working_lanes(&r.config).is_empty())
-                    };
+                    // Read before the apply takes the database: the closure runs inside it and must not ask the store.
+                    let configs: std::collections::BTreeMap<String, _> = hub
+                        .store
+                        .bots()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|r| (r.config.id.clone(), r.config))
+                        .collect();
+                    let busy = |id: &str| configs.get(id).is_some_and(|c| !hub.working_lanes(c).is_empty());
                     hub.store.apply_agent_rename(&rec, homes.as_ref(), &busy)
                 })
                 .await??
