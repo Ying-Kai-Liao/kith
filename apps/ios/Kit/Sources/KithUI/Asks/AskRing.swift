@@ -13,11 +13,11 @@ struct AskRing: View {
     var body: some View {
         if !cards.isEmpty {
             let inset: CGFloat = size >= 44 ? 3 : 2
-            let line: CGFloat = size >= 44 ? 2.5 : 2
+            let line: CGFloat = size >= 44 ? 3 : 2
             FeedFace(bot: face, agent: faceName, size: size)
                 .padding(inset)
                 .background { AskArcs(cards: cards, line: line) }
-                .overlay(alignment: .topTrailing) { CountBadge(cards.count).offset(x: 6, y: -6) }
+                .overlay(alignment: .topLeading) { CountBadge(cards.count).offset(x: -4, y: -6) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(AskQueue.headline(cards.count))
                 .accessibilityAddTraits(.isButton)
