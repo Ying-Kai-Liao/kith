@@ -472,7 +472,7 @@ Dropped from the first draft: per-person panels in serve.db and `panel_put` (sec
 by project); free sections an agent composes by asking (sections come from a kind or a proposal against one); the
 fenced-text question; `pageShare`.
 
-## 8. Settled decisions (were open)
+## 8. Open decisions
 
 - settles 2026-12-02: move `people.projects` from serve.db into the core authority before shared pages (P4), so revoke, undo and
   rename treat it like grants. (rec: yes. Today it is the only reach list outside the core. Kai's leaning: yes.) Kai: "approve" (took the recommendation).
@@ -494,4 +494,4 @@ fenced-text question; `pageShare`.
 - settles 2026-12-02: the model's name and place. (rec: `verification/project-page/ProjectPage.tla`; the architect's name has no
   file at main.) Approved with the plan (Kai: "approve"), as recommended.
 
-No open decisions remain.
+All of the above were settled on 2026-12-02; no open decisions remain.
