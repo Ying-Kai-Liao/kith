@@ -13,9 +13,9 @@ use std::collections::HashMap;
 
 /// What counts as the owner having written: a line from the app or the terminal.
 const KAI: &str = "e.kind = 'user' AND json_extract(e.data, '$.prompter.kind') IN ('app', 'terminal')";
-/// Chats that belong in Work: alive and not an invitee's.
-const LIVE: &str =
-    "b.deleted = 0 AND json_extract(b.config, '$.person') IS NULL AND json_extract(b.config, '$.mergedInto') IS NULL";
+/// Chats that belong in Work: alive and not an invitee's. A room's topics are not here yet: they are a person's Work
+/// (`memberWork`), and the owner's rows for them need the room's own turn rules first (architect 2026-12-03).
+const LIVE: &str = "b.deleted = 0 AND COALESCE(json_extract(b.config, '$.kind'), 'agent') <> 'group' AND json_extract(b.config, '$.person') IS NULL AND json_extract(b.config, '$.mergedInto') IS NULL";
 
 /// One root topic and what its entries add up to.
 #[derive(Clone, Debug)]
