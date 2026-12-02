@@ -202,15 +202,15 @@ impl Store {
 }
 
 impl Store {
-    /// What [`Self::apply_agent_rename`] would do, run on a copy of this database made in `dir` (and removed again): the
-    /// real code on the real rows, so the answer is the apply's own, and nothing here is written. No turn is in flight
-    /// on a copy.
+    /// [`Self::preview_agent_rename_at`] for an open store (the tests').
+    #[cfg(test)]
     pub fn preview_agent_rename(&self, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
         let c = self.db.locked();
         preview(&c, rec, homes, dir)
     }
 
-    /// [`Self::preview_agent_rename`] for the database file at `db`, read-only: for `kith rename --dry-run`, which runs
+    /// What [`Self::apply_agent_rename`] would do, run on a copy of the database file at `db` (made in `dir`, removed again):
+    /// the real code on the real rows, read-only, so nothing is written. Used for `kith rename --dry-run`, which runs
     /// beside a host that may be writing to it.
     pub fn preview_agent_rename_at(db: &Path, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
         let c = Connection::open_with_flags(
