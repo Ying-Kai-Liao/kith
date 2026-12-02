@@ -1433,6 +1433,15 @@ def op_ref_ok(ref):
             and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in ref))
 
 
+def refuse_closing(view, profile):
+    """A connector being removed, or an account being deleted, takes no new key: refused before any Keychain item is
+    written, so a purge never misses one. A close landing between this read and the write is still possible; the core's
+    secretSet refuses it, and its items are then left for the owner's `connector purge` run again."""
+    svc = profile.partition('/')[0]
+    if svc in (view.get('closing_services') or {}) or profile in (view.get('closing_profiles') or {}):
+        die(f'{profile} is being removed: nothing is set on it (try again once it is gone)')
+
+
 def cmd_set_op(profile, var, ref):
     """set <profile> VAR --op op://vault/item/field: records the 1Password reference. A pointer, not a value: nothing goes
     to the Keychain. A variable that was a Keychain one leaves its item until the account is deleted."""
@@ -1452,6 +1461,7 @@ def record_op(profile, svc, names, ops, grant_agent):
         probe_core()
         view = core_tables()
         once_owner_only(view)
+        refuse_closing(view, profile)
         _, inc = account_kc(profile, view)
         set_in_core(profile, names, grant_agent, inc, ops)
         return
@@ -1472,6 +1482,7 @@ def cmd_set(profile, var):
         probe_core()   # before the prompt and the Keychain: no daemon, or not switched, is exit 3 with nothing stored
         view = core_tables()
         once_owner_only(view)   # a guest's MCP server runs outside the box: the file's permissions stood in
+        refuse_closing(view, profile)
     value = getpass.getpass(f'{profile} {var}: ')
     if not value:
         die('nothing entered; unchanged')
@@ -1524,6 +1535,7 @@ def cmd_set_stdin(profile, grant_agent):
         probe_core()   # before any Keychain item is written: no daemon, or not switched, is exit 3 with nothing stored
         view = core_tables()
         once_owner_only(view)   # a guest's MCP server runs outside the box: the file's permissions stood in
+        refuse_closing(view, profile)
     kc, inc = account_kc(profile, view)
     for var, value in values.items():
         if var not in ops and not keychain_put(kc, var, value):
@@ -1934,11 +1946,27 @@ def connector_accounts(auth, svc):
     return [p for p in sorted(auth['profiles']) if p.startswith(svc + '/')]
 
 
+def connector_closable(auth, svc):
+    """Only a host connector (a file in this Mac's services folder with a `connector` block that is not Composio's) is
+    closed, since nothing reopens a closed service: not `github`, not `composio-<toolkit>`. One already closing may be
+    closed again, so a remove that crashed after its service file went finishes on the next run."""
+    if svc in (auth.get('closing_services') or {}):
+        return True
+    f = mac_services() / f'{svc}.json'
+    try:
+        conn = json.loads(f.read_text()).get('connector')
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(conn, dict) and conn.get('kind') != 'composio' and not svc.startswith('composio-')
+
+
 def close_connector(svc):
     """Step 1: the connector is marked as being removed and every grant of it goes, in one step (the core's R-live): after
     this a connect, a set or a re-point of it is refused. Asking again changes nothing. On auth.json (no core) there is no
     mark: the grants go, and nothing keeps a late connect out."""
     auth, in_core = load_for_write()
+    if not connector_closable(auth, svc):
+        die(f'{svc} is not a connector of this Mac: nothing was closed (a close is never undone)', 1)
     if in_core:
         ans = core_write('people.secretClose', {'service': svc})
         marked = ans.get('accounts')

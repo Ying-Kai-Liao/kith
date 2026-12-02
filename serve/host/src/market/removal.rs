@@ -5,7 +5,7 @@
 //! connect, a `set` or a re-point that arrives later is refused, which also closes F3's late-connect residual; (2) `purge`:
 //! each account's own Keychain items go; (3) `drop`: the accounts' references go; (4) the tombstone and the row (vault,
 //! catalog, mirror). The mark is never reopened for a tombstoned id, and a removed id is never used again (`connector_id`),
-//! which is what the model relies on.
+//! which is what the model relies on. `people.secretReopen` is never called for a tombstoned id.
 //!
 //! Every step is safe to repeat. A crash between steps leaves a connector that nobody holds and that can't be connected,
 //! still listed; the next remove runs all four again and finishes. A step that fails (the core is down, the Keychain
