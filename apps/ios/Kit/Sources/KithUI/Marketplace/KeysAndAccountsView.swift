@@ -21,6 +21,7 @@ public struct KeysAndAccountsView: View {
     @State private var deleting: KeyDelete?
     @State private var replacing: InstalledConnector?
     @State private var composio = false
+    @Environment(\.dismissModal) private var dismiss
 
     public init(keys: KeysStore, hostName: String, route: KeysRoute? = nil) {
         self.keys = keys
@@ -84,8 +85,13 @@ public struct KeysAndAccountsView: View {
 
     private var page: some View {
         VStack(spacing: 0) {
-            ModalHeader("Keys and accounts")
             PageScroll {
+                // Same header as Extensions: title, the Mac's name, the close button alone top-right.
+                IdentityHeader(name: "Keys and accounts") {
+                    ComputerBadge(keys.store.computer, size: 32)
+                } context: {
+                    PageContextLine(hostName)
+                }
                 if let error = keys.error { PageErrorLine("Couldn't reach \(hostName): \(error)" + (keys.loaded && !keys.keys.isEmpty ? " This list may be old." : "")) }
                 PageSection("Keys") {
                     if !keys.loaded {
@@ -95,9 +101,9 @@ public struct KeysAndAccountsView: View {
                     } else {
                         PageGrid {
                             ForEach(keys.groups, id: \.service) { group in
-                                PageRow(title: group.service.capitalized, subtitle: serviceLine(group.keys), trailing: .chevron,
+                                PageRow(title: KeysStore.serviceName(group.service), subtitle: serviceLine(group.keys), trailing: .chevron,
                                         open: { go(.service(group.service)) }) {
-                                    ServiceLogo(website: nil, name: group.service.capitalized)
+                                    ServiceLogo(website: nil, site: KeysStore.serviceSite(group.service), name: KeysStore.serviceName(group.service))
                                 }
                             }
                             ForEach(keys.connectorRows) { c in
@@ -123,6 +129,11 @@ public struct KeysAndAccountsView: View {
                 }
             }
             .refreshable { await keys.load() }
+            .overlay(alignment: .topTrailing) {
+                IconButton("Close", systemImage: "xmark") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .padding(8)
+            }
         }
     }
 
@@ -140,7 +151,8 @@ public struct KeysAndAccountsView: View {
     }
 
     private func serviceLine(_ accounts: [KeyRecord]) -> String {
-        if accounts.count > 1 { return "\(accounts.count) accounts · " + accounts.map(\.account).joined(separator: ", ") }
+        // Accounts only: a count and a list overflow one line on a phone.
+        if accounts.count > 1 { return accounts.map(\.account).joined(separator: ", ") }
         // v52 writes the agents' own ids, comma separated.
         let who = accounts.first?.agents ?? []
         return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
@@ -171,7 +183,7 @@ public struct KeysAndAccountsView: View {
 
     private func serviceDetail(_ service: String) -> some View {
         let accounts = keys.groups.first { $0.service == service }?.keys ?? []
-        return subpage(service.capitalized) {
+        return subpage(KeysStore.serviceName(service)) {
             if accounts.isEmpty { PageEmptyLine("This key is gone.") }
             ForEach(accounts) { key in
                 PageSection(accounts.count > 1 ? key.account : "Who holds it") {
@@ -179,7 +191,7 @@ public struct KeysAndAccountsView: View {
                     if key.agents.isEmpty { PageEmptyLine("No agent has it.") }
                     PageGrid {
                         ForEach(key.agents, id: \.self) { agent in
-                            PageRow(title: agent, subtitle: "Uses it when you allow a task",
+                            PageRow(title: agent, subtitle: "When you allow a task",
                                     trailing: keys.removing.contains(key.profile + "/" + agent) ? .busy : .text("Remove"),
                                     open: { removing = KeyRemoval(key: key, agent: agent) }) { face(agent) }
                         }
@@ -208,7 +220,7 @@ public struct KeysAndAccountsView: View {
                         if who.isEmpty { PageEmptyLine("No agent uses it yet.") }
                         PageGrid {
                             ForEach(who, id: \.self) { agent in
-                                PageRow(title: agent, subtitle: "Uses it when you allow a task",
+                                PageRow(title: agent, subtitle: "When you allow a task",
                                         trailing: keys.busy.contains(c.id + "/" + agent) ? .busy : .text("Remove"),
                                         open: { disconnecting = Disconnect(connector: c, agent: agent) }) { face(agent) }
                             }

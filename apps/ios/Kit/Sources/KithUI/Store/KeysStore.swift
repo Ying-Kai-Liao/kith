@@ -44,6 +44,17 @@ public final class KeysStore {
         available.map { $0.holders(of: connector).map(displayName) }
     }
 
+    /// A service's own spelling; plain capitalising gives "Github".
+    public static func serviceName(_ service: String) -> String {
+        let known = ["github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "aws": "AWS"]
+        return known[service.lowercased()] ?? service.capitalized
+    }
+
+    /// The domain for a service's logo, where it isn't just `<service>.com`.
+    public static func serviceSite(_ service: String) -> String? {
+        ["github": "github.com", "stripe": "stripe.com", "gitlab": "gitlab.com", "openai": "openai.com"][service.lowercased()]
+    }
+
     /// The row's sub-line: the agents connected, or "Not in use".
     public func line(for connector: String) -> String {
         guard let who = available?.holders(of: connector) else { return "Connector" }

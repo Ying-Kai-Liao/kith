@@ -60,7 +60,7 @@ struct InstalledView: View {
         var parts: [String] = []
         if c.auth == "signedOut" { parts.append("Signed out") } else if c.auth == "signedIn" { parts.append("Signed in") }
         if let who = users(of: c.id) {
-            parts.append(who.isEmpty ? "No agent uses it yet" : "Used by " + who.formatted(.list(type: .and)))
+            parts.append(who.isEmpty ? "Not in use" : who.joined(separator: ", "))
         }
         return parts.isEmpty ? (c.command ?? c.url ?? c.description) : parts.joined(separator: " · ")
     }
