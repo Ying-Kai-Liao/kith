@@ -15,10 +15,10 @@ public enum WorkDemo {
 
     static func topic(_ id: String, _ title: String, _ project: WorkProject?, _ agents: [String], ask: String? = nil,
                       kind: WorkTopic.Kind = .thread, messages: Int = 8, minutes: Int64,
-                      stops: [WorkTopic.Stop] = []) -> WorkTopic {
+                      stops: [WorkTopic.Stop] = [], writes: Int = 2) -> WorkTopic {
         WorkTopic(id: id, kind: kind, title: title, project: project, agents: agents,
                   ask: ask.map { .init(text: $0, entryId: "e-\(id)", chat: agents.last ?? "mira") },
-                  kaiCount: 2, msgCount: messages, stops: stops, updatedAt: now - minutes * 60_000)
+                  kaiCount: writes, msgCount: messages, stops: stops, updatedAt: now - minutes * 60_000)
     }
 
     public static func answer() -> WorkAnswer {
@@ -29,6 +29,8 @@ public enum WorkDemo {
                       stops: [.init(n: 1, state: "merged"), .init(n: 2, state: "open")]),
                 topic("w3", "Ferry times", harbour, ["juno"], messages: 5, minutes: 6_000),
                 topic("w4", "Footer rename", harbour, ["otto"], messages: 3, minutes: 3_000),
+                // An agent-only topic: nobody wrote in it, and it is listed all the same.
+                topic("w7", "Nightly archive", harbour, ["otto"], kind: .schedule, messages: 9, minutes: 90, writes: 0),
             ]),
             .init(project: site, topics: [
                 topic("w5", "Gallery grid", site, ["mira"], minutes: 20),
@@ -36,7 +38,7 @@ public enum WorkDemo {
             .init(project: nil, topics: [
                 topic("w6", "Launch reel", nil, ["juno"], ask: "Lo-fi or acoustic?", messages: 4, minutes: 12),
             ]),
-        ], counts: WorkCounts(agentRunsWithoutYou: 23, smallChats: 9), rev: 1)
+        ], counts: WorkCounts(smallChats: 9), rev: 1)
     }
 
     @MainActor
@@ -44,14 +46,15 @@ public enum WorkDemo {
         let host = WorkDemoHost()
         let store = WorkStore(host: { host })
         let bots = Dictionary(uniqueKeysWithValues: FeedDemo.bots.map { ($0.id, $0) })
-        return WorkSource(id: "demo", hostName: "Studio Mac", work: store, bots: { bots })
+        // Otto is on the tide table now, Mira on the gallery grid: their rows get the live line.
+        return WorkSource(id: "demo", hostName: "Studio Mac", work: store, bots: { bots }, live: { ["w1": ["otto"], "w5": ["mira"]] })
     }
 }
 
 private struct WorkPreviewHost: View {
     let source = WorkDemo.make()
     var body: some View {
-        NavigationStack { WorkView(sources: [source]) { _, _, _ in } }
+        NavigationStack { WorkView(sources: [source]) }
     }
 }
 

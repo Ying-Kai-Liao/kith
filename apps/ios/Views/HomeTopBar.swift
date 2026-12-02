@@ -236,14 +236,17 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name == "work"
+        DemoScreens.name == "work" || DemoScreens.name == "work-project"
         #else
         false
         #endif
     }
 
+    /// The pushed pages: `-kithDemoScreens work-project` starts on a project's page.
+    @State private var path = NavigationPath()
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack(alignment: .top) {
                 SkyBackground(.home)
                 if Self.isDemo {
@@ -251,11 +254,7 @@ struct HomeWorkStack: View {
                     WorkDemoScreen()
                     #endif
                 } else {
-                    WorkView(stores: ownedStores) { computer, chat, entry in
-                        guard let store = accounts.store(for: computer) else { return }
-                        store.focusEntry = entry.map { .init(chat: chat, entry: $0) }
-                        app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
-                    }
+                    WorkView(stores: ownedStores)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -264,6 +263,11 @@ struct HomeWorkStack: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .tint(Palette.text)
+        #if DEBUG
+        .task {
+            if DemoScreens.name == "work-project" { path.append(WorkProjectRoute(projectId: "harbour")) }
+        }
+        #endif
     }
 }
 
@@ -271,6 +275,6 @@ struct HomeWorkStack: View {
 /// `-kithDemoScreens work`: Work over invented items.
 private struct WorkDemoScreen: View {
     @State private var source = WorkDemo.make()
-    var body: some View { WorkView(sources: [source]) { _, _, _ in } }
+    var body: some View { WorkView(sources: [source]) }
 }
 #endif

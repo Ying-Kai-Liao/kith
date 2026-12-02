@@ -40,6 +40,8 @@ struct ConversationList: View {
     /// Letting go of a full pull past the top: the force refresh, its indicator held until it returns.
     var refresh: (() async -> Void)?
     @State private var pull = PullToRefresh()
+    /// The reader is more than a screen above the newest message: only then does the jump arrow show (designer, #1474).
+    @State private var farFromEnd = false
     /// The safe area (under the bars, above the composer and the keyboard) and the whole screen.
     @State private var safeFrame = CGRect.zero
     @State private var fullFrame = CGRect.zero
@@ -52,7 +54,7 @@ struct ConversationList: View {
             .ignoresSafeArea()
             // The list itself stays inside the safe area (so its rows never see one) and
             // reaches out past it.
-            ConversationCollection(rows: rows, following: $following, onUserScroll: onUserScroll, keepPlace: keepPlace, onPinch: onPinch, focus: focus, focused: focused, nearTop: nearTop, refresh: refresh, pull: pull,
+            ConversationCollection(rows: rows, following: $following, farFromEnd: $farFromEnd, onUserScroll: onUserScroll, keepPlace: keepPlace, onPinch: onPinch, focus: focus, focused: focused, nearTop: nearTop, refresh: refresh, pull: pull,
                                    outsets: UIEdgeInsets(top: max(0, safeFrame.minY - fullFrame.minY), left: 0,
                                                          bottom: max(0, fullFrame.maxY - safeFrame.maxY), right: 0))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { safeFrame = $0 }
@@ -61,7 +63,7 @@ struct ConversationList: View {
             if refresh != nil { PullIndicator(pull: pull).padding(.top, 8) }
         }
         .overlay(alignment: .bottom) {
-            JumpToLatest(visible: !following && !rows.isEmpty) { following = true }
+            JumpToLatest(visible: !following && farFromEnd && !rows.isEmpty) { following = true }
         }
     }
 }
@@ -69,6 +71,7 @@ struct ConversationList: View {
 private struct ConversationCollection: UIViewRepresentable {
     let rows: [ConversationRow]
     @Binding var following: Bool
+    @Binding var farFromEnd: Bool
     let onUserScroll: (() -> Void)?
     let keepPlace: Int
     let onPinch: ((CGFloat) -> GistSetting.Pinch)?
@@ -334,6 +337,8 @@ private struct ConversationCollection: UIViewRepresentable {
             let y = scrollView.contentOffset.y
             defer { lastOffset = y }
             trackPull(scrollView)
+            let far = view.endOffset - y > scrollView.bounds.height
+            if far != parent?.farFromEnd { DispatchQueue.main.async { [weak self] in self?.parent?.farFromEnd = far } }
             // Only the reader's own scrolling changes following; layout never does.
             guard scrollView.isTracking || scrollView.isDecelerating else { return }
             setFollowing(view.followingAfterScroll(from: lastOffset))
@@ -510,7 +515,7 @@ struct JumpToLatest: View {
                     .frosted(in: Circle())
                     .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
                     .help("Jump to latest")
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }

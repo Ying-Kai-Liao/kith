@@ -77,9 +77,8 @@ public struct WorkProjectPage: Sendable, Hashable {
 
 /// Home's footer: what the host left out, summed over every computer.
 public struct WorkNotShown: Sendable, Hashable {
-    public var agentRuns: Int
     public var smallChats: Int
-    public var isEmpty: Bool { agentRuns == 0 && smallChats == 0 }
+    public var isEmpty: Bool { smallChats == 0 }
 }
 
 /// Merges every computer's Work into Home's sections and the project pages. Pure, so it is tested without a screen.
@@ -127,10 +126,9 @@ public enum WorkBoard {
         }
     }
 
-    /// "Not shown": every computer's agent runs without you and small chats; nil when both are zero.
+    /// "Not shown": every computer's small chats; nil when there are none. Agent-only topics are listed, not counted.
     public static func notShown(_ snapshots: [WorkSnapshot]) -> WorkNotShown? {
-        let n = WorkNotShown(agentRuns: snapshots.reduce(0) { $0 + $1.counts.agentRunsWithoutYou },
-                             smallChats: snapshots.reduce(0) { $0 + $1.counts.smallChats })
+        let n = WorkNotShown(smallChats: snapshots.reduce(0) { $0 + $1.counts.smallChats })
         return n.isEmpty ? nil : n
     }
 

@@ -42,8 +42,8 @@ public enum DemoScreens {
     /// The `botguest-*` demos: Rex (Sam's Grok bot) asked "personal"; its chat row and one conversation, shaped like a real host's.
     public static let botGuestChatId = "personal"
     public static let botGuestRoot = "bg-root"
-    /// The bot the `chat` demo opens. The `fold` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
-    public static var chatBotId: String { name == "fold" ? "folder" : "coder" }
+    /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
+    public static var chatBotId: String { name == "mainchat" ? "folder" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
@@ -173,7 +173,11 @@ extension AccountStore {
                           {"id":"codex","name":"Codex","windows":[{"id":"primary","label":"5-hour","percent":27,"resetsAt":\(now + 5_400_000)}],
                            "source":"sessions","updatedAt":\(now - 600_000)}]}
             """.utf8)) { store.usage = usage }
-        seedChat(store, now: now)
+        if DemoTopics.seeds(DemoScreens.name) {
+            DemoTopics.seed(store, now: now)
+        } else {
+            seedChat(store, now: now)
+        }
         seedBoard(store, now: now)
         seedRoom(store, now: now)
         if DemoScreens.name?.hasPrefix("bots-") == true || DemoScreens.name?.hasPrefix("botguest") == true {
@@ -398,7 +402,7 @@ extension AccountStore {
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
                     "options": DemoScreens.name?.hasPrefix("chatbugs") == true
                         ? [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
-                           ["optionId": "o2", "name": "Always allow in personal", "kind": "allow_always"],
+                           ["optionId": "o2", "name": "Always allow in Coder", "kind": "allow_always"],
                            ["optionId": "o4", "name": "Yes, and use auto mode", "kind": "allow_always"],
                            ["optionId": "o3", "name": "Deny", "kind": "reject_once"]]
                         : [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
@@ -413,7 +417,7 @@ extension AccountStore {
             func remembered(_ tool: String, ago: Int64) -> Entry? {
                 entry("permission", ago: ago, data: [
                     "title": tool, "toolKind": "execute", "status": "answered", "selected": "o2",
-                    "outcome": "Allowed, and remembered for personal: \(tool)",
+                    "outcome": "Allowed, and remembered for coder: \(tool)",
                     "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
                                 ["optionId": "o2", "name": "Always allow", "kind": "allow_always"]],
                 ])
@@ -425,7 +429,7 @@ extension AccountStore {
             let replies = (1...(scroll ? 14 : 1)).compactMap { reply(nil, ago: Int64(4 - $0 / 5), "Line \($0): the quick brown fox jumps over the lazy dog while the build runs.") }
             list += folded + replies
             if scroll, replies.count > 4 { store.focusEntry = BotStore.FocusEntry(chat: id, entry: replies[3].id) }
-            store.setComposerDraft("Queue a message for personal", for: id)
+            store.setComposerDraft("Queue a message for Coder", for: id)
         }
         if DemoScreens.name == "news" {
             // The News card with real links, for the link-pictures shots (the simulator fetches their pictures).
@@ -444,46 +448,6 @@ extension AccountStore {
                 "tail": "Want the long read summarised?", "rows": rows,
             ]]
             list = [entry("agent", ago: 1, data: ["text": "Morning brief: five items.", "final": true, "richCard": card])].compactMap { $0 }
-            threads = [:]
-        }
-        if DemoScreens.name == "fold" {
-            // The 1:1 fold: a run a manager started, a routine's run, an ask inside a run, then the owner's own turn.
-            func prompted(_ text: String, ago: Int64, _ kind: String, _ name: String? = nil) -> Entry? {
-                var prompter: [String: Any] = ["kind": kind]
-                if let name { prompter["name"] = name }
-                return entry("user", ago: ago, data: ["text": text, "prompter": prompter])
-            }
-            func said(_ text: String, ago: Int64, _ kind: String = "app") -> Entry? { prompted(text, ago: ago, kind) }
-            let longAsk = "Can you look at the nightly job? It failed twice this week.\nThe first time was Tuesday, the second was last night.\n"
-                + "I think it is the cache key.\nIf it is, change it and rerun.\nIf not, tell me what you found."
-            let longReply = "The cache key was the problem. Here is what I changed.\n\n- the key now includes the lockfile hash\n"
-                + "- the restore step runs before the build\n- I reran it and it passed\n\nOne more thing: the job also keeps a stale copy."
-            let answered = entry("permission", ago: 68, data: [
-                "title": "cargo test -p kith-host", "toolKind": "execute", "status": "answered", "selected": "o1",
-                "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
-                            ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
-            ])
-            let exchange = entry("notice", ago: 36, data: [
-                "text": "Messaged Dex: ping\nReply from Dex:\nok", "heading": "Messaged Dex: ping", "style": "info", "status": "completed",
-                "delegationId": "dg1", "sourceBotId": id, "targetBotId": "coder",
-                "botMessage": ["sourceBotId": id, "targetBotId": "coder", "text": "ping", "reply": "ok"],
-            ])
-            list = [
-                said(longAsk, ago: 70), reply(nil, ago: 69, longReply), answered,
-                said("ls the repo from the terminal", ago: 66, "terminal"), reply(nil, ago: 65, "Done."),
-                prompted("Add a test for the sweep", ago: 60, "manager"), reply(nil, ago: 58, "Test added."),
-                prompted("[kith wake run-7] CI passed", ago: 57, "manager"),
-                prompted("Run it", ago: 56, "manager"), reply(nil, ago: 54, "Passed: 12 tests."),
-                prompted("Draft the daily digest", ago: 40, "schedule", "daily digest"), reply(nil, ago: 38, "Digest drafted."),
-                exchange,
-                prompted("Review the draft", ago: 30, "agent", "writer"), reply(nil, ago: 28, "Two small edits."),
-                entry("permission", ago: 27, data: [
-                    "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
-                    "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
-                                ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
-                ]),
-                prompted("Thanks, ship it", ago: 5, "app"), reply(nil, ago: 4, "Shipped."),
-            ].compactMap { $0 }
             threads = [:]
         }
         store.entries[id] = list

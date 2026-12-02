@@ -69,13 +69,15 @@ public struct WorkTopic: Decodable, Sendable, Hashable, Identifiable {
     public var threadCount: Int
     public var stops: [Stop]
     public var updatedAt: Int64
+    /// The first sentence of the newest agent message, for the row's one line; empty from an older host.
+    public var lastLine: String
 
     public var isYourTurn: Bool { ask != nil }
     public var merged: Int { stops.filter { $0.state == "merged" }.count }
 
     public init(id: String, kind: Kind = .thread, title: String, project: WorkProject? = nil, agents: [String] = [],
                 ask: Ask? = nil, staleAsk: String? = nil, kaiCount: Int = 0, msgCount: Int = 0, threadCount: Int = 1,
-                stops: [Stop] = [], updatedAt: Int64 = 0) {
+                stops: [Stop] = [], updatedAt: Int64 = 0, lastLine: String = "") {
         self.id = id
         self.kind = kind
         self.title = title
@@ -88,10 +90,11 @@ public struct WorkTopic: Decodable, Sendable, Hashable, Identifiable {
         self.threadCount = threadCount
         self.stops = stops
         self.updatedAt = updatedAt
+        self.lastLine = lastLine
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, project, agents, ask, staleAsk, kaiCount, msgCount, threadCount, stops, updatedAt
+        case id, kind, title, project, agents, ask, staleAsk, kaiCount, msgCount, threadCount, stops, updatedAt, lastLine
     }
 
     /// Tolerant: a missing optional is nil or zero, an unknown kind is a thread.
@@ -109,10 +112,12 @@ public struct WorkTopic: Decodable, Sendable, Hashable, Identifiable {
         threadCount = (try? c.decodeIfPresent(Int.self, forKey: .threadCount)) ?? 1
         stops = (try? c.decodeIfPresent([Stop].self, forKey: .stops)) ?? []
         updatedAt = (try? c.decodeIfPresent(Int64.self, forKey: .updatedAt)) ?? 0
+        lastLine = (try? c.decodeIfPresent(String.self, forKey: .lastLine)) ?? ""
     }
 }
 
-/// What the host did not list: agent runs Kai never wrote in, and small chats.
+/// What the host did not list: small chats. `agentRunsWithoutYou` is always 0 now (agent-only topics are listed); it
+/// stays decodable for older hosts, and no screen shows it.
 public struct WorkCounts: Decodable, Sendable, Hashable {
     public var agentRunsWithoutYou: Int
     public var smallChats: Int

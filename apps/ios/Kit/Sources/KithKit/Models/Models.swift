@@ -129,8 +129,13 @@ public struct Entry: Codable, Identifiable, Hashable, Sendable {
     public var data: EntryData
     public var createdAt: Int64
     public var updatedAt: Int64
+    /// The topic the host filed it under (owner's agent chats); nil on older entries, small talk and a member's view.
+    public var topicId: String?
+    /// The host says it belongs in a room, not in the main chat (host #1488). Nil from an older host: not aside.
+    public var aside: Bool?
 
-    public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: String, turn: Int64, data: EntryData, createdAt: Int64, updatedAt: Int64) {
+    public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: String, turn: Int64, data: EntryData, createdAt: Int64, updatedAt: Int64,
+                topicId: String? = nil, aside: Bool? = nil) {
         self.id = id
         self.seq = seq
         self.botId = botId
@@ -141,6 +146,8 @@ public struct Entry: Codable, Identifiable, Hashable, Sendable {
         self.data = data
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.topicId = topicId
+        self.aside = aside
     }
 
     /// Chat-visible (Grok Bot model): user messages, final replies, approval cards, notices. Of memory and context,

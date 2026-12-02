@@ -8,16 +8,24 @@ public struct WorkSource: Identifiable {
     let hostName: String
     let work: WorkStore
     let bots: () -> [String: Bot]
+    /// The computer's store: its rooms open on it. Nil for the demo, which has no rooms to open.
+    let store: BotStore?
+    /// Topic id to the agents working in it now, for the live line.
+    let live: () -> [String: [String]]
 
-    public init(id: ComputerID, hostName: String, work: WorkStore, bots: @escaping () -> [String: Bot] = { [:] }) {
+    public init(id: ComputerID, hostName: String, work: WorkStore, bots: @escaping () -> [String: Bot] = { [:] },
+                store: BotStore? = nil, live: @escaping () -> [String: [String]] = { [:] }) {
         self.id = id
         self.hostName = hostName
         self.work = work
         self.bots = bots
+        self.store = store
+        self.live = live
     }
 
     public init(store: BotStore) {
-        self.init(id: store.computer.id, hostName: store.hostName, work: store.work, bots: { store.bots })
+        self.init(id: store.computer.id, hostName: store.hostName, work: store.work, bots: { store.bots }, store: store,
+                  live: { store.liveTopics })
     }
 
     var snapshot: WorkSnapshot {
@@ -30,11 +38,17 @@ public struct WorkSource: Identifiable {
         return all[agent] ?? all.values.first { !$0.isGroup && $0.hqAgent == agent }
     }
 
-    /// What a tap opens: the ask's chat, else the last agent's.
-    func chat(for item: WorkTopic) -> String? {
-        if let ask = item.ask { return ask.chat }
-        return item.agents.last.flatMap { bot($0)?.id }
+    /// "mira is working": who works on the topic now; nil when nobody does.
+    func liveLine(for item: WorkTopic) -> String? {
+        let names = (live()[item.id] ?? []).map { bot($0)?.name ?? $0 }
+        return names.isEmpty ? nil : WorkLive.line(names)
     }
+}
+
+/// A Work row's tap: the topic's room, on the computer it lives on.
+struct WorkRoomRoute: Hashable {
+    var computerId: ComputerID
+    var topicId: String
 }
 
 /// A row of Work in the MarketRow shape (Page style): the last agent's face, the title, one line, and the time in the
@@ -43,21 +57,24 @@ struct WorkRow: View {
     let entry: WorkEntry
     let source: WorkSource
     let showsHost: Bool
-    let onOpen: (ComputerID, String, String?) -> Void
 
     private var topic: WorkTopic { entry.topic }
-    private var chat: String? { source.chat(for: topic) }
     private var lastAgent: String? { topic.agents.last }
     private var time: String { WorkTime.ago(topic.updatedAt) }
 
     var body: some View {
-        Button {
-            if let chat { onOpen(entry.computerId, chat, topic.ask?.entryId) }
-        } label: {
+        NavigationLink(value: WorkRoomRoute(computerId: entry.computerId, topicId: topic.id)) {
             HStack(spacing: 14) {
                 picture.frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(topic.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                    if let live = source.liveLine(for: topic) {
+                        HStack(spacing: 6) {
+                            LiveDot(tint: AgentTint.resolve(topic.agents.last.flatMap { source.bot($0)?.avatarColor }))
+                            Text(live).lineLimit(1)
+                        }
+                        .font(.subheadline).foregroundStyle(Palette.secondary)
+                    }
                     detail
                     if showsHost { Text(source.hostName).font(.caption).foregroundStyle(Palette.tertiary) }
                 }
@@ -70,10 +87,9 @@ struct WorkRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(WorkRowPressStyle())
-        .disabled(chat == nil)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(topic.title), \(spoken), \(time)"))
-        .accessibilityHint(chat == nil ? "" : "Opens the chat")
+        .accessibilityLabel(Text("\(topic.title), \(source.liveLine(for: topic).map { $0 + ", " } ?? "")\(spoken), \(time)"))
+        .accessibilityHint("Opens the topic")
     }
 
     /// A face straight on the row, no tile.

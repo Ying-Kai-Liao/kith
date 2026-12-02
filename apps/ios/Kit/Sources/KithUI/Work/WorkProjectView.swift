@@ -6,7 +6,6 @@ import SwiftUI
 struct WorkProjectView: View {
     let projectId: String
     let sources: [WorkSource]
-    let onOpen: (ComputerID, String, String?) -> Void
     @State private var search = ""
     @State private var limit = WorkBoard.pageSize
 
@@ -21,7 +20,7 @@ struct WorkProjectView: View {
                     WorkItemGrid {
                         ForEach(group.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
-                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1)
                             }
                         }
                     }

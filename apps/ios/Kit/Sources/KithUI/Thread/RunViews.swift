@@ -9,48 +9,7 @@ enum FoldMotion {
     static func liveScale(_ pinch: CGFloat) -> CGFloat { min(max(1 + (pinch - 1) * 0.45, 0.92), 1.08) }
 }
 
-/// A run someone else prompted, folded to one line: "[face] Worked with coder · 6 replies · Trip planning ⌄".
-/// Tapping opens it in place.
-struct OthersRunLine: View {
-    let line: RunLine
-    /// The face on the line (the last bot that replied); nil: none.
-    let bot: Bot?
-    let expanded: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 8) {
-                if line.live {
-                    Spinner(size: 14)
-                } else if let bot {
-                    CharacterAvatar(bot: bot, size: 20, animated: false)
-                }
-                Text("\(Text(line.headline).fontWeight(.semibold).foregroundStyle(Palette.ink))\(line.detail)")
-                    .kithText(.secondary)
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Palette.muted)
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(Palette.panel, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressScale())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.accessibilityLabel)
-        .accessibilityValue(expanded ? "Opened" : "Folded")
-        .accessibilityHint(expanded ? "Hides these messages" : "Opens these messages")
-    }
-}
-
-/// What someone else asked, inside an opened run: one line, who in bold and then the words (v52 `mline`).
+/// What someone else asked, in a room: who started it in bold, then the words (v52 `mline`).
 struct PromptLine: View {
     let who: String
     let text: String
