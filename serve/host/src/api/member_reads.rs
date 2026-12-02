@@ -118,7 +118,10 @@ async fn agent_card(hub: &Hub, person: &str, agent: &str) -> Result<Value> {
         .unwrap_or_default()
         .into_iter()
         .find(|r| {
-            !r.deleted && r.config.person.is_none() && !r.config.is_group() && r.config.hq_agent.as_deref() == Some(id)
+            r.is_hq_live()
+                && r.config.person.is_none()
+                && !r.config.is_group()
+                && r.config.hq_agent.as_deref() == Some(id)
         })
         .ok_or_else(unknown_agent)?;
     let shared = match &grant {

@@ -225,7 +225,7 @@ fn modified_ms(reg: &Registry) -> i64 {
 fn owner_bot(hub: &Hub, agent: &str) -> Option<BotConfig> {
     let rows = hub.store.bots().ok()?;
     rows.into_iter()
-        .find(|r| !r.deleted && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(agent))
+        .find(|r| r.is_hq_live() && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(agent))
         .map(|r| r.config)
 }
 

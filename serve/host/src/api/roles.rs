@@ -86,8 +86,9 @@ pub(crate) async fn resolve(person: &str, agent: &str) -> Option<Value> {
 pub async fn granted_agents(hub: &Hub, person: &str) -> Vec<Value> {
     let mut seen = std::collections::BTreeMap::new();
     for row in hub.store.bots().unwrap_or_default() {
+        let live = row.is_hq_live();
         let c = row.config;
-        if let (false, None, Some(agent)) = (row.deleted, &c.person, c.hq_agent) {
+        if let (true, None, Some(agent)) = (live, &c.person, c.hq_agent) {
             seen.entry(agent).or_insert(c.name);
         }
     }

@@ -161,6 +161,11 @@ pub struct BotConfig {
     /// owner. Only the host sets it (see `api::people::start_chat`); a client can't edit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Set when an agent rename folded this fresh bot into the older bot of the same principal (`apply_agent_rename`): the
+    /// id it was merged into. The row stays (hidden, never deleted) but is no one's chat: see [`BotRow::is_hq_live`]. Only
+    /// the host sets it; a client can't edit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<String>,
     #[serde(default)]
     pub created_at: i64,
 }
@@ -405,6 +410,15 @@ pub struct BotRow {
     pub deleted: bool,
     pub session_id: Option<String>,
     pub read_rev: i64,
+}
+
+impl BotRow {
+    /// Whether this row can be the bot of an agent that anything picks by name: not deleted, and not folded into another
+    /// bot by an agent rename. The one test every lookup of a bot by its `hq_agent` makes, so a merged bot is never found
+    /// as a second chat of the agent.
+    pub fn is_hq_live(&self) -> bool {
+        !self.deleted && self.config.merged_into.is_none()
+    }
 }
 
 #[cfg(test)]

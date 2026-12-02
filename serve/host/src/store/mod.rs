@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod agent_name_tests;
+mod agent_rename;
 mod aside;
 mod botguests;
 mod bots;
@@ -41,6 +42,7 @@ mod topic_names_tests;
 mod topic_reads;
 mod topics;
 
+pub use agent_rename::{Applied, Homes, Outcome, RenameRec};
 pub use botguests::{BotConversation, BotGuest, BotInvite, BotState};
 pub use cards::{Answered, Card, CardState, NewCard, Opened};
 pub use contacts::PcContact;
