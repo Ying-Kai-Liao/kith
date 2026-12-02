@@ -169,6 +169,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: crate::market::Track::default(),
         }
     }
