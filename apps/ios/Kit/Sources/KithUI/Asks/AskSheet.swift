@@ -48,21 +48,25 @@ struct AskSheet: View {
         let shown = slots
         VStack(spacing: 0) {
             header(shown)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(shown, id: \.card.id) { slot in
-                        pageView(slot)
-                            .containerRelativeFrame(.horizontal) { width, _ in width * 0.88 }
-                            .id(slot.card.id)
-                    }                }
-                .scrollTargetLayout()
+            GeometryReader { proxy in
+                // A page is most of the width, with the next one peeking; the last gets trailing room so it snaps to the
+                // leading gutter like the rest.
+                let gutter = KithSpacing.gutter
+                let pageWidth = proxy.size.width * 0.86 - gutter
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(shown, id: \.card.id) { slot in
+                            pageView(slot).frame(width: pageWidth).id(slot.card.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .contentMargins(.leading, gutter, for: .scrollContent)
+                .contentMargins(.trailing, max(proxy.size.width - gutter - pageWidth - 12, 0), for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $page)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .contentMargins(.leading, KithSpacing.gutter, for: .scrollContent)
-            // Room after the last page, so it too snaps to the leading gutter instead of sitting right with a gap on the left.
-            .contentMargins(.trailing, 120, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $page)
-            .scrollDismissesKeyboard(.interactively)
         }
         .background(Palette.background)
         .presentationDetents([.medium, .large], selection: $detent)
