@@ -18,9 +18,6 @@ extension BotStore {
     /// see `shownConnection`), and an unreachable computer gets one fresh attempt first. A computer
     /// that is off or refusing this device throws at once; so does a reconnect that outlasts `deadline`.
     func ready(until deadline: ContinuousClock.Instant = .now + BotStore.actionPatience) async throws -> HostClient {
-        let t0 = ContinuousClock.now
-        func dbg(_ m: String) { print("DIAG ready \(ObjectIdentifier(self).hashValue % 1000) +\(ContinuousClock.now - t0) conn=\(connection) held=\(String(describing: heldDrop)) ev=\(eventsTask != nil) retired=\(retired) \(m)") }
-        dbg("enter")
         var counted = false
         var retried = false
         defer { if counted { Motion.animate { waiting -= 1 } } }
@@ -31,21 +28,19 @@ extension BotStore {
             case .offline where !retried:
                 // The link retries on a backoff of up to 30 s: with someone waiting, try now.
                 retried = true
-                dbg("restart")
                 restartStream()
-            case .offline, .unpaired: dbg("throw offline"); throw HostError.unreachable
+            case .offline, .unpaired: throw HostError.unreachable
             // The relay reports when it comes back, so there is no attempt of ours to wait for.
             case let .computerOffline(lastSeen): throw HostError.computerOffline(lastSeen: lastSeen)
             case let .unauthorized(message): throw HostError.unauthorized(message)
             }
-            guard ContinuousClock.now < deadline else { dbg("deadline"); break }
+            guard ContinuousClock.now < deadline else { break }
             if !counted {
                 counted = true
                 Motion.animate { waiting += 1 }
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        dbg("throw end")
         throw HostError.unreachable
     }
 
