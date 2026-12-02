@@ -1,0 +1,13 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "link",
+      "to": "calendar",
+      "ref": "dec-5",
+      "label": "Dec 5 demo",
+      "fallback": "Dec 5 demo"
+    }
+  ]
+}

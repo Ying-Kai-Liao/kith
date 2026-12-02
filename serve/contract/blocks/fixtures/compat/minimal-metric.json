@@ -1,0 +1,16 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "A: 1",
+      "type": "metric",
+      "items": [
+        {
+          "label": "A",
+          "value": "1"
+        }
+      ]
+    }
+  ]
+}

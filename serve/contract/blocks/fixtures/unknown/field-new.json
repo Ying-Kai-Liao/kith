@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "flair": "sparkle",
+      "fallback": "1. Today",
+      "items": [
+        {
+          "title": "Today",
+          "badge": {
+            "kind": "star"
+          }
+        }
+      ]
+    }
+  ]
+}

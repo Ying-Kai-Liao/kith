@@ -1,0 +1,31 @@
+{
+  "place": "glance",
+  "body": [
+    {
+      "id": "b0",
+      "type": "metric",
+      "items": [
+        {
+          "label": "This month",
+          "value": "$412",
+          "delta": "+$27 today",
+          "tone": "good",
+          "spark": [
+            180,
+            230,
+            300,
+            385,
+            412
+          ]
+        },
+        {
+          "label": "Of this week",
+          "value": "64%",
+          "delta": "resets Mon"
+        }
+      ],
+      "fallback": "This month: $412 (+$27 today)\nOf this week: 64% (resets Mon)"
+    }
+  ],
+  "twin": "This month: $412 (+$27 today)\nOf this week: 64% (resets Mon)"
+}

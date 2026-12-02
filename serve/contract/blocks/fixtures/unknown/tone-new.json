@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "facts",
+      "fallback": "Main: green",
+      "items": [
+        {
+          "label": "Main",
+          "value": "green",
+          "tone": "spicy"
+        }
+      ]
+    }
+  ]
+}

@@ -8,8 +8,8 @@
 //   node serve/contract/gen.mjs --check   fail when one is missing or differs from what the contract makes
 
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +41,17 @@ const CONTRACTS = {
       "serve/host/crates/wire/src/kernel.rs": "rust",
     },
   },
+  // The parts a project page is drawn from. The gallery files carry the fixtures into debug builds only.
+  blocks: {
+    swiftNamespace: "Blocks",
+    outputs: {
+      "apps/desktop/src/shared/blocks-contract.gen.ts": "ts",
+      "apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift": "swift",
+      "core/blocks/src/gen.rs": "rust",
+      "apps/ios/Kit/Sources/KithUI/Blocks/Gallery/BlocksFixtures.gen.swift": "gallerySwift",
+      "apps/desktop/src/renderer/blocks/gallery/fixtures.gen.ts": "galleryTs",
+    },
+  },
 };
 
 // The contract being written; set by `load`.
@@ -55,6 +66,10 @@ function load(name) {
   C.routes ??= {};
   C.methods ??= {};
   C.commands ??= {};
+  C.unions ??= {};
+  C.limits ??= {};
+  C.places ??= {};
+  C.words ??= {};
   // A method's params are a type of their own, `<Method>Params`.
   for (const [m, def] of Object.entries(C.methods)) {
     const t = paramsType(m);
@@ -105,7 +120,7 @@ function validate() {
   for (const [name, t] of Object.entries(C.types)) {
     for (const [f, spec] of Object.entries(t.fields)) {
       const { of } = parse(spec);
-      if (!PRIMS.has(of) && !C.enums[of] && !C.types[of]) fail(`${name}.${f}: unknown type ${of}`);
+      if (!PRIMS.has(of) && !C.enums[of] && !C.types[of] && !C.unions[of]) fail(`${name}.${f}: unknown type ${of}`);
     }
     for (const f of t.mayOmit ?? []) if (!parse(t.fields[f] ?? "x").opt) fail(`${name}.${f}: mayOmit needs an optional field`);
   }
@@ -124,6 +139,51 @@ function validate() {
     for (const a of c.args) if (/[{}]/.test(a) && !/^\{\w+\}$/.test(a)) fail(`command ${name}: an argument is a word or a whole {param}`);
   }
   if (C.fieldCase && C.fieldCase !== "snake") fail(`fieldCase is "snake" or left out (camelCase)`);
+  validateBlocks(fail);
+}
+
+/** The keys only the blocks contract has: `unions`, `limits`, `places`, `words` (serve/contract/README.md, Field specs). */
+function validateBlocks(fail) {
+  const known = (spec) => PRIMS.has(parse(spec).of) || C.enums[parse(spec).of] || C.types[parse(spec).of] || C.unions[parse(spec).of];
+  for (const [name, e] of Object.entries(C.enums)) {
+    if (e.wholeBlock && !isOpen(e)) fail(`enum ${name}: wholeBlock needs "unknown": "${RESERVED}"`);
+  }
+  for (const [name, u] of Object.entries(C.unions)) {
+    if (C.types[name] || C.enums[name]) fail(`${name} is a union and also a type or an enum`);
+    if (u.union !== "type") fail(`union ${name}: the tag is "type"`);
+    for (const [f, spec] of Object.entries(u.shared ?? {})) {
+      if (!known(spec)) fail(`union ${name}.${f}: unknown type ${spec}`);
+      if (!parse(spec).opt && spec !== "string") fail(`union ${name}.${f}: a shared field that may not be left out is a string`);
+    }
+    for (const [tag, t] of Object.entries(u.variants ?? {})) {
+      if (tag === RESERVED) fail(`union ${name}: no variant is named "${RESERVED}", that is a consumer's word`);
+      if (!C.types[t]) fail(`union ${name}: variant ${tag} names the type ${t}, which does not exist`);
+      for (const f of Object.keys(C.types[t].fields)) {
+        if (u.shared?.[f] || f === u.union) fail(`union ${name}: ${t}.${f} reuses a shared field's name`);
+      }
+    }
+    const un = u.shared?.[u.unknown];
+    if (un !== "string") fail(`union ${name}: "unknown" names a shared string field, the one a consumer draws for a block it can't read`);
+    for (const h of u.hostOnly ?? []) if (!u.shared?.[h] || !parse(u.shared[h]).opt) fail(`union ${name}: hostOnly ${h} is not an optional shared field`);
+  }
+  const fieldsOf = (t) => C.types[t]?.fields ?? (C.unions[t] ? C.unions[t].shared : null);
+  for (const [key, lim] of Object.entries(C.limits)) {
+    const [t, a, b, ...more] = key.split(".");
+    const enumValue = (v) => Object.values(C.enums).some((e) => e.values.includes(v));
+    // "Type", "Type.field", or a field picked by an enum value: "Type.field.kind" or "Type.kind.field" (the field may be one
+    // of a type the type holds: ChartBlock.bars.points is a Series' points).
+    const anyField = (f) => Object.values(C.types).some((x) => x.fields[f]);
+    const ok = more.length === 0 && (b === undefined ? a === undefined || fieldsOf(t)?.[a] : (fieldsOf(t) && anyField(a) && enumValue(b)) || (fieldsOf(t) && anyField(b) && enumValue(a)));
+    if (!ok) fail(`limit ${key}: names no field`);
+    for (const [prop, n] of Object.entries(lim)) if (!Number.isInteger(n) || n < 0) fail(`limit ${key}.${prop}: a whole number`);
+  }
+  const tags = new Set(Object.values(C.unions).flatMap((u) => Object.keys(u.variants)));
+  for (const [place, p] of Object.entries(C.places)) {
+    if (!C.enums.Place?.values.includes(place)) fail(`places.${place}: not a value of the Place enum`);
+    for (const t of p.types ?? []) if (!tags.has(t)) fail(`places.${place}: ${t} is not a block type`);
+    for (const t of Object.keys(p.shown ?? {})) if (!tags.has(t)) fail(`places.${place}.shown: ${t} is not a block type`);
+    for (const k of Object.keys(p.narrow ?? {})) if (!C.limits[k]) fail(`places.${place}.narrow: ${k} is not a limit`);
+  }
 }
 
 const routeKind = (r) => r.kind ?? "json";
@@ -230,6 +290,7 @@ function typescript() {
   L.push("      : T", "");
   if (Object.keys(C.routes).length) tsRoutes(L);
   if (Object.keys(C.methods).length) tsMethods(L);
+  if (hasUnions()) tsUnions(L);
   L.push("// ---- checking and receiving ----", "");
   L.push("interface TypeSchema {");
   L.push("  fields: Record<string, string>");
@@ -244,14 +305,14 @@ function typescript() {
   L.push("  enums: {");
   for (const [name, e] of Object.entries(C.enums)) L.push(`    ${name}: { values: ${name}Values, unknown: '${e.unknown}' },`);
   L.push("  },", "  types: {");
-  for (const [name, t] of Object.entries(C.types)) {
+  for (const [name, t] of [...Object.entries(C.types), ...sharedTypes()]) {
     const fields = Object.entries(t.fields).map(([f, s]) => `${f}: '${s}'`).join(", ");
     const body = fields ? `{ ${fields} }` : "{}";
     const omit = t.mayOmit ? `, mayOmit: [${t.mayOmit.map((f) => `'${f}'`).join(", ")}]` : "";
     L.push(`    ${name}: { fields: ${body}${omit} },`);
   }
   L.push("  },", "}", "");
-  L.push(TS_RUNTIME);
+  L.push(hasUnions() ? tsRuntimeWithUnions() : TS_RUNTIME);
   return L.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
@@ -448,6 +509,8 @@ function swift() {
     for (const [f] of fields) B.push(`        self.${swId(f)} = ${swId(f)}`);
     B.push("    }", "}", "");
   }
+  for (const [name, u] of Object.entries(C.unions)) swUnion(B, name, u);
+  if (hasUnions()) swLimitsAndPlaces(B);
   if (Object.keys(C.methods).length) {
     B.push("/// Each method's name, as called.");
     B.push("public enum Method: String, CaseIterable, Sendable {");
@@ -483,7 +546,7 @@ function swift() {
   D.push("/// Decodes `data` as the contract type `name`; false when the contract has no such type. For the fixtures' tests.");
   D.push("public static func decode(_ name: String, _ data: Data) throws -> Bool {");
   D.push("    let d = JSONDecoder()", "    switch name {");
-  for (const name of Object.keys(C.types)) D.push(`    case "${name}": _ = try d.decode(${name}.self, from: data)`);
+  for (const name of [...Object.keys(C.types), ...Object.keys(C.unions)]) D.push(`    case "${name}": _ = try d.decode(${name}.self, from: data)`);
   D.push("    default: return false", "    }", "    return true", "}");
   const indent = (lines) => lines.join("\n").split("\n").map((l) => (l ? `    ${l}` : l));
   if (SWIFT_NS) L.push(`extension ${top} {`, ...indent([...B, ...D]), "}");
@@ -590,6 +653,8 @@ function rust() {
     }
     L.push("}", "");
   }
+  for (const [name, u] of Object.entries(C.unions)) rsUnion(L, name, u);
+  if (hasUnions()) rsLimitsAndPlaces(L);
   if (Object.keys(C.routes).length) {
     L.push("/// Each route's path and query, as signed.", "pub mod path {");
     for (const [name, r] of Object.entries(C.routes)) {
@@ -626,6 +691,7 @@ function rust() {
   L.push("pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_json::Error>> {");
   L.push("    Some(match name {");
   for (const name of Object.keys(C.types)) L.push(`        "${name}" => serde_json::from_value::<${name}>(value).map(drop),`);
+  for (const name of Object.keys(C.unions)) L.push(`        "${name}" => {`, `            drop(${name}::from_value(value));`, "            Ok(())", "        }");
   L.push("        _ => return None,", "    })", "}");
   return L.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
@@ -692,13 +758,370 @@ function rsSchema(L) {
   L.push("    ],", "};", "");
 }
 
+// ---- unions, limits, places and words (the blocks contract) ----
+
+const hasUnions = () => Object.keys(C.unions).length > 0;
+/** A union's shared fields as a type of their own (`BlockShared`), for the checks. Every optional one may be left out. */
+const sharedTypes = () =>
+  Object.entries(C.unions).map(([name, u]) => [
+    `${name}Shared`,
+    { fields: u.shared, mayOmit: Object.entries(u.shared).filter(([, spec]) => parse(spec).opt).map(([f]) => f) },
+  ]);
+/** Each limit as { key, prop, n }, in the contract's order. */
+const limitList = () => Object.entries(C.limits).flatMap(([key, lim]) => Object.entries(lim).map(([prop, n]) => ({ key, prop, n })));
+const limitSwiftName = ({ key, prop }) => {
+  const base = key.split(".").map(pascal).join("");
+  return base[0].toLowerCase() + base.slice(1) + pascal(prop);
+};
+const limitRustName = ({ key, prop }) => screaming(`${key.replaceAll(".", "_")}_${prop}`);
+const placeCase = (p) => caseName(C.enums.Place, p);
+const quoted = (xs) => xs.map((x) => JSON.stringify(x)).join(", ");
+
+/** The enums whose unknown value makes a whole block draw its fallback (`wholeBlock` in the contract). */
+const wholeEnums = () => Object.keys(C.enums).filter((n) => C.enums[n].wholeBlock);
+
+/** Boolean expressions (Swift) that are true when `v`, a value of `type`, holds a wholeBlock enum's unknown value. */
+function swWhole(type, v, d = 0) {
+  const out = [];
+  for (const [f, spec] of Object.entries(C.types[type].fields)) {
+    const { list, of, opt } = parse(spec);
+    const acc = `${v}.${swId(f)}`;
+    if (C.enums[of]?.wholeBlock && !list) out.push(`${acc} == .unknown`);
+    else if (C.types[of]) {
+      const w = `w${d + 1}`;
+      const inner = swWhole(of, list || opt ? w : acc, d + 1);
+      if (!inner.length) continue;
+      const body = inner.join(" || ");
+      if (list) out.push(`${opt ? `(${acc} ?? [])` : acc}.contains(where: { ${w} in ${body} })`);
+      else if (opt) out.push(`${acc}.map({ ${w} in ${body} }) ?? false`);
+      else out.push(...inner);
+    }
+  }
+  return out;
+}
+
+/** The same in Rust. */
+function rsWhole(type, v, d = 0) {
+  const out = [];
+  for (const [f, spec] of Object.entries(C.types[type].fields)) {
+    const { list, of, opt } = parse(spec);
+    const acc = `${v}.${rsId(snake(f))}`;
+    if (C.enums[of]?.wholeBlock && !list) out.push(opt ? `${acc} == Some(${of}::Unknown)` : `${acc} == ${of}::Unknown`);
+    else if (C.types[of]) {
+      const w = `w${d + 1}`;
+      const inner = rsWhole(of, list || opt ? w : acc, d + 1);
+      if (!inner.length) continue;
+      const body = inner.join(" || ");
+      if (list) out.push(`${acc}.iter()${opt ? ".flatten()" : ""}.any(|${w}| ${body})`);
+      else if (opt) out.push(`${acc}.as_ref().is_some_and(|${w}| ${body})`);
+      else out.push(...inner);
+    }
+  }
+  return out;
+}
+
+// -- TypeScript --
+
+function tsUnions(L) {
+  const tsType = (spec) => {
+    const { list, map, of } = parse(spec);
+    const base = of === "int" ? "number" : of === "bool" ? "boolean" : of === "json" ? "unknown" : of;
+    return list ? `${base}[]` : map ? `Record<string, ${base}>` : base;
+  };
+  L.push("// ---- unions: a block is its shared fields and the one body its `type` names ----", "");
+  for (const [name, u] of Object.entries(C.unions)) {
+    L.push(`/** What every ${name} has, whatever its type. */`, `export interface ${name}Shared {`);
+    for (const [f, spec] of Object.entries(u.shared)) L.push(parse(spec).opt ? `  ${f}?: ${tsType(spec)} | null` : `  ${f}: ${tsType(spec)}`);
+    L.push("}", "");
+    const vs = Object.entries(u.variants).map(([tag, t]) => `({ ${u.union}: '${tag}' } & ${t})`);
+    vs.push(`{ ${u.union}: 'unknown'; sentType: string; raw: unknown }`);
+    L.push(`/** A ${name} as a consumer reads it (decode${name}): one it can't read is 'unknown', with \`${u.unknown}\` to draw. */`);
+    L.push(`export type ${name} = ${name}Shared & (${vs.join(" | ")})`, "");
+  }
+  L.push("interface UnionSchema {", "  tag: string", "  shared: Record<string, string>", "  hostOnly: readonly string[]", "  variants: Record<string, string>", "  unknown: string", "}", "");
+  L.push("export const UNIONS: Record<string, UnionSchema> = {");
+  for (const [name, u] of Object.entries(C.unions)) {
+    const shared = Object.entries(u.shared).map(([f, s]) => `${f}: '${s}'`).join(", ");
+    const variants = Object.entries(u.variants).map(([tag, t]) => `${tag}: '${t}'`).join(", ");
+    L.push(`  ${name}: { tag: '${u.union}', shared: { ${shared} }, hostOnly: [${(u.hostOnly ?? []).map((h) => `'${h}'`).join(", ")}], variants: { ${variants} }, unknown: '${u.unknown}' },`);
+  }
+  L.push("}", "");
+  L.push("/** A block holding one of these enums' unknown value draws its fallback instead. */");
+  L.push(`const WHOLE_BLOCK: readonly string[] = [${wholeEnums().map((n) => `'${n}'`).join(", ")}]`, "");
+  L.push("/** The limits the validator holds blocks to. A renderer reads only foldAt; the places' shown and perPage. */");
+  L.push(`export const LIMITS = ${JSON.stringify(C.limits, null, 2)} as const`, "");
+  L.push("/** Where a block may go and how much of it a place draws. */");
+  L.push(`export const PLACES = ${JSON.stringify(C.places, null, 2)} as const`, "");
+}
+
+function tsRuntimeWithUnions() {
+  const edits = [
+    [
+      "  const t = SCHEMA.types[type]\n  if (!t) return [",
+      "  if (UNIONS[type]) return checkUnion(type, value, mode, at)\n  const t = SCHEMA.types[type]\n  if (!t) return [",
+    ],
+    ["  if (SCHEMA.types[of]) return isObj(v) ? receiveType(of, v) : v", "  if (UNIONS[of]) return decodeUnion(of, v)\n  if (SCHEMA.types[of]) return isObj(v) ? receiveType(of, v) : v"],
+  ];
+  let out = TS_RUNTIME;
+  for (const [from, to] of edits) {
+    if (!out.includes(from)) throw new Error("gen.mjs: TS_RUNTIME changed under the union edits");
+    out = out.replace(from, () => to);
+  }
+  const decoders = Object.keys(C.unions)
+    .map(
+      (n) =>
+        `export const decode${n} = (raw: unknown): Received<${n}> => decodeUnion('${n}', raw) as Received<${n}>\n` +
+        `/** A list of ${n}s: one it can't read doesn't spoil the rest, and what isn't a list is empty. */\n` +
+        `export const decode${n}s = (raw: unknown): Received<${n}>[] => (Array.isArray(raw) ? raw.map(decode${n}) : [])`,
+    )
+    .join("\n");
+  return `${out}\n\n${TS_UNION_RUNTIME}\n\n${decoders}`;
+}
+
+const TS_UNION_RUNTIME = `/** A union's problems: its shared fields and, when its tag names a variant this version has, that variant's. */
+function checkUnion(name: string, value: unknown, mode: 'producer' | 'consumer', at: string): string[] {
+  const u = UNIONS[name]
+  if (!u) return [\`\${at}: no union \${name} in the contract\`]
+  if (!isObj(value)) return [\`\${at}: not an object\`]
+  const tag = value[u.tag]
+  const variant = typeof tag === 'string' && Object.hasOwn(u.variants, tag) ? u.variants[tag] : undefined
+  const shared = check(\`\${name}Shared\`, value, 'consumer', at)
+  if (!variant) return mode === 'producer' ? [...shared, \`\${at}.\${u.tag}: \${JSON.stringify(tag)} is not a \${name}\`] : shared
+  const own = check(variant, value, mode, at)
+  if (mode === 'consumer') return [...shared, ...own]
+  const mine = new Set([u.tag, ...Object.keys(u.shared)].map((k) => \`\${at}.\${k}: not in the contract\`))
+  return [...shared, ...own.filter((p) => !mine.has(p))]
+}
+
+function wholeIn(spec: string, v: unknown): boolean {
+  if (v === undefined || v === null) return false
+  const { list, map, of } = parseSpec(spec)
+  if (list) return Array.isArray(v) && v.some((x) => wholeIn(of, x))
+  if (map) return isObj(v) && Object.values(v).some((x) => wholeIn(of, x))
+  if (SCHEMA.enums[of]) return WHOLE_BLOCK.includes(of) && v === 'unknown'
+  return !!SCHEMA.types[of] && isObj(v) && hasWhole(of, v)
+}
+
+function hasWhole(type: string, v: Obj): boolean {
+  return Object.entries(SCHEMA.types[type]?.fields ?? {}).some(([f, spec]) => wholeIn(spec, v[f]))
+}
+
+/**
+ * Reads a union as a consumer, and never fails: a type this version doesn't know, a variant that doesn't read, or one
+ * holding a word its consumer can't draw (WHOLE_BLOCK) becomes { tag: 'unknown', sentType, raw } with its shared fields,
+ * so the caller draws the fallback. Any other value reads as \`receive\` does (W3, W4).
+ */
+function decodeUnion(name: string, raw: unknown): unknown {
+  const u = UNIONS[name]
+  if (!u) return raw
+  const o: Obj = isObj(raw) ? raw : {}
+  const tag = o[u.tag]
+  const sentType = typeof tag === 'string' ? tag : ''
+  const shared: Obj = {}
+  for (const [f, spec] of Object.entries(u.shared)) {
+    const v = o[f]
+    if (!parseSpec(spec).opt) shared[f] = typeof v === 'string' ? v : ''
+    else if (v !== undefined && v !== null && checkValue(spec, v, 'consumer', f).length === 0) shared[f] = receiveValue(spec, v)
+  }
+  const variant = Object.hasOwn(u.variants, sentType) ? u.variants[sentType] : undefined
+  if (variant && check(variant, o, 'consumer').length === 0) {
+    const body = receiveType(variant, o)
+    if (!hasWhole(variant, body)) {
+      for (const f of Object.keys(u.shared)) delete body[f]
+      return { ...body, ...shared, [u.tag]: sentType }
+    }
+  }
+  return { ...shared, [u.tag]: 'unknown', sentType, raw }
+}`;
+
+// -- Swift --
+
+function swUnion(B, name, u) {
+  const swSpec = (spec) => {
+    const { list, map, of, opt } = parse(spec);
+    const base = of === "string" ? "String" : of === "int" ? "Int64" : of === "bool" ? "Bool" : of === "json" ? "JSONValue" : of;
+    return (list ? `[${base}]` : map ? `[String: ${base}]` : base) + (opt ? "?" : "");
+  };
+  const shared = Object.entries(u.shared);
+  const variants = Object.entries(u.variants);
+  B.push(`/// What a ${name} is: its \`${u.union}\` names one of these. A type this version doesn't know, or a body it can't read, is`);
+  B.push(`/// \`.unknown\`: draw the block's \`${u.unknown}\`.`);
+  B.push("public enum Body: Hashable, Sendable {");
+  for (const [tag, t] of variants) B.push(`    case ${swId(tag)}(${t})`);
+  B.push("    case unknown(type: String)", "");
+  B.push(`    /// The \`${u.union}\` word as sent (for \`.unknown\`, the one this version doesn't know).`);
+  B.push("    public var typeName: String {", "        switch self {");
+  for (const [tag] of variants) B.push(`        case .${tag}: "${tag}"`);
+  B.push("        case let .unknown(type): type", "        }", "    }", "}", "");
+  B.push(`/// A ${name}: the fields every one has, and its body. Decoding never throws (A6), so one block in a list that can't`);
+  B.push("/// be read doesn't take the rest down with it.");
+  B.push(`public struct ${name}: Codable, Hashable, Sendable, Identifiable {`);
+  for (const [f, spec] of shared) B.push(`    public var ${swId(f)}: ${swSpec(spec)}`);
+  B.push("    public var body: Body", "");
+  const args = [...shared.map(([f, spec]) => `${swId(f)}: ${swSpec(spec)}${parse(spec).opt ? " = nil" : ""}`), "body: Body"].join(", ");
+  B.push(`    public init(${args}) {`);
+  for (const [f] of shared) B.push(`        self.${swId(f)} = ${swId(f)}`);
+  B.push("        self.body = body", "    }", "");
+  B.push("    private struct Key: CodingKey {", "        var stringValue: String", "        var intValue: Int? { nil }", "        init(_ name: String) { stringValue = name }");
+  B.push("        init?(stringValue: String) { self.stringValue = stringValue }", "        init?(intValue: Int) { return nil }", "    }", "");
+  B.push("    public init(from decoder: Decoder) throws {", "        let c = try? decoder.container(keyedBy: Key.self)");
+  B.push("        func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {", "            guard let c else { return nil }");
+  B.push("            return try? c.decodeIfPresent(T.self, forKey: Key(name))", "        }");
+  for (const [f, spec] of shared) {
+    const { opt } = parse(spec);
+    B.push(`        ${swId(f) === f ? "" : "self."}${swId(f)} = read(${swSpec(spec).replace(/\?$/, "")}.self, "${f}")${opt ? "" : ' ?? ""'}`);
+  }
+  B.push(`        let sent = read(String.self, "${u.union}") ?? ""`, "        var made: Body?", "        switch sent {");
+  for (const [tag, t] of variants) {
+    const whole = swWhole(t, "v");
+    B.push(`        case "${tag}":`, `            if let v = try? ${t}(from: decoder)${whole.length ? `, !(${whole.join(" || ")})` : ""} { made = .${swId(tag)}(v) }`);
+  }
+  B.push("        default: break", "        }", "        body = made ?? .unknown(type: sent)", "    }", "");
+  B.push("    public func encode(to encoder: Encoder) throws {", "        var c = encoder.container(keyedBy: Key.self)");
+  for (const [f, spec] of shared) B.push(`        try c.encode${parse(spec).opt ? "IfPresent" : ""}(${swId(f)}, forKey: Key("${f}"))`);
+  B.push("        switch body {");
+  for (const [tag] of variants) B.push(`        case let .${tag}(v):`, `            try c.encode("${tag}", forKey: Key("${u.union}"))`, "            try v.encode(to: encoder)");
+  B.push("        case let .unknown(type):", `            try c.encode(type, forKey: Key("${u.union}"))`, "        }", "    }", "}", "");
+}
+
+function swLimitsAndPlaces(B) {
+  B.push("/// The limits the contract sets. A host checks them; a renderer draws what it gets and reads only `foldAt`.", "public enum Limits {");
+  for (const l of limitList()) B.push(`    public static let ${limitSwiftName(l)} = ${l.n}`);
+  B.push("}", "");
+  B.push("/// Where a block may go and how much of it a place draws.", "public struct PlaceRule: Hashable, Sendable {");
+  B.push("    public var maxBlocks: Int", "    public var perPage: Int?", "    public var types: [String]", "    public var shown: [String: Int]", "    public var narrow: [String: [String: Int]]", "}", "");
+  const dict = (o) => (Object.keys(o).length ? `[${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}: ${typeof v === "object" ? dict(v) : v}`).join(", ")}]` : "[:]");
+  B.push("public static let places: [Place: PlaceRule] = [");
+  for (const [k, p] of Object.entries(C.places)) {
+    B.push(`    .${swId(placeCase(k))}: PlaceRule(maxBlocks: ${p.maxBlocks}, perPage: ${p.perPage ?? "nil"}, types: [${quoted(p.types)}], shown: ${dict(p.shown ?? {})}, narrow: ${dict(p.narrow ?? {})}),`);
+  }
+  B.push("]", "");
+}
+
+// -- Rust --
+
+function rsUnion(L, name, u) {
+  const rsSpec = (spec) => {
+    const { list, map, of, opt } = parse(spec);
+    const base = of === "string" ? "String" : of === "int" ? "i64" : of === "bool" ? "bool" : of === "json" ? "serde_json::Value" : of;
+    const t = list ? `Vec<${base}>` : map ? `BTreeMap<String, ${base}>` : base;
+    return opt ? `Option<${t}>` : t;
+  };
+  const shared = Object.entries(u.shared);
+  const variants = Object.entries(u.variants);
+  const tag = u.union;
+  L.push(`/// What a ${name} is: its \`${tag}\` names one of these.`, "#[derive(Clone, Debug, PartialEq, Eq)]", "pub enum Body {");
+  for (const [t, ty] of variants) L.push(`    ${pascal(t)}(${ty}),`);
+  L.push("    /// A type this version doesn't know, or a body it can't read: kept as it came and written back unchanged.", "    Unknown { raw: serde_json::Value },", "}", "");
+  L.push("impl Body {", `    /// The \`${tag}\` word (\`unknown\` for a body this version can't read).`, "    pub fn type_name(&self) -> &str {", "        match self {");
+  for (const [t] of variants) L.push(`            Self::${pascal(t)}(_) => "${t}",`);
+  L.push('            Self::Unknown { .. } => "unknown",', "        }", "    }", "}", "");
+  L.push(`/// A ${name}: the fields every one has, and its body.`, "#[derive(Clone, Debug, PartialEq, Eq)]", `pub struct ${name} {`);
+  for (const [f, spec] of shared) L.push(`    pub ${rsId(snake(f))}: ${rsSpec(spec)},`);
+  L.push("    pub body: Body,", "}", "");
+  L.push(`impl ${name} {`, "    /// Reads a block as a consumer. It never fails: what it can't read is `Body::Unknown`, with the shared fields it could.");
+  L.push("    pub fn from_value(raw: serde_json::Value) -> Self {");
+  L.push("        fn field<T: serde::de::DeserializeOwned>(raw: &serde_json::Value, name: &str) -> Option<T> {");
+  L.push("            raw.get(name).and_then(|v| serde_json::from_value(v.clone()).ok())", "        }");
+  L.push(`        let sent = field::<String>(&raw, "${tag}").unwrap_or_default();`);
+  L.push("        let body = Self::variant(&sent, &raw);");
+  for (const [f, spec] of shared) L.push(`        let ${rsId(snake(f))} = field(&raw, "${f}")${parse(spec).opt ? "" : ".unwrap_or_default()"};`);
+  L.push("        Self {");
+  for (const [f] of shared) L.push(`            ${rsId(snake(f))},`);
+  L.push("            body: body.unwrap_or(Body::Unknown { raw }),", "        }", "    }", "");
+  L.push('    #[allow(clippy::manual_filter, reason = "one shape for every variant")]', "    fn variant(sent: &str, raw: &serde_json::Value) -> Option<Body> {", "        match sent {");
+  for (const [t, ty] of variants) {
+    const whole = rsWhole(ty, "b");
+    L.push(`            "${t}" => serde_json::from_value::<${ty}>(raw.clone())`, "                .ok()");
+    if (whole.length) L.push(`                .and_then(|b| if ${whole.join(" || ")} { None } else { Some(b) })`);
+    L.push(`                .map(Body::${pascal(t)}),`);
+  }
+  L.push("            _ => None,", "        }", "    }", "");
+  L.push("    /// The block as JSON, flat. A `Body::Unknown` is written back exactly as it came.");
+  L.push("    pub fn to_value(&self) -> serde_json::Value {", "        let (sent, body) = match &self.body {", "            Body::Unknown { raw } => return raw.clone(),");
+  for (const [t] of variants) L.push(`            Body::${pascal(t)}(b) => ("${t}", serde_json::to_value(b)),`);
+  L.push("        };", "        let mut map = match body {", "            Ok(serde_json::Value::Object(m)) => m,", "            _ => serde_json::Map::new(),", "        };");
+  L.push(`        map.insert("${tag}".into(), sent.into());`);
+  for (const [f, spec] of shared) {
+    const a = rsId(snake(f));
+    if (parse(spec).opt) L.push(`        if let Some(v) = &self.${a} {`, `            map.insert("${f}".into(), serde_json::to_value(v).unwrap_or_default());`, "        }");
+    else L.push(`        map.insert("${f}".into(), self.${a}.clone().into());`);
+  }
+  L.push("        serde_json::Value::Object(map)", "    }", "}", "");
+  L.push(`impl Serialize for ${name} {`, "    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {", "        self.to_value().serialize(s)", "    }", "}", "");
+  L.push(`impl<'de> Deserialize<'de> for ${name} {`, "    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {", "        Ok(Self::from_value(serde_json::Value::deserialize(d)?))", "    }", "}", "");
+}
+
+function rsLimitsAndPlaces(L) {
+  L.push("// ---- limits: the validator holds blocks to them; a renderer reads only the fold, `shown` and `per_page` ----", "");
+  for (const l of limitList()) L.push(`/// \`${l.key}\` ${l.prop}.`, `pub const ${limitRustName(l)}: usize = ${String(l.n).replace(/(?<=\d)(?=(\d{3})+$)/g, l.n >= 100000 ? "_" : "")};`);
+  L.push("");
+  L.push("/// Where a block may go and how much of it a place draws.", "#[derive(Clone, Copy, Debug, PartialEq, Eq)]", "pub struct PlaceRules {");
+  L.push("    pub max_blocks: usize,", "    /// A page's total, over its sections.", "    pub per_page: Option<usize>,", "    pub types: &'static [&'static str],");
+  L.push("    /// How many items of a type the place draws before \"See all\".", "    pub shown: &'static [(&'static str, usize)],");
+  L.push("    /// A narrower limit than the type's own: (limit key, property, value).", "    pub narrow: &'static [(&'static str, &'static str, usize)],", "}", "");
+  L.push("/// The rules of a place; none for a place this version doesn't know.", "pub const fn place_rules(place: Place) -> Option<PlaceRules> {", "    match place {");
+  for (const [k, p] of Object.entries(C.places)) {
+    const shown = Object.entries(p.shown ?? {}).map(([t, n]) => `(${JSON.stringify(t)}, ${n})`).join(", ");
+    const narrow = Object.entries(p.narrow ?? {}).flatMap(([key, lim]) => Object.entries(lim).map(([prop, n]) => `(${JSON.stringify(key)}, ${JSON.stringify(prop)}, ${n})`)).join(", ");
+    L.push(`        Place::${pascal(placeCase(k))} => Some(PlaceRules {`, `            max_blocks: ${p.maxBlocks},`, `            per_page: ${p.perPage === undefined ? "None" : `Some(${p.perPage})`},`);
+    L.push(`            types: &[${quoted(p.types)}],`, `            shown: &[${shown}],`, `            narrow: &[${narrow}],`, "        }),");
+  }
+  L.push(isOpen(C.enums.Place) ? "        Place::Unknown => None," : "        _ => None,", "    }", "}", "");
+  const words = Object.entries(C.words);
+  if (words.length) L.push("// ---- words: only the validator judges them, so only Rust has them ----", "");
+  for (const [k, list] of words) {
+    if (k === "refusedChars") {
+      const ranges = list.map((r) => r.split("-").map((h) => `'\\u{${h.replace("U+", "")}}'`)).map(([a, b]) => `(${a}, ${b ?? a})`);
+      L.push("/// Characters (first, last) a label or text may not hold.", `pub const WORDS_REFUSED_CHARS: &[(char, char)] = &[${ranges.join(", ")}];`);
+    } else L.push(`pub const WORDS_${screaming(k)}: &[&str] = &[${quoted(list)}];`);
+  }
+  if (words.length) L.push("");
+}
+
+// -- the debug gallery: every fixture, embedded --
+
+function fixtureFiles() {
+  const dir = join(here, "blocks", "fixtures");
+  return readdirSync(dir, { recursive: true })
+    .map((f) => String(f).split(sep).join("/"))
+    .filter((f) => f.endsWith(".json") && !f.startsWith("refused/"))
+    .sort()
+    .map((f) => ({ path: f, ...JSON.parse(readFileSync(join(dir, f), "utf8")) }));
+}
+
+function gallerySwift() {
+  const L = ["#if DEBUG", header("//"), "", "import Foundation", ""];
+  L.push("/// Every fixture of serve/contract/blocks/fixtures, for the debug gallery. Debug builds only: no fixture reaches a release.");
+  L.push("public enum BlocksFixtures {", `    public static let contractSha256 = "${sha}"`, "");
+  L.push("    public struct Entry: Sendable {", "        public let path: String", "        public let place: String", "        public let json: String", "    }", "");
+  L.push("    public static let all: [Entry] = [");
+  for (const f of fixtureFiles()) {
+    const json = JSON.stringify(f);
+    if (json.includes('"##')) throw new Error(`${f.path}: holds "## which ends a Swift raw string`);
+    L.push(`        Entry(path: ${JSON.stringify(f.path)}, place: ${JSON.stringify(f.place ?? "")}, json: ##"${json}"##),`);
+  }
+  L.push("    ]", "}", "#endif");
+  return L.join("\n") + "\n";
+}
+
+function galleryTs() {
+  const L = [header("//"), "/* eslint-disable */", "", `export const CONTRACT_SHA256 = '${sha}'`, ""];
+  L.push("/** One fixture file of serve/contract/blocks/fixtures. Dev only: reached through a dynamic import under import.meta.env.DEV. */");
+  L.push("export interface BlocksFixture {", "  path: string", "  place?: string", "  body: unknown", "  twin?: string", "}", "");
+  L.push("export const FIXTURES: BlocksFixture[] = [");
+  for (const f of fixtureFiles()) L.push(`  ${JSON.stringify(f)},`);
+  L.push("]");
+  return L.join("\n") + "\n";
+}
+
 // ---- write or check ----
 
 const checking = process.argv.includes("--check");
 let stale = 0;
 for (const name of Object.keys(CONTRACTS)) {
   load(name);
-  const make = { ts: typescript, swift, rust };
+  const make = { ts: typescript, swift, rust, gallerySwift, galleryTs };
   const made = {};
   for (const [path, kind] of Object.entries(CONTRACTS[name].outputs)) {
     const text = (made[kind] ??= make[kind]());

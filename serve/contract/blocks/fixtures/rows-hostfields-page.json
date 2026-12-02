@@ -1,0 +1,52 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "agent": "personal",
+      "topic": "daily-news",
+      "updated": 1764662400000,
+      "items": [
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "485 family rules changed on 13 Nov",
+          "sub": "They now apply together. Check before you lodge.",
+          "open": {
+            "to": "url",
+            "href": "https://immi.gov.au/news/485-family-rules"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "GPT-6.2 Astra and Sol are out",
+          "sub": "Agentic coding and computer use.",
+          "open": {
+            "to": "url",
+            "href": "https://openai.com/index/gpt-6-2"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Sydney Metro closes Sat",
+          "sub": "Buses replace trains, Central to Chatswood.",
+          "open": {
+            "to": "url",
+            "href": "https://transport.nsw.gov.au/news/metro-closure"
+          }
+        }
+      ],
+      "fallback": "1. 485 family rules changed on 13 Nov · immi.gov.au\n2. GPT-6.2 Astra and Sol are out · openai.com\n3. Sydney Metro closes Sat · transport.nsw.gov.au"
+    }
+  ],
+  "twin": "1. 485 family rules changed on 13 Nov · immi.gov.au\n2. GPT-6.2 Astra and Sol are out · openai.com\n3. Sydney Metro closes Sat · transport.nsw.gov.au"
+}

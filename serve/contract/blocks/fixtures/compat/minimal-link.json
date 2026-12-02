@@ -1,0 +1,12 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "",
+      "type": "link",
+      "to": "topic",
+      "ref": "a"
+    }
+  ]
+}
