@@ -43,11 +43,38 @@ fn plain_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A Greek or Cyrillic capital that looks like a Latin one, as that capital. This runs before lowercasing, which
+/// would turn them into small letters that no longer look alike (Greek capital Ν is N, small ν is v).
+fn capital_latin(c: char) -> char {
+    match c {
+        'Α' | 'А' => 'A',
+        'Β' | 'В' => 'B',
+        'Ε' | 'Е' => 'E',
+        'Ζ' => 'Z',
+        'Η' | 'Н' => 'H',
+        'Ι' | 'І' | 'Ӏ' => 'I',
+        'Κ' | 'К' => 'K',
+        'Μ' | 'М' => 'M',
+        'Ν' => 'N',
+        'Ο' | 'О' => 'O',
+        'Ρ' | 'Р' => 'P',
+        'Τ' | 'Т' => 'T',
+        'Υ' | 'У' => 'Y',
+        'Χ' | 'Х' => 'X',
+        'С' => 'C',
+        'Ѕ' => 'S',
+        'Ј' => 'J',
+        'Ԁ' => 'D',
+        'Ѵ' => 'V',
+        _ => c,
+    }
+}
+
 /// A Cyrillic or Greek letter written as the Latin one it imitates.
 fn latin_of(c: char) -> char {
     match c {
         'а' | 'α' => 'a',
-        'е' => 'e',
+        'е' | 'ε' => 'e',
         'о' | 'ο' => 'o',
         'р' | 'ρ' => 'p',
         'с' => 'c',
@@ -60,7 +87,7 @@ fn latin_of(c: char) -> char {
         'ԁ' => 'd',
         'һ' => 'h',
         'ԝ' => 'w',
-        'ν' => 'v',
+        'ν' | 'ѵ' => 'v',
         'τ' => 't',
         _ => c,
     }
@@ -88,7 +115,8 @@ fn stem(word: &str) -> String {
 
 /// The skeleton of each word of `text`.
 pub fn words(text: &str) -> Vec<String> {
-    plain_words(text)
+    let pre: String = text.chars().map(capital_latin).collect();
+    plain_words(&pre)
         .iter()
         .map(|w| {
             let latin: String = w.chars().map(latin_of).collect();

@@ -538,3 +538,27 @@ fn hostile_values_never_panic() {
         }
     }
 }
+
+#[test]
+fn capital_look_alikes_are_found_and_real_words_are_not() {
+    for bad in [
+        "\u{39A}\u{395}\u{3A5}",
+        "\u{3A4}\u{39F}\u{39A}\u{395}\u{39D}",
+    ] {
+        assert!(option_refused(bad), "{bad:?}");
+    }
+    for label in ["\u{3A1}\u{399}\u{39D}", "\u{41E}\u{422}\u{420}"] {
+        let sent = json!([{"type": "form", "submit": "Send", "fields": [{"id": "f", "label": label, "kind": "text"}]}]);
+        assert_eq!(
+            refused(Place::Ask, &sent)[0].2,
+            Code::SecretField,
+            "{label:?}"
+        );
+    }
+    for fine in [
+        "\u{39A}\u{391}\u{39B}\u{397}\u{39C}\u{395}\u{3A1}\u{391}",
+        "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}",
+    ] {
+        assert!(!option_refused(fine), "{fine:?}");
+    }
+}
