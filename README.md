@@ -282,7 +282,7 @@ Three layers, so sharing an agent never shares an account:
 | Layer | Where | Says |
 |---|---|---|
 | Service | `kernel/services/<name>.json` (repo) | what it is (`mcp`, `cli`, `login`), how to start it, which env vars it needs |
-| Need | `needs: [...]` in the agent's `capabilities.yaml` (package) | what the agent asks for |
+| Need | `needs: [...]` in the agent's `capabilities.yaml` (package) | what the agent asks for. `env_from: [svc]` (a subset of `needs`) also exports that service's non-secret env (endpoints, browser profile; never a key or a reference) into the owner's launch, for engines whose sandbox can't ask the core |
 | Grant | `~/.kith/secrets/auth.json` (yours, never in git) | profiles (an account: where each secret comes from) and grants (agent → service → profile) |
 
 ```

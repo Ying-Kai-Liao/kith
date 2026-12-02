@@ -92,6 +92,24 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// The services capabilities.yaml's `env_from: [a, b]` opts into having their non-secret env exported at launch.
+    pub fn env_from(&self, agent: &str) -> Vec<String> {
+        static ENV_FROM: OnceLock<Regex> = OnceLock::new();
+        let re = ENV_FROM.get_or_init(|| {
+            Regex::new(r"(?m)^env_from:\s*\[([^\]]*)\]").expect("the pattern is a constant")
+        });
+        let file = self.c.package_dir(agent).join("capabilities.yaml");
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return vec![];
+        };
+        re.captures(&text).map_or_else(Vec::new, |m| {
+            m[1].split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+    }
+
     /// `expand(text)`: `~` and `$VAR` in a string; anything that is no string stays as it is.
     pub fn expand(&self, v: &Value) -> Value {
         match v {
@@ -172,7 +190,7 @@ pub(super) fn read_spec(f: &Path) -> R<Value> {
 }
 
 /// `drives(spec, browser)`: whether a browser service can run that browser (an app path counts when it lists "path").
-fn drives(can: &Value, browser: &str) -> bool {
+pub(super) fn drives(can: &Value, browser: &str) -> bool {
     let list: Vec<&str> = can
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
