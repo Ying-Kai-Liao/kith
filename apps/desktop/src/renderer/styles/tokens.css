@@ -61,6 +61,10 @@
   --kith-glass-tint: rgba(255, 255, 255, 0.58);
   --kith-glass-edge: rgba(255, 255, 255, 0.7);
   --kith-ground: #ffffff;
+  /* Blocks (docs/design/DESIGN.md, Renderer tokens): secondary ink, faint symbols and arrows, the 1 pt ring on a white option. */
+  --kith-ink2: #3a3d45;
+  --kith-faint: #b4b8c2;
+  --kith-border: #e7e8ee;
   /* A bot's soft drop shadow, so it sits on white or sky without a tile. */
   --kith-bot-shadow: 0 2px 4px rgba(20, 22, 27, 0.12);
 
@@ -106,6 +110,9 @@
     --kith-glass-tint: rgba(30, 33, 41, 0.58);
     --kith-glass-edge: rgba(255, 255, 255, 0.14);
     --kith-ground: #14161b;
+    --kith-ink2: #d5d9e0;
+    --kith-faint: #5b6170;
+    --kith-border: #2c303a;
   }
 }
 
