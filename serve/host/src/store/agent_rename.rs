@@ -251,6 +251,9 @@ impl Copy {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600))?;
         }
+        // (Windows: the folder is the user's own profile area; there is no mode to set.)
+        #[cfg(not(unix))]
+        debug_assert!(self.0.is_absolute() || !self.0.as_os_str().is_empty());
         Ok(())
     }
 }
