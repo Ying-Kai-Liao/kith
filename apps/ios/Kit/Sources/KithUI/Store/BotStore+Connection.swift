@@ -157,6 +157,7 @@ extension BotStore {
     /// Relay presence can lag a reconnect, so "computer offline" gets the same grace.
     /// Authorization failures still show immediately.
     func setConnection(_ new: Connection) {
+        print("DIAG setConnection \(ObjectIdentifier(self).hashValue % 1000) \(connection) -> \(new) held=\(String(describing: heldDrop)) at \(ContinuousClock.now)")
         let transient = switch new {
         case .connecting, .offline, .computerOffline: true
         default: false
