@@ -6,7 +6,8 @@ import SwiftUI
 /// The `invitee-crew` and `invitee-you` demos: Jasmine, invited into Kai's Kith. Kai shared five agents with her
 /// (four as member, whos-kai as guest) and she is in one group. She owns no computer.
 extension DemoScreens {
-    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true }
+    /// (`asks-invitee` is the same invited person, on her Feed with the one ask that names her.)
+    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" }
 
     /// The invited person's chat with Kai, who invited her: a pinned row of her Crew.
     public static var inviteeKaiChat: PersonChatRow {

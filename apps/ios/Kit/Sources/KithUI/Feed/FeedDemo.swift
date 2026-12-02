@@ -20,7 +20,8 @@ public final class FeedDemoHost: FeedHost, @unchecked Sendable {
     public func feedRoute(text: String) async throws -> HostContract.FeedRoute {
         throw NSError(domain: "demo", code: 2, userInfo: [NSLocalizedDescriptionKey: "not yet"])
     }
-    public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: FeedDemo.asks(), rev: 100, more: 0) }
+    /// `-kithDemoScreens asks-empty`: nothing waiting, so no ring.
+    public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: DemoScreens.name == "asks-empty" ? [] : FeedDemo.asks(), rev: 100, more: 0) }
     public func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws {}
     public func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
 }

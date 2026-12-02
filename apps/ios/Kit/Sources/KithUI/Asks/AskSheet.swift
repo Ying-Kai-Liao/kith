@@ -23,10 +23,17 @@ struct AskSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @State private var deck: [Slot] = []
     @State private var page: String?
     @State private var chosen: [String: String] = [:]
     @State private var detent: PresentationDetent = .medium
+    /// The height that fits the page in view (nil until one is measured), what each page's content measured, and the
+    /// header and bottom edge around the pages.
+    @State private var fit: CGFloat?
+    @State private var heights: [String: CGFloat] = [:]
+    @State private var headerHeight: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
 
     private var live: [FeedAskCard] {
         let computers = sources.map { request.chat.map($0.computer(chat:)) ?? $0.computer }
@@ -69,18 +76,52 @@ struct AskSheet: View {
             }
         }
         .background(Palette.background)
-        .presentationDetents([.medium, .large], selection: $detent)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+        .presentationDetents(fit.map { [.height($0), .large] } ?? [.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .onAppear {
             if shown.isEmpty { dismiss(); return }
             deck = shown
             let start = request.entryId.flatMap { id in shown.first { $0.card.entry?.id == id } } ?? shown.first
             page = start?.card.id
-            detent = isKey(start) ? .large : .medium
+            settle(force: true)
+            #if DEBUG
+            demoAnswer()
+            #endif
         }
         .onChange(of: live.map(\.id)) { fold() }
-        .onChange(of: page) { detent = isKey(slots.first { $0.card.id == page }) ? .large : .medium }
+        .onChange(of: page) { settle(force: true) }
+        .onChange(of: heights) { settle(force: false) }
+        .onChange(of: headerHeight) { settle(force: false) }
     }
+
+    /// The sheet's height follows the page in view: its content when short, large for a Key card or a tall one. A
+    /// folded page keeps the height it had so the sheet does not shrink for the second it takes to slide on. A page that
+    /// grows (Access with accounts) moves the height unless the person dragged to large. Whole points only, so a
+    /// measure that settles cannot make the height jitter.
+    private func settle(force: Bool) {
+        guard let slot = slots.first(where: { $0.card.id == page }) else { return }
+        var target = detent
+        if isKey(slot) {
+            target = .large
+        } else if slot.outcome == nil, let content = heights[slot.card.id], headerHeight > 0 {
+            let total = (content + headerHeight + Self.pagePadding + bottomInset).rounded(.up)
+            if total > Self.tallest {
+                target = .large
+            } else {
+                // Large is what the person chose by dragging; only another page takes them back.
+                guard force || detent != .large else { return }
+                fit = total
+                target = .height(total)
+            }
+        }
+        guard target != detent else { return }
+        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { detent = target }
+    }
+
+    /// The page's own top and bottom padding, and the tallest page that still fits a sheet that is not large.
+    private static let pagePadding: CGFloat = 24 + 16
+    private static let tallest: CGFloat = 620
 
     private func isKey(_ slot: Slot?) -> Bool { slot?.card.entry?.data.card == "key" && slot?.outcome == nil }
 
@@ -100,6 +141,7 @@ struct AskSheet: View {
         }
         .padding(.horizontal, KithSpacing.gutter)
         .padding(.top, 14)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
     private func dots(_ shown: [Slot]) -> some View {
@@ -121,8 +163,14 @@ struct AskSheet: View {
             if let outcome = slot.outcome {
                 folded(outcome, tint: tint)
             } else {
-                label(card)
-                ScrollView(.vertical, showsIndicators: false) { cardView(card, tint: tint) }
+                // Label and card scroll together; their content height is what the sheet fits to.
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        label(card)
+                        cardView(card, tint: tint)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[card.id] = $0.rounded(.up) }
+                }
             }
         }
         .padding(.vertical, 12)
@@ -150,7 +198,8 @@ struct AskSheet: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
-        .background(tint.a.opacity(0.14), in: Capsule())
+        .background(tint.a.opacity(scheme == .dark ? 0.26 : 0.14), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.a.opacity(scheme == .dark ? 0.45 : 0.25), lineWidth: 1))
     }
 
     /// The shipped card for the ask. Every answer goes through the source's own calls, so the paths are the chat's.
@@ -205,6 +254,9 @@ struct AskSheet: View {
         guard !folded.isEmpty, page.map(folded.contains) ?? true || next.allSatisfy({ $0.outcome != nil }) else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(700))
+            #if DEBUG
+            if DemoScreens.name == "asks-answered" { return } // the screenshot holds the folded line, the next card peeking
+            #endif
             if let upcoming = deck.first(where: { $0.outcome == nil }) {
                 withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { page = upcoming.card.id }
             } else {
@@ -214,6 +266,21 @@ struct AskSheet: View {
         }
     }
 }
+
+#if DEBUG
+extension AskSheet {
+    /// `-kithDemoScreens asks-answered`: answer the Command card as a person would, once the sheet is up.
+    fileprivate func demoAnswer() {
+        guard DemoScreens.name == "asks-answered" else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let card = slots.first(where: { $0.card.entry?.id == "ask-1" })?.card, let entry = card.entry,
+                  let source = sources.first(where: { $0.id == card.computerId }) else { return }
+            answer(card, source, entry, option: "o1")
+        }
+    }
+}
+#endif
 
 /// The sheet over any view: opens on `request`, for the sources it is given.
 struct AskSheetModifier: ViewModifier {
