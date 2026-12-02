@@ -527,7 +527,7 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
 
 ## Blocks
 Added 2026-12-02 by designer, for `docs/plans/dynamic-ui.md` (Kai approved it 2026-12-02). Blocks are the parts a
-project page is built from. A template picks one block per section, its flow and script fill the block's fields through
+project page is built from. A template picks the blocks for each section (up to 4), its flow and script fill the block's fields through
 `kith page fill`, and Kith draws it natively (KithUI on iPhone, the React renderer on Mac and web). The agent supplies
 values, never a look. Board: `docs/design/mocks/blocks.jpg` (each block in each place, the states, dark, AX3, the
 fallback); source `~/Workspace/design/kith/dynamic-ui/gen.py`. The drawn project pages:
@@ -536,7 +536,7 @@ https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (`gen2.py`). Fields and closed
 
 ### What a block is
 - Data, never code: a `type`, an `id` (stable in its section; the same `id` again updates the block in place), the
-  type's fields, and a required `fallback` (plain text; the host writes it from the fields when it is missing). `alt`
+  type's fields, and a required `fallback` (plain text, always written by the host from the fields; an agent's own fallback is replaced). `alt`
   is required on `image` and `chart`.
 - The host adds `agent`, `topic`, `updated` and `answered`. An agent can't set them.
 - Flat, one level: a section holds blocks, blocks never hold blocks. Items inside `rows`, `facts`, `choice` and `form`
@@ -547,7 +547,7 @@ https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (`gen2.py`). Fields and closed
   the host applies. A block carries no colour, so dark mode is the same roles (Colors).
 
 ### The ten blocks
-- **text** (words): `md` with paragraphs, bold, italic, code, links and one level of bullets. No headings: the section
+- **text** (words): `md` with paragraphs, bold, italic, inline code and one level of bullets (links go in a `link` block). No headings: the section
   has the title. `body` in Body; `note` in `.footnote`, muted. Past 600 characters it folds to its first lines +
   "more · N lines".
 - **rows** (a short list: what's in a release, bookings, applications): 1-12 items of `lead`, `title`, `sub`?,
