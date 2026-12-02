@@ -31,15 +31,21 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     if !values.contains_key(key) {
                         bail!("Unknown credential field");
                     }
+                    // An empty value clears the field (the Keys screen's Delete).
                     let value = value
                         .as_str()
-                        .filter(|s| !s.is_empty() && s.len() <= 64 * 1024)
+                        .filter(|s| s.len() <= 64 * 1024)
                         .ok_or_else(|| anyhow!("Invalid credential value"))?;
                     values.insert(key.clone(), value.to_owned());
                 }
                 Ok(())
             })?;
-            market::verify::verify(&hub.store, id, hub.port).await?
+            // Nothing left to check when every submitted field was cleared.
+            if fields.values().all(|v| v.as_str() == Some("")) {
+                json!({"status": "cleared"})
+            } else {
+                market::verify::verify(&hub.store, id, hub.port).await?
+            }
         }
         "credentialStatus" => market::passwords::status(&hub.store)?,
         "credentialLogins" => market::logins::list(&hub.store)?,

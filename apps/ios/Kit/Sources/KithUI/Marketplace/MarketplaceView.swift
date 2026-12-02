@@ -1,13 +1,17 @@
 import KithKit
 import SwiftUI
 
+/// Where Extensions can go from its page.
+enum ExtensionsRoute: Hashable {
+    case installedConnectors, installedSkills, agents, connectors, skills, make
+}
+
 /// The Marketplace (Grok Bot's layout): one page of agents, connectors and
 /// skills for the bots on one computer (the store in the environment). Installing happens on that
 /// computer; each bot turns connectors and skills on in its settings.
 public struct MarketplaceView: View {
     @Environment(BotStore.self) private var model
     @State private var search = ""
-    @State private var width: CGFloat = 0
     /// Bumped on each submitted search, so every section searches again.
     @State private var searchToken = 0
     @State private var connectors = MarketplacePage<MarketConnector>()
@@ -29,8 +33,9 @@ public struct MarketplaceView: View {
     @State private var addingNode = false
     /// Agents shown before "Load more agents".
     @State private var agentLimit = 10
-    @State private var showInstalled = false
-    @State private var showCredentials = false
+    @State private var route: ExtensionsRoute?
+    /// `kithConnectorsAvailable`: how many agents hold the connectors, for the Installed row.
+    @State private var available: [KithAvailableConnector]?
     @Environment(\.dismissModal) private var dismiss
 
     private let computers: [(id: ComputerID, label: String)]
@@ -54,13 +59,22 @@ public struct MarketplaceView: View {
         query.isEmpty ? skills : skills.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.description.localizedCaseInsensitiveContains(query) }
     }
 
-    private var installedCount: Int { model.installedConnectors.count + model.installedSkills.count }
+    private var connectorCount: Int { model.installedConnectors.count }
+
+    private var connectorsLine: String {
+        guard connectorCount > 0 else { return "None yet" }
+        guard let available else { return "\(connectorCount) installed" }
+        return "\(available.reduce(0) { $0 + $1.connected.count }) across your agents"
+    }
+
+    private var skillsLine: String {
+        model.installedSkills.isEmpty ? "None yet" : "\(model.installedSkills.count) added in the app"
+    }
 
     public var body: some View {
         ZStack {
-            if showInstalled {
-                InstalledView { withAnimation(Motion.layout) { showInstalled = false } }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            if let route {
+                subpage(route).transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 page.transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -69,6 +83,7 @@ public struct MarketplaceView: View {
         .task {
             await model.refreshPlugins()
         }
+        .task { await loadAvailable() }
         // Picks up CLIs installed or signed in outside Kith.
         .task { await model.refreshBackends() }
         .task { await loadConnectors() }
@@ -79,121 +94,67 @@ public struct MarketplaceView: View {
         .kithSheet(item: $installing) { item in
             InstallConnectorSheet(item: item) { Task { await loadConnectors() } }
         }
-        .kithSheet(isPresented: $showCredentials) { CredentialsView() }
         .kithSheet(isPresented: $addingConnector) { CustomConnectorSheet() }
         .kithSheet(item: $viewingSkill) { SkillSheet(skill: $0) }
         .kithSheet(isPresented: $writingSkill) { NewSkillSheet() }
         .kithSheet(item: $agent) { b in AgentSheet(initial: b) }
         .kithSheet(isPresented: $addingNode) { SetupTerminalView(backend: nil, step: .node) { addingNode = false } }
+        #if DEBUG
+        .task {
+            // `-kithDemoScreens installed` opens the Installed list; `extensions` stays on the page.
+            if DemoScreens.name == "installed" { route = .installedConnectors }
+        }
+        #endif
     }
 
-    /// The side gutter: 20 on a phone, 44 once the page is 700 pt wide or more.
-    private var gutter: CGFloat { width >= 700 ? 44 : 20 }
+    private func go(_ next: ExtensionsRoute?) { withAnimation(Motion.layout) { route = next } }
 
-    private var page: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                searchField
-                if !agents.isEmpty {
-                    MarketSection(title: query.isEmpty ? "Agents" : "Agents matching “\(query)”") {
-                        if model.hello?.backends.contains(where: \.needsNode) == true {
-                            NodeNotice { addingNode = true }
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 10) {
-                                ForEach(agents.prefix(agentLimit)) { b in agentCard(b).frame(width: 128) }
-                            }
-                            .padding(.horizontal, gutter)
-                        }
-                        .padding(.horizontal, -gutter)
-                        if agents.count > agentLimit {
-                            Button("Load more agents") {
-                                withAnimation(Motion.fade) { agentLimit += 10 }
-                            }
-                            .buttonStyle(SecondaryButtonStyle())
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-                MarketSection(title: query.isEmpty ? "Connectors" : "Connectors") {
-                    if loadingConnectors {
-                        SkeletonGrid()
-                    } else if connectors.isEmpty {
-                        Text(query.isEmpty ? "Couldn't load connectors." : "No connectors match “\(query)”.")
-                            .foregroundStyle(Palette.secondary)
-                    } else {
-                        ItemGrid {
-                            ForEach(connectors.visible) { c in
-                                MarketRow(title: c.title, subtitle: c.description ?? c.name, added: c.installed) {
-                                    ServiceLogo(website: c.website, name: c.title, registryName: c.name)
-                                } add: {
-                                    installing = c
-                                }
-                            }
-                        }
-                        if connectors.hasHiddenItems || connectorCursor != nil {
-                            Button(loadingMore ? "Loading…" : "Load more connectors") { Task { await loadMoreConnectors() } }
-                                .buttonStyle(SecondaryButtonStyle())
-                                .disabled(loadingMore)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-                ComposioSection(query: query, searchToken: searchToken)
-                MarketSection(title: "Skills") {
-                    if loadingSkills {
-                        SkeletonGrid()
-                    } else {
-                        ItemGrid {
-                            ForEach(shownSkills) { s in
-                                let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
-                                MarketRow(title: s.name, subtitle: s.description, added: added, busy: busySkill == s.source,
-                                          open: { viewingSkill = SkillRef(s, installed: added) }) {
-                                    SkillGlyph()
-                                } add: {
-                                    busySkill = s.source
-                                    Task {
-                                        do { try await model.installSkill(source: s.source) } catch { self.error = error.localizedDescription }
-                                        busySkill = nil
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Button { withAnimation(Motion.layout) { showCredentials = true } } label: {
-                    Label("Credentials", systemImage: "lock.shield")
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                MarketSection(title: "Make your own") {
-                    ItemGrid {
-                        MarketRow(title: "Custom connector", subtitle: "Any MCP server: a command or a URL", added: false, addLabel: "New") {
-                            TileIcon(systemName: "point.3.connected.trianglepath.dotted")
-                        } add: {
-                            addingConnector = true
-                        }
-                        MarketRow(title: "Your own skill", subtitle: "Write instructions a bot can follow", added: false, addLabel: "New") {
-                            TileIcon(systemName: "square.and.pencil")
-                        } add: {
-                            writingSkill = true
-                        }
-                    }
-                }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(Palette.danger)
-                }
-                Text("Connectors come from the official MCP Registry, apps through Composio, skills from Anthropic, agents from the ACP registry. Everything installs on \(model.hostName).")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.tertiary)
-            }
-            .padding(.horizontal, gutter)
-            .padding(.vertical, 20)
-            .frame(maxWidth: 980)
-            .frame(maxWidth: .infinity)
+    private func loadAvailable() async {
+        #if DEBUG
+        if DemoScreens.active {
+            if ConnectorsDemo.on { ConnectorsDemo.seed(model); available = ConnectorsDemo.available }
+            return
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(Palette.background)
+        #endif
+        if let rows = try? await model.ready().kithConnectorsAvailable() { available = rows }
+    }
+
+    // MARK: the page
+
+    /// Installed, then Add (v52). Credentials live in You › Keys and accounts; the footer says so.
+    private var page: some View {
+        PageScroll {
+            header
+            PageSection("Installed") {
+                PageGrid {
+                    PageRow(title: "Connectors", subtitle: connectorsLine, trailing: .chevron, open: { go(.installedConnectors) }) {
+                        TileIcon(systemName: "puzzlepiece.extension")
+                    }
+                    PageRow(title: "Skills", subtitle: skillsLine, trailing: .chevron, open: { go(.installedSkills) }) { SkillGlyph() }
+                }
+            }
+            PageSection("Add") {
+                PageGrid {
+                    PageRow(title: "Agents", subtitle: "Claude Code, Codex", trailing: .chevron, open: { go(.agents) }) {
+                        if let builder = model.bots.values.first(where: { $0.hqAgent == "builder" }) {
+                            CharacterAvatar(bot: builder, size: 46, animated: false)
+                        } else {
+                            TileIcon(systemName: "person.crop.circle")
+                        }
+                    }
+                    // Composio's apps are under Connectors, where its key is set up too.
+                    PageRow(title: "Connectors", subtitle: "Notion, GitHub, Gmail", trailing: .chevron, open: { go(.connectors) }) {
+                        TileIcon(systemName: "plus")
+                    }
+                    PageRow(title: "Skills", subtitle: "", trailing: .chevron, open: { go(.skills) }) { SkillGlyph() }
+                    PageRow(title: "Make your own", subtitle: "", trailing: .chevron, open: { go(.make) }) {
+                        TileIcon(systemName: "square.and.pencil")
+                    }
+                }
+            }
+            if let error { PageErrorLine(error) }
+            PageFooter("Credentials moved to Keys and accounts.")
+        }
         .overlay(alignment: .topTrailing) {
             // dismissModal slides the sheet away; clearing the binding would cut it off.
             IconButton("Close", systemImage: "xmark") { dismiss() }
@@ -203,67 +164,156 @@ public struct MarketplaceView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Everything here lives on one computer; say which.
-            HStack(spacing: 10) {
-                ComputerBadge(model.computer, size: 32)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Extensions")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(Palette.text)
-                    if let computer, computers.count > 1 {
-                        DropdownMenu {
-                            computers.map { option in
-                                MenuItem(option.label, selected: option.id == computer.wrappedValue) { computer.wrappedValue = option.id }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(model.hostName)
-                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(Palette.secondary)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Computer: \(model.hostName)")
-                        .help("Switch computer")
-                    } else {
-                        Text(model.hostName)
-                            .font(.subheadline)
-                            .foregroundStyle(Palette.secondary)
+        IdentityHeader(name: "Extensions") {
+            ComputerBadge(model.computer, size: 32)
+        } context: {
+            if let computer, computers.count > 1 {
+                PageContextMenu(text: model.hostName) {
+                    ForEach(computers, id: \.id) { option in
+                        Button(option.label) { computer.wrappedValue = option.id }
                     }
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            }
-            .layoutPriority(1)
-            if installedCount > 0 {
-                Button { withAnimation(Motion.layout) { showInstalled = true } } label: {
-                    HStack(spacing: 8) {
-                        HStack(spacing: -8) {
-                            ForEach(model.installedConnectors.prefix(3)) { c in
-                                ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 26)
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(installedCount) installed")
-                            Text("Connectors & skills").font(.caption)
-                        }
-                        .foregroundStyle(Palette.secondary)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                .accessibilityLabel("Computer: \(model.hostName)")
+            } else {
+                PageContextLine(model.hostName)
             }
         }
-        .padding(.top, 28)
+    }
+
+    // MARK: Add and Installed pages
+
+    private func subpage(_ route: ExtensionsRoute) -> some View {
+        Group {
+            switch route {
+            case .installedConnectors:
+                InstalledView(focus: .connectors) { go(nil) }
+            case .installedSkills:
+                InstalledView(focus: .skills) { go(nil) }
+            case .agents:
+                addPage("Agents") { agentsContent }
+            case .connectors:
+                addPage("Connectors") { connectorsContent }
+            case .skills:
+                addPage("Skills") { skillsContent }
+            case .make:
+                addPage("Make your own") { makeContent }
+            }
+        }
+    }
+
+    private func addPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            ScreenHeader {
+                BackButton { go(nil) }.keyboardShortcut(.cancelAction)
+            } title: {
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+            } trailing: {
+                EmptyView()
+            }
+            PageScroll {
+                if route != .make { searchField }
+                content()
+                if let error { PageErrorLine(error) }
+            }
+        }
+    }
+
+    @ViewBuilder private var agentsContent: some View {
+        if agents.isEmpty {
+            PageSection("Agents") { PageEmptyLine(query.isEmpty ? "No agents to add." : "No agents match “\(query)”.") }
+        } else {
+            PageSection(query.isEmpty ? "Agents" : "Agents matching “\(query)”") {
+                if model.hello?.backends.contains(where: \.needsNode) == true {
+                    NodeNotice { addingNode = true }
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: PageLayout.carouselCardWidth), spacing: 10)], spacing: 10) {
+                    ForEach(agents.prefix(agentLimit)) { b in agentCard(b) }
+                }
+                if agents.count > agentLimit {
+                    Button("Load more agents") {
+                        withAnimation(Motion.fade) { agentLimit += 10 }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var connectorsContent: some View {
+        PageSection("Connectors") {
+            if loadingConnectors {
+                PageSkeleton()
+            } else if connectors.isEmpty {
+                PageEmptyLine(query.isEmpty ? "Couldn't load connectors." : "No connectors match “\(query)”.")
+            } else {
+                PageGrid {
+                    ForEach(connectors.visible) { c in
+                        PageRow(title: c.title, subtitle: c.description ?? c.name,
+                                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c })) {
+                            ServiceLogo(website: c.website, name: c.title, registryName: c.name)
+                        }
+                    }
+                }
+                if connectors.hasHiddenItems || connectorCursor != nil {
+                    Button(loadingMore ? "Loading…" : "Load more connectors") { Task { await loadMoreConnectors() } }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(loadingMore)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        ComposioSection(query: query, searchToken: searchToken)
+        PageFooter("Connectors come from the official MCP Registry, apps through Composio. Everything installs on \(model.hostName).")
+    }
+
+    @ViewBuilder private var skillsContent: some View {
+        PageSection("Skills") {
+            if loadingSkills {
+                PageSkeleton()
+            } else if shownSkills.isEmpty {
+                PageEmptyLine(query.isEmpty ? "Couldn't load skills." : "No skills match “\(query)”.")
+            } else {
+                PageGrid {
+                    ForEach(shownSkills) { s in
+                        let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
+                        PageRow(title: s.name, subtitle: s.description,
+                                trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }),
+                                open: { viewingSkill = SkillRef(s, installed: added) }) {
+                            SkillGlyph()
+                        }
+                    }
+                }
+            }
+        }
+        PageFooter("Skills come from Anthropic. Everything installs on \(model.hostName).")
+    }
+
+    private func addSkill(_ s: MarketSkill) {
+        busySkill = s.source
+        Task {
+            do { try await model.installSkill(source: s.source) } catch { self.error = error.localizedDescription }
+            busySkill = nil
+        }
+    }
+
+    @ViewBuilder private var makeContent: some View {
+        PageSection("Make your own") {
+            PageGrid {
+                PageRow(title: "Custom connector", subtitle: "Any MCP server: a command or a URL", trailing: .pill("New", action: { addingConnector = true })) {
+                    TileIcon(systemName: "point.3.connected.trianglepath.dotted")
+                }
+                PageRow(title: "Your own skill", subtitle: "Write instructions a bot can follow", trailing: .pill("New", action: { writingSkill = true })) {
+                    TileIcon(systemName: "square.and.pencil")
+                }
+            }
+        }
     }
 
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondary)
-            TextField("Search agents, connectors and skills", text: $search)
+            TextField("Search", text: $search)
                 .textFieldStyle(.plain)
                 .plainTextInput()
                 .onSubmit { searchToken += 1; Task { await loadConnectors() } }
