@@ -20,12 +20,13 @@ pub struct Followed {
 }
 
 impl Hub {
-    /// The records above this host's cursor, oldest first. None when the core can't be asked (no core, not switched, a
-    /// refusal): a host without a core has no renames.
+    /// The records above this host's cursor, oldest first. None when the core can't be asked (no core, a refusal): a
+    /// host without a core has no renames. Asked whatever side holds authority: the core records a rename either way,
+    /// and a Mac still on kith-auth must follow it too.
     pub(crate) async fn renames_after_cursor(&self) -> Option<Vec<Value>> {
-        // The core records renames only once it holds authority (`kith rename` refuses otherwise).
-        if !crate::api::authority::switched() {
-            return None;
+        #[cfg(test)]
+        if let Some(pinned) = TEST_RENAMES.with(|p| p.borrow().clone()) {
+            return Some(pinned);
         }
         let after = self.store.renames_seen();
         match crate::api::authority::owner_call("agents.renames", json!({ "after": after }), true).await {
@@ -115,6 +116,12 @@ impl Hub {
 
 #[cfg(test)]
 mod tests;
+
+// A test pins what the core answers to `agents.renames`; per thread, so the other tests' syncs don't see it.
+#[cfg(test)]
+thread_local! {
+    static TEST_RENAMES: std::cell::RefCell<Option<Vec<Value>>> = const { std::cell::RefCell::new(None) };
+}
 
 /// The folder the renamed agent's bots go to, when the roster lists the new agent: the old one sat beside it.
 fn homes_of(rec: &RenameRec, agents: &[HqAgent]) -> Option<Homes> {

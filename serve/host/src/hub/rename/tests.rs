@@ -169,3 +169,16 @@ async fn a_fresh_bot_busy_with_a_turn_holds_the_whole_rename_back() {
     assert_eq!(hub.store.renames_seen(), 0);
     assert_eq!(hub.store.bot(OWNER_OLD).unwrap().unwrap().config.hq_agent.as_deref(), Some("ask-kai"));
 }
+
+#[tokio::test]
+async fn an_unswitched_host_follows_the_records_the_core_answers() {
+    let (hub, dir) = hub();
+    kai(&hub, &dir);
+    let listed = [agent(&dir, "whos-kai")];
+    assert!(!crate::api::authority::switched(), "authority is still on kith-auth");
+    TEST_RENAMES.with(|p| *p.borrow_mut() = Some(vec![record(1, "done", true)]));
+    let out = hub.follow_renames(&listed).await.unwrap();
+    TEST_RENAMES.with(|p| *p.borrow_mut() = None);
+    assert_eq!(out.applied, [1]);
+    assert_eq!(hub.store.bot(OWNER_OLD).unwrap().unwrap().config.hq_agent.as_deref(), Some("whos-kai"));
+}
