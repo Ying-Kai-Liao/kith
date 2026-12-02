@@ -159,9 +159,12 @@ struct ConnectionRequestCard: View {
     }
 }
 
-struct CredentialsView: View {
+/// Password managers › 1Password: the service account token that lets `op://` references in a connector's keys resolve.
+struct OnePasswordView: View {
+    let back: () -> Void
+    /// Tells the Keys screen the new state after a connect or disconnect.
+    let changed: (Bool) -> Void
     @Environment(BotStore.self) private var model
-    @State private var selected: InstalledConnector?
     @State private var token = ""
     @State private var status: CredentialStatus?
     @State private var busy = false
@@ -169,26 +172,18 @@ struct CredentialsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ModalHeader("Credentials") {}
+            ScreenHeader {
+                BackButton(action: back).keyboardShortcut(.cancelAction)
+            } title: {
+                Text("1Password").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+            } trailing: {
+                EmptyView()
+            }
             CardForm {
                 CardSection("Storage") {
                     Text(status?.provider ?? "System credential store")
                     Text("Encrypted on the connected computer.")
                         .foregroundStyle(Palette.secondary)
-                }
-                CardSection("Saved connections") {
-                    ForEach(model.installedConnectors.filter { !$0.keys.isEmpty }) { connector in
-                        Button { withAnimation(Motion.layout) { selected = connector } } label: {
-                            HStack { Text(connector.name); Spacer(); Image(systemName: "chevron.right") }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if !model.installedConnectors.contains(where: { !$0.keys.isEmpty }) {
-                        Text("No saved connection credentials yet.")
-                            .font(.caption).foregroundStyle(Palette.secondary)
-                    }
-                    Text("Values stay hidden. Select a connection to replace its credentials.")
-                        .font(.caption).foregroundStyle(Palette.secondary)
                 }
                 CardSection("1Password", footer: "Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.") {
                     Text(status?.onePasswordConnected == true ? "Connected" : "Connect a shared vault")
@@ -208,9 +203,10 @@ struct CredentialsView: View {
         }
         .background(Palette.background)
         .textFieldStyle(.plain)
-        .kithSheet(item: $selected) { ConnectorCredentialEditor(connector: $0) }
         .task {
-            await model.refreshPlugins()
+            #if DEBUG
+            if DemoScreens.active { return }
+            #endif
             do { status = try await model.client?.credentialStatus() }
             catch { self.error = error.localizedDescription }
         }
@@ -218,18 +214,21 @@ struct CredentialsView: View {
     }
 
     private func save(_ value: String) {
-        guard let client = model.client else { return }
+        guard let client = model.client, !busy else { return }
         busy = true
         error = nil
         Task {
             defer { busy = false }
-            do { status = try await client.setOnePasswordToken(value); token = "" }
-            catch { self.error = error.localizedDescription }
+            do {
+                status = try await client.setOnePasswordToken(value)
+                token = ""
+                changed(status?.onePasswordConnected == true)
+            } catch { self.error = error.localizedDescription }
         }
     }
 }
 
-private struct ConnectorCredentialEditor: View {
+struct ConnectorCredentialEditor: View {
     let connector: InstalledConnector
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismiss
@@ -265,6 +264,7 @@ private struct ConnectorCredentialEditor: View {
             do {
                 try await client.updateConnectorCredentials(connector.id, fields: fields.filter { !$0.value.isEmpty })
                 fields.removeAll()
+                await model.refreshPlugins()
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }

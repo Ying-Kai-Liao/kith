@@ -26,6 +26,9 @@ pub struct Key {
     /// The value is a secret. Every env value and header is; a row from before marks existed says so too.
     #[serde(default = "yes")]
     pub secret: bool,
+    /// The value is an `op://` reference (1Password), so the screen can say where the key lives.
+    #[serde(default)]
+    pub op: bool,
 }
 
 fn yes() -> bool {
@@ -80,7 +83,12 @@ impl From<&Connector> for Entry {
             .env
             .iter()
             .chain(c.headers.iter())
-            .map(|(name, value)| Key { name: name.clone(), set: !value.trim().is_empty(), secret: true })
+            .map(|(name, value)| Key {
+                name: name.clone(),
+                set: !value.trim().is_empty(),
+                secret: true,
+                op: value.trim().starts_with("op://"),
+            })
             .collect();
         Entry {
             id: c.id.clone(),
@@ -143,6 +151,8 @@ impl Entry {
             "command": self.command,
             "url": null,
             "keys": self.keys.iter().map(|k| &k.name).collect::<Vec<_>>(),
+            // Names and whether each is set, for the Keys screen; never a value.
+            "keyStatus": self.keys.iter().map(|k| json!({"name": k.name, "set": k.set, "op": k.op})).collect::<Vec<_>>(),
             "auth": self.auth,
             "available": self.available,
             "updatedAt": self.updated_at,
@@ -270,15 +280,25 @@ pub(crate) mod tests {
             assert!(!raw.contains(secret), "{secret} leaked");
         }
         let all = read(&store).unwrap().unwrap();
+        let public = all[0].public();
+        let shown = public.to_string();
+        // Compare as JSON: member order depends on the serde_json features in the build.
+        assert_eq!(
+            public["keyStatus"].as_array().unwrap()[..2],
+            [json!({"name": "API_KEY", "set": true, "op": false}), json!({"name": "EMPTY", "set": false, "op": false})]
+        );
+        for secret in ["ENVSECRET", "HEADERSECRET", "URLSECRET", "QUERYSECRET", "ARGSECRET", "op://"] {
+            assert!(!shown.contains(secret), "{secret} leaked in the public row");
+        }
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].kind, "local");
         assert_eq!(all[0].command.as_deref(), Some("npx"));
         assert_eq!(
             all[0].keys,
             [
-                Key { name: "API_KEY".into(), set: true, secret: true },
-                Key { name: "EMPTY".into(), set: false, secret: true },
-                Key { name: "Authorization".into(), set: true, secret: true }
+                Key { name: "API_KEY".into(), set: true, secret: true, op: false },
+                Key { name: "EMPTY".into(), set: false, secret: true, op: false },
+                Key { name: "Authorization".into(), set: true, secret: true, op: true }
             ]
         );
         assert_eq!(all[1].auth, "signedOut");

@@ -21,6 +21,9 @@ final class ConnectorGrantStore {
     }
 
     func refresh(_ model: BotStore) async {
+        #if DEBUG
+        if ConnectorsDemo.on { available = ConnectorsDemo.available; return }
+        #endif
         do { available = try await model.ready().kithConnectorsAvailable() } catch { self.error = error.localizedDescription }
     }
 
