@@ -54,11 +54,12 @@ struct AskSheet: View {
                         pageView(slot)
                             .containerRelativeFrame(.horizontal) { width, _ in width * 0.88 }
                             .id(slot.card.id)
-                    }
-                }
+                    }                }
                 .scrollTargetLayout()
             }
-            .contentMargins(.horizontal, KithSpacing.gutter, for: .scrollContent)
+            .contentMargins(.leading, KithSpacing.gutter, for: .scrollContent)
+            // Room after the last page, so it too snaps to the leading gutter instead of sitting right with a gap on the left.
+            .contentMargins(.trailing, 120, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $page)
             .scrollDismissesKeyboard(.interactively)
