@@ -73,6 +73,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 .into_iter()
                 .find(|c| c.id == id)
                 .ok_or_else(|| anyhow!("Unknown connector"))?;
+            // Plan 7.5 step 4: from here its keys are an account's, and the host serves no value for it.
+            if market::launch::through_auth(&c) {
+                bail!(
+                    "{} now starts through kith-auth with its account's keys; connect it to the agent instead",
+                    c.name
+                );
+            }
             let mut env = serde_json::Map::new();
             for (k, v) in &c.env {
                 env.insert(k.clone(), market::passwords::resolve(&hub.store, v).await?.into());

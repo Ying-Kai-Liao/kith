@@ -16,6 +16,7 @@ fn connector(command: &str, args: &[&str]) -> Connector {
         headers: BTreeMap::new(),
         oauth: None,
         secret_args: None,
+        migrated: false,
         track: Track::default(),
     }
 }

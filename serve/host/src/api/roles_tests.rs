@@ -1116,6 +1116,7 @@ async fn a_stdio_start_makes_no_registry_call() {
         oauth: None,
         track: crate::market::Track::default(),
         secret_args: None,
+        migrated: false,
     };
     save_connectors(&r.hub.store, &[c]).unwrap();
     // A lookup now panics; the start must still answer, from the row alone.
@@ -1123,6 +1124,47 @@ async fn a_stdio_start_makes_no_registry_call() {
     let out = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "github"})).await;
     crate::market::registry_no_lookups(false);
     assert_eq!(out.unwrap()["args"], json!(["-y", "github-mcp@1.0.0"]));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
+    use crate::market::{Connector, save_connectors};
+    let r = Rig::new().await;
+    let row = |id: &str, local: bool| Connector {
+        id: id.into(),
+        name: id.to_uppercase(),
+        description: String::new(),
+        registry_name: None,
+        command: local.then(|| "npx".to_owned()),
+        args: vec!["-y".into(), "pkg@1.4.2".into()],
+        env: [("TOKEN".to_string(), "ENVSECRET".to_string())].into(),
+        url: (!local).then(|| "https://example.com/mcp".to_owned()),
+        headers: [("Authorization".to_string(), "HEADERSECRET".to_string())].into(),
+        oauth: None,
+        track: crate::market::Track::default(),
+        secret_args: Some(vec![]),
+        migrated: false,
+    };
+    let (mut stdio, mut remote) = (row("files", true), row("hosted", false));
+    stdio.headers.clear();
+    remote.env.clear();
+    save_connectors(&r.hub.store, &[stdio.clone(), remote.clone()]).unwrap();
+    // Not migrated: both serve as ever.
+    let out = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files"})).await.unwrap();
+    assert_eq!(out["env"]["TOKEN"], "ENVSECRET");
+    let out = call(&r, &Caller::Local, "connectorTarget", json!({"id": "hosted"})).await.unwrap();
+    assert_eq!(out["headers"]["Authorization"], "HEADERSECRET");
+    // Migrated: the old path says where the keys went, and gives no value.
+    stdio.migrated = true;
+    remote.migrated = true;
+    save_connectors(&r.hub.store, &[stdio, remote]).unwrap();
+    let said = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files"})).await.unwrap_err();
+    assert!(format!("{said:#}").contains("kith-auth") && !format!("{said:#}").contains("ENVSECRET"));
+    let out = call(&r, &Caller::Local, "connectorTarget", json!({"id": "hosted"})).await.unwrap();
+    assert_eq!(out["url"], "https://example.com/mcp");
+    assert!(out["headers"].as_object().unwrap().is_empty(), "{out}");
+    assert!(!out.to_string().contains("HEADERSECRET"));
 }
 
 #[test]

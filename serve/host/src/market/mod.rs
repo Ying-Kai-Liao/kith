@@ -20,6 +20,7 @@ pub mod access;
 pub mod backfill;
 pub mod catalog;
 pub mod composio;
+pub mod launch;
 pub mod logins;
 pub mod mirror;
 pub mod oauth;
@@ -98,6 +99,11 @@ pub struct Connector {
     /// installed before marks existed, so the name of the flag in front of a value stands in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_args: Option<Vec<usize>>,
+    /// Set by the migration (O5, plan 7.5 step 4) once kith-auth holds this connector's keys: the mirror then starts the
+    /// server as its real command through `kith-auth exec`, and the host stops serving its values. Never set elsewhere;
+    /// rows from before it load as false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub migrated: bool,
     /// What the update loop knows about this row's version; rows from before it load as empty.
     #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
     pub track: Track,
@@ -277,6 +283,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");

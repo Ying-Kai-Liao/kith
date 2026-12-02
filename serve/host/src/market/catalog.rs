@@ -71,6 +71,12 @@ pub struct Entry {
     /// The app's logo, for a Composio app (a public URL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// The connector's keys live in kith-auth (O5 sets it): the host no longer serves their values.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub migrated: bool,
+    /// For a migrated key connector, how the mirror starts it (names and `${VAR}` words only); None keeps the proxy form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<super::launch::Launch>,
 }
 
 /// `kind` of a Composio app's row.
@@ -105,6 +111,8 @@ impl From<&Connector> for Entry {
             update_failed: c.track.update_failed.clone(),
             previous: c.track.previous.as_ref().map(|p| p.version.clone()),
             logo: None,
+            migrated: c.migrated,
+            launch: super::launch::Launch::of(c),
         }
     }
 }
@@ -128,6 +136,8 @@ impl Entry {
             update_failed: None,
             previous: None,
             logo: c.logo.clone(),
+            migrated: false,
+            launch: None,
         }
     }
 }
@@ -250,6 +260,7 @@ pub(crate) mod tests {
             headers: BTreeMap::from([("Authorization".into(), "op://vault/item/HEADERSECRET".into())]),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: crate::market::Track::default(),
         }
     }

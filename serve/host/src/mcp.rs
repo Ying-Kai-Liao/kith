@@ -175,9 +175,11 @@ async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) 
 /// `kith-serve mcp remote`: a stdio MCP server that forwards every message to a remote
 /// connector with the headers and fresh sign-in token the host gives it. Speaks streamable
 /// HTTP, and falls back to the older HTTP+SSE transport when the server doesn't.
-pub async fn serve_remote(connector: String, port: u16) -> Result<()> {
+pub async fn serve_remote(connector: String, port: u16, header_env: &[String]) -> Result<()> {
+    // Before anything else: a missing variable is the first thing the person must fix.
+    let headers = env_headers(header_env, |var| std::env::var(var).ok())?;
     let token = std::fs::read_to_string(crate::service::data_dir().join("token")).map_err(|_| host_down())?;
-    let remote = Remote { port, token: token.trim().to_owned(), connector };
+    let remote = Remote { port, token: token.trim().to_owned(), connector, headers };
     // A kith agent's session starts this with no bot to vouch for it: say why it can't work (host down, connector
     // gone, sign-in missing) on stderr now, instead of answering every request with the same error.
     remote.target(false).await.map_err(|e| anyhow::anyhow!("{}: {e:#}", remote.connector))?;
@@ -245,6 +247,36 @@ struct Remote {
     port: u16,
     token: String,
     connector: String,
+    /// Headers read from this process's environment (`--header-env`), sent with every request on top of the host's.
+    headers: Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+}
+
+/// `--header-env Header=VAR` words as headers with the value of VAR (`get`: the environment). A missing or empty VAR, or
+/// a word that isn't `Header=VAR`, is an error naming the variable or the word, never a value.
+fn env_headers(
+    words: &[String],
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+    let mut out = vec![];
+    for word in words {
+        let (header, var) = word
+            .split_once('=')
+            .filter(|(h, v)| !h.is_empty() && !v.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("--header-env takes Header=VAR, not `{word}`"))?;
+        let value = get(var).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).ok_or_else(|| {
+            anyhow::anyhow!(
+                "the {header} header comes from the environment variable {var}, which isn't set; start this server \
+                 through kith-auth (kith <agent> connect <connector>), which fills it from the agent's account"
+            )
+        })?;
+        let name = reqwest::header::HeaderName::from_bytes(header.as_bytes())
+            .map_err(|_| anyhow::anyhow!("`{header}` isn't a header name"))?;
+        // The error names the variable only: the value is a secret.
+        let value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|_| anyhow::anyhow!("the value of {var} can't be sent as the {header} header"))?;
+        out.push((name, value));
+    }
+    Ok(out)
 }
 
 impl Remote {
@@ -269,6 +301,9 @@ impl Remote {
                 reqwest::header::HeaderName::from_bytes(k.as_bytes())?,
                 reqwest::header::HeaderValue::from_str(v.as_str().unwrap_or_default())?,
             );
+        }
+        for (k, v) in &self.headers {
+            headers.insert(k.clone(), v.clone());
         }
         Ok((target["url"].as_str().unwrap_or_default().to_owned(), headers))
     }
@@ -468,7 +503,9 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
     .await
     .map_err(|_| host_down())?;
     if !ok {
-        anyhow::bail!("{connector}: connector credentials unavailable; check that it is still installed in Kith");
+        // The host's own sentence says why (a connector that now starts through kith-auth, a grant that is gone).
+        let said = v["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!(": {e}")).unwrap_or_default();
+        anyhow::bail!("{connector}: connector credentials unavailable; check that it is still installed in Kith{said}");
     }
     let command = v["command"].as_str().ok_or_else(|| anyhow::anyhow!("Not a local connector"))?;
     let secret_args: Option<Vec<usize>> =
@@ -513,5 +550,25 @@ mod tests {
         assert_eq!(sse_data("event: message\ndata: {\"id\":1}\n\n").unwrap()["id"], 1);
         assert_eq!(sse_data("data:{\"a\":\ndata: 2}\n\n").unwrap()["a"], 2);
         assert!(sse_data(": ping\n\n").is_none());
+    }
+
+    #[test]
+    fn header_env_reads_the_variables_and_names_a_missing_one() {
+        let env = |var: &str| match var {
+            "HEADER_AUTHORIZATION" => Some("Bearer VALUESECRET".to_owned()),
+            "EMPTY" => Some("  ".to_owned()),
+            _ => None,
+        };
+        let words = ["Authorization=HEADER_AUTHORIZATION".to_owned()];
+        let got = env_headers(&words, env).unwrap();
+        assert_eq!(got[0].0.as_str(), "authorization");
+        assert_eq!(got[0].1.to_str().unwrap(), "Bearer VALUESECRET");
+        for (word, names) in [("X-Key=NOPE", "NOPE"), ("X-Key=EMPTY", "EMPTY")] {
+            let error = format!("{:#}", env_headers(&[word.to_owned()], env).unwrap_err());
+            assert!(error.contains(names) && error.contains("X-Key"), "{error}");
+            assert!(!error.contains("VALUESECRET"));
+        }
+        assert!(env_headers(&["nonsense".to_owned()], env).is_err());
+        assert_eq!(env_headers(&[], env).unwrap().len(), 0);
     }
 }
