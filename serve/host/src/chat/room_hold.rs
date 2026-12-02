@@ -70,6 +70,7 @@ pub fn pending(hub: &Hub, room: &str, person: &str, bot: &str) -> Option<Entry> 
 }
 
 /// The card's words and answers.
+#[allow(clippy::too_many_arguments, reason = "the card's whole content, from one place")]
 fn card(
     chat: &str,
     agent: &str,

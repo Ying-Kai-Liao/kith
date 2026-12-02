@@ -53,6 +53,7 @@ pub fn person_copy(data: &Value, viewer: &str) -> Value {
 }
 
 /// The pointer's `data` for the card entry `card`, written by the agent named `name`, waiting on the owner.
+#[cfg(test)]
 pub fn data_for(card: &str, name: &str) -> Value {
     data_waiting(card, name, "owner", None, &Value::Null)
 }

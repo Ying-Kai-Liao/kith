@@ -71,7 +71,7 @@ pub async fn remove(hub: &Hub, person: &str, room: &str, agent: &str) -> Result<
     let seat = live_seat(&hub.store, person, room).await.ok_or_else(|| refused("You aren't in that room."))?;
     let bot = bot_of(hub, agent).ok_or_else(|| refused("That isn't an agent you added."))?;
     match added_by(&hub.store, room, &bot) {
-        Some(who) if seat.ids.iter().any(|id| *id == who) => {}
+        Some(who) if seat.ids.contains(&who) => {}
         _ => return Err(refused("That isn't an agent you added.")),
     }
     let row = hub

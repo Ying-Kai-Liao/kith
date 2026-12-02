@@ -91,7 +91,7 @@ pub async fn may_answer(viewer: Option<&str>, card: &Card) -> bool {
     card.answerable_by.as_deref() == Some(v) && member(v, &card.agent).await == Some(true)
 }
 
-/// The one tool a person may answer in a room turn they started: an agent's question to them. ExitPlanMode and every other
+/// The one tool a person may answer in a room turn they started: an agent's question to them. `ExitPlanMode` and every other
 /// tool stay the owner's.
 pub const ROOM_QUESTION: &str = "AskUserQuestion";
 
