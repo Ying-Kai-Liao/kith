@@ -47,6 +47,21 @@ import Testing
         }
     }
 
+    @Test func extremeWholeNumbersDrawWithoutOverflow() {
+        let extremes: [Int64] = [Int64.max, Int64.min, 0]
+        let chart = { (kind: Blocks.ChartKind) in
+            Blocks.Block(id: "c", fallback: "x", body: .chart(.init(kind: kind, series: [.init(points: extremes.enumerated().map { .init(x: "p\($0.offset)", y: $0.element) }),
+                                                                                         .init(points: extremes.reversed().enumerated().map { .init(x: "p\($0.offset)", y: $0.element) })], alt: "extremes")))
+        }
+        let metric = Blocks.Block(id: "m", fallback: "x", body: .metric(.init(items: [.init(label: "A", value: "1", spark: extremes)])))
+        for block in [chart(.bars), chart(.line), metric] {
+            for size in [DynamicTypeSize.large, .accessibility3] {
+                #expect(ImageRenderer(content: BlockView(block: block, place: .page).frame(width: 350).dynamicTypeSize(size)).uiImage != nil)
+            }
+        }
+        #expect(BlockFormat.number(Int64.min, decimals: 2, prefix: nil, suffix: nil).hasPrefix("-"))
+    }
+
     @Test func everyIconButUnknownHasASymbol() {
         for icon in [Blocks.Icon.doc, .topic, .check, .alert, .calendar, .clock, .person, .people, .place, .flight, .train, .car,
                      .cart, .money, .chart, .code, .bug, .package, .mail, .phone, .photo, .video, .link, .flag] {

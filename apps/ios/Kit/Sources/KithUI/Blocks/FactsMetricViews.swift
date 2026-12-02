@@ -117,11 +117,12 @@ struct SparkShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        guard values.count > 1, let lo = values.min(), let hi = values.max() else { return path }
-        let span = max(1, Double(hi - lo))
+        // Double math only: an Int64 difference could overflow for a block no validator has capped.
+        guard values.count > 1, let lo = values.min().map(Double.init), let hi = values.max().map(Double.init) else { return path }
+        let span = max(1, hi - lo)
         for (i, v) in values.enumerated() {
             let point = CGPoint(x: rect.minX + rect.width * Double(i) / Double(values.count - 1),
-                                y: rect.maxY - rect.height * Double(v - lo) / span)
+                                y: rect.maxY - rect.height * (Double(v) - lo) / span)
             if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         return path
