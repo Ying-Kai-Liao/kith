@@ -1,0 +1,53 @@
+/* Keys and accounts: the list on the left, the selected key's detail on the right. */
+.keys-split {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.2fr);
+  gap: 16px;
+  align-items: start;
+}
+.keys-list,
+.keys-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.keys-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+}
+.keys-row.selected {
+  background: var(--surface);
+}
+.keys-row-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: left;
+}
+.keys-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.keys-row-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.keys-delete {
+  color: var(--danger);
+}
+@media (max-width: 760px) {
+  .keys-split {
+    grid-template-columns: 1fr;
+  }
+}
