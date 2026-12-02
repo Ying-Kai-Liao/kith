@@ -103,6 +103,13 @@ pub fn rollback_connector(store: &Store, id: &str) -> Result<Value> {
         let c = all.iter_mut().find(|c| c.id == id).ok_or_else(|| anyhow!("{id} is not installed"))?;
         let previous = c.track.previous.take().ok_or_else(|| anyhow!("{id} has no earlier version to go back to"))?;
         let rolled_off = current_version(c);
+        let mut back = c.clone();
+        back.command.clone_from(&previous.command);
+        back.args.clone_from(&previous.args);
+        if let Some(why) = missing_keys(c, &back) {
+            c.track.previous = Some(previous);
+            bail!("{why}");
+        }
         c.command = previous.command;
         c.args = previous.args;
         c.track.version = Some(previous.version.clone());
@@ -426,6 +433,7 @@ async fn apply_latest_with(
             && c.command == before.command
             && c.args == before.args
             && c.env == before.env
+            && c.migrated == before.migrated
     };
     update_connectors(store, |all| {
         // A removal, a replacement or a key edit during the check wins: drop the result, try again next round.
@@ -467,7 +475,7 @@ pub(super) fn missing_keys(before: &Connector, candidate: &Connector) -> Option<
     let lacks: Vec<&String> = now.secrets.iter().filter(|n| !had.contains(n)).collect();
     (!lacks.is_empty()).then(|| {
         format!(
-            "this version needs keys the connector's account doesn't hold ({}); add them from the agent's key request",
+            "this version needs keys the connector's account doesn't hold ({}); remove and add the connector again to set them",
             lacks.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
         )
     })

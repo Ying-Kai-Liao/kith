@@ -1167,7 +1167,9 @@ async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
     assert_eq!(out["env"], json!({}));
     assert!(!out.to_string().contains("ENVSECRET"));
     let said = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files", "vault": true})).await.unwrap_err();
-    assert!(format!("{said:#}").contains("start the agent again") && !format!("{said:#}").contains("ENVSECRET"));
+    assert!(
+        format!("{said:#}").contains("only through an agent's account") && !format!("{said:#}").contains("ENVSECRET")
+    );
     let out = call(&r, &Caller::Local, "connectorTarget", json!({"id": "hosted"})).await.unwrap();
     assert_eq!(out["url"], "https://example.com/mcp");
     assert!(out["headers"].as_object().unwrap().is_empty(), "{out}");

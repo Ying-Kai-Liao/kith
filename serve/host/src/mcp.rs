@@ -587,7 +587,10 @@ async fn fill_from_environment(port: u16, token: &str, connector: &str, v: Value
     let Some(declared) = v["secrets"].as_array() else { return Ok((v, vec![])) };
     let declared: Vec<String> = declared.iter().filter_map(Value::as_str).map(str::to_owned).collect();
     let get = |name: &str| std::env::var(name).ok().filter(|s| !s.is_empty());
-    if !declared.iter().all(|n| get(n).is_some()) {
+    // A session started before the keys moved names the old host profile; whatever its environment holds is not the
+    // account's, so it asks the host (which serves the vault only to the migrated account).
+    let old_session = std::env::var("KITH_CONNECTOR_PROFILE").is_ok_and(|p| p == format!("{connector}/host"));
+    if old_session || !declared.iter().all(|n| get(n).is_some()) {
         return Ok((runtime(port, token, connector, true).await?, vec![]));
     }
     let args: Vec<String> =

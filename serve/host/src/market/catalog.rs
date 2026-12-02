@@ -121,7 +121,7 @@ impl From<&Connector> for Entry {
             migrating: if c.migrated {
                 vec![]
             } else {
-                super::launch::Launch::would_be(c).map(|l| l.secrets).unwrap_or_default()
+                super::migrate::movable(c).map(|(l, _)| l.secrets).unwrap_or_default()
             },
         }
     }

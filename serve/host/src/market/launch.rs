@@ -108,6 +108,9 @@ pub enum Item {
 /// re-made since, has no right to what the vault holds (R-incRefs): its session must start again through kith-auth.
 pub fn fallback_ok(c: &Connector, held: &super::access::Held) -> anyhow::Result<()> {
     let inc = held.inc.as_deref().unwrap_or("0");
+    if held.profile.is_none() {
+        anyhow::bail!("{} now runs only through an agent's account", c.name);
+    }
     if held.profile.as_deref() == Some(format!("{}/default", c.id).as_str()) && c.migrated_inc.as_deref() == Some(inc) {
         return Ok(());
     }

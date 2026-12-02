@@ -314,6 +314,20 @@ fn acceptable(item: &Item) -> bool {
     }
 }
 
+/// A launch and the values it copies, by account name.
+pub type Movable = (Launch, Vec<(String, Item)>);
+
+/// What the row would move, or why it never can: a pure reading of the row, so the catalog names only keys that will move
+/// and a row the driver always skips doesn't wake it (or the vault) on every write.
+pub fn movable(c: &Connector) -> std::result::Result<Movable, &'static str> {
+    let Some(launch) = Launch::would_be(c) else { return Err("its row can't start through kith-auth") };
+    let Some(items) = launch.copies(c) else { return Err("its keys can't be told apart from its settings") };
+    if !items.iter().all(|(_, i)| acceptable(i)) {
+        return Err("a key is a value kith-auth would refuse");
+    }
+    Ok((launch, items))
+}
+
 /// m1. Under the connector lock; None says why the row is not for the driver.
 fn read_row(store: &crate::store::Store, id: &str) -> Result<std::result::Result<Snapshot, &'static str>> {
     let guard = store.connector_lock.locked();
@@ -322,11 +336,10 @@ fn read_row(store: &crate::store::Store, id: &str) -> Result<std::result::Result
     if c.migrated {
         return Ok(Err("it is already moved"));
     }
-    let Some(launch) = Launch::would_be(c) else { return Ok(Err("its row can't start through kith-auth")) };
-    let Some(items) = launch.copies(c) else { return Ok(Err("its keys can't be told apart from its settings")) };
-    if !items.iter().all(|(_, i)| acceptable(i)) {
-        return Ok(Err("a key is a value kith-auth would refuse"));
-    }
+    let (launch, items) = match movable(c) {
+        Ok(m) => m,
+        Err(why) => return Ok(Err(why)),
+    };
     let fingerprint = fingerprint(c);
     drop(guard);
     let op_token = if items.iter().any(|(_, i)| matches!(i, Item::Op(_))) {

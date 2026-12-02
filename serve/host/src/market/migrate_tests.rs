@@ -649,7 +649,7 @@ async fn an_edit_of_a_migrated_row_writes_the_account_first_and_a_refused_write_
     assert_eq!(row(&r.hub.store, "files").env["API_KEY"], "EDITEDSECRET");
     // A key that was empty when the keys moved was never declared: refused, nothing written.
     let said = edit(json!({"UNSET": "LATE"})).await.unwrap_err();
-    assert!(format!("{said:#}").contains("key request"), "{said:#}");
+    assert!(format!("{said:#}").contains("add the connector again"), "{said:#}");
     assert_eq!(row(&r.hub.store, "files").env["UNSET"], "");
 }
 
@@ -743,4 +743,69 @@ fn an_old_form_start_fills_its_arguments_from_the_environment_and_names_what_is_
     assert!(error.contains("OTHER"), "{error}");
     let error = crate::mcp::expand_args(&["${ARG_2}".to_owned()], &declared, |_| None).unwrap_err().to_string();
     assert!(error.contains("ARG_2") && !error.contains("SECRET"), "{error}");
+}
+
+#[tokio::test]
+async fn a_session_started_before_the_move_keeps_working_and_gets_the_vault_only_at_the_migrated_account() {
+    // design test (f), as `kith-auth exec` sends it: KITH_CONNECTOR_PROFILE=<id>/host
+    let old = |extra: Value| {
+        let mut b = json!({"id": "files", "agent": "house", "profile": "files/host"});
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        b
+    };
+    // Before the mark (grant still the host profile): served as ever.
+    let p = Pinned::new(&tables("files/host", None)).await;
+    save_connectors(&p.0.hub.store, &[files()]).unwrap();
+    assert_eq!(p.call("connectorRuntime", old(json!({}))).await.unwrap()["env"]["API_KEY"], "ENVSECRET");
+    // After the re-point and the mark: the grant is files/default and the host profile is retired to it.
+    let mut after = tables("files/default", Some("ab12"));
+    after["retired_profiles"] = json!({"files/host": "files/default"});
+    Pinned::pin(&after);
+    save_connectors(&p.0.hub.store, &[migrated(files(), "ab12")]).unwrap();
+    let out = p.call("connectorRuntime", old(json!({}))).await.unwrap();
+    assert_eq!(out["env"], json!({}));
+    assert_eq!(out["secrets"], json!(["API_KEY", "ARG_2"]));
+    let served = p.call("connectorRuntime", old(json!({"vault": true}))).await.unwrap();
+    assert_eq!(served["env"]["API_KEY"], "ENVSECRET");
+    // Between the re-point and the mark the row is not migrated: the old path still serves the session.
+    save_connectors(&p.0.hub.store, &[files()]).unwrap();
+    assert!(p.call("connectorRuntime", old(json!({}))).await.is_ok());
+    // The same name made again: refused.
+    save_connectors(&p.0.hub.store, &[migrated(files(), "ab12")]).unwrap();
+    let mut remade = after.clone();
+    remade["profile_incs"]["files/default"] = json!("cd34");
+    Pinned::pin(&remade);
+    let said = p.call("connectorRuntime", old(json!({"vault": true}))).await.unwrap_err().to_string();
+    assert!(said.contains("start the agent again"), "{said}");
+    // The owner's terminal is told why it has no fallback.
+    Pinned::pin(&after);
+    let said = p.call("connectorRuntime", json!({"id": "files", "vault": true})).await.unwrap_err().to_string();
+    assert!(said.contains("only through an agent's account"), "{said}");
+}
+
+#[test]
+fn a_row_the_driver_always_skips_names_no_keys() {
+    let mut c = files();
+    c.env.insert("API_KEY".into(), "bad\0value".into());
+    assert!(movable(&c).is_err());
+    let names = |c: &Connector| movable(c).map(|(l, _)| l.secrets).unwrap_or_default();
+    assert_eq!(names(&c), Vec::<String>::new());
+    assert_eq!(names(&files()), vec!["API_KEY", "ARG_2"]);
+}
+
+#[test]
+fn a_rollback_that_would_not_start_through_the_account_is_refused_and_keeps_the_way_back() {
+    let (store, _) = setup();
+    let mut c = migrated(files(), "ab12");
+    // The earlier version's arguments no longer fit the row's marked positions.
+    c.track.previous = Some(crate::market::updates::Previous {
+        version: "1.3.0".into(),
+        command: c.command.clone(),
+        args: vec!["-y".into()],
+    });
+    save_connectors(&store, &[c]).unwrap();
+    let said = crate::market::updates::rollback_connector(&store, "files").unwrap_err().to_string();
+    assert!(!said.contains("SECRET"), "{said}");
+    assert!(row(&store, "files").track.previous.is_some());
+    assert_eq!(row(&store, "files").args[1], "pkg@1.4.2");
 }

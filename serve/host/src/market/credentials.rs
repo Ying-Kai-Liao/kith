@@ -56,7 +56,7 @@ pub(super) fn edit_with(
         if items.iter().any(|(name, _)| !had.contains(name)) {
             // The account has no such key (it was empty when they moved, so it was never declared): a set would be refused.
             bail!(
-                "This key wasn't set when {}'s keys moved into its account; add it from the agent's key request",
+                "This key wasn't set when {}'s keys moved into its account; remove and add the connector again to set it",
                 c.name
             );
         }

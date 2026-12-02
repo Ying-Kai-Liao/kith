@@ -172,6 +172,13 @@ pub async fn finish(hub: &Arc<Hub>, args: &Value) -> Result<Value> {
                 bail!("This connector does not match the request");
             }
             if kind == RequestKind::Secret {
+                if c.migrated {
+                    // The vault isn't where a migrated row's keys live: a value saved there would never reach the agent.
+                    bail!(
+                        "{} keeps its keys in its account now; remove and add the connector again to change them",
+                        c.name
+                    );
+                }
                 let value = text(args, "value")?;
                 if value.len() > 64 * 1024 {
                     bail!("Credential is too large");
