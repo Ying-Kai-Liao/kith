@@ -213,7 +213,7 @@ fn invite_rooms_of(hub: &Hub, v: &Value) -> Result<Vec<String>> {
     Ok(rooms)
 }
 
-async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
+pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if hub.cloud.status().owner.is_none() {
         bail!("Sign in to a Kith account on this computer first: invites need it to be claimed.");
     }
@@ -293,15 +293,19 @@ async fn make_invite(
             undo.agents.push((person.clone(), agent.clone()));
         }
     }
-    // Rule 5: a person joins a room only when granted every agent in it. Asked live, after the grants above, so the
-    // agents this invite gives count; a refusal puts those grants back (`undo`).
+    // Rule 5 (the seat rule): a person joins a room when granted at least one agent in it, the same check `add_person_for`
+    // makes at the join. Asked live, after the grants above, so the agents this invite gives count; a refusal puts those
+    // grants back (`undo`). An agent of the room they are not given is met as its reader (`room_access`).
     for room in rooms {
+        let mut given = false;
         for agent in room_people::room_agents(&hub.store, room)? {
-            if !roles::may_use(&person, &agent).await {
-                bail!(
-                    "{person} isn't granted {agent}, which is in the room; add it to the invite or leave the room out."
-                );
+            if roles::may_use(&person, &agent).await {
+                given = true;
+                break;
             }
+        }
+        if !given {
+            bail!("{person} isn't granted any agent in the room; add one to the invite or leave the room out.");
         }
     }
     // The link carries `token`; the app shows the cloud only `proof` = sha256(token), and the host posts sha256(proof), so

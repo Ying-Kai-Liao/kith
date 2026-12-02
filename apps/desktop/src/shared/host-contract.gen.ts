@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '5306a46007f8ab1ea13eb644307852b4df10f4183ddb604f7c92ee230565cdf6'
+export const CONTRACT_SHA256 = '832c4dddd8da54f85cd514301f6fc5a1fc20cb6c02aa3bb78027ac2acdf8527f'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -651,6 +651,12 @@ export interface MyRooms {
 /** Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so). */
 export interface RoomAgentChange {
   changed: boolean
+}
+
+/** A proposal to let someone into a room is waiting for the owner (repeat: the same name was already waiting, so this joined it). It never says whether the owner knows the name. */
+export interface RoomInviteProposed {
+  proposed: boolean
+  repeat: boolean
 }
 
 /** What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do). */
@@ -1491,6 +1497,13 @@ export interface RemoveRoomAgentParams {
   agent: string
 }
 
+/** What `proposeRoomInvite` takes. */
+export interface ProposeRoomInviteParams {
+  room: string
+  name: string
+  contact?: string | null
+}
+
 /** What `roomAgentGroups` takes. */
 export interface RoomAgentGroupsParams {
   agent: string
@@ -1668,6 +1681,7 @@ export interface Types {
   MyRoom: MyRoom
   MyRooms: MyRooms
   RoomAgentChange: RoomAgentChange
+  RoomInviteProposed: RoomInviteProposed
   RoomAgentGroup: RoomAgentGroup
   RoomGrant: RoomGrant
   RoomGrants: RoomGrants
@@ -1783,6 +1797,7 @@ export interface Types {
   LeaveRoomParams: LeaveRoomParams
   AddRoomAgentParams: AddRoomAgentParams
   RemoveRoomAgentParams: RemoveRoomAgentParams
+  ProposeRoomInviteParams: ProposeRoomInviteParams
   RoomAgentGroupsParams: RoomAgentGroupsParams
   RoomGrantsParams: RoomGrantsParams
   MemberFeedParams: MemberFeedParams
@@ -1891,6 +1906,7 @@ export const METHODS = {
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
   addRoomAgent: { who: ['member'], params: 'AddRoomAgentParams', result: 'RoomAgentChange' },
   removeRoomAgent: { who: ['member'], params: 'RemoveRoomAgentParams', result: 'RoomAgentChange' },
+  proposeRoomInvite: { who: ['member'], params: 'ProposeRoomInviteParams', result: 'RoomInviteProposed' },
   roomAgentGroups: { who: ['owner'], params: 'RoomAgentGroupsParams', result: 'RoomAgentGroup' },
   roomGrants: { who: ['owner'], params: 'RoomGrantsParams', result: 'RoomGrants' },
   memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
@@ -1980,6 +1996,7 @@ export interface Params {
   leaveRoom: LeaveRoomParams
   addRoomAgent: AddRoomAgentParams
   removeRoomAgent: RemoveRoomAgentParams
+  proposeRoomInvite: ProposeRoomInviteParams
   roomAgentGroups: RoomAgentGroupsParams
   roomGrants: RoomGrantsParams
   memberFeed: MemberFeedParams
@@ -2068,6 +2085,7 @@ export interface Results {
   leaveRoom: RoomLeft
   addRoomAgent: RoomAgentChange
   removeRoomAgent: RoomAgentChange
+  proposeRoomInvite: RoomInviteProposed
   roomAgentGroups: RoomAgentGroup
   roomGrants: RoomGrants
   memberFeed: MemberFeed
@@ -2095,7 +2113,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2207,6 +2225,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int' }, mayOmit: ['agentList', 'ownerName'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
+    RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },
     RoomAgentGroup: { fields: { agent: 'string', value: 'string' } },
     RoomGrant: { fields: { room: 'string', person: 'string', agent: 'string', budgetCents: 'int', at: 'int' } },
     RoomGrants: { fields: { grants: '[RoomGrant]' } },
@@ -2322,6 +2341,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     LeaveRoomParams: { fields: { room: 'string' } },
     AddRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
     RemoveRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
+    ProposeRoomInviteParams: { fields: { room: 'string', name: 'string', contact: 'string?' } },
     RoomAgentGroupsParams: { fields: { agent: 'string', value: 'string?' } },
     RoomGrantsParams: { fields: { room: 'string?', person: 'string?', agent: 'string?', remove: 'bool?' } },
     MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },

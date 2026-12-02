@@ -224,6 +224,9 @@ fn commit(
         Some(e) => {
             // Somebody joined or left: what was asked of the owner about this room before is asked again.
             super::room_hold::room_changed(hub, room, e.seq);
+            if !join {
+                super::room_invite::drop_left(hub, room, &held.ids);
+            }
             Change { room_gen: e.seq, changed: true }
         }
         None => Change { room_gen: hub.store.room_gen(room), changed: false },

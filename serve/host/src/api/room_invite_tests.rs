@@ -1,0 +1,197 @@
+//! A person in a room asks the owner to let someone in (`proposeRoomInvite`, multi-agent people, host half): one card in the room
+//! and the owner's Feed, never in an agent's chat; only the owner's answer makes an invite (this room only, the proposer's agents
+//! as guest); a repeat joins the open card; the cap; a leave, a removal and a revoke close it; the answer asks again what the
+//! proposal assumed.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::devices::{Caller, NotAllowed};
+use super::dispatch;
+use super::rig::Rig;
+use crate::chat::room_invite::CAP;
+use crate::chat::room_people::FLAG;
+use crate::remote::members::{self, Listed};
+use crate::store::Entry;
+use serde_json::{Value, json};
+
+async fn call(r: &Rig, who: &Caller, method: &str, b: Value) -> anyhow::Result<Value> {
+    dispatch(&r.hub, who, method, b).await
+}
+
+/// Sam holds `house` and sits in a room of `house` and `coder` (not given to him), with the setting on.
+async fn rig() -> (Rig, String, Caller) {
+    let r = Rig::new().await;
+    r.hub.store.kv_set(FLAG, "on").unwrap();
+    let made =
+        call(&r, &Caller::Local, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}})).await.unwrap();
+    let listed = [Listed {
+        membership_id: "mem_sam".into(),
+        user_id: "user_sam".into(),
+        invite_id: made["inviteId"].as_str().unwrap().to_owned(),
+        ..Default::default()
+    }];
+    members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
+    let members: Vec<String> = ["house", "coder"].iter().map(|a| r.owner_bot(a)).collect();
+    let cfg =
+        serde_json::from_value(json!({"id": "", "kind": "group", "name": "5 Dec demo", "members": members})).unwrap();
+    let room = r.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
+    call(&r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
+    let phone = r.device("sam-phone", Some("sam"));
+    (r, room, phone)
+}
+
+fn open(r: &Rig) -> Vec<Entry> {
+    r.hub.store.pending_room_invites()
+}
+
+async fn propose(r: &Rig, phone: &Caller, room: &str, name: &str) -> anyhow::Result<Value> {
+    call(r, phone, "proposeRoomInvite", json!({"room": room, "name": name, "contact": "x@y.io"})).await
+}
+
+fn answer(card: &Entry, option: &str) -> Value {
+    json!({"entryId": card.id, "optionId": option})
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn one_card_in_the_room_and_the_feed_and_a_repeat_joins_it() {
+    let (r, room, phone) = rig().await;
+    let v = propose(&r, &phone, &room, "Ben").await.unwrap();
+    assert_eq!(v, json!({"proposed": true, "repeat": false}));
+    let again = propose(&r, &phone, &room, " ben ").await.unwrap();
+    assert_eq!(again["repeat"], true, "a double submit joins the open card");
+    let cards = open(&r);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].bot_id, room, "stored in the room, never in an agent's chat");
+    assert_eq!(cards[0].data["approver"], "owner");
+    assert_eq!(cards[0].data["roomInvite"]["agents"], json!(["house"]), "only what she was given, not coder");
+    let asks = call(&r, &Caller::Local, "feedAsks", json!({})).await.unwrap();
+    assert_eq!(asks["asks"].as_array().unwrap().len(), 1, "Your turn shows it");
+    // The room shows a pointer that waits on the owner, with no buttons for her.
+    let h = call(&r, &phone, "history", json!({"botId": room})).await.unwrap();
+    let pointers: Vec<&Value> = h["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "notice").collect();
+    assert_eq!(pointers.len(), 1);
+    let d = &pointers[0]["data"];
+    assert_eq!(
+        (d["waitingOn"].as_str(), d["invitee"].as_str(), d["proposer"].as_str()),
+        (Some("owner"), Some("Ben"), Some("Sam"))
+    );
+    assert!(d.get("card").is_none(), "no buttons for her: {d}");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_person_not_seated_or_the_owner_cannot_propose() {
+    let (r, room, phone) = rig().await;
+    call(&r, &Caller::Local, "removeRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
+    let e = propose(&r, &phone, &room, "Ben").await.unwrap_err();
+    assert!(e.is::<NotAllowed>(), "{e:#}");
+    let e = propose(&r, &Caller::Local, &room, "Ben").await.unwrap_err();
+    assert!(e.is::<NotAllowed>(), "the owner has his own invite sheet: {e:#}");
+    assert!(open(&r).is_empty());
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_cap_and_the_blank_name() {
+    let (r, room, phone) = rig().await;
+    assert!(propose(&r, &phone, &room, "  ").await.is_err());
+    for i in 0..CAP {
+        propose(&r, &phone, &room, &format!("Guest {i}")).await.unwrap();
+    }
+    let e = propose(&r, &phone, &room, "One too many").await.unwrap_err();
+    assert!(e.is::<NotAllowed>(), "{e:#}");
+    assert_eq!(open(&r).len(), CAP);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_member_can_never_answer_it_and_not_now_closes_once_and_the_room_is_told() {
+    let (r, room, phone) = rig().await;
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    let card = open(&r).remove(0);
+    let e = call(&r, &phone, "respondPermission", answer(&card, "allow")).await.unwrap_err();
+    assert!(e.is::<NotAllowed>(), "{e:#}");
+    assert_eq!(open(&r).len(), 1, "still waiting on the owner");
+    assert_eq!(r.hub.store.invite_rooms_todo().len(), 0, "nothing was invited");
+    call(&r, &Caller::Local, "respondPermission", answer(&card, "notnow")).await.unwrap();
+    call(&r, &Caller::Local, "respondPermission", answer(&card, "notnow")).await.unwrap();
+    assert!(open(&r).is_empty());
+    assert_eq!(r.hub.store.entry(&card.id).unwrap().data["selected"], "notnow");
+    let h = call(&r, &phone, "history", json!({"botId": room})).await.unwrap();
+    let texts: Vec<&str> = h["entries"].as_array().unwrap().iter().filter_map(|e| e["data"]["text"].as_str()).collect();
+    assert!(texts.iter().any(|t| t.contains("said not now to inviting Ben")), "{texts:?}");
+    assert!(h["entries"].as_array().unwrap().iter().all(|e| e["kind"] != "notice"), "the pointer closed");
+    // Asked again after the answer, it is a new card.
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    assert_eq!(open(&r).len(), 1);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn let_them_in_makes_the_invite_for_this_room_with_her_agents_only_and_keeps_no_link() {
+    let (r, room, phone) = rig().await;
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    let card = open(&r).remove(0);
+    let made = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
+    let invite = made["inviteId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    assert_eq!(r.hub.store.invite_rooms(&invite), vec![room.clone()], "this room only");
+    let row = r.hub.store.invite(&invite).unwrap();
+    assert_eq!(row.agents.get("house").map(String::as_str), Some("guest"));
+    assert!(!row.agents.contains_key("coder"), "never more than she has");
+    assert!(made["link"].is_string() && made["contact"] == "x@y.io", "the owner's answer carries the link to share");
+    let stored = r.hub.store.entry(&card.id).unwrap().data;
+    assert_eq!(stored["status"], "answered");
+    assert_eq!(stored["roomInvite"]["inviteId"], invite);
+    let link = made["link"].as_str().unwrap();
+    let token = link.rsplit(['/', '=', '#']).next().unwrap();
+    assert!(token.len() > 16 && !stored.to_string().contains(token), "the link is a password: the card never keeps it");
+    // Answered twice: nothing more is made.
+    let again = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
+    assert_eq!(again, json!({"closed": true}));
+    assert_eq!(r.hub.store.invite_rooms(&invite).len(), 1);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_name_the_owner_knows_is_seated_not_invited_again() {
+    let (r, room, phone) = rig().await;
+    call(&r, &Caller::Local, "createInvite", json!({"name": "Ben", "agents": {"house": "member"}})).await.unwrap();
+    propose(&r, &phone, &room, "ben").await.unwrap();
+    let card = open(&r).remove(0);
+    assert_eq!(card.data["roomInvite"]["known"], "ben", "the card says it is one of his people");
+    let done = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
+    assert_eq!(done["seated"], true);
+    assert!(done.get("inviteId").is_none(), "no second invite");
+    assert!(r.hub.store.room_open_people(&room).contains(&"ben".to_owned()));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn leaving_a_removal_and_a_revoke_close_her_proposals() {
+    let (r, room, phone) = rig().await;
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    call(&r, &phone, "leaveRoom", json!({"room": room})).await.unwrap();
+    assert!(open(&r).is_empty(), "left");
+    call(&r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    call(&r, &Caller::Local, "removeRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
+    assert!(open(&r).is_empty(), "removed by the owner");
+    call(&r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    crate::api::people::cut_off(&r.hub, "sam").await;
+    assert!(open(&r).is_empty(), "revoked");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_answer_asks_again_when_her_agent_was_taken_away_while_it_waited() {
+    let (r, room, phone) = rig().await;
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    let card = open(&r).remove(0);
+    call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {}})).await.unwrap();
+    let v = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
+    assert_eq!(v, json!({"closed": true}));
+    assert_eq!(r.hub.store.entry(&card.id).unwrap().data["status"], "cancelled");
+    assert!(r.hub.store.invite_rooms_todo().is_empty(), "no invite for someone who can no longer vouch");
+}

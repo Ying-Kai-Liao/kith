@@ -58,7 +58,7 @@ fn people(r: &Rig, room: &str) -> Vec<String> {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn naming_a_room_needs_the_setting_a_room_that_takes_people_and_every_agent_in_it() {
+async fn naming_a_room_needs_the_setting_a_room_that_takes_people_and_one_agent_in_it() {
     let r = Rig::new().await;
     let room = room_of(&r, &["house", "money"]);
     let named = json!({"name": "Sam", "agents": {"house": "member", "money": "member"}, "rooms": [room]});
@@ -66,10 +66,12 @@ async fn naming_a_room_needs_the_setting_a_room_that_takes_people_and_every_agen
     let e = owner(&r, "createInvite", named.clone()).await.unwrap_err();
     assert!(format!("{e:#}").contains("aren't turned on"), "{e:#}");
     flag_on(&r);
-    let e = owner(&r, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}, "rooms": [room]}))
+    // The seat rule: one agent of the room is enough, none is refused.
+    let only_money = room_of(&r, &["money"]);
+    let e = owner(&r, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}, "rooms": [only_money]}))
         .await
         .unwrap_err();
-    assert!(format!("{e:#}").contains("isn't granted money"), "rule 5: {e:#}");
+    assert!(format!("{e:#}").contains("isn't granted any agent in the room"), "rule 5: {e:#}");
     assert!(r.hub.store.invites().unwrap().is_empty(), "a refused invite leaves nothing");
     let e = owner(&r, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}, "rooms": ["nope"]}))
         .await

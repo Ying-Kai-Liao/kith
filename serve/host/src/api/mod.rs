@@ -104,6 +104,8 @@ mod roles_props;
 mod roles_tests;
 #[cfg(test)]
 mod room_hold_tests;
+#[cfg(test)]
+mod room_invite_tests;
 mod room_member;
 #[cfg(test)]
 mod room_member_tests;
