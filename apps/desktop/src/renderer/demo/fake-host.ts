@@ -78,6 +78,8 @@ export class FakeHost {
     if (typeof location !== 'undefined' && /[?&]people\b/.test(location.search)) this.seedPeople(now)
     // `?room=live|livebot|idle|spent|quiet|stopped|late|bot` puts a room run in the Ship room (screenshots of the agent conversations).
     const room = typeof location !== 'undefined' ? /[?&]room=(\w+)/.exec(location.search)?.[1] : undefined
+    // `?topics` puts a routine's telling line and an agent-to-agent topic in Pacer's chat (screenshots of the rooms).
+    if (typeof location !== 'undefined' && /[?&]topics\b/.test(location.search)) this.seedTopics(now)
     if (room === 'topic' || room === 'topicwait') this.seedTopic(room === 'topicwait', now)
     else if (room) this.seedRoom(room, now)
     for (const b of this.bots.values()) {
@@ -108,6 +110,33 @@ export class FakeHost {
       }, 'topic-perm', now - 18.5 * 60_000, false)
     }
     root.data = { ...root.data, topic: { id: 'topic-1', title: 'Is weeklyTotals ready to ship?', untilId: until.id, untilAt: until.createdAt, turns: [], createdAt: now } }
+  }
+
+  /** Topics of Pacer's chat as the host keeps them: aside lines carry a topic id, the telling line too. */
+  private topicTitles: Record<string, { title: string; stops: { n: number; title: string; state: string }[] }> = {
+    'tp-routine': { title: 'Nightly digest', stops: [] },
+    'tp-a2a': { title: 'Fix the isoWeek New Year bug', stops: [{ n: 41, title: 'isoWeek year from the Thursday', state: 'merged' }, { n: 42, title: 'Test the Dec 30 case', state: 'open' }] },
+  }
+
+  private seedTopics(now: number) {
+    const min = (n: number) => now - n * 60_000
+    const put = (id: string, at: number, kind: Entry['kind'], data: Entry['data'], topicId: string, aside: boolean, threadId: string | null = null) => {
+      const e = this.add({ botId: 'pacer', threadId, kind, data }, id, min(at), false)
+      e.topicId = topicId
+      if (aside) e.aside = true
+      return e
+    }
+    // A routine: its run is aside; the one telling line comes to the chat under the topic's divider.
+    put('rt-1', 130, 'user', { text: 'Summarise what changed on the board overnight.', prompter: { kind: 'schedule', name: 'Nightly digest' }, task: true }, 'tp-routine', true)
+    put('rt-2', 129, 'agent', { text: 'Three PRs merged, one is waiting on review (#42).\n\n- #41 isoWeek fix\n- #43 docs\n- #44 deps\n- #42 waiting\n- no failing checks', final: true, author: 'pacer' }, 'tp-routine', true, 'rt-1')
+    put('rt-3', 128, 'agent', { text: 'Overnight: three PRs merged and #42 is waiting on your review.', final: true, author: 'pacer' }, 'tp-routine', false)
+    // Agents talking: the manager's brief, an ask to the reviewer and the replies.
+    put('ag-1', 70, 'user', { text: 'Fix the isoWeek New Year bug, then ask Reviewer to check the Dec 30 case.', prompter: { kind: 'manager' }, task: true }, 'tp-a2a', true)
+    put('ag-2', 66, 'agent', { text: 'On it. The year is read before moving to the Thursday.', final: true, author: 'pacer' }, 'tp-a2a', true, 'ag-1')
+    put('ag-3', 65, 'agent', { text: 'Fixed in src/pace.js; the Dec 30, 2024 case now gives 2025-W01.', final: true, author: 'pacer' }, 'tp-a2a', true, 'ag-1')
+    put('ag-4', 64, 'notice', { text: 'Asked Reviewer', status: 'completed', botMessage: { sourceBotId: 'pacer', targetBotId: 'reviewer', text: 'Can you check the Dec 30 and Jan 1 cases before I open the PR?', reply: 'Checked both. Dec 30 2024 is 2025-W01, Jan 1 2025 is 2025-W01.\n\nOne more case worth a test:\n- Dec 29 2025 is 2026-W01\n- Jan 3 2027 is 2026-W53\n- Dec 31 2026 is 2026-W53\nI would add them to isoWeek.test.js.' } }, 'tp-a2a', true)
+    put('ag-5', 60, 'agent', { text: 'Opened #41 and added the extra cases in #42.', final: true, author: 'pacer' }, 'tp-a2a', true, 'ag-1')
+    put('ag-6', 40, 'agent', { text: 'Pacer fixed isoWeek and Reviewer checked the edge cases. #41 is merged, #42 is open.', final: true, author: 'pacer' }, 'tp-a2a', false)
   }
 
   private seedPeople(now: number) {
@@ -351,6 +380,13 @@ export class FakeHost {
         return story.usage(Date.now())
       case 'history':
         return { entries: [], conversation: this.conversationOf(str('botId'), null) }
+      case 'workItems':
+        return {
+          sections: [{ project: null, topics: Object.entries(this.topicTitles).map(([id, t]) => ({ id, kind: id === 'tp-routine' ? 'schedule' : 'thread', title: t.title, agents: ['pacer', 'reviewer'], kaiCount: 0, msgCount: 4, threadCount: 1, stops: t.stops, updatedAt: Date.now() })) }],
+          counts: { agentRunsWithoutYou: 0, smallChats: 0 }, rev: this.rev,
+        }
+      case 'topicEntries':
+        return { entries: this.entries.filter((e) => e.topicId === str('topicId')) }
       case 'thread':
         return { entries: this.entries.filter((e) => e.botId === str('botId') && e.threadId === str('rootId')), conversation: this.conversationOf(str('botId'), str('rootId') || null) }
       case 'send': {

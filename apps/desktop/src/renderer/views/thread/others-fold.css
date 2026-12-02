@@ -1,54 +1,19 @@
-/* What others prompted, folded into one line (OthersFold), a long message of yours folded to its gist, and the topic divider. */
-.others-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 6px 4px;
-  border-radius: var(--radius-m);
-  color: var(--secondary);
-  font-size: 13px;
-  text-align: left;
-}
-.others-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.others-text b {
-  color: var(--text);
-  font-weight: 600;
-}
-.others-rest {
-  color: var(--secondary);
-}
-.others-line .disclosure-chevron {
-  flex: none;
-}
-
+/* A long message of yours folded to its gist, and the topic divider. */
 /* Opening and closing: the height and the opacity, briefly. */
-.others-body,
 .fold-more-body {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
   transition: grid-template-rows 200ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
 }
-.others-body.shown,
 .fold-more-body.shown {
   grid-template-rows: 1fr;
   opacity: 1;
 }
-.others-inner,
 .fold-more-inner {
   min-height: 0;
   overflow: hidden;
 }
-.others-needs {
-  padding-top: 6px;
-}
-
 /* A prompt from someone else, as one line inside an open run: who in bold, then what they said. */
 .prompt-row {
   display: flex;
@@ -115,7 +80,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .others-body,
   .fold-more-body {
     transition: opacity 160ms ease;
     grid-template-rows: 1fr;
