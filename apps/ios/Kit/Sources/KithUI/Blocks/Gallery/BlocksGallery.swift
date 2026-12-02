@@ -26,6 +26,7 @@ public struct BlocksGallery: View {
             .font(.footnote).padding(.horizontal, 16).padding(.vertical, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    tinted
                     ForEach(cases) { item in
                         VStack(alignment: .leading, spacing: 8) {
                             Text("\(item.path) · \(item.place.rawValue)").kithText(.code).foregroundStyle(Palette.muted)
@@ -45,6 +46,25 @@ public struct BlocksGallery: View {
         .preferredColorScheme(dark ? .dark : .light)
         .dynamicTypeSize(ax3 ? .accessibility3 : .large)
         .onAppear { KithUIFonts.register() }
+    }
+
+    /// The ask surface in a real agent colour (the fixtures carry none, so they draw neutral): gallery only.
+    private var tinted: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("choice-ask.json with agent kith:coral · ask").kithText(.code).foregroundStyle(Palette.muted)
+            ForEach(cases.filter { $0.path == "choice-ask.json" || $0.path == "form-ask.json" }) { item in
+                ForEach(item.blocks) { block in
+                    BlockView(block: Self.coral(block), place: .ask, context: context(for: item))
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private static func coral(_ block: Blocks.Block) -> Blocks.Block {
+        var copy = block
+        copy.agent = "kith:coral"
+        return copy
     }
 
     /// A fixed `now` and drawn pictures: a compat fixture gets none, so the missing-image state shows too.

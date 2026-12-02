@@ -103,6 +103,22 @@ import Testing
         guard let dir = ProcessInfo.processInfo.environment["BLOCKS_SHOTS_DIR"] else { return }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let items = BlocksFixtures.all.compactMap(FixtureCase.init)
+        // The ask surface in a real agent colour, for the designer (the fixtures carry none).
+        for scheme in [ColorScheme.light, .dark] {
+            let asks = items.filter { $0.path == "choice-ask.json" || $0.path == "form-ask.json" }.flatMap(\.blocks)
+            let view = VStack(alignment: .leading, spacing: 16) {
+                ForEach(asks) { block in
+                    BlockView(block: { var b = block; b.agent = "kith:coral"; return b }(), place: .ask,
+                              context: BlockContext(now: Date(timeIntervalSince1970: 1_764_662_400)))
+                }
+            }
+            .padding(20).frame(width: 390, alignment: .leading).background(Palette.background).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let png = renderer.uiImage?.pngData() {
+                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("blocks-ask-coral-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
         for (name, scheme, size) in [("light", ColorScheme.light, DynamicTypeSize.large), ("dark", .dark, .large), ("ax3", .light, .accessibility3)] {
             // A tall render fails to encode, so each picture holds a few fixtures.
             let chunks = stride(from: 0, to: items.count, by: 6).map { Array(items[$0 ..< min($0 + 6, items.count)]) }
