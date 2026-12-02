@@ -46,7 +46,10 @@ import Testing
 @Test func longTextIsCutAtAWordWithoutAnEllipsis() {
     #expect("Pages and databases".oneLine(limit: 30) == "Pages and databases")
     #expect("Read and write your repos. Also does much more.".oneLine(limit: 30) == "Read and write your repos")
-    #expect("Search every channel and message in your workspace".oneLine(limit: 30) == "Search every channel and")
+    #expect("Search every channel and message in your workspace".oneLine(limit: 30) == "Search every channel")
+    #expect("Read, write and organise your repos".oneLine(limit: 30) == "Read, write and organise")
+    #expect("Search channels, then post messages fast".oneLine(limit: 30) == "Search channels")
+    #expect("Pages and databases".oneLine(limit: 10) == "Pages")
     #expect("github".capitalisedFirst == "Github")
 }
 
