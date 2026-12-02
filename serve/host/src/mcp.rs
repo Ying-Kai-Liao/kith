@@ -280,20 +280,46 @@ fn env_headers(
 }
 
 impl Remote {
-    /// The connector's URL and headers, with a fresh sign-in token (`stale` forces a refresh).
-    async fn target(&self, stale: bool) -> Result<(String, reqwest::header::HeaderMap)> {
+    /// One `connectorTarget` call. `vault`: a header variable was missing from the environment, so the host is asked for
+    /// the vault's headers, which it gives only to the account the keys were copied to.
+    async fn ask(&self, stale: bool, vault: bool) -> Result<Value> {
+        let mut body = json!({"id": self.connector, "stale": stale});
+        if vault {
+            body["vault"] = true.into();
+        }
         let (ok, target) = crate::api::local::call(
             crate::service::data_dir(),
             self.port,
             self.token.clone(),
             "connectorTarget",
-            &with_identity(json!({"id": self.connector, "stale": stale})),
+            &with_identity(body),
             Duration::from_secs(30),
         )
         .await
         .map_err(anyhow::Error::msg)?;
         if !ok {
             anyhow::bail!("{}", target["error"].as_str().unwrap_or("the Kith host refused"));
+        }
+        Ok(target)
+    }
+
+    /// The connector's URL and headers, with a fresh sign-in token (`stale` forces a refresh).
+    async fn target(&self, stale: bool) -> Result<(String, reqwest::header::HeaderMap)> {
+        let mut target = self.ask(stale, false).await?;
+        // A migrated connector's headers are the account's (O5, MUST 4): the host names which header reads which variable,
+        // and any `--header-env` already read is kept. A variable this environment lacks (its file was written before the
+        // migration) is asked of the host as a whole, which answers only the account the keys were copied to.
+        let mut from_env = vec![];
+        if let Some(wanted) = target["headerEnv"].as_object() {
+            let words: Vec<String> = wanted
+                .iter()
+                .filter(|(h, _)| !self.headers.iter().any(|(k, _)| k.as_str().eq_ignore_ascii_case(h)))
+                .filter_map(|(h, var)| Some(format!("{h}={}", var.as_str()?)))
+                .collect();
+            match env_headers(&words, |var| std::env::var(var).ok()) {
+                Ok(headers) => from_env = headers,
+                Err(_) => target = self.ask(stale, true).await?,
+            }
         }
         let mut headers = reqwest::header::HeaderMap::new();
         for (k, v) in target["headers"].as_object().into_iter().flatten() {
@@ -302,7 +328,7 @@ impl Remote {
                 reqwest::header::HeaderValue::from_str(v.as_str().unwrap_or_default())?,
             );
         }
-        for (k, v) in &self.headers {
+        for (k, v) in from_env.iter().chain(&self.headers) {
             headers.insert(k.clone(), v.clone());
         }
         Ok((target["url"].as_str().unwrap_or_default().to_owned(), headers))
@@ -488,16 +514,19 @@ fn sse_data(event: &str) -> Option<Value> {
     serde_json::from_str(&sse_text(event)).ok()
 }
 
-/// Inject secrets into the connector process, never the agent's MCP definition.
-pub async fn serve_local(connector: String, port: u16) -> Result<()> {
-    use std::process::Stdio;
-    let token = tokio::fs::read_to_string(crate::service::data_dir().join("token")).await.map_err(|_| host_down())?;
+/// One `connectorRuntime` call. `vault`: the environment lacked a name the launch declares, so the host is asked for the
+/// vault's values, which it gives only to the account the keys were copied to.
+async fn runtime(port: u16, token: &str, connector: &str, vault: bool) -> Result<Value> {
+    let mut body = json!({"id": connector});
+    if vault {
+        body["vault"] = true.into();
+    }
     let (ok, v) = crate::api::local::call(
         crate::service::data_dir(),
         port,
-        token.trim().to_owned(),
+        token.to_owned(),
         "connectorRuntime",
-        &with_identity(json!({"id":connector})),
+        &with_identity(body),
         Duration::from_secs(60),
     )
     .await
@@ -507,6 +536,74 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
         let said = v["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!(": {e}")).unwrap_or_default();
         anyhow::bail!("{connector}: connector credentials unavailable; check that it is still installed in Kith{said}");
     }
+    Ok(v)
+}
+
+/// `${NAME}` in each word is the value of NAME (`get`), `$${` a literal `${`, as `kith-auth exec` reads them. A name that is
+/// not one the launch declares, or one with no value, is an error naming the variable, never a value.
+pub(crate) fn expand_args(
+    args: &[String],
+    declared: &[String],
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for word in args {
+        let mut done = String::new();
+        let mut rest = word.as_str();
+        while let Some(at) = rest.find("${") {
+            if at > 0 && rest.as_bytes()[at - 1] == b'$' {
+                // `$${`: a literal `${`.
+                done.push_str(&rest[..at - 1]);
+                done.push_str("${");
+                rest = &rest[at + 2..];
+                continue;
+            }
+            let after = &rest[at + 2..];
+            let name = after.split_once('}').map(|(n, _)| n).filter(|n| !n.is_empty());
+            let Some(name) = name else {
+                done.push_str(&rest[..at + 2]);
+                rest = after;
+                continue;
+            };
+            if !declared.iter().any(|d| d == name) {
+                anyhow::bail!("an argument uses ${{{name}}}, which is no key of this connector");
+            }
+            let value = get(name).ok_or_else(|| anyhow::anyhow!("${{{name}}} has no value in this environment"))?;
+            done.push_str(&rest[..at]);
+            done.push_str(&value);
+            rest = &after[name.len() + 1..];
+        }
+        done.push_str(rest);
+        out.push(done);
+    }
+    Ok(out)
+}
+
+/// What an old-form start of a migrated connector runs (O5, MUST 4, environment first): the host's answer names the launch
+/// and holds no value, so each declared name is read from this process's environment (`kith-auth exec` filled it from the
+/// agent's account) and put into the arguments. Only when one is missing (the session's file was written before the
+/// migration) is the host asked for the vault's values. Returns what to spawn, and the values to keep out of an error.
+async fn fill_from_environment(port: u16, token: &str, connector: &str, v: Value) -> Result<(Value, Vec<String>)> {
+    let Some(declared) = v["secrets"].as_array() else { return Ok((v, vec![])) };
+    let declared: Vec<String> = declared.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    let get = |name: &str| std::env::var(name).ok().filter(|s| !s.is_empty());
+    if !declared.iter().all(|n| get(n).is_some()) {
+        return Ok((runtime(port, token, connector, true).await?, vec![]));
+    }
+    let args: Vec<String> =
+        v["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    let mut filled = v.clone();
+    filled["args"] = expand_args(&args, &declared, get)?.into();
+    Ok((filled, declared.iter().filter_map(|n| get(n)).collect()))
+}
+
+/// Inject secrets into the connector process, never the agent's MCP definition.
+pub async fn serve_local(connector: String, port: u16) -> Result<()> {
+    use std::process::Stdio;
+    let token = tokio::fs::read_to_string(crate::service::data_dir().join("token")).await.map_err(|_| host_down())?;
+    let token = token.trim();
+    let first = runtime(port, token, &connector, false).await?;
+    let (v, kept) = fill_from_environment(port, token, &connector, first).await?;
     let command = v["command"].as_str().ok_or_else(|| anyhow::anyhow!("Not a local connector"))?;
     let secret_args: Option<Vec<usize>> =
         v["secretArgs"].as_array().map(|a| a.iter().filter_map(|i| usize::try_from(i.as_u64()?).ok()).collect());
@@ -515,7 +612,7 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
     crate::market::runtime::stale_arguments(&args)?;
     let mut child = tokio::process::Command::new(crate::shell::program(command));
     child.args(&args);
-    let mut env = vec![];
+    let mut env = kept;
     for (k, v) in v["env"].as_object().into_iter().flatten() {
         if let Some(v) = v.as_str() {
             child.env(k, v);

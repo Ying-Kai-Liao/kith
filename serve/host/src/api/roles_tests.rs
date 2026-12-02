@@ -1117,6 +1117,7 @@ async fn a_stdio_start_makes_no_registry_call() {
         track: crate::market::Track::default(),
         secret_args: None,
         migrated: false,
+        migrated_inc: None,
     };
     save_connectors(&r.hub.store, &[c]).unwrap();
     // A lookup now panics; the start must still answer, from the row alone.
@@ -1145,6 +1146,7 @@ async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
         track: crate::market::Track::default(),
         secret_args: Some(vec![]),
         migrated: false,
+        migrated_inc: None,
     };
     let (mut stdio, mut remote) = (row("files", true), row("hosted", false));
     stdio.headers.clear();
@@ -1155,15 +1157,21 @@ async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
     assert_eq!(out["env"]["TOKEN"], "ENVSECRET");
     let out = call(&r, &Caller::Local, "connectorTarget", json!({"id": "hosted"})).await.unwrap();
     assert_eq!(out["headers"]["Authorization"], "HEADERSECRET");
-    // Migrated: the old path says where the keys went, and gives no value.
+    // Migrated (O5, environment first): the old path names the launch and gives no value; the vault is served only to the
+    // account the keys were copied to, which the owner's own terminal (no grant) is not.
     stdio.migrated = true;
     remote.migrated = true;
     save_connectors(&r.hub.store, &[stdio, remote]).unwrap();
-    let said = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files"})).await.unwrap_err();
-    assert!(format!("{said:#}").contains("kith-auth") && !format!("{said:#}").contains("ENVSECRET"));
+    let out = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files"})).await.unwrap();
+    assert_eq!(out["secrets"], json!(["TOKEN"]));
+    assert_eq!(out["env"], json!({}));
+    assert!(!out.to_string().contains("ENVSECRET"));
+    let said = call(&r, &Caller::Local, "connectorRuntime", json!({"id": "files", "vault": true})).await.unwrap_err();
+    assert!(format!("{said:#}").contains("start the agent again") && !format!("{said:#}").contains("ENVSECRET"));
     let out = call(&r, &Caller::Local, "connectorTarget", json!({"id": "hosted"})).await.unwrap();
     assert_eq!(out["url"], "https://example.com/mcp");
     assert!(out["headers"].as_object().unwrap().is_empty(), "{out}");
+    assert_eq!(out["headerEnv"], json!({"Authorization": "HEADER_AUTHORIZATION"}));
     assert!(!out.to_string().contains("HEADERSECRET"));
 }
 

@@ -96,7 +96,64 @@ pub fn through_auth(c: &Connector) -> bool {
     Launch::of(c).is_some()
 }
 
+/// One value the migration copies into the account: the text itself, or a 1Password reference kept as a pointer.
+pub enum Item {
+    Value(zeroize::Zeroizing<String>),
+    /// An `op://` reference: kith-auth stores the pointer, the value is never read here.
+    Op(String),
+}
+
+/// Whether the host may serve the vault's values of a migrated row to this caller: the check found the account the keys
+/// were copied to (`<id>/default`) at the incarnation the copy named (`migrated_inc`). Any other account, or the same name
+/// re-made since, has no right to what the vault holds (R-incRefs): its session must start again through kith-auth.
+pub fn fallback_ok(c: &Connector, held: &super::access::Held) -> anyhow::Result<()> {
+    let inc = held.inc.as_deref().unwrap_or("0");
+    if held.profile.as_deref() == Some(format!("{}/default", c.id).as_str()) && c.migrated_inc.as_deref() == Some(inc) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{} now starts through kith-auth with its account's keys; start the agent again to pick them up",
+        c.name
+    )
+}
+
 impl Launch {
+    /// The launch the row would have once migrated; None when it could never be (the migration then leaves it alone).
+    pub fn would_be(c: &Connector) -> Option<Self> {
+        if c.migrated {
+            return Self::of(c);
+        }
+        Self::of(&Connector { migrated: true, ..c.clone() })
+    }
+
+    /// Every value the account must hold for this launch, under the names `Launch` gave them: the env values, then the
+    /// positional and flag secrets of the arguments (copied literally: the old path never resolved an argument), then the
+    /// header values. A value the old path resolved with `op read` (an env or header value starting `op://`) is kept as the
+    /// pointer it is. None when the names don't match `self.secrets` (a row this module can't account for).
+    pub fn copies(&self, c: &Connector) -> Option<Vec<(String, Item)>> {
+        let of = |v: &str| {
+            if v.starts_with("op://") {
+                Item::Op(v.to_owned())
+            } else {
+                Item::Value(zeroize::Zeroizing::new(v.to_owned()))
+            }
+        };
+        let mut out: Vec<(String, Item)> = vec![];
+        if c.command.is_some() {
+            out.extend(c.env.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), of(v))));
+            out.extend(arg_secrets(c)?.into_iter().map(|(var, v)| (var, Item::Value(zeroize::Zeroizing::new(v)))));
+        } else {
+            for (header, var) in &self.headers {
+                out.push((var.clone(), of(c.headers.get(header)?)));
+            }
+        }
+        let mut names: Vec<&String> = out.iter().map(|(n, _)| n).collect();
+        let mut declared: Vec<&String> = self.secrets.iter().collect();
+        names.sort();
+        declared.sort();
+        (names == declared).then_some(out)
+    }
+
     /// The launch of a migrated key connector; None for one that is not migrated, signs in, or whose row can't be cut
     /// safely (no marks, a mark out of range, a name kith-auth would refuse, two secrets under one name): the mirror then
     /// keeps the proxy form, which still works from the vault.
@@ -162,6 +219,7 @@ mod tests {
             oauth: None,
             secret_args: marks,
             migrated: true,
+            migrated_inc: None,
             track: super::super::Track::default(),
         }
     }

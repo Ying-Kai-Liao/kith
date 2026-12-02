@@ -410,14 +410,17 @@ async fn apply_latest_with(
     let mut candidate = before.clone();
     candidate.args[change.index].clone_from(&change.reference);
     // A check that could not run (the core is down, the runtime is missing) says nothing about the candidate: no record.
-    let verdict = check(store, &candidate).await?.map_err(|why| {
-        if kind == PackageKind::Oci {
-            // The scratch container can collide with one an agent is running on the same port; say so, don't loop.
-            format!("{why}\nA running agent using this connector can block this check.")
-        } else {
-            why
-        }
-    });
+    let verdict = match missing_keys(&before, &candidate) {
+        Some(why) => Err(why),
+        None => check(store, &candidate).await?.map_err(|why| {
+            if kind == PackageKind::Oci {
+                // The scratch container can collide with one an agent is running on the same port; say so, don't loop.
+                format!("{why}\nA running agent using this connector can block this check.")
+            } else {
+                why
+            }
+        }),
+    };
     let unchanged = |c: &Connector| {
         c.registry_name == before.registry_name
             && c.command == before.command
@@ -447,6 +450,26 @@ async fn apply_latest_with(
                 Ok(Outcome::Failed(why))
             }
         }
+    })
+}
+
+/// O5, MUST 6: a migrated row's keys are in an account the migration filled from the launch it had. A candidate whose launch
+/// declares a name that launch lacked would start with a missing secret, so it is recorded as failed, not applied. The text
+/// names variables only.
+pub(super) fn missing_keys(before: &Connector, candidate: &Connector) -> Option<String> {
+    if !before.migrated {
+        return None;
+    }
+    let had = super::launch::Launch::of(before)?.secrets;
+    let Some(now) = super::launch::Launch::of(candidate) else {
+        return Some("this version can't start through the connector's account".to_owned());
+    };
+    let lacks: Vec<&String> = now.secrets.iter().filter(|n| !had.contains(n)).collect();
+    (!lacks.is_empty()).then(|| {
+        format!(
+            "this version needs keys the connector's account doesn't hold ({}); add them from the agent's key request",
+            lacks.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
+        )
     })
 }
 
