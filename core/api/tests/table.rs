@@ -497,6 +497,10 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
             "people.secretSet",
         ),
         (
+            "people secret-unset github/work",
+            "people.secretUnset",
+        ),
+        (
             "people secret-grant github --known-only",
             "people.secretGrant",
         ),

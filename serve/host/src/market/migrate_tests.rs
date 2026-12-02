@@ -30,6 +30,8 @@ struct World {
     next: u32,
     /// The race: the connector starts closing the moment a `set` arrives.
     close_on_set: bool,
+    /// kith-auth refuses an `unset` (the account is being deleted, the Keychain didn't let go).
+    refuse_unset: bool,
 }
 
 #[derive(Default)]
@@ -152,6 +154,21 @@ impl Ports for Fake {
             };
             w.profiles.entry(profile.to_owned()).or_default().insert(var.clone(), reference);
             w.stored.insert((profile.to_owned(), var), kept);
+        }
+        Ok(())
+    }
+
+    async fn unset(&self, profile: &str, vars: &[String]) -> Result<()> {
+        self.calls.locked().push(format!("unset {profile} {}", vars.join(",")));
+        let mut w = self.world.locked();
+        if w.refuse_unset {
+            bail!("refused: {profile} is being deleted");
+        }
+        for var in vars {
+            if let Some(refs) = w.profiles.get_mut(profile) {
+                refs.remove(var);
+            }
+            w.stored.remove(&(profile.to_owned(), var.clone()));
         }
         Ok(())
     }
@@ -654,6 +671,96 @@ async fn an_edit_of_a_migrated_row_writes_the_account_first_and_a_refused_write_
 }
 
 #[tokio::test]
+async fn deleting_a_key_of_a_migrated_row_clears_the_vault_then_removes_it_from_the_account() {
+    let (r, fake) = rig_setup().await;
+    migrate_one(&r.hub.store, &*fake, "files", None).await.unwrap();
+    assert!(fake.stored("files/default", "API_KEY").is_some());
+    let edit = |fields: Value| {
+        let (hub, fake, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+        let fields = fields.as_object().unwrap().clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                super::super::credentials::edit_with(&hub.store, &handle, &*fake, "files", &fields)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    // The vault is cleared and committed, then the account loses the key; no `set` carries an empty value.
+    let before = fake.calls().len();
+    edit(json!({"API_KEY": ""})).await.unwrap();
+    assert_eq!(fake.calls()[before..], ["unset files/default API_KEY".to_owned()]);
+    assert_eq!(fake.stored("files/default", "API_KEY"), None);
+    assert!(!fake.world.locked().profiles["files/default"].contains_key("API_KEY"));
+    assert_eq!(row(&r.hub.store, "files").env["API_KEY"], "");
+    // A second delete (a key the account no longer holds) and a delete of a key that was empty when the keys moved have
+    // nothing to remove: no call, no refusal.
+    let before = fake.calls().len();
+    edit(json!({"API_KEY": ""})).await.unwrap();
+    edit(json!({"UNSET": ""})).await.unwrap();
+    assert_eq!(fake.calls().len(), before);
+}
+
+#[tokio::test]
+async fn a_refused_removal_leaves_an_orphan_not_a_failed_edit_and_a_refilled_field_keeps_its_key() {
+    let (r, fake) = rig_setup().await;
+    migrate_one(&r.hub.store, &*fake, "files", None).await.unwrap();
+    let (hub, f, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+    let fields = json!({"API_KEY": ""}).as_object().unwrap().clone();
+    // The account refuses the removal: the vault commit stands (the launch no longer names the key), the key is an orphan.
+    fake.world.locked().refuse_unset = true;
+    tokio::task::spawn_blocking(move || {
+        super::super::credentials::edit_with(&hub.store, &handle, &*f, "files", &fields)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(row(&r.hub.store, "files").env["API_KEY"], "");
+    assert_eq!(fake.calls().last().unwrap(), "unset files/default API_KEY");
+    assert!(fake.stored("files/default", "API_KEY").is_some());
+    // A field refilled between the vault commit and the removal keeps its key: the removal is skipped.
+    fake.world.locked().refuse_unset = false;
+    let mut c = row(&r.hub.store, "files");
+    c.env.insert("API_KEY".into(), "REFILLED".into());
+    save_connectors(&r.hub.store, &[c]).unwrap();
+    let before = fake.calls().len();
+    let (hub, f, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+    tokio::task::spawn_blocking(move || {
+        super::super::credentials::finish_deletes(&hub.store, &handle, &*f, "files", &["API_KEY".to_owned()])
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(fake.calls().len(), before, "no unset for a refilled field");
+}
+
+#[tokio::test]
+async fn an_edit_that_sets_one_key_and_deletes_another_does_both_set_first() {
+    let (r, fake) = rig_setup().await;
+    // a second declared key, so one edit can carry a value and a Delete
+    let mut two = files();
+    two.env.insert("OTHER_KEY".into(), "OTHERSECRET".into());
+    save_connectors(&r.hub.store, &[two]).unwrap();
+    fake.world.locked().declared.insert("files".into(), vec!["API_KEY".into(), "OTHER_KEY".into(), "ARG_2".into()]);
+    migrate_one(&r.hub.store, &*fake, "files", None).await.unwrap();
+    let (hub, f, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+    let fields = json!({"API_KEY": "EDITEDSECRET", "OTHER_KEY": ""}).as_object().unwrap().clone();
+    let before = fake.calls().len();
+    tokio::task::spawn_blocking(move || {
+        super::super::credentials::edit_with(&hub.store, &handle, &*f, "files", &fields)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        fake.calls()[before..],
+        ["set files/default API_KEY".to_owned(), "unset files/default OTHER_KEY".to_owned()]
+    );
+    assert_eq!(fake.stored("files/default", "API_KEY").as_deref(), Some("EDITEDSECRET"));
+    assert_eq!(fake.stored("files/default", "OTHER_KEY"), None);
+}
+
+#[tokio::test]
 async fn an_edit_of_a_row_that_is_not_migrated_goes_to_the_vault_alone() {
     let (r, fake) = rig_setup().await;
     let (hub, f, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
@@ -692,7 +799,7 @@ async fn the_copy_puts_values_on_stdin_only_and_a_refusal_says_no_value() {
     let log = r.dir.join("calls.log");
     let stdin = r.dir.join("stdin.log");
     let stub = r.dir.join("kith-auth-stub");
-    let script = "#!/bin/sh\necho \"$@\" >> LOG\ncat >> STDIN\necho \"{\\\"profile\\\":\\\"$2\\\"}\"\n"
+    let script = "#!/bin/sh\necho \"$@\" >> LOG\ncat >> STDIN\necho \"{\\\"ok\\\":true,\\\"profile\\\":\\\"$2\\\"}\"\n"
         .replace("LOG", &format!("'{}'", log.display()))
         .replace("STDIN", &format!("'{}'", stdin.display()));
     std::fs::write(&stub, script).unwrap();
@@ -705,6 +812,10 @@ async fn the_copy_puts_values_on_stdin_only_and_a_refusal_says_no_value() {
     AuthPorts.set("files/default", stdin_json(&items)).await.unwrap();
     let argv = std::fs::read_to_string(&log).unwrap();
     assert_eq!(argv.trim(), "set files/default --stdin-json");
+    // the remove names the account and the keys on its argv, never a value
+    std::fs::remove_file(&log).unwrap();
+    AuthPorts.unset("files/default", &["API_KEY".to_owned(), "OP_KEY".to_owned()]).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "unset files/default API_KEY OP_KEY --json");
     no_value_in(&[argv]);
     let body: Value = serde_json::from_str(std::fs::read_to_string(&stdin).unwrap().trim()).unwrap();
     assert_eq!(body, json!({"API_KEY": "ENVSECRET", "OP_KEY": {"op": "op://vault/item/field"}}));
