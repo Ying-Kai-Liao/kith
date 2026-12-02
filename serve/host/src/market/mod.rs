@@ -16,6 +16,7 @@
 //! they're reduced to a safe slug first. Secret values (API keys, tokens) stay
 //! on this computer; listings only say which keys are set.
 
+pub mod access;
 pub mod backfill;
 pub mod catalog;
 pub mod composio;
@@ -93,6 +94,10 @@ pub struct Connector {
     /// Remote servers that want sign-in; see `oauth`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<oauth::OAuth>,
+    /// Positions of `args` that hold a secret (a positional one too), recorded at install so an error masks them. `None`:
+    /// installed before marks existed, so the name of the flag in front of a value stands in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_args: Option<Vec<usize>>,
     /// What the update loop knows about this row's version; rows from before it load as empty.
     #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
     pub track: Track,
@@ -271,6 +276,7 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            secret_args: None,
             track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");

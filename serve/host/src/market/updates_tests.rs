@@ -15,6 +15,7 @@ fn connector(command: &str, args: &[&str]) -> Connector {
         url: None,
         headers: BTreeMap::new(),
         oauth: None,
+        secret_args: None,
         track: Track::default(),
     }
 }
@@ -196,7 +197,7 @@ fn the_catalog_shows_versions_and_failures_but_never_a_value() {
     assert_eq!(entry.previous.as_deref(), Some("0.9.0"));
     let shown = serde_json::to_string(&entry).expect("json") + &entry.public().to_string();
     assert!(shown.contains("1.2.0") && shown.contains("updateFailed"));
-    assert!(!shown.contains("ARGSECRET") && !shown.contains("secret"), "{shown}");
+    assert!(!shown.contains("ARGSECRET") && !shown.contains(":\"secret\""), "{shown}");
 }
 
 fn lookup_ok(version: &'static str) -> impl AsyncFn(&str) -> Result<Value> {
