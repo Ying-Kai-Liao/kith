@@ -36,9 +36,12 @@ async fn rig() -> (Rig, BotConfig, BotConfig, i64) {
     .unwrap();
     let room = r.hub.create_bot(cfg).unwrap()["id"].as_str().unwrap().to_owned();
     let added = call(&r, "addRoomPerson", json!({"room": room, "person": "sam"})).await.unwrap();
-    let gen = added["gen"].as_i64().unwrap();
-    let cfg = |id: &str| r.hub.store.bot(id).unwrap().unwrap().config;
-    (r, cfg(&room), cfg(&coder), gen)
+    let rgen = added["gen"].as_i64().unwrap();
+    let (room_cfg, coder_cfg) = {
+        let cfg = |id: &str| r.hub.store.bot(id).unwrap().unwrap().config;
+        (cfg(&room), cfg(&coder))
+    };
+    (r, room_cfg, coder_cfg, rgen)
 }
 
 fn said(r: &Rig, room: &BotConfig, text: &str) -> String {
@@ -55,13 +58,16 @@ fn holds(r: &Rig) -> Vec<Entry> {
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn the_card_is_in_the_room_and_the_owners_feed_never_in_the_agents_chat() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder can the PDF carry our logo?");
-    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&m), gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&m), rgen).await;
     let all = holds(&r);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].bot_id, room.id, "stored under the room");
-    assert!(r.hub.store.messages_after(&Lane::main(&coder.id), 0, 50).unwrap().is_empty(), "nothing in the agent's chat");
+    assert!(
+        r.hub.store.messages_after(&Lane::main(&coder.id), 0, 50).unwrap().is_empty(),
+        "nothing in the agent's chat"
+    );
     assert_eq!(all[0].data["approver"], "owner");
     assert!(all[0].data["detail"].as_str().unwrap().contains("$5 a month"), "the amount is on the card");
     let asks = call(&r, "feedAsks", json!({})).await.unwrap();
@@ -72,15 +78,17 @@ async fn the_card_is_in_the_room_and_the_owners_feed_never_in_the_agents_chat() 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_double_at_makes_one_card_and_a_member_cannot_answer_it() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let (a, b) = (said(&r, &room, "@coder one"), said(&r, &room, "@coder two"));
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[a.clone()], gen).await;
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[b.clone()], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&a), rgen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&b), rgen).await;
     let all = holds(&r);
     assert_eq!(all.len(), 1, "one hold per room, person and agent");
     assert_eq!(all[0].data["roomAllow"]["entryIds"], json!([a, b]), "both lines ride on it");
     let sam = r.device("sam-phone", Some("sam"));
-    let e = dispatch(&r.hub, &sam, "respondPermission", json!({"entryId": all[0].id, "optionId": "allow"})).await.unwrap_err();
+    let e = dispatch(&r.hub, &sam, "respondPermission", json!({"entryId": all[0].id, "optionId": "allow"}))
+        .await
+        .unwrap_err();
     assert!(e.is::<super::devices::NotAllowed>(), "{e:#}");
     assert_eq!(holds(&r).len(), 1, "still waiting on the owner");
 }
@@ -88,9 +96,9 @@ async fn a_double_at_makes_one_card_and_a_member_cannot_answer_it() {
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn the_room_shows_who_it_waits_on_and_no_buttons() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder hi");
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], rgen).await;
     let v = dispatch(&r.hub, &r.device("sam-phone", Some("sam")), "history", json!({"botId": room.id})).await.unwrap();
     let pointers: Vec<&Value> = v["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "notice").collect();
     assert_eq!(pointers.len(), 1, "visible while its card is pending");
@@ -102,9 +110,9 @@ async fn the_room_shows_who_it_waits_on_and_no_buttons() {
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn not_now_closes_the_hold_once_and_the_room_is_told() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder hi");
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[m.clone()], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&m), rgen).await;
     let hold = holds(&r).remove(0);
     let said_no = json!({"entryId": hold.id, "optionId": "notnow"});
     call(&r, "respondPermission", said_no.clone()).await.unwrap();
@@ -115,18 +123,18 @@ async fn not_now_closes_the_hold_once_and_the_room_is_told() {
     assert!(room_hold::held_for(&r.hub.store.entry(&m).unwrap(), &coder.id), "the agent never sees it");
     // A new @ after the answer may be held again.
     let n = said(&r, &room, "@coder again");
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[n], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", &[n], rgen).await;
     assert_eq!(holds(&r).len(), 1);
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_join_in_between_closes_the_card_with_room_changed() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder hi");
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[m.clone()], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", std::slice::from_ref(&m), rgen).await;
     let hold = holds(&r).remove(0);
-    room_hold::room_changed(&r.hub, &room.id, gen + 1);
+    room_hold::room_changed(&r.hub, &room.id, rgen + 1);
     assert!(holds(&r).is_empty());
     let closed = r.hub.store.entry(&hold.id).unwrap().data;
     assert_eq!(closed["status"], "cancelled");
@@ -137,9 +145,9 @@ async fn a_join_in_between_closes_the_card_with_room_changed() {
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_revoke_drops_her_holds() {
-    let (r, room, coder, gen) = rig().await;
+    let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder hi");
-    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], gen).await;
+    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], rgen).await;
     assert_eq!(holds(&r).len(), 1);
     crate::api::people::cut_off(&r.hub, "sam").await;
     assert!(holds(&r).is_empty(), "held messages vanish on revoke");

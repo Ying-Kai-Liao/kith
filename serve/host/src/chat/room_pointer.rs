@@ -42,7 +42,8 @@ pub fn is_pointer(kind: &str, data: &Value) -> bool {
 pub fn person_copy(data: &Value, viewer: &str) -> Value {
     let state = if data["state"] == "closed" { "closed" } else { "waiting" };
     let on = data["waitingOn"].as_str().unwrap_or("owner");
-    let mut out = json!({"notice": NOTICE, "author": data["author"], "agent": data["agent"], "state": state, "waitingOn": on});
+    let mut out =
+        json!({"notice": NOTICE, "author": data["author"], "agent": data["agent"], "state": state, "waitingOn": on});
     if let Some(name) = data.get("ownerName").filter(|n| n.is_string()) {
         out["ownerName"] = name.clone();
     }
@@ -55,12 +56,12 @@ pub fn person_copy(data: &Value, viewer: &str) -> Value {
 
 /// The pointer's `data` for the card entry `card`, written by the agent named `name`, waiting on the owner.
 pub fn data_for(card: &str, name: &str) -> Value {
-    data_waiting(card, name, "owner", None, Value::Null)
+    data_waiting(card, name, "owner", None, &Value::Null)
 }
 
 /// [`data_for`] for a card that waits on `waiting_on` (a person's id, or `owner`, whose display name is `owner_name`). `ask`
 /// is what the person is asked, kept for the one it waits on.
-pub fn data_waiting(card: &str, name: &str, waiting_on: &str, owner_name: Option<&str>, ask: Value) -> Value {
+pub fn data_waiting(card: &str, name: &str, waiting_on: &str, owner_name: Option<&str>, ask: &Value) -> Value {
     let who = if waiting_on == "owner" { "the owner" } else { "someone in the room" };
     let mut data = json!({
         "text": format!("{name} is waiting for {who} to answer a card."), "style": "info",

@@ -66,13 +66,18 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             topic_id: None,
+            aside: false,
         }
     }
 
     #[test]
     fn a_turn_is_the_owners_only_when_every_message_it_answers_is() {
         assert_eq!(author_of(&[said(None), said(None)], "owner", None), "owner");
-        assert_eq!(author_of(&[said(Some("jas")), said(None)], "owner", None), "jas", "a mixed batch is never the owners");
+        assert_eq!(
+            author_of(&[said(Some("jas")), said(None)], "owner", None),
+            "jas",
+            "a mixed batch is never the owners"
+        );
         assert_eq!(author_of(&[said(None)], "jas", None), "jas", "the person who opened it");
         assert_eq!(author_of(&[], "owner", None), "owner");
     }

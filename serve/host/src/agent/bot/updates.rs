@@ -298,7 +298,7 @@ impl Actor {
         // A question the agent asks in a turn a person started is that person's to answer (and the owner may too): only the
         // tool named exactly AskUserQuestion, and only when they hold the agent here. Everything else stays the owner's.
         let mut asked_of = None;
-        if tool_name == "AskUserQuestion"
+        if engine_tool_name(tool) == Some("AskUserQuestion")
             && let Some((_, agent)) = &whose
             && let Some(author) = self.active_group.as_ref().map(|g| g.author.clone()).filter(|a| a != "owner")
             && self.is_room_actor()

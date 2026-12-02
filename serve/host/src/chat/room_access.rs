@@ -95,13 +95,18 @@ pub async fn allow(hub: &Hub, room: &str, person: &str, agent: &str, budget: f64
         bail!("That isn't a room, a person and an agent.");
     }
     if !crate::api::authority::switched_now() {
-        bail!("Letting someone use an agent in one room needs the Kith core as the authority; it isn't on this computer yet.");
+        bail!(
+            "Letting someone use an agent in one room needs the Kith core as the authority; it isn't on this computer yet."
+        );
     }
-    let params = json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
+    let params =
+        json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
     edit(&hub.store, |all| {
         all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
-        all.push(json!({"room": room, "person": person, "agent": agent, "budget": budget, "at": crate::store::now_ms()}));
+        all.push(
+            json!({"room": room, "person": person, "agent": agent, "budget": budget, "at": crate::store::now_ms()}),
+        );
     })
 }
 

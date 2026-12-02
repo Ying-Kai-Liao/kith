@@ -42,7 +42,8 @@ fn mark_messages(hub: &Hub, ids: &[String], bot: &str) {
 fn unmark_messages(hub: &Hub, ids: &[String], bot: &str) {
     for id in ids {
         let Some(mut e) = hub.store.entry(id) else { continue };
-        let kept: Vec<Value> = e.data["heldFor"].as_array().into_iter().flatten().filter(|b| *b != bot).cloned().collect();
+        let kept: Vec<Value> =
+            e.data["heldFor"].as_array().into_iter().flatten().filter(|b| *b != bot).cloned().collect();
         if kept.len() != e.data["heldFor"].as_array().map_or(0, Vec::len) {
             e.data["heldFor"] = Value::Array(kept);
             hub.set_entry(id, &e.data);
@@ -51,7 +52,13 @@ fn unmark_messages(hub: &Hub, ids: &[String], bot: &str) {
 }
 
 fn ids_of(hold: &Entry) -> Vec<String> {
-    hold.data["roomAllow"]["entryIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+    hold.data["roomAllow"]["entryIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The pending hold of `person` for the agent bot `bot` in `room`, if there is one.
@@ -63,7 +70,17 @@ pub fn pending(hub: &Hub, room: &str, person: &str, bot: &str) -> Option<Entry> 
 }
 
 /// The card's words and answers.
-fn card(chat: &str, agent: &str, name: &str, person: &str, room: &BotConfig, bot: &str, room_gen: i64, ids: &[String], budget: f64) -> Value {
+fn card(
+    chat: &str,
+    agent: &str,
+    name: &str,
+    person: &str,
+    room: &BotConfig,
+    bot: &str,
+    room_gen: i64,
+    ids: &[String],
+    budget: f64,
+) -> Value {
     let money = if budget.fract() == 0.0 { format!("${budget:.0}") } else { format!("${budget:.2}") };
     json!({
         "author": chat, "agent": agent, "approver": "owner", "person": person, "personName": name, "room": room.id,
@@ -92,7 +109,8 @@ pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, id
     for _ in 0..40 {
         if let Some(mut open) = pending(hub, &room.id, person, &bot.id) {
             let mut all = ids_of(&open);
-            all.extend(ids.iter().filter(|i| !all.contains(i)).cloned());
+            let new: Vec<String> = ids.iter().filter(|i| !all.contains(i)).cloned().collect();
+            all.extend(new);
             open.data["roomAllow"]["entryIds"] = json!(all);
             hub.set_entry(&open.id, &open.data);
             return;
@@ -117,9 +135,22 @@ pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, id
     };
     // The pointer in the room carries the room_gen of the message, so only a person seated then is shown it (rule R1).
     let owner = hub.owner_name(&agent).await;
-    let pointer = super::room_pointer::data_waiting(&entry.id, &bot.name, "owner", owner.as_deref(), Value::Null);
-    hub.add_entry_from(&Lane::main(&room.id), EntryKind::Notice, hub.store.max_turn(&room.id), &pointer, Some(room_gen));
-    push::notify(hub, room, Some(&bot.id), &format!("{name} asks {agent}"), data["title"].as_str().unwrap_or_default(), AlertKind::NeedsInput);
+    let pointer = super::room_pointer::data_waiting(&entry.id, &bot.name, "owner", owner.as_deref(), &Value::Null);
+    hub.add_entry_from(
+        &Lane::main(&room.id),
+        EntryKind::Notice,
+        hub.store.max_turn(&room.id),
+        &pointer,
+        Some(room_gen),
+    );
+    push::notify(
+        hub,
+        room,
+        Some(&bot.id),
+        &format!("{name} asks {agent}"),
+        data["title"].as_str().unwrap_or_default(),
+        AlertKind::NeedsInput,
+    );
 }
 
 static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -134,7 +165,11 @@ fn close(hub: &Hub, hold: &Entry, status: &str, selected: &str, outcome: Option<
     hub.set_entry(&hold.id, &data);
     // The room, person and agent may be held again.
     let a = &hold.data["roomAllow"];
-    let _ = hub.store.kv_delete(&key_of(a["room"].as_str().unwrap_or_default(), a["person"].as_str().unwrap_or_default(), a["bot"].as_str().unwrap_or_default()));
+    let _ = hub.store.kv_delete(&key_of(
+        a["room"].as_str().unwrap_or_default(),
+        a["person"].as_str().unwrap_or_default(),
+        a["bot"].as_str().unwrap_or_default(),
+    ));
 }
 
 fn key_of(room: &str, person: &str, bot: &str) -> String {
@@ -163,7 +198,8 @@ pub async fn respond(hub: &Hub, hold: &Entry, option: Option<&str>, by: &str) ->
         a["bot"].as_str().unwrap_or_default(),
     );
     let ids = ids_of(&hold);
-    let bot = hub.store.bot(bot_id)?.filter(|b| !b.deleted).map(|b| b.config).ok_or_else(|| anyhow!("the agent is gone"))?;
+    let bot =
+        hub.store.bot(bot_id)?.filter(|b| !b.deleted).map(|b| b.config).ok_or_else(|| anyhow!("the agent is gone"))?;
     let owner = hub.owner_name(agent).await.unwrap_or_else(|| "The owner".into());
     match option.unwrap_or("notnow") {
         "notnow" => {
@@ -173,17 +209,18 @@ pub async fn respond(hub: &Hub, hold: &Entry, option: Option<&str>, by: &str) ->
         }
         "allow" => {
             if hub.store.room_gen(room) != a["gen"].as_i64().unwrap_or(-1) {
-                return changed(hub, &hold, &bot, room, &ids);
+                return Ok(changed(hub, &hold, &bot, room, &ids));
             }
             let ctx = crate::remote::core_revokes::held(person).await?;
-            room_access::allow(hub, room, person, agent, a["budget"].as_f64().unwrap_or(room_access::FALLBACK_BUDGET)).await?;
+            room_access::allow(hub, room, person, agent, a["budget"].as_f64().unwrap_or(room_access::FALLBACK_BUDGET))
+                .await?;
             match group::run_held(hub, room, &bot.id, person, &ctx.ids, a["gen"].as_i64().unwrap_or(-1), &ids) {
                 Ok(true) => {
                     unmark_messages(hub, &ids, &bot.id);
                     close(hub, &hold, "answered", "allow", None);
                 }
                 // Somebody came or left after the allow: the allow stays, the question is asked again.
-                Ok(false) => return changed(hub, &hold, &bot, room, &ids),
+                Ok(false) => return Ok(changed(hub, &hold, &bot, room, &ids)),
                 Err(e) => return Err(e),
             }
         }
@@ -192,11 +229,11 @@ pub async fn respond(hub: &Hub, hold: &Entry, option: Option<&str>, by: &str) ->
     Ok(json!({}))
 }
 
-fn changed(hub: &Hub, hold: &Entry, bot: &BotConfig, room: &str, ids: &[String]) -> Result<Value> {
+fn changed(hub: &Hub, hold: &Entry, bot: &BotConfig, room: &str, ids: &[String]) -> Value {
     close(hub, hold, "cancelled", "", Some("The room changed first: ask again."));
     unmark_messages(hub, ids, &bot.id);
     say(hub, room, bot, ids, "The room changed first. Ask again.");
-    Ok(json!({"closed": true}))
+    json!({"closed": true})
 }
 
 /// A revoke or a removal of the person (under any of `ids`): their pending holds close and their messages stay unrun, and the
@@ -216,9 +253,10 @@ pub fn drop_person(hub: &Hub, ids: &[String], forget: bool) {
 pub fn room_changed(hub: &Hub, room: &str, room_gen: i64) {
     for h in hub.store.pending_room_holds() {
         if h.data["roomAllow"]["room"] == room && h.data["roomAllow"]["gen"].as_i64() != Some(room_gen) {
-            let bot = h.data["roomAllow"]["bot"].as_str().and_then(|b| hub.store.bot(b).ok().flatten()).map(|b| b.config);
+            let bot =
+                h.data["roomAllow"]["bot"].as_str().and_then(|b| hub.store.bot(b).ok().flatten()).map(|b| b.config);
             if let Some(bot) = bot {
-                let _ = changed(hub, &h, &bot, room, &ids_of(&h));
+                changed(hub, &h, &bot, room, &ids_of(&h));
             }
         }
     }
@@ -230,16 +268,31 @@ mod tests {
 
     #[test]
     fn the_card_belongs_to_the_room_and_only_the_owner_answers() {
-        let room: BotConfig = serde_json::from_value(json!({"id": "room-1", "name": "5 Dec demo", "backend": "group", "cwd": "/tmp"})).unwrap();
+        let room: BotConfig =
+            serde_json::from_value(json!({"id": "room-1", "name": "5 Dec demo", "backend": "group", "cwd": "/tmp"}))
+                .unwrap();
         let c = card(&room.id, "coder", "Jasmine", "jas", &room, "bot-coder", 3, &["m1".into()], 5.0);
         assert_eq!(c["author"], "room-1", "never the owner's chat with the agent");
         assert_eq!(c["approver"], "owner");
         assert_eq!(c["title"], "Jasmine asks coder in 5 Dec demo");
         assert!(c["detail"].as_str().unwrap().contains("$5 a month"), "the amount is on the card");
-        assert_eq!(ids_of(&Entry {
-            id: "e".into(), seq: 1, bot_id: "room-1".into(), thread_id: None, rev: 1, kind: "permission".into(), turn: 1, data: c,
-            created_at: 0, updated_at: 0, topic_id: None,
-        }), vec!["m1".to_owned()]);
+        assert_eq!(
+            ids_of(&Entry {
+                id: "e".into(),
+                seq: 1,
+                bot_id: "room-1".into(),
+                thread_id: None,
+                rev: 1,
+                kind: "permission".into(),
+                turn: 1,
+                data: c,
+                created_at: 0,
+                updated_at: 0,
+                topic_id: None,
+                aside: false,
+            }),
+            vec!["m1".to_owned()]
+        );
     }
 
     #[test]

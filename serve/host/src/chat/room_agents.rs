@@ -44,7 +44,11 @@ pub async fn add(hub: &Hub, person: &str, room: &str, agent: &str) -> Result<Val
         return Err(refused("That agent isn't shared with you."));
     }
     let bot = bot_of(hub, agent).ok_or_else(|| refused("That agent isn't set up on this computer."))?;
-    let row = hub.store.bot(room)?.filter(|r| !r.deleted && r.config.is_group()).ok_or_else(|| refused("You aren't in that room."))?;
+    let row = hub
+        .store
+        .bot(room)?
+        .filter(|r| !r.deleted && r.config.is_group())
+        .ok_or_else(|| refused("You aren't in that room."))?;
     if row.config.members.contains(&bot) {
         return Ok(json!({"changed": false}));
     }
@@ -70,7 +74,11 @@ pub async fn remove(hub: &Hub, person: &str, room: &str, agent: &str) -> Result<
         Some(who) if seat.ids.iter().any(|id| *id == who) => {}
         _ => return Err(refused("That isn't an agent you added.")),
     }
-    let row = hub.store.bot(room)?.filter(|r| !r.deleted && r.config.is_group()).ok_or_else(|| refused("You aren't in that room."))?;
+    let row = hub
+        .store
+        .bot(room)?
+        .filter(|r| !r.deleted && r.config.is_group())
+        .ok_or_else(|| refused("You aren't in that room."))?;
     let members: Vec<String> = row.config.members.iter().filter(|m| **m != bot).cloned().collect();
     hub.update_bot(&json!({"id": room, "members": members}))?;
     let _ = hub.store.kv_delete(&key(room, &bot));
