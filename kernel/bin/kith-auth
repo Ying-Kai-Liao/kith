@@ -36,8 +36,8 @@
                                           A profile's reference may also be `op:op://vault/item/field` (a 1Password
                                           reference, read by `op read` when a run starts, with the service-account token of
                                           the profile onepassword/default, OP_SERVICE_ACCOUNT_TOKEN, when it has one).
-  kith-auth unset <profile> VAR [VAR ...] [--json]   take keys out of an account (the host's Delete of a key): each VAR must
-                                          be one the service declares. The reference goes first (on the core one checked step:
+  kith-auth unset <profile> VAR [VAR ...] [--json]   take keys out of an account (the host's Delete of a key): any variable
+                                          name (an unset only narrows, so no declared check). The reference goes first (on the core one checked step:
                                           owner only, refused while the account or its connector is being deleted or when the
                                           account was re-made since it was read), then the key's own Keychain item
                                           (kith/<profile> or kith/<profile>@<inc>), so a crash leaves an orphan item and never a
@@ -1587,12 +1587,10 @@ def cmd_unset(args):
         jfail('unset <profile> VAR [VAR ...] [--json]', as_json, 2)
     profile, names = rest[0], list(dict.fromkeys(rest[1:]))
     svc, _ = split_profile(profile)
-    declared = list(service(svc).get('secrets', []))
-    if profile == f'{svc}/default':
-        migrating = service(svc).get('migrating')   # the same exception `set` makes for the migration's own copy
-        declared += [n for n in migrating if isinstance(n, str)] if isinstance(migrating, list) else []
-    if not all(VAR_RE.match(v) and v in declared for v in names):
-        jfail(f'refused: a name is not one {svc} declares; nothing removed', as_json, 2)
+    service(svc)   # a connector this Mac knows; no declared-name check: an unset only narrows, and the host's Delete has
+    # already dropped the name from the service file's `secrets` when it asks
+    if not all(VAR_RE.match(v) for v in names):
+        jfail('refused: not a variable name; nothing removed', as_json, 2)
     core = core_store()
     if core:
         probe_core()   # no daemon, or not switched, is exit 3 with nothing changed

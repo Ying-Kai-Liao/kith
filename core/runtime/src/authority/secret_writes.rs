@@ -344,7 +344,7 @@ pub(crate) fn secret_set(
 /// Keychain items AFTER this answers, so a crash leaves an orphan item (which an `unset` again deletes by its name) and
 /// never a reference to a deleted one. A variable the profile does not hold, or a profile that is not there, is skipped
 /// (`removed` says which names had a reference): asking twice is the same as asking once. The same refusals as
-/// [`secret_set`]: a name the service does not declare, a profile being deleted, another incarnation.
+/// [`secret_set`]: a bad name, a profile being deleted, another incarnation.
 pub(crate) fn secret_unset(
     auth: &mut Value,
     c: &Ctx,
@@ -363,18 +363,11 @@ pub(crate) fn secret_unset(
     if vars.is_empty() {
         return usage("refused: name at least one variable; nothing removed");
     }
-    let (_, spec) = need_service(c, life, svc, None)?;
-    let mut declared: Vec<&str> = ["secrets", "migrating"]
-        .iter()
-        // `migrating` is declared for `<id>/default` only, as `secret_set` takes it
-        .filter(|k| **k == "secrets" || profile == format!("{svc}/default"))
-        .flat_map(|k| spec.get(*k).and_then(Value::as_array).into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    if vars.iter().any(|v| !(is_var(v) && declared.contains(v))) {
-        return usage(format!(
-            "refused: a name is not one {svc} declares; nothing removed"
-        ));
+    need_service(c, life, svc, None)?;
+    // No declared-name check, unlike `secret_set`: an unset only narrows, and the host's Delete clears the vault first, which
+    // drops the name from the service file's `secrets` before this runs.
+    if vars.iter().any(|v| !is_var(v)) {
+        return usage("refused: not a variable name; nothing removed");
     }
     refuse_closing(auth, profile)?;
     if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {

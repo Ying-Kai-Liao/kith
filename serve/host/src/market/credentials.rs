@@ -85,6 +85,9 @@ pub(super) fn edit_with(
 /// The second step of a Delete, under the connector lock again: takes `cleared` (field names) out of the account, but only
 /// those still empty on a row that is still there and migrated (a refill in between keeps its value in the account). A
 /// failure is logged, not returned: the vault already holds the edit.
+///
+/// A key the account holds that a Delete racing the migration copied (m3) and nothing lists is accepted: no file names it,
+/// `exec` never fills it, and a later `set` overwrites it.
 pub(super) fn finish_deletes(
     store: &crate::store::Store,
     handle: &Handle,

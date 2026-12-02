@@ -91,7 +91,7 @@ fn a_repeat_a_missing_variable_and_a_missing_profile_change_nothing_and_succeed(
 }
 
 #[test]
-fn an_undeclared_name_a_bad_profile_and_an_empty_list_are_refused_with_no_value_and_no_write() {
+fn a_bad_name_a_bad_profile_and_an_empty_list_are_refused_with_no_value_and_no_write() {
     let mut rig = rig();
     rig.call(
         "people.secretSet",
@@ -101,16 +101,8 @@ fn an_undeclared_name_a_bad_profile_and_an_empty_list_are_refused_with_no_value_
     let before = rig.tables();
     for (p, why) in [
         (
-            unset("github/play", &["NOT_DECLARED"]),
-            "not one github declares",
-        ),
-        (
-            unset("github/play", &["GITHUB_TOKEN", "NOT_DECLARED"]),
-            "not one github declares",
-        ),
-        (
-            unset("github/play", &["bad name"]),
-            "not one github declares",
+            unset("github/play", &["GITHUB_TOKEN", "bad name"]),
+            "not a variable name",
         ),
         (unset("github/play", &[]), "at least one variable"),
         (unset("github", &["GITHUB_TOKEN"]), "<service>/<account>"),
@@ -120,14 +112,14 @@ fn an_undeclared_name_a_bad_profile_and_an_empty_list_are_refused_with_no_value_
         assert!(msg.contains(why), "{p}: {msg}");
         assert!(code == 1 || code == 2);
         assert!(
-            !msg.contains("NOT_DECLARED"),
+            !msg.contains("bad name"),
             "the refusal never repeats a name: {msg}"
         );
     }
     assert_eq!(
         rig.tables(),
         before,
-        "a refusal changes nothing, not even the declared name beside it"
+        "a refusal changes nothing, not even the good name beside it"
     );
 }
 
@@ -212,4 +204,32 @@ fn a_profile_or_connector_being_deleted_is_refused_and_so_is_another_incarnation
         .unwrap();
     let (why, _) = died(&rig.call("people.secretUnset", &same).unwrap());
     assert!(why.contains("being removed"), "{why}");
+}
+
+#[test]
+fn a_name_the_service_no_longer_declares_is_taken_out() {
+    // the host's Delete clears the vault first, which drops the name from the service file's `secrets`
+    let mut rig = rig();
+    rig.call(
+        "people.secretSet",
+        &set("github/play", &["GITHUB_TOKEN"], None),
+    )
+    .unwrap();
+    super::secret_writes::spec(&rig, "kernel", "github", &json!({"secrets": []}));
+    let ans = rig
+        .call(
+            "people.secretUnset",
+            &unset("github/play", &["GITHUB_TOKEN"]),
+        )
+        .unwrap();
+    assert_eq!(ans["removed"], json!(["GITHUB_TOKEN"]));
+    // a name that was never declared is a no-op, not a refusal
+    let ans = rig
+        .call(
+            "people.secretUnset",
+            &unset("github/play", &["NOT_DECLARED"]),
+        )
+        .unwrap();
+    assert_eq!(ans["ok"], true);
+    assert_eq!(ans["removed"], json!([]));
 }
