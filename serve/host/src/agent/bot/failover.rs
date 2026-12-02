@@ -18,6 +18,8 @@ impl Actor {
     fn depletion(&self, done: &Done) -> Option<Depleted> {
         let seen = self.limit_seen.as_ref();
         match done {
+            // A bare `rate_limit` error is a throttle: only a rejection seen in this turn (or Codex's own category) is
+            // a spent plan.
             Err(e) => acp::depleted(e)
                 .map(|d| Depleted { resets_at: d.resets_at.or(seen.and_then(|s| s.resets_at)) })
                 .or(seen.copied()),
@@ -25,6 +27,12 @@ impl Actor {
             Ok(_) if self.last_text.is_none() => seen.copied(),
             Ok(_) => None,
         }
+    }
+
+    /// Whether `done` failed on a provider throttle (Claude's `rate_limit` with no rejected limit): the account still has
+    /// usage, nothing is marked out and the turn does not move.
+    pub(super) fn throttle(&self, done: &Done) -> bool {
+        self.limit_seen.is_none() && done.as_ref().err().is_some_and(acp::throttled)
     }
 
     /// Takes a turn that ended out of usage to the next entry. Whether it did (the turn then runs on, and the caller

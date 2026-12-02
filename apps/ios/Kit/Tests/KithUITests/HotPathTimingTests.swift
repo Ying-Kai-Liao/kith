@@ -39,13 +39,18 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
         let t = ContinuousClock().measure(body)
         best = min(best, Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3)
     }
+    logTiming(label, best)
+    return best
+}
+
+/// Prints one TIMING line and appends it to KITH_TIMING_LOG, the format the PR comparison reads.
+func logTiming(_ label: String, _ best: Double) {
     let line = "TIMING \(label): \(String(format: "%.2f", best)) ms\n"
     print(line)
     // The test process's stdout does not reach xcodebuild's log; KITH_TIMING_LOG names a file to append to instead.
     if let path = ProcessInfo.processInfo.environment["KITH_TIMING_LOG"], let h = FileHandle(forWritingAtPath: path) {
         h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
     }
-    return best
 }
 
 /// How much slower than an idle Mac this run is, measured now with a fixed workload that touches none of the code
@@ -64,13 +69,33 @@ func slowdown() -> Double {
     return max(1, best / idleMs)
 }
 
-/// Growth, not speed: a long chat costs at most `k` times a short one per entry, whatever the machine is doing. A
-/// quadratic build would be hundreds of times slower at 5000 entries than at 300; linear is about 17.
+/// One sample of `body`, in milliseconds.
+func sampleMs(_ body: () -> Void) -> Double {
+    let t = ContinuousClock().measure(body)
+    return Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3
+}
+
+/// Cost per entry of building `long` over building `short`, from one run. The two sides are sampled in interleaved
+/// rounds, the short side as several builds per sample so a sample lasts tens of milliseconds, and each side keeps its
+/// best round. A slow window on the runner hits both sides close together, and the min drops the rounds it hit.
+/// Linear gives about 1; a quadratic build gives about `long.count / short.count` (16.7 for 5000 over 300).
+func perEntryGrowth(short: [Entry], long: [Entry], rounds: Int = 5, shortBuilds: Int = 4) -> Double {
+    var bestShort = Double.infinity, bestLong = Double.infinity
+    for _ in 0..<rounds {
+        let s = sampleMs { for _ in 0..<shortBuilds { _ = ChatItem.build(short, groupingExchanges: true) } }
+        bestShort = min(bestShort, s / Double(shortBuilds))
+        bestLong = min(bestLong, sampleMs { _ = ChatItem.build(long, groupingExchanges: true) })
+    }
+    logTiming("ChatItem.build \(short.count) entries (interleaved best per build)", bestShort)
+    logTiming("ChatItem.build \(long.count) entries (interleaved best)", bestLong)
+    return (bestLong / Double(long.count)) / (bestShort / Double(short.count))
+}
+
+/// Growth, not speed. Threshold 4: linear is about 1 (4x of headroom), a quadratic build is about 16.7 (4.2x above
+/// the threshold), so it fails for a quadratic build and passes for linear on any runner speed.
 @Test func buildingTheRowsOfALongChatIsFast() {
-    let short = longChat(300), long = longChat(5000)
-    let base = time("ChatItem.build 300 entries (baseline)") { _ = ChatItem.build(short, groupingExchanges: true) }
-    let ms = time("ChatItem.build 5000 entries") { _ = ChatItem.build(long, groupingExchanges: true) }
-    #expect(ms < base * (5000.0 / 300.0) * 2.5)
+    let growth = perEntryGrowth(short: longChat(300), long: longChat(5000))
+    #expect(growth < 4)
 }
 
 // MARK: list and formatters

@@ -46,6 +46,10 @@ pub(crate) struct RunIdentity {
     /// A room person's run: the people the turn is for. Empty for everyone else's. The token's audience is the room cut
     /// to what every one of them may see (`kith recall` gets them as `KITH_ROOM_MEMBERS`, never from a request).
     pub members: Vec<String>,
+    /// A room person's run: the message of the room the turn answers, fixed when the token is minted. A post the run
+    /// makes points at it (`feedPost`), so the people who were shown that message are shown the post. Never taken from
+    /// a request; `None` for everyone else's, and for a turn with no such message (its post then has no source message, so no person is shown it).
+    pub trigger: Option<String>,
 }
 
 impl RunIdentity {
@@ -53,7 +57,7 @@ impl RunIdentity {
     pub(crate) fn to_json(&self) -> Value {
         serde_json::json!({
             "runId": self.run_id, "person": self.person, "agent": self.agent, "conversation": self.conversation,
-            "room": self.room, "project": self.project, "members": self.members,
+            "room": self.room, "project": self.project, "members": self.members, "trigger": self.trigger,
         })
     }
 }
@@ -191,6 +195,7 @@ impl RunTokens {
                         .filter(|m| !m.is_empty())
                         .map(str::to_owned)
                         .collect(),
+                    trigger: opt("trigger"),
                 })?;
                 Ok(serde_json::json!({"runId": who.run_id, "token": token}))
             }
@@ -492,6 +497,7 @@ mod tests {
                 room: None,
                 project: None,
                 members: Vec::new(),
+                trigger: None,
             })
             .unwrap();
         let held = t.locked();
@@ -501,5 +507,32 @@ mod tests {
             assert_ne!(key.as_slice(), token.as_bytes());
             assert!(!format!("{:?}", entry.identity).contains(&token));
         }
+    }
+
+    #[test]
+    fn the_trigger_is_fixed_at_the_mint_and_resolve_answers_it() {
+        let t = RunTokens::with(|_, _| true, |_| Some("s".into()));
+        let minted = t
+            .owner_run(
+                "run.mint",
+                &serde_json::json!({"agent": "echo", "person": "room-g-1", "conversation": "c", "room": "g",
+                                    "members": ["ann"], "trigger": "e-1"}),
+            )
+            .unwrap();
+        let who = t.identity_of(minted["runId"].as_str().unwrap()).unwrap();
+        assert_eq!(who.trigger.as_deref(), Some("e-1"));
+        assert_eq!(who.to_json()["trigger"], "e-1");
+        let plain = t
+            .owner_run(
+                "run.mint",
+                &serde_json::json!({"agent": "echo", "person": "sam", "conversation": "c"}),
+            )
+            .unwrap();
+        assert_eq!(
+            t.identity_of(plain["runId"].as_str().unwrap())
+                .unwrap()
+                .trigger,
+            None
+        );
     }
 }

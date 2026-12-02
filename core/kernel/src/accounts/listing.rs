@@ -59,7 +59,8 @@ fn known_ids(ctx: &Ctx<'_>, s: &Map, agent: &str) -> Vec<String> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if d.is_dir() && !name.starts_with('.') {
+            // `<name>.lock` is a folder Claude Code makes beside a config dir to lock it, not an account
+            if d.is_dir() && !name.starts_with('.') && d.extension().is_none_or(|e| e != "lock") {
                 ids.push(format!("{h}:{name}"));
             }
         }
@@ -182,6 +183,10 @@ pub(super) fn rows_over(
             }
         }
     }
+    let uuids: HashMap<&str, Option<String>> = ids
+        .iter()
+        .map(|i| (i.as_str(), super::limits::login_uuid(ctx, i)))
+        .collect();
     let mut result = vec![];
     for i in &ids {
         let parsed = parse(i).ok();
@@ -239,6 +244,16 @@ pub(super) fn rows_over(
                 Value::from(st.out_until.unwrap_or(0)),
             );
             put(&mut row, "reason", opt(st.reason.as_deref()));
+        }
+        let twins: Vec<Value> = ids
+            .iter()
+            .filter(|j| {
+                *j != i && uuids[i.as_str()].is_some() && uuids[i.as_str()] == uuids[j.as_str()]
+            })
+            .map(|j| Value::String(j.clone()))
+            .collect();
+        if !twins.is_empty() {
+            put(&mut row, "same_login_as", Value::Array(twins));
         }
         if !agent.is_empty() {
             put(
@@ -466,6 +481,23 @@ pub fn list_over(ctx: &Ctx<'_>, json: bool, agent: &str, src: &dyn state::StateS
                 "  {}: {}; to sign it in: {fix}",
                 text(r, "id"),
                 text(r, "why")
+            );
+        }
+    }
+    for r in &rows {
+        let twins: Vec<&str> = r
+            .get("same_login_as")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if !twins.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {}: the same login as {} (they share one limit)",
+                text(r, "id"),
+                twins.join(", ")
             );
         }
     }

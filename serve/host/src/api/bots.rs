@@ -6,7 +6,7 @@ use crate::agent::bot::Cmd;
 use crate::hub::Hub;
 use crate::market;
 use crate::store::{BotConfig, EntryKind, Lane, ReadScope, now_ms};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -65,7 +65,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let bot = str_arg(&b, "botId")?;
             let before = b["beforeSeq"].as_i64().unwrap_or(i64::MAX);
             let limit = b["limit"].as_i64().unwrap_or(100).clamp(1, 500);
-            let mut entries = hub.store.history(bot, before, limit)?;
+            let mut entries = hub.store.history_owner(bot, before, limit)?;
             crate::chat::room_post::mark_hidden(&hub.store, bot, &mut entries);
             crate::hqmem::summary::hide_forgotten(&hub.store, &mut entries);
             let conversation = lane_conversation(hub, &Lane::main(bot));
@@ -215,6 +215,18 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             if start_in.is_some() && row.config.is_group() {
                 bail!("A group has no folder; set it on a member");
             }
+            // `from`: a thread a room shows. The owner's alone; the message starts a task of its own in this chat, in
+            // that thread's topic (the host's own fact, never a topic id from the client).
+            let from = match b.get("from").filter(|f| !f.is_null()) {
+                None => None,
+                Some(f) => {
+                    ensure!(b["asMember"].is_null(), "Only the owner can send from a room.");
+                    ensure!(b["threadId"].as_str().is_none_or(str::is_empty), "from starts a task of its own");
+                    ensure!(row.config.uses_tasks() && row.config.person.is_none(), "That chat has no tasks.");
+                    let (from_bot, root) = (str_arg(f, "botId")?, str_arg(f, "rootId")?);
+                    Some(hub.store.room_send_origin(from_bot, root)?)
+                }
+            };
             // `threadId`: reply in the thread on that message of the main chat (threads are flat).
             let thread = match b["threadId"].as_str().filter(|t| !t.is_empty()) {
                 Some(root) => {
@@ -225,6 +237,7 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                     Some(root.to_owned())
                 }
                 // In a bot's chat, a message goes on with the current task, or starts one (see `tasks`).
+                None if from.is_some() => None,
                 None if row.config.uses_tasks() => {
                     crate::chat::tasks::continued(hub, &row.config, b["newTask"] == true, now_ms())
                 }
@@ -293,9 +306,11 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             } else {
                 None
             };
-            let e = hub
-                .add_owner_post(&lane, turn, &data, row.config.is_group())
-                .ok_or_else(|| anyhow!("couldn't save the message"))?;
+            let saved = match from {
+                Some((topic, aside)) => hub.add_owner_task_in(&lane, turn, &data, topic, aside),
+                None => hub.add_owner_post(&lane, turn, &data, row.config.is_group()),
+            };
+            let e = saved.ok_or_else(|| anyhow!("couldn't save the message"))?;
             // Before the turn starts, which launches with it.
             if let Some(engine) = engine
                 && let Err(error) = engine.save(&hub.store, bot, &e.id)

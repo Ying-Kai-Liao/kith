@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '2e082335d3af8d4183311330f424bb4546cfd2c658ab1b89cec403424871d0a6'
+export const CONTRACT_SHA256 = '5306a46007f8ab1ea13eb644307852b4df10f4183ddb604f7c92ee230565cdf6'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -128,6 +128,12 @@ function known<T extends string, U extends string>(values: readonly T[], raw: un
 
 /** An answer with nothing in it. */
 export type Empty = Record<string, never>
+
+/** A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client. */
+export interface SendFrom {
+  botId: string
+  rootId: string
+}
 
 /** Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile. */
 export interface StoreHealth {
@@ -272,6 +278,7 @@ export interface Entry {
   createdAt: number
   updatedAt: number
   topicId?: string | null
+  aside?: boolean | null
 }
 
 /** A page of a chat or a thread. folder is where it works on this computer: the owner's alone. conversation is the room conversation of that lane (the chat's main lane, or the thread) that was opened last, so a reconnecting app can draw the live line; null when the lane never had one. A host from before it leaves the field out. */
@@ -899,6 +906,63 @@ export interface FeedAsks {
   more: number
 }
 
+/** A project a topic belongs to: hq's id and the name shown (the id until hq names it). */
+export interface WorkProject {
+  id: string
+  name: string
+}
+
+/** Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread. */
+export interface WorkAsk {
+  text: string
+  entryId: string
+  chat: string
+  thread?: string | null
+}
+
+/** A PR of a PR topic; state is merged once it landed, else what the host last saw (absent: unknown). */
+export interface WorkStop {
+  n: number
+  title?: string | null
+  state?: string | null
+}
+
+/** One topic of Work: a thread, PR or schedule the owner wrote in. kind is thread, pr, schedule or small. agents are the chats that spoke, last speaker last (bot ids). An ask older than three days is staleAsk (its text) and not ask. lastLine is the first sentence of the newest agent reply. Counts add a topic and the topics merged into it. */
+export interface WorkTopic {
+  id: string
+  kind: string
+  title: string
+  project?: WorkProject | null
+  agents: string[]
+  ask?: WorkAsk | null
+  staleAsk?: string | null
+  kaiCount: number
+  msgCount: number
+  threadCount: number
+  stops: WorkStop[]
+  updatedAt: number
+  lastLine?: string | null
+}
+
+/** The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest. */
+export interface WorkSection {
+  project?: WorkProject | null
+  topics: WorkTopic[]
+}
+
+/** What the answer leaves out: thread topics the owner never wrote in, and small chats. */
+export interface WorkCounts {
+  agentRunsWithoutYou: number
+  smallChats: number
+}
+
+/** The owner's Work: a section per project (none last), the counts left out, and the host rev read before the entries. */
+export interface WorkAnswer {
+  sections: WorkSection[]
+  counts: WorkCounts
+  rev: number
+}
+
 /** The agent the text fits best, why, and up to two others to pick instead. */
 export interface FeedRoute {
   agent: string
@@ -1061,6 +1125,7 @@ export interface SendParams {
   attachments?: string[] | null
   pasted?: string[] | null
   newTask?: boolean | null
+  from?: SendFrom | null
   via?: MessageVia | null
   project?: string | null
   folder?: string | null
@@ -1483,6 +1548,19 @@ export interface FeedRouteParams {
   text: string
 }
 
+/** What `workItems` takes. */
+export interface WorkItemsParams {
+  project?: string | null
+  agent?: string | null
+}
+
+/** What `topicEntries` takes. */
+export interface TopicEntriesParams {
+  topicId: string
+  before?: number | null
+  limit?: number | null
+}
+
 /** What `personChats` takes. */
 export type PersonChatsParams = Record<string, never>
 
@@ -1529,6 +1607,7 @@ export type PeopleParams = Record<string, never>
 
 export interface Types {
   Empty: Empty
+  SendFrom: SendFrom
   StoreHealth: StoreHealth
   GrantedAgent: GrantedAgent
   Hello: Hello
@@ -1618,6 +1697,13 @@ export interface Types {
   Story: Story
   Stories: Stories
   FeedAsks: FeedAsks
+  WorkProject: WorkProject
+  WorkAsk: WorkAsk
+  WorkStop: WorkStop
+  WorkTopic: WorkTopic
+  WorkSection: WorkSection
+  WorkCounts: WorkCounts
+  WorkAnswer: WorkAnswer
   FeedRoute: FeedRoute
   PersonChatMessage: PersonChatMessage
   PersonChatAuthor: PersonChatAuthor
@@ -1708,6 +1794,8 @@ export interface Types {
   StoriesParams: StoriesParams
   FeedAsksParams: FeedAsksParams
   FeedRouteParams: FeedRouteParams
+  WorkItemsParams: WorkItemsParams
+  TopicEntriesParams: TopicEntriesParams
   PersonChatsParams: PersonChatsParams
   PersonChatHistoryParams: PersonChatHistoryParams
   PersonChatSendParams: PersonChatSendParams
@@ -1814,6 +1902,8 @@ export const METHODS = {
   stories: { who: ['owner'], params: 'StoriesParams', result: 'Stories' },
   feedAsks: { who: ['owner'], params: 'FeedAsksParams', result: 'FeedAsks' },
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
+  workItems: { who: ['owner'], params: 'WorkItemsParams', result: 'WorkAnswer' },
+  topicEntries: { who: ['owner'], params: 'TopicEntriesParams', result: 'Entries' },
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
   personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
   personChatSend: { who: ['owner'], params: 'PersonChatSendParams', result: 'PersonChatSent' },
@@ -1901,6 +1991,8 @@ export interface Params {
   stories: StoriesParams
   feedAsks: FeedAsksParams
   feedRoute: FeedRouteParams
+  workItems: WorkItemsParams
+  topicEntries: TopicEntriesParams
   personChats: PersonChatsParams
   personChatHistory: PersonChatHistoryParams
   personChatSend: PersonChatSendParams
@@ -1987,6 +2079,8 @@ export interface Results {
   stories: Stories
   feedAsks: FeedAsks
   feedRoute: FeedRoute
+  workItems: WorkAnswer
+  topicEntries: Entries
   personChats: PersonChats
   personChatHistory: PersonChatPage
   personChatSend: PersonChatSent
@@ -1998,7 +2092,7 @@ export interface Results {
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
@@ -2052,6 +2146,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   },
   types: {
     Empty: { fields: {} },
+    SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
     Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
@@ -2061,7 +2156,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotGuestRef: { fields: { botId: 'string', name: 'string', provider: 'BotProvider', ownerPerson: 'string?', ownerName: 'string?' } },
     Bot: { fields: { id: 'string', kind: 'BotKind', members: '[string]', labels: '[string]?', name: 'string', description: 'string', avatarColor: 'string', avatarShape: 'string', avatarSource: 'string', backend: 'string', command: 'string?', cwd: 'string?', permission: 'Permission', model: 'string?', modelOptions: '{string}', fastMode: 'bool', pinned: 'bool', position: 'int', hidden: 'bool', notify: 'bool?', connectors: '[string]', skills: '[string]', computer: 'bool', sharedMemory: 'bool?', harnessMemory: 'bool?', rowShowsSummary: 'bool', autoName: 'bool', tasks: 'bool?', hqAgent: 'string?', builtin: 'bool?', needsKithAgent: 'bool?', project: 'string?', person: 'string?', createdAt: 'int', managedWorkspace: 'bool', folder: 'json?', memoryRev: 'int?', workingLanes: '[WorkingLane]', rev: 'int', deleted: 'bool', status: 'BotStatus', activity: 'string', startedAt: 'int?', workingChat: 'string?', workingThread: 'string?', fastModeSupport: 'string', fastModeIssue: 'string?', unread: 'int', lastMessage: 'string?', lastSummary: 'string?', lastAt: 'int', botGuest: 'BotGuestRef?' }, mayOmit: ['labels', 'command', 'cwd', 'folder', 'sharedMemory', 'memoryRev', 'tasks', 'hqAgent', 'builtin', 'needsKithAgent', 'project', 'person', 'botGuest'] },
     BotAnswer: { fields: { bot: 'Bot' } },
-    Entry: { fields: { id: 'string', seq: 'int', botId: 'string', threadId: 'string?', rev: 'int', kind: 'EntryKind', turn: 'int', data: 'json', createdAt: 'int', updatedAt: 'int', topicId: 'string?' }, mayOmit: ['topicId'] },
+    Entry: { fields: { id: 'string', seq: 'int', botId: 'string', threadId: 'string?', rev: 'int', kind: 'EntryKind', turn: 'int', data: 'json', createdAt: 'int', updatedAt: 'int', topicId: 'string?', aside: 'bool?' }, mayOmit: ['topicId', 'aside'] },
     Entries: { fields: { entries: '[Entry]', folder: 'json?', conversation: 'RoomConversation?' }, mayOmit: ['folder', 'conversation'] },
     RoomConversation: { fields: { conversation: 'string', chat: 'string', lane: 'string?', budget: 'int', left: 'int', state: 'RoomConversationState', endedWhy: 'RoomConversationEnd?', current: 'RoomSpeaker?', waitUntil: 'int?', opening: 'string?' } },
     RoomSpeaker: { fields: { id: 'string', kind: 'RoomSpeakerKind', name: 'string' } },
@@ -2141,6 +2236,13 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Story: { fields: { chat: 'string', agent: 'string?', lastAt: 'int', lastEntryId: 'string', unread: 'int' }, mayOmit: ['agent'] },
     Stories: { fields: { stories: '[Story]' } },
     FeedAsks: { fields: { asks: '[Entry]', rev: 'int', more: 'int' } },
+    WorkProject: { fields: { id: 'string', name: 'string' } },
+    WorkAsk: { fields: { text: 'string', entryId: 'string', chat: 'string', thread: 'string?' }, mayOmit: ['thread'] },
+    WorkStop: { fields: { n: 'int', title: 'string?', state: 'string?' }, mayOmit: ['title', 'state'] },
+    WorkTopic: { fields: { id: 'string', kind: 'string', title: 'string', project: 'WorkProject?', agents: '[string]', ask: 'WorkAsk?', staleAsk: 'string?', kaiCount: 'int', msgCount: 'int', threadCount: 'int', stops: '[WorkStop]', updatedAt: 'int', lastLine: 'string?' }, mayOmit: ['project', 'ask', 'staleAsk', 'lastLine'] },
+    WorkSection: { fields: { project: 'WorkProject?', topics: '[WorkTopic]' } },
+    WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
+    WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
     PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
     PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
@@ -2160,7 +2262,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
-    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
+    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', from: 'SendFrom?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
     ThreadParams: { fields: { botId: 'string', rootId: 'string' } },
     HistoryParams: { fields: { botId: 'string', beforeSeq: 'int?', limit: 'int?' } },
     NewSessionParams: { fields: { botId: 'string' } },
@@ -2231,6 +2333,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     StoriesParams: { fields: {} },
     FeedAsksParams: { fields: {} },
     FeedRouteParams: { fields: { text: 'string' } },
+    WorkItemsParams: { fields: { project: 'string?', agent: 'string?' } },
+    TopicEntriesParams: { fields: { topicId: 'string', before: 'int?', limit: 'int?' } },
     PersonChatsParams: { fields: {} },
     PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
     PersonChatSendParams: { fields: { contactId: 'string', text: 'string', msgId: 'string' } },

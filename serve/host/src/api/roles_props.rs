@@ -552,6 +552,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("kith_tools.rs"),
         include_str!("scratch.rs"),
         include_str!("feed.rs"),
+        include_str!("work.rs"),
         include_str!("person_chats.rs"),
     ];
     let mut out = std::collections::BTreeSet::new();
@@ -1742,4 +1743,28 @@ fn the_person_chat_methods_are_on_no_guest_list_and_the_event_reaches_only_the_o
     assert!(roles::event_for(&w.hub.store, Some("p1"), event.clone()).is_none(), "a member hears no person chat");
     assert!(roles::event_for(&w.hub.store, None, event.clone()).is_some(), "the owner does");
     assert!(roles::event_for_bot(&w.hub.store, "bot1", event).is_none(), "a bot hears no person chat");
+}
+
+/// Work (api/work.rs) is the owner's alone: `workItems` and `topicEntries` are on no guest list, and a `topic` event
+/// (a topic created, its counts or ask changed, or merged) reaches no person and no bot, however it was written.
+#[test]
+fn the_work_methods_are_on_no_guest_list_and_a_topic_event_reaches_only_the_owner() {
+    let routed = router_methods();
+    for m in ["workItems", "topicEntries"] {
+        assert!(routed.iter().any(|r| r == m), "{m} is not found by the router walk");
+        assert!(!MEMBER_METHODS.contains(&m), "{m} on MEMBER_METHODS");
+        assert!(!roles::BOT_METHODS.contains(&m), "{m} on BOT_METHODS");
+        assert!(!roles::BOT_PENDING_METHODS.contains(&m), "{m} on BOT_PENDING_METHODS");
+        assert!(!UNPROVEN_METHODS.contains(&m), "{m} on UNPROVEN_METHODS");
+        assert!(!roles::member_may(m) && !roles::bot_may(m));
+    }
+    let w = World::new();
+    for event in [
+        json!({"type": "topic", "rev": 7, "id": "t-1"}),
+        json!({"type": "topic", "rev": 8, "id": "t-2", "merged": {"from": "t-1", "into": "t-2"}}),
+    ] {
+        assert!(roles::event_for(&w.hub.store, Some("p1"), event.clone()).is_none(), "a member hears no topic");
+        assert!(roles::event_for(&w.hub.store, None, event.clone()).is_some(), "the owner does");
+        assert!(roles::event_for_bot(&w.hub.store, "bot1", event).is_none(), "a bot hears no topic");
+    }
 }

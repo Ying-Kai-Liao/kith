@@ -44,6 +44,9 @@
 #                                 pid (default: the caller) lives; pass the long-lived process's pid. KITH_VIA=<name> tags the cost ledger.
 #   kith versions|pin|unpin|rollback <agent> [VERSION]   agent package versions (kith-pkg)
 #   kith new <name> "<description>" [--json]                   start a new agent (kith-new)
+#   kith rename <old> <new> [--json]                           rename an agent: the core re-keys everything held under its name and records old -> new
+#                                 (access, grants, conversations, schedules, cards ...). Safe to run again; also records a folder you already moved by hand.
+#                                 Each Mac needs its own run: the folder is per Mac and the record is per core.
 #   kith scratch [-H harness] [-m model] [task...]       the built-in agent for quick chats: a new thread each time, engine and model per chat, nothing kept long-term
 #   kith scratch thread <id> [--json]                    which engine and model a scratch thread runs on (--resume keeps them unless -H/-m say otherwise)
 #   kith scratch keep <thread-id> <name> [--json]        make a real agent of a scratch thread: its summary becomes the description and a first draft of agent.md (kith-scratch)
@@ -236,6 +239,11 @@ case $1 in
                       esac
                       kith_account_missing ;;
   new)                shift; exec "$KITH/bin/kith-new" "$@" ;;
+  rename)             shift
+                      # A client of the core's `agents.rename` row (no Python twin): the program answers when it lists the `rename` module.
+                      . "$KITH/lib/kith-core.sh"
+                      kith_core_exec rename --kernel "$KITH" "${@:---help}" || true
+                      echo "kith rename: not switched on yet on this Mac (it waits for the folder mover and the host to land), or this Mac has no kith program that lists it (update kith)" >&2; exit 1 ;;
   remote)             shift; exec "$KITH/bin/kith-remote" "${@:---help}" ;;
   recall)             shift; exec "$KITH/bin/kith-recall" "${@:---help}" ;;
   summarise|forget)   exec "$KITH/bin/kith-recall" "$@" ;;
@@ -267,7 +275,7 @@ agent_names() {
   done | sort -u
 }
 # What can follow `kith` besides an agent: a typo of one of these is suggested too.
-SUBCOMMANDS="init doctor backup account ls send-to who versions pin unpin rollback new install update push commit history restore share market search deps auth door cost ask allow remote group bot people invite keys link unlink memory recall summarise forget project schedule wake acp bug migrate serve"
+SUBCOMMANDS="init doctor backup account ls send-to who versions pin unpin rollback new install update push commit history restore share market search deps auth door cost ask allow remote group bot people invite keys link unlink memory recall summarise forget project schedule wake acp bug migrate serve rename"
 # Names that start with, contain, or sit within edit distance 2 of the typed one, comma-separated.
 agent_suggest() {
   { agent_names; printf '%s\n' $SUBCOMMANDS; } | sort -u | awk -v t="$1" '

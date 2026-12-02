@@ -233,6 +233,10 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
     if !member_may(method) {
         return Err(denied("This isn't available to guests and members on this computer."));
     }
+    // `from` is the owner's: a person's send, in a room or not, never carries it.
+    if method == "send" && !b["from"].is_null() {
+        return Err(denied("Only the owner can send from a room."));
+    }
     // A call on a group room is the room's rules, never `own_bot`'s (a room has no person): an open stay and every agent
     // of the room granted now. The handlers check again at the moment they read or write (chat/room_post.rs).
     if let Some(room) = room_named(hub, method, b) {

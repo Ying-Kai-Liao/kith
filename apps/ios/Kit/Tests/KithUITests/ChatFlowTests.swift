@@ -169,6 +169,14 @@ private func ask(_ status: String, selected: String? = nil, title: String = "npm
     #expect(AskPill.of(ask("answered", selected: "no"))?.ok == false)
 }
 
+@Test func aRememberedAllowReadsAlwaysAllowedWithTheShortToolName() {
+    var e = ask("answered", selected: "yes", title: "")
+    e.data.outcome = "Allowed, and remembered for personal: mcp__hermes-tools__skill_view"
+    let pill = AskPill.of(e)
+    #expect(pill?.answer == "Always allowed")
+    #expect(pill?.question == "skill_view")
+}
+
 @Test func nobodyAnsweringReadsNoAnswerMuted() {
     let pill = AskPill.of(ask("expired"))
     #expect(pill?.text == "No answer · npm test")

@@ -158,6 +158,7 @@ impl Store {
             now_ms(),
             Some(origin),
             None,
+            false,
         )?;
         tx.commit()?;
         Ok(Some(entry))
@@ -257,7 +258,7 @@ impl Store {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let (entry, _) =
-            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
+            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None, false)?;
         tx.execute(
             "INSERT INTO room_people(room, person, joined_gen, left_gen) VALUES(?1, ?2, ?3, NULL)",
             params![room, under, entry.seq],
@@ -292,7 +293,7 @@ impl Store {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let (entry, _) =
-            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None)?;
+            insert_entry_in(&tx, &id, &Lane::main(room), EntryKind::Notice, 0, notice, now_ms(), None, None, false)?;
         let ended = tx.execute(
             "UPDATE room_people SET left_gen = ?3 WHERE room = ?1 AND left_gen IS NULL
              AND person IN (SELECT value FROM json_each(?2))",
@@ -461,7 +462,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("24"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
         assert!(s.join_room_person("r", "ben", &line("personJoined")).unwrap().is_some());
         let _ = std::fs::remove_dir_all(dir);
     }

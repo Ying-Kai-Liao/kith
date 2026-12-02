@@ -303,13 +303,20 @@ impl Store {
 
 impl Store {
     /// How many cards an agent's tool wrote since `since` (the day's cap, F2). Host-written rows are not the tool's.
-    pub fn agent_posts_since(&self, agent: &str, since: i64) -> Result<i64> {
+    /// With `room`, only that room's people-turn posts; without it, every post but a room's, so people prompting an
+    /// agent in a room never spend the day of the owner's own runs.
+    pub fn agent_posts_since(&self, agent: &str, since: i64, room: Option<&str>) -> Result<i64> {
         let c = self.db.locked();
-        Ok(c.query_row(
-            "SELECT COUNT(*) FROM posts WHERE \"by\" = 'agent' AND agent = ?1 AND created_at >= ?2",
-            params![agent, since],
-            |r| r.get(0),
-        )?)
+        let sql = match room {
+            Some(_) => {
+                "SELECT COUNT(*) FROM posts WHERE \"by\" = 'agent' AND agent = ?1 AND created_at >= ?2 AND source_chat = ?3"
+            }
+            None => {
+                "SELECT COUNT(*) FROM posts WHERE \"by\" = 'agent' AND agent = ?1 AND created_at >= ?2 AND ?3 IS NULL
+                 AND source_chat NOT IN (SELECT id FROM bots WHERE json_extract(config, '$.kind') = 'group')"
+            }
+        };
+        Ok(c.query_row(sql, params![agent, since, room], |r| r.get(0))?)
     }
 
     /// Whether a fold key has a row: a write under it replaces, so it is no new card.

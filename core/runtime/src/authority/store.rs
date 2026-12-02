@@ -28,6 +28,26 @@ pub(super) fn run_with<T>(
     f: impl FnOnce(&mut Value) -> std::result::Result<T, Die>,
     follow: impl FnOnce(&Connection, &mut T) -> Result<()>,
 ) -> Result<T> {
+    run_mode(core, c, f, follow, true)
+}
+
+/// [`run_with`] that does everything (the rules, the rows, `follow`) and then drops the transaction: what a dry run says.
+pub(super) fn run_dry<T>(
+    core: &mut Core,
+    c: &Ctx,
+    f: impl FnOnce(&mut Value) -> std::result::Result<T, Die>,
+    follow: impl FnOnce(&Connection, &mut T) -> Result<()>,
+) -> Result<T> {
+    run_mode(core, c, f, follow, false)
+}
+
+fn run_mode<T>(
+    core: &mut Core,
+    c: &Ctx,
+    f: impl FnOnce(&mut Value) -> std::result::Result<T, Die>,
+    follow: impl FnOnce(&Connection, &mut T) -> Result<()>,
+    commit: bool,
+) -> Result<T> {
     let tx = core.claim_tx()?;
     let before = read_tables(&tx, &mut || {})?;
     let mut after = before.clone();
@@ -47,7 +67,10 @@ pub(super) fn run_with<T>(
     }
     store(&tx, &before, &after)?;
     follow(&tx, &mut said)?;
-    tx.commit()?;
+    if commit {
+        tx.commit()?;
+    }
+    // Dropped, not committed: the transaction rolls back.
     Ok(said)
 }
 

@@ -637,7 +637,21 @@ def out_marks(state=None, now=None):
                 marks[k] = {'out_until': int(v['out_until']), 'reason': str(v.get('reason') or 'rate_limit')}
         except (TypeError, ValueError):
             continue
-    return marks
+    return {k: m for k, m in marks.items() if not _reading_clears(state.get(k), m)}
+
+
+def _reading_clears(entry_state, mark):
+    """A rate_limit mark is a guess at when the limit lifts (often the default hour). A usage reading taken after the mark
+    was made, every window of it under 100%, says the account has room: the mark no longer counts. A computed view only, the
+    stored row stays. Other reasons (usage_95 and the like) and marks with no `since` to compare to are never cleared here."""
+    if mark.get('reason') != 'rate_limit' or not isinstance(entry_state, dict):
+        return False
+    u, since = entry_state.get('usage'), entry_state.get('since')
+    try:
+        return bool(u and u['windows'] and float(u['read_at']) > float(since)
+                    and all(float(w['percent']) < 100 for w in u['windows']))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def mark_out(entry, until=None, reason='rate_limit', now=None, extend_only=True):
@@ -725,6 +739,28 @@ def usage_level(entry_state, now):
         return None
 
 
+def login_uuid(entry):
+    """The Anthropic login (oauthAccount.accountUuid, not a secret) a plain Claude account is signed in with, to compare and
+    never to show; None for other harnesses, an id with a model of its own, or a folder with no readable .claude.json."""
+    try:
+        harness, name = parse(entry)
+        if harness != 'claude' or split(entry)[1]:
+            return None
+        cfg = account_dir(harness, name) / '.claude.json' if name else main_claude_paths()[1]
+        uuid = (_read_json(cfg) or {}).get('oauthAccount', {}).get('accountUuid')
+        return uuid if isinstance(uuid, str) and uuid else None
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def same_login(a, b):
+    """Two different ids signed in as the same Anthropic login share one usage limit: failing over between them is no use."""
+    if a == b:
+        return False
+    ua = login_uuid(a)
+    return ua is not None and ua == login_uuid(b)
+
+
 def parse_until(text, now=None):
     """`--until T`: a Unix time, a span (90m, 2h, 1d, +30s), or a local date and time (2026-11-04 09:30, with a T too)."""
     now = int(now or time.time())
@@ -740,6 +776,58 @@ def parse_until(text, now=None):
         except ValueError:
             pass
     raise ValueError(f"'{text}' is not a time: use a Unix time, a span like 90m or 2h, or a local date and time (2026-11-04 09:30)")
+
+
+RESET_RE = re.compile(r"resets?\s+(?:(?:on\s+)?(?P<mon>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?"
+                      r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]m)\b(?:\s*\((?P<tz>[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*)\))?", re.I)
+MONTHS = {m: n for n, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'), 1)}
+RESET_FAR = 8 * 86400   # a reset further off than this is not a usage window: the default hour applies instead
+
+
+def limit_reset(text, now=None):
+    """When a usage-limit message says the limit lifts, as epoch seconds: "resets 10:50am (Australia/Sydney)", "resets 10am",
+    "resets Dec 3, 5pm (Tz)", with or without the zone. The named IANA zone is used when it is known, else the local one. A
+    time of day that has passed today means tomorrow; a date that has passed this year means next year. None when the text
+    names no such time (the default hour applies) or the time is nonsense or more than eight days off."""
+    import datetime
+    now = int(now or time.time())
+    m = RESET_RE.search(text or '')
+    if not m:
+        return None
+    hour, minute = int(m.group('h')), int(m.group('m') or 0)
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    hour = hour % 12 + (12 if m.group('ap').lower() == 'pm' else 0)
+    tz = None
+    if m.group('tz'):
+        try:
+            import zoneinfo
+            tz = zoneinfo.ZoneInfo(m.group('tz'))
+        except Exception:   # an unknown zone, or no zone database here: the local zone
+            tz = None
+    here = datetime.datetime.fromtimestamp(now, tz)   # tz None: local
+    if tz is None:
+        here = here.astimezone()
+    zone = here.tzinfo
+
+    def at(year, month, day):
+        return datetime.datetime(year, month, day, hour, minute, tzinfo=zone).timestamp()
+    try:
+        if m.group('mon'):
+            month = MONTHS.get(m.group('mon')[:3].lower())
+            if not month:
+                return None
+            when = at(here.year, month, int(m.group('day')))
+            if when <= now:
+                when = at(here.year + 1, month, int(m.group('day')))
+        else:
+            when = at(here.year, here.month, here.day)
+            if when <= now:
+                when = (datetime.datetime(here.year, here.month, here.day, hour, minute, tzinfo=zone)
+                        + datetime.timedelta(days=1)).timestamp()
+    except (ValueError, OverflowError):
+        return None
+    return int(when) if now < when <= now + RESET_FAR else None
 
 
 # --- selection: which account a run starts on ---------------------------------------------------------------------------
@@ -821,6 +909,11 @@ def account_status(entry, agent, out, deep=True, assume_default=False):
     if entry in out:
         o = out[entry]
         return {'status': 'out', 'why': 'out of usage', 'out_until': o['out_until'], 'reason': o['reason']}
+    mine = login_uuid(entry) if out else None
+    for k, o in sorted(out.items()):   # the same login under another id is out when that id is
+        if mine and k != entry and login_uuid(k) == mine:
+            return {'status': 'out', 'why': f'out of usage (same login as {k})', 'out_until': o['out_until'],
+                    'reason': o['reason']}
     if assume_default and not name and harness != 'claude-api':
         ready, why = True, None
     else:
@@ -893,7 +986,7 @@ def known_ids(agent=None):
         if shutil.which(h):
             ids.append(h)
         root = machine() / 'accounts' / h
-        ids += [f'{h}:{d.name}' for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith('.')] if root.is_dir() else []
+        ids += [f'{h}:{d.name}' for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith('.') and not d.name.endswith('.lock')] if root.is_dir() else []
     return list(dict.fromkeys(ids))
 
 
@@ -936,6 +1029,7 @@ def rows(agent=None, deep=True, now=None, ids=None):
     for name, a in s.get('agents', {}).items():
         if a.get('pin'):
             pins.setdefault(a['pin']['id'], []).append({'agent': name, 'only': bool(a['pin'].get('only'))})
+    uuids = {i: login_uuid(i) for i in ids}
     result = []
     for i in ids:
         try:
@@ -952,6 +1046,9 @@ def rows(agent=None, deep=True, now=None, ids=None):
                'pins': pins.get(i, [])}
         if st['status'] == 'out':
             row['out_until'], row['reason'] = st['out_until'], st['reason']
+        twins = [j for j in ids if j != i and uuids[i] and uuids[i] == uuids[j]]
+        if twins:
+            row['same_login_as'] = twins
         if agent:
             row['candidate'] = cands.index(i) + 1 if i in cands else None
         row['logged_in'] = st['status'] != 'signed_out'   # the older fields, which the host reads
@@ -1073,7 +1170,10 @@ def run_chain(agent, agent_md, kith, args):
             print(f'kith: {entry} can\'t run; trying {todo[n + 1]}', file=sys.stderr)
             continue
         if limited(code, final + err):
-            mark_out(entry)
+            until = limit_reset(final + err)   # set exactly when the message says; else the default hour only lengthens
+            mark_out(entry, until=until, extend_only=until is None)
+            # an id on the same login hits the same limit: skip it
+            todo[n + 1:] = [i for i in todo[n + 1:] if not same_login(entry, i)]
             if n + 1 < len(todo):
                 print(f'kith: {entry} is out of usage; moving to {todo[n + 1]}', file=sys.stderr)
                 continue

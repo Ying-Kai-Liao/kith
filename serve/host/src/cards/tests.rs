@@ -25,6 +25,7 @@ pub(super) fn guest_run(person: &str, room: &str) -> RunIdentity {
         project: None,
         reply: None,
         members: Vec::new(),
+        trigger: None,
     }
 }
 

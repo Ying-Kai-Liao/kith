@@ -95,10 +95,22 @@ struct AskPill: Equatable {
             }
         }
         if d.limit != nil { return AskPill(answer: fold.text, question: "", ok: fold.ok) }
-        let question = (d.card == "decision" ? "Decision: " : "") + (d.title ?? "")
+        var question = (d.card == "decision" ? "Decision: " : "") + (d.title ?? "")
         guard d.status == "answered" else { return AskPill(answer: noAnswer, question: question, ok: false) }
         let option = d.options?.first { $0.optionId == d.selected }?.name
-        let said = d.outcome.flatMap { $0.isEmpty ? nil : $0 } ?? option ?? "Answered"
+        var said = d.outcome.flatMap { $0.isEmpty ? nil : $0 } ?? option ?? "Answered"
+        // "Allowed, and remembered for personal: mcp__x__tool" reads "Always allowed · tool", as the prototype's
+        // approvals do ("Always allowed", the tool without its server prefix), so the tool name has room to show.
+        if d.card != "decision", let colon = said.range(of: ": ") {
+            let full = String(said[colon.upperBound...])
+            var tool = full
+            if said.contains("remembered") { said = "Always allowed" } else { said = String(said[..<colon.lowerBound]) }
+            if tool.hasPrefix("mcp__"), let last = tool.range(of: "__", options: .backwards), last.upperBound < tool.endIndex {
+                tool = String(tool[last.upperBound...])
+            }
+            if question == full { question = tool }
+            if !tool.isEmpty, !question.contains(tool) { question = question.isEmpty ? tool : "\(tool) · \(question)" }
+        }
         return AskPill(answer: said, question: question, ok: fold.ok)
     }
 }

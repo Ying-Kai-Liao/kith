@@ -107,7 +107,7 @@ pub struct Hub {
     room_turns: Mutex<HashMap<String, Vec<String>>>,
     /// The work item each running turn belongs to, by the lane it runs in: what its replies, cards and posts are written
     /// under (`entries.topic_id`). Set when the turn starts and cleared on every way it ends (see `agent::bot`).
-    turn_topics: Mutex<HashMap<Lane, String>>,
+    turn_topics: Mutex<HashMap<Lane, TurnStamp>>,
     /// The owner's display name as kith-auth last answered it, and when (see `owner_name`).
     owner_name: Mutex<Option<(std::time::Instant, String)>>,
 }
@@ -116,6 +116,14 @@ pub struct Hub {
 const MAX_UNSAVED: usize = 500;
 /// How often unsaved entries are tried again when nothing new arrives.
 const RETRY_UNSAVED: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What a running turn stamps on its lines, fixed when it starts from its prompt: the work item they belong to and
+/// whether the turn is aside (`store::aside`), so a prompt that lands meanwhile can't change the rest of its replies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnStamp {
+    pub topic: Option<String>,
+    pub aside: bool,
+}
 
 struct PendingEntry {
     id: String,
@@ -128,6 +136,8 @@ struct PendingEntry {
     origin_gen: Option<i64>,
     /// The work item the line belongs to; `None` is plain chat.
     topic: Option<String>,
+    /// The running turn's aside mark; it only matters to a non-user line in the main lane.
+    turn_aside: bool,
 }
 
 #[derive(Default)]
@@ -569,8 +579,8 @@ impl Hub {
         origin_gen: Option<i64>,
     ) -> Option<Entry> {
         // What the agent writes in a turn takes the turn's topic; a person's own line never does (it names its own).
-        let topic = if kind == EntryKind::User { None } else { self.turn_topic(lane) };
-        self.add_entry_topic(lane, kind, turn, data, origin_gen, topic)
+        let stamp = if kind == EntryKind::User { TurnStamp::default() } else { self.turn_stamp(lane) };
+        self.add_entry_topic(lane, kind, turn, data, origin_gen, stamp)
     }
 
     /// [`Self::add_entry_from`] naming the work item (`topic`) the line belongs to, written with the row.
@@ -581,7 +591,7 @@ impl Hub {
         turn: i64,
         data: &Value,
         origin_gen: Option<i64>,
-        topic: Option<String>,
+        stamp: TurnStamp,
     ) -> Option<Entry> {
         let (added, mut landed) = {
             let _g = self.emit_lock.locked();
@@ -595,7 +605,8 @@ impl Hub {
                 data: data.clone(),
                 at: crate::store::now_ms(),
                 origin_gen,
-                topic,
+                topic: stamp.topic,
+                turn_aside: stamp.aside,
             };
             let added = if self.unsaved.locked().queue.is_empty() {
                 match self.write_pending(&pending) {
@@ -620,18 +631,20 @@ impl Hub {
         added
     }
 
-    /// The work item the turn running in `lane` belongs to, if any.
-    pub fn turn_topic(&self, lane: &Lane) -> Option<String> {
-        self.turn_topics.locked().get(lane).cloned()
+    /// The topic and aside mark the turn running in `lane` stamps on its lines; plain chat when none runs.
+    pub fn turn_stamp(&self, lane: &Lane) -> TurnStamp {
+        self.turn_topics.locked().get(lane).cloned().unwrap_or_default()
     }
 
-    /// Says which work item the turn starting in `lane` belongs to (`None`: plain chat, which also forgets an earlier one).
-    pub fn set_turn_topic(&self, lane: &Lane, topic: Option<String>) {
+    /// Says which work item the turn starting in `lane` belongs to and whether it is aside (a plain-chat turn has
+    /// neither, which also forgets an earlier one).
+    pub fn set_turn_topic(&self, lane: &Lane, topic: Option<String>, aside: bool) {
         let mut m = self.turn_topics.locked();
-        match topic {
-            Some(t) => m.insert(lane.clone(), t),
-            None => m.remove(lane),
-        };
+        if topic.is_some() || aside {
+            m.insert(lane.clone(), TurnStamp { topic, aside });
+        } else {
+            m.remove(lane);
+        }
     }
 
     /// A room secret's send, in one step under `emit_lock` (the lock every room edit is saved under): `still_a_member`
@@ -663,6 +676,7 @@ impl Hub {
                 at: crate::store::now_ms(),
                 origin_gen: None,
                 topic: None,
+                turn_aside: false,
             };
             let written =
                 self.write_pending(&line).and_then(|e| self.store.set_secret_notice(&secret.id, e.seq).map(|()| e));
@@ -693,10 +707,38 @@ impl Hub {
             p.at,
             p.origin_gen,
             p.topic.as_deref(),
+            p.turn_aside,
         )?;
         self.set_store_error(None);
         let _ = self.events.send(json!({"type": "entry", "rev": e.rev, "entry": e}));
+        self.topic_touched(&e);
         Ok(e)
+    }
+
+    /// Tells the owner's apps a topic's counts or ask moved: a message or an ask, not the tool lines and thoughts
+    /// between them. The owner's stream alone gets it (`api::roles`); the app reads `workItems` again.
+    fn topic_touched(&self, e: &Entry) {
+        if let Some(topic) = &e.topic_id
+            && matches!(e.kind.as_str(), "user" | "agent" | "permission")
+        {
+            let _ = self.events.send(json!({"type": "topic", "rev": e.rev, "id": topic}));
+        }
+    }
+
+    /// Tells the owner's apps a topic got a new title (from its thread summary), so they read `workItems` again.
+    pub fn topic_renamed(&self, topic: &str) {
+        let _ = self.events.send(json!({"type": "topic", "rev": self.store.current_rev(), "id": topic}));
+    }
+
+    /// Merges topic `from` into `into` and tells the owner's apps ({type: topic, id: into, merged: {from, into}}).
+    #[allow(dead_code, reason = "the namer package merges; the read side and its event come first")]
+    pub fn merge_topics(&self, from: &str, into: &str) -> Result<()> {
+        self.store.merge_topics(from, into)?;
+        let root = self.store.topic_root(into);
+        let _ = self.events.send(json!({
+            "type": "topic", "rev": self.store.current_rev(), "id": root, "merged": {"from": from, "into": root},
+        }));
+        Ok(())
     }
 
     /// Whether the store refused a write (as opposed to a rule such as "the chat was deleted").
@@ -1134,6 +1176,7 @@ mod unsaved_tests {
             at: 1,
             origin_gen: None,
             topic: None,
+            turn_aside: false,
         };
         hub.hold_queued(p);
         hub.store.insert_entry_as("same", &lane, EntryKind::User, 1, &json!({"text": "x"}), 1).unwrap();

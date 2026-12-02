@@ -221,8 +221,9 @@ struct Composer: View {
     /// Above the box: where the message goes, one tap to switch. "Continues" stays after picking New task, so the
     /// way back is one tap too.
     private func pills(_ destination: TaskDestination) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+        // One line inside the screen: the task's title gives way (tail), the New task pill keeps its size.
+        HStack(spacing: 6) {
+            Group {
                 if let going = destination.going {
                     let note = Tasks.takesOver(going.data.thread, picked: destination.picked) && !destination.newTask ? " · takes over from the terminal" : ""
                     TaskPill(on: !destination.newTask, systemImage: "arrow.turn.down.right",
@@ -236,10 +237,13 @@ struct Composer: View {
                     model.taskTargets[botId] = .new
                     focused = true
                 }
-                if destination.newTask { folderButton }
+                .fixedSize()
+                .layoutPriority(1)
+                if destination.newTask { folderButton.layoutPriority(1) }
             }
-            .padding(.horizontal, KithSpacing.gutter)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, KithSpacing.gutter)
         .kithSheet(isPresented: $pickingFolder) {
             PlaceFolderPicker(current: nil, offersDefault: startFolder != nil) { startFolder = $0 }
         }

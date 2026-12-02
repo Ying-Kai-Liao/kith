@@ -11,6 +11,11 @@ use crate::store::{EntryKind, NewCard, Opened};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+/// The tool name the engine puts on a permission request (`_meta.claudeCode.toolName`), when it gave one.
+fn engine_tool_name(tool: &Value) -> Option<&str> {
+    tool["_meta"]["claudeCode"]["toolName"].as_str().filter(|n| !n.is_empty())
+}
+
 /// What an invited person may pick on a card: allow or reject this once. Everything else the adapter offers changes
 /// more than the one call: "don't ask again" writes a rule into the agent's shared folder, and the exit-plan options
 /// switch the session to bypass, auto or accept-edits.
@@ -34,10 +39,12 @@ fn derived_always(options: Vec<Value>, derived: Option<&autoallow::Derived>) -> 
         return options;
     }
     let mut out = Vec::with_capacity(options.len());
+    // Claude can offer several native always options (one per settings scope); they all mean the same one rule here.
+    let mut placed = false;
     for o in options {
         if !native_always(&o) {
             out.push(o);
-        } else if let Some(d) = derived {
+        } else if let Some(d) = derived.filter(|_| !std::mem::replace(&mut placed, true)) {
             let rule: String = d.rule.chars().filter(|c| !c.is_control()).take(120).collect();
             out.push(
                 json!({"optionId": DERIVED_ALWAYS, "name": format!("Always allow: {rule}"), "kind": "allow_always"}),
@@ -197,10 +204,9 @@ impl Actor {
             }
             "usage_update" => {
                 let info = &u["_meta"]["_claude/rateLimit"];
-                if info["status"] == "rejected" {
+                if let Some(rejected) = acp::rejected_limit(info) {
                     // Which turn ended on it is for `failover`; the reset time is what it needs to mark the entry.
-                    let resets_at = info["resetsAt"].as_i64().filter(|t| *t > 0).map(acp::epoch_secs);
-                    self.limit_seen = Some(acp::Depleted { resets_at });
+                    self.limit_seen = Some(rejected);
                 }
                 if info.is_object() {
                     crate::usage::ingest_claude_rate_limit(&self.hub, info, self.answering_account());
@@ -276,7 +282,7 @@ impl Actor {
         let mut in_grants = false;
         let mut answerable_by = None;
         if let Some((person, agent)) = &whose {
-            let name = tool["_meta"]["claudeCode"]["toolName"].as_str().unwrap_or_default();
+            let name = engine_tool_name(tool).unwrap_or_default();
             let kind = tool["kind"].as_str().unwrap_or("other");
             let ask = Request {
                 person,
@@ -351,6 +357,10 @@ impl Actor {
             "selected": Value::Null,
         });
         let mut data = data;
+        // The engine's own tool name: an app tells an agent's question (`AskUserQuestion`) from an ordinary approval by it.
+        if let Some(name) = engine_tool_name(tool) {
+            data["toolName"] = name.into();
+        }
         if let Some((_, edge)) = kept {
             data["edge"] = edge;
         }
@@ -700,6 +710,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_engines_tool_name_is_kept_only_when_it_is_there() {
+        let ask = json!({"_meta": {"claudeCode": {"toolName": "AskUserQuestion"}}});
+        assert_eq!(engine_tool_name(&ask), Some("AskUserQuestion"));
+        assert_eq!(engine_tool_name(&json!({"title": "Run ls"})), None);
+        assert_eq!(engine_tool_name(&json!({"_meta": {"claudeCode": {"toolName": ""}}})), None);
+    }
+
+    #[test]
     fn an_invitee_card_keeps_only_the_once_choices() {
         // What the Claude adapter offers on an exit-plan card and on an ordinary tool card.
         let offered = vec![
@@ -750,6 +768,16 @@ mod tests {
         assert_eq!(ids(&out), ["allow", DERIVED_ALWAYS, "reject", "reject-always"]);
         assert_eq!(out[1]["name"], "Always allow: Bash(grep:*)");
         assert_eq!(out[1]["kind"], "allow_always");
+    }
+
+    #[test]
+    fn two_native_always_options_become_one_derived_option() {
+        let d = autoallow::Derived { kind: "rule".into(), rule: "Bash(grep:*)".into() };
+        let mut options = claude_options();
+        options
+            .insert(2, json!({"optionId": "allow-always-project", "name": "Always (project)", "kind": "allow_always"}));
+        let out = derived_always(options, Some(&d));
+        assert_eq!(ids(&out), ["allow", DERIVED_ALWAYS, "reject", "reject-always"]);
     }
 
     #[test]

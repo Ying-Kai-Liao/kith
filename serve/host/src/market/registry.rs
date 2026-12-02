@@ -42,6 +42,8 @@ async fn registry_page(search: &str, cursor: &str, limit: usize) -> Result<(Vec<
 
 /// One registry server by exact name (its latest version).
 pub(super) async fn registry_server(name: &str) -> Result<Value> {
+    #[cfg(test)]
+    assert!(!NO_LOOKUPS.get(), "registry lookup for {name} where none is allowed");
     let mut url = reqwest::Url::parse(MCP_REGISTRY)?;
     url.path_segments_mut().map_err(|()| anyhow!("bad registry URL"))?.extend([name, "versions", "latest"]);
     let v = get_json(url.as_str()).await.with_context(|| format!("{name} isn't in the MCP Registry"))?;
@@ -116,6 +118,12 @@ pub async fn browse_connectors(store: &crate::store::Store, search: &str, cursor
 }
 
 type Page = (Vec<Value>, Option<String>);
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test that must show a path makes no registry call (a lookup then panics).
+    pub(crate) static NO_LOOKUPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The unfiltered first page (featured servers, then the registry's first page), kept in memory
 /// because the registry often takes 15-45 s to answer.

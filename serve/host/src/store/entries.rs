@@ -22,11 +22,12 @@ pub(super) fn row_entry(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
         updated_at: r.get(8)?,
         thread_id: r.get(9)?,
         topic_id: r.get(10)?,
+        aside: r.get::<_, i64>(11)? != 0,
     })
 }
 
 pub(super) const ENTRY_COLS: &str =
-    "seq, id, bot_id, rev, kind, turn, data, created_at, updated_at, thread_id, topic_id";
+    "seq, id, bot_id, rev, kind, turn, data, created_at, updated_at, thread_id, topic_id, aside";
 /// A bot still winding down after its deletion can't leave lines behind (`?2` is the chat).
 const LIVE_CHAT: &str = "WHERE NOT EXISTS (SELECT 1 FROM bots WHERE id = ?2 AND deleted = 1)";
 
@@ -42,6 +43,7 @@ pub(super) fn insert_entry_in(
     now: i64,
     origin_gen: Option<i64>,
     hint: Option<&str>,
+    turn_aside: bool,
 ) -> Result<(Entry, bool)> {
     if let Some(e) =
         c.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?1"), [id], row_entry).optional()?
@@ -50,7 +52,7 @@ pub(super) fn insert_entry_in(
     }
     // The topic is decided and the line written as one step, so two inserts racing for a new thread make one topic.
     c.execute_batch("SAVEPOINT entry_topic")?;
-    let written = write_with_topic(c, id, lane, kind, turn, data, now, origin_gen, hint);
+    let written = write_with_topic(c, id, lane, kind, turn, data, now, origin_gen, hint, turn_aside);
     c.execute_batch(if written.is_ok() {
         "RELEASE entry_topic"
     } else {
@@ -70,16 +72,18 @@ fn write_with_topic(
     now: i64,
     origin_gen: Option<i64>,
     hint: Option<&str>,
+    turn_aside: bool,
 ) -> Result<(Entry, bool)> {
     let topic = super::topic_assign::assign(c, id, lane, kind, data, hint, now)?;
+    let aside = super::aside::decide(c, id, lane, kind, data, turn_aside);
     let topic_id = topic.as_deref();
     let rev = next_rev(c)?;
     let added = c.execute(
         &format!(
-            "INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, origin_gen, topic_id)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10 {LIVE_CHAT}"
+            "INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, origin_gen, topic_id, aside)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11 {LIVE_CHAT}"
         ),
-        params![id, lane.chat, lane.thread, rev, kind.as_str(), turn, data.to_string(), now, origin_gen, topic_id],
+        params![id, lane.chat, lane.thread, rev, kind.as_str(), turn, data.to_string(), now, origin_gen, topic_id, aside],
     )?;
     ensure!(added == 1, "the chat was deleted");
     Ok((
@@ -95,6 +99,7 @@ fn write_with_topic(
             created_at: now,
             updated_at: now,
             topic_id: topic,
+            aside,
         },
         true,
     ))
@@ -124,7 +129,7 @@ impl Store {
         now: i64,
     ) -> Result<(Entry, bool)> {
         let c = self.db.locked();
-        insert_entry_in(&c, id, lane, kind, turn, data, now, None, None)
+        insert_entry_in(&c, id, lane, kind, turn, data, now, None, None, false)
     }
 
     /// [`Self::insert_entry_as`] naming the room gen the line comes from (`origin_gen`)
@@ -140,9 +145,10 @@ impl Store {
         now: i64,
         origin_gen: Option<i64>,
         hint: Option<&str>,
+        turn_aside: bool,
     ) -> Result<(Entry, bool)> {
         let c = self.db.locked();
-        insert_entry_in(&c, id, lane, kind, turn, data, now, origin_gen, hint)
+        insert_entry_in(&c, id, lane, kind, turn, data, now, origin_gen, hint, turn_aside)
     }
 
     /// [`Self::insert_entry_at`] naming the room gen the entry comes from (`origin_gen`): a person's post takes the gen
@@ -160,7 +166,7 @@ impl Store {
     ) -> Result<Entry> {
         let c = self.db.locked();
         let id = uuid::Uuid::new_v4().to_string();
-        insert_entry_in(&c, &id, lane, kind, turn, data, now, Some(origin_gen), None).map(|(e, _)| e)
+        insert_entry_in(&c, &id, lane, kind, turn, data, now, Some(origin_gen), None, false).map(|(e, _)| e)
     }
 
     /// The room gen entry `id` came from; `None` for an entry that was never stamped (or no such entry). An unstamped
@@ -203,8 +209,11 @@ impl Store {
         }
         let rev = next_rev(&tx)?;
         let now = now_ms();
-        let added = tx.execute(&format!("INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7 {LIVE_CHAT}"),
-            params![id, lane.chat, lane.thread, rev, kind.as_str(), data.to_string(), now])?;
+        // No topic here (these writers have no turn), but the mark is the same rule: a routine's root and failure notices
+        // are aside, and its result line (`routine-result-*`) is not.
+        let aside = super::aside::decide(&tx, id, lane, kind, data, false);
+        let added = tx.execute(&format!("INSERT INTO entries(id, bot_id, thread_id, rev, kind, turn, data, created_at, updated_at, aside) SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7, ?8 {LIVE_CHAT}"),
+            params![id, lane.chat, lane.thread, rev, kind.as_str(), data.to_string(), now, aside])?;
         ensure!(added == 1, "the chat was deleted");
         let entry = tx.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?"), [id], row_entry)?;
         tx.commit()?;
@@ -362,6 +371,20 @@ impl Store {
         let c = self.db.locked();
         let mut st = c.prepare(&format!(
             "SELECT {ENTRY_COLS} FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND seq < ?2
+             ORDER BY seq DESC LIMIT ?3"
+        ))?;
+        let mut rows: Vec<Entry> =
+            st.query_map(params![bot_id, before_seq, limit], row_entry)?.collect::<rusqlite::Result<_>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
+    /// [`Self::history`] as the owner reads it: without the aside lines (asks, briefs, routine runs), which are not Kai and
+    /// the agent talking. Internal readers (`history` itself) still see every line.
+    pub fn history_owner(&self, bot_id: &str, before_seq: i64, limit: i64) -> Result<Vec<Entry>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE bot_id = ?1 AND thread_id IS NULL AND seq < ?2 AND aside = 0
              ORDER BY seq DESC LIMIT ?3"
         ))?;
         let mut rows: Vec<Entry> =

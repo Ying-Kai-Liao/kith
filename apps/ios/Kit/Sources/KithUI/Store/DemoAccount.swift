@@ -365,7 +365,7 @@ extension AccountStore {
         ]))
         let swap = task(2, "Why is swap so high on the mini?", ago: 200, thread: summary(2, ago: 190))
         let board = task(3, "Add the waits section to Board", ago: 90, thread: summary(5, ago: 60, unread: 1))
-        let open = task(4, "The sleep notice fires twice, fix it", ago: 8, thread: summary(4, ago: 2))
+        let open = task(4, DemoScreens.name?.hasPrefix("chatbugs") == true ? "Good skill https://github.com/example/very-long-repository-name/blob/main/skills/good-skill/SKILL.md" : "The sleep notice fires twice, fix it", ago: 8, thread: summary(4, ago: 2))
         for root in [held, swap, board, open].compactMap({ $0 }) {
             list.append(root)
             threads[BotStore.threadFolderKey(id, root.id)] = PlaceFolder(kind: root.id == held?.id ? "folder" : "project",
@@ -396,11 +396,36 @@ extension AccountStore {
                 reply(open, ago: 3, DemoScreens.name == "mermaid" ? mermaidReply : "One fix in two files. Want me to run the host tests too?"),
                 entry("permission", root: open.id, ago: 2, data: [
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
-                    "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
-                                ["optionId": "o2", "name": "Always allow", "kind": "allow_always"],
-                                ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
+                    "options": DemoScreens.name?.hasPrefix("chatbugs") == true
+                        ? [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
+                           ["optionId": "o2", "name": "Always allow in personal", "kind": "allow_always"],
+                           ["optionId": "o4", "name": "Yes, and use auto mode", "kind": "allow_always"],
+                           ["optionId": "o3", "name": "Deny", "kind": "reject_once"]]
+                        : [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
+                           ["optionId": "o2", "name": "Always allow", "kind": "allow_always"],
+                           ["optionId": "o3", "name": "Deny", "kind": "reject_once"]],
                 ]),
             ].compactMap { $0 }
+        }
+        if DemoScreens.name?.hasPrefix("chatbugs") == true {
+            // Kai's TestFlight screenshot: folded "Allowed, and remembered" rows, a long agent message above the box,
+            // and a draft so the "Continues" pill shows.
+            func remembered(_ tool: String, ago: Int64) -> Entry? {
+                entry("permission", ago: ago, data: [
+                    "title": tool, "toolKind": "execute", "status": "answered", "selected": "o2",
+                    "outcome": "Allowed, and remembered for personal: \(tool)",
+                    "options": [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],
+                                ["optionId": "o2", "name": "Always allow", "kind": "allow_always"]],
+                ])
+            }
+            let folded = [remembered("mcp__hermes-tools__skill_view", ago: 6),
+                          remembered("mcp__jev-browser__browser_open", ago: 5)].compactMap { $0 }
+            // `chatbugs-scroll`: many short replies, opened with one centred, so text runs under the composer.
+            let scroll = DemoScreens.name == "chatbugs-scroll"
+            let replies = (1...(scroll ? 14 : 1)).compactMap { reply(nil, ago: Int64(4 - $0 / 5), "Line \($0): the quick brown fox jumps over the lazy dog while the build runs.") }
+            list += folded + replies
+            if scroll, replies.count > 4 { store.focusEntry = BotStore.FocusEntry(chat: id, entry: replies[3].id) }
+            store.setComposerDraft("Queue a message for personal", for: id)
         }
         if DemoScreens.name == "news" {
             // The News card with real links, for the link-pictures shots (the simulator fetches their pictures).

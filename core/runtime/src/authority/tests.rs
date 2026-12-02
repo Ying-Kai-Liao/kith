@@ -18,6 +18,10 @@ use crate::authority::load::{empty, load};
 
 // Unix only: these set the cutover record, and a Windows core is born switched (windows-owner WI13).
 #[cfg(unix)]
+mod agent_move;
+#[cfg(unix)]
+mod agent_rename;
+#[cfg(unix)]
 mod card;
 mod cards;
 mod gaps;
