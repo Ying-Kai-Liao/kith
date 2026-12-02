@@ -19,9 +19,8 @@ import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, rowIn, useArrivals, type ChatItem } from './chat-items'
 import { BotConversationView, BotMessageRow } from './BotConversation'
 import { TopicCard, TopicDivider } from './TopicCard'
-import { OthersFold } from './OthersFold'
-import { runIds } from './others-run'
-import { TaskCard } from './TaskCard'
+import { OPEN_ROOM } from './room-model'
+import { RoomView } from './RoomView'
 import { TopicPromptHost } from './TopicPrompt'
 import { KeepAgentPromptHost } from './KeepAgentPrompt'
 import { ChatRow, lateQuoteOf, TimeSeparator, WorkingIndicator } from './ChatRows'
@@ -47,6 +46,7 @@ import { callBlockedReason } from '../call/call-availability'
 import { MacChatButton } from './MacChatButton'
 import { ShareAgentSheet, useCanShareAgent } from '../ShareAgentSheet'
 import './thread.css'
+import './task-card.css'
 import './composer.css'
 import './chat-controls.css'
 
@@ -62,6 +62,14 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   // A conversation opened from elsewhere (the bot detail, a notification): the chat scrolls to its first message.
   const [focusId, setFocusId] = useState<string | null>(null)
   const [botChat, setBotChat] = useState<string | null>(null)
+  // The room of a topic, opened from its divider; Back returns to the chat.
+  const [room, setRoom] = useState<string | null>(null)
+  useEffect(() => {
+    const onOpen = (e: Event) => setRoom((e as CustomEvent<string>).detail)
+    window.addEventListener(OPEN_ROOM, onOpen)
+    return () => window.removeEventListener(OPEN_ROOM, onOpen)
+  }, [])
+  useEffect(() => setRoom(null), [botId])
   const [editingGroup, setEditingGroup] = useState(false)
   const [addingMember, setAddingMember] = useState(false)
   const [addingPerson, setAddingPerson] = useState<{ preset: PersonPreset | null } | null>(null)
@@ -265,12 +273,14 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           ) : null}
           </div>
         </div>
-        {roomClosed ? (
+        {room ? (
+          <RoomView botId={botId} topicId={room} back={() => setRoom(null)} />
+        ) : roomClosed ? (
           <RoomClosed name={store.closedRoomNames.get(botId) ?? 'this room'} back={() => store.setSelection(null)} />
         ) : (
           <Transcript botId={botId} focusId={focusId} openRoutine={presentRoutine} openBotChat={setBotChat} />
         )}
-        <div className="composer-dock" ref={dock} hidden={roomClosed}>
+        <div className="composer-dock" ref={dock} hidden={roomClosed || room !== null}>
           <div className="composer-fade" />
           {bot && guestChat ? (
             <Text as="div" size="footnote" tone="secondary" className="composer-read-only">{botGuestReadOnlyLine(guestChat, bot.name)}</Text>
@@ -387,7 +397,13 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   const entries = store.allEntries(botId)
   const endVersion = store.conversations.version
   const group = !!bot && isGroup(bot)
-  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group), [entries, botId, endVersion, group]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A topic divider reads the topic's title from the owner's Work; the list is read once, again for a topic it doesn't name.
+  const topicVersion = store.topicRooms.version
+  const all = useMemo(() => buildChat(entries, store.conversations.endedIn(botId), true, group, store.topicRooms.titleOf), [entries, botId, endVersion, group, topicVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+  const unnamed = all.some((i) => i.kind === 'topicDivider' && store.topicRooms.titleOf(i.topic.id) === undefined)
+  useEffect(() => {
+    if (store.isOwner && !group && unnamed) void store.topicRooms.loadTitles()
+  }, [store, group, unnamed])
   // The newest 40 items first; older pages come in near the top.
   const [firstShown, setFirstShown] = useState<string | null>(null)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
@@ -404,13 +420,15 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   const lastScrollTop = useRef(0)
   const keepPlace = useRef<number | null>(null)
   const last = items[items.length - 1]
-  const jump = usePresence(!following && items.length > 0, 200)
+  // The arrow is for a reader more than a screen above the newest message (the designer's note on #1474).
+  const [far, setFar] = useState(false)
+  const jump = usePresence(far && !following && items.length > 0, 200)
   // The replies of threads on screen are read here, in the chat.
-  const rootOf = (i: ChatItem) => (i.kind === 'entry' ? i.entry : i.kind === 'task' ? i.root : null)
+  const rootOf = (i: ChatItem) => (i.kind === 'entry' ? i.entry : null)
   const unread = items.flatMap((i) => ((rootOf(i)?.data.thread?.unread ?? 0) > 0 ? [rootOf(i)!.id] : []))
-  // Work in a task shows on its card's live line, so the chat's own indicator is for work outside the cards.
-  const inCard = !!working && all.some((i) => i.kind === 'task' && i.root.id === working)
-  const arrivals = useArrivals([...items.map((i) => i.id), ...(live && !inCard ? ['working'] : [])], following)
+  // Work in a task shows on the live line above the box, so the chat's own indicator is for work outside the tasks.
+  const inTask = !!working && store.chat(botId).some((e) => e.id === working && isTask(e))
+  const arrivals = useArrivals([...items.map((i) => i.id), ...(live && !inTask ? ['working'] : [])], following)
 
   const toBottom = (smooth = false) => {
     const el = scroller.current
@@ -455,7 +473,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   // A conversation opened from the bot detail or a notification: its first message into view, the chat left there.
   useLayoutEffect(() => {
     if (!focusId) return
-    const at = all.findIndex((i) => (i.kind === 'entry' && i.entry.id === focusId) || (i.kind === 'topic' && i.entries.some((e) => e.id === focusId)) || (i.kind === 'others' && runIds(i.run).includes(focusId)) || (i.kind === 'task' && (i.root.id === focusId || i.thread.some((e) => e.id === focusId))))
+    const at = all.findIndex((i) => (i.kind === 'entry' && i.entry.id === focusId) || (i.kind === 'topic' && i.entries.some((e) => e.id === focusId)))
     if (at < 0) {
       void store.loadThread(botId, focusId)
       return
@@ -481,7 +499,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
   })
 
   // A message the user sends brings the chat back to the newest.
-  const newest = last?.kind === 'entry' ? last.entry : last?.kind === 'task' ? (last.thread.at(-1) ?? last.root) : null
+  const newest = last?.kind === 'entry' ? last.entry : null
   const lastIsUser = newest?.kind === 'user'
   useEffect(() => {
     if (lastIsUser) setFollowing(true)
@@ -512,6 +530,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
           if (el.scrollTop < lastScrollTop.current - 1 && !atEnd) setFollowing(false)
           else if (atEnd) setFollowing(true)
           lastScrollTop.current = el.scrollTop
+          setFar(el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight)
           if (more && el.scrollTop < 200 && !loadingEarlier) void showEarlier()
         }}
       >
@@ -529,7 +548,7 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
             </div>
           ))}
           {unread.map((id) => <ReadingThread key={id} botId={botId} root={id} />)}
-          {bot && live && !inCard ? (
+          {bot && live && !inTask ? (
             <div className={arrivals.has('working') ? 'chat-working row-in' : 'chat-working'}>
               <WorkingIndicator bot={bot} thinking={store.currentThinking(botId, working ?? null)} />
             </div>
@@ -557,53 +576,23 @@ const Transcript = memo(function Transcript({ botId, focusId, openRoutine, openB
 })
 
 /**
- * A task at work whose card is off screen: one line above the box says so ("● Board badge fix  Running tests · 1:12"),
- * with how many more are at work; a click brings the card into view.
+ * A task at work: one line above the box says so ("● Board badge fix  Running tests"), with Stop, and how many more
+ * are at work. Tasks sit in the flow like any other message, so there is no card to carry their Stop.
  */
 function WorkingNow({ botId }: { botId: string }) {
   const store = useStore()
   const bot = store.bots.get(botId)
   const roots = bot && bot.tasks ? store.chat(botId).filter((e) => isTask(e) && isWorkingIn(bot, botId, e.id)) : []
-  const key = roots.map((e) => e.id).join(' ')
-  const [hidden, setHidden] = useState<Set<string>>(new Set())
-  useEffect(() => {
-    if (!key) return
-    const ids = key.split(' ')
-    const seen = new Map<string, boolean>()
-    const update = () => setHidden(new Set(ids.filter((id) => !seen.get(id))))
-    const observer = new IntersectionObserver((records) => {
-      for (const r of records) seen.set((r.target as HTMLElement).dataset.task!, r.isIntersecting)
-      update()
-    }, { root: document.querySelector('.transcript') })
-    const watch = () => {
-      observer.disconnect()
-      for (const id of ids) {
-        const el = document.querySelector(`.transcript [data-task="${CSS.escape(id)}"]`)
-        if (el) observer.observe(el)
-        else seen.set(id, false)
-      }
-      update()
-    }
-    watch()
-    // Cards mount and unmount as the chat pages; look again when the list changes.
-    const list = document.querySelector('.transcript-content')
-    const mutations = new MutationObserver(watch)
-    if (list) mutations.observe(list, { childList: true })
-    return () => {
-      observer.disconnect()
-      mutations.disconnect()
-    }
-  }, [key])
-  const off = roots.filter((e) => hidden.has(e.id))
-  const first = off.at(-1)
+  const first = roots.at(-1)
   if (!bot || !first) return null
   return (
-    <button className="working-now press" onClick={() => document.querySelector(`.transcript [data-task="${CSS.escape(first.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
+    <div className="working-now">
       <LiveDot pair={pairOf(bot.avatarColor)} />
       <b>{taskTitle(first)}</b>
       <span className="working-now-what">{bot.activity || 'Working…'}</span>
-      {off.length > 1 ? <span className="working-now-more">{`+${off.length - 1}`}</span> : null}
-    </button>
+      {roots.length > 1 ? <span className="working-now-more">{`+${roots.length - 1}`}</span> : null}
+      {store.isOwner ? <button className="press task-stop" onClick={() => store.stop(botId, first.id)}>Stop</button> : null}
+    </div>
   )
 }
 
@@ -619,10 +608,8 @@ function Row({ item, chat, focusId, openRoutine, openBotChat }: { item: ChatItem
     return <TimeSeparator date={item.date} />
   }
   if (item.kind === 'exchanges') return <BotMessageRow exchanges={item.exchanges} open={openBotChat} />
-  if (item.kind === 'task') return <TaskCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
   if (item.kind === 'topic') return <TopicCard item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} openRoutine={openRoutine} openBotChat={openBotChat} />} />
-  if (item.kind === 'others') return <OthersFold item={item} focusId={focusId} renderRow={(row) => <Row item={row} chat={chat} focusId={focusId} openRoutine={openRoutine} openBotChat={openBotChat} />} />
-  if (item.kind === 'topicDivider') return <TopicDivider topic={item.topic} />
+  if (item.kind === 'topicDivider') return <TopicDivider topic={item.topic} room={item.room} />
   if (item.kind === 'ending') return chat ? <EndLine botId={chat.id} text={item.text} more={item.more} /> : null
   const e = item.entry
   if (e.kind === 'notice' && e.data.routineId) {

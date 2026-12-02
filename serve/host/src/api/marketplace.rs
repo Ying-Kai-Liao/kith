@@ -31,15 +31,21 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                     if !values.contains_key(key) {
                         bail!("Unknown credential field");
                     }
+                    // An empty value clears the field (the Keys screen's Delete).
                     let value = value
                         .as_str()
-                        .filter(|s| !s.is_empty() && s.len() <= 64 * 1024)
+                        .filter(|s| s.len() <= 64 * 1024)
                         .ok_or_else(|| anyhow!("Invalid credential value"))?;
                     values.insert(key.clone(), value.to_owned());
                 }
                 Ok(())
             })?;
-            market::verify::verify(&hub.store, id, hub.port).await?
+            // Nothing left to check when every submitted field was cleared.
+            if fields.values().all(|v| v.as_str() == Some("")) {
+                json!({"status": "cleared"})
+            } else {
+                market::verify::verify(&hub.store, id, hub.port).await?
+            }
         }
         "credentialStatus" => market::passwords::status(&hub.store)?,
         "credentialLogins" => market::logins::list(&hub.store)?,
@@ -61,6 +67,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         "connectorRuntime" => {
             let id = str_arg(&b, "id")?;
+            // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
+            market::access::check(id, &market::access::Who::from_body(&b)).await?;
             let c = market::connectors(&hub.store)?
                 .into_iter()
                 .find(|c| c.id == id)
@@ -69,15 +77,17 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             for (k, v) in &c.env {
                 env.insert(k.clone(), market::passwords::resolve(&hub.store, v).await?.into());
             }
-            json!({"command":c.command,"args":c.args,"env":env})
+            json!({"command":c.command,"args":c.args,"env":env,"secretArgs":c.secret_args})
         }
         "connectorInfo" => market::connector_info(&hub.store, str_arg(&b, "registryName")?).await?,
         "connectorRequestFinish" => market::requests::finish(hub, &b).await?,
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
+            let connector = str_arg(&b, "connector")?;
+            market::access::check(connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
-                str_arg(&b, "connector")?,
+                connector,
                 str_arg(&b, "name")?,
                 b.get("arguments").unwrap_or(&Value::Null),
             )
@@ -133,7 +143,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             } else {
                 market::oauth::Callback::App
             };
-            market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback).await?
+            market::oauth::start(&hub.store, hub.port, str_arg(&b, "id")?, callback, b["account"].as_str()).await?
         }
         "connectorSignInFinish" => {
             let c = market::oauth::finish(&hub.store, str_arg(&b, "state")?, b["code"].as_str(), b["error"].as_str())
@@ -141,7 +151,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             json!({"connector": c.public()})
         }
         "connectorTarget" => {
-            market::oauth::target(&hub.store, str_arg(&b, "id")?, b["stale"].as_bool().unwrap_or(false)).await?
+            let id = str_arg(&b, "id")?;
+            let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            market::oauth::target(&hub.store, id, b["stale"].as_bool().unwrap_or(false), &held).await?
         }
         "removeConnector" => {
             let id = str_arg(&b, "id")?;

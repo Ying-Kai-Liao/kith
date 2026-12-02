@@ -9,7 +9,7 @@ const entry = (id: string, kind: Entry['kind'], at: number, data: Entry['data'] 
 
 const ids = (entries: Entry[]) => buildChat(entries).filter((i) => i.kind !== 'separator').map((i) => i.id)
 
-test('a task\'s thread folds into one card at its first message; other threads interleave in time order', () => {
+test('a task\'s thread sits in the flow with other threads, in time order, without tool rows', () => {
   const entries = [
     entry('task', 'user', 1, { text: 'fix it', task: true }),
     entry('chat', 'user', 3, { text: 'meanwhile' }),
@@ -18,11 +18,7 @@ test('a task\'s thread folds into one card at its first message; other threads i
     entry('r2', 'agent', 4, { text: 'done', final: true }, 'task'),
     entry('old', 'agent', 5, { text: 'in an old thread', final: true }, 'chat'),
   ]
-  assert.deepEqual(ids(entries), ['task-task', 'chat', 'old'])
-  const card = buildChat(entries).find((i) => i.kind === 'task')!
-  assert.ok(card.kind === 'task')
-  assert.deepEqual(card.thread.map((e) => e.id), ['r1', 't1', 'r2'])
-  assert.deepEqual(card.inner.map((i) => i.id), ['r1', 'r2'], 'inside the card the thread reads as chat rows, with no tool rows')
+  assert.deepEqual(ids(entries), ['task', 'r1', 'chat', 'r2', 'old'])
 })
 
 test('an entry in the chat and in a thread fetch shows once, the newer revision', () => {
@@ -34,7 +30,7 @@ test('an entry in the chat and in a thread fetch shows once, the newer revision'
   assert.equal(shown[0]!.kind === 'entry' && shown[0]!.entry.data.text, 'new')
 })
 
-test('tool calls make no item, in the chat or inside a task card', () => {
+test('tool calls make no item', () => {
   const tools = Array.from({ length: 7 }, (_, i) => entry(`t${i}`, 'tool', 2 + i, {}, 'task'))
   const items = buildChat([entry('u', 'user', 1, { text: 'go' }), ...tools, entry('a', 'agent', 20, { final: true, text: 'done' })])
   assert.deepEqual(items.filter((i) => i.kind !== 'separator').map((i) => i.kind), ['entry', 'entry'])
@@ -104,4 +100,23 @@ test('a topic folds its run into one card at its root, and the room goes on afte
 
 test('a topic whose root is not loaded leaves its rows in the room', () => {
   assert.deepEqual(ids([entry('b', 'agent', 3, { text: 'x', final: true }), entry('c', 'user', 4, { text: 'y' })]), ['b', 'c'])
+})
+
+const asideEntry = (id: string, at: number): Entry => ({ ...entry(id, 'agent', at, { final: true, text: 'x' }), aside: true })
+
+test('aside entries never show in the main chat, live events included; entries without the flag are not aside', () => {
+  const live = [entry('u', 'user', 1, { text: 'hi' }), asideEntry('routine', 2), entry('a', 'agent', 3, { final: true, text: 'hello' })]
+  assert.deepEqual(ids(live), ['u', 'a'])
+  assert.deepEqual(ids([{ ...entry('n', 'agent', 1, { final: true, text: 'x' }), aside: null }]), ['n'])
+})
+
+test('a topic divider stands where the topic changes, titled from the owner\'s Work', () => {
+  const inTopic = (id: string, at: number, topicId: string): Entry => ({ ...entry(id, 'agent', at, { final: true, text: id }), topicId })
+  const entries = [entry('u', 'user', 1, { text: 'hi' }), inTopic('t1', 2, 'tp1'), inTopic('t2', 3, 'tp1'), inTopic('t3', 4, 'tp2')]
+  const items = buildChat(entries, [], true, false, (id) => (id === 'tp1' ? 'Nightly digest' : undefined)).filter((i) => i.kind !== 'separator')
+  assert.deepEqual(items.map((i) => (i.kind === 'topicDivider' ? `${i.topic.id}:${i.topic.title}:${i.room}` : i.id)), ['u', 'tp1:Nightly digest:true', 't1', 't2', 'tp2:Chat:true', 't3'])
+})
+
+test('an old routine result line with no topic gets no divider', () => {
+  assert.deepEqual(buildChat([entry('a', 'agent', 1, { final: true, text: 'digest' })]).filter((i) => i.kind === 'topicDivider'), [])
 })

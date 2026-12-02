@@ -106,9 +106,15 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     secrets.into_iter().fold(text.to_owned(), |t, s| t.replace(s.as_str(), "***"))
 }
 
-/// Every value a connector was given that must not appear in an error: its env values and
-/// the value of each `-e NAME=value` / `--env NAME=value` argument.
-pub fn secret_values<'a>(env: impl IntoIterator<Item = &'a String>, args: &[String]) -> Vec<String> {
+/// Every value a connector was given that must not appear in an error: its env values, the value of each
+/// `-e NAME=value` / `--env NAME=value` argument, and its secret arguments. `marks` are the positions of `args` the
+/// install recorded as secret (a positional one too); a connector installed before marks existed has none (`None`), and
+/// the flag's name stands in (`credential_marks`).
+pub fn secret_values<'a>(
+    env: impl IntoIterator<Item = &'a String>,
+    args: &[String],
+    marks: Option<&[usize]>,
+) -> Vec<String> {
     let mut out: Vec<String> = env.into_iter().cloned().collect();
     for (i, a) in args.iter().enumerate() {
         let flagged = i > 0 && matches!(args[i - 1].as_str(), "-e" | "--env");
@@ -116,18 +122,41 @@ pub fn secret_values<'a>(env: impl IntoIterator<Item = &'a String>, args: &[Stri
         if let Some(v) = inline.or(flagged.then_some(a.as_str())).and_then(|a| a.split_once('=')) {
             out.push(v.1.to_owned());
         }
-        // A secret input filled into `--api-key VALUE` or `--api-key=VALUE`: the stored connector keeps no
-        // per-input secret mark, so the flag's name is what says the value is one.
-        if let Some((_, v)) = a.split_once('=').filter(|(f, _)| f.starts_with('-') && credential_flag(f)) {
-            out.push(v.to_owned());
-        } else if i > 0 && args[i - 1].starts_with('-') && !args[i - 1].contains('=') && credential_flag(&args[i - 1]) {
-            out.push(a.clone());
+    }
+    let guessed;
+    let marks = if let Some(m) = marks {
+        m
+    } else {
+        guessed = credential_marks(args);
+        &guessed
+    };
+    out.extend(marks.iter().filter_map(|i| args.get(*i)).map(|a| secret_part(a)));
+    out
+}
+
+/// The secret in a marked argument: the value of `--flag=value`, else the whole word.
+fn secret_part(arg: &str) -> String {
+    match arg.split_once('=') {
+        Some((flag, v)) if flag.starts_with('-') => v.to_owned(),
+        _ => arg.to_owned(),
+    }
+}
+
+/// The arguments that carry a secret by the name of the flag in front of them (`--api-key VALUE`, `--token=VALUE`): the
+/// guess for a connector with no recorded marks, and a custom connector's marks (nobody told us which are secret).
+pub fn credential_marks(args: &[String]) -> Vec<usize> {
+    let mut out = vec![];
+    for (i, a) in args.iter().enumerate() {
+        if a.split_once('=').is_some_and(|(f, _)| f.starts_with('-') && credential_flag(f))
+            || (i > 0 && args[i - 1].starts_with('-') && !args[i - 1].contains('=') && credential_flag(&args[i - 1]))
+        {
+            out.push(i);
         }
     }
     out
 }
 
-fn credential_flag(flag: &str) -> bool {
+pub(super) fn credential_flag(flag: &str) -> bool {
     let flag = flag.to_ascii_lowercase();
     ["key", "token", "secret", "password", "passwd", "auth", "credential"].iter().any(|w| flag.contains(w))
 }
@@ -158,11 +187,24 @@ mod tests {
     fn a_secret_given_as_a_flag_value_is_masked_whichever_way_it_is_written() {
         let args: Vec<String> =
             ["--api-key", "SECRETVALUE", "--token=OTHERSECRET", "--port", "8085"].map(String::from).to_vec();
-        let secrets = secret_values(&[], &args);
+        let secrets = secret_values(&[], &args, None);
         let echoed = "bad args: --api-key SECRETVALUE --token=OTHERSECRET --port 8085";
         let shown = redact(echoed, &secrets);
         assert!(!shown.contains("SECRETVALUE") && !shown.contains("OTHERSECRET"), "{shown}");
         assert!(shown.contains("8085"));
+    }
+
+    #[test]
+    fn a_recorded_mark_masks_a_positional_secret_and_an_old_row_falls_back_to_the_flag_name() {
+        let args: Vec<String> = ["-y", "pkg@1", "POSITIONALSECRET", "--port", "8085"].map(String::from).to_vec();
+        let shown = redact("bad arg POSITIONALSECRET on 8085", &secret_values(&[], &args, Some(&[2])));
+        assert_eq!(shown, "bad arg *** on 8085");
+        // No marks (an old row), no flag in front: the guess cannot know it, which is why marks are recorded.
+        assert_eq!(secret_values(&[], &args, None), Vec::<String>::new());
+        // Marks recorded and empty: nothing is guessed on top.
+        let flagged: Vec<String> = ["--api-key", "FLAGGED"].map(String::from).to_vec();
+        assert_eq!(secret_values(&[], &flagged, Some(&[])), Vec::<String>::new());
+        assert_eq!(secret_values(&[], &flagged, None), ["FLAGGED"]);
     }
 
     #[test]
@@ -182,7 +224,7 @@ mod tests {
     fn secrets_come_from_env_values_and_env_flags() {
         let args: Vec<String> = ["run", "-e", "TOKEN=abcd1234", "--env=K=v", "-e", "PLAIN"].map(String::from).to_vec();
         let env = ["envsecret".to_owned()];
-        assert_eq!(secret_values(&env, &args), ["envsecret", "abcd1234", "v"]);
+        assert_eq!(secret_values(&env, &args, None), ["envsecret", "abcd1234", "v"]);
     }
 
     #[test]

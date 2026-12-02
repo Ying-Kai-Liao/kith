@@ -6,7 +6,7 @@
 
 use super::{Store, now_ms};
 use crate::LockExt;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +97,14 @@ impl Store {
     /// The schedule topic of one routine job of an agent, made on first use (one per job).
     pub fn job_topic(&self, agent: &str, job: &str, title: &str) -> Result<String> {
         let c = self.db.locked();
+        make(&c, "schedule", Some(&format!("job:{agent}:{job}")), title, None, now_ms())
+    }
+
+    /// [`Self::job_topic`] for the agent behind chat `bot`: the topic a routine's lines of that chat are written under.
+    pub fn job_topic_in_chat(&self, bot: &str, job: &str, title: &str) -> Result<String> {
+        let c = self.db.locked();
+        let cfg = super::topic_assign::bot_config(&c, bot).context("no such chat")?;
+        let agent = cfg.hq_agent.as_deref().unwrap_or(bot);
         make(&c, "schedule", Some(&format!("job:{agent}:{job}")), title, None, now_ms())
     }
 

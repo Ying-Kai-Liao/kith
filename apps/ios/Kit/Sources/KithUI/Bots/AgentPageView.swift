@@ -145,6 +145,7 @@ struct AgentPageView: View {
                 AgentRoutinesSection(kith: kith) { subpage = .routines }
                 AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
                                        add: { addingConnector = true }, remove: { removingConnector = $0 })
+                    .id("connectors-and-skills")
                 settingsRows(bot)
             }
         }

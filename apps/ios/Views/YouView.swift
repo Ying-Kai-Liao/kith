@@ -74,7 +74,7 @@ struct YouView: View {
                 }
                 row("Computers", "desktopcomputer", detail: ComputerProblem.healthLine(in: accounts, hidden: hiddenComputers)) { showComputers = true }
                 if ownerThings, let store = app.currentStore {
-                    row("Keys", "key") { showKeys = true }
+                    row("Keys and accounts", "key") { showKeys = true }
                         .accessibilityHint("Service keys on \(store.hostName)")
                     row("Extensions", "puzzlepiece.extension") {
                         let id = store.computer.id
@@ -127,7 +127,7 @@ struct YouView: View {
         .navigationDestination(isPresented: $showSettings) { SettingsView(pushed: true) }
         .kithSheet(isPresented: $showClaudeAccount) { ClaudeAccountSheet(owner: ownerName ?? "The owner") }
         .kithSheet(isPresented: $showKeys) {
-            if let store = app.currentStore { KeysView(keys: KeysStore(store: store), hostName: store.hostName) }
+            if let store = app.currentStore { KeysAndAccountsView(keys: KeysStore(store: store), hostName: store.hostName) }
         }
     }
 

@@ -77,6 +77,9 @@ public final class BotStore {
     @ObservationIgnored public private(set) lazy var botGuests = BotGuestStore(store: self)
     /// The owner's Feed (see `FeedStore`), loaded when its screen appears. Never persisted.
     @ObservationIgnored public private(set) lazy var feed = FeedStore(host: { [weak self] in self?.client }, chats: { [weak self] in self.map { Array($0.bots.values) } ?? [] })
+    /// The demos answer a room's reads themselves (and page it small), so nothing talks to a computer.
+    @ObservationIgnored var roomHostOverride: (any TopicHost)?
+    @ObservationIgnored var roomPageSize = RoomStore.pageSize
     /// The owner's Work (see `WorkStore`), loaded when its screen appears. Never persisted.
     @ObservationIgnored public private(set) lazy var work = WorkStore(host: { [weak self] in self?.client })
     @ObservationIgnored public private(set) lazy var feedComposer = FeedComposer(
@@ -313,10 +316,14 @@ public final class BotStore {
     public var hiddenBots: [Bot] { bots.values.filter(\.hidden).sorted { $0.name < $1.name } }
 
     /// A bot's or group's main chat (thread replies are left out).
-    public func chat(_ botId: String) -> [Entry] { (entries[botId] ?? []).filter { $0.threadId == nil } }
+    /// Rows the host marks `aside` belong in a room, not here, whether they came in history or as a live event.
+    public func chat(_ botId: String) -> [Entry] { (entries[botId] ?? []).filter { $0.threadId == nil && $0.aside != true } }
 
-    /// Everything in a chat, threads included (the full conversation).
-    public func allEntries(_ botId: String) -> [Entry] { entries[botId] ?? [] }
+    /// Everything in a chat, threads included (the full conversation), without what belongs in a room.
+    public func allEntries(_ botId: String) -> [Entry] { (entries[botId] ?? []).filter { $0.aside != true } }
+
+    /// The chat's entries as the host sent them, rooms' rows included (a room reads its topic's from here too).
+    public func allEntriesIncludingAside(_ botId: String) -> [Entry] { entries[botId] ?? [] }
 
     /// A catch-up full of thread replies can leave only a few main-chat entries, or none.
     public func canLoadOlder(_ botId: String) -> Bool {
@@ -324,7 +331,7 @@ public final class BotStore {
     }
 
     /// The replies in the thread on `root`, oldest first.
-    public func replies(_ botId: String, root: String) -> [Entry] { (entries[botId] ?? []).filter { $0.threadId == root } }
+    public func replies(_ botId: String, root: String) -> [Entry] { (entries[botId] ?? []).filter { $0.threadId == root && $0.aside != true } }
 
     /// A group's bots that still exist.
     public func members(of group: Bot) -> [Bot] { group.members.compactMap { bots[$0] } }

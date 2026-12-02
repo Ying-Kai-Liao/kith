@@ -2,7 +2,11 @@ import AuthenticationServices
 import KithKit
 import SwiftUI
 
+/// Extensions › Installed: the connectors, or the skills, on this computer, with who uses each and Remove.
 struct InstalledView: View {
+    enum Focus { case connectors, skills }
+
+    let focus: Focus
     let back: () -> Void
     @Environment(BotStore.self) private var model
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -26,7 +30,7 @@ struct InstalledView: View {
             ScreenHeader {
                 BackButton(action: back).keyboardShortcut(.cancelAction)
             } title: {
-                Text("Connectors & skills").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(focus == .connectors ? "Connectors" : "Skills").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
             } trailing: {
                 EmptyView()
             }
@@ -38,6 +42,12 @@ struct InstalledView: View {
     }
 
     private func loadHolders() async {
+        #if DEBUG
+        if DemoScreens.active {
+            if ConnectorsDemo.on { ConnectorsDemo.seed(model); available = ConnectorsDemo.available }
+            return
+        }
+        #endif
         if let rows = try? await model.ready().kithConnectorsAvailable() { available = rows }
     }
 
@@ -50,49 +60,55 @@ struct InstalledView: View {
         var parts: [String] = []
         if c.auth == "signedOut" { parts.append("Signed out") } else if c.auth == "signedIn" { parts.append("Signed in") }
         if let who = users(of: c.id) {
-            parts.append(who.isEmpty ? "No agent uses it yet" : "Used by " + who.formatted(.list(type: .and)))
+            parts.append(who.isEmpty ? "Not in use" : who.joined(separator: ", "))
         }
         return parts.isEmpty ? (c.command ?? c.url ?? c.description) : parts.joined(separator: " · ")
     }
 
     private var list: some View {
-        CardForm {
-            if model.installedConnectors.isEmpty && model.installedSkills.isEmpty {
-                EmptyState(icon: "shippingbox", title: "Nothing installed", detail: "Connectors and skills you add show up here.")
-            }
-            if !model.installedConnectors.isEmpty {
-                // TODO(F4): an Update row once the host sends `available` on a connector.
-                CardSection("Connectors") {
-                    ForEach(model.installedConnectors) { c in
-                        InstalledRow(title: c.name, subtitle: subtitle(c)) {
-                            if c.kind == "composio" {
-                                AppLogo(url: c.logo, name: c.name, size: 32)
-                            } else {
-                                ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 32)
+        PageScroll {
+            if focus == .connectors {
+                if model.installedConnectors.isEmpty {
+                    PageEmptyLine("No connectors yet. Add one from Extensions.")
+                } else {
+                    // TODO(F4): an Update row once the host sends `available` on a connector.
+                    PageSection("Connectors", accessory: { PageSectionCount(text: "\(model.installedConnectors.count)") }) {
+                        PageGrid {
+                            ForEach(model.installedConnectors) { c in
+                                InstalledRow(title: c.name, subtitle: subtitle(c)) {
+                                    if c.kind == "composio" {
+                                        AppLogo(url: c.logo, name: c.name, size: 46)
+                                    } else {
+                                        ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 46)
+                                    }
+                                } accessory: {
+                                    if signingIn == c.id {
+                                        Spinner()
+                                    } else if c.needsSignIn {
+                                        Button("Sign in") { signIn(c.id) }
+                                            .buttonStyle(PrimaryButtonStyle())
+                                            .controlSize(.small)
+                                    }
+                                } remove: {
+                                    removing = Removal(id: c.id, name: c.name, isSkill: false, users: users(of: c.id))
+                                }
                             }
-                        } accessory: {
-                            if signingIn == c.id {
-                                Spinner()
-                            } else if c.needsSignIn {
-                                Button("Sign in") { signIn(c.id) }
-                                    .buttonStyle(PrimaryButtonStyle())
-                                    .controlSize(.small)
-                            }
-                        } remove: {
-                            removing = Removal(id: c.id, name: c.name, isSkill: false, users: users(of: c.id))
                         }
                     }
                 }
-            }
-            if !model.installedSkills.isEmpty {
-                CardSection("Skills") {
-                    ForEach(model.installedSkills) { s in
-                        InstalledRow(title: s.name, subtitle: s.description, open: { viewingSkill = SkillRef(s) }) {
-                            SkillGlyph().frame(width: 32, height: 32)
-                        } accessory: {
-                            EmptyView()
-                        } remove: {
-                            removing = Removal(id: s.id, name: s.name, isSkill: true)
+            } else if model.installedSkills.isEmpty {
+                PageEmptyLine("No skills yet. Add one from Extensions.")
+            } else {
+                PageSection("Skills", accessory: { PageSectionCount(text: "\(model.installedSkills.count)") }) {
+                    PageGrid {
+                        ForEach(model.installedSkills) { s in
+                            InstalledRow(title: s.name, subtitle: s.description, open: { viewingSkill = SkillRef(s) }) {
+                                SkillGlyph().frame(width: 46, height: 46)
+                            } accessory: {
+                                EmptyView()
+                            } remove: {
+                                removing = Removal(id: s.id, name: s.name, isSkill: true)
+                            }
                         }
                     }
                 }
@@ -140,23 +156,6 @@ struct InstalledView: View {
     }
 }
 
-/// A quiet "nothing here" message (replaces `ContentUnavailableView`).
-private struct EmptyState: View {
-    let icon: String
-    let title: String
-    let detail: String
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 28)).foregroundStyle(Palette.tertiary).accessibilityHidden(true)
-            Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-            Text(detail).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
-    }
-}
-
 private struct InstalledRow<Icon: View, Accessory: View>: View {
     let title: String
     let subtitle: String
@@ -183,6 +182,8 @@ private struct InstalledRow<Icon: View, Accessory: View>: View {
                 .contentShape(Rectangle())
                 .help("Remove")
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .help(subtitle)
     }
 

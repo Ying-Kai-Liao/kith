@@ -1115,6 +1115,7 @@ async fn a_stdio_start_makes_no_registry_call() {
         headers: std::collections::BTreeMap::default(),
         oauth: None,
         track: crate::market::Track::default(),
+        secret_args: None,
     };
     save_connectors(&r.hub.store, &[c]).unwrap();
     // A lookup now panics; the start must still answer, from the row alone.

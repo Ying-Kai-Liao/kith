@@ -4,12 +4,7 @@ import Testing
 @testable import KithUI
 
 // The chat is flat (docs/design/DESIGN.md "Room chat"): replies sit in the main chat in time order; tool calls never show. A
-// bot's task is the exception: its first message and thread fold into one card where the task started (TaskCard).
-
-private func threadIds(_ items: [ChatItem], of root: String) -> [String] {
-    for item in items { if case let .task(r, thread) = item.kind, r.id == root { return thread.map(\.id) } }
-    return []
-}
+// bot's task too: Kai's message is followed by the agent's replies in order (no card, no steps).
 
 private func flat(_ id: String, _ kind: String, at: Int64, thread: String? = nil, text: String? = nil, final: Bool? = nil,
                   task: Bool? = nil) -> Entry {
@@ -23,13 +18,13 @@ private func flat(_ id: String, _ kind: String, at: Int64, thread: String? = nil
 private func rowIds(_ items: [ChatItem]) -> [String] {
     items.compactMap {
         switch $0.kind {
-        case .entry, .task: $0.id
+        case .entry: $0.id
         default: nil
         }
     }
 }
 
-@Test func theFlatChatInterleavesEveryThreadsRepliesAndToolsByTime() {
+@Test func aTaskIsInlineItsRepliesFollowItsMessageByTime() {
     let entries = [
         flat("t1", "user", at: 10, text: "Fix it", task: true),
         flat("c1", "agent", at: 25, text: "Side note", final: true),
@@ -40,10 +35,8 @@ private func rowIds(_ items: [ChatItem]) -> [String] {
         flat("th", "thought", at: 11, thread: "t1", text: "hm"),
     ]
     let items = ChatItem.build(entries, groupingExchanges: true)
-    // Each task is one card at its first message; its replies and tools sit inside it, by time.
-    #expect(rowIds(items) == ["t1", "c1", "t2"])
-    #expect(threadIds(items, of: "t1") == ["th", "r1", "r2"])
-    #expect(threadIds(items, of: "t2") == ["r3"])
+    // No steps (tool, thought) and no card: the messages and the replies, in order.
+    #expect(rowIds(items) == ["t1", "r2", "c1", "t2", "r3"])
 }
 
 @Test func theFlatChatShowsEachReplyOnceAndNoToolRows() {
@@ -51,11 +44,7 @@ private func rowIds(_ items: [ChatItem]) -> [String] {
     let reply = flat("done", "agent", at: 200, thread: "t1", text: "Done", final: true)
     // The reply arrives in the chat's entries and again from the thread fetch.
     let items = ChatItem.build([flat("t1", "user", at: 99, text: "Go", task: true)] + tools + [reply, reply], groupingExchanges: true)
-    #expect(rowIds(items) == ["t1"])
-    let thread = threadIds(items, of: "t1")
-    #expect(thread.filter { $0 == "done" }.count == 1)
-    guard case let .task(_, entries)? = items.first(where: { $0.id == "t1" })?.kind else { Issue.record("no card"); return }
-    #expect(ThreadFeed.replies(entries).map(\.id) == ["done"])
+    #expect(rowIds(items) == ["t1", "done"])
 }
 
 private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "completed") -> Entry {
@@ -80,12 +69,11 @@ private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "
     #expect(starts == [true, false])
 }
 
-@Test func aPendingCardInATasksThreadShowsOnTheTasksCard() {
+@Test func aQuestionInATasksThreadSitsUnderTheMessageThatAsksIt() {
     var card = flat("p1", "permission", at: 50, thread: "t1")
     card.data.status = "pending"
     let items = ChatItem.build([flat("t1", "user", at: 49, text: "Run it", task: true), card], groupingExchanges: true)
-    #expect(rowIds(items) == ["t1"])
-    #expect(threadIds(items, of: "t1") == ["p1"])
+    #expect(rowIds(items) == ["t1", "p1"])
 }
 
 @Test func yourOwnTaskMessageKeepsItsRowIdInTheFlatChat() {
@@ -110,8 +98,8 @@ private func mcp(_ id: String, _ at: Int64, _ title: String, status: String? = "
     let entries = [mine, flat("r1", "tool", at: 12, thread: "srv-1"), flat("r2", "agent", at: 20, thread: "srv-1", text: "Fixed.", final: true)]
     let items = ChatItem.build(entries, groupingExchanges: true)
     func row(_ entry: String) -> String? { items.first { $0.holds(entry: entry) }?.id }
-    // A task's replies are found on its card; a sent message keeps its user-<nonce> row.
-    #expect(row("r2") == "user-n1")
+    // A task's reply is its own row; a sent message keeps its user-<nonce> row.
+    #expect(row("r2") == "r2")
     #expect(row("srv-1") == "user-n1")
     #expect(row("user-n1") == "user-n1")
     #expect(row("nope") == nil)

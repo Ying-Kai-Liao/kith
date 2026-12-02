@@ -99,9 +99,17 @@ public struct DemoAgentSheet: View {
     }
 
     public var body: some View {
-        BotDetailsView(botId: DemoAgent.botId, request: DetailsRequest(tab: tab, subpage: subpage), call: CallAction(blocked: nil) {})
-            .environment(store)
-            .tint(Palette.accent)
+        ScrollViewReader { proxy in
+            BotDetailsView(botId: DemoAgent.botId, request: DetailsRequest(tab: tab, subpage: subpage), call: CallAction(blocked: nil) {})
+                .environment(store)
+                .tint(Palette.accent)
+                .task {
+                    // `agent-connectors` shows the page scrolled to its Connectors & skills section.
+                    guard DemoScreens.name == "agent-connectors" else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    proxy.scrollTo("connectors-and-skills", anchor: .top)
+                }
+        }
     }
 }
 #endif
