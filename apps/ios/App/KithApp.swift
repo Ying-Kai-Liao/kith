@@ -223,6 +223,8 @@ private struct DebugHooks: ViewModifier {
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused": personScreen = screen
+                case "person-agents-owner", "person-agents-invitee":
+                    app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you": youScreen = screen
                 case "invitee-agent": agentScreen = screen
@@ -299,6 +301,7 @@ final class AppStore {
         // Screenshots in CI have no host: `-kithDemoScreens <name>` swaps in a fixed account (see DemoScreens).
         if DemoScreens.active {
             (accounts, cloud) = (AccountStore.demo(storage: storage), nil)
+            if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             return
         }
         #endif

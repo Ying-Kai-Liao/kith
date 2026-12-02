@@ -12,18 +12,29 @@ public struct PersonChatView: View {
     /// The header's second line while the contact is live ("Uses architect, coder"); nil shows none.
     var subline: String?
     var focusComposer = false
+    /// The owner's way to let the person use an agent on her own; nil for the invited person.
+    var agentAccess: PersonChatAgentAccess?
     @FocusState private var focused: Bool
     @State private var draft = ""
     @State private var failed: PersonChatItem?
     @State private var confirmUndo = false
     @State private var confirmDelete = false
+    @State private var agentSheet: AgentTarget?
+
+    /// An agent whose face or name was tapped.
+    private struct AgentTarget: Identifiable {
+        var agent: String
+        var name: String
+        var id: String { agent }
+    }
 
     public init(store: PersonChatStore, contactId: String, subline: String? = nil, focusComposer: Bool = false,
-                openPage: @escaping () -> Void, back: @escaping () -> Void) {
+                agentAccess: PersonChatAgentAccess? = nil, openPage: @escaping () -> Void, back: @escaping () -> Void) {
         self.store = store
         self.contactId = contactId
         self.subline = subline
         self.focusComposer = focusComposer
+        self.agentAccess = agentAccess
         self.openPage = openPage
         self.back = back
     }
@@ -32,6 +43,8 @@ public struct PersonChatView: View {
     private var name: String { contact.map(PersonChatNames.display) ?? "" }
     private var items: [PersonChatItem] { store.items(contactId) }
     private var iAmInviter: Bool { contact?.role == .inviter }
+    /// Labels over bubbles only matter once an agent has spoken: a plain chat of two reads as it always did.
+    private var hasAgents: Bool { items.contains { $0.author != nil || $0.join != nil } }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +58,7 @@ public struct PersonChatView: View {
             draft = store.draft(contactId)
             store.markRead(contactId)
             if focusComposer { focused = true }
+            if iAmInviter { await store.loadAgents(contactId) }
         }
         .onChange(of: items.count) { _, _ in store.markRead(contactId) }
         .onChange(of: draft) { _, text in store.setDraft(text, for: contactId) }
@@ -56,6 +70,7 @@ public struct PersonChatView: View {
                 Button("Delete", role: .destructive) { store.delete(item.id, in: contactId) }
             }
         }
+        .kithSheet(item: $agentSheet) { target in agentSheetView(target) }
         .kithDialog("Add \(name) back?", isPresented: $confirmUndo,
                     message: "\(name) gets back the agents and rooms they had, and you can message each other again.") {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
@@ -148,11 +163,13 @@ public struct PersonChatView: View {
     }
 
     @ViewBuilder private func row(_ item: PersonChatItem, previous: PersonChatItem?, next: PersonChatItem?) -> some View {
-        let sameRunAsPrevious = previous.map { $0.kind == item.kind && item.at - $0.at < 120_000 } ?? false
-        let endsRun = !(next.map { $0.kind == item.kind && $0.at - item.at < 120_000 } ?? false)
+        let sameRunAsPrevious = previous.map { runKey($0) == runKey(item) && item.at - $0.at < 120_000 } ?? false
+        let endsRun = !(next.map { runKey($0) == runKey(item) && $0.at - item.at < 120_000 } ?? false)
         switch item.kind {
         case .mine, .theirs:
-            bubble(item, endsRun: endsRun).padding(.top, previous == nil ? 0 : sameRunAsPrevious ? 2 : 10)
+            bubble(item, startsRun: !sameRunAsPrevious, endsRun: endsRun).padding(.top, previous == nil ? 0 : sameRunAsPrevious ? 2 : 10)
+        case .agentJoined:
+            joinLine(item)
         case .unreadable:
             systemLine("A message couldn't be read")
         case .removedByMe: systemLine("You removed \(name)")
@@ -167,23 +184,102 @@ public struct PersonChatView: View {
         }
     }
 
+    /// A run is one speaker's bubbles: the sender, or one of the owner's agents.
+    private func runKey(_ item: PersonChatItem) -> String { "\(item.kind.rawValue)/\(item.author?.agent ?? "")" }
+
+    private func open(_ agent: String, _ name: String) { agentSheet = AgentTarget(agent: agent, name: name) }
+
+    /// "You brought in architect" with the level, for the owner; "Kai's architect joined for this question" for the invited person.
+    @ViewBuilder private func joinLine(_ item: PersonChatItem) -> some View {
+        if let join = item.join {
+            if iAmInviter {
+                HStack(spacing: 8) {
+                    Text("You brought in \(join.name)").kithText(.secondary).foregroundStyle(Palette.muted)
+                    levelButton(join)
+                }
+                .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
+            } else {
+                Button { open(join.agent, join.name) } label: {
+                    systemLine("\(name)'s \(join.name) joined for this question · sees this chat only")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// The small button after a join line: the level now, opening the agent's sheet while the chat takes agents.
+    @ViewBuilder private func levelButton(_ join: PersonChatItem.Join) -> some View {
+        let level = store.level(of: join.agent, in: contactId) ?? (store.agents[contactId] == nil ? PersonChatLevel(join.level) : nil)
+        let label = HStack(spacing: 3) {
+            Text(level?.title ?? "Removed").kithText(.secondary).fontWeight(.semibold)
+            if store.takesAgents(contactId) { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)) }
+        }
+        .foregroundStyle(level == nil ? Palette.muted : Palette.ink2)
+        .padding(.horizontal, 8).frame(minHeight: 26)
+        .background(Palette.panel, in: Capsule())
+        if store.takesAgents(contactId) {
+            Button { open(join.agent, join.name) } label: { label }.buttonStyle(.plain)
+                .accessibilityLabel(Text("\(join.name), \(level?.title ?? "removed"). Open"))
+        } else {
+            label
+        }
+    }
+
+    @ViewBuilder private func agentSheetView(_ target: AgentTarget) -> some View {
+        if iAmInviter {
+            PersonChatAgentSheet(agent: target.agent, agentName: target.name, contactName: name,
+                                 level: store.level(of: target.agent, in: contactId), shared: agentAccess?.shared(target.agent),
+                                 setLevel: { level in Task { await store.setLevel(level, of: target.agent, in: contactId) } },
+                                 share: { Task { _ = await agentAccess?.share(target.agent, store.level(of: target.agent, in: contactId) == .work ? .work : .chat) } },
+                                 remove: { Task { await store.removeAgent(target.agent, from: contactId) } })
+        } else {
+            KaiAgentSheet.personChat(agent: target.agent, agentName: target.name, ownerName: name) {
+                draft = "Could you share \(target.name) with me?"
+                focused = true
+            }
+        }
+    }
+
     private func systemLine(_ text: String) -> some View {
         Text(text).kithText(.secondary).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
     }
 
-    private func bubble(_ item: PersonChatItem, endsRun: Bool) -> some View {
-        let mine = item.kind == .mine
+    private func bubble(_ item: PersonChatItem, startsRun: Bool, endsRun: Bool) -> some View {
+        let agent = item.author
+        let mine = item.kind == .mine && agent == nil
         let caption = PersonChatCaption.of(item, in: items)
         let broken = caption == .notSentRetry || caption == .notSentRemoved
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+            if startsRun, !mine, hasAgents {
+                // "architect · Kai's" for the invited person, the agent's name for the owner, "Kai" over the owner's own words.
+                if let agent {
+                    Button { open(agent.agent, agent.name) } label: {
+                        Text(iAmInviter ? agent.name : "\(agent.name) · \(name)'s").kithText(.secondary).foregroundStyle(Palette.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 34)
+                } else {
+                    Text(name).kithText(.secondary).foregroundStyle(Palette.muted).padding(.leading, 34)
+                }
+            }
             HStack(alignment: .bottom, spacing: 6) {
                 if mine {
                     Spacer(minLength: 48)
                     if broken { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 20)).foregroundStyle(Palette.danger) }
                 } else {
                     // Their face at the bottom of each run of their bubbles; yours never shows.
-                    if endsRun { PersonFace(name: name, id: contactId, size: 28) } else { Color.clear.frame(width: 28, height: 28) }
+                    if endsRun {
+                        if let agent {
+                            Button { open(agent.agent, agent.name) } label: { PersonChatAgentFace(agent: agent.agent, name: agent.name, size: 28) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(agent.name))
+                        } else {
+                            PersonFace(name: name, id: contactId, size: 28)
+                        }
+                    } else {
+                        Color.clear.frame(width: 28, height: 28)
+                    }
                 }
                 Text(item.text)
                     .kithText(.body)
@@ -225,7 +321,8 @@ public struct PersonChatView: View {
         if let contact {
             switch PersonChatFooter.of(contact) {
             case .composer:
-                PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused) {
+                PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
+                                   agents: iAmInviter ? store.mentionable : []) {
                     let text = draft
                     draft = ""
                     Task { await store.send(text, to: contactId) }
@@ -242,5 +339,17 @@ public struct PersonChatView: View {
                 Text(error).font(.footnote).foregroundStyle(Palette.danger).padding(.horizontal, KithSpacing.gutter).padding(.bottom, 6)
             }
         }
+    }
+}
+
+/// How the owner lets the other person use an agent on her own (`setPersonAccess`, which the screen reaches).
+public struct PersonChatAgentAccess {
+    /// What she has of the agent already, if anything.
+    public var shared: (String) -> ShareLevel?
+    public var share: (String, ShareLevel) async -> Bool
+
+    public init(shared: @escaping (String) -> ShareLevel?, share: @escaping (String, ShareLevel) async -> Bool) {
+        self.shared = shared
+        self.share = share
     }
 }
