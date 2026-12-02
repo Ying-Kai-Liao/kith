@@ -446,7 +446,10 @@ pub async fn target(store: &Store, id: &str, stale: bool, held: &market::access:
     let c = market::connectors(store)?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("unknown connector"))?;
     let url = c.url.clone().ok_or_else(|| anyhow!("{} isn't a remote connector", c.name))?;
     let mut headers = std::collections::BTreeMap::new();
-    for (k, v) in &c.headers {
+    // A migrated key connector's headers are the account's: the proxy reads them from its own environment (kith-auth exec
+    // filled it), so the host gives only the URL. A sign-in one keeps its headers.
+    let from_account = market::launch::through_auth(&c);
+    for (k, v) in c.headers.iter().filter(|_| !from_account) {
         headers.insert(k.clone(), market::passwords::resolve(store, v).await?);
     }
     if let Some(o) = &c.oauth {
@@ -611,6 +614,7 @@ mod tests {
                 ..OAuth::default()
             }),
             secret_args: None,
+            migrated: false,
             track: market::Track::default(),
         };
         market::save_connectors(&store, &[linear]).unwrap();

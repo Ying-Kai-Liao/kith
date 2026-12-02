@@ -3,6 +3,10 @@
 //! `kith serve mcp local|remote --connector <id>`. Env and header values, URLs and OAuth tokens stay in the vault; the
 //! proxy asks this host for them with the local API token when the agent's session starts.
 //!
+//! A connector marked `migrated` whose row can be cut safely (`launch::Launch`) starts differently (plan 7.3): a key
+//! stdio one as its real command with `${VAR}` for each secret and `secrets: [VAR…]`, a key remote one as
+//! `kith serve mcp remote --header-env Header=VAR`; `kith-auth exec` fills the variables from the agent's account.
+//!
 //! A file is ours when it has a `connector` key. Files without one (a service the owner wrote) are never touched, and
 //! their names count as taken when a connector gets its id. A connected Composio app is mirrored too, as
 //! `composio-<toolkit>` served by `kith serve mcp composio`; it holds no secret, the host keeps the key.
@@ -55,6 +59,35 @@ fn service(c: &Entry) -> Option<Value> {
     let kind = json!(c.kind);
     let description =
         if c.description.is_empty() { format!("{} (MCP connector)", c.name) } else { c.description.clone() };
+    let (mcp, secrets) = match (&c.launch, c.command.as_deref()) {
+        // Migrated (plan 7.3): kith-auth starts the real command with the agent's account, so the host is not asked.
+        (Some(l), Some(command)) if c.migrated && c.kind == "local" => {
+            (json!({"command": command, "args": l.args}), json!(l.secrets))
+        }
+        (Some(l), _) if c.migrated && c.kind == "remote" => {
+            let mut args = vec!["serve".to_owned(), "mcp".into(), "remote".into(), "--connector".into(), c.id.clone()];
+            for (header, var) in &l.headers {
+                args.extend(["--header-env".to_owned(), format!("{header}={var}")]);
+            }
+            (json!({"command": "kith", "args": args}), json!(l.secrets))
+        }
+        _ => {
+            // A migrated row that can't be cut safely (no marks, a name kith-auth refuses) keeps the proxy form; a sign-in
+            // connector always does.
+            if c.migrated && c.auth == "none" {
+                let mut reported = REPORTED.locked();
+                let key = format!("{}:launch", c.id);
+                if !reported.contains(&key) {
+                    tracing::warn!(connector = %c.id, "migrated, but its row can't start through kith-auth; keeping the proxy");
+                    reported.push(key);
+                }
+            }
+            (
+                json!({"command": "kith", "args": ["serve", "mcp", kind.as_str().unwrap_or("local"), "--connector", c.id]}),
+                json!([]),
+            )
+        }
+    };
     Some(json!({
         "description": description,
         "kind": "mcp",
@@ -62,11 +95,8 @@ fn service(c: &Entry) -> Option<Value> {
             "id": c.id, "name": c.name, "kind": kind,
             "registryName": c.registry_name, "auth": c.auth, "keys": keys,
         },
-        "mcp": {
-            "command": "kith",
-            "args": ["serve", "mcp", kind.as_str().unwrap_or("local"), "--connector", c.id],
-        },
-        "secrets": [],
+        "mcp": mcp,
+        "secrets": secrets,
     }))
 }
 
@@ -198,6 +228,7 @@ mod tests {
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: crate::market::Track::default(),
         })
     }
@@ -236,6 +267,148 @@ mod tests {
         let local = read(&target.services.join("files.json")).unwrap();
         assert_eq!(local["mcp"]["args"][2], "local");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn migrated(id: &str, remote: bool) -> Entry {
+        let mut c = Connector {
+            id: id.into(),
+            name: id.to_uppercase(),
+            description: String::new(),
+            registry_name: None,
+            command: (!remote).then(|| "npx".to_owned()),
+            args: vec!["-y".into(), "pkg@1.4.2".into(), "POSITIONALSECRET".into(), "--lit".into(), "a${b}".into()],
+            env: BTreeMap::from([("API_KEY".into(), "ENVSECRET".into())]),
+            url: remote.then(|| "https://example.com/mcp".to_owned()),
+            headers: BTreeMap::new(),
+            oauth: None,
+            secret_args: Some(vec![2]),
+            migrated: true,
+            track: crate::market::Track::default(),
+        };
+        if remote {
+            c.args.clear();
+            c.env.clear();
+            c.headers = BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]);
+        }
+        Entry::from(&c)
+    }
+
+    #[test]
+    fn a_migrated_stdio_connector_starts_as_its_real_command_with_variables() {
+        let (dir, target) = setup();
+        sync(&target, &[migrated("files", false)]).unwrap();
+        let text = std::fs::read_to_string(target.services.join("files.json")).unwrap();
+        for secret in ["POSITIONALSECRET", "ENVSECRET"] {
+            assert!(!text.contains(secret), "{secret} leaked");
+        }
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["mcp"], json!({"command": "npx", "args": ["-y", "pkg@1.4.2", "${ARG_2}", "--lit", "a$${b}"]}));
+        assert_eq!(v["secrets"], json!(["API_KEY", "ARG_2"]));
+        // Writing it again changes nothing: the names are stable.
+        let again = service(&migrated("files", false)).unwrap();
+        assert_eq!(read(&target.services.join("files.json")).unwrap(), again);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_migrated_remote_connector_reads_its_headers_from_the_environment() {
+        let (dir, target) = setup();
+        sync(&target, &[migrated("hosted", true)]).unwrap();
+        let text = std::fs::read_to_string(target.services.join("hosted.json")).unwrap();
+        assert!(!text.contains("HEADERSECRET") && !text.contains("example.com"));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            v["mcp"],
+            json!({"command": "kith", "args": [
+                "serve", "mcp", "remote", "--connector", "hosted", "--header-env", "Authorization=HEADER_AUTHORIZATION"
+            ]})
+        );
+        assert_eq!(v["secrets"], json!(["HEADER_AUTHORIZATION"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_not_migrated_or_cannot_be_cut_keeps_the_proxy_form() {
+        let (dir, target) = setup();
+        let plain = [connector("linear", true), connector("files", false)];
+        sync(&target, &plain).unwrap();
+        let before: Vec<String> = ["linear", "files"]
+            .map(|id| std::fs::read_to_string(target.services.join(format!("{id}.json"))).unwrap())
+            .to_vec();
+        // Marked migrated but unmarked (cannot be cut), or signing in: still the proxy, no secrets declared.
+        let unmarked = Connector {
+            id: "files".into(),
+            name: "FILES".into(),
+            description: String::new(),
+            registry_name: Some("io.example/files".into()),
+            command: Some("npx".into()),
+            args: vec!["--token=ARGSECRET".into()],
+            env: BTreeMap::from([("API_KEY".into(), "ENVSECRET".into())]),
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+            secret_args: None,
+            migrated: true,
+            track: crate::market::Track::default(),
+        };
+        let mut signin = unmarked.clone();
+        signin.id = "linear".into();
+        signin.name = "LINEAR".into();
+        signin.registry_name = Some("io.example/linear".into());
+        signin.command = None;
+        signin.url = Some("https://example.com/mcp".into());
+        signin.secret_args = Some(vec![]);
+        signin.oauth = Some(crate::market::oauth::OAuth::default());
+        sync(&target, &[Entry::from(&signin), Entry::from(&unmarked)]).unwrap();
+        for (id, was) in ["linear", "files"].iter().zip(&before) {
+            let now = read(&target.services.join(format!("{id}.json"))).unwrap();
+            let was: Value = serde_json::from_str(was).unwrap();
+            assert_eq!(now["mcp"], was["mcp"], "{id}");
+            assert_eq!(now["secrets"], json!([]), "{id}");
+        }
+        // A connector that is not migrated: the file is as before, byte for byte.
+        sync(&target, &plain).unwrap();
+        for (id, was) in ["linear", "files"].iter().zip(&before) {
+            assert_eq!(&std::fs::read_to_string(target.services.join(format!("{id}.json"))).unwrap(), was);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The file through the real kith-auth: `mcp-config` keeps `${VAR}` as written, `exec` fills it from the account.
+    #[tokio::test]
+    async fn kith_auth_reads_the_migrated_file_and_fills_the_variables() {
+        let r = crate::api::rig::Rig::new().await;
+        let target = Target { services: r.dir.join("state/services"), kernel_services: None };
+        sync(&target, &[migrated("files", false)]).unwrap();
+        let values = r.dir.join("values.env");
+        std::fs::write(&values, "API_KEY=FAKEENV\nARG_2=FAKEPOSITIONAL\n").unwrap();
+        let reference = |var: &str| format!("env-file:{}#{var}", values.display());
+        let auth_file = r.dir.join("auth.json");
+        let mut auth: Value = serde_json::from_str(&std::fs::read_to_string(&auth_file).unwrap()).unwrap();
+        auth["profiles"] = json!({"files/work": {"API_KEY": reference("API_KEY"), "ARG_2": reference("ARG_2")}});
+        auth["grants"] = json!({"house": {"files": "files/work"}});
+        std::fs::write(&auth_file, auth.to_string()).unwrap();
+        let config: Value = serde_json::from_str(&r.auth(&["mcp-config", "house"])).unwrap();
+        let args: Vec<&str> =
+            config["mcpServers"]["files"]["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(args[..6], ["exec", "--for", "house", "files", "--", "npx"]);
+        assert_eq!(args[6..], ["-y", "pkg@1.4.2", "${ARG_2}", "--lit", "a$${b}"]);
+        assert!(!config.to_string().contains("FAKE"), "no value in the config the engine sees");
+        // exec with echo for npx: the variable is filled, and the escaped `$${` is a literal `${`.
+        let said = r.auth(&[
+            "exec",
+            "--for",
+            "house",
+            "files",
+            "--",
+            "/bin/echo",
+            "-y",
+            "pkg@1.4.2",
+            "${ARG_2}",
+            "--lit",
+            "a$${b}",
+        ]);
+        assert_eq!(said.trim(), "-y pkg@1.4.2 FAKEPOSITIONAL --lit a${b}");
     }
 
     fn app(toolkit: &str) -> Entry {
@@ -327,6 +500,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: crate::market::Track::default(),
         };
         catalog::write(&store, &[c]).unwrap();
