@@ -130,7 +130,7 @@ pub(super) fn owner_only(c: &Ctx, auth: &Value) -> R<()> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Origin {
+pub(super) enum Origin {
     Kernel,
     Mac,
     Agent,
@@ -185,7 +185,12 @@ fn spec_of(c: &Ctx, life: &Life, svc: &str, agent: Option<&str>) -> R<Option<(Or
     Ok(None)
 }
 
-fn need_service(c: &Ctx, life: &Life, svc: &str, agent: Option<&str>) -> R<(Origin, Value)> {
+pub(super) fn need_service(
+    c: &Ctx,
+    life: &Life,
+    svc: &str,
+    agent: Option<&str>,
+) -> R<(Origin, Value)> {
     spec_of(c, life, svc, agent)?.map_or_else(
         || {
             die(format!(

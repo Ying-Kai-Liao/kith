@@ -5,6 +5,10 @@
 //!   profile (a `connect` that read the file before the move) is written as `to_profile`. The retired profile keeps its refs
 //!   and grants readable. The mark goes with the profile when a delete drops it.
 //!
+//! A rollback exports the tables to auth.json (`snapshot_rows`), which drops `retired_profiles`: after a rollback a stale
+//! connect to `<id>/host` lands on host and reads `missing secrets`. Accepted: the migration driver does not run in file
+//! mode, and the rolled-back grants still name `<id>/default`, which the file holds.
+//!
 //! A database from before this step has no row, which says nothing wrong: nothing is retired.
 
 use super::Migration;

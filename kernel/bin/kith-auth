@@ -1131,6 +1131,8 @@ def cmd_connect(args):
                             continue   # the app or another CLI got in first: look again once
                         jfail(why, as_json, code)
         break
+    if in_core and changed:
+        auth, _ = load_for_write()   # the core may have redirected a retired <id>/host to <id>/default: say what it wrote
     row = connector_row(auth, agent, svc, svc in needs(agent))
     if as_json:
         print(json.dumps({'ok': True, 'agent': agent, 'connector': svc, 'changed': changed, 'profile': row['profile'],

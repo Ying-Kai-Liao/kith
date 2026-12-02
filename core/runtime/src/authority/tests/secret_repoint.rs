@@ -313,3 +313,27 @@ fn set_takes_a_migrating_name_for_default_without_a_grant_and_nothing_else() {
     ok["inc"] = json!("fedcba9876543210");
     assert_eq!(rig.call("people.secretSet", &ok).unwrap()["ok"], true);
 }
+
+#[test]
+fn a_repoint_is_refused_while_default_lacks_a_key_the_connector_declares() {
+    // model: A3Vals. A `connect --profile acme/default` before the migration can make an empty default
+    let mut rig = rig();
+    acme(&mut rig);
+    rig.call(
+        "people.secretGrant",
+        &grant(&["coder"], "acme", &["acme/default"]),
+    )
+    .unwrap();
+    let before = rig.tables();
+    let ans = rig
+        .call(
+            "people.secretRepoint",
+            &via(
+                json!({"service": "acme", "from": "acme/host", "to": "acme/default", "toInc": "0"}),
+            ),
+        )
+        .unwrap();
+    let (why, _) = died(&ans);
+    assert!(why.contains("does not hold every key"), "{why}");
+    assert_eq!(rig.tables(), before);
+}

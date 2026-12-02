@@ -1218,6 +1218,7 @@ pub(super) fn write_in(
         "people.secretRepoint" => secret_closing::secret_repoint(
             a,
             c,
+            life,
             need(params, "service")?,
             need(params, "from")?,
             need(params, "to")?,

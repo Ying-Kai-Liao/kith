@@ -18,7 +18,8 @@
 use kith_kernel::secrets::Ctx;
 use serde_json::{Map, Value, json};
 
-use super::secret_writes::{grant_list, grant_value, owner_only, peek, plain, top};
+use super::revoke::Life;
+use super::secret_writes::{grant_list, grant_value, need_service, owner_only, peek, plain, top};
 use super::write::{R, die, usage};
 
 /// The incarnation of a profile that has none (every one made before incarnations).
@@ -307,6 +308,7 @@ pub(super) fn retired_to<'a>(auth: &'a Value, profile: &str) -> Option<&'a str> 
 pub(crate) fn secret_repoint(
     auth: &mut Value,
     c: &Ctx,
+    life: &Life,
     service: &str,
     from: &str,
     to: &str,
@@ -330,6 +332,29 @@ pub(crate) fn secret_repoint(
     if inc_of(auth, to) != to_inc {
         return die(format!(
             "{to} was re-made since its values were written; nothing was re-pointed"
+        ));
+    }
+    // A `connect --profile <id>/default` that ran before the migration can have made `to` empty (a grant makes a missing
+    // profile): its refs must cover every name the connector declares or will migrate, or the grants would name an account
+    // with missing values (model: A3Vals).
+    let (_, spec) = need_service(c, life, service, None)?;
+    let names = |key: &str| {
+        spec.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+    };
+    let refs = peek(auth, "profiles").and_then(|p| p.get(to));
+    if names("secrets")
+        .into_iter()
+        .chain(names("migrating"))
+        .any(|n| refs.is_none_or(|r| r.get(&n).is_none()))
+    {
+        return die(format!(
+            "{to} does not hold every key of {service} yet; nothing was re-pointed"
         ));
     }
     if let Some(other) = retired_to(auth, from).filter(|t| *t != to) {
