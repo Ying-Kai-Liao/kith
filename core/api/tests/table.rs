@@ -827,3 +827,12 @@ fn schedule_put_takes_a_cron_or_a_trigger_a_name_and_a_timeout() {
     }
     assert_eq!(m.principals, &[Principal::Owner]);
 }
+
+/// The host's owner calls add the caller's view (`kernel`, `home`, `env`) to every method, and the core's check refuses a
+/// param a row does not declare: the row the host polls for agent renames must take them.
+#[test]
+fn agents_renames_takes_the_view_every_host_owner_call_adds() {
+    let row = method("agents.renames").unwrap();
+    let params = json!({"after": 0, "home": "/h", "kernel": "/k", "env": {"KITH_HOME": "/h"}});
+    kith_api::params::validate(row, &params).unwrap();
+}

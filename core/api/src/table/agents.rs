@@ -45,12 +45,19 @@ pub(super) const ROWS: &[Method] = &[
     row(
         "agents.renames",
         "The recorded agent renames after a cursor, oldest first: `{seq, old, new, at, state, steps}`, `state` being `moving` (the folder still has to follow) or `done`. The host polls this with the last `seq` it applied.",
-        &[flag(
-            "after",
-            "int",
-            &["--after"],
-            "Only records with a `seq` above this (default 0: all).",
-        )],
+        // `kernel`, `home` and `env` are what the host's owner calls add to every method (the core's table rejects a param a
+        // row does not declare), as `agents.rename` takes them.
+        &[
+            flag(
+                "after",
+                "int",
+                &["--after"],
+                "Only records with a `seq` above this (default 0: all).",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+        ],
         "json",
         &["agents", "renames"],
         Served::Core,
