@@ -77,7 +77,7 @@ struct MemberAskCard: View {
                 Text(answered ? "\(agent) · answered" : "\(agent) asks you")
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
                 if let question, !answered {
-                    QuestionAnswerButtons(options: question.options, answering: model.answering[ask.id]) { option in
+                    QuestionAnswerButtons(options: question.options, answering: model.answering[ask.id], quiet: Palette.bubbleUser) { option in
                         model.answerRoomAsk(ask, option: option)
                     }
                     .disabled(model.isOffline)

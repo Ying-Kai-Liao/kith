@@ -159,6 +159,8 @@ struct FeedQuestionPost: View {
 struct QuestionAnswerButtons: View {
     let options: [DecisionOption]
     let answering: String?
+    /// The fill of the quiet answers: the card's own surface needs a darker one than a post on the page.
+    var quiet: Color = Palette.bubbleAgent
     let onChoose: (String) -> Void
 
     var body: some View {
@@ -172,7 +174,7 @@ struct QuestionAnswerButtons: View {
                     .foregroundStyle(option.role == .primary ? Palette.background : Palette.ink)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
-                    .background(option.role == .primary ? Palette.ink : Palette.bubbleAgent, in: Capsule())
+                    .background(option.role == .primary ? Palette.ink : quiet, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .opacity(answering == nil || answering == option.id ? 1 : 0.4)

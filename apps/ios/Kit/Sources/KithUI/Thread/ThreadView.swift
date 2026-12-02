@@ -594,7 +594,7 @@ extension ThreadView {
     /// What is working in this chat: the main conversation, the current task's lane, or any other lane of the chat
     /// (an older task still going). The chat's one working line shows it.
     private var workingLane: WorkingLane? {
-        guard let bot, !model.isOffline else { return nil }
+        guard let bot, !model.isOffline, model.showsWorking(bot) else { return nil }
         let lanes = [WorkingLane(chat: botId, thread: nil), WorkingLane(chat: botId, thread: Tasks.current(in: model.chat(botId))?.id)]
         if let lane = lanes.first(where: { bot.isWorking(in: $0.chat, thread: $0.thread) }) { return lane }
         return bot.workingLanes?.first { $0.chat == botId }
@@ -645,7 +645,8 @@ extension ThreadView {
                 })
             }
         }
-        if let room = model.myRooms[botId], let asked = MemberRoomLogic.askedLine(entries: model.chat(botId), agents: MemberRoomLogic.agentNames(room)) {
+        if let room = model.myRooms[botId], let asked = MemberRoomLogic.askedLine(entries: model.chat(botId), agents: MemberRoomLogic.agentNames(room)),
+           !(model.chat(botId).last.map(MemberGroupLogic.isPointer) ?? false) {
             rows.append(ConversationRow("asked") { AskedLine(text: asked) })
         }
         // Offline, "working" is only what the computer last said; don't show it as live. In a group the live line above

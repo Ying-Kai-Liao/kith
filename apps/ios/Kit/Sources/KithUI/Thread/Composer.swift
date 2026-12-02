@@ -43,7 +43,8 @@ struct Composer: View {
     /// A message goes on with this task: "working" is that task's.
     private var place: String? { thread ?? (tasks ? destination?.into?.id ?? Tasks.current(in: model.chat(botId))?.id : nil) }
     private var working: Bool {
-        bot?.isWorking(in: botId, thread: place) == true || (tasks && bot?.isWorking(in: botId, thread: nil) == true)
+        guard let bot, model.showsWorking(bot) else { return false }
+        return bot.isWorking(in: botId, thread: place) == true || (tasks && bot.isWorking(in: botId, thread: nil) == true)
     }
     /// The run in progress in this room, whose line (with its Stop) sits above the box.
     private var openConversation: RoomConversation? {

@@ -9,6 +9,10 @@ extension BotStore {
         MemberGroupLogic.agents(room: myRooms[room], granted: hello?.grantedAgents)
     }
 
+    /// Whether a bot's "working" is a run. In her group `needsInput` is a card waiting on Kai or on her (a hold, an ask): nothing
+    /// is running, so neither the working pill nor Stop shows for it.
+    func showsWorking(_ bot: Bot) -> Bool { !(myRooms[bot.id] != nil && bot.status == "needsInput") }
+
     public func groupOwner(_ room: String) -> String { MemberRoomLogic.ownerName(myRooms[room]) }
 
     /// One call per agent at a time: a second tap while the first is on its way does nothing.
