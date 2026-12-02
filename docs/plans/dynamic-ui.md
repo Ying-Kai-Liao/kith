@@ -76,8 +76,9 @@ v52 wins.
   authority: a grant, a secret, a command on the Mac, or sending as you. So an agent can never make or copy them. No
   block may say Allow / Deny, show a lock or shield, or ask for a key. The host rejects `choice` options that copy
   those cards' words.
-- **One small break from today's cards.** Asks use v52's look: white options with a hairline, and an ink dot with
-  "Your turn". They no longer use the agent tint (see Open decisions).
+- **Asks keep the agent tint.** Settled by Kai 2026-12-02 ("tinted"): a `choice` or `form` keeps today's tinted
+  decision card (DESIGN.md Reply cards), not v52's white options. The agent never picks the colour: the host tints
+  the ask with the author agent's colour role.
 
 ### 2.2 The block set: 10 blocks and the fallback rule
 
@@ -98,7 +99,7 @@ always come with a word or a sign (+, −, a check); colour is never the only si
 | **metric** | One to three numbers that matter | `items[]` = {`label`, `value`, `unit`?, `delta`?, `tone`?, `spark`?} | 1-3 items. `spark` at most 30 points, a 2 pt ink line, no axes | Value Inter 600 22 tabular (`.title2` semibold); label 12 muted; delta 12 in a tone colour with its sign | At AX sizes the items stack. Read as "label, value, delta". The sparkline is hidden from VoiceOver |
 | **chart** | A trend or comparison | `kind`, `series[]` (at most 2, each {`name`, `points[]`}), `unit`, `alt` | `bars`: up to 7 horizontal bars with values. `line`: up to 60 points, 1-2 series. No pie, stacked, area or dual axis | Series 1 ink; series 2 muted, dashed. Height 120 in chat and Feed, 160 on a page. Never a dashboard | Swift Charts `AXChartDescriptor`. The host writes the `alt` summary. At AX sizes it becomes a `facts` table |
 | **image** | One picture or video poster | `file` (a host file ref, never a remote URL), `alt`, `caption`?, `ratio`, `video`? | `ratio` = `wide` 16:9, `square` or `tall` 4:5. One per block | Radius 14 on a panel fill; video gets the play disc and duration; caption 12.5 muted | `alt` required and read aloud. The play disc is a labelled button |
-| **choice** | A question only the person can answer | `ask`?, `options[]` = {`label`, `line`?, `picture`?}, `multi`?, `until`? | 2-4 options. At most one per container, and it comes last | Stacked options 44 high, radius 12, 1 pt `#DCDDE4` border, white, 13.5/500. Picked = ink border, 600 | Each option is a button. After an answer it folds to one line ("You picked Ship tonight · 9:41"). The answer goes into the conversation as the person's own message |
+| **choice** | A question only the person can answer | `ask`?, `options[]` = {`label`, `line`?, `picture`?}, `multi`?, `until`? | 2-4 options. At most one per container, and it comes last | Tinted decision card from DESIGN.md Reply cards: stacked options 44 high, radius 12, 13.5/500, filled with the author agent's colour role (the host applies it; the agent supplies no colour). Picked = ink border, 600. The "Your turn" ink dot stays | Each option is a button. After an answer it folds to one line ("You picked Ship tonight · 9:41"). The answer goes into the conversation as the person's own message |
 | **form** | A few things to fill in at once | `fields[]` = {`label`, `kind`, `value`?, `options`?}, `submit` (a verb) | 1-6 fields. `kind` = text, number, date, toggle, pickOne. Never password, key or secret (those go only through the Key card). Chat and room only | Prefilled grouped rows, an ink `submit` button and "Not now" | Stock controls. Folds to "You sent 3 answers" |
 | **progress** | How far an outcome has got | `done`, `total`, `label` | One bar. Counts things done for the person ("12 of 14 merged"). Never tool steps or percent-of-thinking | 3 pt ink bar on the line colour; label 11.5 tertiary, mono figures | Read as "12 of 14 merged" |
 | **link** | Points somewhere else in Kith or on the web | `to` = topic, project, page, agent, person, file or url; `id` or `href`; `label`? | The host resolves each target and checks the viewer's grants. A target she can't reach is dropped, not greyed. `https` only | Topic or project: the `from` chip. Page, file or url: a row with a thumbnail or `doc` icon, the title, the domain and `arrow.up.right` | A link, not a button. The label names where it goes |
@@ -120,7 +121,7 @@ no warning. An unknown interactive block still shows its numbered options, and a
 Slack, notifications and the lock screen always get the twin.
 
 **What a block may not control:**
-- **Look:** font, size, weight, colour (no hex values, no agent tint), padding, alignment, width, height, position,
+- **Look:** font, size, weight, colour (no hex values, and no tint of its own: the host tints asks with the author agent's colour), padding, alignment, width, height, position,
   order inside a container, corner radius, animation.
 - **Content outside its fields:** icons outside the closed list (emoji are never an icon), raw HTML, scripts,
   expressions or conditions, remote URLs (images come only as host files), deep links outside the `link` targets.
@@ -153,7 +154,8 @@ Desktop and web draw the same containers; only widths change.
   symbol and its alt. A Work section that can't refresh keeps its last good blocks and adds "Couldn't refresh · 2h
   ago"; tapping retries.
 - **Stale:** a Work section declares `fresh_for` (1h, 1d, 1w). Past that, its right side reads "as of 9:40". Nothing
-  is dimmed.
+  is dimmed. An invited person's panel is stale whenever her Work has been closed past `fresh_for`; it refreshes when
+  she opens Work, so she may see the old "as of" for a moment first.
 - **Answered or expired:** `choice` and `form` fold to one line. If `until` has passed, or a newer block with the same
   `id` arrives, the block folds to "No longer needed".
 - **Dark mode:** roles only. Agents never pass colours, so there is nothing to invert.
@@ -171,7 +173,7 @@ the footer "Not shown: N agent runs without you · N small chats".
 |---|---|---|
 | **Project** (the default; one per project you're in) | That project's topics: 6 rows, then "N topics ›". The header opens the project page | Host |
 | **Topic** | One pinned topic as a row, plus its newest result block | Host + the topic's agent |
-| **Panel** | Up to 4 live read-only blocks that one agent keeps up to date ("Spend this month", "Today") | One agent, on a routine with `fresh_for` |
+| **Panel** | Up to 4 live read-only blocks that one agent keeps up to date ("Spend this month", "Today") | One agent. The owner's panels refresh on a routine with `fresh_for`; an invited person's only when she opens Work, at most once per `fresh_for` |
 | **Filter** | A saved cut of topics: "Waiting on CircleWe", "Done this week", "With Jasmine" | Host |
 | **Page** | A pinned page (an artifact) as a row with its thumbnail | Host |
 
@@ -312,6 +314,11 @@ work_proposals(person TEXT, id TEXT, agent TEXT, chat TEXT, entry TEXT, based_on
   section names on every read and at host start, so a removed section leaves nothing behind.
 - **Each Mac keeps its own layouts; the cloud gets no copy.** The cloud only carries host answers through the relay, as
   today. Jasmine's layout lives on the owner's Mac she is invited to.
+- **One layout per Mac now, open to one shared layout later** (Kai: "one layout per max, but will move to one shared
+  in future"). The sync is not designed here. What keeps it open: `work_pages` is keyed by person id, not by Mac; `doc`
+  is Mac-independent, with no Mac-local ids or paths in sections (an agent, project or topic is named by its id, and a
+  section whose source isn't on this Mac draws nothing, as a refused section does); `rev` and `prev` are usable as the
+  base of a later merge; panel blocks stay in the host, so they never need to move.
 - **Other pages** (You, an agent's page, a project page) are laid out by the host in phase 3 from
   `core/kernel/layouts/<slot>.json`. People can't change them until a design for that exists.
 
@@ -442,7 +449,7 @@ debug-only gallery screen in each app draws every fixture to compare against it.
   of hers, built by the host.
 - **Prompt-injected proposals.** A proposal from her run can be steered by text others sent. It only rearranges what
   she can already reach (B1), and she taps Add on a preview drawn as her.
-- **Silent spend.** Panels refresh on her allowance; see Open decisions.
+- **Silent spend.** Panels refresh on her allowance; settled: an invited person's panels refresh only when she opens Work.
 - **Two kinds of card.** Rich cards stay until the host sends blocks for them as well. Then callers move first and the
   per-type renderers are deleted after.
 
@@ -511,21 +518,27 @@ editing sections.
 - [ ] After a revoke her Work shows nothing and Add is refused.
 - [ ] The undo of the revoke brings back exactly her sections and open preview.
 - [ ] A stale panel (section removed) is gone on the next read.
+- [ ] A guest panel never refreshes while her Work is closed, and refreshes at most once per `fresh_for` when she opens it.
 
-## 5. Open decisions
+## 5. Settled and open decisions
 
-- open: tinted asks vs white options. v52 dropped the agent tint on asks; Kai liked the tinted decision card on 23 Oct.
-  (rec: follow v52, white options with the ink dot, since v52 is the newer design; the designer owns this call and
-  Kai can reverse it before phase 1b.)
-- open: panel refresh for invited people, on a schedule vs on opening Work. A scheduled refresh could quietly spend
-  her allowance (her $20 for that agent). (rec: for invited people refresh when she opens Work, at most once per
-  `fresh_for`; Kai's panels refresh on a schedule. She is never charged silently and no new scheduled guest-run path
-  needs designing or checking.)
-- open: layouts in core.db vs serve.db. (rec: core.db. serve.db sits next to the entries, but only the core shares
-  the transaction with a revoke, and `kith work` stays CLI-first.)
-- open: DESIGN.md's rule "the host builds every card; agents send nothing new" is reversed for blocks. Host-only cards
-  (Approval, Access, Key, Command, Draft) stay host-built. (rec: reverse it, edited by the designer in phase 1b.)
-- open: Kai's Work across several Macs. (rec: one set of sections per Mac now; a "home computer" setting later.)
+Settled 2026-12-02 (Kai), in his words:
+
+- settles 2026-12-02: tinted asks vs white options. Kai: "tinted". Asks keep the agent tint; the host applies the
+  author's colour, the agent never chooses it (2.1, 2.2).
+- settles 2026-12-02: panel refresh for invited people. Kai: "only when open". An invited person's panels refresh only
+  when she opens Work, at most once per `fresh_for`; the owner's panels may refresh on a routine. She is never charged
+  silently and no scheduled guest-run path is needed.
+- settles 2026-12-02: layouts in core.db or serve.db. Kai: "yes" (core.db). The core shares the transaction with a
+  revoke, and `kith work` stays CLI-first.
+- settles 2026-12-02: DESIGN.md's rule "the host builds every card; agents send nothing new". Kai: "YES", reverse it for
+  blocks. Host-only cards (Approval, Access, Key, Command, Draft) stay host-built. The designer edits DESIGN.md in
+  phase 1b.
+- settles 2026-12-02: Kai's Work across several Macs. Kai: "one layout per max, but will move to one shared in
+  future". One layout per Mac now, with the design kept open to one shared layout (3.1).
+
+Still open:
+
 - open: should an agent send blocks as a fenced part of its final text, for engines without the kith MCP? (rec: no,
   the tool only, until an engine needs it.)
 - open: the two inputs differ in small ways. The architect lists Work preview as a host card; the designer calls it an
