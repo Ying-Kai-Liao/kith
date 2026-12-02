@@ -36,6 +36,9 @@ mod aside_tests;
 mod topic_assign;
 #[cfg(test)]
 mod topic_assign_tests;
+mod topic_names;
+#[cfg(test)]
+mod topic_names_tests;
 mod topic_reads;
 mod topics;
 

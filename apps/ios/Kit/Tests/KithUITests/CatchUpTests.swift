@@ -109,12 +109,17 @@ private func entryJSON(_ id: String, bot: String, seq: Int, rev: Int, text: Stri
     let elapsed = ContinuousClock.now - start
     print("catch-up of \(total) entries: \(redraws.count) redraws, applied in \(elapsed)")
     #expect(store.caughtUp)
-    #expect(redraws.count <= 40)
     try await Task.sleep(for: .milliseconds(200))
     let reads = await fake.calls.filter { $0 == "markRead" }.count - readsBefore
+    // Batches are cut by time (`catchUpBatchWait`), so on a slow runner the same catch-up spans more of them: what is
+    // bounded is the redraws per batch window of this run's own elapsed time, not an absolute count. A redraw (or a
+    // read receipt) per message would be thousands, far above it however slow the runner.
+    let windows = Int((ContinuousClock.now - start) / BotStore.catchUpBatchWait) + 1
+    print("catch-up batch windows: \(windows)")
+    #expect(redraws.count <= windows + 4)
     // One per batch (and the one opening the chat sends), never one per message of the chat on screen.
     print("read receipts for the chat on screen: \(reads) for \(perChat) entries")
-    #expect(reads <= 12)
+    #expect(reads <= windows + 4)
 }
 
 private func row(_ id: String, bot: String = "b1", seq: Int64, thread: String? = nil) -> Entry {
