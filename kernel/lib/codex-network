@@ -12,6 +12,11 @@
 # HTTPS_PROXY/ALL_PROXY (curl, git, npm, pip), and the core, holder and run sockets are refused. Loopback and private
 # addresses are blocked by the proxy too. The proxy itself is the feature `network_proxy`, which has to come in
 # CODEX_CONFIG (engine_run.rs sets it): codex-acp's own session config has a `features` table that wins over a flag here.
+# Without it in CODEX_CONFIG the profile would be plain network, so codex starts as it is and the run has none.
+case "${CODEX_CONFIG:-}" in
+  *'"network_proxy":true'* | *'"network_proxy": true'*) ;;
+  *) exec codex "$@" ;;
+esac
 exec codex "$@" \
   -c 'permissions.kith-network={extends=":workspace", network={enabled=true, domains={"*"="allow"}}}' \
   -c 'default_permissions="kith-network"'

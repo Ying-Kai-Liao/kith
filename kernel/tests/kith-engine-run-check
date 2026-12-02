@@ -211,9 +211,12 @@ codex_rows "launch-exec off: " "$OFFKITH"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$T/bin/codex"
 chmod +x "$T/bin/codex"
 W=$(dirname "$(dirname "$KITH")")/lib/codex-network
-PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
+CODEX_CONFIG='{"features":{"network_proxy":true}}' PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
 check "codex-network: app-server args kept, the profile is the default" "[ \"\$(head -1 '$T/wrapper-args')\" = app-server ] && grep -qx 'default_permissions=\"kith-network\"' '$T/wrapper-args'"
 check "codex-network: profile has network with domains (the proxy), and no Unix socket allowance" "grep -q 'permissions.kith-network=.*network={enabled=true, domains=' '$T/wrapper-args' && ! grep -qi 'unix_socket' '$T/wrapper-args'"
+# Without the proxy feature in CODEX_CONFIG the profile would be plain network, every Unix socket: codex starts unchanged.
+CODEX_CONFIG='{"features":{}}' PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
+check "codex-network: no network_proxy in CODEX_CONFIG, no profile" "[ \"\$(cat '$T/wrapper-args')\" = app-server ]"
 
 # pi has no ACP path: engine-run exits 78 before it starts anything, and that is the final answer (no native run).
 printf -- '---\nname: echo\ndescription: test agent, pi\nharness: pi\n---\nYou echo.\n' > "$A/agent.md"
