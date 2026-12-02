@@ -251,7 +251,8 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         // Checked by their own handlers, or about no chat at all.
         "hello" | "projects" | "linkCode" | "scheduleMessages" | "startChat" | "callAccept" | "callDecline"
         | "callGreet" | "createBotInvite" | "revokeBotInvite" | "revokeBot" | "myBots" | "setBotLimits"
-        | "resolveCitation" | "myRooms" | "leaveRoom" | "memberFeed" | "agentCard" | "myUsage" => {}
+        | "resolveCitation" | "myRooms" | "leaveRoom" | "addRoomAgent" | "removeRoomAgent" | "memberFeed"
+        | "agentCard" | "myUsage" => {}
         // A card or message names its chat only through the entry.
         "respondPermission" | "react" | "editHandoff" | "keepConversation" => {
             let id = b["entryId"].as_str().unwrap_or_default();
@@ -267,7 +268,7 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
             if method == "respondPermission" {
                 let card = hub.store.card_by_entry(id).filter(|_| entry.kind == "permission");
                 return match card {
-                    Some(card) if crate::access::may_answer(Some(person), &card).await => Ok(()),
+                    Some(card) if crate::access::may_answer_in_room(hub, person, &card).await => Ok(()),
                     _ => Err(denied(crate::cards::NOT_YOURS)),
                 };
             }

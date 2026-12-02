@@ -91,6 +91,31 @@ pub async fn may_answer(viewer: Option<&str>, card: &Card) -> bool {
     card.answerable_by.as_deref() == Some(v) && member(v, &card.agent).await == Some(true)
 }
 
+/// The one tool a person may answer in a room turn they started: an agent's question to them. `ExitPlanMode` and every other
+/// tool stay the owner's.
+pub const ROOM_QUESTION: &str = "AskUserQuestion";
+
+/// [`may_answer`] for the guard, which also lets a person answer an agent's question in a room turn that is theirs: the card
+/// names them (it was stored for them when the turn's author asked), the tool is exactly [`ROOM_QUESTION`], the room's turn
+/// that asked is still running, and they still hold the agent there (given, or allowed in that room) and a seat in it. Asked
+/// again now, so taking the agent or the allow away takes the question back at once.
+pub async fn may_answer_in_room(hub: &Hub, viewer: &str, card: &Card) -> bool {
+    let room_card = card.tool == ROOM_QUESTION
+        && card.answerable_by.as_deref() == Some(viewer)
+        && crate::chat::room_turn::is_room_person(&card.person);
+    if !room_card {
+        return may_answer(Some(viewer), card).await;
+    }
+    let Some(entry) = card.entry_id.as_deref().and_then(|id| hub.store.entry(id)) else { return false };
+    let (Some(room), Some(actor)) = (entry.data["room"].as_str(), entry.data["actor"].as_str()) else { return false };
+    entry.data["waitingOn"] == viewer
+        && hub.room_turn_registered(actor)
+        && crate::chat::room_people::room_member_may(&hub.store, viewer, room).await
+        && crate::chat::room_access::standing(viewer, &card.agent, room)
+            .await
+            .is_some_and(crate::chat::room_access::Standing::may_run)
+}
+
 /// What the apps are told (`canAnswer`): [`may_answer`] without asking kith-auth, from the stored field alone.
 pub fn can_answer(viewer: Option<&str>, card: &Card) -> bool {
     viewer.is_none_or(|v| card.answerable_by.as_deref() == Some(v))

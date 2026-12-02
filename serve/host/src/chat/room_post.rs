@@ -67,7 +67,8 @@ pub fn seat_now(access: &dyn Authority, store: &Store, person: &str, ids: &[Stri
     }
     let (_, seat) = store.room_open_stay(room, ids)?;
     let agents = room_people::room_agents(store, room).ok()?;
-    agents.iter().all(|agent| access.granted(person, agent)).then_some(seat)
+    let any = agents.iter().any(|agent| access.granted(person, agent));
+    room_people::seated(store, ids, room, any).then_some(seat)
 }
 
 /// An entry's `data` cut to what a person is shown.
@@ -100,7 +101,7 @@ pub fn shown_entry(store: &Store, viewer: &str, seat: i64, e: &Value) -> Option<
     if let Some(o) = out.as_object_mut() {
         o.remove("topicId");
     }
-    out["data"] = if pointer { room_pointer::person_copy(&e["data"]) } else { shown_data(&e["data"], viewer) };
+    out["data"] = if pointer { room_pointer::person_copy(&e["data"], viewer) } else { shown_data(&e["data"], viewer) };
     Some(out)
 }
 
@@ -113,7 +114,7 @@ fn shown_entries(viewer: &str, entries: &[Entry]) -> Vec<Value> {
                 o.remove("topicId");
             }
             v["data"] = if room_pointer::is_pointer(&e.kind, &e.data) {
-                room_pointer::person_copy(&e.data)
+                room_pointer::person_copy(&e.data, viewer)
             } else {
                 shown_data(&e.data, viewer)
             };
@@ -246,7 +247,7 @@ pub async fn react(hub: &Hub, person: &str, b: &Value) -> Result<Value> {
     Ok(json!({"entry": shown_entries(person, &[e]).remove(0)}))
 }
 
-/// The rooms `person` is in right now (an open stay and every agent still granted), for `myRooms`. Agents come as names
+/// The rooms `person` is in right now (an open stay and at least one agent still granted), for `myRooms`. Agents come as names
 /// and as `agentList` `{id, name}`; `ownerName` is the owner's display name, left out when kith-auth has none.
 pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
     let mut out = vec![];

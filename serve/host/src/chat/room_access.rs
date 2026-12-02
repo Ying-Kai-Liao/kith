@@ -1,0 +1,169 @@
+//! What a person has of an agent in one group room (multi-agent people, host half): the agent given to them (`Given`), the
+//! agent the owner let them use in this room only (`Allowed`, the core's `people.roomGrant`), or nothing but the room's
+//! reader answer (`Reader`: seated, may not start a turn of it). The core is the truth for all three; the host keeps a
+//! plain list of the allows it made (`kv` key [`KEY`]) only so the owner can list them and take one back.
+//!
+//! A revoke or a removal needs nothing from here: the core refuses a revoked person before it looks at a grant, and the
+//! host drops her holds and allows first (`room_hold::drop_person`).
+
+use crate::api::roles;
+use crate::hub::Hub;
+use crate::store::Store;
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+
+/// The kv key of the list of room allows the host made.
+pub const KEY: &str = "room.allows";
+
+/// What a person may do with an agent in a room, from the best to the least.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Given,
+    Allowed,
+    Reader,
+}
+
+impl Standing {
+    /// Whether her own turn of the agent may start.
+    pub fn may_run(self) -> bool {
+        self != Self::Reader
+    }
+}
+
+/// The monthly dollars an allow carries when the owner has set none for her on the agent: small and fixed, never unlimited.
+pub const FALLBACK_BUDGET: f64 = 10.0;
+
+/// `person`'s standing for `agent` in `room`; `None` when they are refused (revoked, held, a bot, not asked in time) or
+/// the core is not the authority (kith-auth's file has no room rows, so only a given agent counts there).
+pub async fn standing(person: &str, agent: &str, room: &str) -> Option<Standing> {
+    if roles::may_use(person, agent).await {
+        return Some(Standing::Given);
+    }
+    if !crate::api::authority::switched_now() {
+        return None;
+    }
+    let params = json!({"person": person, "agent": agent, "room": room, "dies": true, "viaSwitch": true});
+    let said = crate::api::authority::owner_call("people.resolve", params, true).await.ok()?;
+    if said["allowed"] == true {
+        return Some(Standing::Allowed);
+    }
+    let held = said["held"].as_bool() != Some(false);
+    (said["room"]["reader"].is_object() && !held).then_some(Standing::Reader)
+}
+
+static LIST: Mutex<()> = Mutex::new(());
+
+fn read_list(store: &Store) -> Vec<Value> {
+    store.kv_get(KEY).and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()).unwrap_or_default()
+}
+
+/// The allows the host made, oldest first.
+pub fn list(store: &Store) -> Vec<Value> {
+    let _l = LIST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    read_list(store)
+}
+
+fn edit(store: &Store, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
+    let _l = LIST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut all = read_list(store);
+    change(&mut all);
+    store.kv_set(KEY, &serde_json::to_string(&all)?)
+}
+
+/// Whether the owner let a person (under any of `ids`) use an agent in `room`, from the host's own list of allows.
+pub fn has_allow(store: &Store, ids: &[String], room: &str) -> bool {
+    list(store).iter().any(|g| g["room"] == room && ids.iter().any(|id| g["person"] == id.as_str()))
+}
+
+/// What the owner set `person` as a monthly limit on `agent`, in dollars: theirs on the agent, else the fixed fallback.
+pub async fn budget_for(person: &str, agent: &str) -> f64 {
+    match crate::limits::members_of(agent).await {
+        Ok(answer) => answer["budgets"][person].as_f64().filter(|b| *b > 0.0).unwrap_or(FALLBACK_BUDGET),
+        Err(_) => FALLBACK_BUDGET,
+    }
+}
+
+fn valid(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
+}
+
+/// Lets `person` use `agent` in `room` (the core's `people.roomGrant`, owner only) with `budget` dollars a month. Needs the
+/// core as the authority: nothing else keeps a room grant.
+pub async fn allow(hub: &Hub, room: &str, person: &str, agent: &str, budget: f64) -> Result<()> {
+    if ![room, person, agent].iter().all(|s| valid(s)) {
+        bail!("That isn't a room, a person and an agent.");
+    }
+    if !crate::api::authority::switched_now() {
+        bail!(
+            "Letting someone use an agent in one room needs the Kith core as the authority; it isn't on this computer yet."
+        );
+    }
+    let params =
+        json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
+    crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    edit(&hub.store, |all| {
+        all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
+        all.push(
+            json!({"room": room, "person": person, "agent": agent, "budget": budget, "at": crate::store::now_ms()}),
+        );
+    })
+}
+
+/// Takes the allow back in the core, then forgets it here. A missing one changes nothing.
+pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Result<bool> {
+    if !crate::api::authority::switched_now() {
+        bail!("Room allows live in the Kith core, which isn't the authority on this computer yet.");
+    }
+    let params = json!({"agent": agent, "person": person, "room": room, "remove": true, "viaSwitch": true});
+    crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    let mut had = false;
+    edit(&hub.store, |all| {
+        let before = all.len();
+        all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
+        had = all.len() != before;
+    })?;
+    Ok(had)
+}
+
+/// The allows of `person` (under any of `ids`) are forgotten here; the core forgets them on a removal itself and keeps them
+/// across a revoke.
+pub fn forget_person(store: &Store, ids: &[String]) {
+    let _ = edit(store, |all| all.retain(|g| !ids.iter().any(|id| g["person"] == id.as_str())));
+}
+
+/// `keep` or `drop` for `agent`, or the new value when `value` is given (the core's `people.agentGroups`, owner only).
+pub async fn agent_group(agent: &str, value: Option<&str>) -> Result<String> {
+    if !valid(agent) || value.is_some_and(|v| !matches!(v, "keep" | "drop")) {
+        bail!("An agent's group setting is keep or drop.");
+    }
+    if !crate::api::authority::switched_now() {
+        bail!("The group setting lives in the Kith core, which isn't the authority on this computer yet.");
+    }
+    let mut params = json!({"agent": agent, "viaSwitch": true});
+    if let Some(v) = value {
+        params["value"] = v.into();
+    }
+    let said = crate::api::authority::owner_call("people.agentGroups", params, value.is_none()).await?;
+    Ok(said["value"].as_str().unwrap_or("keep").to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_reader_may_not_run() {
+        assert!(Standing::Given.may_run() && Standing::Allowed.may_run() && !Standing::Reader.may_run());
+    }
+
+    #[test]
+    fn the_list_edits_and_forgets_a_person_under_any_id() {
+        let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        edit(&s, |a| a.push(json!({"room": "r", "person": "jas", "agent": "coder"}))).unwrap();
+        edit(&s, |a| a.push(json!({"room": "r", "person": "ann", "agent": "coder"}))).unwrap();
+        assert_eq!(list(&s).len(), 2);
+        forget_person(&s, &["was-jas".to_owned(), "jas".to_owned()]);
+        assert_eq!(list(&s), vec![json!({"room": "r", "person": "ann", "agent": "coder"})]);
+    }
+}

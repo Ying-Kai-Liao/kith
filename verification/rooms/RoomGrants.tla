@@ -5,7 +5,7 @@
 \* the room grants `room_grants {agent: {room: {person}}}` (one agent, one room here, so a set of people), the agent's
 \* group setting `agent_groups` (keep, the default, or drop), revoke and undo, a rename, and who sits in the room.
 \*
-\* The code it stands for (at 6569be3be):
+\* The code it stands for (at cc432094c):
 \*   Answer   access/rules/room.rs resolve_room: resolve first (a revoked, held, bot or unknown person keeps its refusal
 \*            before any grant row is read); not on the agent + a grant -> allowed as the reader; not on the agent, no
 \*            grant -> refused, with room.reader and room.drop for the launch.
@@ -15,7 +15,8 @@
 \*   Launch   launch/room.rs launch_answer + room_grant_in: the author must be in the basis; any refusal refuses the
 \*            launch; no row left -> owner_basis (acceptEdits, trusted, nothing read beyond the box, no env/jobs/doors);
 \*            the meet (rank min, trusted/jobs/doors/beyond AND, env always empty); a Skip clears jobs and doors.
-\*   Rooms    authority/rooms.rs: room_grant/--rm, agent_groups; rename moves a grant; a suspension writes no grant row.
+\*   Rooms    authority/rooms.rs: room_grant/--rm, agent_groups; a grant is kept under the first id (first_id), so a
+\*            rename moves nothing; a suspension writes no grant row.
 \*
 \* Ids. The host keys a person's stay, and so KITH_ROOM_MEMBERS and KITH_ROOM_AUTHOR, under their FIRST id (R-rename,
 \* Held::first, which a rename never moves); `resolve` answers with the CURRENT id (canonical). The model gives each
@@ -124,7 +125,7 @@ Ungrant(p) == /\ p \in granted /\ granted' = granted \ {p}
 \* people.agentGroups keep|drop.
 SetDrop(v) == /\ drop # v /\ drop' = v
               /\ Touch /\ UNCHANGED <<row, inroom, granted, revoked, renamed, snap>>
-\* A rename moves the grant with the person (rooms.rs rename); the stay keeps the first id.
+\* A rename: the grant and the stay are both kept under the first id, so neither moves.
 Rename(p) == /\ Renames /\ ~renamed[p] /\ renamed' = [renamed EXCEPT ![p] = TRUE]
              /\ Touch /\ UNCHANGED <<row, inroom, granted, drop, revoked, snap>>
 \* A suspension is one fact on the person: no grant row is touched (revokedeletes: the grant is dropped with it).

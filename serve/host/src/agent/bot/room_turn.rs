@@ -86,8 +86,16 @@ impl Actor {
                 return Err("this row has no kith agent behind it");
             };
             self.hub.room_turn_begins(&self.rt, &now.people);
+            // The author holds the agent (given, or allowed in this room); everyone else only has to be seated: an agent
+            // somebody was not given is met as its reader, and the launch narrows by them as the agent's setting says.
             for person in &now.people {
-                if !crate::api::roles::may_use(person, &agent).await {
+                let standing = crate::chat::room_access::standing(person, &agent, room).await;
+                let ok = if *person == turn.author {
+                    standing.is_some_and(crate::chat::room_access::Standing::may_run)
+                } else {
+                    standing.is_some()
+                };
+                if !ok {
                     self.hub.room_turn_ends(&self.rt);
                     return Err("somebody in the room may not use this agent any more");
                 }
@@ -118,7 +126,14 @@ impl Actor {
     /// was there to close), the pointer closes at once.
     pub(super) fn add_room_pointer(&self, card: &Entry) {
         let turn = self.turn.unwrap_or_else(|| self.hub.store.max_turn(&self.home.chat));
-        if self.add(EntryKind::Notice, turn, room_pointer::data_for(&card.id, &self.cfg.name)).is_none() {
+        let on = card.data["waitingOn"].as_str().unwrap_or("owner");
+        let ask = if on == "owner" {
+            Value::Null
+        } else {
+            serde_json::json!({"title": card.data["title"], "options": card.data["options"], "input": card.data["input"]})
+        };
+        let data = room_pointer::data_waiting(&card.id, &self.cfg.name, on, card.data["ownerName"].as_str(), &ask);
+        if self.add(EntryKind::Notice, turn, data).is_none() {
             return;
         }
         if let Some(now) = self.hub.store.entry(&card.id).filter(|c| c.data["status"] != "pending") {

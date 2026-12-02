@@ -295,6 +295,20 @@ impl Actor {
         }
         let raw = &tool["rawInput"];
         let tool_name = crate::cards::edge::acp_tool(tool, &title).to_owned();
+        // A question the agent asks in a turn a person started is that person's to answer (and the owner may too): only the
+        // tool named exactly AskUserQuestion, and only when they hold the agent here. Everything else stays the owner's.
+        let mut asked_of = None;
+        if engine_tool_name(tool) == Some("AskUserQuestion")
+            && let Some((_, agent)) = &whose
+            && let Some(author) = self.active_group.as_ref().map(|g| g.author.clone()).filter(|a| a != "owner")
+            && self.is_room_actor()
+            && crate::chat::room_access::standing(&author, agent, &self.lane.chat)
+                .await
+                .is_some_and(crate::chat::room_access::Standing::may_run)
+        {
+            answerable_by = Some(author.clone());
+            asked_of = Some(author);
+        }
         // A host or a helper the owner is asked about can be kept: "Always for <person>", or the job that holds it.
         let mut kept = None;
         if let (Some((person, agent)), None) = (&whose, &answerable_by)
@@ -369,6 +383,15 @@ impl Actor {
                 ),
                 None => Some(crate::api::roles::owner_name(agent).await.unwrap_or_else(|| "the owner".into())),
             };
+        }
+        // A room's pointer says who the card waits on, and the one it waits on gets what it asks.
+        if self.is_room_actor() {
+            data["waitingOn"] = asked_of.clone().unwrap_or_else(|| "owner".to_owned()).into();
+            match (&asked_of, &waiting_for) {
+                (None, Some(owner)) => data["ownerName"] = owner.clone().into(),
+                (Some(_), _) => data["input"] = raw.clone(),
+                _ => {}
+            }
         }
         let in_turn = self.turn.is_some();
         let turn = self.turn.unwrap_or_else(|| self.hub.store.max_turn(&self.lane.chat));

@@ -98,6 +98,8 @@ mod member_reads_tests;
 mod roles_props;
 #[cfg(test)]
 mod roles_tests;
+#[cfg(test)]
+mod room_hold_tests;
 mod room_member;
 #[cfg(test)]
 mod room_member_tests;

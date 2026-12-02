@@ -270,9 +270,7 @@ async fn an_agent_taken_from_a_person_closes_the_room_for_them_but_they_can_stil
     let joined = add(&r, &room).await;
     stamped(&r, &room, EntryKind::User, "seen", joined);
     assert_eq!(texts(&r, &phone, &room).await, ["seen"]);
-    call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {"house": "member"}}))
-        .await
-        .unwrap();
+    call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {}})).await.unwrap();
     assert!(denied(&call(&r, &phone, "history", json!({"botId": room})).await.unwrap_err()));
     assert!(denied(&call(&r, &phone, "send", json!({"botId": room, "text": "hi"})).await.unwrap_err()));
     assert_eq!(call(&r, &phone, "myRooms", json!({})).await.unwrap(), json!({"rooms": []}));
