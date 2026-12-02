@@ -65,7 +65,8 @@ fn add_host_preview(said: &mut Value, params: &Value, db: &Path) {
     // Any seq above the host's cursor: the preview applies the record the real run will write.
     let rec =
         RenameRec { seq: i64::MAX, old: old.to_owned(), new: new.to_owned(), hand_moved: said["handMoved"] == true };
-    let dir = std::env::temp_dir().join("kith-rename-preview");
+    // Beside serve.db, not in the shared temp folder: the copy holds token hashes and device keys.
+    let dir = db.parent().map_or_else(|| PathBuf::from("rename-preview"), |d| d.join("rename-preview"));
     match Store::preview_agent_rename_at(db, &rec, None, &dir) {
         Ok(Outcome::Applied(a)) => {
             said["host"] = json!({

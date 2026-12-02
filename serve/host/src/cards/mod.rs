@@ -786,6 +786,15 @@ pub fn withdraw_person(hub: &Hub, person: &str, agent: Option<&str>) {
     }
 }
 
+/// Cards an agent rename withdrew in its own transaction (leftovers of an earlier agent of the new name): the waiting call
+/// is told no and the permission entry closes, as for a person's lost access.
+pub fn withdrawn(hub: &Hub, ids: &[String]) {
+    for card in ids.iter().filter_map(|id| hub.store.card(id)) {
+        deliver(&card.id, &Verdict::Deny("That access was withdrawn.".into()));
+        close_entry(hub, &card, "cancelled");
+    }
+}
+
 /// `kith ask` runs ended (Stop, a revoke, a timeout, the end of a chain): the open cards they parked on are withdrawn, and a
 /// waiting call is told so. The ask is gone, so nobody is told of an answer (no `tell_asker`). A secret card being written
 /// is left to its own steps (see `delivered`).
@@ -923,23 +932,37 @@ pub(crate) async fn authority_stamp() -> Option<AuthStamp> {
     }
 }
 
+/// Spawns the roster sync when the core holds a `done` rename record above this host's cursor (a `moving` one waits).
+fn follow_renames_if_done(hub: &Arc<Hub>) {
+    // One at a time: a record that has to wait (a turn in flight) must not stack a sync on every 3 s tick.
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let hub = hub.clone();
+    tokio::spawn(async move {
+        let pending = hub
+            .renames_after_cursor()
+            .await
+            .is_some_and(|records| records.iter().any(|r| crate::store::RenameRec::done_from(r).is_some()));
+        if pending && let Err(error) = hub.sync_hq_bots().await {
+            tracing::info!(error = format!("{error:#}"), "hq bots not synced after a rename");
+        }
+        RUNNING.store(false, std::sync::atomic::Ordering::Release);
+    });
+}
+
 /// One tick of the poll: re-derives who answers each card when authority changed since `seen`. True when it did.
 pub(crate) async fn poll_authority(hub: &Arc<Hub>, seen: &mut Option<AuthStamp>) -> bool {
     let Some(now) = authority_stamp().await else { return false };
+    // A rename the core marked `done` (P2, after the folders moved) does not move the authority digest, so the cursor is
+    // read on every tick, changed or not: the host follows within one poll, not at the next 5-minute sync.
+    follow_renames_if_done(hub);
     if seen.as_ref() == Some(&now) {
         return false;
     }
     *seen = Some(now);
     crate::access::rederive(hub).await;
-    // A rename of an agent is a change of authority: the host's bots follow it (sync takes it from the cursor).
-    if hub.renames_after_cursor().await.is_some_and(|records| !records.is_empty()) {
-        let hub = hub.clone();
-        tokio::spawn(async move {
-            if let Err(error) = hub.sync_hq_bots().await {
-                tracing::info!(error = format!("{error:#}"), "hq bots not synced after a rename");
-            }
-        });
-    }
     true
 }
 

@@ -116,6 +116,8 @@ fn kais_bots_move_and_the_fresh_owner_bot_folds_into_the_old_one() {
     let s = kai();
     let aside_before = aside_ids(&s, OWNER_FRESH);
     assert_eq!(aside_before, ["fresh-aside"], "the fixture has an aside line");
+    // An app that had caught up to here asks for what is newer than this.
+    let cursor: i64 = rows(&s, "SELECT CAST(MAX(rev) AS TEXT) FROM entries")[0].parse().unwrap();
     let done = applied(s.apply_agent_rename(&rec(true), Some(&homes()), &never_busy).unwrap());
 
     // The old ids are on the new name, folder and name follow, and the principal never changes.
@@ -131,6 +133,11 @@ fn kais_bots_move_and_the_fresh_owner_bot_folds_into_the_old_one() {
     let on_old = rows(&s, &format!("SELECT id FROM entries WHERE bot_id = '{OWNER_OLD}' ORDER BY id"));
     assert_eq!(on_old, ["fresh-1", "fresh-aside", "fresh-reply", "fresh-root", "old-1"]);
     assert_eq!(aside_ids(&s, OWNER_OLD), aside_before, "aside rows stay aside, never recomputed");
+    let seen: Vec<String> =
+        s.entries_since(cursor, 100).unwrap().into_iter().map(|e| format!("{}@{}", e.id, e.bot_id)).collect();
+    for id in ["fresh-1", "fresh-aside", "fresh-reply", "fresh-root"] {
+        assert!(seen.contains(&format!("{id}@{OWNER_OLD}")), "{id} reaches an app that caught up before: {seen:?}");
+    }
     assert_eq!(rows(&s, &format!("SELECT id FROM entries WHERE bot_id = '{OWNER_FRESH}'")).len(), 0);
     let moved_lane = crate::store::lane_key("session", OWNER_OLD, &Lane::in_thread(OWNER_OLD, "fresh-root"));
     assert_eq!(s.kv_get(&moved_lane).as_deref(), Some("thread-session"));
@@ -334,6 +341,20 @@ fn a_dry_run_on_a_copy_changes_nothing_in_the_original() {
     assert_eq!(rows(&s, "SELECT person_id || agents FROM people ORDER BY person_id"), before);
     assert_eq!(s.renames_seen(), 0);
     assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "the copy is gone");
+}
+
+#[test]
+fn a_preview_copy_a_killed_run_left_is_removed_by_the_next_one() {
+    let s = tables();
+    let dir = std::env::temp_dir().join(format!("kith-rename-stale-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stale = dir.join("preview-left-behind.db");
+    std::fs::write(&stale, b"a copy").unwrap();
+    let other = dir.join("keep-me.txt");
+    std::fs::write(&other, b"not ours").unwrap();
+    s.preview_agent_rename(&rec(false), None, &dir).unwrap();
+    assert!(!stale.exists(), "the stale copy is gone");
+    assert!(other.exists(), "nothing else is touched");
 }
 
 #[test]

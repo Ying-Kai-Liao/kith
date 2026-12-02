@@ -95,6 +95,7 @@ impl Hub {
     /// After the commit: the actors learn the new config, the warm processes of the moved bots end (they hold the old
     /// folder), and the apps see the rows.
     async fn after_rename(&self, done: &crate::store::Applied) {
+        crate::cards::withdrawn(self, &done.withdrawn_cards);
         let touched: Vec<&String> = done
             .moved
             .iter()

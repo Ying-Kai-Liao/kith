@@ -74,6 +74,8 @@ pub struct Applied {
     pub rekeyed: Vec<(String, usize)>,
     /// What `new` held that was dropped or lost a collision, one line each.
     pub dropped: Vec<String>,
+    /// Open cards of an earlier agent of the new name that this apply withdrew (the hub closes their entries).
+    pub withdrawn_cards: Vec<String>,
 }
 
 impl Applied {
@@ -221,17 +223,51 @@ impl Store {
     }
 }
 
-fn preview(c: &Connection, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
-    std::fs::create_dir_all(dir)?;
-    let copy = dir.join(format!("preview-{}.db", uuid::Uuid::new_v4()));
-    let outcome = (|| {
-        c.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])?;
-        Store::open(&copy)?.apply_agent_rename(rec, homes, &|_| false)
-    })();
-    for suffix in ["", "-wal", "-shm"] {
-        drop(std::fs::remove_file(format!("{}{suffix}", copy.display())));
+/// The preview's copy of serve.db. It holds token hashes and device keys, so it lives in a folder only the user can open,
+/// is made readable by the user alone, and goes when this drops. A copy a killed run left is removed by the next one.
+struct Copy(PathBuf);
+
+impl Copy {
+    const STEM: &'static str = "preview-";
+
+    fn make(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        for stale in std::fs::read_dir(dir)?.flatten() {
+            if stale.file_name().to_string_lossy().starts_with(Self::STEM) {
+                drop(std::fs::remove_file(stale.path()));
+            }
+        }
+        Ok(Self(dir.join(format!("{}{}.db", Self::STEM, uuid::Uuid::new_v4()))))
     }
-    outcome
+
+    fn lock_down(&self) -> Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm"] {
+            drop(std::fs::remove_file(format!("{}{suffix}", self.0.display())));
+        }
+    }
+}
+
+fn preview(c: &Connection, rec: &RenameRec, homes: Option<&Homes>, dir: &Path) -> Result<Outcome> {
+    let copy = Copy::make(dir)?;
+    c.execute("VACUUM INTO ?1", [copy.0.to_string_lossy().as_ref()])?;
+    copy.lock_down()?;
+    Store::open(&copy.0)?.apply_agent_rename(rec, homes, &|_| false)
 }
 
 /// `(fresh, into)`: per principal, the live bots already on the new name and the old bot each folds into.
@@ -266,7 +302,17 @@ fn merges_of(rec: &RenameRec, rows: &BTreeMap<String, BotRow>, moving: &[String]
 /// its threads' lane state, engines and topics follow. Its main chat's session stays on it: two main sessions can't be
 /// joined, so the old one wins. Returns how many entries moved.
 fn fold(tx: &Connection, fresh: &str, into: &str) -> Result<usize> {
-    let n = tx.execute("UPDATE entries SET bot_id = ?1 WHERE bot_id = ?2", params![into, fresh])?;
+    // Each moved entry gets a new rev: an app catches up on `rev > cursor`, so a kept rev would drop them from the folded
+    // bot's chat and never show them under the old one until a full reload.
+    let ids: Vec<String> = tx
+        .prepare("SELECT id FROM entries WHERE bot_id = ?1 ORDER BY seq")?
+        .query_map([fresh], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        let rev = next_rev(tx)?;
+        tx.execute("UPDATE entries SET bot_id = ?1, rev = ?2 WHERE id = ?3", params![into, rev, id])?;
+    }
+    let n = ids.len();
     tx.execute(
         "UPDATE bots SET read_rev = MAX(read_rev, (SELECT read_rev FROM bots WHERE id = ?2)) WHERE id = ?1",
         params![into, fresh],
@@ -410,13 +456,19 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
     let now = now_ms();
     if !rec.hand_moved {
         // Leftovers of an earlier agent of the name: nothing of theirs may act for the renamed one.
-        let n = tx.execute(
-            "UPDATE cards SET state = 'withdrawn' WHERE agent = ?1 AND state IN ('pending','live','parked')",
-            [new],
-        )?;
-        if n > 0 {
-            done.dropped.push(format!("{n} open card(s) of an earlier {new}"));
+        // The state changes here, in the transaction; the permission entries and any waiting call are closed by the hub
+        // after the commit (`cards::withdrawn`), from these ids.
+        let open = tx
+            .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked')")?
+            .query_map([new], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in &open {
+            tx.execute("UPDATE cards SET state = 'withdrawn' WHERE id = ?1", [id])?;
         }
+        if !open.is_empty() {
+            done.dropped.push(format!("{} open card(s) of an earlier {new}", open.len()));
+        }
+        done.withdrawn_cards = open;
         let n = tx.execute(
             "UPDATE session_grants SET state = 'ended', end_reason = 'renamed', ended_at = ?2 WHERE agent = ?1 AND state = 'live'",
             params![new, now],
