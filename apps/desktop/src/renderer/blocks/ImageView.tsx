@@ -10,30 +10,30 @@ export function ImageView({ block, host }: { block: Of<'image'>; host: BlockHost
   const ratio = block.ratio ?? 'wide'
   const play = (
     <>
-      <span className="kb-play" aria-hidden>
+      <span className="blk-play" aria-hidden>
         <BlockMark mark="play" size={16} fill />
       </span>
-      {block.seconds ? <span className="kb-duration">{fmtDuration(block.seconds)}</span> : null}
+      {block.seconds ? <span className="blk-duration">{fmtDuration(block.seconds)}</span> : null}
     </>
   )
   return (
-    <figure className="kb-image">
-      <div className={`kb-image-frame kb-ratio-${ratio}`}>
+    <figure className="blk-image">
+      <div className={`blk-image-frame blk-ratio-${ratio}`}>
         {src && !failed ? (
           <img src={src} alt={block.alt} draggable={false} onError={() => setFailed(true)} />
         ) : (
-          <div className="kb-image-missing" role="img" aria-label={block.alt}>
+          <div className="blk-image-missing" role="img" aria-label={block.alt}>
             <BlockIcon name="photo" size={22} />
             <span>{block.alt}</span>
           </div>
         )}
         {block.video ? (
           host.onOpen ? (
-            <button className="kb-video" aria-label={`Play video, ${block.alt}`} onClick={() => host.onOpen?.({ to: 'file', ref: block.file })}>
+            <button className="blk-video" aria-label={`Play video, ${block.alt}`} onClick={() => host.onOpen?.({ to: 'file', ref: block.file })}>
               {play}
             </button>
           ) : (
-            <span className="kb-video">{play}</span>
+            <span className="blk-video">{play}</span>
           )
         ) : null}
       </div>

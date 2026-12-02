@@ -13,9 +13,9 @@ const time = (ms: number | null | undefined) => (ms == null ? '' : new Date(ms).
 export function FoldedPill({ kind, children, at }: { kind: 'answered' | 'expired'; children: ReactNode; at?: number | null }) {
   const t = time(at)
   return (
-    <div className="kb-pill" role="status">
+    <div className="blk-pill" role="status">
       {kind === 'answered' ? (
-        <span className="kb-pill-check">
+        <span className="blk-pill-check">
           <BlockMark mark="check" size={12} />
         </span>
       ) : null}
@@ -36,15 +36,15 @@ export function AskSurface({ block, host, heading, children }: { block: DecodedB
   const pair = placed?.color ? pairOf(placed.color) : NEUTRAL_PAIR
   const face = faceOf(block.agent, host.resolveAgent)
   return (
-    <section className="kc-decision asking kb-ask" style={{ ...pairStyle(pair) } as CSSProperties} aria-label={heading || undefined}>
+    <section className="kc-decision asking blk-ask" style={{ ...pairStyle(pair) } as CSSProperties} aria-label={heading || undefined}>
       {heading ? (
-        <div className="kb-ask-head">
+        <div className="blk-ask-head">
           {face ? (
-            <span className="kb-ask-face">
+            <span className="blk-ask-face">
               <LiveBot face={face.face} color={face.color ?? ''} size={22} id={block.agent ?? ''} animated={false} />
             </span>
           ) : null}
-          <span className="kb-ask-title">{heading}</span>
+          <span className="blk-ask-title">{heading}</span>
         </div>
       ) : null}
       {children}

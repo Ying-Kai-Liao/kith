@@ -54,9 +54,9 @@ export function Block({ block, ...host }: BlockProps) {
     setSeen({ sig, gen })
   }
   // Two names for the same animation, so a change restarts it without remounting (a form half filled keeps its state).
-  const fade = gen === 0 ? '' : gen % 2 ? ' kb-fade-a' : ' kb-fade-b'
+  const fade = gen === 0 ? '' : gen % 2 ? ' blk-fade-a' : ' blk-fade-b'
   return (
-    <div className={`kb kb-place-${host.place}${host.large ? ' kb-large' : ''}${fade}`} data-block={block.type === 'unknown' ? 'unknown' : block.type}>
+    <div className={`blk blk-place-${host.place}${host.large ? ' blk-large' : ''}${fade}`} data-block={block.type === 'unknown' ? 'unknown' : block.type}>
       <Body block={block} host={host} />
     </div>
   )

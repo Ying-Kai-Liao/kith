@@ -5,13 +5,13 @@ import type { Of } from './types.ts'
 export function ProgressView({ block }: { block: Of<'progress'> }) {
   const text = progressText(block.done, block.total, block.unit)
   return (
-    <div className="kb-progress">
-      <div className="kb-progress-line">
-        <span className="kb-progress-label">{block.label}</span>
-        <span className="kb-progress-count">{text}</span>
+    <div className="blk-progress">
+      <div className="blk-progress-line">
+        <span className="blk-progress-label">{block.label}</span>
+        <span className="blk-progress-count">{text}</span>
       </div>
       <div
-        className="kb-progress-track"
+        className="blk-progress-track"
         role="progressbar"
         aria-label={block.label}
         aria-valuemin={0}
@@ -19,7 +19,7 @@ export function ProgressView({ block }: { block: Of<'progress'> }) {
         aria-valuemax={block.total}
         aria-valuetext={text}
       >
-        <div className="kb-progress-bar" style={{ width: `${progressFraction(block.done, block.total) * 100}%` }} />
+        <div className="blk-progress-bar" style={{ width: `${progressFraction(block.done, block.total) * 100}%` }} />
       </div>
     </div>
   )

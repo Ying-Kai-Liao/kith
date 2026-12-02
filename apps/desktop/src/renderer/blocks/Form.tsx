@@ -7,10 +7,10 @@ import type { BlockHost, Of } from './types.ts'
 function Control({ field, id, value, set }: { field: Received<Field>; id: string; value: string; set: (v: string) => void }) {
   switch (field.kind) {
     case 'toggle':
-      return <input id={id} type="checkbox" role="switch" className="kb-switch" checked={value === 'true'} onChange={(e) => set(e.target.checked ? 'true' : 'false')} />
+      return <input id={id} type="checkbox" role="switch" className="blk-switch" checked={value === 'true'} onChange={(e) => set(e.target.checked ? 'true' : 'false')} />
     case 'pickOne':
       return (
-        <select id={id} className="kb-input" value={value} onChange={(e) => set(e.target.value)}>
+        <select id={id} className="blk-input" value={value} onChange={(e) => set(e.target.value)}>
           {value === '' ? <option value="" /> : null}
           {(field.options ?? []).map((o) => (
             <option key={o.id} value={o.id}>
@@ -20,15 +20,15 @@ function Control({ field, id, value, set }: { field: Received<Field>; id: string
         </select>
       )
     case 'date':
-      return <input id={id} type="date" className="kb-input" value={value} onChange={(e) => set(e.target.value)} />
+      return <input id={id} type="date" className="blk-input" value={value} onChange={(e) => set(e.target.value)} />
     case 'time':
-      return <input id={id} type="time" className="kb-input" value={value} onChange={(e) => set(e.target.value)} />
+      return <input id={id} type="time" className="blk-input" value={value} onChange={(e) => set(e.target.value)} />
     case 'number':
       // A decimal string, so not type=number (it would hand back "1e3" or drop a trailing dot).
-      return <input id={id} type="text" inputMode="decimal" className="kb-input" value={value} onChange={(e) => set(e.target.value)} />
+      return <input id={id} type="text" inputMode="decimal" className="blk-input" value={value} onChange={(e) => set(e.target.value)} />
     default:
       // Never a password field: a secret goes only through the host's Key card.
-      return <input id={id} type="text" autoComplete="off" className="kb-input" value={value} onChange={(e) => set(e.target.value)} />
+      return <input id={id} type="text" autoComplete="off" className="blk-input" value={value} onChange={(e) => set(e.target.value)} />
   }
 }
 
@@ -57,19 +57,19 @@ export function FormView({ block, host }: { block: Of<'form'>; host: BlockHost }
           if (!missingRequired(block.fields, values)) send()
         }}
       >
-        <div className="kb-form-group">
+        <div className="blk-form-group">
           {block.fields.map((f) => (
-            <div key={f.id} className="kb-form-row">
+            <div key={f.id} className="blk-form-row">
               <label htmlFor={`${uid}-${f.id}`}>{f.label}</label>
               <Control field={f} id={`${uid}-${f.id}`} value={values[f.id] ?? ''} set={(v) => setValues((s) => ({ ...s, [f.id]: v }))} />
             </div>
           ))}
         </div>
-        <div className="kb-buttons">
-          <button type="submit" className="kb-submit" disabled={missingRequired(block.fields, values)}>
+        <div className="blk-buttons">
+          <button type="submit" className="blk-submit" disabled={missingRequired(block.fields, values)}>
             {block.submit}
           </button>
-          <button type="button" className="kb-decline" onClick={() => host.onDecline?.()}>
+          <button type="button" className="blk-decline" onClick={() => host.onDecline?.()}>
             Not now
           </button>
         </div>

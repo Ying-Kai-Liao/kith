@@ -18,7 +18,7 @@ export function TextView({ block }: { block: Of<'text'> }) {
   const { shown, hidden } = foldText(block.md)
   const parts = parseMd(open ? block.md : shown)
   return (
-    <div className={`kb-text ${block.style === 'note' ? 'kb-note' : 'kb-body'}`}>
+    <div className={`blk-text ${block.style === 'note' ? 'blk-note' : 'blk-body'}`}>
       {parts.map((p, i) =>
         p.kind === 'p' ? (
           <p key={i}>
@@ -35,7 +35,7 @@ export function TextView({ block }: { block: Of<'text'> }) {
         ),
       )}
       {hidden > 0 ? (
-        <button className="kb-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button className="blk-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Show less' : `more · ${hidden} ${hidden === 1 ? 'line' : 'lines'}`}
         </button>
       ) : null}
@@ -45,5 +45,5 @@ export function TextView({ block }: { block: Of<'text'> }) {
 
 /** A block this app can't draw, or one that failed its checks: its fallback as body text, with no warning. */
 export function FallbackView({ text }: { text: string }) {
-  return text ? <p className="kb-text kb-body kb-fallback">{text}</p> : null
+  return text ? <p className="blk-text blk-body blk-fallback">{text}</p> : null
 }

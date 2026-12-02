@@ -27,11 +27,11 @@ export function LinkView({ block, host }: { block: Of<'link'>; host: BlockHost }
   const label = block.label || (block.to === 'url' ? domainOf(block.href) : '') || block.ref || ''
 
   const wrap = (cls: string, inner: ReactNode) => {
-    if (!ok) return <span className={`${cls} kb-link-plain`}>{inner}</span>
+    if (!ok) return <span className={`${cls} blk-link-plain`}>{inner}</span>
     if (block.to === 'url') {
       return (
         <a
-          className={`${cls} kb-press`}
+          className={`${cls} blk-press`}
           href={safeHref(block.href)}
           target="_blank"
           rel="noopener noreferrer"
@@ -47,7 +47,7 @@ export function LinkView({ block, host }: { block: Of<'link'>; host: BlockHost }
       )
     }
     return (
-      <button className={`${cls} kb-press`} role="link" onClick={() => host.onOpen?.(target)}>
+      <button className={`${cls} blk-press`} role="link" onClick={() => host.onOpen?.(target)}>
         {inner}
       </button>
     )
@@ -56,9 +56,9 @@ export function LinkView({ block, host }: { block: Of<'link'>; host: BlockHost }
   if (!isRow) {
     const icon = CHIP_ICON[block.to as keyof typeof CHIP_ICON]
     return (
-      <div className="kb-link-wrap">
+      <div className="blk-link-wrap">
         {wrap(
-          'kb-chip',
+          'blk-chip',
           <>
             {icon ? <BlockIcon name={icon} size={13} /> : null}
             <span>{ok ? <Named label={label} /> : label}</span>
@@ -69,14 +69,14 @@ export function LinkView({ block, host }: { block: Of<'link'>; host: BlockHost }
   }
   const thumb = block.thumb ? host.resolveFile?.(block.thumb) : undefined
   return (
-    <div className="kb-link-wrap">
+    <div className="blk-link-wrap">
       {wrap(
-        'kb-link-row',
+        'blk-link-row',
         <>
-          {thumb ? <img className="kb-link-thumb" src={thumb} alt="" draggable={false} /> : <span className="kb-link-thumb kb-tile">{<BlockIcon name="doc" size={18} />}</span>}
-          <span className="kb-link-text">
-            <span className="kb-link-title">{label}</span>
-            {block.to === 'url' && domainOf(block.href) ? <span className="kb-link-domain">{domainOf(block.href)}</span> : null}
+          {thumb ? <img className="blk-link-thumb" src={thumb} alt="" draggable={false} /> : <span className="blk-link-thumb blk-tile">{<BlockIcon name="doc" size={18} />}</span>}
+          <span className="blk-link-text">
+            <span className="blk-link-title">{label}</span>
+            {block.to === 'url' && domainOf(block.href) ? <span className="blk-link-domain">{domainOf(block.href)}</span> : null}
           </span>
           {ok ? <BlockMark mark="up" size={11} /> : null}
         </>,

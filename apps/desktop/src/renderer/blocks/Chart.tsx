@@ -8,7 +8,7 @@ function ChartTable({ block }: { block: Chart }) {
   const names = block.series.map((s, i) => s.name || `Series ${i + 1}`)
   const xs = block.series[0]?.points.map((p) => p.x) ?? []
   return (
-    <table className="kb-chart-table">
+    <table className="blk-chart-table">
       <caption>{block.alt}</caption>
       <thead>
         <tr>
@@ -38,14 +38,14 @@ function Bars({ block }: { block: Chart }) {
   const points = block.series[0]?.points ?? []
   const max = Math.max(1, ...points.map((p) => p.y))
   return (
-    <div className="kb-bars" aria-hidden>
+    <div className="blk-bars" aria-hidden>
       {points.map((p, i) => (
-        <div key={i} className="kb-bar-row">
-          <span className="kb-bar-label">{p.x}</span>
-          <span className="kb-bar-track">
-            <span className="kb-bar-fill" style={{ width: `${Math.max(0, p.y / max) * 100}%` }} />
+        <div key={i} className="blk-bar-row">
+          <span className="blk-bar-label">{p.x}</span>
+          <span className="blk-bar-track">
+            <span className="blk-bar-fill" style={{ width: `${Math.max(0, p.y / max) * 100}%` }} />
           </span>
-          <span className="kb-bar-value">{fmtY(p.y, block.decimals, block.prefix, block.suffix)}</span>
+          <span className="blk-bar-value">{fmtY(p.y, block.decimals, block.prefix, block.suffix)}</span>
         </div>
       ))}
     </div>
@@ -65,16 +65,16 @@ function Line({ block }: { block: Chart }) {
   // About five axis labels, never one per point.
   const every = Math.max(1, Math.ceil(first.length / 5))
   return (
-    <div className="kb-line" aria-hidden>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="kb-line-plot">
-        <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} className="kb-line-base" vectorEffect="non-scaling-stroke" />
+    <div className="blk-line" aria-hidden>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="blk-line-plot">
+        <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} className="blk-line-base" vectorEffect="non-scaling-stroke" />
         {block.series.slice(0, 2).map((s, i) => {
           const n = s.points.length
           const pts = s.points.map((p, j) => `${((n < 2 ? 0 : j / (n - 1)) * W).toFixed(1)},${(H - PAD - ((p.y - lo) / span) * (H - 2 * PAD)).toFixed(1)}`).join(' ')
-          return <polyline key={i} points={pts} fill="none" className={i === 0 ? 'kb-line-1' : 'kb-line-2'} vectorEffect="non-scaling-stroke" />
+          return <polyline key={i} points={pts} fill="none" className={i === 0 ? 'blk-line-1' : 'blk-line-2'} vectorEffect="non-scaling-stroke" />
         })}
       </svg>
-      <div className="kb-line-axis">
+      <div className="blk-line-axis">
         {first.map((p, i) => (i % every === 0 || i === first.length - 1 ? <span key={i}>{p.x}</span> : null))}
       </div>
     </div>
@@ -84,7 +84,7 @@ function Line({ block }: { block: Chart }) {
 /** Bars or a line, ink only. A table with the `alt` as its caption is always there for assistive tech; large text shows it instead of the picture. */
 export function ChartView({ block, large }: { block: Chart; large?: boolean }) {
   return (
-    <figure className={`kb-chart${large ? ' kb-chart-list' : ''}`}>
+    <figure className={`blk-chart${large ? ' blk-chart-list' : ''}`}>
       {block.kind === 'line' ? <Line block={block} /> : <Bars block={block} />}
       <ChartTable block={block} />
     </figure>

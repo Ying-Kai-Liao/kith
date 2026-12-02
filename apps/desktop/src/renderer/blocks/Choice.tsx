@@ -30,17 +30,17 @@ export function ChoiceView({ block, host }: { block: Of<'choice'>; host: BlockHo
   }
   return (
     <AskSurface block={block} host={host} heading={block.ask}>
-      <div className="kb-options" role="group" aria-label={block.ask || 'Options'}>
+      <div className="blk-options" role="group" aria-label={block.ask || 'Options'}>
         {block.options.map((o) => (
-          <button key={o.id} className={`kb-option${picked.includes(o.id) ? ' kb-picked' : ''}`} aria-pressed={picked.includes(o.id)} onClick={() => choose(o.id)}>
-            <span className="kb-option-label">{o.label}</span>
-            {o.line ? <span className="kb-option-line">{o.line}</span> : null}
+          <button key={o.id} className={`blk-option${picked.includes(o.id) ? ' blk-picked' : ''}`} aria-pressed={picked.includes(o.id)} onClick={() => choose(o.id)}>
+            <span className="blk-option-label">{o.label}</span>
+            {o.line ? <span className="blk-option-line">{o.line}</span> : null}
           </button>
         ))}
       </div>
       {multi ? (
-        <div className="kb-buttons">
-          <button className="kb-submit" disabled={picked.length === 0} onClick={() => host.onPick?.(picked)}>
+        <div className="blk-buttons">
+          <button className="blk-submit" disabled={picked.length === 0} onClick={() => host.onPick?.(picked)}>
             Send
           </button>
         </div>

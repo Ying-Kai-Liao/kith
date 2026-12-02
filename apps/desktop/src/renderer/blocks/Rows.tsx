@@ -9,8 +9,8 @@ import type { BlockHost, Of } from './types.ts'
 export function Toned({ tone, children, className }: { tone?: Tone | null; children: ReactNode; className?: string }) {
   const t = tone ?? 'neutral'
   return (
-    <span className={`${className ?? ''} kb-tone-${t}`}>
-      {t === 'waiting' ? <i className="kb-dot" aria-hidden /> : null}
+    <span className={`${className ?? ''} blk-tone-${t}`}>
+      {t === 'waiting' ? <i className="blk-dot" aria-hidden /> : null}
       {children}
     </span>
   )
@@ -20,12 +20,12 @@ function RowBody({ row, host, timeWidth }: { row: Received<Row>; host: BlockHost
   return (
     <>
       <LeadView lead={row.lead} host={host} timeWidth={timeWidth} />
-      <span className="kb-row-text">
-        <span className="kb-row-title">{row.title}</span>
-        {row.sub ? <span className="kb-row-sub">{row.sub}</span> : null}
+      <span className="blk-row-text">
+        <span className="blk-row-title">{row.title}</span>
+        {row.sub ? <span className="blk-row-sub">{row.sub}</span> : null}
       </span>
       {row.trail ? (
-        <Toned tone={row.tone} className="kb-row-trail">
+        <Toned tone={row.tone} className="blk-row-trail">
           {row.trail}
         </Toned>
       ) : null}
@@ -41,18 +41,18 @@ export function RowsView({ block, host }: { block: Of<'rows'>; host: BlockHost }
   const visible = limit !== undefined && !all ? items.slice(0, limit) : items
   const timeWidth = Math.max(0, ...items.map((r) => (r.lead?.kind === 'time' ? Array.from(r.lead.text ?? '').length : 0)))
   return (
-    <div className="kb-rows">
+    <div className="blk-rows">
       <ul>
         {visible.map((row, i) => {
           const open = openable(row.open) ? row.open : undefined
           return (
           <li key={i}>
             {open ? (
-              <button className="kb-row kb-press" onClick={() => host.onOpen?.(open)}>
+              <button className="blk-row blk-press" onClick={() => host.onOpen?.(open)}>
                 <RowBody row={row} host={host} timeWidth={timeWidth} />
               </button>
             ) : (
-              <div className="kb-row">
+              <div className="blk-row">
                 <RowBody row={row} host={host} timeWidth={timeWidth} />
               </div>
             )}
@@ -61,7 +61,7 @@ export function RowsView({ block, host }: { block: Of<'rows'>; host: BlockHost }
         })}
       </ul>
       {limit !== undefined && items.length > limit ? (
-        <button className="kb-see-all" aria-expanded={all} onClick={() => setAll(!all)}>
+        <button className="blk-see-all" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `See all ${items.length}`}
           {all ? null : <BlockMark mark="chevron" size={12} />}
         </button>

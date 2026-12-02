@@ -105,8 +105,8 @@ test("a block draws in the place its fixture names, and a known one draws more t
   for (const { f, place, body } of fixtures('')) {
     for (const raw of body) {
       const out = kit.html(raw, { place })
-      assert.match(out, /class="kb /, f)
-      assert.doesNotMatch(out, /kb-fallback/, `${f}: a block this app knows is not its fallback`)
+      assert.match(out, /class="blk /, f)
+      assert.doesNotMatch(out, /blk-fallback/, `${f}: a block this app knows is not its fallback`)
     }
   }
 })
@@ -118,7 +118,7 @@ test('an unknown type, a broken variant, a new chart kind or field kind draw the
       const block = kit.decodeBlocks([raw])[0]!
       const out = kit.html(raw, { place })
       if (block.type === 'unknown') {
-        assert.match(out, /kb-fallback/, f)
+        assert.match(out, /blk-fallback/, f)
         assert.ok(out.includes(block.fallback.split('\n')[0]!.replace(/&/g, '&amp;')), f)
         assert.doesNotMatch(out, /warn|unsupported|error/i, f)
       }
@@ -129,9 +129,9 @@ test('an unknown type, a broken variant, a new chart kind or field kind draw the
 
 test('unknown icon, lead kind, tone and link target degrade quietly', () => {
   const get = (f: string) => fixtures('unknown/').find((x) => x.f === `unknown/${f}.json`)!.body[0]
-  assert.doesNotMatch(kit.html(get('icon-new')), /kb-tile/, 'no lead for an icon off the list')
-  assert.doesNotMatch(kit.html(get('lead-kind-new')), /kb-lead/, 'no lead for a kind we do not know')
-  assert.doesNotMatch(kit.html(get('tone-new')), /kb-tone-(good|bad|waiting)/, 'an unknown tone reads neutral')
+  assert.doesNotMatch(kit.html(get('icon-new')), /blk-tile/, 'no lead for an icon off the list')
+  assert.doesNotMatch(kit.html(get('lead-kind-new')), /blk-lead/, 'no lead for a kind we do not know')
+  assert.doesNotMatch(kit.html(get('tone-new')), /blk-tone-(good|bad|waiting)/, 'an unknown tone reads neutral')
   const link = kit.html(get('link-to-new'))
   assert.match(link, /Dec 5 demo/)
   assert.doesNotMatch(link, /<button|<a /, 'a link to a target we do not know is plain text')
@@ -173,23 +173,23 @@ test('a page shows `shown` rows and then a count; a glance-less place never clam
 test('an image with no resolved file is a panel tile with the photo icon and its alt; with one it is an img; video shows its length', () => {
   const raw = { id: 'i', type: 'image', file: 'vid_1', alt: 'The reef', video: true, seconds: 17, fallback: 'x' }
   const missing = kit.html(raw)
-  assert.match(missing, /kb-image-missing/)
+  assert.match(missing, /blk-image-missing/)
   assert.match(missing, /The reef/)
   assert.match(missing, /0:17/)
   const found = kit.html(raw, { resolveFile: (id: string) => (id === 'vid_1' ? 'blob:poster' : undefined) })
   assert.match(found, /<img src="blob:poster"/)
-  assert.doesNotMatch(found, /kb-image-missing/)
+  assert.doesNotMatch(found, /blk-image-missing/)
 })
 
 test('a choice: every option is the same button; answered folds to "You picked"; past `until` it reads "No longer needed"', () => {
   const raw = { id: 'c', type: 'choice', ask: 'Which?', options: [{ id: 'o1', label: 'A' }, { id: 'o2', label: 'B' }], until: 1000, fallback: 'x' }
   const open = kit.html(raw, { place: 'ask', now: 500 })
-  assert.equal((open.match(/class="kb-option"/g) ?? []).length, 2)
+  assert.equal((open.match(/class="blk-option"/g) ?? []).length, 2)
   assert.match(open, /kc-decision asking/)
   assert.match(kit.html(raw, { place: 'ask', now: 2000 }), /No longer needed/)
   const answered = kit.html({ ...raw, answered: { picked: ['o2'], at: 700 } }, { place: 'ask', now: 2000 })
   assert.match(answered, /You picked <strong>B<\/strong>/)
-  assert.doesNotMatch(answered, /kb-option/)
+  assert.doesNotMatch(answered, /blk-option/)
 })
 
 test('a form never draws a password input and keeps the Field formats', () => {

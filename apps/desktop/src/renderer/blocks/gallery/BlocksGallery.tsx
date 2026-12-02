@@ -9,8 +9,8 @@ import './gallery.css'
 type Scheme = 'system' | 'light' | 'dark'
 
 /** A flat stand-in for any host file, so image and thumbnail leads show a picture. Dev only. */
-const stand = (id: string) =>
-  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#c9b79c"/><circle cx="80" cy="45" r="22" fill="#6b4f2a"/><text x="80" y="49" font-size="9" fill="#fff" text-anchor="middle">${id.slice(0, 12)}</text></svg>`)}`
+const stand = (_id: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#c9b79c"/><rect y="55" width="160" height="35" fill="#a89478"/></svg>`)}`
 
 const agents: Record<string, { face: { kind: 'crew'; name: string }; color: string }> = {
   video: { face: { kind: 'crew', name: 'video' }, color: 'kith:orchid' },

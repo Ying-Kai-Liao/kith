@@ -21,7 +21,7 @@ export function LeadView({ lead, host, timeWidth }: { lead: Received<Lead> | nul
     case 'icon': {
       const name = lead.icon ?? 'unknown'
       return hasIcon(name) ? (
-        <span className="kb-lead kb-tile">
+        <span className="blk-lead blk-tile">
           <BlockIcon name={name} size={15} />
         </span>
       ) : null
@@ -29,34 +29,34 @@ export function LeadView({ lead, host, timeWidth }: { lead: Received<Lead> | nul
     case 'face': {
       const f = faceOf(lead.agent, host.resolveAgent)
       return f ? (
-        <span className="kb-lead kb-face">
+        <span className="blk-lead blk-face">
           <LiveBot face={f.face} color={f.color ?? ''} size={28} id={lead.agent ?? ''} animated={false} />
         </span>
       ) : (
-        <span className="kb-lead kb-tile kb-letter" aria-hidden>
+        <span className="blk-lead blk-tile blk-letter" aria-hidden>
           {letterOf(lead.agent)}
         </span>
       )
     }
     case 'logo':
       return (
-        <span className="kb-lead" aria-hidden>
+        <span className="blk-lead" aria-hidden>
           <ServiceLogo name={lead.service ?? ''} site={null} size={28} />
         </span>
       )
     case 'thumb': {
       const src = lead.file ? host.resolveFile?.(lead.file) : undefined
-      return src ? <img className="kb-lead kb-thumb" src={src} alt="" draggable={false} /> : <span className="kb-lead kb-tile" aria-hidden />
+      return src ? <img className="blk-lead blk-thumb" src={src} alt="" draggable={false} /> : <span className="blk-lead blk-tile" aria-hidden />
     }
     case 'time':
       return (
-        <span className="kb-lead kb-time" style={timeWidth ? { minWidth: `max(calc(52px * var(--scale)), ${timeWidth}ch)` } : undefined}>
+        <span className="blk-lead blk-time" style={timeWidth ? { minWidth: `max(calc(52px * var(--scale)), ${timeWidth}ch)` } : undefined}>
           {lead.text}
         </span>
       )
     case 'letter':
       return (
-        <span className="kb-lead kb-tile kb-letter" aria-hidden>
+        <span className="blk-lead blk-tile blk-letter" aria-hidden>
           {letterOf(lead.text)}
         </span>
       )
