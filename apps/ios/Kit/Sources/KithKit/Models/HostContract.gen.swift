@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "c01c5fe77658ecdd7a7504cda08771549775c4f36257fdd697ae08f20282cb87"
+    public static let sha256 = "5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de"
 }
 
 extension HostContract {
@@ -324,6 +324,17 @@ extension HostContract {
         }
     }
 
+    /// A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client.
+    public struct SendFrom: Codable, Hashable, Sendable {
+        public var botId: String
+        public var rootId: String
+
+        public init(botId: String, rootId: String) {
+            self.botId = botId
+            self.rootId = rootId
+        }
+    }
+
     /// Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile.
     public struct StoreHealth: Codable, Hashable, Sendable {
         public var writable: Bool
@@ -589,8 +600,9 @@ extension HostContract {
         public var createdAt: Int64
         public var updatedAt: Int64
         public var topicId: String?
+        public var aside: Bool?
 
-        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil) {
+        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil, aside: Bool? = nil) {
             self.id = id
             self.seq = seq
             self.botId = botId
@@ -602,6 +614,7 @@ extension HostContract {
             self.createdAt = createdAt
             self.updatedAt = updatedAt
             self.topicId = topicId
+            self.aside = aside
         }
     }
 
@@ -1734,6 +1747,113 @@ extension HostContract {
         }
     }
 
+    /// A project a topic belongs to: hq's id and the name shown (the id until hq names it).
+    public struct WorkProject: Codable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    /// Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread.
+    public struct WorkAsk: Codable, Hashable, Sendable {
+        public var text: String
+        public var entryId: String
+        public var chat: String
+        public var thread: String?
+
+        public init(text: String, entryId: String, chat: String, thread: String? = nil) {
+            self.text = text
+            self.entryId = entryId
+            self.chat = chat
+            self.thread = thread
+        }
+    }
+
+    /// A PR of a PR topic; state is merged once it landed, else what the host last saw (absent: unknown).
+    public struct WorkStop: Codable, Hashable, Sendable {
+        public var n: Int64
+        public var title: String?
+        public var state: String?
+
+        public init(n: Int64, title: String? = nil, state: String? = nil) {
+            self.n = n
+            self.title = title
+            self.state = state
+        }
+    }
+
+    /// One topic of Work: a thread, PR or schedule the owner wrote in. kind is thread, pr, schedule or small. agents are the chats that spoke, last speaker last (bot ids). An ask older than three days is staleAsk (its text) and not ask. lastLine is the first sentence of the newest agent reply. Counts add a topic and the topics merged into it.
+    public struct WorkTopic: Codable, Hashable, Sendable {
+        public var id: String
+        public var kind: String
+        public var title: String
+        public var project: WorkProject?
+        public var agents: [String]
+        public var ask: WorkAsk?
+        public var staleAsk: String?
+        public var kaiCount: Int64
+        public var msgCount: Int64
+        public var threadCount: Int64
+        public var stops: [WorkStop]
+        public var updatedAt: Int64
+        public var lastLine: String?
+
+        public init(id: String, kind: String, title: String, project: WorkProject? = nil, agents: [String], ask: WorkAsk? = nil, staleAsk: String? = nil, kaiCount: Int64, msgCount: Int64, threadCount: Int64, stops: [WorkStop], updatedAt: Int64, lastLine: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.title = title
+            self.project = project
+            self.agents = agents
+            self.ask = ask
+            self.staleAsk = staleAsk
+            self.kaiCount = kaiCount
+            self.msgCount = msgCount
+            self.threadCount = threadCount
+            self.stops = stops
+            self.updatedAt = updatedAt
+            self.lastLine = lastLine
+        }
+    }
+
+    /// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest.
+    public struct WorkSection: Codable, Hashable, Sendable {
+        public var project: WorkProject?
+        public var topics: [WorkTopic]
+
+        public init(project: WorkProject? = nil, topics: [WorkTopic]) {
+            self.project = project
+            self.topics = topics
+        }
+    }
+
+    /// What the answer leaves out: thread topics the owner never wrote in, and small chats.
+    public struct WorkCounts: Codable, Hashable, Sendable {
+        public var agentRunsWithoutYou: Int64
+        public var smallChats: Int64
+
+        public init(agentRunsWithoutYou: Int64, smallChats: Int64) {
+            self.agentRunsWithoutYou = agentRunsWithoutYou
+            self.smallChats = smallChats
+        }
+    }
+
+    /// The owner's Work: a section per project (none last), the counts left out, and the host rev read before the entries.
+    public struct WorkAnswer: Codable, Hashable, Sendable {
+        public var sections: [WorkSection]
+        public var counts: WorkCounts
+        public var rev: Int64
+
+        public init(sections: [WorkSection], counts: WorkCounts, rev: Int64) {
+            self.sections = sections
+            self.counts = counts
+            self.rev = rev
+        }
+    }
+
     /// The agent the text fits best, why, and up to two others to pick instead.
     public struct FeedRoute: Codable, Hashable, Sendable {
         public var agent: String
@@ -2034,6 +2154,7 @@ extension HostContract {
         public var attachments: [String]?
         public var pasted: [String]?
         public var newTask: Bool?
+        public var from: SendFrom?
         public var via: MessageVia?
         public var project: String?
         public var folder: String?
@@ -2043,7 +2164,7 @@ extension HostContract {
         public var engine: String?
         public var engineModel: String?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -2051,6 +2172,7 @@ extension HostContract {
             self.attachments = attachments
             self.pasted = pasted
             self.newTask = newTask
+            self.from = from
             self.via = via
             self.project = project
             self.folder = folder
@@ -2778,6 +2900,30 @@ extension HostContract {
         }
     }
 
+    /// What `workItems` takes.
+    public struct WorkItemsParams: Codable, Hashable, Sendable {
+        public var project: String?
+        public var agent: String?
+
+        public init(project: String? = nil, agent: String? = nil) {
+            self.project = project
+            self.agent = agent
+        }
+    }
+
+    /// What `topicEntries` takes.
+    public struct TopicEntriesParams: Codable, Hashable, Sendable {
+        public var topicId: String
+        public var before: Int64?
+        public var limit: Int64?
+
+        public init(topicId: String, before: Int64? = nil, limit: Int64? = nil) {
+            self.topicId = topicId
+            self.before = before
+            self.limit = limit
+        }
+    }
+
     /// What `personChats` takes.
     public struct PersonChatsParams: Codable, Hashable, Sendable {
         public init() {
@@ -2932,6 +3078,8 @@ extension HostContract {
         case stories
         case feedAsks
         case feedRoute
+        case workItems
+        case topicEntries
         case personChats
         case personChatHistory
         case personChatSend
@@ -2943,7 +3091,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .memberFeed, .agentCard, .myUsage]
@@ -2965,6 +3113,7 @@ extension HostContract {
         let d = JSONDecoder()
         switch name {
         case "Empty": _ = try d.decode(Empty.self, from: data)
+        case "SendFrom": _ = try d.decode(SendFrom.self, from: data)
         case "StoreHealth": _ = try d.decode(StoreHealth.self, from: data)
         case "GrantedAgent": _ = try d.decode(GrantedAgent.self, from: data)
         case "Hello": _ = try d.decode(Hello.self, from: data)
@@ -3050,6 +3199,13 @@ extension HostContract {
         case "Story": _ = try d.decode(Story.self, from: data)
         case "Stories": _ = try d.decode(Stories.self, from: data)
         case "FeedAsks": _ = try d.decode(FeedAsks.self, from: data)
+        case "WorkProject": _ = try d.decode(WorkProject.self, from: data)
+        case "WorkAsk": _ = try d.decode(WorkAsk.self, from: data)
+        case "WorkStop": _ = try d.decode(WorkStop.self, from: data)
+        case "WorkTopic": _ = try d.decode(WorkTopic.self, from: data)
+        case "WorkSection": _ = try d.decode(WorkSection.self, from: data)
+        case "WorkCounts": _ = try d.decode(WorkCounts.self, from: data)
+        case "WorkAnswer": _ = try d.decode(WorkAnswer.self, from: data)
         case "FeedRoute": _ = try d.decode(FeedRoute.self, from: data)
         case "PersonChatMessage": _ = try d.decode(PersonChatMessage.self, from: data)
         case "PersonChatAuthor": _ = try d.decode(PersonChatAuthor.self, from: data)
@@ -3136,6 +3292,8 @@ extension HostContract {
         case "StoriesParams": _ = try d.decode(StoriesParams.self, from: data)
         case "FeedAsksParams": _ = try d.decode(FeedAsksParams.self, from: data)
         case "FeedRouteParams": _ = try d.decode(FeedRouteParams.self, from: data)
+        case "WorkItemsParams": _ = try d.decode(WorkItemsParams.self, from: data)
+        case "TopicEntriesParams": _ = try d.decode(TopicEntriesParams.self, from: data)
         case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)
         case "PersonChatHistoryParams": _ = try d.decode(PersonChatHistoryParams.self, from: data)
         case "PersonChatSendParams": _ = try d.decode(PersonChatSendParams.self, from: data)

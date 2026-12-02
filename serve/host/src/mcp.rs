@@ -126,13 +126,35 @@ async fn call(port: u16, token: &str, actor: &str, params: &Value, server: Serve
     json!({"content": [{"type": "text", "text": error}], "isError": true})
 }
 
+/// Who this proxy runs for, sent with every call it makes to the host so the host can check the grant and the person on
+/// each one (`market::access`): `agent` (`KITH_AGENT`, set by `kith-auth exec` for the server), `person` (`KITH_PERSON`, in
+/// the server's env by `mcp-config`; absent for the owner's runs) and `profile` (`KITH_CONNECTOR_PROFILE`, the account
+/// exec resolved, once it sets it). Nothing set is nothing sent: the owner's own terminal run.
+fn identity() -> Value {
+    let mut who = serde_json::Map::new();
+    for (key, var) in [("agent", "KITH_AGENT"), ("person", "KITH_PERSON"), ("profile", "KITH_CONNECTOR_PROFILE")] {
+        if let Some(v) = std::env::var(var).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+            who.insert(key.to_owned(), v.into());
+        }
+    }
+    Value::Object(who)
+}
+
+/// `body` with [`identity`] added.
+fn with_identity(mut body: Value) -> Value {
+    if let (Some(into), Value::Object(who)) = (body.as_object_mut(), identity()) {
+        into.extend(who);
+    }
+    body
+}
+
 /// A tool call of the Composio server, through the host's local-only `composioCall`.
 async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) -> Value {
-    let body = json!({
+    let body = with_identity(json!({
         "connector": connector,
         "name": params["name"],
         "arguments": params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({})),
-    });
+    }));
     let res = crate::api::local::call(
         crate::service::data_dir(),
         port,
@@ -233,7 +255,7 @@ impl Remote {
             self.port,
             self.token.clone(),
             "connectorTarget",
-            &json!({"id": self.connector, "stale": stale}),
+            &with_identity(json!({"id": self.connector, "stale": stale})),
             Duration::from_secs(30),
         )
         .await
@@ -440,7 +462,7 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
         port,
         token.trim().to_owned(),
         "connectorRuntime",
-        &json!({"id":connector}),
+        &with_identity(json!({"id":connector})),
         Duration::from_secs(60),
     )
     .await
@@ -449,6 +471,8 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
         anyhow::bail!("{connector}: connector credentials unavailable; check that it is still installed in Kith");
     }
     let command = v["command"].as_str().ok_or_else(|| anyhow::anyhow!("Not a local connector"))?;
+    let secret_args: Option<Vec<usize>> =
+        v["secretArgs"].as_array().map(|a| a.iter().filter_map(|i| usize::try_from(i.as_u64()?).ok()).collect());
     let args: Vec<String> =
         v["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     crate::market::runtime::stale_arguments(&args)?;
@@ -471,7 +495,7 @@ pub async fn serve_local(connector: String, port: u16) -> Result<()> {
         let _ = tokio::time::timeout(Duration::from_secs(2), reader).await;
     }
     if !status.success() {
-        let said = tail.text(&crate::market::runtime::secret_values(&env, &args));
+        let said = tail.text(&crate::market::runtime::secret_values(&env, &args, secret_args.as_deref()));
         if said.is_empty() {
             anyhow::bail!("Connector exited unsuccessfully");
         }

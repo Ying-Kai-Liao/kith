@@ -57,6 +57,7 @@ extension PersonChatStore {
         var directory: ContactDirectory?
         while let item = state(contactId).items.first(where: { $0.id == msgId }), let contact = contact(contactId) {
             if round > 4 { return setDelivery(.failed, msgId, contactId) }
+            if let delivery = await sendThroughComputer(item, contactId: contactId) { return setDelivery(delivery, msgId, contactId) }
             directory = directory ?? contact.directory
             guard let dir = directory else { return setDelivery(.failed, msgId, contactId) }
             do {

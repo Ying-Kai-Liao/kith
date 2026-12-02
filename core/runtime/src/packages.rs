@@ -28,6 +28,7 @@ use kith_kernel::paths::Paths;
 use kith_kernel::secrets::{AgentFacts, Found, PackageSource, read_names};
 use serde_json::Value;
 
+use crate::authority::agent_move::{self, AgentMove, AgentReport, Door};
 use crate::authority::revoke::{LifeMove, MoveReport, person_folders, read_service, run_move};
 use crate::error::{Error, Result};
 
@@ -164,6 +165,16 @@ struct MoveJob {
 enum MoveMsg {
     Move(MoveJob),
     Repair(Vec<LifeMove>),
+    /// An agent's rename: the disk work of one record (`authority/agent_move.rs`).
+    Agent(AgentJob),
+    /// The records a start found not `done`.
+    RepairAgents(Vec<AgentMove>),
+}
+
+/// An agent rename's disk work, queued while the core lock is still held (so the queue is the commit order).
+struct AgentJob {
+    mv: AgentMove,
+    report: SyncSender<AgentReport>,
 }
 
 #[cfg(test)]
@@ -209,6 +220,103 @@ impl MoveWait {
     }
 }
 
+/// What the caller of an agent rename holds after it queued the disk work.
+pub(crate) struct AgentWait {
+    rx: Receiver<AgentReport>,
+    gone: bool,
+}
+
+impl AgentWait {
+    /// The rename's answer with what the disk work did: `state` is `done` when it finished within `bound`, else the record
+    /// stays `moving` and says so (the work still runs, and a start repairs what a crash leaves).
+    pub(crate) fn finish(self, mut said: Value, bound: Duration) -> Value {
+        let report = if self.gone {
+            None
+        } else {
+            self.rx.recv_timeout(bound).ok()
+        };
+        let mut add: Vec<String> = Vec::new();
+        match &report {
+            Some(r) => {
+                if r.done {
+                    said["state"] = Value::from("done");
+                    add.push(
+                        "the folder and the files outside it followed: the rename is done".to_owned(),
+                    );
+                } else {
+                    add.push("the files outside the folder did not all follow yet; they are retried at the next start (or run the same rename again)".to_owned());
+                }
+                add.extend(r.notes.clone());
+            }
+            None => add.push(
+                "note: the folder and the files outside it follow when the disk answers (the record stays `moving` until then)".to_owned(),
+            ),
+        }
+        if let Some(lines) = said.get_mut("lines").and_then(Value::as_array_mut) {
+            lines.extend(add.into_iter().map(Value::from));
+        }
+        said
+    }
+}
+
+/// How long after a failed run of an agent rename's disk work the folder thread tries again: 30 s, doubling, at most an hour,
+/// and for [`RETRY_ATTEMPTS`] tries (a busy core lock or a disk that did not answer is over by then; the next start repairs
+/// whatever is left).
+fn retry_delay(attempt: u32) -> Duration {
+    #[cfg(test)]
+    {
+        let ms = TEST_RETRY_MS.load(Ordering::SeqCst);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    Duration::from_secs(30)
+        .saturating_mul(1u32 << attempt.min(10))
+        .min(Duration::from_secs(3600))
+}
+
+const RETRY_ATTEMPTS: u32 = 12;
+
+/// A test's retry wait in ms (0: the real one).
+#[cfg(test)]
+pub(crate) static TEST_RETRY_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Queues the record again after its wait, from a thread of its own (the folder thread goes on with the person moves meanwhile).
+fn retry_later(tx: &Sender<MoveMsg>, mut mv: AgentMove) {
+    if mv.attempt >= RETRY_ATTEMPTS {
+        return;
+    }
+    let wait = retry_delay(mv.attempt);
+    mv.attempt += 1;
+    let tx = tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("kith-core-agent-retry".into())
+        .spawn(move || {
+            std::thread::sleep(wait);
+            let _ = tx.send(MoveMsg::RepairAgents(vec![mv]));
+        });
+}
+
+/// Runs one record's disk work, or says why it cannot (the core is not reachable yet).
+fn run_agent(door: &Arc<Mutex<Option<Door>>>, mv: &AgentMove) -> AgentReport {
+    let door = door
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    match door {
+        Some(d) => agent_move::run(&d, mv),
+        None => AgentReport {
+            done: false,
+            gone: false,
+            notes: vec![format!(
+                "note: agent rename {}: the core is not open yet; it runs at the next start",
+                mv.seq
+            )],
+        },
+    }
+}
+
 /// A hook the refresher runs before every disk read it makes: the outage tests block it.
 pub(crate) type Probe = Arc<dyn Fn() + Send + Sync>;
 
@@ -216,6 +324,8 @@ pub(crate) struct PackageCache {
     state: Arc<Mutex<State>>,
     tx: Sender<Req>,
     mover: Sender<MoveMsg>,
+    /// How the mover reaches the core for the rows of an agent's rename; set by the daemon once its core is open.
+    door: Arc<Mutex<Option<Door>>>,
     queued: Arc<AtomicUsize>,
     wait: Duration,
     log: Arc<Mutex<Option<Log>>>,
@@ -254,6 +364,9 @@ impl PackageCache {
         // The folder moves have a thread of their own, in order: a refresh asked while a move waits on the disk is still
         // answered (a chain of renames needs the second one's facts while the first one's folders have not moved yet).
         let (s, l) = (state.clone(), log.clone());
+        let door: Arc<Mutex<Option<Door>>> = Arc::new(Mutex::new(None));
+        let door_for_thread = door.clone();
+        let retry_tx = mover_tx.clone();
         let folders = std::thread::Builder::new()
             .name("kith-core-folders".into())
             .spawn(move || {
@@ -278,6 +391,24 @@ impl PackageCache {
                                 say(&s, &l, run_move(&mv).0.notes);
                             }
                         }
+                        MoveMsg::Agent(job) => {
+                            let report = run_agent(&door_for_thread, &job.mv);
+                            if !report.done && !report.gone {
+                                retry_later(&retry_tx, job.mv.clone());
+                            }
+                            if let Err(lost) = job.report.send(report) {
+                                say(&s, &l, lost.0.notes);
+                            }
+                        }
+                        MoveMsg::RepairAgents(list) => {
+                            for mv in list {
+                                let report = run_agent(&door_for_thread, &mv);
+                                if !report.done && !report.gone {
+                                    retry_later(&retry_tx, mv);
+                                }
+                                say(&s, &l, report.notes);
+                            }
+                        }
                     }
                 }
             });
@@ -288,6 +419,7 @@ impl PackageCache {
             state,
             tx,
             mover: mover_tx,
+            door,
             queued,
             wait,
             log,
@@ -316,6 +448,32 @@ impl PackageCache {
             }))
             .is_err();
         MoveWait { rx, mv, gone }
+    }
+
+    /// Gives the mover its way to the core (the daemon, once the core is open).
+    pub(crate) fn set_door(&self, door: Door) {
+        *self
+            .door
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(door);
+    }
+
+    /// Queues an agent rename's disk work, as [`Self::queue_move`] does a person's: while the caller holds the core lock, so
+    /// the renames' moves run in the order they committed (A to B, then B to C).
+    pub(crate) fn queue_agent_move(&self, mv: AgentMove) -> AgentWait {
+        let (report, rx) = sync_channel(1);
+        let gone = self
+            .mover
+            .send(MoveMsg::Agent(AgentJob { mv, report }))
+            .is_err();
+        AgentWait { rx, gone }
+    }
+
+    /// Queues the records a start found not `done`.
+    pub(crate) fn queue_agent_repair(&self, list: Vec<AgentMove>) {
+        if !list.is_empty() {
+            let _ = self.mover.send(MoveMsg::RepairAgents(list));
+        }
     }
 
     /// Queues the repair: each old id's folders go to the person's current id when it has none of its own.
@@ -802,7 +960,18 @@ fn service_names<'a>(method: &str, params: &'a Value) -> Vec<&'a str> {
 /// (a spec that only a row of the database names) is missed, rolled back and asked for on the next round.
 pub(crate) fn first_wants(method: &str, params: &Value, state: Option<&Path>) -> Vec<Want> {
     let mut out = Vec::new();
-    let list = named(params);
+    let mut list = named(params);
+    // A rename looks both folders up (`old`, and `to` as the agent that may already be there).
+    if method == "agents.rename" {
+        for k in ["old", "to"] {
+            if let Some(s) = params.get(k).and_then(Value::as_str)
+                && !s.is_empty()
+                && !list.iter().any(|o| o == s)
+            {
+                list.push(s.to_owned());
+            }
+        }
+    }
     if !list.is_empty() {
         out.push(Want::Agents(list));
     }

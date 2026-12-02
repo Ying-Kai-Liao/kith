@@ -17,8 +17,8 @@ struct RootView: View {
     /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
-        if DemoScreens.name == "feed" { return .feed }
-        if DemoScreens.name == "work" { return .work }
+        if DemoScreens.name == "feed" || DemoScreens.name == "invitee-feed" { return .feed }
+        if DemoScreens.name == "work" || DemoScreens.name == "work-project" { return .work }
         #endif
         return .crew
     }()

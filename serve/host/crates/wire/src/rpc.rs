@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "c01c5fe77658ecdd7a7504cda08771549775c4f36257fdd697ae08f20282cb87";
+pub const CONTRACT_SHA256: &str = "5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -544,6 +544,14 @@ impl BotErrorCode {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Empty {}
 
+/// A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SendFrom {
+    pub bot_id: String,
+    pub root_id: String,
+}
+
 /// Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -752,6 +760,8 @@ pub struct Entry {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
 }
 
 /// A page of a chat or a thread. folder is where it works on this computer: the owner's alone. conversation is the room conversation of that lane (the chat's main lane, or the thread) that was opened last, so a reconnecting app can draw the live line; null when the lane never had one. A host from before it leaves the field out.
@@ -1604,6 +1614,85 @@ pub struct FeedAsks {
     pub more: i64,
 }
 
+/// A project a topic belongs to: hq's id and the name shown (the id until hq names it).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// Where a topic's open question lives, so a tap lands on it: the entry, its chat and thread.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAsk {
+    pub text: String,
+    pub entry_id: String,
+    pub chat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+}
+
+/// A PR of a PR topic; state is merged once it landed, else what the host last saw (absent: unknown).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkStop {
+    pub n: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+/// One topic of Work: a thread, PR or schedule the owner wrote in. kind is thread, pr, schedule or small. agents are the chats that spoke, last speaker last (bot ids). An ask older than three days is staleAsk (its text) and not ask. lastLine is the first sentence of the newest agent reply. Counts add a topic and the topics merged into it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkTopic {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<WorkProject>,
+    pub agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<WorkAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_ask: Option<String>,
+    pub kai_count: i64,
+    pub msg_count: i64,
+    pub thread_count: i64,
+    pub stops: Vec<WorkStop>,
+    pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<String>,
+}
+
+/// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<WorkProject>,
+    pub topics: Vec<WorkTopic>,
+}
+
+/// What the answer leaves out: thread topics the owner never wrote in, and small chats.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkCounts {
+    pub agent_runs_without_you: i64,
+    pub small_chats: i64,
+}
+
+/// The owner's Work: a section per project (none last), the counts left out, and the host rev read before the entries.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAnswer {
+    pub sections: Vec<WorkSection>,
+    pub counts: WorkCounts,
+    pub rev: i64,
+}
+
 /// The agent the text fits best, why, and up to two others to pick instead.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1824,6 +1913,8 @@ pub struct SendParams {
     pub pasted: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_task: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SendFrom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<MessageVia>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2398,6 +2489,27 @@ pub struct FeedRouteParams {
     pub text: String,
 }
 
+/// What `workItems` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkItemsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// What `topicEntries` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicEntriesParams {
+    pub topic_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
 /// What `personChats` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct PersonChatsParams {}
@@ -2466,7 +2578,7 @@ pub mod method {
     pub const KITH_INFO: &str = "kithInfo";
     /// Their own chat with an agent they hold, one per agent: made on first use.
     pub const START_CHAT: &str = "startChat";
-    /// A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else.
+    /// A message in their own chat, or in a group room they are in (text only there: no attachments, thread, task, project or folder; it starts no turn). attachments are upload ids; pasted is what was pasted rather than typed. A new thread starts in project (for a member, one shared with them); folder and clear are the owner's and refused to a member. budget (a group only) is how many agent turns the message may cause, rounds included; default 10. engine (claude or codex) and engineModel are the owner's, for a new thread of the built-in scratch agent: that quick chat's own engine and model; ignored anywhere else. from (the owner's alone, refused to a member) is a thread root a room shows: the message starts a new task in botId's chat, in that thread's topic and kept out of the main chat when that thread is. botId may be another agent than from's.
     pub const SEND: &str = "send";
     /// A thread's replies (its newest 500); the root is in the main chat. In a group room they are in: only the messages from their stay on.
     pub const THREAD: &str = "thread";
@@ -2600,6 +2712,10 @@ pub mod method {
     pub const FEED_ASKS: &str = "feedAsks";
     /// Which agent the text fits best, for the Feed's box with no tag. A host from before the route package refuses it.
     pub const FEED_ROUTE: &str = "feedRoute";
+    /// The owner's Work page: topics the owner wrote in (app or terminal), by project, asks first then newest, with the counts of what is left out. project and agent narrow the list. Invitees' chats are never in it. A `topic` event on the owner's stream says a topic changed or merged ({type, id, merged?: {from, into}}). A host from before the work package refuses it.
+    pub const WORK_ITEMS: &str = "workItems";
+    /// A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.
+    pub const TOPIC_ENTRIES: &str = "topicEntries";
     /// The owner's person chats: each contact with its last message, unread count, live or ended, and devices the other person added after the chat began. Read from the history this computer keeps. A host from before person chats refuses it.
     pub const PERSON_CHATS: &str = "personChats";
     /// A page of a chat's history, oldest first: the newest limit messages (30 by default, at most 100), or those before the message `before`. A new phone of the owner's fills from this.
@@ -2619,7 +2735,7 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::MEMBER_FEED, method::AGENT_CARD, method::MY_USAGE];
@@ -2661,6 +2777,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
     ],
     types: &[
         crate::check::TypeSchema { name: "Empty", fields: &[], may_omit: &[] },
+        crate::check::TypeSchema { name: "SendFrom", fields: &[("botId", "string"), ("rootId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "StoreHealth", fields: &[("writable", "bool"), ("unsaved", "int"), ("dropped", "int"), ("error", "string?")], may_omit: &["error"] },
         crate::check::TypeSchema { name: "GrantedAgent", fields: &[("agent", "string"), ("name", "string?"), ("role", "AgentRole")], may_omit: &[] },
         crate::check::TypeSchema { name: "Hello", fields: &[("hostId", "string"), ("computerId", "string"), ("signKey", "string"), ("boxKey", "string"), ("name", "string"), ("version", "string"), ("protocol", "int"), ("minProtocol", "int"), ("os", "string"), ("rev", "int"), ("store", "StoreHealth"), ("grantedAgents", "[GrantedAgent]?"), ("cloud", "string?"), ("device", "Device?"), ("home", "string?"), ("backends", "json?"), ("screen", "json?"), ("analytics", "json?"), ("urls", "json?"), ("cli", "json?"), ("nativeBots", "int?"), ("wakeRunner", "bool?")], may_omit: &["grantedAgents", "cloud", "device", "home", "backends", "screen", "analytics", "urls", "cli", "nativeBots", "wakeRunner"] },
@@ -2670,7 +2787,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "BotGuestRef", fields: &[("botId", "string"), ("name", "string"), ("provider", "BotProvider"), ("ownerPerson", "string?"), ("ownerName", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?")], may_omit: &["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest"] },
         crate::check::TypeSchema { name: "BotAnswer", fields: &[("bot", "Bot")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?")], may_omit: &["topicId"] },
+        crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?"), ("aside", "bool?")], may_omit: &["topicId", "aside"] },
         crate::check::TypeSchema { name: "Entries", fields: &[("entries", "[Entry]"), ("folder", "json?"), ("conversation", "RoomConversation?")], may_omit: &["folder", "conversation"] },
         crate::check::TypeSchema { name: "RoomConversation", fields: &[("conversation", "string"), ("chat", "string"), ("lane", "string?"), ("budget", "int"), ("left", "int"), ("state", "RoomConversationState"), ("endedWhy", "RoomConversationEnd?"), ("current", "RoomSpeaker?"), ("waitUntil", "int?"), ("opening", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomSpeaker", fields: &[("id", "string"), ("kind", "RoomSpeakerKind"), ("name", "string")], may_omit: &[] },
@@ -2746,6 +2863,13 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Story", fields: &[("chat", "string"), ("agent", "string?"), ("lastAt", "int"), ("lastEntryId", "string"), ("unread", "int")], may_omit: &["agent"] },
         crate::check::TypeSchema { name: "Stories", fields: &[("stories", "[Story]")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedAsks", fields: &[("asks", "[Entry]"), ("rev", "int"), ("more", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WorkProject", fields: &[("id", "string"), ("name", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WorkAsk", fields: &[("text", "string"), ("entryId", "string"), ("chat", "string"), ("thread", "string?")], may_omit: &["thread"] },
+        crate::check::TypeSchema { name: "WorkStop", fields: &[("n", "int"), ("title", "string?"), ("state", "string?")], may_omit: &["title", "state"] },
+        crate::check::TypeSchema { name: "WorkTopic", fields: &[("id", "string"), ("kind", "string"), ("title", "string"), ("project", "WorkProject?"), ("agents", "[string]"), ("ask", "WorkAsk?"), ("staleAsk", "string?"), ("kaiCount", "int"), ("msgCount", "int"), ("threadCount", "int"), ("stops", "[WorkStop]"), ("updatedAt", "int"), ("lastLine", "string?")], may_omit: &["project", "ask", "staleAsk", "lastLine"] },
+        crate::check::TypeSchema { name: "WorkSection", fields: &[("project", "WorkProject?"), ("topics", "[WorkTopic]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WorkCounts", fields: &[("agentRunsWithoutYou", "int"), ("smallChats", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WorkAnswer", fields: &[("sections", "[WorkSection]"), ("counts", "WorkCounts"), ("rev", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?")], may_omit: &["author", "system"] },
         crate::check::TypeSchema { name: "PersonChatAuthor", fields: &[("agent", "string"), ("name", "string"), ("ofUser", "string")], may_omit: &[] },
@@ -2765,7 +2889,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StartChatParams", fields: &[("agent", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "SendParams", fields: &[("botId", "string"), ("text", "string"), ("clientNonce", "string?"), ("threadId", "string?"), ("attachments", "[string]?"), ("pasted", "[string]?"), ("newTask", "bool?"), ("via", "MessageVia?"), ("project", "string?"), ("folder", "string?"), ("clear", "bool?"), ("budget", "int?"), ("stay", "int?"), ("engine", "string?"), ("engineModel", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "SendParams", fields: &[("botId", "string"), ("text", "string"), ("clientNonce", "string?"), ("threadId", "string?"), ("attachments", "[string]?"), ("pasted", "[string]?"), ("newTask", "bool?"), ("from", "SendFrom?"), ("via", "MessageVia?"), ("project", "string?"), ("folder", "string?"), ("clear", "bool?"), ("budget", "int?"), ("stay", "int?"), ("engine", "string?"), ("engineModel", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ThreadParams", fields: &[("botId", "string"), ("rootId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "HistoryParams", fields: &[("botId", "string"), ("beforeSeq", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "NewSessionParams", fields: &[("botId", "string")], may_omit: &[] },
@@ -2832,6 +2956,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "StoriesParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedAsksParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRouteParams", fields: &[("text", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WorkItemsParams", fields: &[("project", "string?"), ("agent", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "TopicEntriesParams", fields: &[("topicId", "string"), ("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatHistoryParams", fields: &[("contactId", "string"), ("before", "string?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatSendParams", fields: &[("contactId", "string"), ("text", "string"), ("msgId", "string")], may_omit: &[] },
@@ -2912,6 +3038,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "stories", who: &["owner"], params: "StoriesParams", result: "Stories" },
         crate::check::MethodSchema { name: "feedAsks", who: &["owner"], params: "FeedAsksParams", result: "FeedAsks" },
         crate::check::MethodSchema { name: "feedRoute", who: &["owner"], params: "FeedRouteParams", result: "FeedRoute" },
+        crate::check::MethodSchema { name: "workItems", who: &["owner"], params: "WorkItemsParams", result: "WorkAnswer" },
+        crate::check::MethodSchema { name: "topicEntries", who: &["owner"], params: "TopicEntriesParams", result: "Entries" },
         crate::check::MethodSchema { name: "personChats", who: &["owner"], params: "PersonChatsParams", result: "PersonChats" },
         crate::check::MethodSchema { name: "personChatHistory", who: &["owner"], params: "PersonChatHistoryParams", result: "PersonChatPage" },
         crate::check::MethodSchema { name: "personChatSend", who: &["owner"], params: "PersonChatSendParams", result: "PersonChatSent" },
@@ -2927,6 +3055,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
 pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_json::Error>> {
     Some(match name {
         "Empty" => serde_json::from_value::<Empty>(value).map(drop),
+        "SendFrom" => serde_json::from_value::<SendFrom>(value).map(drop),
         "StoreHealth" => serde_json::from_value::<StoreHealth>(value).map(drop),
         "GrantedAgent" => serde_json::from_value::<GrantedAgent>(value).map(drop),
         "Hello" => serde_json::from_value::<Hello>(value).map(drop),
@@ -3012,6 +3141,13 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Story" => serde_json::from_value::<Story>(value).map(drop),
         "Stories" => serde_json::from_value::<Stories>(value).map(drop),
         "FeedAsks" => serde_json::from_value::<FeedAsks>(value).map(drop),
+        "WorkProject" => serde_json::from_value::<WorkProject>(value).map(drop),
+        "WorkAsk" => serde_json::from_value::<WorkAsk>(value).map(drop),
+        "WorkStop" => serde_json::from_value::<WorkStop>(value).map(drop),
+        "WorkTopic" => serde_json::from_value::<WorkTopic>(value).map(drop),
+        "WorkSection" => serde_json::from_value::<WorkSection>(value).map(drop),
+        "WorkCounts" => serde_json::from_value::<WorkCounts>(value).map(drop),
+        "WorkAnswer" => serde_json::from_value::<WorkAnswer>(value).map(drop),
         "FeedRoute" => serde_json::from_value::<FeedRoute>(value).map(drop),
         "PersonChatMessage" => serde_json::from_value::<PersonChatMessage>(value).map(drop),
         "PersonChatAuthor" => serde_json::from_value::<PersonChatAuthor>(value).map(drop),
@@ -3098,6 +3234,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "StoriesParams" => serde_json::from_value::<StoriesParams>(value).map(drop),
         "FeedAsksParams" => serde_json::from_value::<FeedAsksParams>(value).map(drop),
         "FeedRouteParams" => serde_json::from_value::<FeedRouteParams>(value).map(drop),
+        "WorkItemsParams" => serde_json::from_value::<WorkItemsParams>(value).map(drop),
+        "TopicEntriesParams" => serde_json::from_value::<TopicEntriesParams>(value).map(drop),
         "PersonChatsParams" => serde_json::from_value::<PersonChatsParams>(value).map(drop),
         "PersonChatHistoryParams" => serde_json::from_value::<PersonChatHistoryParams>(value).map(drop),
         "PersonChatSendParams" => serde_json::from_value::<PersonChatSendParams>(value).map(drop),

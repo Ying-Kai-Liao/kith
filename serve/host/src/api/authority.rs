@@ -813,6 +813,57 @@ pub async fn owner_call(method: &'static str, mut params: Value, repeatable: boo
     }
 }
 
+/// How long a connector call's look at the tables may take before it is refused.
+const VIEW_WAIT: Duration = Duration::from_secs(5);
+
+/// A test pins what [`secrets_view`] answers (the view, or the words of its failure).
+#[cfg(test)]
+pub static TEST_VIEW: Mutex<Option<Result<Value, String>>> = Mutex::new(None);
+
+/// The tables `kith-auth` decides secrets from (people, grants, profiles and their incarnations, the closing marks), in
+/// auth.json's shape and never a value: the core's `people.secretsView` once authority is switched, else auth.json
+/// itself, read now (a connector call is a security check, so it never trusts the cached answer of which side is the
+/// truth). A core that does not answer, or a file that can't be read, is an error: the caller refuses.
+pub(crate) async fn secrets_view() -> anyhow::Result<Value> {
+    #[cfg(test)]
+    if let Some(pinned) = TEST_VIEW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+        return pinned.map_err(|e| anyhow::anyhow!(e));
+    }
+    match auth_file_now() {
+        AuthFile::Unreadable => anyhow::bail!("auth.json can't be read"),
+        AuthFile::Tombstone => {
+            let asked =
+                tokio::time::timeout(VIEW_WAIT, owner_call("people.secretsView", json!({"viaSwitch": true}), true))
+                    .await
+                    .map_err(|_| anyhow::anyhow!(CoreDown("no answer in time".to_owned())))?;
+            match asked {
+                Ok(said) => Ok(said["auth"].clone()),
+                // A rollback the cached switch has not seen yet: the file is the truth again.
+                Err(e) if e.downcast_ref::<CoreRefused>().is_some_and(|r| is_not_switched(&r.0)) => plain_view(),
+                Err(e) => Err(e),
+            }
+        }
+        AuthFile::Plain => plain_view(),
+    }
+}
+
+fn plain_view() -> anyhow::Result<Value> {
+    #[cfg(test)]
+    let path = TEST_AUTH_FILE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .unwrap_or_else(|| auth_path().to_path_buf());
+    #[cfg(not(test))]
+    let path = auth_path().to_path_buf();
+    match std::fs::read(&path) {
+        // No file: no people and no grants, so every identified call is refused.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(_) => anyhow::bail!("auth.json can't be read"),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("auth.json can't be read")),
+    }
+}
+
 /// What a kith-auth call comes to in the core: the `people.*` method and its params, or None for a call the core has no
 /// method for (a switched host refuses those; it never runs kith-auth on a tombstone).
 fn core_form(args: &[&str]) -> Option<(CoreMethod, Value)> {

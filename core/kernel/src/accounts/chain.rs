@@ -111,7 +111,12 @@ pub fn run_with(
     );
     let todo = &p.candidates;
     let (mut code, mut last) = (4, String::new());
+    // the ids that ran into their limit: an id signed in as the same login hits the same one, so it is not tried
+    let mut hit: Vec<&String> = vec![];
     for (n, entry) in todo.iter().enumerate() {
+        if hit.iter().any(|h| super::limits::same_login(ctx, h, entry)) {
+            continue;
+        }
         // The first attempt of its own harness's family is the plain run (it picks the same account); any other is named.
         let plain = n == 0 && in_family(entry, &p.harness);
         let mut cmd = base.to_vec();
@@ -131,29 +136,36 @@ pub fn run_with(
         let _ = err.write_all(a.stderr.as_bytes());
         let seen = format!("{}{}", a.stdout, a.stderr);
         (code, last) = (a.code, a.stdout);
-        let more = n + 1 < todo.len();
-        if code == 4 && more {
+        let next = todo[n + 1..]
+            .iter()
+            .find(|i| !hit.iter().any(|h| super::limits::same_login(ctx, h, i)));
+        if code == 4
+            && let Some(next) = next
+        {
             // this account can't run (not logged in): the next one
-            let _ = writeln!(err, "kith: {entry} can't run; trying {}", todo[n + 1]);
+            let _ = writeln!(err, "kith: {entry} can't run; trying {next}");
             continue;
         }
         if limited(code, &seen) {
+            // The reset the message names (10:50am) is set exactly: it replaces an earlier guess that was longer. Without
+            // one the default hour only ever lengthens a mark.
+            let until = super::limits::limit_reset(&seen, change::now_secs());
             let c = Change::Out {
                 id: entry.clone(),
-                until: None,
+                until,
                 reason: "rate_limit".to_owned(),
-                extend_only: true,
+                extend_only: until.is_none(),
             };
             if let Err(e) = change::make(&ctx.machine, &c, change::now_secs()) {
                 let _ = writeln!(err, "kith: {e}");
                 return 4;
             }
-            if more {
-                let _ = writeln!(
-                    err,
-                    "kith: {entry} is out of usage; moving to {}",
-                    todo[n + 1]
-                );
+            hit.push(entry);
+            if let Some(next) = todo[n + 1..]
+                .iter()
+                .find(|i| !hit.iter().any(|h| super::limits::same_login(ctx, h, i)))
+            {
+                let _ = writeln!(err, "kith: {entry} is out of usage; moving to {next}");
                 continue;
             }
         }

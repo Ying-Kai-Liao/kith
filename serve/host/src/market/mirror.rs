@@ -30,7 +30,7 @@ static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The mirror of a connector, or None when its id can't be a file name.
 fn service(c: &Entry) -> Option<Value> {
-    let keys: Vec<Value> = c.keys.iter().map(|k| json!({"name": k.name, "set": k.set})).collect();
+    let keys: Vec<Value> = c.keys.iter().map(|k| json!({"name": k.name, "set": k.set, "secret": k.secret})).collect();
     if c.kind == catalog::COMPOSIO {
         // Toolkit slugs have underscores, which `slug` would turn into dashes; kith-auth's service names take them,
         // up to 40 characters.
@@ -197,6 +197,8 @@ mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "HEADERSECRET".into())]),
             oauth: None,
+            secret_args: None,
+            track: crate::market::Track::default(),
         })
     }
 
@@ -225,7 +227,10 @@ mod tests {
         assert_eq!(v["connector"]["registryName"], "io.example/linear");
         assert_eq!(
             v["connector"]["keys"],
-            json!([{"name": "API_KEY", "set": true}, {"name": "Authorization", "set": true}])
+            json!([
+                {"name": "API_KEY", "set": true, "secret": true},
+                {"name": "Authorization", "set": true, "secret": true}
+            ])
         );
         assert_eq!(v["mcp"], json!({"command": "kith", "args": ["serve", "mcp", "remote", "--connector", "linear"]}));
         let local = read(&target.services.join("files.json")).unwrap();
@@ -321,6 +326,8 @@ mod tests {
             url: None,
             headers: BTreeMap::new(),
             oauth: None,
+            secret_args: None,
+            track: crate::market::Track::default(),
         };
         catalog::write(&store, &[c]).unwrap();
         sync_from_catalog(&target, &store);

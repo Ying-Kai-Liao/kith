@@ -14,10 +14,6 @@ struct Composer: View {
     var onCall: (() -> Void)?
     /// Interrupts the bot while it is speaking in a voice call.
     var onInterrupt: (() -> Void)?
-    /// The task cards on screen: a working task whose card is not gets the "working now" line over the box.
-    var visibleTasks: VisibleTasks?
-    /// Scrolls the chat to a task's card.
-    var jump: ((String) -> Void)?
     @Environment(BotStore.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The field owns its text; the store only keeps a copy. A field bound straight to the
@@ -36,42 +32,38 @@ struct Composer: View {
 
     /// A send waiting on a take-over from the terminal: the box holds still until it is done.
     @State private var taking = false
-    /// Where the new task starts, when picked up front; nil follows the bot's default.
-    @State private var startFolder: FolderChoice?
-    @State private var pickingFolder = false
     /// In a group: the turns this message gives the room. Each message starts at the standard number; it never sticks.
     @State private var turns = Turns.standard
 
     private var bot: Bot? { model.bots[botId] }
     private var tasks: Bool { thread == nil && bot?.usesTasks == true }
-    /// Where the chat's one box sends: the task a Reply picked, else the one the host would go on with; "New task"
-    /// starts another. nil outside a bot's main chat.
+    /// Where the chat's one box sends: the task a Reply picked, else the one the host would go on with. nil outside a
+    /// bot's main chat.
     private var destination: TaskDestination? { tasks ? model.destination(botId) : nil }
     /// A message goes on with this task: "working" is that task's.
     private var place: String? { thread ?? (tasks ? destination?.into?.id ?? Tasks.current(in: model.chat(botId))?.id : nil) }
-    private var startsNew: Bool { destination?.newTask == true }
     private var working: Bool {
-        !startsNew && (bot?.isWorking(in: botId, thread: place) == true || (tasks && bot?.isWorking(in: botId, thread: nil) == true))
+        bot?.isWorking(in: botId, thread: place) == true || (tasks && bot?.isWorking(in: botId, thread: nil) == true)
     }
     /// The run in progress in this room, whose line (with its Stop) sits above the box.
     private var openConversation: RoomConversation? {
         bot?.isGroup == true ? model.roomConversations.open(chat: botId, lane: thread) : nil
     }
 
-    /// Working tasks whose card is off screen, newest first.
-    private var workingNow: [Entry] {
-        guard tasks, let visibleTasks, let bot else { return [] }
+    /// The task threads of this chat that work now (their roots), newest first: the live line over the box is theirs.
+    private var workingTasks: [String] {
+        guard tasks, let bot else { return [] }
         let lanes = Set((bot.workingLanes ?? []).filter { $0.chat == botId }.compactMap(\.thread))
         guard !lanes.isEmpty else { return [] }
-        return model.chat(botId).filter { $0.isTask && lanes.contains($0.id) && !visibleTasks.ids.contains($0.id) }.reversed()
+        let known = model.chat(botId).filter { lanes.contains($0.id) }.reversed().map(\.id)
+        return known + lanes.subtracting(known).sorted()
     }
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
 
     private var canSend: Bool {
         // Offline computers still take messages when the relay can hold them for it (text only).
-        // A starting folder can't wait in the relay mailbox.
-        !isEmpty && (model.connection == .online || (model.canQueue && files.isEmpty && startFolder == nil))
+        !isEmpty && (model.connection == .online || (model.canQueue && files.isEmpty))
     }
 
     private var canAttach: Bool { bot != nil }
@@ -81,7 +73,6 @@ struct Composer: View {
         if thread != nil { return "Reply…" }
         if model.myRooms[botId] != nil { return "Message, or @ an agent" }
         if bot?.isGroup == true { return "Message everyone · @ to ask one bot" }
-        if startsNew { return "Tell \(name)…" }
         if working { return "Queue a message for \(name)" }
         return "Tell \(name)…"
     }
@@ -135,20 +126,17 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if tasks, let first = workingNow.first {
-                WorkingNowLine(task: first, more: workingNow.count - 1, bot: bot) { jump?(first.id) }
-                    .padding(.horizontal, KithSpacing.gutter)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if showsPills, let destination {
-                pills(destination)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if let first = workingTasks.first {
+                TaskLiveLine(bot: bot, more: workingTasks.count - 1, stopping: model.isStopping(botId, thread: first)) {
+                    model.stop(botId, thread: first)
+                }
+                .padding(.horizontal, KithSpacing.gutter)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             dock
         }
         .animation(Motion.layout, value: suggestions.map(\.id))
-        .animation(Motion.reduced(Motion.layout, reduceMotion), value: showsPills)
-        .animation(Motion.reduced(Motion.layout, reduceMotion), value: workingNow.map(\.id))
+        .animation(Motion.reduced(Motion.layout, reduceMotion), value: workingTasks.first)
         .animation(Motion.layout, value: commands.map(\.id))
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: openConversation?.conversation)
     }
@@ -172,7 +160,6 @@ struct Composer: View {
             accessory
         }
         .animation(Motion.layout, value: files.map(\.id))
-        .animation(Motion.layout, value: startsNew)
         .dropDestination(for: PickedFile.self) { picked, _ in
             guard canAttach else { return false }
             append(picked.map(\.file))
@@ -212,36 +199,6 @@ struct Composer: View {
             draft = draft.isEmpty ? value : draft + "\n" + value
             model.routineDrafts.removeValue(forKey: botId)
             focused = true
-        }
-    }
-
-    /// The pills show while there is something to send, or once a Reply or "New task" picked where it goes.
-    private var showsPills: Bool { tasks && (!isEmpty || model.taskTargets[botId] != nil) }
-
-    /// Above the box: where the message goes, one tap to switch. "Continues" stays after picking New task, so the
-    /// way back is one tap too.
-    private func pills(_ destination: TaskDestination) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if let going = destination.going {
-                    let note = Tasks.takesOver(going.data.thread, picked: destination.picked) && !destination.newTask ? " · takes over from the terminal" : ""
-                    TaskPill(on: !destination.newTask, systemImage: "arrow.turn.down.right",
-                             label: Text("Continues ") + Text(Tasks.title(going)).fontWeight(.semibold) + Text(note)) {
-                        model.taskTargets[botId] = .task(going.id)
-                        focused = true
-                    }
-                    .accessibilityLabel("Continues \(Tasks.title(going))\(note)")
-                }
-                TaskPill(on: destination.newTask || destination.going == nil, systemImage: "plus", label: Text("New task")) {
-                    model.taskTargets[botId] = .new
-                    focused = true
-                }
-                if destination.newTask { folderButton }
-            }
-            .padding(.horizontal, KithSpacing.gutter)
-        }
-        .kithSheet(isPresented: $pickingFolder) {
-            PlaceFolderPicker(current: nil, offersDefault: startFolder != nil) { startFolder = $0 }
         }
     }
 
@@ -302,29 +259,6 @@ struct Composer: View {
         }
         .padding(.leading, 14)
         .padding(.top, 8)
-    }
-
-    /// Beside "New task": the folder it starts in.
-    private var folderButton: some View {
-        Button { pickingFolder = true } label: {
-            HStack(spacing: 3) {
-                Image(systemName: startFolder == nil ? "folder" : "folder.fill").font(.caption2)
-                Text(startFolderName).kithText(.secondary).lineLimit(1)
-            }
-            .foregroundStyle(startFolder == nil ? Palette.muted : Palette.ink)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Starting folder: \(startFolderName)")
-    }
-
-    private var startFolderName: String {
-        switch startFolder {
-        case .project(let id): id
-        case .folder(let path): (path as NSString).lastPathComponent
-        case nil: "Default folder"
-        }
     }
 
     private var fileChips: some View {
@@ -400,18 +334,13 @@ struct Composer: View {
         guard canSend, !taking else { return }
         let destination = destination
         let into = destination?.into
-        let newTask = startsNew
         let send = {
             withAnimation(Motion.reduced(Motion.conversation, reduceMotion)) {
-                guard model.sendComposerDraft(to: botId, thread: thread, into: into?.id, files: files, newTask: newTask,
-                                               start: newTask ? startFolder : nil,
+                guard model.sendComposerDraft(to: botId, thread: thread, into: into?.id, files: files,
                                                budget: bot?.isGroup == true ? turns : nil) else { return }
                 turns = Turns.standard
                 draft = ""
                 files = []
-                startFolder = nil
-                // "New task" is for the next message; after it the box goes on with the task it started.
-                if newTask { model.taskTargets[botId] = nil }
             }
         }
         guard let into, Tasks.takesOver(into.data.thread, picked: destination?.picked == true) else { return send() }
@@ -427,31 +356,6 @@ struct Composer: View {
                 model.lastError = "Couldn't take over from the terminal, so nothing was sent (\(why)). Your message is still in the box."
             }
         }
-    }
-}
-
-/// A pill over the chat's box: where the next message goes.
-private struct TaskPill: View {
-    let on: Bool
-    let systemImage: String
-    let label: Text
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage).font(.caption2.weight(.semibold))
-                label.kithText(.secondary).lineLimit(1)
-            }
-            .foregroundStyle(on ? Palette.background : Palette.ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(on ? Palette.ink : Color.clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? Color.clear : Palette.line, lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressScale())
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

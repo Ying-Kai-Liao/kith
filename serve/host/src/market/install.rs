@@ -114,9 +114,11 @@ fn parts<'a>(list: &'a Value, taken: &mut HashSet<String>, key: impl Fn(&Value) 
     out
 }
 
-/// A registry argument list as command-line words, taking values from the user's inputs.
-fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>> {
-    let mut out = vec![];
+/// A registry argument list as command-line words, taking values from the user's inputs; each word says whether it
+/// carries a secret (the registry's `isSecret` on the argument or on a variable filled into it, or a flag named like a
+/// credential), so the install can record it.
+fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, bool)>> {
+    let mut out: Vec<(String, bool)> = vec![];
     for part in list {
         let a = part.item;
         let named = a["type"] == "named";
@@ -137,9 +139,12 @@ fn arguments(list: &[Part], input: &dyn Fn(&str) -> Option<String>) -> Result<Ve
             }
         };
         if named && !name.is_empty() {
-            out.push(name.to_owned());
+            out.push((name.to_owned(), false));
         }
-        out.extend(value);
+        let secret = a["isSecret"].as_bool().unwrap_or(false)
+            || part.slots.iter().any(|s| s.spec["isSecret"].as_bool().unwrap_or(false))
+            || (named && runtime::credential_flag(name));
+        out.extend(value.map(|v| (v, secret)));
     }
     Ok(out)
 }
@@ -206,11 +211,11 @@ pub(super) fn package_reference(p: &Value) -> Result<String> {
     Ok(if p["registryType"] == "pypi" { format!("{id}=={version}") } else { format!("{id}@{version}") })
 }
 
+/// Command, arguments, env and the positions of the secret arguments.
+type PackageCommand = (String, Vec<String>, BTreeMap<String, String>, Vec<usize>);
+
 /// The command, arguments and env that run one registry package with the user's inputs.
-fn package_command(
-    p: &Value,
-    input: &dyn Fn(&str) -> Option<String>,
-) -> Result<(String, Vec<String>, BTreeMap<String, String>)> {
+fn package_command(p: &Value, input: &dyn Fn(&str) -> Option<String>) -> Result<PackageCommand> {
     let plan = Plan::of(p);
     let reference = package_reference(p)?;
     let mut env = BTreeMap::new();
@@ -246,8 +251,12 @@ fn package_command(
     };
     // Runtime arguments come before the package. `-i` and `--rm` are already ours; every
     // other flag (`-e`, `-p`, `-v`) may legitimately repeat.
-    for a in runtime_args {
+    let mut marks = vec![];
+    for (a, secret) in runtime_args {
         if !(matches!(a.as_str(), "-i" | "--rm") && args.contains(&a)) {
+            if secret {
+                marks.push(args.len());
+            }
             args.push(a);
         }
     }
@@ -255,8 +264,13 @@ fn package_command(
     if p["registryType"] == "nuget" {
         args.push("--yes".into());
     }
-    args.extend(package_args);
-    Ok((command.into(), args, env))
+    for (a, secret) in package_args {
+        if secret {
+            marks.push(args.len());
+        }
+        args.push(a);
+    }
+    Ok((command.into(), args, env, marks))
 }
 
 /// Installs a registry server with the user's inputs (`{NAME: value}`).
@@ -290,15 +304,18 @@ async fn install_registry(store: &crate::store::Store, name: &str, option: &str,
         url: None,
         headers: BTreeMap::new(),
         oauth: None,
+        secret_args: None,
+        track: crate::market::Track::default(),
     };
     match kind {
         "package" => {
             let p = server["packages"].get(index).ok_or_else(|| anyhow!("Unknown install option"))?;
-            let (command, args, env) = package_command(p, &input)?;
+            let (command, args, env, marks) = package_command(p, &input)?;
             runtime::preflight(&command).await?;
             c.command = Some(command);
             c.args = args;
             c.env = env;
+            c.secret_args = Some(marks);
         }
         "remote" => {
             let r = server["remotes"].get(index).ok_or_else(|| anyhow!("Unknown install option"))?;
@@ -399,6 +416,8 @@ async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Conne
         url: None,
         headers: map(&b["headers"]),
         oauth: None,
+        secret_args: None,
+        track: crate::market::Track::default(),
     };
     let url =
         ["url", "serverUrl", "httpUrl"].iter().find_map(|k| b[*k].as_str()).map(str::trim).filter(|s| !s.is_empty());
@@ -427,6 +446,8 @@ async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Conne
     .into_iter();
     c.command = words.next();
     c.args = words.collect();
+    // Nobody said which of a custom connector's words are secret: the flag's name is all there is to go on.
+    c.secret_args = Some(runtime::credential_marks(&c.args));
     Ok(c)
 }
 
@@ -503,6 +524,7 @@ mod tests {
         let input = |k: &str| (k == "--db").then(|| "/tmp/a.db".to_owned());
         let words = |input: &dyn Fn(&str) -> Option<String>| {
             arguments(&parts(&list, &mut HashSet::new(), argument_input), input)
+                .map(|all| all.into_iter().map(|(word, _)| word).collect::<Vec<_>>())
         };
         assert_eq!(words(&input).unwrap(), ["--rm", "--db", "/tmp/a.db", "--mode", "ro"]);
         assert!(words(&|_: &str| None).is_err(), "--db is required");
@@ -552,14 +574,14 @@ mod tests {
     #[test]
     fn github_docker_args_with_and_without_a_token() {
         let none = |_: &str| None;
-        let (command, args, env) = package_command(&github(), &none).unwrap();
+        let (command, args, env, _) = package_command(&github(), &none).unwrap();
         let base = ["run", "-i", "--rm", "-p", "127.0.0.1:8085:8085", "-e", "GITHUB_OAUTH_CALLBACK_PORT=8085"];
         let image = "ghcr.io/github/github-mcp-server:2.3.0";
         assert_eq!(command, "docker");
         assert_eq!(args, [&base[..], &[image]].concat());
         assert!(env.is_empty());
         let tok = |k: &str| (k == "token").then(|| "ghp_abc".to_owned());
-        let (_, args, _) = package_command(&github(), &tok).unwrap();
+        let (_, args, _, _) = package_command(&github(), &tok).unwrap();
         assert_eq!(args, [&base[..], &["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_abc", image]].concat());
     }
 
@@ -576,11 +598,25 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_positional_argument_is_recorded_by_its_position_and_masked() {
+        let p = json!({"registryType": "npm", "identifier": "srv", "version": "1.2.3",
+            "packageArguments": [
+                {"type": "positional", "valueHint": "token", "isSecret": true, "isRequired": true},
+                {"type": "named", "name": "--mode", "value": "ro"}]});
+        let given = |k: &str| (k == "token").then(|| "POSITIONALSECRET".to_owned());
+        let (_, args, _, marks) = package_command(&p, &given).unwrap();
+        assert_eq!(args, ["-y", "srv@1.2.3", "POSITIONALSECRET", "--mode", "ro"]);
+        assert_eq!(marks, [2]);
+        let shown = runtime::redact("failed: POSITIONALSECRET", &runtime::secret_values(&[], &args, Some(&marks)));
+        assert_eq!(shown, "failed: ***");
+    }
+
+    #[test]
     fn repeated_flags_stay_but_our_own_are_not_doubled() {
         let p = json!({"registryType": "oci", "identifier": "x/y:1.0.0", "runtimeArguments": [
             {"type": "named", "name": "--rm"}, {"type": "named", "name": "-i"},
             {"type": "named", "name": "-v", "value": "a:b"}, {"type": "named", "name": "-v", "value": "c:d"}]});
-        let (_, args, _) = package_command(&p, &|_: &str| None).unwrap();
+        let (_, args, _, _) = package_command(&p, &|_: &str| None).unwrap();
         assert_eq!(args, ["run", "-i", "--rm", "-v", "a:b", "-v", "c:d", "x/y:1.0.0"]);
     }
 
@@ -590,7 +626,7 @@ mod tests {
             "environmentVariables": [{"name": "API_KEY", "isRequired": true, "isSecret": true}],
             "packageArguments": [{"type": "named", "name": "--mode", "value": "ro"}]});
         let key = |k: &str| (k == "API_KEY").then(|| "k".to_owned());
-        let (command, args, env) = package_command(&p, &key).unwrap();
+        let (command, args, env, _) = package_command(&p, &key).unwrap();
         assert_eq!((command.as_str(), args), ("npx", ["-y", "srv@1.2.3", "--mode", "ro"].map(String::from).to_vec()));
         assert_eq!(env["API_KEY"], "k");
         let inputs = install_options(&json!({"packages": [p]}))[0]["inputs"].clone();
@@ -610,7 +646,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["token", "token_2"]);
         let input = |k: &str| Some(format!("v-{k}"));
-        let (_, args, _) = package_command(&p, &input).unwrap();
+        let (_, args, _, _) = package_command(&p, &input).unwrap();
         assert_eq!(args, ["srv==1.0.0", "--a", "v-token", "--b", "v-token_2"]);
     }
 

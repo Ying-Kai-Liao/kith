@@ -2,30 +2,34 @@ import KithKit
 import SwiftUI
 
 /// Where a header tap goes: the project's page ("" is "Not in a project").
-struct WorkProjectRoute: Hashable {
-    var projectId: String
+public struct WorkProjectRoute: Hashable {
+    public var projectId: String
+    public init(projectId: String) { self.projectId = projectId }
 }
 
-/// Work: your topics, grouped by project, across every computer you own. It makes no navigation of its own beyond
-/// the project page: a row opens its chat through `onOpen`.
+/// Work: every topic, grouped by project, across every computer you own. A row opens the topic's room; back comes
+/// back here.
 public struct WorkView: View {
     let sources: [WorkSource]
-    let onOpen: (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void
 
-    public init(sources: [WorkSource], onOpen: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void) {
+    public init(sources: [WorkSource]) {
         self.sources = sources
-        self.onOpen = onOpen
     }
 
-    public init(stores: [BotStore], onOpen: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void) {
-        self.init(sources: stores.map { WorkSource(store: $0) }, onOpen: onOpen)
+    public init(stores: [BotStore]) {
+        self.init(sources: stores.map { WorkSource(store: $0) })
     }
 
     public var body: some View {
         content
             .task { await load() }
             .navigationDestination(for: WorkProjectRoute.self) { route in
-                WorkProjectView(projectId: route.projectId, sources: sources, onOpen: onOpen)
+                WorkProjectView(projectId: route.projectId, sources: sources)
+            }
+            .navigationDestination(for: WorkRoomRoute.self) { route in
+                if let store = sources.first(where: { $0.id == route.computerId })?.store {
+                    RoomScreen(store: store, topicId: route.topicId)
+                }
             }
     }
 
@@ -59,20 +63,19 @@ public struct WorkView: View {
         return WorkPageScroll {
             if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
             ForEach(sections) { section in
-                WorkTitledSection(title: section.name) {
+                VStack(alignment: .leading, spacing: 12) {
                     WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
-                } content: {
                     WorkItemGrid {
                         ForEach(section.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
-                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, onOpen: onOpen)
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1)
                             }
                         }
                     }
                 }
             }
             if let notShown {
-                Text("Not shown: \(notShown.agentRuns) agent runs without you · \(notShown.smallChats) small chats")
+                Text("Not shown: \(notShown.smallChats) small chats")
                     .font(.footnote).foregroundStyle(Palette.tertiary)
             }
         }
@@ -89,7 +92,8 @@ public struct WorkView: View {
     }
 }
 
-/// "N topics ›" at the right of a section title; a tap opens the project's page.
+/// A section's header row: the project name at the left, "N topics ›" at the right. The whole row, 44 pt tall and full
+/// width, opens the project's page.
 struct WorkProjectLink: View {
     let projectId: String
     let name: String
@@ -97,12 +101,15 @@ struct WorkProjectLink: View {
 
     var body: some View {
         NavigationLink(value: WorkProjectRoute(projectId: projectId)) {
-            HStack(spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(name).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
+                Spacer(minLength: 8)
                 Text(total == 1 ? "1 topic" : "\(total) topics")
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.secondary)
             }
             .font(.subheadline).foregroundStyle(Palette.secondary)
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

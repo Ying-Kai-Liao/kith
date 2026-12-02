@@ -20,10 +20,14 @@ struct PersonChatScreen: View {
 
     var body: some View {
         if let chats, let contact = chats.contact(contactId) {
-            PersonChatView(store: chats, contactId: contactId, subline: subline(contact),
+            PersonChatView(store: chats, contactId: contactId, subline: subline(contact), agentAccess: agentAccess(contact),
                            openPage: { showPage = true }, back: { accounts.selection = nil })
                 .kithSheet(isPresented: $showPage) { page(contact) }
-                .task(id: contact.role) { if contact.role == .inviter { await crewPeople.load(ownedStores) } }
+                .task(id: contact.role) {
+                    guard contact.role == .inviter else { return }
+                    await crewPeople.load(ownedStores)
+                    await bindComputer(chats)
+                }
         } else {
             VStack(spacing: 0) {
                 ScreenHeader { BackButton { accounts.selection = nil } } title: { EmptyView() } trailing: { EmptyView() }
@@ -45,6 +49,37 @@ struct PersonChatScreen: View {
             }
         }
         return nil
+    }
+
+    /// The owner's computer that keeps this chat runs its agents: a message that @'s one goes through it, and the @ picker
+    /// lists its agents. With several computers it is the one whose chat list has this contact.
+    private func bindComputer(_ chats: PersonChatStore) async {
+        #if DEBUG
+        if DemoScreens.active { return }
+        #endif
+        for store in ownedStores where store.client != nil {
+            guard let ids = try? await store.client?.personChatContactIds(), ids.contains(contactId) else { continue }
+            chats.hostFor = { [weak store] id in id == contactId ? store?.client : nil }
+            chats.mentionable = store.bots.values.compactMap { bot in
+                guard !bot.isGroup, let agent = bot.hqAgent, !agent.isEmpty else { return nil }
+                return PersonChatAgentChoice(agent: agent, name: bot.name)
+            }.sorted { $0.name < $1.name }
+            await chats.loadAgents(contactId)
+            return
+        }
+    }
+
+    /// "Let her use it on her own": the agent joins her Crew, as a member for work and a guest for ask.
+    private func agentAccess(_ contact: Contact) -> PersonChatAgentAccess? {
+        guard contact.role == .inviter else { return nil }
+        return PersonChatAgentAccess(
+            shared: { agent in listed(contact)?.person.agents[agent].map(ShareLevel.init(role:)) },
+            share: { agent, level in
+                guard let found = listed(contact) else { return false }
+                return await found.service.store.setAccess(found.person.personId,
+                                                          agents: SharingMap.agentsAfterSharing([agent], level: level, to: found.person),
+                                                          projects: found.person.projects)
+            })
     }
 
     /// "Uses architect, coder": the agents they hold, when the Mac's list is there to say.

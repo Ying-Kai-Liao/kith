@@ -57,7 +57,7 @@ public enum PersonChatCaption: Equatable, Sendable {
 
     /// `items` oldest first; the caption of `item` in it, nil for none.
     public static func of(_ item: PersonChatItem, in items: [PersonChatItem], showSending: Bool = true) -> PersonChatCaption? {
-        guard item.kind == .mine, let delivery = item.delivery else { return nil }
+        guard item.kind == .mine, item.author == nil, let delivery = item.delivery else { return nil }
         switch delivery {
         case .sending: return showSending ? .sending : nil
         case .waiting: return .waiting
@@ -114,6 +114,7 @@ extension PersonChatStore {
             case .mine where last.delivery == .failed || last.delivery == .failedRemoved:
                 line = "Not sent"
                 failed = true
+            case _ where last.author != nil: line = "\(last.author?.name ?? ""): " + last.text
             case .mine: line = "You: " + last.text
             default: line = last.text
             }

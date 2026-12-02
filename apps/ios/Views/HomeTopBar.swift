@@ -27,6 +27,7 @@ struct HomeFeedStack: View {
     @Binding var tab: HomeTab
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // The box's + and call, staged the way Crew's dock stages them.
     @State private var files: [OutgoingFile] = []
@@ -45,6 +46,17 @@ struct HomeFeedStack: View {
     /// Every computer you own: the "your turn" cards come from all of them.
     private var ownedStores: [BotStore] {
         accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// Every computer this account was invited to: their `memberFeed` posts and asks join the Feed.
+    private var memberStores: [BotStore] {
+        accounts.computers.filter { accounts.role(for: $0.id) == .member }.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// The owner of an invited-to computer, as the shared agents' rows name them.
+    private func ownerName(_ store: BotStore) -> String {
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
     }
 
     private static var isDemo: Bool {
@@ -69,11 +81,22 @@ struct HomeFeedStack: View {
                     #if DEBUG
                     FeedDemoScreen()
                     #endif
-                } else if let store = feedStore {
-                    FeedView(store: store, stores: ownedStores, attach: attach(store), onOpenAsk: { computer, chat, entry in
+                } else if feedStore != nil || !memberStores.isEmpty {
+                    let members = memberStores.map { FeedMemberSource(store: $0, owner: ownerName($0)) }
+                    let openAsk: (ComputerID, String, String?) -> Void = { computer, chat, entry in
                         if let asking = accounts.store(for: computer) { openChat(asking, chat: chat, entry: entry) }
-                    }) { chat, entry in openChat(store, chat: chat, entry: entry) }
+                    }
+                    if let store = feedStore {
+                        FeedView(store: store, stores: ownedStores, members: members, attach: attach(store),
+                                 memberAsks: memberStores.map { FeedAskSource(store: $0) }, onOpenAsk: openAsk) { chat, entry in
+                            openChat(store, chat: chat, entry: entry)
+                        }
                         .id(store.computer.id)
+                    } else {
+                        // Invited only: no owner Feed, no box. Her posts are the chats she is in; nothing opens from a ring.
+                        FeedView(store: nil, stores: [], members: members, memberAsks: memberStores.map { FeedAskSource(store: $0) },
+                                 onOpenAsk: openAsk) { _, _ in }
+                    }
                 } else {
                     Text("Connect a computer to see the Feed.").foregroundStyle(Palette.secondary)
                 }
@@ -213,14 +236,17 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name == "work"
+        DemoScreens.name == "work" || DemoScreens.name == "work-project"
         #else
         false
         #endif
     }
 
+    /// The pushed pages: `-kithDemoScreens work-project` starts on a project's page.
+    @State private var path = NavigationPath()
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack(alignment: .top) {
                 SkyBackground(.home)
                 if Self.isDemo {
@@ -228,11 +254,7 @@ struct HomeWorkStack: View {
                     WorkDemoScreen()
                     #endif
                 } else {
-                    WorkView(stores: ownedStores) { computer, chat, entry in
-                        guard let store = accounts.store(for: computer) else { return }
-                        store.focusEntry = entry.map { .init(chat: chat, entry: $0) }
-                        app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
-                    }
+                    WorkView(stores: ownedStores)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -241,6 +263,11 @@ struct HomeWorkStack: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .tint(Palette.text)
+        #if DEBUG
+        .task {
+            if DemoScreens.name == "work-project" { path.append(WorkProjectRoute(projectId: "harbour")) }
+        }
+        #endif
     }
 }
 
@@ -248,6 +275,6 @@ struct HomeWorkStack: View {
 /// `-kithDemoScreens work`: Work over invented items.
 private struct WorkDemoScreen: View {
     @State private var source = WorkDemo.make()
-    var body: some View { WorkView(sources: [source]) { _, _, _ in } }
+    var body: some View { WorkView(sources: [source]) }
 }
 #endif

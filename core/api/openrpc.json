@@ -2908,6 +2908,14 @@
               "type": "string"
             }
           }
+        },
+        {
+          "name": "trigger",
+          "summary": "A room person's run: the id of the room's message the turn answers. A Feed post the run makes points at it. Fixed here, never taken from a request.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -2948,6 +2956,9 @@
             "kind": "caller"
           },
           "members": {
+            "kind": "caller"
+          },
+          "trigger": {
             "kind": "caller"
           }
         }
@@ -17290,6 +17301,150 @@
           }
         },
         "hidden": true
+      }
+    },
+    {
+      "name": "agents.rename",
+      "summary": "Rename an agent: every core row keyed by its name (memberships, secret grants and env, agent access, room grants, conversations, schedules, cards, doors, wake sessions, asks) takes the new name in one transaction, and `old -> new` is recorded for the host and the folder mover. Where the new name already has a row for the same key the new name's row wins and the dropped old one is listed. With the old folder gone and the new one there (moved by hand) it is recorded with `handMoved` and the mover still does the copies outside the folder. Run again, it answers the same record. After the commit the core moves the folder and the files outside it (room ledger, transcripts, cost rows, schedule keys) and then marks the record `done`; a crash is repaired at the next start. With `dryRun` nothing is kept.",
+      "params": [
+        {
+          "name": "old",
+          "summary": "The agent's name now.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "to",
+          "summary": "The new name.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "dryRun",
+          "summary": "Run every re-key and refusal, then roll it all back: the answer is what the real run would change and drop, with no record, no queue and no disk work.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (a daemon has its own).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "rename"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "old": {
+            "kind": "positional"
+          },
+          "to": {
+            "kind": "positional"
+          },
+          "dryRun": {
+            "kind": "switch",
+            "spellings": [
+              "--dry-run"
+            ]
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        }
+      }
+    },
+    {
+      "name": "agents.renames",
+      "summary": "The recorded agent renames after a cursor, oldest first: `{seq, old, new, at, state, steps}`, `state` being `moving` (the folder still has to follow) or `done`. The host polls this with the last `seq` it applied.",
+      "params": [
+        {
+          "name": "after",
+          "summary": "Only records with a `seq` above this (default 0: all).",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [
+          "agents",
+          "renames"
+        ],
+        "aliases": [],
+        "formats": [
+          "--json"
+        ],
+        "requires": [],
+        "args": {
+          "after": {
+            "kind": "flag",
+            "spellings": [
+              "--after"
+            ]
+          }
+        }
       }
     }
   ],

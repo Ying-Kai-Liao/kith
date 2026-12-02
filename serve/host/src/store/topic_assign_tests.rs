@@ -23,7 +23,7 @@ fn store() -> Store {
 }
 
 fn put(s: &Store, id: &str, lane: &Lane, kind: EntryKind, data: Value, at: i64, hint: Option<&str>) -> Entry {
-    s.insert_entry_stamped(id, lane, kind, 1, &data, at, None, hint).unwrap().0
+    s.insert_entry_stamped(id, lane, kind, 1, &data, at, None, hint, false).unwrap().0
 }
 
 fn says(who: &str, text: &str) -> Value {
@@ -89,7 +89,7 @@ fn a_running_turns_topic_beats_a_prompt_that_lands_meanwhile() {
 }
 
 #[test]
-fn a_schedule_has_one_topic_per_job_and_the_owner_in_its_thread_gets_his_own() {
+fn a_schedule_has_one_topic_per_job_and_the_owner_in_its_thread_stays_in_it() {
     let s = store();
     let job = |id: &str| {
         let d = json!({"text": "run", "prompter": {"kind": "schedule", "name": "daily"}});
@@ -100,11 +100,9 @@ fn a_schedule_has_one_topic_per_job_and_the_owner_in_its_thread_gets_his_own() {
     let t = s.topic(&j1).unwrap();
     assert_eq!((t.kind.as_str(), t.key.as_deref()), ("schedule", Some("job:b:daily")));
     assert_eq!(s.job_topic("b", "daily", "daily").unwrap(), j1, "the routine's own start finds the same topic");
-    // The owner writes in a thread the schedule opened: a thread topic of his own.
+    // The owner writes in a thread the schedule opened: he stays in the job's room.
     let kai = put(&s, "k1", &Lane::in_thread("b", "s1"), EntryKind::User, says("app", "why?"), 2, None);
-    let kai = s.topic(kai.topic_id.as_deref().unwrap()).unwrap();
-    assert_eq!(kai.kind, "thread");
-    assert_ne!(kai.id, j1);
+    assert_eq!(kai.topic_id.as_deref(), Some(j1.as_str()));
 }
 
 #[test]
@@ -211,16 +209,15 @@ fn an_imported_threads_replies_and_later_briefs_stay_in_the_prs_topic() {
 }
 
 #[test]
-fn a_schedule_threads_replies_are_the_jobs_and_the_owners_words_there_start_his_own_topic() {
+fn a_schedule_threads_replies_and_the_owners_words_there_are_the_jobs() {
     let s = store();
     let d = json!({"text": "run", "prompter": {"kind": "schedule", "name": "nightly-1"}});
     let job = put(&s, "s1", &Lane::main("b"), EntryKind::User, d, 1, None).topic_id.unwrap();
     let t = Lane::in_thread("b", "s1");
     assert_eq!(put(&s, "a1", &t, EntryKind::Agent, json!({}), 2, None).topic_id.as_deref(), Some(job.as_str()));
     let kai = put(&s, "k1", &t, EntryKind::User, says("app", "why?"), 3, None).topic_id.unwrap();
-    assert_ne!(kai, job);
-    // The thread is his from here on, and what the agent says next with it.
-    assert_eq!(put(&s, "a2", &t, EntryKind::Agent, json!({}), 4, None).topic_id.as_deref(), Some(kai.as_str()));
+    assert_eq!(kai, job);
+    assert_eq!(put(&s, "a2", &t, EntryKind::Agent, json!({}), 4, None).topic_id.as_deref(), Some(job.as_str()));
     // A routine whose id is not its name is one topic whichever way it starts.
     assert_eq!(s.job_topic("b", "nightly-1", "Nightly").unwrap(), job);
 }

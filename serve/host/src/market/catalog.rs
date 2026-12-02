@@ -10,6 +10,7 @@
 
 use super::Connector;
 use super::composio::{self, Connection};
+use super::updates::Failed;
 use crate::LockExt;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,16 @@ pub struct Key {
     pub name: String,
     /// Non-empty, or an `op://` reference (which is non-empty too).
     pub set: bool,
+    /// The value is a secret. Every env value and header is; a row from before marks existed says so too.
+    #[serde(default = "yes")]
+    pub secret: bool,
     /// The value is an `op://` reference (1Password), so the screen can say where the key lives.
     #[serde(default)]
     pub op: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -48,9 +56,18 @@ pub struct Entry {
     pub keys: Vec<Key>,
     /// "none", "signedIn" or "signedOut".
     pub auth: String,
-    /// A newer pinned version, once a later change records it.
+    /// A newer pinned version found by a check but not applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<String>,
+    /// When the pinned version last changed (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    /// The newer version that failed its check, and the masked reason; it is not tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_failed: Option<Failed>,
+    /// The version Roll back would restore (the version only, never its arguments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
     /// The app's logo, for a Composio app (a public URL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
@@ -69,6 +86,7 @@ impl From<&Connector> for Entry {
             .map(|(name, value)| Key {
                 name: name.clone(),
                 set: !value.trim().is_empty(),
+                secret: true,
                 op: value.trim().starts_with("op://"),
             })
             .collect();
@@ -78,11 +96,14 @@ impl From<&Connector> for Entry {
             description: c.description.clone(),
             registry_name: c.registry_name.clone(),
             kind: public["kind"].as_str().unwrap_or("remote").to_owned(),
-            version: None,
+            version: super::updates::current_version(c),
             command: c.command.clone(),
             keys,
             auth: public["auth"].as_str().unwrap_or("none").to_owned(),
-            available: None,
+            available: c.track.available.clone(),
+            updated_at: c.track.updated_at,
+            update_failed: c.track.update_failed.clone(),
+            previous: c.track.previous.as_ref().map(|p| p.version.clone()),
             logo: None,
         }
     }
@@ -103,6 +124,9 @@ impl Entry {
             keys: vec![],
             auth: "signedIn".to_owned(),
             available: None,
+            updated_at: None,
+            update_failed: None,
+            previous: None,
             logo: c.logo.clone(),
         }
     }
@@ -130,6 +154,10 @@ impl Entry {
             // Names and whether each is set, for the Keys screen; never a value.
             "keyStatus": self.keys.iter().map(|k| json!({"name": k.name, "set": k.set, "op": k.op})).collect::<Vec<_>>(),
             "auth": self.auth,
+            "available": self.available,
+            "updatedAt": self.updated_at,
+            "updateFailed": self.update_failed,
+            "previous": self.previous,
             "logo": self.logo,
         })
     }
@@ -221,6 +249,8 @@ pub(crate) mod tests {
             url: remote.then(|| "https://user:URLSECRET@example.com/mcp?key=QUERYSECRET".to_owned()),
             headers: BTreeMap::from([("Authorization".into(), "op://vault/item/HEADERSECRET".into())]),
             oauth: None,
+            secret_args: None,
+            track: crate::market::Track::default(),
         }
     }
 
@@ -266,9 +296,9 @@ pub(crate) mod tests {
         assert_eq!(
             all[0].keys,
             [
-                Key { name: "API_KEY".into(), set: true, op: false },
-                Key { name: "EMPTY".into(), set: false, op: false },
-                Key { name: "Authorization".into(), set: true, op: true }
+                Key { name: "API_KEY".into(), set: true, secret: true, op: false },
+                Key { name: "EMPTY".into(), set: false, secret: true, op: false },
+                Key { name: "Authorization".into(), set: true, secret: true, op: true }
             ]
         );
         assert_eq!(all[1].auth, "signedOut");

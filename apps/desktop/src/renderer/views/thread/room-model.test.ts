@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Entry } from '../../../shared/models.ts'
+import { buildRoom, LONG_LINES, roomAgents, sendFrom } from './room-model.ts'
+
+const entry = (id: string, kind: Entry['kind'], at: number, data: Entry['data'] = {}, botId = 'egan', threadId: string | null = 'r1'): Entry =>
+  ({ id, seq: at, botId, threadId, rev: 1, kind, turn: 1, data, createdAt: at * 1000, updatedAt: 0 })
+const brief = (id: string, at: number, text = 'Fix the login bug') => entry(id, 'user', at, { text, prompter: { kind: 'manager' } })
+const said = (id: string, at: number, author: string, text = 'ok') => entry(id, 'agent', at, { text, final: true, author }, author)
+
+test('the manager\'s brief is a PromptLine; one agent\'s consecutive replies share one face, name and time', () => {
+  const rows = buildRoom([brief('b', 1), said('a1', 2, 'egan'), said('a2', 3, 'egan'), said('a3', 4, 'owen')])
+  assert.deepEqual(rows.map((r) => r.kind), ['day', 'prompt', 'group', 'group'])
+  const group = rows[2]!
+  assert.ok(group.kind === 'group')
+  assert.deepEqual(group.messages.map((m) => m.id), ['a1', 'a2'])
+  assert.equal(group.at, 2000, 'the time is the first message\'s, shown once')
+})
+
+test('a reply to another agent reads "→ @to"; a reply to Kai or a manager has none', () => {
+  const ask = entry('ask', 'user', 1, { text: 'Can you review?', sender: { botId: 'owen' } })
+  const rows = buildRoom([ask, said('r', 2, 'egan'), brief('b', 3), said('r2', 4, 'egan')])
+  const groups = rows.filter((r) => r.kind === 'group')
+  assert.deepEqual(groups.map((g) => g.kind === 'group' && g.to), ['owen', null])
+})
+
+test('an agent-to-agent exchange shows both its messages with the sender and the target', () => {
+  const x = entry('x', 'notice', 1, { text: 'Messaged Owen', status: 'completed', botMessage: { sourceBotId: 'egan', targetBotId: 'owen', text: 'Look at this', reply: 'Done' } })
+  const groups = buildRoom([x]).filter((r) => r.kind === 'group')
+  assert.deepEqual(groups.map((g) => g.kind === 'group' && [g.author, g.to]), [['egan', 'owen'], ['owen', 'egan']])
+})
+
+test('a long reply reads as a summary and "more · N lines"; a short one whole', () => {
+  const long = Array.from({ length: LONG_LINES + 2 }, (_, i) => `Line ${i + 1}.`).join('\n')
+  const g = buildRoom([said('a', 1, 'egan', long), said('b', 2, 'owen', 'short')]).filter((r) => r.kind === 'group')
+  assert.ok(g[0]!.kind === 'group' && g[1]!.kind === 'group')
+  assert.deepEqual([g[0]!.messages[0]!.gist, g[0]!.messages[0]!.lines], ['Line 1.', LONG_LINES + 2])
+  assert.equal(g[1]!.messages[0]!.gist, null)
+})
+
+test('a day divider starts each day, and "Earlier · N more" stands for what the page leaves out', () => {
+  const day = 86_400
+  const rows = buildRoom([said('a', 1, 'egan'), said('b', 2, 'egan'), said('c', day + 5, 'egan')], 2)
+  assert.deepEqual(rows.map((r) => r.kind), ['earlier', 'day', 'group', 'day', 'group'])
+  assert.equal(rows[0]!.kind === 'earlier' && rows[0]!.more, 1)
+})
+
+test('tool calls and notices without text stay out; Kai\'s own lines are rows of his', () => {
+  const rows = buildRoom([entry('t', 'tool', 1, {}), entry('u', 'user', 2, { text: 'thanks', prompter: { kind: 'app' } })])
+  assert.deepEqual(rows.map((r) => r.kind), ['day', 'kai'])
+})
+
+test('the box tags the agent who spoke last, the room\'s agents first; a room of one-shot asks tags the asked agent', () => {
+  assert.deepEqual(roomAgents([said('a', 1, 'egan'), said('b', 2, 'owen'), said('c', 3, 'egan')]), ['egan', 'owen'])
+  assert.deepEqual(roomAgents([brief('b', 1)]), ['egan'])
+})
+
+test('a send from the room starts from a thread the room shows: the tagged agent\'s newest, else any', () => {
+  const entries = [entry('a', 'agent', 1, { text: 'x', author: 'egan' }, 'egan', 'r1'), entry('b', 'agent', 2, { text: 'y', author: 'owen' }, 'owen', 'r2')]
+  assert.deepEqual(sendFrom(entries, 'egan'), { botId: 'egan', rootId: 'r1' })
+  assert.deepEqual(sendFrom(entries, 'sam'), { botId: 'owen', rootId: 'r2' })
+  assert.deepEqual(sendFrom([entry('root', 'user', 1, { text: 'ask' }, 'egan', null)], 'egan'), { botId: 'egan', rootId: 'root' })
+  assert.equal(sendFrom([], 'egan'), null)
+})

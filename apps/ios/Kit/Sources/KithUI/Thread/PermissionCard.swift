@@ -48,9 +48,15 @@ struct PermissionCard: View {
     /// The card's values; the option ids are the host's. "Runs on <Mac>" stays above unless a fact already says where
     /// it runs (its `place`); then only who asked (`chain`) stays.
     var cardModel: DecisionCardModel {
+        // A question to the person: the question is the heading and its own answers the buttons, no tool wording.
+        if FeedAskCards.isQuestion(entry) {
+            return DecisionCardModel(heading: place, question: d.title ?? "", options: (d.options ?? []).enumerated().map { i, o in
+                DecisionOption(id: o.optionId, title: o.name, role: i == 0 ? .primary : .normal)
+            })
+        }
         let named = facts?.contains { $0.place == true } ?? false
-        var model = DecisionCardModel(heading: named ? d.chain : place, question: headline, detail: d.title, options: ordered.map { o in
-            DecisionOption(id: o.optionId, title: GuestPrompt.label(o, edge: d.edge), role: o.kind == "allow_once" ? .primary : o.kind.hasPrefix("allow") ? .normal : .destructive)
+        var model = DecisionCardModel(heading: named ? d.chain : place, question: headline, detail: d.title, options: GuestPrompt.titled(ordered, edge: d.edge).map { o, title in
+            DecisionOption(id: o.optionId, title: title, role: o.kind == "allow_once" ? .primary : o.kind.hasPrefix("allow") ? .normal : .destructive)
         })
         model.pairedRows = macOrder
         return model

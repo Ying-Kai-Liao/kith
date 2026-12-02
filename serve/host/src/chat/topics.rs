@@ -273,6 +273,7 @@ mod tests {
             created_at: n * 10,
             updated_at: n * 10,
             topic_id: None,
+            aside: false,
         };
         let range =
             [mk(1, 0, "user", None), mk(2, 4, "agent", None), mk(3, 5, "agent", Some("t")), mk(4, 4, "tool", None)];

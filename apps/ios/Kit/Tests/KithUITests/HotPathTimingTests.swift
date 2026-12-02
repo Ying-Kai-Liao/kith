@@ -39,19 +39,63 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
         let t = ContinuousClock().measure(body)
         best = min(best, Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3)
     }
+    logTiming(label, best)
+    return best
+}
+
+/// Prints one TIMING line and appends it to KITH_TIMING_LOG, the format the PR comparison reads.
+func logTiming(_ label: String, _ best: Double) {
     let line = "TIMING \(label): \(String(format: "%.2f", best)) ms\n"
     print(line)
     // The test process's stdout does not reach xcodebuild's log; KITH_TIMING_LOG names a file to append to instead.
     if let path = ProcessInfo.processInfo.environment["KITH_TIMING_LOG"], let h = FileHandle(forWritingAtPath: path) {
         h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
     }
-    return best
 }
 
+/// How much slower than an idle Mac this run is, measured now with a fixed workload that touches none of the code
+/// under test. A limit below is its idle-Mac figure times this, so a loaded simulator moves the limit with it.
+func slowdown() -> Double {
+    let idleMs = 6.0 // the reference below on an idle Apple-silicon Mac
+    var best = Double.infinity
+    for _ in 0..<7 {
+        let t = ContinuousClock().measure {
+            var h = Hasher()
+            for i in 0..<400_000 { h.combine(i &* 31 &+ 7) }
+            _ = h.finalize()
+        }
+        best = min(best, Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3)
+    }
+    return max(1, best / idleMs)
+}
+
+/// One sample of `body`, in milliseconds.
+func sampleMs(_ body: () -> Void) -> Double {
+    let t = ContinuousClock().measure(body)
+    return Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3
+}
+
+/// Cost per entry of building `long` over building `short`, from one run. The two sides are sampled in interleaved
+/// rounds, the short side as several builds per sample so a sample lasts tens of milliseconds, and each side keeps its
+/// best round. A slow window on the runner hits both sides close together, and the min drops the rounds it hit.
+/// Linear gives about 1; a quadratic build gives about `long.count / short.count` (16.7 for 5000 over 300).
+func perEntryGrowth(short: [Entry], long: [Entry], rounds: Int = 5, shortBuilds: Int = 4) -> Double {
+    var bestShort = Double.infinity, bestLong = Double.infinity
+    for _ in 0..<rounds {
+        let s = sampleMs { for _ in 0..<shortBuilds { _ = ChatItem.build(short, groupingExchanges: true) } }
+        bestShort = min(bestShort, s / Double(shortBuilds))
+        bestLong = min(bestLong, sampleMs { _ = ChatItem.build(long, groupingExchanges: true) })
+    }
+    logTiming("ChatItem.build \(short.count) entries (interleaved best per build)", bestShort)
+    logTiming("ChatItem.build \(long.count) entries (interleaved best)", bestLong)
+    return (bestLong / Double(long.count)) / (bestShort / Double(short.count))
+}
+
+/// Growth, not speed. Threshold 4: linear is about 1 (4x of headroom), a quadratic build is about 16.7 (4.2x above
+/// the threshold), so it fails for a quadratic build and passes for linear on any runner speed.
 @Test func buildingTheRowsOfALongChatIsFast() {
-    let chat = longChat(5000)
-    let ms = time("ChatItem.build 5000 entries") { _ = ChatItem.build(chat, groupingExchanges: true) }
-    #expect(ms < 400)
+    let growth = perEntryGrowth(short: longChat(300), long: longChat(5000))
+    #expect(growth < 4)
 }
 
 // MARK: list and formatters
@@ -61,14 +105,15 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
     let waiting = time("FeedAskCards.waitingCount x150 chats of 200") { for c in chats { _ = FeedAskCards.waitingCount(in: c) } }
     let now = Date()
     let days = time("RelativeTime.day x150") { for i in 0..<150 { _ = RelativeTime.day(now.addingTimeInterval(Double(-i) * 40_000), now: now) } }
-    #expect(waiting < 400)
-    #expect(days < 100)
+    let slow = slowdown()
+    #expect(waiting < 400 * slow)
+    #expect(days < 100 * slow)
 }
 
 @Test func chatSeparatorsAreCheap() {
     let now = Date()
     let ms = time("RelativeTime.separator x200") { for i in 0..<200 { _ = RelativeTime.separator(now.addingTimeInterval(Double(-i) * 4000)) } }
-    #expect(ms < 100)
+    #expect(ms < 100 * slowdown())
 }
 
 @MainActor @Test func aLaunchReadsTheCachedMirrorOffTheMainActor() async throws {
@@ -91,7 +136,7 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
         store = BotStore(computer: computer, storage: storage) { FakeRemote(.ready(.relay)) }
     }
     defer { store?.retire() }
-    #expect(ms < 100)
+    #expect(ms < 100 * slowdown())
     #expect(store?.cacheLoaded == false)
     await store?.cacheReady()
     #expect(store?.cacheLoaded == true)
@@ -103,7 +148,7 @@ func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
 @Test func buildingTheRowsOfAShortChatIsFast() {
     let chat = longChat(300)
     let ms = time("ChatItem.build 300 entries") { _ = ChatItem.build(chat, groupingExchanges: true) }
-    #expect(ms < 40)
+    #expect(ms < 40 * slowdown())
 }
 
 /// Replies are markdown: headings, a table, a code block, long paragraphs, to ~20k characters.
@@ -126,14 +171,16 @@ func longMarkdown(_ chars: Int) -> String {
     let inline = time("MarkdownText.inline over all paragraphs (\(blocks.count) blocks)") {
         for case let .paragraph(t) in blocks { _ = MarkdownText.inline(t) }
     }
-    #expect(parse < 100)
-    #expect(inline < 200)
+    let slow = slowdown()
+    #expect(parse < 100 * slow)
+    #expect(inline < 200 * slow)
 }
 
 /// A scroll back over rows already seen must not parse their markdown again.
 @Test func theSameMarkdownIsParsedOnce() {
     // Unique text, so a parallel test's own markdown never lands in the same cache entries.
-    let source = "unique \(UUID().uuidString)\n\n" + longMarkdown(20_000)
+    let id = UUID().uuidString
+    let source = "unique \(id)\n\n" + longMarkdown(20_000)
     var parses = 0
     let counted: (String) -> [MarkdownBlocks.Block] = { parses += 1; return MarkdownBlocks.parse($0) }
     let first = time("MarkdownCache.blocks first (parse)", runs: 1) { _ = MarkdownCache.blocks(source, parse: counted) }
@@ -145,7 +192,7 @@ func longMarkdown(_ chars: Int) -> String {
     var inlines = 0
     let countedInline: (String) -> AttributedString = { inlines += 1; return AttributedString($0) }
     _ = time("MarkdownCache.inline all paragraphs (first pass parses, the rest hit)", runs: 5) {
-        for t in paragraphs { _ = MarkdownCache.inline("u\(source.count)" + t, parse: countedInline) }
+        for t in paragraphs { _ = MarkdownCache.inline("u\(id)" + t, parse: countedInline) }
     }
     // Five passes over the paragraphs parsed each distinct one once.
     #expect(inlines == Set(paragraphs).count)
