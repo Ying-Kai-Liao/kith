@@ -1,0 +1,17 @@
+#!/bin/sh
+# codex for a codex-acp run the launcher gave network (KITH_RUN_NETWORK=1, serve/host/src/engine_run.rs sets CODEX_PATH
+# to this file). codex-acp 2.x's workspace-write mode sends networkAccess false with every turn, and a permission profile
+# is listed as a mode only when it is in codex's config at app-server start, which CODEX_CONFIG is not. So this adds a
+# workspace profile with network on and makes it the default; the run then asks for mode permission-profile:kith-network.
+# Under npx the first codex on PATH is the adapter's own bundled one, so the two versions stay paired.
+#
+# The profile's network goes through codex's managed proxy, never plain `network.enabled` alone: codex 0.172 builds that as
+# "allow network", which includes every Unix socket, so a command in the run could connect to <machine>/core/owner.sock.
+# With the proxy the seatbelt lets a command reach only the proxy's ports and no Unix socket (none is listed under
+# network.unix_sockets, and dangerously_allow_all_unix_sockets stays unset): https works for tools that honour
+# HTTPS_PROXY/ALL_PROXY (curl, git, npm, pip), and the core, holder and run sockets are refused. Loopback and private
+# addresses are blocked by the proxy too. The proxy itself is the feature `network_proxy`, which has to come in
+# CODEX_CONFIG (engine_run.rs sets it): codex-acp's own session config has a `features` table that wins over a flag here.
+exec codex "$@" \
+  -c 'permissions.kith-network={extends=":workspace", network={enabled=true, domains={"*"="allow"}}}' \
+  -c 'default_permissions="kith-network"'

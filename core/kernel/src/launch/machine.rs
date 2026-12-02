@@ -52,19 +52,30 @@ pub fn plugins(machine: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Does a line of capabilities.yaml say `key: value` (`^key: *value\b`)? `None` when the file can't be read.
+fn caps_says(caps_file: &Path, key: &str, value: &str) -> Option<bool> {
+    let text = fs::read(caps_file).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    Some(text.lines().any(|l| {
+        l.strip_prefix(key)
+            .and_then(|r| r.strip_prefix(':'))
+            .is_some_and(|rest| {
+                let rest = rest.trim_start_matches(' ');
+                rest.strip_prefix(value).is_some_and(|after| {
+                    !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                })
+            })
+    }))
+}
+
 /// `reads_others(caps_file)`: true unless capabilities.yaml says `reads_others: false`.
 pub fn reads_others(caps_file: &Path) -> bool {
-    let Ok(text) = fs::read(caps_file) else {
-        return true;
-    };
-    let text = String::from_utf8_lossy(&text);
-    !text.lines().any(|l| {
-        l.strip_prefix("reads_others:").is_some_and(|rest| {
-            let rest = rest.trim_start_matches(' ');
-            rest.strip_prefix("false")
-                .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-        })
-    })
+    caps_says(caps_file, "reads_others", "false").is_none_or(|said| !said)
+}
+
+/// `network_open(caps_file)`: capabilities.yaml says `network: open` (missing or unreadable: no).
+pub fn network_open(caps_file: &Path) -> bool {
+    caps_says(caps_file, "network", "open").unwrap_or(false)
 }
 
 /// Whether an allow rule lets a run execute arbitrary code: bare Bash, a wildcard, or a shell/interpreter prefix.
