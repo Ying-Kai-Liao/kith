@@ -93,7 +93,7 @@ private func isUnknown(_ b: Blocks.Block) -> Bool {
         #expect(!first.fallback.isEmpty, "\(name)")
     }
     // The sent type is kept, for a caller that wants to say what it didn't know.
-    guard case let .unknown(type, raw) = try #require(try blocks("unknown/", "type-new").first).body else { return Issue.record("type-new is unknown") }
+    guard case let .unknown(type, raw) = try #require(try blocks("unknown/", "type-new").first).body else { Issue.record("type-new is unknown"); return }
     #expect(type == "table")
     // ...and so is the block, so a cached unknown block is written back unchanged.
     let first = try #require(try blocks("unknown/", "type-new").first)
@@ -104,17 +104,17 @@ private func isUnknown(_ b: Blocks.Block) -> Bool {
 }
 
 @Test func anyOtherWordItDoesntKnowReadsAsTheContractSaysAndTheBlockStaysWhatItIs() throws {
-    guard case let .facts(facts) = try #require(try blocks("unknown/", "tone-new").first).body else { return Issue.record("tone-new is facts") }
+    guard case let .facts(facts) = try #require(try blocks("unknown/", "tone-new").first).body else { Issue.record("tone-new is facts"); return }
     #expect(facts.items[0].tone == .neutral)
-    guard case let .rows(lead) = try #require(try blocks("unknown/", "lead-kind-new").first).body else { return Issue.record("lead-kind-new is rows") }
+    guard case let .rows(lead) = try #require(try blocks("unknown/", "lead-kind-new").first).body else { Issue.record("lead-kind-new is rows"); return }
     #expect(lead.items[0].lead?.kind == .noLead)
-    guard case let .rows(icon) = try #require(try blocks("unknown/", "icon-new").first).body else { return Issue.record("icon-new is rows") }
+    guard case let .rows(icon) = try #require(try blocks("unknown/", "icon-new").first).body else { Issue.record("icon-new is rows"); return }
     #expect(icon.items[0].lead?.icon == .unknown)
-    guard case let .image(image) = try #require(try blocks("unknown/", "ratio-new").first).body else { return Issue.record("ratio-new is an image") }
+    guard case let .image(image) = try #require(try blocks("unknown/", "ratio-new").first).body else { Issue.record("ratio-new is an image"); return }
     #expect(image.ratio == .wide)
-    guard case let .link(link) = try #require(try blocks("unknown/", "link-to-new").first).body else { return Issue.record("link-to-new is a link") }
+    guard case let .link(link) = try #require(try blocks("unknown/", "link-to-new").first).body else { Issue.record("link-to-new is a link"); return }
     #expect(link.to == .unknown)
-    guard case let .rows(rows) = try #require(try blocks("unknown/", "field-new").first).body else { return Issue.record("field-new is rows") }
+    guard case let .rows(rows) = try #require(try blocks("unknown/", "field-new").first).body else { Issue.record("field-new is rows"); return }
     #expect(rows.items.count == 1, "fields this version doesn't know are ignored")
 }
 
@@ -122,7 +122,7 @@ private func isUnknown(_ b: Blocks.Block) -> Bool {
     let list = try blocks("unknown/", "variant-broken")
     #expect(list.count == 2)
     #expect(isUnknown(list[0]))
-    guard case .text = list[1].body else { return Issue.record("the second block is text") }
+    guard case .text = list[1].body else { Issue.record("the second block is text"); return }
     // Not even an object: still a block, with nothing to draw.
     let odd = try JSONDecoder().decode([Blocks.Block].self, from: Data(#"[null, "x", 3, {}]"#.utf8))
     #expect(odd.count == 4 && odd.allSatisfy(isUnknown))
