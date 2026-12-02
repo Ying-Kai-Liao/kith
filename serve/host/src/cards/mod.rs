@@ -932,23 +932,42 @@ pub(crate) async fn authority_stamp() -> Option<AuthStamp> {
     }
 }
 
-/// Spawns the roster sync when the core holds a `done` rename record above this host's cursor (a `moving` one waits).
+/// Whether the core holds a `done` rename record above this host's cursor (a `moving` one waits for its mover).
+async fn done_rename_pending(hub: &Hub) -> bool {
+    hub.renames_after_cursor()
+        .await
+        .is_some_and(|records| records.iter().any(|r| crate::store::RenameRec::done_from(r).is_some()))
+}
+
+/// Spawns the roster sync when a `done` rename record is waiting. One at a time, and after an attempt that left one still
+/// waiting (a turn in flight on the fresh bot) not again for `RENAME_BACKOFF`: a full sync every 3 s tick would be a lot.
 fn follow_renames_if_done(hub: &Arc<Hub>) {
-    // One at a time: a record that has to wait (a turn in flight) must not stack a sync on every 3 s tick.
-    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    const RENAME_BACKOFF_MS: i64 = 30_000;
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static NOT_BEFORE: AtomicI64 = AtomicI64::new(0);
+    /// Lets the next tick start one, however the task ends (a panic included).
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if now_ms() < NOT_BEFORE.load(Ordering::Acquire) || RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
     let hub = hub.clone();
     tokio::spawn(async move {
-        let pending = hub
-            .renames_after_cursor()
-            .await
-            .is_some_and(|records| records.iter().any(|r| crate::store::RenameRec::done_from(r).is_some()));
-        if pending && let Err(error) = hub.sync_hq_bots().await {
+        let _running = Running;
+        if !done_rename_pending(&hub).await {
+            return;
+        }
+        if let Err(error) = hub.sync_hq_bots().await {
             tracing::info!(error = format!("{error:#}"), "hq bots not synced after a rename");
         }
-        RUNNING.store(false, std::sync::atomic::Ordering::Release);
+        if done_rename_pending(&hub).await {
+            NOT_BEFORE.store(now_ms() + RENAME_BACKOFF_MS, Ordering::Release);
+        }
     });
 }
 

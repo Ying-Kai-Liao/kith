@@ -306,20 +306,51 @@ fn merges_of(rec: &RenameRec, rows: &BTreeMap<String, BotRow>, moving: &[String]
 /// joined, so the old one wins. Returns how many entries moved.
 fn fold(tx: &Connection, fresh: &str, into: &str) -> Result<usize> {
     // Each moved entry gets a new rev: an app catches up on `rev > cursor`, so a kept rev would drop them from the folded
-    // bot's chat and never show them under the old one until a full reload.
-    let ids: Vec<String> = tx
-        .prepare("SELECT id FROM entries WHERE bot_id = ?1 ORDER BY seq")?
-        .query_map([fresh], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in &ids {
+    // bot's chat and never show them under the old one until a full reload. Unread counts `rev > read_rev` (a thread:
+    // `rev > kv read.<root>`), so the lines the fresh bot had read get their new revs first, and the read marks are raised
+    // to the last of them: lines read before the rename stay read, the unread ones (new revs after) stay unread.
+    let fresh_read: i64 = tx.query_row("SELECT read_rev FROM bots WHERE id = ?1", [fresh], |r| r.get(0))?;
+    let mut moved: Vec<(String, Option<String>, i64, bool)> = Vec::new();
+    {
+        let mut st = tx.prepare(
+            "SELECT e.id, e.thread_id, e.rev,
+                    e.rev <= COALESCE((SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'read.' || e.thread_id), ?2)
+               FROM entries e WHERE e.bot_id = ?1 ORDER BY e.rev",
+        )?;
+        let rows = st.query_map(params![fresh, fresh_read], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?))
+        })?;
+        for row in rows {
+            moved.push(row?);
+        }
+    }
+    // A main-chat line is read by the bot's own mark; a thread line by its thread's key, else by the bot's mark.
+    let main_read =
+        |rev: i64, thread: &Option<String>, by_key: bool| if thread.is_none() { rev <= fresh_read } else { by_key };
+    let (read, unread): (Vec<_>, Vec<_>) =
+        moved.into_iter().partition(|(_, t, rev, by_key)| main_read(*rev, t, *by_key));
+    let n = read.len() + unread.len();
+    let mut last_read = 0;
+    let mut thread_read: BTreeMap<String, i64> = BTreeMap::new();
+    for (i, (id, thread, _, _)) in read.iter().chain(unread.iter()).enumerate() {
         let rev = next_rev(tx)?;
         tx.execute("UPDATE entries SET bot_id = ?1, rev = ?2 WHERE id = ?3", params![into, rev, id])?;
+        if i < read.len() {
+            last_read = rev;
+            if let Some(t) = thread {
+                thread_read.insert(t.clone(), rev);
+            }
+        }
     }
-    let n = ids.len();
-    tx.execute(
-        "UPDATE bots SET read_rev = MAX(read_rev, (SELECT read_rev FROM bots WHERE id = ?2)) WHERE id = ?1",
-        params![into, fresh],
-    )?;
+    // The old bot's own mark only goes up (its own newer lines between the old mark and the moved ones count as read: the
+    // price of one mark per chat).
+    if last_read > 0 {
+        tx.execute("UPDATE bots SET read_rev = MAX(read_rev, ?2) WHERE id = ?1", params![into, last_read])?;
+    }
+    // A thread with its own key: the key follows the last of its lines that had been read.
+    for (thread, rev) in &thread_read {
+        tx.execute("UPDATE kv SET v = ?2 WHERE k = ?1", params![format!("read.{thread}"), rev.to_string()])?;
+    }
     tx.execute("UPDATE OR REPLACE thread_topics SET bot = ?1 WHERE bot = ?2", params![into, fresh])?;
     let kv: Vec<String> = tx
         .prepare("SELECT k FROM kv WHERE substr(k, 1, 5) = 'lane.' OR substr(k, 1, 14) = 'thread-engine:'")?
@@ -462,7 +493,7 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
         // The state changes here, in the transaction; the permission entries and any waiting call are closed by the hub
         // after the commit (`cards::withdrawn`), from these ids.
         let open = tx
-            .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked')")?
+            .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked','approved')")?
             .query_map([new], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for id in &open {
@@ -488,8 +519,10 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
             done.dropped.push(format!("{n} open room secret(s) of an earlier {new}"));
         }
     }
-    let n = tx
-        .execute("UPDATE cards SET agent = ?2 WHERE agent = ?1 AND state IN ('pending','live','parked')", [old, new])?;
+    let n = tx.execute(
+        "UPDATE cards SET agent = ?2 WHERE agent = ?1 AND state IN ('pending','live','parked','approved')",
+        [old, new],
+    )?;
     note(done, "cards", n);
     let n = tx.execute("UPDATE session_grants SET agent = ?2 WHERE agent = ?1 AND state = 'live'", [old, new])?;
     note(done, "session_grants", n);

@@ -167,6 +167,56 @@ fn kais_bots_move_and_the_fresh_owner_bot_folds_into_the_old_one() {
     assert_eq!(s.renames_seen(), 1);
 }
 
+/// Lines the fresh bot had read are still read under the old bot after the fold; the ones it had not stay unread.
+#[test]
+fn lines_read_before_the_rename_are_still_read_after_it() {
+    let s = temp_store();
+    bot(&s, OWNER_OLD, Some("ask-kai"), None, &json!({"createdAt": 1}));
+    bot(&s, OWNER_FRESH, Some("whos-kai"), None, &json!({"createdAt": 3, "cwd": "/agents/whos-kai"}));
+    let final_line = |lane: &Lane, id: &str| {
+        s.insert_entry_as(id, lane, EntryKind::Agent, 2, &json!({"text": id, "final": true}), 10).unwrap().0
+    };
+    let root =
+        s.insert_entry_as("t-root", &Lane::main(OWNER_FRESH), EntryKind::User, 2, &json!({"text": "t"}), 9).unwrap().0;
+    let thread = Lane::in_thread(OWNER_FRESH, &root.id);
+    final_line(&thread, "thread-read");
+    final_line(&Lane::main(OWNER_FRESH), "main-read");
+    s.mark_read(OWNER_FRESH).unwrap();
+    s.mark_thread_read(OWNER_FRESH, &root.id).unwrap();
+    final_line(&thread, "thread-unread");
+    final_line(&Lane::main(OWNER_FRESH), "main-unread");
+    let count = |id: &str| {
+        let read_rev = s.bot(id).unwrap().unwrap().read_rev;
+        s.unread(id, read_rev, crate::store::ReadScope::All)
+    };
+    assert_eq!(count(OWNER_FRESH), 2, "the fixture: one thread line and one main line unread");
+
+    applied(s.apply_agent_rename(&rec(true), None, &never_busy).unwrap());
+    assert_eq!(count(OWNER_OLD), 2, "the same two lines unread, the two read ones still read");
+    let main_only = s.unread(OWNER_OLD, s.bot(OWNER_OLD).unwrap().unwrap().read_rev, crate::store::ReadScope::Chat);
+    assert_eq!(main_only, 1);
+}
+
+#[test]
+fn leftover_approved_cards_do_not_survive_a_normal_rename() {
+    let s = temp_store();
+    bot(&s, OWNER_OLD, Some("ask-kai"), None, &json!({"createdAt": 1}));
+    let now = 1_000;
+    for (id, state) in [("c-pending", "pending"), ("c-approved", "approved"), ("c-used", "used")] {
+        s.exec_for_test(&format!(
+            "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
+             VALUES('{id}', 's-{id}', 'run', 'owner', 'Bash', '{{}}', 'whos-kai', '{state}', 'r-{id}', {now}, {});",
+            now + 100_000
+        ));
+    }
+    let done = applied(s.apply_agent_rename(&rec(false), None, &never_busy).unwrap());
+    let state = |id: &str| rows(&s, &format!("SELECT state FROM cards WHERE id = '{id}'"));
+    assert_eq!(state("c-pending"), ["withdrawn"]);
+    assert_eq!(state("c-approved"), ["withdrawn"], "a leftover grant can't act for the renamed agent");
+    assert_eq!(state("c-used"), ["used"], "a spent one is history");
+    assert_eq!(done.withdrawn_cards.len(), 2);
+}
+
 #[test]
 fn a_second_apply_changes_nothing() {
     let s = kai();
