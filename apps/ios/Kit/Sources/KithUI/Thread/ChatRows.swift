@@ -21,6 +21,7 @@ struct ChatRow: View {
     /// The thread this entry belongs to, when it is not its own: where an old entry's schedule is read from.
     var promptThread: ThreadSummary?
     @Environment(BotStore.self) private var model
+    @Environment(\.openAsk) private var openAsk
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A Result card folded back to the reply ("Show as text"), for this row.
     @State private var resultAsText = false
@@ -109,6 +110,9 @@ struct ChatRow: View {
                 if entry.data.room != nil, chat?.isGroup != true { CardOrigin(entry: entry) }
                 if let fold = CardFold.of(entry) {
                     FoldedCard(fold: fold, pill: AskPill.of(entry), time: Self.clock(entry.date)) { permissionBody(tint: tint) }
+                } else if let openAsk, asksInSheet {
+                    // A pending ask the person can answer is one slim line here; the card itself is in the sheet.
+                    AskLine(entry: entry, tint: tint) { openAsk(entry.id) }
                 } else {
                     permissionBody(tint: tint)
                 }
@@ -137,6 +141,13 @@ struct ChatRow: View {
 
     private static func clock(_ date: Date) -> String {
         date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+
+    /// The sheet answers this card: pending, this person's to answer, and not one a terminal or the owner holds. Those keep
+    /// the whole card, with its "Open in the terminal" and "Only the computer's owner answers this." lines.
+    private var asksInSheet: Bool {
+        AskQueue.qualifies(entry, isOwner: model.isOwner) && !heldElsewhere
+            && chat?.botGuest.map({ $0.canAnswer(isOwner: model.isOwner) }) != false
     }
 
     /// The full approval, limit or key/access card.

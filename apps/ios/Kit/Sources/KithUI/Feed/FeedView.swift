@@ -16,6 +16,7 @@ public struct FeedView: View {
     let onOpenAsk: (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void
     @State private var page: FeedPageRoute?
     @State private var firstLoadDone = false
+    @State private var askSheet: AskSheetRequest?
 
     public init(feed: FeedStore?, composer: FeedComposer?, members: [FeedMemberSource] = [], attach: FeedAttach? = nil, asks: [FeedAskSource] = [],
                 onOpenAsk: @escaping (_ computer: ComputerID, _ chat: String, _ entry: String?) -> Void = { _, _, _ in },
@@ -45,6 +46,7 @@ public struct FeedView: View {
                 if let feed, let composer, feed.phase != .needsUpdate { FeedDock(composer: composer, feed: feed, onOpenChat: onOpenChat, attach: attach) }
             }
             .task { await load() }
+            .askSheet($askSheet, sources: asks)
             .fullScreenCover(item: $page) { route in
                 if let feed {
                     FeedPageReader(route: route, feed: feed) { chat, entry in
@@ -71,6 +73,12 @@ public struct FeedView: View {
             for member in invited { group.addTask { await member.loadMember() } }
         }
         firstLoadDone = true
+        #if DEBUG
+        // `-kithDemoScreens asks-sheet` / `asks-key`: the sheet open on the Command card, or on the Key card.
+        if let name = DemoScreens.name, name == "asks-sheet" || name == "asks-key", askSheet == nil {
+            askSheet = AskSheetRequest(entryId: name == "asks-key" ? "ask-3" : "ask-1")
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -98,8 +106,21 @@ public struct FeedView: View {
     private var list: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                FeedAsksSection(sources: asks, onOpen: onOpenAsk)
-                if let feed { FeedStoriesRow(feed: feed, onOpenChat: onOpenChat).padding(.bottom, 10) }
+                FeedAsksSection(sources: asks)
+                let ring = AskQueue.cards(computers: asks.map(\.computer))
+                let face = FeedAskSource.face(of: ring, in: asks)
+                if let feed {
+                    FeedStoriesRow(feed: feed, asks: ring, askFace: face.bot, askFaceName: face.name,
+                                   onOpenAsks: { askSheet = AskSheetRequest() }, onOpenChat: onOpenChat)
+                        .padding(.bottom, 10)
+                } else if !ring.isEmpty {
+                    // An invitee has no stories of their own, only the asks they can answer.
+                    HStack {
+                        AskStory(cards: ring, face: face.bot, faceName: face.name) { askSheet = AskSheetRequest() }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, KithSpacing.gutter).padding(.top, 6).padding(.bottom, 10)
+                }
                 let rows = MemberFeed.merge(owned: feed?.posts ?? [], member: memberPosts)
                 if rows.isEmpty {
                     note(feed == nil ? "Nothing new yet. Posts from chats you\u{2019}re in show up here." : "Nothing new. Posts from your agents show up here.",

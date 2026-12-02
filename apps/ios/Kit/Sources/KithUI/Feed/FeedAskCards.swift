@@ -15,13 +15,16 @@ public struct FeedAskComputer: Sendable {
     public var asks: [Entry]
     /// Bots from outside waiting for this account's answer.
     public var botRequests: [BotGuest]
+    /// This account owns the computer; an invitee's asks are only those the host says they can answer.
+    public var isOwner: Bool
 
-    public init(id: ComputerID, hostName: String, bots: [String: Bot], asks: [Entry], botRequests: [BotGuest] = []) {
+    public init(id: ComputerID, hostName: String, bots: [String: Bot], asks: [Entry], botRequests: [BotGuest] = [], isOwner: Bool = true) {
         self.id = id
         self.hostName = hostName
         self.bots = bots
         self.asks = asks
         self.botRequests = botRequests
+        self.isOwner = isOwner
     }
 }
 
