@@ -63,9 +63,8 @@ public struct WorkView: View {
         return WorkPageScroll {
             if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
             ForEach(sections) { section in
-                WorkTitledSection(title: section.name) {
+                VStack(alignment: .leading, spacing: 12) {
                     WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
-                } content: {
                     WorkItemGrid {
                         ForEach(section.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
@@ -93,7 +92,8 @@ public struct WorkView: View {
     }
 }
 
-/// "N topics ›" at the right of a section title; a tap opens the project's page.
+/// A section's header row: the project name at the left, "N topics ›" at the right. The whole row, 44 pt tall and full
+/// width, opens the project's page.
 struct WorkProjectLink: View {
     let projectId: String
     let name: String
@@ -101,12 +101,15 @@ struct WorkProjectLink: View {
 
     var body: some View {
         NavigationLink(value: WorkProjectRoute(projectId: projectId)) {
-            HStack(spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(name).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
+                Spacer(minLength: 8)
                 Text(total == 1 ? "1 topic" : "\(total) topics")
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.secondary)
             }
             .font(.subheadline).foregroundStyle(Palette.secondary)
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -43,8 +43,24 @@ struct WorkProjectView: View {
                 for store in owned { group.addTask { await store.load() } }
             }
         }
+        .background {
+            ZStack(alignment: .top) {
+                Palette.background.ignoresSafeArea()
+                SkyBackground(.header)
+            }
+        }
         .navigationTitle(page.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(page.name).font(.headline).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(page.total == 1 ? "1 topic" : "\(page.total) topics")
+                        .font(.caption).foregroundStyle(Palette.muted)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
         .toolbar(.visible, for: .navigationBar)
     }
 }
