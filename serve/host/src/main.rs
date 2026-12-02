@@ -350,6 +350,10 @@ enum McpServer {
     Remote {
         #[arg(long)]
         connector: String,
+        /// `Header=VAR`, repeatable: send the header with the value of environment variable VAR (filled by `kith-auth
+        /// exec`) instead of asking the host for it.
+        #[arg(long = "header-env")]
+        header_env: Vec<String>,
         #[arg(long, default_value_t = service::DEFAULT_PORT)]
         port: u16,
     },
@@ -1976,7 +1980,9 @@ async fn main() -> Result<()> {
         Sub::Mcp { server: McpServer::Files { bot, port } } => mcp::serve(bot, port, mcp::Server::Files).await,
         Sub::Mcp { server: McpServer::Local { connector, port } } => mcp::serve_local(connector, port).await,
         Sub::Mcp { server: McpServer::Composio { connector, port } } => mcp::serve_composio(connector, port).await,
-        Sub::Mcp { server: McpServer::Remote { connector, port } } => mcp::serve_remote(connector, port).await,
+        Sub::Mcp { server: McpServer::Remote { connector, header_env, port } } => {
+            mcp::serve_remote(connector, port, &header_env).await
+        }
         Sub::Tui { url, token, port, budget } => {
             if let Some(budget) = budget {
                 let _ = tui::GROUP_BUDGET.set(budget);

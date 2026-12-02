@@ -211,6 +211,7 @@ mod tests {
             headers: BTreeMap::new(),
             oauth: None,
             secret_args: None,
+            migrated: false,
             track: crate::market::Track::default(),
         };
         let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();
