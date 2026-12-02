@@ -91,7 +91,7 @@ async fn keep(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
         .store
         .bots()?
         .into_iter()
-        .find(|r| !r.deleted && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(kept_name))
+        .find(|r| r.is_hq_live() && r.config.person.is_none() && r.config.hq_agent.as_deref() == Some(kept_name))
         .map(|r| r.config.id);
     Ok(json!({"agent": kept_name, "botId": bot_id, "kept": kept}))
 }

@@ -65,3 +65,39 @@ async fn changing_access_survives_a_lost_agent_folder() {
     assert!(!r.allowed("sam", "house"));
     assert!(r.allowed("sam", "money"));
 }
+
+/// An agent rename folds a fresh bot into the older one of the same principal: no lookup of a bot by its agent finds the
+/// folded one, whichever of the two is older.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_bot_folded_by_an_agent_rename_is_never_the_chat_of_its_agent() {
+    let r = Rig::new().await;
+    let save = |id: &str, person: Option<&str>, folded: bool, at: i64| {
+        let mut v = json!({"id": id, "name": "house", "backend": "claude", "cwd": r.dir, "hqAgent": "house",
+            "createdAt": at, "tasks": false});
+        if let Some(p) = person {
+            v["person"] = p.into();
+        }
+        if folded {
+            v["mergedInto"] = "o-live".into();
+            v["hidden"] = true.into();
+        }
+        r.hub.store.save_bot(&serde_json::from_value(v).unwrap()).unwrap();
+    };
+    // Folded bots sort first on purpose: a scan that forgot the mark would take them.
+    save("a-folded-owner", None, true, 1);
+    save("o-live", None, false, 2);
+    save("a-folded-sam", Some("sam"), true, 1);
+    save("s-live", Some("sam"), false, 2);
+
+    assert_eq!(super::people::chat_with(&r.hub, "sam", "house").await.unwrap()["id"], "s-live");
+    assert_eq!(crate::calls::chat_of(&r.hub, "house", None).as_deref(), Some("o-live"));
+    assert_eq!(crate::calls::chat_of(&r.hub, "house", Some("sam")).as_deref(), Some("s-live"));
+    assert_eq!(crate::cards::chat_for(&r.hub, "", "house").id, "o-live");
+    assert_eq!(crate::cards::chat_for(&r.hub, "sam", "house").id, "s-live");
+    // With only the folded one of a person, a new chat is made: it is never handed back.
+    r.hub.store.delete_bot("s-live").unwrap();
+    let made = super::people::chat_with(&r.hub, "sam", "house").await.unwrap();
+    assert_ne!(made["id"], "a-folded-sam");
+    assert_ne!(made["id"], "s-live");
+}

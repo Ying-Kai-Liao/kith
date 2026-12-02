@@ -30,7 +30,8 @@ impl Hub {
         v["workingLanes"] = lanes.into();
         let last = self.store.last_message(&cfg.id);
         v["rev"] = row.rev.into();
-        v["deleted"] = row.deleted.into();
+        // A bot an agent rename folded into another is gone to the apps (their chat is the other bot's now), though the row stays.
+        v["deleted"] = (!row.is_hq_live()).into();
         v["status"] = json!(rt.status);
         v["activity"] = rt.activity.into();
         v["startedAt"] = rt.started_at.into();

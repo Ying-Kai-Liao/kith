@@ -218,3 +218,28 @@ fn a_topic_event_follows_each_message_and_no_tool_line() {
         "one topic event for the message, none for the tool line"
     );
 }
+
+#[test]
+fn a_bot_an_agent_rename_folded_into_another_owns_no_topic() {
+    let f = Fixture::new();
+    f.chat("dev", None, None);
+    f.chat("folded", None, None);
+    f.say("dev", None, "app", EntryKind::User, "mine", NOW - HOUR);
+    f.say("folded", None, "app", EntryKind::User, "left behind", NOW - HOUR);
+    let mut cfg = f.hub.store.bot("folded").unwrap().unwrap().config;
+    cfg.merged_into = Some("dev".into());
+    f.hub.store.save_bot(&cfg).unwrap();
+
+    let topics = |b: Value| -> Vec<Value> {
+        f.items(&b)["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["topics"].as_array().unwrap().clone())
+            .collect()
+    };
+    let all = topics(json!({}));
+    assert_eq!(all.len(), 1, "the folded bot is not a second Work owner");
+    assert_eq!(all[0]["agents"], json!(["dev"]));
+    assert!(topics(json!({"agent": "folded"})).is_empty(), "nor can it be asked for");
+}

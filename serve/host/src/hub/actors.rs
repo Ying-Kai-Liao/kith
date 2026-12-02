@@ -84,6 +84,24 @@ impl Hub {
         false
     }
 
+    /// Ends the warm process of each place of `bot_id` that is at rest (an agent rename moved its folder: a process that
+    /// holds the old one would answer from it). A place with a turn running is left; its next start reads the new home.
+    pub async fn stop_idle_of(&self, bot_id: &str) {
+        const REPLY: Duration = Duration::from_secs(2);
+        let txs: Vec<mpsc::UnboundedSender<Cmd>> = self
+            .bots
+            .locked()
+            .get(bot_id)
+            .map(|a| a.places.values().map(|(_, h)| h.tx.clone()).collect())
+            .unwrap_or_default();
+        for tx in txs {
+            let (reply, stopped) = oneshot::channel();
+            if tx.send(Cmd::StopIdle(reply)).is_ok() {
+                drop(tokio::time::timeout(REPLY, stopped).await);
+            }
+        }
+    }
+
     /// Stops all of a deleted bot's actors and forgets their state; for a group, its members' actors in it.
     pub(super) fn remove_bot_actors(&self, id: &str) {
         // Shut down only: a bot without actors (a group) has nothing to stop.

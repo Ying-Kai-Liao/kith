@@ -168,8 +168,14 @@ fn lane_of(agent: &str) -> crate::store::BotConfig {
 /// yet) the owner's chat with it, else the agent's card lane. Cards are Permission entries, so the apps already show
 /// them in a chat, and the lane's in Needs-you.
 pub(crate) fn chat_for(hub: &Hub, person: &str, agent: &str) -> crate::store::BotConfig {
-    let rows: Vec<_> =
-        hub.store.bots().unwrap_or_default().into_iter().filter(|r| !r.deleted).map(|r| r.config).collect();
+    let rows: Vec<_> = hub
+        .store
+        .bots()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(crate::store::BotRow::is_hq_live)
+        .map(|r| r.config)
+        .collect();
     let of_agent = |c: &&crate::store::BotConfig| c.hq_agent.as_deref() == Some(agent);
     if !person.is_empty()
         && let Some(c) = rows.iter().filter(of_agent).find(|c| c.person.as_deref() == Some(person))
@@ -780,6 +786,15 @@ pub fn withdraw_person(hub: &Hub, person: &str, agent: Option<&str>) {
     }
 }
 
+/// Cards an agent rename withdrew in its own transaction (leftovers of an earlier agent of the new name): the waiting call
+/// is told no and the permission entry closes, as for a person's lost access.
+pub fn withdrawn(hub: &Hub, ids: &[String]) {
+    for card in ids.iter().filter_map(|id| hub.store.card(id)) {
+        deliver(&card.id, &Verdict::Deny("That access was withdrawn.".into()));
+        close_entry(hub, &card, "cancelled");
+    }
+}
+
 /// `kith ask` runs ended (Stop, a revoke, a timeout, the end of a chain): the open cards they parked on are withdrawn, and a
 /// waiting call is told so. The ask is gone, so nobody is told of an answer (no `tell_asker`). A secret card being written
 /// is left to its own steps (see `delivered`).
@@ -917,9 +932,51 @@ pub(crate) async fn authority_stamp() -> Option<AuthStamp> {
     }
 }
 
+/// Whether the core holds a `done` rename record above this host's cursor (a `moving` one waits for its mover).
+async fn done_rename_pending(hub: &Hub) -> bool {
+    hub.renames_after_cursor()
+        .await
+        .is_some_and(|records| records.iter().any(|r| crate::store::RenameRec::done_from(r).is_some()))
+}
+
+/// Spawns the roster sync when a `done` rename record is waiting. One at a time, and after an attempt that left one still
+/// waiting (a turn in flight on the fresh bot) not again for `RENAME_BACKOFF`: a full sync every 3 s tick would be a lot.
+fn follow_renames_if_done(hub: &Arc<Hub>) {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    const RENAME_BACKOFF_MS: i64 = 30_000;
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static NOT_BEFORE: AtomicI64 = AtomicI64::new(0);
+    /// Lets the next tick start one, however the task ends (a panic included).
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if now_ms() < NOT_BEFORE.load(Ordering::Acquire) || RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let hub = hub.clone();
+    tokio::spawn(async move {
+        let _running = Running;
+        if !done_rename_pending(&hub).await {
+            return;
+        }
+        if let Err(error) = hub.sync_hq_bots().await {
+            tracing::info!(error = format!("{error:#}"), "hq bots not synced after a rename");
+        }
+        if done_rename_pending(&hub).await {
+            NOT_BEFORE.store(now_ms() + RENAME_BACKOFF_MS, Ordering::Release);
+        }
+    });
+}
+
 /// One tick of the poll: re-derives who answers each card when authority changed since `seen`. True when it did.
 pub(crate) async fn poll_authority(hub: &Arc<Hub>, seen: &mut Option<AuthStamp>) -> bool {
     let Some(now) = authority_stamp().await else { return false };
+    // A rename the core marked `done` (P2, after the folders moved) does not move the authority digest, so the cursor is
+    // read on every tick, changed or not: the host follows within one poll, not at the next 5-minute sync.
+    follow_renames_if_done(hub);
     if seen.as_ref() == Some(&now) {
         return false;
     }
