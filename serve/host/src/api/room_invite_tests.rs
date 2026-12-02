@@ -5,9 +5,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use super::access_core_tests::Core;
 use super::devices::{Caller, NotAllowed};
 use super::dispatch;
 use super::rig::Rig;
+use super::roles;
+use crate::chat::room_access::{self, Standing};
 use crate::chat::room_invite::CAP;
 use crate::chat::room_people::FLAG;
 use crate::remote::members::{self, Listed};
@@ -129,27 +132,64 @@ async fn a_member_can_never_answer_it_and_not_now_closes_once_and_the_room_is_to
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn let_them_in_makes_the_invite_for_this_room_with_her_agents_only_and_keeps_no_link() {
+async fn let_them_in_gives_room_only_access_and_nothing_outside_the_room_and_keeps_no_link() {
     let (r, room, phone) = rig().await;
+    let _core = Core::start_stepped(&r);
     propose(&r, &phone, &room, "Ben").await.unwrap();
     let card = open(&r).remove(0);
+    let said = card.data["detail"].as_str().unwrap();
+    assert!(said.contains("can use house here, up to $10 a month"), "the card names exactly what they get: {said}");
+    assert!(!said.contains("coder"), "never an agent she was not given: {said}");
     let made = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
-    let invite = made["inviteId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let invite = made["inviteId"].as_str().unwrap().to_owned();
+    let ben = made["personId"].as_str().unwrap().to_owned();
     assert_eq!(r.hub.store.invite_rooms(&invite), vec![room.clone()], "this room only");
-    let row = r.hub.store.invite(&invite).unwrap();
-    assert_eq!(row.agents.get("house").map(String::as_str), Some("guest"));
-    assert!(!row.agents.contains_key("coder"), "never more than she has");
+    assert!(r.hub.store.invite(&invite).unwrap().agents.is_empty(), "the invite itself gives no agent");
+    // No grant outside the room: neither agent is theirs as a given one, and the one allow is this room's.
+    for agent in ["house", "coder"] {
+        assert!(!roles::may_use(&ben, agent).await, "{agent}: no grant of their own");
+    }
+    assert_eq!(room_access::standing(&ben, "house", &room).await, Some(Standing::Allowed));
+    let elsewhere = room_access::standing(&ben, "house", "some-other-room").await;
+    assert!(!elsewhere.is_some_and(Standing::may_run), "another room: at most a reader, never a turn: {elsewhere:?}");
+    let allows = room_access::list(&r.hub.store);
+    assert_eq!(allows.len(), 1, "{allows:?}");
+    assert_eq!((allows[0]["room"].as_str(), allows[0]["agent"].as_str()), (Some(room.as_str()), Some("house")));
     assert!(made["link"].is_string() && made["contact"] == "x@y.io", "the owner's answer carries the link to share");
     let stored = r.hub.store.entry(&card.id).unwrap().data;
     assert_eq!(stored["status"], "answered");
     assert_eq!(stored["roomInvite"]["inviteId"], invite);
     let link = made["link"].as_str().unwrap();
-    let token = link.rsplit(['/', '=', '#']).next().unwrap();
+    let token = link.rsplit("t=").next().unwrap();
     assert!(token.len() > 16 && !stored.to_string().contains(token), "the link is a password: the card never keeps it");
+    // Once their device proves the invite, they sit in the room (the allow counts as the seat).
+    let listed = [Listed {
+        membership_id: "mem_ben".into(),
+        user_id: "user_ben".into(),
+        invite_id: invite.clone(),
+        ..Default::default()
+    }];
+    members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
+    let device = r.unproven_device("ben-phone", Some(&ben));
+    call(&r, &device, "proveInvite", json!({"inviteId": invite, "token": token})).await.unwrap();
+    crate::chat::invite_rooms::reconcile(r.hub.clone()).await;
+    assert!(r.hub.store.room_open_people(&room).contains(&ben), "seated by the allow");
     // Answered twice: nothing more is made.
     let again = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
     assert_eq!(again, json!({"closed": true}));
-    assert_eq!(r.hub.store.invite_rooms(&invite).len(), 1);
+    assert_eq!(room_access::list(&r.hub.store).len(), 1);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn without_the_core_let_them_in_is_refused_and_the_card_waits() {
+    let (r, room, phone) = rig().await;
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    let card = open(&r).remove(0);
+    let e = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap_err();
+    assert!(format!("{e:#}").contains("needs the Kith core"), "{e:#}");
+    assert_eq!(open(&r).len(), 1, "still waiting; nothing was made");
+    assert!(r.hub.store.invites().unwrap().iter().all(|i| i.person_id == "sam"), "no invite for Ben");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

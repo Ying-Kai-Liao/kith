@@ -8,8 +8,10 @@
 //! - **who may ask**: a person seated now (live) who was given at least one agent of the room (one who sits in the room only
 //!   through an allow has nothing to pass on), and has fewer than [`CAP`] open proposals;
 //! - **one card per room, proposer and name** (a repeat joins it); two people proposing the same name get one card each;
-//! - **Let them in** gives the new person the room's agents the proposer was given, as `guest`, never more than she has, and
-//!   the room only (`rooms: [room]`). The answer carries `createInvite`'s own reply, so the app shares the link; the link is
+//! - **Let them in** makes an invite that gives the new person NO agent of its own: they are allowed the room agents the
+//!   proposer holds in this room only (`room_access::allow`, the core's `people.roomGrant`, the fixed monthly cap), and the
+//!   room part is added once those allows are there. So they reach those agents here and nowhere else, never more than she
+//!   has, and Kai's agents never show in a stranger's Crew. The answer carries `createInvite`'s own reply, so the app shares the link; the link is
 //!   never written to the card (it is a password) and the card keeps only `{inviteId, personId}`. A name Kai already knows
 //!   is not invited again: the answer seats that person in the room (`room_people::add_person`);
 //! - **Not now** closes the card; the room is told the owner said not now;
@@ -18,6 +20,7 @@
 //! - her revoke, her removal or her leaving closes her open cards ([`drop_person`], [`drop_left`]). An invite already made is
 //!   the owner's to revoke from his invites; closing the card never touches it.
 
+use super::room_access;
 use super::room_people::{self, live_seat_held, room_agents};
 use crate::api::roles::may_use;
 use crate::hub::Hub;
@@ -60,6 +63,11 @@ fn proposer_in(e: &Entry, ids: &[String]) -> bool {
     e.data["roomInvite"]["person"].as_str().is_some_and(|p| ids.iter().any(|i| i == p))
 }
 
+/// The monthly cap each room allow carries, as the card says it.
+fn money() -> String {
+    format!("${:.0}", room_access::FALLBACK_BUDGET)
+}
+
 /// The card's words and answers.
 #[allow(clippy::too_many_arguments, reason = "the card's whole content, from one place")]
 fn card(
@@ -77,13 +85,13 @@ fn card(
     let gives = if known.is_some() {
         "they already have their own access".to_owned()
     } else {
-        format!("gives {} (guest) · $20 a month each", agents.join(", "))
+        format!("can use {} here, up to {} a month", agents.join(", "), money())
     };
     json!({
         "author": room, "approver": "owner", "person": proposer, "personName": proposer_name, "room": room,
         "title": format!("{proposer_name} asks to let in {name}"),
         "detail": format!(
-            "{name} ({new}) would join {room_name} only, {gives}. {} Not now leaves it as it is.",
+            "{name} ({new}) joins {room_name} · {gives}, and nowhere else. {} Not now leaves it as it is.",
             contact.map(|c| format!("Contact: {c}.")).unwrap_or_default()
         ),
         "toolKind": "roomInvite", "status": "pending",
@@ -265,8 +273,25 @@ async fn allow(
         data["roomInvite"]["personId"] = existing.clone().into();
         json!({"seated": true, "personId": existing, "name": name})
     } else {
-        let body = json!({"name": name, "agents": agents, "rooms": [room]});
-        let made = crate::api::people::create_invite(hub, &body).await?;
+        // Room-only access: the invite gives NO agent of its own. The person is then allowed each agent in this room only
+        // (the core's `people.roomGrant`, #1522's allow with its fixed monthly cap), and the room part is added last, so
+        // the join at the proof finds the allows already there.
+        if !crate::api::authority::switched_now() {
+            bail!(
+                "Letting someone in with access to this room only needs the Kith core as the authority; it isn't on this computer yet."
+            );
+        }
+        let made = crate::api::people::create_invite(hub, &json!({"name": name, "agents": {}})).await?;
+        let invite = made["inviteId"].as_str().unwrap_or_default().to_owned();
+        let new_person = made["personId"].as_str().unwrap_or_default().to_owned();
+        for agent in agents.keys() {
+            if let Err(e) = room_access::allow(hub, room, &new_person, agent, room_access::FALLBACK_BUDGET).await {
+                let _ = crate::api::people::revoke_invite(hub, &invite).await;
+                room_access::forget_person(&hub.store, std::slice::from_ref(&new_person));
+                return Err(e.context("Couldn't give them access to this room, so no invite was made"));
+            }
+        }
+        hub.store.put_invite_rooms(&invite, &[room.to_owned()])?;
         data["roomInvite"]["inviteId"] = made["inviteId"].clone();
         data["roomInvite"]["personId"] = made["personId"].clone();
         let mut out = made;
@@ -310,7 +335,10 @@ mod tests {
         assert_eq!(c["approver"], "owner");
         assert_eq!(c["title"], "Jasmine asks to let in Ben");
         let d = c["detail"].as_str().unwrap();
-        assert!(d.contains("gives video (guest)") && d.contains("ben@x.io") && d.contains("new person"), "{d}");
+        assert!(
+            d.contains("can use video here, up to $10 a month") && d.contains("ben@x.io") && d.contains("new person"),
+            "{d}"
+        );
         assert_eq!(c["roomInvite"]["agents"], json!(["video"]));
     }
 

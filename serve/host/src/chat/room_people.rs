@@ -171,7 +171,8 @@ pub async fn add_person_for(hub: &Arc<Hub>, room: &str, person: &str, part: Opti
                 break;
             }
         }
-        if !given {
+        // The same seat rule as `seated`: an agent given, or one the owner allowed in this room only (`room_access`).
+        if !given && !super::room_access::has_allow(&hub.store, &held.ids, room) {
             bail!("{person} isn't granted any agent in this room; a room's people need at least one.");
         }
         if let Some(change) = commit(hub, room, &held, true, Some(&agents), part)? {
