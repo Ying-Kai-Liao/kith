@@ -1,0 +1,83 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "chart",
+      "kind": "line",
+      "prefix": "$",
+      "decimals": 2,
+      "series": [
+        {
+          "name": "This week",
+          "points": [
+            {
+              "x": "Mon",
+              "y": 1250
+            },
+            {
+              "x": "Tue",
+              "y": 1830
+            },
+            {
+              "x": "Wed",
+              "y": 990
+            },
+            {
+              "x": "Thu",
+              "y": 2410
+            },
+            {
+              "x": "Fri",
+              "y": 1675
+            },
+            {
+              "x": "Sat",
+              "y": 800
+            },
+            {
+              "x": "Sun",
+              "y": 1520
+            }
+          ]
+        },
+        {
+          "name": "Last week",
+          "points": [
+            {
+              "x": "Mon",
+              "y": 1100
+            },
+            {
+              "x": "Tue",
+              "y": 1400
+            },
+            {
+              "x": "Wed",
+              "y": 1325
+            },
+            {
+              "x": "Thu",
+              "y": 1980
+            },
+            {
+              "x": "Fri",
+              "y": 1500
+            },
+            {
+              "x": "Sat",
+              "y": 1020
+            },
+            {
+              "x": "Sun",
+              "y": 1210
+            }
+          ]
+        }
+      ],
+      "alt": "Daily spend, this week against last: Thursday peaks at $24.10 this week; last week peaked at $19.80.",
+      "fallback": "Daily spend, this week against last: Thursday peaks at $24.10 this week; last week peaked at $19.80."
+    }
+  ],
+  "twin": "Daily spend, this week against last: Thursday peaks at $24.10 this week; last week peaked at $19.80."
+}

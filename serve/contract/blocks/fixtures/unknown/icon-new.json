@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "fallback": "1. Launch",
+      "items": [
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "rocket"
+          },
+          "title": "Launch"
+        }
+      ]
+    }
+  ]
+}

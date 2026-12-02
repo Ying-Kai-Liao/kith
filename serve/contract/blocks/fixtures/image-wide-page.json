@@ -1,0 +1,15 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "image",
+      "file": "img_cup_0001",
+      "ratio": "wide",
+      "alt": "v3: 28 s. The cup closes it.",
+      "caption": "v3 · 28 s",
+      "fallback": "[image] v3: 28 s. The cup closes it."
+    }
+  ],
+  "twin": "[image] v3: 28 s. The cup closes it."
+}

@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "image",
+      "file": "vid_reef_0001",
+      "ratio": "tall",
+      "video": true,
+      "seconds": 17,
+      "alt": "Long Reef reel, the headland at dawn",
+      "caption": "Long Reef reel · posted Sun",
+      "fallback": "[video 0:17] Long Reef reel, the headland at dawn"
+    }
+  ],
+  "twin": "[video 0:17] Long Reef reel, the headland at dawn"
+}

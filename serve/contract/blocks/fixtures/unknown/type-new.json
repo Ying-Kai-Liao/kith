@@ -1,0 +1,30 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "table",
+      "fallback": "Table: coder $188, video $74.",
+      "columns": [
+        "agent",
+        "spend"
+      ],
+      "rows": [
+        [
+          "coder",
+          188
+        ],
+        [
+          "video",
+          74
+        ]
+      ]
+    },
+    {
+      "id": "b1",
+      "type": "text",
+      "md": "Still reads.",
+      "fallback": "Still reads."
+    }
+  ]
+}

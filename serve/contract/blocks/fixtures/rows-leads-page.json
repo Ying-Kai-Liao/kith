@@ -1,0 +1,102 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "items": [
+        {
+          "lead": {
+            "kind": "time",
+            "text": "10:00"
+          },
+          "title": "Call with Jasmine",
+          "sub": "5 Dec demo"
+        },
+        {
+          "lead": {
+            "kind": "time",
+            "text": "14:30"
+          },
+          "title": "Dentist",
+          "sub": "Surry Hills"
+        },
+        {
+          "lead": {
+            "kind": "time",
+            "text": "All day"
+          },
+          "title": "485: check family rules",
+          "trail": "due",
+          "tone": "waiting",
+          "open": {
+            "to": "topic",
+            "ref": "visa-485"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "calendar"
+          },
+          "title": "Retire Python plan",
+          "open": {
+            "to": "page",
+            "ref": "retire-python-plan"
+          }
+        },
+        {
+          "lead": {
+            "kind": "face",
+            "agent": "coder"
+          },
+          "title": "Migrations run once",
+          "trail": "merged",
+          "tone": "good",
+          "open": {
+            "to": "topic",
+            "ref": "migrations-run-once"
+          }
+        },
+        {
+          "lead": {
+            "kind": "logo",
+            "service": "github"
+          },
+          "title": "PR #1146",
+          "sub": "7 files, +412 -96"
+        },
+        {
+          "lead": {
+            "kind": "thumb",
+            "file": "img_cup_0001"
+          },
+          "title": "Iced coffee reel",
+          "open": {
+            "to": "file",
+            "ref": "img_cup_0001"
+          }
+        },
+        {
+          "lead": {
+            "kind": "letter",
+            "text": "J"
+          },
+          "title": "Jasmine",
+          "open": {
+            "to": "person",
+            "ref": "jasmine"
+          }
+        },
+        {
+          "lead": {
+            "kind": "none"
+          },
+          "title": "Plain row"
+        }
+      ],
+      "fallback": "1. Call with Jasmine\n2. Dentist\n3. 485: check family rules · due\n4. Retire Python plan\n5. Migrations run once · merged\n(4 more)"
+    }
+  ],
+  "twin": "1. Call with Jasmine\n2. Dentist\n3. 485: check family rules · due\n4. Retire Python plan\n5. Migrations run once · merged\n(4 more)"
+}

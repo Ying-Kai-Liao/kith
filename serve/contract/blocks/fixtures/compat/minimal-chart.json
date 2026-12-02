@@ -1,0 +1,22 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "A is 1.",
+      "type": "chart",
+      "kind": "bars",
+      "series": [
+        {
+          "points": [
+            {
+              "x": "a",
+              "y": 1
+            }
+          ]
+        }
+      ],
+      "alt": "A is 1."
+    }
+  ]
+}

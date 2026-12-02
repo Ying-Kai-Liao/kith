@@ -1,0 +1,20 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "Pick one:\n1. A\n2. B\nReply 1 or 2.",
+      "type": "choice",
+      "options": [
+        {
+          "id": "o1",
+          "label": "A"
+        },
+        {
+          "id": "o2",
+          "label": "B"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "fallback": "1. Launch",
+      "items": [
+        {
+          "lead": {
+            "kind": "emoji",
+            "text": "x"
+          },
+          "title": "Launch"
+        }
+      ]
+    }
+  ]
+}

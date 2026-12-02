@@ -1,0 +1,15 @@
+{
+  "place": "glance",
+  "body": [
+    {
+      "id": "b0",
+      "type": "progress",
+      "label": "Ready for 5 Dec",
+      "done": 4,
+      "total": 6,
+      "unit": "ready",
+      "fallback": "Ready for 5 Dec: 4 of 6 ready."
+    }
+  ],
+  "twin": "Ready for 5 Dec: 4 of 6 ready."
+}

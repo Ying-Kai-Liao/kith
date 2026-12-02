@@ -1,0 +1,43 @@
+[package]
+name = "kith-blocks"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "The blocks a project page is drawn from: the types made from serve/contract/blocks/contract.json"
+license = "Apache-2.0"
+publish = false
+# An out-of-tree member of the host workspace (shares its Cargo.lock and target/), like core/attach and core/holder.
+workspace = "../../serve/host"
+
+# Small on purpose: the core runtime, the host and the wire crate all read blocks, and none of them may pull the
+# kernel's bundled SQLite in for it. Only serde and serde_json.
+[lib]
+name = "kith_blocks"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+
+[dev-dependencies]
+sha2 = "0.11.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+too_many_lines = "allow"
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"

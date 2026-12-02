@@ -1,0 +1,13 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "A: 1 of 2.",
+      "type": "progress",
+      "label": "A",
+      "done": 1,
+      "total": 2
+    }
+  ]
+}
