@@ -1,0 +1,41 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "chart",
+      "kind": "bars",
+      "prefix": "$",
+      "series": [
+        {
+          "name": "December",
+          "points": [
+            {
+              "x": "coder",
+              "y": 188
+            },
+            {
+              "x": "video",
+              "y": 74
+            },
+            {
+              "x": "architect",
+              "y": 61
+            },
+            {
+              "x": "designer",
+              "y": 49
+            },
+            {
+              "x": "devops",
+              "y": 40
+            }
+          ]
+        }
+      ],
+      "alt": "Spend by agent, this month: coder $188 (highest), video $74, architect $61, designer $49, devops $40.",
+      "fallback": "Spend by agent, this month: coder $188 (highest), video $74, architect $61, designer $49, devops $40."
+    }
+  ],
+  "twin": "Spend by agent, this month: coder $188 (highest), video $74, architect $61, designer $49, devops $40."
+}

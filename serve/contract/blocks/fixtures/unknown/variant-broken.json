@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "items": "oops",
+      "fallback": "1. The list that broke"
+    },
+    {
+      "id": "b1",
+      "type": "text",
+      "md": "Still reads.",
+      "fallback": "Still reads."
+    }
+  ]
+}

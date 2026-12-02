@@ -21,7 +21,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 manifest="$root/serve/host/Cargo.toml"
 
 # kith-stub joins once core/stub exists on the branch (as the CI step did).
-all_targets="-p kith-holder -p kith-winsys -p kith-core -p kith-api -p kith-kernel -p kith-attach"
+all_targets="-p kith-holder -p kith-winsys -p kith-core -p kith-api -p kith-kernel -p kith-attach -p kith-blocks"
 [ -d "$root/core/stub" ] && all_targets="$all_targets -p kith-stub"
 
 # The crate names, one per line, for scripts/ci/windows-filter-check.sh (which keeps CI's `windows` path filter in step).

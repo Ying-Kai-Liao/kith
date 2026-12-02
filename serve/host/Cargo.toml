@@ -25,7 +25,7 @@ bench = false
 
 # The memory crate builds here and is mirrored to its own repository (docs/design/bot-memory.md#packaging).
 [workspace]
-members = ["crates/memory", "crates/tts", "crates/wire", "crates/guest", "../../core/kernel", "../../core/procstart","../../core/winsys","../../core/acp", "../../core/holder", "../../core/stub","../../core/api", "../../core/attach", "tests/support/fakemodel", "tests/support/winprobe/boxprobe"]
+members = ["crates/memory", "crates/tts", "crates/wire", "crates/guest", "../../core/kernel", "../../core/procstart","../../core/winsys","../../core/acp", "../../core/holder", "../../core/stub","../../core/api", "../../core/attach", "../../core/blocks", "tests/support/fakemodel", "tests/support/winprobe/boxprobe"]
 
 [dependencies]
 anyhow = "1.0.104"

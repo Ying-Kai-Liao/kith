@@ -1,0 +1,32 @@
+{
+  "place": "ask",
+  "body": [
+    {
+      "id": "b0",
+      "type": "choice",
+      "ask": "One thing is yours to pick:",
+      "options": [
+        {
+          "id": "o1",
+          "label": "Keep the lo-fi bed"
+        },
+        {
+          "id": "o2",
+          "label": "Try the acoustic one"
+        }
+      ],
+      "agent": "video",
+      "topic": "iced-coffee-reel",
+      "updated": 1764662400000,
+      "answered": {
+        "picked": [
+          "o1"
+        ],
+        "by": "kai",
+        "at": 1764662460000
+      },
+      "fallback": "One thing is yours to pick:\n1. Keep the lo-fi bed\n2. Try the acoustic one\nReply 1 or 2."
+    }
+  ],
+  "twin": "One thing is yours to pick:\n1. Keep the lo-fi bed\n2. Try the acoustic one\nReply 1 or 2."
+}

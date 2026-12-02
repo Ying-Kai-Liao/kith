@@ -8,6 +8,7 @@ spells the word by hand.
 | Cloud HTTP API | `cloud/contract.json` | `serve/cloud` | desktop + web, iOS (KithKit), host (`remote/`), guest crate |
 | Host RPC (an invited person's and a bot guest's methods so far) | `host/contract.json` | `serve/host` (`api/`) | desktop + web, iOS (KithKit), guest crate (the bot's side) |
 | Kernel -> host JSON (`kith ls --json`, `kith project ls --json`, `kith <agent> --launch-json`) | `kernel/contract.json` | `kernel/bin/kith` | host (`agent/hq.rs` and its callers) |
+| Blocks: the parts a project page is drawn from (data only; the host validates, apps draw) | `blocks/contract.json` | the host (validator, next package) | desktop + web, iOS (KithKit), `core/blocks` (`kith-blocks`) |
 
 `node serve/contract/gen.mjs` writes each side's types from the contract. It is plain Node with no dependencies. CI
 runs it with `--check`, which fails when a generated file differs from what the contract makes:
@@ -21,6 +22,10 @@ runs it with `--check`, which fails when a generated file differs from what the 
 | `apps/desktop/src/shared/host-contract.gen.ts` | desktop and web: types, `METHODS`, `Params`/`Results`, `MEMBER_METHODS`, `receive`, `decodeX`; `HostClient.callHost` |
 | `apps/ios/Kit/Sources/KithKit/Models/HostContract.gen.swift` | iOS: `HostContract` types and `Method` (`HostClient.call(.name, …)`) |
 | `serve/host/crates/wire/src/kernel.rs` | the host: serde types for what the kernel prints, `command::` (each command's arguments), `COMMANDS`, `SCHEMA` |
+| `apps/desktop/src/shared/blocks-contract.gen.ts` | desktop and web: block types, `decodeBlock`/`decodeBlocks`, `check`, `LIMITS`, `PLACES` |
+| `apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift` | iOS: `Blocks` types, `Block` and its `Body`, `Blocks.Limits`, `Blocks.places` |
+| `core/blocks/src/gen.rs` | the `kith-blocks` crate: serde types, `Block`/`Body`, limit consts, `place_rules`, `WORDS_*` (Rust only: apps never judge words) |
+| `apps/ios/Kit/Sources/KithUI/Blocks/Gallery/BlocksFixtures.gen.swift`, `apps/desktop/src/renderer/blocks/gallery/fixtures.gen.ts` | every fixture of `blocks/fixtures/`, embedded for the debug gallery: the whole Swift file is `#if DEBUG`, and desktop reaches the TS file only through a dynamic import under `import.meta.env.DEV` |
 | `serve/host/crates/wire/src/rpc.rs` | the host: serde types, `method::`, `MEMBER_METHODS`/`UNPROVEN_METHODS`/`BOT_METHODS`/`BOT_PENDING_METHODS` (`api/roles.rs`), `SCHEMA` for `check.rs`; the guest crate reads the bot answers with these types |
 
 ## What holds
@@ -61,6 +66,32 @@ the lists of what an invited person may call, their device before it has proven 
 allowed, and a bot guest still joining or waiting for that allow; the owner may call every method. `params` becomes the
 type `<Method>Params`.
 
+The blocks contract adds four top-level keys, which `gen.mjs` accepts for it alone:
+
+- `unions`: `{ "Block": { "union": "type", "shared": { fields }, "hostOnly": [...], "variants": { "text": "TextBlock", ... }, "unknown": "fallback" } }`.
+  A union is used like a type in a field spec (`"[Block]"`). On the wire it is one flat object: the `shared` fields and
+  the fields of the variant its `type` names. `hostOnly` are shared fields only the host writes. `unknown` names the
+  shared string a consumer draws for a block it can't read (A6): a type it doesn't know, a variant that doesn't decode, or
+  one holding an unknown value of an enum marked `"wholeBlock": true` (the enum must have `"unknown": "unknown"`).
+  Decoding a union never fails: Swift `Body.unknown(type:)`, TS `{ type: 'unknown', sentType, raw }`, Rust
+  `Body::Unknown { raw }`, which is written back unchanged. `gen.mjs` refuses a tag other than `type`, a variant naming no
+  type, a variant named `unknown`, a variant field with a shared field's name, an `unknown` that is not a shared string
+  field, a `hostOnly` entry that is not an optional shared field, and a limit that names no field.
+- `limits`: `{ "Row.title": { "minChars": 1, "maxChars": 80 }, ... }`. One grammar for a key: `Type` (a limit that is no
+  field's, such as `Fallback`), `Type.path` (a field, or a field of a field: `ChartBlock.series.points`), and
+  `Type[kind=value].path` for a limit that holds only when the type's enum field `kind` has that value
+  (`ChartBlock[kind=bars].series.points`, `Lead[kind=time].text`). Every path segment must be a field of the type before
+  it, or `gen.mjs` refuses the key (`Row.bars.points` is refused). Props are whole numbers: `min`/`max` count a list or bound
+  a number, `minChars`/`maxChars` count Unicode scalars of a string, `foldAt` is where a text folds. The validator enforces
+  them; a renderer draws what it gets and reads only `foldAt` (and a place's `shown` and `perPage`). The words of the key
+  name the constant: Swift `Blocks.Limits.rowsBlockItemsMax`, Rust `ROWS_BLOCK_ITEMS_MAX`, TS `LIMITS['RowsBlock.items'].max`.
+- `omitNone`: a top-level `true` says a producer leaves out a field it has no value for (the host's serde skips a `None`), so
+  every optional field of the contract's types may be absent, which the producer check then accepts.
+- `places`: where blocks go (a value of the `Place` enum): `{ "maxBlocks", "perPage"?, "types": [...], "shown"?: { "rows": 6 },
+  "narrow"?: { "MetricBlock.items": { "max": 2 } } }`. A place may only narrow a limit, never widen it.
+- `words`: lists the validator matches against text (`hostCard`, `secret`) and characters it refuses (`refusedChars`, ranges
+  as `U+1F510-U+1F513`). Rust only.
+
 A command (`kernel/contract.json`) is `{ "doc", "args": [...], "options": { name: flag }, "result": "<type>" | "[<type>]" }`.
 An arg `"{name}"` is a parameter of the generated `command::<name>()`; each option adds `flag value` when given. The
 kernel contract also sets `"fieldCase": "snake"`: its field names are printed as written (`system_prompt`), not
@@ -80,7 +111,11 @@ Changes are additive only.
 Never rename or remove a field, value, route or code. Apps already shipped still send and expect the old word. A
 removal needs a new route version (`v2/...`) that runs alongside the old one until no supported app uses it.
 
-Fixtures are `{ "type": "<contract type>", "body": <answer> }` (a host fixture also names its `method`). Those in
+Fixtures are `{ "type": "<contract type>", "body": <answer> }` (a host fixture also names its `method`). The blocks
+contract's are `{ "place": "page", "body": [<blocks>], "twin": "<the blocks' fallbacks joined>" }`: `fixtures/` are blocks as the
+host sends them (every consumer decodes them to the known variant), `unknown/` are a newer host's (every consumer
+degrades as the contract says), `compat/` have every optional field absent, and `refused/` (the validator's, Rust only)
+are inputs it must refuse. Those in
 `fixtures/` are what the producer sends today and pass the producer check. Those in `compat/` and `unknown/` only need to
 pass the consumer check.
 

@@ -1,0 +1,28 @@
+{
+  "place": "ask",
+  "body": [
+    {
+      "id": "b0",
+      "type": "choice",
+      "ask": "Which drafts should I send?",
+      "multi": true,
+      "options": [
+        {
+          "id": "o1",
+          "label": "The visa note",
+          "line": "To the agent"
+        },
+        {
+          "id": "o2",
+          "label": "The demo invite"
+        },
+        {
+          "id": "o3",
+          "label": "The weekly summary"
+        }
+      ],
+      "fallback": "Which drafts should I send?\n1. The visa note\n2. The demo invite\n3. The weekly summary\nReply with one or more numbers."
+    }
+  ],
+  "twin": "Which drafts should I send?\n1. The visa note\n2. The demo invite\n3. The weekly summary\nReply with one or more numbers."
+}

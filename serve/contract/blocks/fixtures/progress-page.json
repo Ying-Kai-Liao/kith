@@ -1,0 +1,15 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "progress",
+      "label": "Retire Python",
+      "done": 12,
+      "total": 14,
+      "unit": "merged",
+      "fallback": "Retire Python: 12 of 14 merged."
+    }
+  ],
+  "twin": "Retire Python: 12 of 14 merged."
+}

@@ -1,0 +1,12 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "fallback": "[image] A cup.",
+      "type": "image",
+      "file": "img_cup_0001",
+      "alt": "A cup."
+    }
+  ]
+}

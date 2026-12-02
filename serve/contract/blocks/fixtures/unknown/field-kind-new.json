@@ -1,0 +1,18 @@
+{
+  "place": "ask",
+  "body": [
+    {
+      "id": "b0",
+      "type": "form",
+      "submit": "Book it",
+      "fields": [
+        {
+          "id": "vol",
+          "label": "Volume",
+          "kind": "slider"
+        }
+      ],
+      "fallback": "Volume: -\nReply \"book it\" or tell me what to change."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "link",
+      "to": "topic",
+      "ref": "migrations-run-once",
+      "label": "from Migrations run once",
+      "fallback": "from Migrations run once"
+    }
+  ],
+  "twin": "from Migrations run once"
+}

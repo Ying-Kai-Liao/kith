@@ -1,0 +1,109 @@
+{
+  "place": "page",
+  "body": [
+    {
+      "id": "b0",
+      "type": "rows",
+      "items": [
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "485 family rules changed on 13 Nov",
+          "sub": "They now apply together. Check before you lodge.",
+          "open": {
+            "to": "url",
+            "href": "https://immi.gov.au/news/485-family-rules"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "GPT-6.2 Astra and Sol are out",
+          "sub": "Agentic coding and computer use.",
+          "open": {
+            "to": "url",
+            "href": "https://openai.com/index/gpt-6-2"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Sydney Metro closes Sat",
+          "sub": "Buses replace trains, Central to Chatswood.",
+          "open": {
+            "to": "url",
+            "href": "https://transport.nsw.gov.au/news/metro-closure"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Reserve Bank holds the cash rate",
+          "sub": "Next decision in February.",
+          "open": {
+            "to": "url",
+            "href": "https://rba.gov.au/media-releases/hold"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Anthropic ships a new Haiku",
+          "sub": "Cheaper and faster for small jobs.",
+          "open": {
+            "to": "url",
+            "href": "https://anthropic.com/news/haiku"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Sydney heatwave Thursday",
+          "sub": "Total fire ban for the Hills.",
+          "open": {
+            "to": "url",
+            "href": "https://abc.net.au/news/heatwave"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Opal fares rise in January",
+          "sub": "Peak train fares up 3.8 percent.",
+          "open": {
+            "to": "url",
+            "href": "https://transport.nsw.gov.au/news/opal-fares"
+          }
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "doc"
+          },
+          "title": "Visa processing times updated",
+          "sub": "Subclass 485 now 7 months.",
+          "open": {
+            "to": "url",
+            "href": "https://immi.gov.au/news/processing-times"
+          }
+        }
+      ],
+      "fallback": "1. 485 family rules changed on 13 Nov · immi.gov.au\n2. GPT-6.2 Astra and Sol are out · openai.com\n3. Sydney Metro closes Sat · transport.nsw.gov.au\n4. Reserve Bank holds the cash rate · rba.gov.au\n5. Anthropic ships a new Haiku · anthropic.com\n(3 more)"
+    }
+  ],
+  "twin": "1. 485 family rules changed on 13 Nov · immi.gov.au\n2. GPT-6.2 Astra and Sol are out · openai.com\n3. Sydney Metro closes Sat · transport.nsw.gov.au\n4. Reserve Bank holds the cash rate · rba.gov.au\n5. Anthropic ships a new Haiku · anthropic.com\n(3 more)"
+}
