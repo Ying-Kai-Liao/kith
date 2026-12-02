@@ -135,7 +135,7 @@ public struct MarketplaceView: View {
             }
             PageSection("Add") {
                 PageGrid {
-                    PageRow(title: "Agents", subtitle: "Claude Code, Codex, Gemini", trailing: .chevron, open: { go(.agents) }) {
+                    PageRow(title: "Agents", subtitle: "Claude Code, Codex", trailing: .chevron, open: { go(.agents) }) {
                         if let builder = model.bots.values.first(where: { $0.hqAgent == "builder" }) {
                             CharacterAvatar(bot: builder, size: 46, animated: false)
                         } else {
