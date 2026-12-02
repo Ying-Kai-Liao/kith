@@ -1,6 +1,6 @@
 # Plan: dynamic project pages from templates
 
-Status: **proposed** (2026-12-02), awaiting Kai's approval. Design only: no code is written until Kai says yes.
+Status: **approved** 2026-12-02 by Kai ("approve"). Still design only; code comes per phase.
 Drawn design: https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (source `~/Workspace/design/kith/dynamic-ui/gen2.py`).
 Inputs: the designer's templates and blocks (2026-12-02), the architect's templates placement (2026-12-02, code read at
 origin/main 7c2d16b47). This version replaces the first draft of #1520 (blocks agents compose per message, a personal
@@ -472,24 +472,26 @@ Dropped from the first draft: per-person panels in serve.db and `panel_put` (sec
 by project); free sections an agent composes by asking (sections come from a kind or a proposal against one); the
 fenced-text question; `pageShare`.
 
-## 8. Open decisions
+## 8. Settled decisions (were open)
 
-- open: move `people.projects` from serve.db into the core authority before shared pages (P4), so revoke, undo and
-  rename treat it like grants. (rec: yes. Today it is the only reach list outside the core. Kai's leaning: yes.)
-- open: kind updates. (rec: apply at once. Data stays where `schema` is unchanged; a changed schema blanks the section
-  until a refill; a removed section's data is kept hidden for 30 days.)
-- open: a stale shared page. Opening it refreshes as Kai's run, at most once per `fresh_for`. (rec: allowed, shown in
-  Kai's Usage as "refresh for Jasmine". Consistent with "only when open".)
-- open: one page per project, or several. (rec: one kind per project, plus `extra` sections borrowed from another
-  kind.)
-- open: the designer's flag, per-section "who sees" in a template (`who` or `audience`). (rec: keep it, as the
-  `audience` field, owner by default; widening is always a card.)
-- open: the designer's flag, a job-application send. (rec: still goes through the host Draft card; the template's ask
-  only decides to apply, never sends.)
-- open: where kinds live. (rec: files in `kernel/kinds/` and agent `role/kinds/`, versioned with what owns them; the
-  alternatives are core.db rows or a per-project file.)
-- open: where a binding lives. (rec: core.db `project_pages`; a `kind` field in projects.json is simpler but can't
-  carry rev, prev and proposals in one transaction.)
-- open: fill scripts. (rec: they run only inside agent runs or jobs, never from the host or the app.)
-- open: the model's name and place. (rec: `verification/project-page/ProjectPage.tla`; the architect's name has no
-  file at main.)
+- settles 2026-12-02: move `people.projects` from serve.db into the core authority before shared pages (P4), so revoke, undo and
+  rename treat it like grants. (rec: yes. Today it is the only reach list outside the core. Kai's leaning: yes.) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: kind updates. (rec: apply at once. Data stays where `schema` is unchanged; a changed schema blanks the section
+  until a refill; a removed section's data is kept hidden for 30 days.) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: a stale shared page. Opening it refreshes as Kai's run, at most once per `fresh_for`. (rec: allowed, shown in
+  Kai's Usage as "refresh for Jasmine". Consistent with "only when open".) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: one page per project, or several. (rec: one kind per project, plus `extra` sections borrowed from another
+  kind.) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: the designer's flag, per-section "who sees" in a template (`who` or `audience`). (rec: keep it, as the
+  `audience` field, owner by default; widening is always a card.) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: the designer's flag, a job-application send. (rec: still goes through the host Draft card; the template's ask
+  only decides to apply, never sends.) Kai: "approve" (took the recommendation).
+- settles 2026-12-02: where kinds live. (rec: files in `kernel/kinds/` and agent `role/kinds/`, versioned with what owns them; the
+  alternatives are core.db rows or a per-project file.) Approved with the plan (Kai: "approve"), as recommended.
+- settles 2026-12-02: where a binding lives. (rec: core.db `project_pages`; a `kind` field in projects.json is simpler but can't
+  carry rev, prev and proposals in one transaction.) Approved with the plan (Kai: "approve"), as recommended.
+- settles 2026-12-02: fill scripts. (rec: they run only inside agent runs or jobs, never from the host or the app.) Approved with the plan (Kai: "approve"), as recommended.
+- settles 2026-12-02: the model's name and place. (rec: `verification/project-page/ProjectPage.tla`; the architect's name has no
+  file at main.) Approved with the plan (Kai: "approve"), as recommended.
+
+No open decisions remain.
