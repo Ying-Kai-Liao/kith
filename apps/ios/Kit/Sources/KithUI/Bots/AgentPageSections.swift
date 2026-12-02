@@ -81,7 +81,7 @@ struct AgentRoutinesSection: View {
                 } else {
                     PageGrid {
                         ForEach(info.schedules) { schedule in
-                            PageRow(title: schedule.task.isEmpty ? schedule.id : schedule.task, subtitle: subtitle(schedule),
+                            PageRow(title: schedule.title, subtitle: subtitle(schedule),
                                     trailing: .text(Self.statusWord(schedule)), open: open) { TileIcon(systemName: "clock") }
                         }
                     }
@@ -94,6 +94,8 @@ struct AgentRoutinesSection: View {
         }
     }
 
+    private static let fits = 30
+
     static func statusWord(_ schedule: KithSchedule) -> String {
         if schedule.isRunning { return "Running" }
         if schedule.paused { return "Paused" }
@@ -102,7 +104,9 @@ struct AgentRoutinesSection: View {
 
     private func subtitle(_ schedule: KithSchedule) -> String {
         guard let last = schedule.lastRun else { return schedule.plainCron }
-        return schedule.plainCron + " · " + kithAgo(last.date)
+        // The row has room for about 30 characters; a long schedule drops the "ago" rather than being cut with "…".
+        let full = schedule.plainCron + " · " + kithAgo(last.date)
+        return full.count <= Self.fits ? full : schedule.plainCron
     }
 }
 
@@ -116,6 +120,8 @@ struct AgentExtensionsSection: View {
     let add: () -> Void
     let remove: (KithAgentConnector) -> Void
     private let cap = 6
+    /// About what a row's subtitle shows at 393 pt, so it is cut at a word here instead of by "…".
+    private static let fits = 30
 
     var body: some View {
         PageSection("Connectors & skills", accessory: {
@@ -139,14 +145,14 @@ struct AgentExtensionsSection: View {
                 } else {
                     PageGrid {
                         ForEach(tools.connectors.prefix(cap)) { c in
-                            PageRow(title: c.name, subtitle: c.isReady ? c.description : c.statusText,
+                            PageRow(title: tools.title(of: c), subtitle: (c.isReady ? c.description : c.statusText).oneLine(limit: Self.fits),
                                     trailing: tools.busy.contains(c.name) ? .busy : c.isReady ? .done(label: "Ready") : .text(c.statusWord),
                                     open: offline ? nil : { remove(c) }) {
                                 ServiceLogo(website: nil, name: c.name)
                             }
                         }
                         ForEach(skills.prefix(max(0, cap - tools.connectors.count))) { skill in
-                            PageRow(title: skill.name, subtitle: skill.description, trailing: .done(label: "Installed")) { SkillGlyph() }
+                            PageRow(title: skill.name, subtitle: skill.description.oneLine(limit: Self.fits), trailing: .done(label: "Installed")) { SkillGlyph() }
                         }
                     }
                 }

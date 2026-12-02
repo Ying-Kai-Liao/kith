@@ -201,7 +201,7 @@ struct AgentPageView: View {
     /// What the agent is, in a line: kith's description, else the one on the bot.
     private func oneLine(_ bot: Bot) -> String? {
         let text = kith?.info?.description ?? bot.description
-        return text.isEmpty ? nil : text
+        return text.isEmpty ? nil : text.oneLine(limit: 44)
     }
 
     private var actions: some View {

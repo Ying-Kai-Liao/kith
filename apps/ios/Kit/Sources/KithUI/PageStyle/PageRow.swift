@@ -76,7 +76,7 @@ public struct PageRow<Picture: View>: View {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
+                Text(subtitle).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             slot

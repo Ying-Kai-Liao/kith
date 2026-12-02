@@ -26,6 +26,13 @@ final class AgentToolsStore {
         return available.filter { !held.contains($0.name) }
     }
 
+    /// What a row calls the connector: the catalogue's title (GitHub, Notion), else the id with a capital. Reads
+    /// `available` each time, so rows change when the catalogue loads.
+    func title(of connector: KithAgentConnector) -> String {
+        if let known = available.first(where: { $0.name == connector.name }), known.display != nil { return known.title }
+        return connector.name.capitalisedFirst
+    }
+
     func refresh(_ model: BotStore) async {
         #if DEBUG
         if ConnectorsDemo.on {
