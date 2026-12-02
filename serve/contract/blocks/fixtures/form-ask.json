@@ -46,7 +46,7 @@
           "id": "remind",
           "label": "Remind me",
           "kind": "toggle",
-          "value": "on"
+          "value": "true"
         },
         {
           "id": "note",
@@ -54,8 +54,8 @@
           "kind": "text"
         }
       ],
-      "fallback": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
+      "fallback": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: You + family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
     }
   ],
-  "twin": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
+  "twin": "Book the 485 check\nDay: 2026-12-05\nTime: 10:00\nWho: You + family\nSeats: 2\nRemind me: on\nNote: -\nReply \"book it\" or tell me what to change."
 }

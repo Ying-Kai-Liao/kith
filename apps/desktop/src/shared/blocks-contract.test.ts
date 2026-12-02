@@ -24,14 +24,15 @@ test('blocks-contract.gen.ts is made from contract.json as it is now (else: node
   assert.equal(createHash('sha256').update(readFileSync(new URL('contract.json', dir))).digest('hex'), CONTRACT_SHA256)
 })
 
-test("today's blocks read as the variant they name, and pass the consumer check", () => {
+test("today's blocks read as the variant they name, and pass the producer check", () => {
   const all = fixtures('')
   assert.ok(all.length > 0)
-  for (const { f, body } of all) {
+  for (const { f, body, twin } of all) {
+    assert.equal(twin, (body as { fallback: string }[]).map((b) => b.fallback).join('\n\n'), `${f}: its twin is its fallbacks joined`)
     for (const raw of body as { type: string }[]) {
       const block = decodeBlock(raw)
       assert.equal(block.type, raw.type, f)
-      assert.deepEqual(check('Block', raw, 'consumer'), [], f)
+      assert.deepEqual(check('Block', raw, 'producer'), [], f)
     }
     assert.equal(decodeBlocks(body).length, body.length, f)
   }
@@ -46,6 +47,7 @@ test("an older host's minimal blocks read, with what they leave out absent", () 
     assert.equal(block.type, raw.type, f)
     assert.equal(block.fallback, raw.fallback, f)
     assert.equal(block.updated, undefined, f)
+    assert.deepEqual(check('Block', raw, 'consumer'), [], f)
   }
 })
 

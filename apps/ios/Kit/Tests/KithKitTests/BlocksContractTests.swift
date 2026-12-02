@@ -93,7 +93,14 @@ private func isUnknown(_ b: Blocks.Block) -> Bool {
         #expect(!first.fallback.isEmpty, "\(name)")
     }
     // The sent type is kept, for a caller that wants to say what it didn't know.
-    #expect(try blocks("unknown/", "type-new").first?.body == .unknown(type: "table"))
+    guard case let .unknown(type, raw) = try #require(try blocks("unknown/", "type-new").first).body else { return Issue.record("type-new is unknown") }
+    #expect(type == "table")
+    // ...and so is the block, so a cached unknown block is written back unchanged.
+    let first = try #require(try blocks("unknown/", "type-new").first)
+    let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? NSDictionary
+    let sent = try #require(try fixtures("unknown/").first { $0.name == "unknown/type-new.json" }?.raw.first)
+    #expect(written?.isEqual(to: sent) == true)
+    _ = raw
 }
 
 @Test func anyOtherWordItDoesntKnowReadsAsTheContractSaysAndTheBlockStaysWhatItIs() throws {

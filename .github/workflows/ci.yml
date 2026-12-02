@@ -415,7 +415,7 @@ jobs:
               - '{core/holder/**,core/stub/**,core/attach/**,core/blocks/**,core/winsys/**,core/runtime/**,core/api/**,core/kernel/**,core/acp/**,core/procstart/**,serve/host/src/**,serve/host/build.rs,serve/host/clippy.toml,serve/host/crates/memory/**,serve/host/crates/wire/**,serve/host/crates/guest/**,serve/host/tests/support/fakemodel/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,scripts/ci/windows-clippy.sh,scripts/ci/windows-filter-check.sh,.github/workflows/ci.yml}'
               - '!**/*.md'
             cloud:
-              - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/**,apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
+              - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/src/gen.rs,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
               - '!**/*.md'
             relay:
               - '{serve/relay/**,.github/workflows/ci.yml}'
@@ -1522,9 +1522,9 @@ jobs:
         with:
           tool: cargo-nextest@0.9.100
       - name: Tests
-        run: cargo nextest run --profile ci -p kith-guest -p kith-tts -p kith-wire -p kith-mem -p kith-kernel -p kith-core
+        run: cargo nextest run --profile ci -p kith-guest -p kith-tts -p kith-wire -p kith-mem -p kith-kernel -p kith-core -p kith-blocks
       - name: Doctests
-        run: cargo test --doc -p kith-guest -p kith-tts -p kith-wire -p kith-mem -p kith-kernel -p kith-core
+        run: cargo test --doc -p kith-guest -p kith-tts -p kith-wire -p kith-mem -p kith-kernel -p kith-core -p kith-blocks
 
   cloud:
     needs: changes

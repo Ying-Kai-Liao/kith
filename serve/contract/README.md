@@ -77,11 +77,16 @@ The blocks contract adds four top-level keys, which `gen.mjs` accepts for it alo
   `Body::Unknown { raw }`, which is written back unchanged. `gen.mjs` refuses a tag other than `type`, a variant naming no
   type, a variant named `unknown`, a variant field with a shared field's name, an `unknown` that is not a shared string
   field, a `hostOnly` entry that is not an optional shared field, and a limit that names no field.
-- `limits`: `{ "Row.title": { "minChars": 1, "maxChars": 80 }, ... }`. A key is `Type`, `Type.field`, or a field picked by an enum
-  value (`Lead.text.time`, `ChartBlock.bars.points`); props are whole numbers. `min`/`max` count a list or bound a number,
-  `minChars`/`maxChars` count Unicode scalars of a string, `foldAt` is where a text folds. The validator enforces them;
-  a renderer draws what it gets and reads only `foldAt` (and a place's `shown` and `perPage`). They come out as Swift
-  `Blocks.Limits.rowsBlockItemsMax`, TS `LIMITS['RowsBlock.items'].max` and Rust `ROWS_BLOCK_ITEMS_MAX`.
+- `limits`: `{ "Row.title": { "minChars": 1, "maxChars": 80 }, ... }`. One grammar for a key: `Type` (a limit that is no
+  field's, such as `Fallback`), `Type.path` (a field, or a field of a field: `ChartBlock.series.points`), and
+  `Type[kind=value].path` for a limit that holds only when the type's enum field `kind` has that value
+  (`ChartBlock[kind=bars].series.points`, `Lead[kind=time].text`). Every path segment must be a field of the type before
+  it, or `gen.mjs` refuses the key (`Row.bars.points` is refused). Props are whole numbers: `min`/`max` count a list or bound
+  a number, `minChars`/`maxChars` count Unicode scalars of a string, `foldAt` is where a text folds. The validator enforces
+  them; a renderer draws what it gets and reads only `foldAt` (and a place's `shown` and `perPage`). The words of the key
+  name the constant: Swift `Blocks.Limits.rowsBlockItemsMax`, Rust `ROWS_BLOCK_ITEMS_MAX`, TS `LIMITS['RowsBlock.items'].max`.
+- `omitNone`: a top-level `true` says a producer leaves out a field it has no value for (the host's serde skips a `None`), so
+  every optional field of the contract's types may be absent, which the producer check then accepts.
 - `places`: where blocks go (a value of the `Place` enum): `{ "maxBlocks", "perPage"?, "types": [...], "shown"?: { "rows": 6 },
   "narrow"?: { "MetricBlock.items": { "max": 2 } } }`. A place may only narrow a limit, never widen it.
 - `words`: lists the validator matches against text (`hostCard`, `secret`) and characters it refuses (`refusedChars`, ranges

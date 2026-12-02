@@ -5,7 +5,7 @@ import Foundation
 
 /// The blocks contract these types were made from.
 public enum Blocks {
-    public static let sha256 = "dfe860ad653489c7a25d965c912f875e91725e97aae9b4f96b702ca2f18dc3fd"
+    public static let sha256 = "04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb"
 }
 
 extension Blocks {
@@ -144,7 +144,7 @@ extension Blocks {
         }
     }
 
-    /// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form in the chat).
+    /// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).
     public enum Place: String, Codable, Hashable, Sendable {
         case glance
         case page
@@ -155,6 +155,49 @@ extension Blocks {
         /// A value this version doesn't know is `.unknown`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Any JSON: a value the contract leaves open (not typed yet). Kept as it came.
+    public enum JSONValue: Codable, Hashable, Sendable {
+        case null
+        case bool(Bool)
+        case int(Int64)
+        case double(Double)
+        case string(String)
+        case array([JSONValue])
+        case object([String: JSONValue])
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if c.decodeNil() {
+                self = .null
+            } else if let v = try? c.decode(Bool.self) {
+                self = .bool(v)
+            } else if let v = try? c.decode(Int64.self) {
+                self = .int(v)
+            } else if let v = try? c.decode(Double.self) {
+                self = .double(v)
+            } else if let v = try? c.decode(String.self) {
+                self = .string(v)
+            } else if let v = try? c.decode([JSONValue].self) {
+                self = .array(v)
+            } else {
+                self = .object(try c.decode([String: JSONValue].self))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            switch self {
+            case .null: try c.encodeNil()
+            case let .bool(v): try c.encode(v)
+            case let .int(v): try c.encode(v)
+            case let .double(v): try c.encode(v)
+            case let .string(v): try c.encode(v)
+            case let .array(v): try c.encode(v)
+            case let .object(v): try c.encode(v)
+            }
         }
     }
 
@@ -272,6 +315,7 @@ extension Blocks {
         }
     }
 
+    /// One field of a form. `value` is a string whose format depends on `kind`: date is YYYY-MM-DD, time is HH:MM (24 hour), number is a decimal string, toggle is "true" or "false", pickOne is the id of one of `options`, text is the text itself.
     public struct Field: Codable, Hashable, Sendable {
         public var id: String
         public var label: String
@@ -454,7 +498,8 @@ extension Blocks {
         case form(FormBlock)
         case progress(ProgressBlock)
         case link(LinkBlock)
-        case unknown(type: String)
+        /// `raw` is the block as it came, so a cached unknown block is written back unchanged.
+        case unknown(type: String, raw: JSONValue)
 
         /// The `type` word as sent (for `.unknown`, the one this version doesn't know).
         public var typeName: String {
@@ -469,7 +514,7 @@ extension Blocks {
             case .form: "form"
             case .progress: "progress"
             case .link: "link"
-            case let .unknown(type): type
+            case let .unknown(type, _): type
             }
         }
     }
@@ -540,10 +585,11 @@ extension Blocks {
                 if let v = try? LinkBlock(from: decoder) { made = .link(v) }
             default: break
             }
-            body = made ?? .unknown(type: sent)
+            body = made ?? .unknown(type: sent, raw: (try? JSONValue(from: decoder)) ?? .null)
         }
 
         public func encode(to encoder: Encoder) throws {
+            if case let .unknown(_, raw) = body { return try raw.encode(to: encoder) }
             var c = encoder.container(keyedBy: Key.self)
             try c.encode(id, forKey: Key("id"))
             try c.encode(fallback, forKey: Key("fallback"))
@@ -582,8 +628,7 @@ extension Blocks {
             case let .link(v):
                 try c.encode("link", forKey: Key("type"))
                 try v.encode(to: encoder)
-            case let .unknown(type):
-                try c.encode(type, forKey: Key("type"))
+            case .unknown: break
             }
         }
     }
@@ -600,9 +645,9 @@ extension Blocks {
         public static let rowTitleMaxChars = 80
         public static let rowSubMaxChars = 120
         public static let rowTrailMaxChars = 24
-        public static let leadTextTimeMaxChars = 10
-        public static let leadTextLetterMinChars = 1
-        public static let leadTextLetterMaxChars = 1
+        public static let leadTimeTextMaxChars = 10
+        public static let leadLetterTextMinChars = 1
+        public static let leadLetterTextMaxChars = 1
         public static let factsBlockItemsMin = 1
         public static let factsBlockItemsMax = 8
         public static let factLabelMaxChars = 32
@@ -620,10 +665,10 @@ extension Blocks {
         public static let chartBlockSeriesMin = 1
         public static let chartBlockSeriesMax = 2
         public static let chartBlockBarsSeriesMax = 1
-        public static let chartBlockBarsPointsMin = 1
-        public static let chartBlockBarsPointsMax = 7
-        public static let chartBlockLinePointsMin = 2
-        public static let chartBlockLinePointsMax = 60
+        public static let chartBlockBarsSeriesPointsMin = 1
+        public static let chartBlockBarsSeriesPointsMax = 7
+        public static let chartBlockLineSeriesPointsMin = 2
+        public static let chartBlockLineSeriesPointsMax = 60
         public static let chartBlockDecimalsMin = 0
         public static let chartBlockDecimalsMax = 2
         public static let chartBlockAltMinChars = 1
@@ -660,6 +705,8 @@ extension Blocks {
         public static let progressBlockLabelMaxChars = 60
         public static let progressBlockUnitMaxChars = 16
         public static let linkBlockLabelMaxChars = 80
+        public static let linkBlockRefMaxChars = 128
+        public static let linkBlockHrefMaxChars = 2048
         public static let targetRefMaxChars = 128
         public static let targetHrefMaxChars = 2048
         public static let fallbackMaxChars = 1000

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "dfe860ad653489c7a25d965c912f875e91725e97aae9b4f96b702ca2f18dc3fd";
+pub const CONTRACT_SHA256: &str = "04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb";
 
 /// Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -299,7 +299,7 @@ impl LinkTo {
     }
 }
 
-/// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form in the chat).
+/// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Place {
     #[serde(rename = "glance")]
@@ -419,6 +419,7 @@ pub struct ChoiceOption {
     pub line: Option<String>,
 }
 
+/// One field of a form. `value` is a string whose format depends on `kind`: date is YYYY-MM-DD, time is HH:MM (24 hour), number is a decimal string, toggle is "true" or "false", pickOne is the id of one of `options`, text is the text itself.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {
@@ -740,12 +741,12 @@ pub const ROW_TITLE_MAX_CHARS: usize = 80;
 pub const ROW_SUB_MAX_CHARS: usize = 120;
 /// `Row.trail` maxChars.
 pub const ROW_TRAIL_MAX_CHARS: usize = 24;
-/// `Lead.text.time` maxChars.
-pub const LEAD_TEXT_TIME_MAX_CHARS: usize = 10;
-/// `Lead.text.letter` minChars.
-pub const LEAD_TEXT_LETTER_MIN_CHARS: usize = 1;
-/// `Lead.text.letter` maxChars.
-pub const LEAD_TEXT_LETTER_MAX_CHARS: usize = 1;
+/// `Lead[kind=time].text` maxChars.
+pub const LEAD_TIME_TEXT_MAX_CHARS: usize = 10;
+/// `Lead[kind=letter].text` minChars.
+pub const LEAD_LETTER_TEXT_MIN_CHARS: usize = 1;
+/// `Lead[kind=letter].text` maxChars.
+pub const LEAD_LETTER_TEXT_MAX_CHARS: usize = 1;
 /// `FactsBlock.items` min.
 pub const FACTS_BLOCK_ITEMS_MIN: usize = 1;
 /// `FactsBlock.items` max.
@@ -778,16 +779,16 @@ pub const METRIC_SPARK_MAX: usize = 30;
 pub const CHART_BLOCK_SERIES_MIN: usize = 1;
 /// `ChartBlock.series` max.
 pub const CHART_BLOCK_SERIES_MAX: usize = 2;
-/// `ChartBlock.bars.series` max.
+/// `ChartBlock[kind=bars].series` max.
 pub const CHART_BLOCK_BARS_SERIES_MAX: usize = 1;
-/// `ChartBlock.bars.points` min.
-pub const CHART_BLOCK_BARS_POINTS_MIN: usize = 1;
-/// `ChartBlock.bars.points` max.
-pub const CHART_BLOCK_BARS_POINTS_MAX: usize = 7;
-/// `ChartBlock.line.points` min.
-pub const CHART_BLOCK_LINE_POINTS_MIN: usize = 2;
-/// `ChartBlock.line.points` max.
-pub const CHART_BLOCK_LINE_POINTS_MAX: usize = 60;
+/// `ChartBlock[kind=bars].series.points` min.
+pub const CHART_BLOCK_BARS_SERIES_POINTS_MIN: usize = 1;
+/// `ChartBlock[kind=bars].series.points` max.
+pub const CHART_BLOCK_BARS_SERIES_POINTS_MAX: usize = 7;
+/// `ChartBlock[kind=line].series.points` min.
+pub const CHART_BLOCK_LINE_SERIES_POINTS_MIN: usize = 2;
+/// `ChartBlock[kind=line].series.points` max.
+pub const CHART_BLOCK_LINE_SERIES_POINTS_MAX: usize = 60;
 /// `ChartBlock.decimals` min.
 pub const CHART_BLOCK_DECIMALS_MIN: usize = 0;
 /// `ChartBlock.decimals` max.
@@ -860,6 +861,10 @@ pub const PROGRESS_BLOCK_LABEL_MAX_CHARS: usize = 60;
 pub const PROGRESS_BLOCK_UNIT_MAX_CHARS: usize = 16;
 /// `LinkBlock.label` maxChars.
 pub const LINK_BLOCK_LABEL_MAX_CHARS: usize = 80;
+/// `LinkBlock.ref` maxChars.
+pub const LINK_BLOCK_REF_MAX_CHARS: usize = 128;
+/// `LinkBlock.href` maxChars.
+pub const LINK_BLOCK_HREF_MAX_CHARS: usize = 2048;
 /// `Target.ref` maxChars.
 pub const TARGET_REF_MAX_CHARS: usize = 128;
 /// `Target.href` maxChars.

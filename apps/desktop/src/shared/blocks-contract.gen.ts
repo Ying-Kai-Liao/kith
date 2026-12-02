@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'dfe860ad653489c7a25d965c912f875e91725e97aae9b4f96b702ca2f18dc3fd'
+export const CONTRACT_SHA256 = '04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -54,7 +54,7 @@ export type LinkTo = (typeof LinkToValues)[number]
 /** How a consumer reads a LinkTo word: one this version doesn't know is 'unknown'. */
 export const decodeLinkTo = (raw: unknown): LinkTo | 'unknown' => known(LinkToValues, raw, 'unknown')
 
-/** Where blocks go: a work section's glance, a project page, or an ask (a choice or a form in the chat). */
+/** Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page). */
 export const PlaceValues = ['glance', 'page', 'ask'] as const
 export type Place = (typeof PlaceValues)[number]
 /** How a consumer reads a Place word: one this version doesn't know is 'unknown'. */
@@ -125,6 +125,7 @@ export interface ChoiceOption {
   line?: string | null
 }
 
+/** One field of a form. `value` is a string whose format depends on `kind`: date is YYYY-MM-DD, time is HH:MM (24 hour), number is a decimal string, toggle is "true" or "false", pickOne is the id of one of `options`, text is the text itself. */
 export interface Field {
   id: string
   label: string
@@ -310,10 +311,10 @@ export const LIMITS = {
   "Row.trail": {
     "maxChars": 24
   },
-  "Lead.text.time": {
+  "Lead[kind=time].text": {
     "maxChars": 10
   },
-  "Lead.text.letter": {
+  "Lead[kind=letter].text": {
     "minChars": 1,
     "maxChars": 1
   },
@@ -353,14 +354,14 @@ export const LIMITS = {
     "min": 1,
     "max": 2
   },
-  "ChartBlock.bars.series": {
+  "ChartBlock[kind=bars].series": {
     "max": 1
   },
-  "ChartBlock.bars.points": {
+  "ChartBlock[kind=bars].series.points": {
     "min": 1,
     "max": 7
   },
-  "ChartBlock.line.points": {
+  "ChartBlock[kind=line].series.points": {
     "min": 2,
     "max": 60
   },
@@ -448,6 +449,12 @@ export const LIMITS = {
   "LinkBlock.label": {
     "maxChars": 80
   },
+  "LinkBlock.ref": {
+    "maxChars": 128
+  },
+  "LinkBlock.href": {
+    "maxChars": 2048
+  },
   "Target.ref": {
     "maxChars": 128
   },
@@ -527,24 +534,24 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   types: {
     Lead: { fields: { kind: 'LeadKind', icon: 'Icon?', agent: 'string?', service: 'string?', file: 'string?', text: 'string?' }, mayOmit: ['icon', 'agent', 'service', 'file', 'text'] },
     Target: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?' }, mayOmit: ['ref', 'href'] },
-    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?' } },
-    Fact: { fields: { label: 'string', value: 'string', tone: 'Tone?' } },
-    Metric: { fields: { label: 'string', value: 'string', unit: 'string?', delta: 'string?', tone: 'Tone?', spark: '[int]?' } },
-    Point: { fields: { x: 'string', y: 'int' } },
-    Series: { fields: { name: 'string?', points: '[Point]' } },
-    ChoiceOption: { fields: { id: 'string', label: 'string', line: 'string?' } },
-    Field: { fields: { id: 'string', label: 'string', kind: 'FieldKind', value: 'string?', options: '[ChoiceOption]?', required: 'bool?' } },
-    Answer: { fields: { picked: '[string]?', values: '{string}?', by: 'string?', at: 'int' } },
-    TextBlock: { fields: { md: 'string', style: 'TextStyle?' } },
-    RowsBlock: { fields: { items: '[Row]' } },
-    FactsBlock: { fields: { items: '[Fact]' } },
-    MetricBlock: { fields: { items: '[Metric]' } },
-    ChartBlock: { fields: { kind: 'ChartKind', series: '[Series]', prefix: 'string?', suffix: 'string?', decimals: 'int?', alt: 'string' } },
-    ImageBlock: { fields: { file: 'string', alt: 'string', caption: 'string?', ratio: 'Ratio?', video: 'bool?', seconds: 'int?' } },
-    ChoiceBlock: { fields: { ask: 'string?', options: '[ChoiceOption]', multi: 'bool?', until: 'int?' } },
-    FormBlock: { fields: { title: 'string?', fields: '[Field]', submit: 'string' } },
-    ProgressBlock: { fields: { label: 'string', done: 'int', total: 'int', unit: 'string?' } },
-    LinkBlock: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?', label: 'string?', thumb: 'string?' } },
+    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?' }, mayOmit: ['lead', 'sub', 'trail', 'tone', 'open'] },
+    Fact: { fields: { label: 'string', value: 'string', tone: 'Tone?' }, mayOmit: ['tone'] },
+    Metric: { fields: { label: 'string', value: 'string', unit: 'string?', delta: 'string?', tone: 'Tone?', spark: '[int]?' }, mayOmit: ['unit', 'delta', 'tone', 'spark'] },
+    Point: { fields: { x: 'string', y: 'int' }, mayOmit: [] },
+    Series: { fields: { name: 'string?', points: '[Point]' }, mayOmit: ['name'] },
+    ChoiceOption: { fields: { id: 'string', label: 'string', line: 'string?' }, mayOmit: ['line'] },
+    Field: { fields: { id: 'string', label: 'string', kind: 'FieldKind', value: 'string?', options: '[ChoiceOption]?', required: 'bool?' }, mayOmit: ['value', 'options', 'required'] },
+    Answer: { fields: { picked: '[string]?', values: '{string}?', by: 'string?', at: 'int' }, mayOmit: ['picked', 'values', 'by'] },
+    TextBlock: { fields: { md: 'string', style: 'TextStyle?' }, mayOmit: ['style'] },
+    RowsBlock: { fields: { items: '[Row]' }, mayOmit: [] },
+    FactsBlock: { fields: { items: '[Fact]' }, mayOmit: [] },
+    MetricBlock: { fields: { items: '[Metric]' }, mayOmit: [] },
+    ChartBlock: { fields: { kind: 'ChartKind', series: '[Series]', prefix: 'string?', suffix: 'string?', decimals: 'int?', alt: 'string' }, mayOmit: ['prefix', 'suffix', 'decimals'] },
+    ImageBlock: { fields: { file: 'string', alt: 'string', caption: 'string?', ratio: 'Ratio?', video: 'bool?', seconds: 'int?' }, mayOmit: ['caption', 'ratio', 'video', 'seconds'] },
+    ChoiceBlock: { fields: { ask: 'string?', options: '[ChoiceOption]', multi: 'bool?', until: 'int?' }, mayOmit: ['ask', 'multi', 'until'] },
+    FormBlock: { fields: { title: 'string?', fields: '[Field]', submit: 'string' }, mayOmit: ['title'] },
+    ProgressBlock: { fields: { label: 'string', done: 'int', total: 'int', unit: 'string?' }, mayOmit: ['unit'] },
+    LinkBlock: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?', label: 'string?', thumb: 'string?' }, mayOmit: ['ref', 'href', 'label', 'thumb'] },
     BlockShared: { fields: { id: 'string', fallback: 'string', agent: 'string?', topic: 'string?', updated: 'int?', answered: 'Answer?' }, mayOmit: ['agent', 'topic', 'updated', 'answered'] },
   },
 }

@@ -1,5 +1,6 @@
 {
   "contract": "blocks",
+  "omitNone": true,
   "doc": "The parts a project page is drawn from. Data only: Kith draws them, nothing here is code. Every block carries `fallback`, its plain-text twin, which the host always writes.",
   "enums": {
     "Tone": { "doc": "Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.", "values": ["neutral", "good", "bad", "waiting"], "unknown": "neutral" },
@@ -14,7 +15,7 @@
     "Ratio": { "doc": "An image's shape. One a consumer doesn't know is wide.", "values": ["wide", "square", "tall"], "unknown": "wide" },
     "FieldKind": { "doc": "What a form field asks for. One a consumer doesn't know makes the whole block draw its fallback.", "values": ["text", "number", "date", "time", "toggle", "pickOne"], "unknown": "unknown", "wholeBlock": true },
     "LinkTo": { "doc": "What a link or a row opens. One a consumer doesn't know draws its label as plain text that can't be tapped.", "values": ["topic", "project", "page", "agent", "person", "file", "url"], "unknown": "unknown" },
-    "Place": { "doc": "Where blocks go: a work section's glance, a project page, or an ask (a choice or a form in the chat).", "values": ["glance", "page", "ask"], "unknown": "unknown" }
+    "Place": { "doc": "Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).", "values": ["glance", "page", "ask"], "unknown": "unknown" }
   },
   "types": {
     "Lead": { "doc": "A row's lead. `kind` picks the payload: icon uses `icon`, face `agent`, logo `service`, thumb `file`, time and letter `text`.", "fields": { "kind": "LeadKind", "icon": "Icon?", "agent": "string?", "service": "string?", "file": "string?", "text": "string?" }, "mayOmit": ["icon", "agent", "service", "file", "text"] },
@@ -25,7 +26,7 @@
     "Point": { "fields": { "x": "string", "y": "int" } },
     "Series": { "fields": { "name": "string?", "points": "[Point]" } },
     "ChoiceOption": { "doc": "One option of a choice or of a pickOne field. The host fills a missing `id` (o1, o2, ...).", "fields": { "id": "string", "label": "string", "line": "string?" } },
-    "Field": { "fields": { "id": "string", "label": "string", "kind": "FieldKind", "value": "string?", "options": "[ChoiceOption]?", "required": "bool?" } },
+    "Field": { "doc": "One field of a form. `value` is a string whose format depends on `kind`: date is YYYY-MM-DD, time is HH:MM (24 hour), number is a decimal string, toggle is \"true\" or \"false\", pickOne is the id of one of `options`, text is the text itself.", "fields": { "id": "string", "label": "string", "kind": "FieldKind", "value": "string?", "options": "[ChoiceOption]?", "required": "bool?" } },
     "Answer": { "doc": "How an ask was answered, written by the host only.", "fields": { "picked": "[string]?", "values": "{string}?", "by": "string?", "at": "int" } },
 
     "TextBlock": { "doc": "A few lines of text; `md` is plain text with bold, italic and `-` bullets only. Folds at `TextBlock.md` foldAt characters.", "fields": { "md": "string", "style": "TextStyle?" } },
@@ -70,8 +71,8 @@
     "Row.title": { "minChars": 1, "maxChars": 80 },
     "Row.sub": { "maxChars": 120 },
     "Row.trail": { "maxChars": 24 },
-    "Lead.text.time": { "maxChars": 10 },
-    "Lead.text.letter": { "minChars": 1, "maxChars": 1 },
+    "Lead[kind=time].text": { "maxChars": 10 },
+    "Lead[kind=letter].text": { "minChars": 1, "maxChars": 1 },
     "FactsBlock.items": { "min": 1, "max": 8 },
     "Fact.label": { "maxChars": 32 },
     "Fact.value": { "minChars": 1, "maxChars": 60 },
@@ -82,9 +83,9 @@
     "Metric.delta": { "maxChars": 24 },
     "Metric.spark": { "min": 2, "max": 30 },
     "ChartBlock.series": { "min": 1, "max": 2 },
-    "ChartBlock.bars.series": { "max": 1 },
-    "ChartBlock.bars.points": { "min": 1, "max": 7 },
-    "ChartBlock.line.points": { "min": 2, "max": 60 },
+    "ChartBlock[kind=bars].series": { "max": 1 },
+    "ChartBlock[kind=bars].series.points": { "min": 1, "max": 7 },
+    "ChartBlock[kind=line].series.points": { "min": 2, "max": 60 },
     "ChartBlock.decimals": { "min": 0, "max": 2 },
     "ChartBlock.alt": { "minChars": 1, "maxChars": 300 },
     "ChartBlock.prefix": { "maxChars": 4 },
@@ -109,6 +110,8 @@
     "ProgressBlock.label": { "minChars": 1, "maxChars": 60 },
     "ProgressBlock.unit": { "maxChars": 16 },
     "LinkBlock.label": { "maxChars": 80 },
+    "LinkBlock.ref": { "maxChars": 128 },
+    "LinkBlock.href": { "maxChars": 2048 },
     "Target.ref": { "maxChars": 128 },
     "Target.href": { "maxChars": 2048 },
     "Fallback": { "maxChars": 1000 }
