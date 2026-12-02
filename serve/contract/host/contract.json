@@ -542,6 +542,22 @@
       "fields": { "asks": "[Entry]", "posts": "[MemberPost]", "next": "int?" },
       "mayOmit": ["next"]
     },
+    "MemberWorkOpen": {
+      "doc": "Where a topic opens: kind room (id is the room, as myRooms lists it) or chat (id is their person chat's contact id).",
+      "fields": { "kind": "string", "id": "string" }
+    },
+    "MemberWorkTopic": {
+      "doc": "One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, \"Chat\" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step.",
+      "fields": {
+        "id": "string", "title": "string", "line": "string", "open": "MemberWorkOpen", "updatedAt": "int",
+        "waitingOn": "string?", "ownerName": "string?", "agents": "[string]"
+      },
+      "mayOmit": ["waitingOn", "ownerName"]
+    },
+    "MemberWork": {
+      "doc": "An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed.",
+      "fields": { "topics": "[MemberWorkTopic]" }
+    },
     "AgentAvatar": {
       "doc": "How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source.",
       "fields": { "source": "string", "color": "string", "shape": "string" }
@@ -1265,6 +1281,12 @@
       "who": ["member"],
       "params": { "before": "int?", "limit": "int?" },
       "result": "MemberFeed"
+    },
+    "memberWork": {
+      "doc": "Member: their Work, the topics they are part of (a room they are seated in now, their person chat with the owner) and no other of the owner's. Asked again on every call, so a room left or a revoke empties it at once. No event of its own: read again when a room entry or a chat message arrives.",
+      "who": ["member"],
+      "params": {},
+      "result": "MemberWork"
     },
     "agentCard": {
       "doc": "Member: the sheet for an agent they meet, to say whose it is and what they have of it. Only for an agent they hold or one in a room they are in (agent is its Kith id or the bot id a room lists it by); any other id is refused as an agent that does not exist is.",

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 25;
+const SCHEMA: i64 = 26;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -49,6 +49,7 @@ const SCHEMA: i64 = 25;
 /// 24: topics (designs/2026-11-29-work-topics, v52): the topic records (`topics`), which topic each thread is in
 /// (`thread_topics`), a PR topic's stops (`topic_prs`), and the topic an entry belongs to (`entries.topic_id`, NULL is
 /// not in Work).
+/// 26: the topic of each person-chat message an agent run is part of (`pc_topic_msgs`).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -97,12 +98,28 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_22(c)?;
     migrate_23(c)?;
     migrate_24(c)?;
-    migrate_25(c)
+    migrate_25(c)?;
+    migrate_26(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// The topic each person-chat message that an agent's run is part of belongs to (member Work): the owner's message that
+/// @'d the agent and the agent's reply, per contact and contact epoch. The sealed chat itself has no topic column.
+fn migrate_26(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS pc_topic_msgs(
+            msg_id TEXT PRIMARY KEY, topic TEXT NOT NULL, contact_id TEXT NOT NULL, epoch INTEGER NOT NULL,
+            at INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS pc_topic_msgs_chat ON pc_topic_msgs(contact_id, epoch, at);
+         INSERT INTO kv(k, v) VALUES('schema', '26') ON CONFLICT(k) DO UPDATE SET v = '26';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 fn migrate_25(c: &Connection) -> Result<()> {
     c.execute_batch("BEGIN;")?;
@@ -611,7 +628,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -632,7 +649,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -655,7 +672,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -675,7 +692,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -702,13 +719,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -743,7 +760,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("25"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);

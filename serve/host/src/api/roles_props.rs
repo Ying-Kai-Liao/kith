@@ -699,6 +699,7 @@ fn nothing_to_check(m: &str) -> bool {
             | "memberFeed"
             | "agentCard"
             | "myUsage"
+            | "memberWork"
     )
 }
 
