@@ -1,548 +1,495 @@
-# Plan: dynamic UI, blocks the agents send and people shape
+# Plan: dynamic project pages from templates
 
 Status: **proposed** (2026-12-02), awaiting Kai's approval. Design only: no code is written until Kai says yes.
-Inputs: the designer's block set and shaped Work page (2026-12-02), the architect's placement (2026-12-02, code read at
-origin/main 7c2d16b47). Where they differed, this plan follows the later version; the architect's file was already
-aligned to the designer's 10 blocks. What still differs is in Open decisions.
+Drawn design: https://claude.ai/artifact/8ygyc1gfyMerqkMAcTktRU (source `~/Workspace/design/kith/dynamic-ui/gen2.py`).
+Inputs: the designer's templates and blocks (2026-12-02), the architect's templates placement (2026-12-02, code read at
+origin/main 7c2d16b47). This version replaces the first draft of #1520 (blocks agents compose per message, a personal
+shaped Work page); that draft's pieces that still apply are kept, the rest moved to Later or dropped (section 6).
 
 ## Kai's words
 
 2026-12-02: "lets discuss a bold thing, how can we make the ui dynamic for users on ios app?" Asked which of three
 options he meant, (a) agents post rich interactive content, (b) UI changes ship without TestFlight, (c) each person
 shapes their own app, he said: "I was thinging, a and b and c, so for example, people can shape their own work page
-with their own content". "People" includes invited people (Jasmine, say), on their side, within their grants.
+with their own content".
 
-## Decisions
+Then, the same day, changing direction: "I am thinking of, blocks aren't compiled while sent, but predefined from
+ofrequent works, and build a flow and script for that kind of work. Also, dynamic here is not about sending, but more
+about dynamic work page for each project. 7. kith draw it". He then asked to see the design.
 
-- **Chrome stays native and fixed.** Navigation, the main chat, the Work / Feed / Crew frame. The content inside
-  becomes declarative UI blocks, sent as data and drawn by native components from the designer's design system.
-- **Blocks are data, never code.** No expressions, scripts, colours, sizes or remote content. Fixed native components
-  drawing data is fine under App Store guideline 2.5.2; downloaded code is not.
-- **Blocks join the host contract** so iOS, desktop and web draw the same blocks. The CLI and core stay the
-  authority.
-- **Every action maps to an existing host method with the same guard.** Guests and invited people never get more than
-  they were granted. An unknown block falls back to text.
-- **The designer owns the block set and the styling.** Agents choose only blocks and content.
-- **Build order:** 1 blocks and renderers, 2 agents post blocks into chat, rooms and Feed, 3 pages laid out by the host,
-  4 people shape their own pages. Kai's example is a person shaping their own Work page.
-- **Reverses a DESIGN.md rule.** `docs/design/DESIGN.md` (Open) says "the host builds every card; agents send nothing
-  new". With blocks an agent picks from a closed set and fills fields. DESIGN.md is changed in phase 1b, by the
-  designer, not in this PR.
+## 1. Decisions and rules
 
-## Rules for every phase
+**The idea.** Each project's page on Work is shaped by a **template** (a "kind") made for a frequent kind of work:
+release, job application, trip, bug hunt. A template is fixed ahead of time. A **flow** (the work's steps, as agent
+instructions) and a **script** (a deterministic step that needs no model) fill it through kith (`kith page fill`).
+**Blocks** are the parts the templates are built from. Kith draws the page; the flow never sends layout or styling.
 
-- No mock content outside `#if DEBUG`. The gallery screens and fixtures are debug-only.
-- No agent steps, step rows or folds of tool work anywhere in the app. The Plan card is dropped for this reason, and
-  `progress` counts outcomes only.
-- Blocks are data, never code (B3 below).
-- Grants are never exceeded (B1 below). A viewer sees what the method behind a block answers her now.
+**Decided (2026-12-02):**
+- Chrome stays native and fixed: navigation, the main chat, the Work / Feed / Crew frame. Content inside a project page
+  is blocks drawn by native components from the designer's design system.
+- Blocks are data, never code. A template is files of data plus scripts that run inside agent runs; the host and the app
+  never run a kind's code. This is what keeps it inside App Store guideline 2.5.2.
+- Blocks join a new contract (`serve/contract/blocks/`), so iOS, desktop and web draw the same blocks. The CLI and
+  core stay the authority.
+- The designer owns the block set and the styling. A template chooses blocks and slots; an agent fills values.
+- Build order: P1 to P5 below. Chat and Feed blocks, and the personal Work page, are later (section 6).
+
+**Rules for every phase:**
+- No mock content outside `#if DEBUG`. Fixtures and gallery screens are debug-only.
+- No agent steps, step rows or folds of agent work anywhere in the app. Sections show outcomes: counts, states, dates,
+  things made. `progress` counts outcomes only.
+- Grants are never exceeded. A viewer sees what the method behind a section answers her now.
+- Nothing changes on a page without the owner's tap on a Kith-drawn card. Runs propose; fills only write data into a
+  shape that was already accepted.
 - Local runs minimal: CI is the test. Workers format, run one clippy, and run the tests they changed.
-- A UI package checks the designer's prototype first (`agents/designer/files/kith/proto/index.html`) and asks
-  kith:designer when unsure.
+- A UI package checks the designer's prototype first (`agents/designer/files/kith/proto/index.html`) and the drawn
+  artifact above, and asks kith:designer when unsure.
 
-## 1. What exists today
+**Settled 2026-12-02 (Kai), in his words:**
+- settles 2026-12-02: asks keep the agent tint. Kai: "tinted". The host applies the author agent's colour; nothing a
+  template or agent supplies chooses a colour. (A `choice` or `form` is the tinted decision card of DESIGN.md Reply
+  cards.)
+- settles 2026-12-02: shared pages refresh only when opened. Kai: "only when open". Originally about an invited
+  person's panels; now: a shared page refreshes when she opens it, as the owner's run, at most once per `fresh_for`
+  (the exact rule is an open decision below). The owner's own sections may refresh on a schedule.
+- settles 2026-12-02: state lives in core.db. Kai: "yes". Bindings, section data and proposals are core.db tables;
+  the core shares the transaction with a revoke and `kith page` stays CLI-first.
+- settles 2026-12-02: DESIGN.md's rule "the host builds every card; agents send nothing new" is reversed for blocks.
+  Kai: "YES". Host-only cards (Approval, Access, Key, Command, Draft) stay host-built, and a block may never copy
+  them. The designer edits DESIGN.md in phase P1.
+- settles 2026-12-02: one layout per Mac now, open to one shared later. Kai: "one layout per max, but will move to one
+  shared in future". See 4.1 for what keeps it open.
+- settles 2026-12-02: the preview is a Kith-drawn host card. Kai: "kith draw it". Every change (a new kind, a binding,
+  a section) shows a card Kith draws from the template's samples, with real host sections. An agent cannot make or copy
+  the card.
+- settles 2026-12-02: scripts fill templates through kith, not through free-form agent output. The earlier open
+  question, whether agents may send blocks as fenced text, falls away: `kith page fill` is the one write path.
 
-- **Rich cards are a small version of blocks.** An entry carries `data.richCard = {type, v, ref, snapshot}` and its
-  `text` is the plain twin (`serve/host/src/rich_card.rs`). iOS draws known types in
-  `apps/ios/Kit/Sources/KithKit/Models/RichCard.swift` (`known`), desktop in `apps/desktop/src/shared/rich-card.ts`
-  (`KNOWN_CARDS`). A card that fails to decode never breaks its entry.
-- **`Entry.data` is `json` in the contract** (`serve/contract/host/contract.json`).
-- **Agents reach the Feed by one path.** The kith MCP tool and `kith feed post` (`core/kernel/src/permit/feed.rs`)
-  send `feedPost` on the host run socket. The host takes author, chat and daily cap from the token, never from the
-  request. The socket refuses a line over 64 KiB and an argument over 4096 characters (`serve/host/src/runauth.rs`,
-  `serve/host/src/feed/agent.rs`).
-- **Invited people are denied by default.** `guard` in `serve/host/src/api/roles.rs` lets through only
-  `MEMBER_METHODS` (generated from each method's `who` in the contract), and `shape` trims every answer.
-  `memberFeed` (`serve/host/src/feed/member.rs`) shows a person only the posts of rooms she has a seat in.
-- **Agent HTML pages run in a web view with script on**
-  (`apps/ios/Kit/Sources/KithUI/Feed/FeedPageReader.swift`). They stay for one-off documents. Blocks are the native
-  way to build UI.
-- **Old data.** Messages without blocks render exactly as today. Nothing is migrated.
+## 2. What exists today
 
-## 2. Design (the designer)
+- **A project is a row in `projects.json`** (`{remotes, paths, parent?, home?}`), written by `kith kernel project-id`
+  (`core/kernel/src/project/mod.rs`). Python stays the source of truth until that verb is switched. Per-project notes
+  live in `~/.kith/projects/<ID>/`. **No project row exists in core.db.**
+- **Which projects an invited person shares lives in the host**, as `people.projects` in serve.db
+  (`serve/host/src/store/people.rs`). `guard` (`serve/host/src/api/roles.rs`) reads it for `send` and
+  `setThreadProjects`. **The Work page is owner-only today:** `workItems` and `topicEntries` have `who: ["owner"]`
+  (`serve/contract/host/contract.json`). No host path draws an invited person's Work yet.
+- **Job definitions are files, run state is in the core.** Definitions are `<agent>/jobs.json`; the core keeps run state
+  in core.db (`core/runtime/src/schedules/mod.rs`; `edit.rs` writes jobs). The schedule fire already gives once per
+  slot, never stacks, never for a revoked person, run now. A job with `person` runs as that person
+  (`kernel/bin/kith-sched`).
+- **Child tools post as the run that started them.** `kith feed post` sends `feedPost` on the owner run's socket; the
+  host takes the author from the token (`core/kernel/src/permit/feed.rs`, `serve/host/src/runauth.rs`). Owner codex
+  runs cannot reach `owner.sock` (rule, 2026-12-01). The run socket refuses a line over 64 KiB and an argument over
+  4096 characters.
+- **Invited people are denied by default.** `guard` lets through only `MEMBER_METHODS`, generated from each method's
+  `who` in the contract, and `shape` trims every answer (`roles.rs`). `memberFeed` (`serve/host/src/feed/member.rs`)
+  shows a person only the posts of rooms she has a seat in.
+- **Agent packages** are pinned, read-only snapshots in `~/.kith/store/<agent>@<hash>`. The "self-edit" design (settled
+  2026-12-01: an agent changes its own package through `kith self apply`, instructions at once, code via a diff card)
+  is a design only; `kith self apply` is not in the code at origin/main. Kinds stored in packages depend on it (P5).
+- **Rich cards** (`serve/host/src/rich_card.rs`; `apps/ios/Kit/Sources/KithKit/Models/RichCard.swift`;
+  `apps/desktop/src/shared/rich-card.ts`) are a small version of blocks and stay until blocks replace them.
+- **Old data and old builds.** A project with no binding looks as it does today. Builds from before this ignore the
+  new methods and keep today's native project page. Existing messages render unchanged.
 
-Look and words come from Kith Imported v52 and Kith Playable (`agents/designer/files/kith/proto/index.html`); type,
-colour and page rules from `docs/design/DESIGN.md` (Colors, Reply cards, Page style). Where they disagree on content,
-v52 wins.
+## 3. Design: templates and project pages (the designer)
 
-### 2.1 What changes in DESIGN.md
+### 3.1 What a template is
 
-- **Reply cards become blocks.** An agent picks blocks from a closed set and fills in their fields; it never chooses
-  how they look. The Don't "Cards an agent composes itself" becomes "Blocks an agent styles itself".
-- **Old cards map onto blocks.** Info becomes `facts`. News becomes `rows`. Numbers become `metric` + `chart`. Options
-  and Decision become `choice`. Form becomes `form`. Result becomes `rows`, or `link` + `facts`.
-- **The Plan card is dropped.** Its step list breaks the no-steps rule.
-- **Host-only cards never become blocks:** Approval (permission), Access, Key, Command and Draft. They carry
-  authority: a grant, a secret, a command on the Mac, or sending as you. So an agent can never make or copy them. No
-  block may say Allow / Deny, show a lock or shield, or ask for a key. The host rejects `choice` options that copy
-  those cards' words.
-- **Asks keep the agent tint.** Settled by Kai 2026-12-02 ("tinted"): a `choice` or `form` keeps today's tinted
-  decision card (DESIGN.md Reply cards), not v52's white options. The agent never picks the colour: the host tints
-  the ask with the author agent's colour role.
+A fixed page for one kind of work that happens often, defined once and reused for every project of that kind.
 
-### 2.2 The block set: 10 blocks and the fallback rule
+| Part | What it holds |
+|---|---|
+| `kind` | "Release", "Job application", "Trip". Shown under the project name in the bar and on Work |
+| `owner` | The agent whose flow fills it (coder, careers, personal) |
+| `sections[]` | In order, each has `title`, one `block` type, `fills` (the fields the flow writes), `refresh` (on an event, on a schedule, or when opened) and `who` (`owner`, or `members` for a shared project) |
+| `asks[]` | The decisions the flow raises. They show as tinted asks in Waiting on you, never inside a section |
+| `glance` | One section that Work shows for the project (a progress bar or 1-2 metrics) |
 
-**Fields every block shares:** `type`; `id` (stable within a topic; sending the same `id` again updates the block in
-place); `fallback` (plain text, required; if the agent leaves it out the host writes it from the fields); `alt`
-(required on `image` and `chart`).
+**The flow and the script.** The agent's routine or skill does the work and writes values into the page's slots through
+kith (`kith page fill`). Kith draws the page. A value that fails the block's checks keeps the last good value, and the
+section shows "Couldn't refresh · <time>".
 
-**Fields the host adds, which the agent cannot set:** `agent`, `topic`, `updated`, `answered`.
+**The page frame, the same on every project page:**
+1. Compact bar: back, the project name with the `kind` line and member faces, then the menu.
+2. Waiting on you: the template's asks, tinted in the asking agent's colours (Kith adds the tint).
+3. The template's sections.
+4. Topics: the host's topic rows. Every project keeps these.
+5. A footer line: "<kind> template · <owner> fills it <when>".
 
-**Tones** (only where listed): `neutral` (default), `good`, `bad`, `waiting`. `good` and `bad` are green and red and
-always come with a word or a sign (+, −, a check); colour is never the only signal. `waiting` is the ink dot (7 pt).
+The project dock reads "Ask about <project>…". A project with no template keeps the plain topic list (v52 `p:`).
 
-| Block | Purpose | Agent supplies | Limits | Look (iOS text style) | Accessibility |
-|---|---|---|---|---|---|
-| **text** | Words. The default. | `md`: paragraphs, bold, italic, code, links, one level of bullets | `body` or `note`. No headings. Up to 600 chars in chat; longer folds to the gist + "more · N lines" | body Inter 14/1.38 in a bubble; note 12.5 muted (`.footnote`) | Grows with Dynamic Type. Links are real links |
-| **rows** | A short list: news, files, orders, people, PRs | `items[]` = {`lead`, `title`, `sub`?, `trail`?, `tone`?, `open`?} | 1-12 items. `lead` = agent face, person disc, service logo (by id), thumbnail (file ref), icon (closed list of about 24 symbols) or none | 1 pt line border, radius 14, rows 9/11 with hairlines. Title 13.5/600; sub 12.5 muted; meta 11 tertiary. Lead 22 pt in chat and Feed, 46 pt in Work | At AX sizes `trail` moves under the title. One element per row. A row with `open` is a button |
-| **facts** | Label and value pairs (the Info card) | `items[]` = {`label`, `value`, `tone`?} | 1-8 items. A pair with no label spans both columns | White group, rows at least 38 pt; label 12.5 muted; value 13 ink, tabular figures | At AX sizes the label sits above the value. Read as "label, value" |
-| **metric** | One to three numbers that matter | `items[]` = {`label`, `value`, `unit`?, `delta`?, `tone`?, `spark`?} | 1-3 items. `spark` at most 30 points, a 2 pt ink line, no axes | Value Inter 600 22 tabular (`.title2` semibold); label 12 muted; delta 12 in a tone colour with its sign | At AX sizes the items stack. Read as "label, value, delta". The sparkline is hidden from VoiceOver |
-| **chart** | A trend or comparison | `kind`, `series[]` (at most 2, each {`name`, `points[]`}), `unit`, `alt` | `bars`: up to 7 horizontal bars with values. `line`: up to 60 points, 1-2 series. No pie, stacked, area or dual axis | Series 1 ink; series 2 muted, dashed. Height 120 in chat and Feed, 160 on a page. Never a dashboard | Swift Charts `AXChartDescriptor`. The host writes the `alt` summary. At AX sizes it becomes a `facts` table |
-| **image** | One picture or video poster | `file` (a host file ref, never a remote URL), `alt`, `caption`?, `ratio`, `video`? | `ratio` = `wide` 16:9, `square` or `tall` 4:5. One per block | Radius 14 on a panel fill; video gets the play disc and duration; caption 12.5 muted | `alt` required and read aloud. The play disc is a labelled button |
-| **choice** | A question only the person can answer | `ask`?, `options[]` = {`label`, `line`?, `picture`?}, `multi`?, `until`? | 2-4 options. At most one per container, and it comes last | Tinted decision card from DESIGN.md Reply cards: stacked options 44 high, radius 12, 13.5/500, filled with the author agent's colour role (the host applies it; the agent supplies no colour). Picked = ink border, 600. The "Your turn" ink dot stays | Each option is a button. After an answer it folds to one line ("You picked Ship tonight · 9:41"). The answer goes into the conversation as the person's own message |
-| **form** | A few things to fill in at once | `fields[]` = {`label`, `kind`, `value`?, `options`?}, `submit` (a verb) | 1-6 fields. `kind` = text, number, date, toggle, pickOne. Never password, key or secret (those go only through the Key card). Chat and room only | Prefilled grouped rows, an ink `submit` button and "Not now" | Stock controls. Folds to "You sent 3 answers" |
-| **progress** | How far an outcome has got | `done`, `total`, `label` | One bar. Counts things done for the person ("12 of 14 merged"). Never tool steps or percent-of-thinking | 3 pt ink bar on the line colour; label 11.5 tertiary, mono figures | Read as "12 of 14 merged" |
-| **link** | Points somewhere else in Kith or on the web | `to` = topic, project, page, agent, person, file or url; `id` or `href`; `label`? | The host resolves each target and checks the viewer's grants. A target she can't reach is dropped, not greyed. `https` only | Topic or project: the `from` chip. Page, file or url: a row with a thumbnail or `doc` icon, the title, the domain and `arrow.up.right` | A link, not a button. The label names where it goes |
+**What the person can change.** Long-press a section title: Move, Rename, Hide. Ask in the project dock to add a
+section (3.4). The layout is kept per Mac. The template itself changes only through a Kith card.
 
-**What changed from the first proposal of 12, and why:**
-- `row` and `list` merged into `rows`. A single row is `rows` with one item.
-- `facts` added. It is the Info card, the most used report card, and its two-column layout isn't a list.
-- `divider` cut. Space separates blocks; agents would scatter dividers, and the Page style has no hairlines between
-  sections.
-- "Link to a topic room" widened to `link`. One block reaches topics, pages, files and urls, and the host checks
-  grants for all of them.
-- `progress` narrowed to outcomes only, because of the no-steps rule.
-- The text fallback is a rule, not a block.
+### 3.2 Three templates
 
-**The plain-text fallback.** Every block has its `fallback` text, the twin from DESIGN.md Reply cards: `choice` gives
-numbered options plus "reply 1 or 2"; `image` gives its `alt` and caption; `chart` gives its summary. An app that
-doesn't know a block's `type`, or a block that fails the host's checks, draws its `fallback` as `text` (`body`) with
-no warning. An unknown interactive block still shows its numbered options, and a typed reply answers it. Telegram,
-Slack, notifications and the lock screen always get the twin.
-
-**What a block may not control:**
-- **Look:** font, size, weight, colour (no hex values, and no tint of its own: the host tints asks with the author agent's colour), padding, alignment, width, height, position,
-  order inside a container, corner radius, animation.
-- **Content outside its fields:** icons outside the closed list (emoji are never an icon), raw HTML, scripts,
-  expressions or conditions, remote URLs (images come only as host files), deep links outside the `link` targets.
-- **Things the host owns:** who the author is (face, name), the "Your turn" state and its rank, Feed order, how loud a
-  notification is, badges and counts in the frame.
-
-### 2.3 Composition
-
-Flat, one level. A container (message, post, section) holds blocks; blocks never hold blocks. Items inside `rows`,
-`facts`, `choice` and `form` are fields, not blocks.
-
-| Container | Holds | How the blocks sit |
+| Template (owner; example page) | Waiting on you | Sections: block, fills, refresh |
 |---|---|---|
-| **Chat bubble** (1:1 and main chat) | text + up to 3 blocks, at most one interactive (`choice` or `form`), last | Text in the agent bubble. Blocks sit below it in the same column at full width, without the bubble fill, 9 apart |
-| **Room** (topic page) | the same as a chat bubble | Under the item header. Long text folds to the gist + "more · N lines". The PR stops strip stays host chrome |
-| **Feed post** | who, when, title, 1-2 lines + one attachment block | The attachment is one of `image`, `metric`, `chart`, `rows` (3 shown), `choice` or `link`. No `form`, `facts` or `progress` in Feed: a post stays a social post |
-| **Work section** | up to 4 blocks, read-only | Page style: `.headline` title on the white ground, sections 28 apart, no card fill. `rows` use the 46 pt Work row. 6 rows shown, then "See all ›". No `choice` or `form`: an answer must land in a conversation, so asks show only in Your turn and open their topic |
-| **Full page** (a section's "See all", a topic overview) | up to 20 blocks | Same as a section at page width; `rows` use 2 columns at 700 pt and wider |
+| **Release** (coder; Kith) | "Ship 0.1.5 to TestFlight tonight?" Ship tonight / Tomorrow 9:00 | Next release: `progress` PRs merged + `metric` (main, build, testers), on each merge. What's in it: `rows` (user-visible changes with PR numbers), on each merge. Checks: `facts` (CI, TestFlight, cloud, Macs), on each CI or deploy event. Released: `rows` (version, PR count, date), on release. Glance: the progress bar |
+| **Job application** (careers; Job search) | "Apply to Canva today? It closes Fri." Apply today / Skip this one. Sending still goes through the host Draft card | Pipeline: `metric` (applied, replies, interviews), each morning and on each reply. Next: `rows` (interviews, closing dates), on calendar or email events. Applications: `rows` (company, role, stage word), on a new link or reply. Glance: applied and interviews |
+| **Trip** (personal; Taipei · EAP expo, shared with Jasmine) | "Hotel for 12-16 Dec?" Da'an · $182 / Xinyi · $214 | Countdown: `metric` (days to go, budget `who: owner`, booked), each morning. Plan: `rows` by day, on a booking. Bookings: `facts` (flights per person, hotel, booth, insurance), on a booking. Glance: days to go and booked |
 
-Desktop and web draw the same containers; only widths change.
+### 3.3 Jasmine's view of a shared project
 
-**States:**
-- **Loading:** a skeleton shaped like the block, only while the host fetches a file or a section's first data. An
-  agent "working on it" is never a block state; it shows only as the topic's live line.
-- **Update in place:** a block resent with the same `id` replaces the old one; changed values crossfade in 120 ms. No
-  new message and no "updated" row.
-- **Empty:** `rows` or `metric` with nothing shows its `empty` sentence in muted footnote. With no `empty` sentence the
-  block is left out.
-- **Error:** a block that fails checks shows its `fallback`. A missing image shows a panel tile with a `photo`
-  symbol and its alt. A Work section that can't refresh keeps its last good blocks and adds "Couldn't refresh · 2h
-  ago"; tapping retries.
-- **Stale:** a Work section declares `fresh_for` (1h, 1d, 1w). Past that, its right side reads "as of 9:40". Nothing
-  is dimmed. An invited person's panel is stale whenever her Work has been closed past `fresh_for`; it refreshes when
-  she opens Work, so she may see the old "as of" for a moment first.
-- **Answered or expired:** `choice` and `form` fold to one line. If `until` has passed, or a newer block with the same
-  `id` arrives, the block folds to "No longer needed".
-- **Dark mode:** roles only. Agents never pass colours, so there is nothing to invert.
-- **Motion:** none on arrival beyond the message's own. Press uses `Motion.press`; fold uses `Motion.layout`.
+- Same template, same page. Kith shows only sections whose `who` includes her. Owner-only fields drop out (the trip
+  budget). Values about Kai become hers ("Flights: yours · CI 52 / CI 51").
+- Asks waiting on Kai show to her as state only ("Hotel: Kai is choosing"). Asks addressed to her are tinted and
+  answerable.
+- Topics: only the ones she is in.
+- The owner's flow fills the page on the owner's runs. Opening the page starts a refresh as Kai's run, not hers (see
+  the open decision on who pays).
+- She can't ask the owner agent anything unless it is shared with her.
+- Her section order is hers, kept on Kai's Mac (one layout per Mac).
 
-### 2.4 The shaped Work page
+### 3.4 A new kind of work becomes a template, and adding a section
 
-**The fixed frame, which nobody can change:** the compact bar (Crew, Feed, Work) and the bottom dock; **Your turn**,
-always first whenever something is waiting (a person can't move, hide or rename it: that is the attention rule); and
-the footer "Not shown: N agent runs without you · N small chats".
+**A new template.**
+1. The agent notices. After doing the same kind of work a third time (careers, after the third application done the same
+   way), it offers a template.
+2. Kith draws the offer card in that chat, tinted in the agent's colours: the title "Make "Job application" a
+   template", where it comes from ("From the 3 you did the same way"), the section list with each block type and what
+   fills it, when the agent fills it, a sample built from the real work, **Make template** (ink) and **Not now**, and
+   "Drawn by Kith. Reply to change it."
+3. After the tap, the card folds to "Made Job application a template · 9:21 · Undo", the past work moves onto a new
+   project page (Job search), and the agent adds an `open Job search` link.
+4. **Not now** folds the card. The agent doesn't offer the same template again for 30 days unless asked.
 
-**The shaped area, below Your turn:** sections the person adds, orders, renames and removes.
+**Adding or changing a section.**
+1. The person asks in the project dock: "add TestFlight crashes to this page".
+2. The agent that owns the data answers in one line. Kith draws the card: "Add to Kith", the section drawn as it will
+   look with live values, "Goes under Checks", **Add to page** and **Not now**.
+3. After Add, the card folds to "Added Crashes to Kith · Undo" and the section appears where the card said, marked New
+   until the person leaves the page.
+4. Rename, move and remove work the same way, or by long-press. Nothing changes until the person taps.
 
-| Section kind | Shows | Source |
+### 3.5 Prototype and board
+
+The drawn design is the artifact linked at the top (source `gen2.py`, which reuses the blocks in `gen.py`). The
+`blocks` reference board (each block in each place, light and dark, Dynamic Type at default and AX3, with its
+fallback) is also the spec board for coder. Both are rendered through the taste-check before they are shown.
+
+## 4. Design: the blocks as parts (the designer)
+
+Look and words come from Kith Imported v52 and Kith Playable; type, colour and page rules from
+`docs/design/DESIGN.md`. Where they disagree on content, v52 wins. Blocks are flat, one level: a section holds blocks,
+blocks never hold blocks.
+
+### 4.1 The 10 blocks
+
+**Shared fields:** `type`; `id`; `fallback` (plain text, required; the host writes it from the fields if missing);
+`alt` (required on `image` and `chart`). **Added by the host, never by an agent:** `agent`, `topic`, `updated`,
+`answered`. **Tones:** `neutral`, `good`, `bad`, `waiting`; `good` and `bad` always come with a word or sign.
+
+| Block | Purpose | Fields | Limits | Accessibility |
+|---|---|---|---|---|
+| **text** | Words | `md` | `body` or `note`; no headings; folds past 600 chars | Grows with Dynamic Type |
+| **rows** | A short list | `items[]` {`lead`, `title`, `sub`?, `trail`?, `tone`?, `open`?} | 1-12 items; `lead` is a face, logo, thumbnail, icon from a closed list of about 24, or none | One element per row; `trail` moves under the title at AX sizes |
+| **facts** | Label and value pairs | `items[]` {`label`, `value`, `tone`?} | 1-8 items | Label above value at AX sizes |
+| **metric** | One to three numbers | `items[]` {`label`, `value`, `unit`?, `delta`?, `tone`?, `spark`?} | 1-3 items; `spark` at most 30 points | Items stack at AX sizes; the sparkline is hidden from VoiceOver |
+| **chart** | A trend or comparison | `kind`, `series[]`, `unit`, `alt` | `bars` up to 7; `line` up to 60 points, 1-2 series; no pie, stacked, area or dual axis | `AXChartDescriptor`; becomes `facts` at AX sizes |
+| **image** | One picture or poster | `file` (a host file ref, never a URL), `alt`, `caption`?, `ratio`, `video`? | `wide`, `square` or `tall` | `alt` required |
+| **choice** | A question only the person can answer | `ask`?, `options[]`, `multi`?, `until`? | 2-4 options; one per container, last. Shown in Waiting on you, never inside a section | Each option a button; folds to "You picked ..." |
+| **form** | A few things at once | `fields[]`, `submit` | 1-6 fields; never password, key or secret | Stock controls |
+| **progress** | How far an outcome has got | `done`, `total`, `label` | One bar; outcomes only, never tool steps | Read as "12 of 14 merged" |
+| **link** | Points elsewhere in Kith or on the web | `to`, `id` or `href`, `label`? | The host resolves each target for the viewer and drops what she can't reach; `https` only | A link, not a button |
+
+Changed from the first proposal of 12: `row` and `list` merged into `rows`; `facts` added (the Info card);
+`divider` cut; "link to a topic room" widened to `link`; `progress` narrowed to outcomes only. The Plan card is
+dropped, since a step list breaks the no-steps rule. Old cards map on: Info to `facts`, News to `rows`, Numbers to
+`metric` + `chart`, Options and Decision to `choice`, Form to `form`.
+
+**Asks keep the agent tint** (settled). **Host-only cards** (Approval, Access, Key, Command, Draft) are never blocks:
+they carry authority (a grant, a secret, a command on the Mac, sending as you). No block may say Allow / Deny, show a
+lock or shield, or ask for a key; the host rejects `choice` options that copy those words.
+
+**The plain-text fallback.** An app that doesn't know a block's `type`, or a block that fails the host's checks, draws
+its `fallback` as `text` with no warning. An unknown interactive block still shows numbered options and a typed reply
+answers it. Telegram, Slack, notifications and the lock screen always get the text twin.
+
+**What a block may not control:** look (font, size, weight, colour, padding, alignment, size, position, order, radius,
+animation); content outside its fields (icons off the list, emoji as icons, raw HTML, scripts, expressions,
+conditions, remote URLs, deep links outside `link`); things the host owns (the author, "Your turn" and its rank, Feed
+order, notification loudness, badges and counts).
+
+### 4.2 Where blocks go now
+
+| Place | Holds | Notes |
 |---|---|---|
-| **Project** (the default; one per project you're in) | That project's topics: 6 rows, then "N topics ›". The header opens the project page | Host |
-| **Topic** | One pinned topic as a row, plus its newest result block | Host + the topic's agent |
-| **Panel** | Up to 4 live read-only blocks that one agent keeps up to date ("Spend this month", "Today") | One agent. The owner's panels refresh on a routine with `fresh_for`; an invited person's only when she opens Work, at most once per `fresh_for` |
-| **Filter** | A saved cut of topics: "Waiting on CircleWe", "Done this week", "With Jasmine" | Host |
-| **Page** | A pinned page (an artifact) as a row with its thumbnail | Host |
+| **Glance** (shown on the Work list for a project) | up to 4 blocks, read-only | `metric` or `progress`; no `choice` or `form` |
+| **Page section** (in a project page) | up to 20 blocks across the page | Page style; `rows` use the 46 pt Work row; 6 shown then "See all"; no `choice` or `form` (asks live in Waiting on you) |
 
-**By hand:** long-press a section title for a stock menu (Move up, Move down, Rename, Remove). The same menu has "Edit
-sections", a stock `List` in edit mode. The end of the list says "Ask in the box below to add a section." New
-sections only come by asking, so the page keeps no permanent "+" chrome.
+States: loading is a skeleton shaped like the block; a section resent with the same data crossfades in 120 ms; empty
+shows the section's `empty` sentence or is left out; a block that fails checks shows its fallback; a section that
+can't refresh keeps its last good blocks and adds "Couldn't refresh · 2h ago" (tap retries); stale is "as of 9:40"
+past `fresh_for` (1h, 1d, 1w), nothing dimmed. Dark mode uses roles only; agents never pass colours. Chat, room and
+Feed places are Later.
 
-**By asking** (in the Work dock, or in any chat or room):
-1. The person writes the request: "put this month's spend above Peace Guardian, every morning".
-2. The agent that owns the data answers in that chat with a **Work preview**. The Work dock routes to the agent
-   named, else the one whose data it is, else product-lead. The preview is one message: a line of text, then the
-   section drawn with live blocks on a panel card. Under it: where it goes and how it updates ("finance · every
-   morning"). Two buttons: **Add to Work** (ink) and **Not now**. A typed reply under "Change something?" revises the
-   preview in place (same `id`).
-3. On Add, the Work page changes and the message folds to "Added Spend this month to Work · 9:41 · Undo". Remove,
-   rename and reorder by asking work the same way: the preview shows the page after the change as a short list of
-   section titles with the moved one marked.
-4. While the agent works there is no step row and no "editing your page" line, only the typing dots. Nothing changes
-   on anyone's page until the person taps.
-
-The page is the person's own. An agent can only propose a change.
-
-**Kai's Work (example):**
-
-```
-Crew  Feed  [Work]                                   (compact bar)
-Your turn                                            fixed
-  coder      Migrations run once · • Ship tonight or Monday?     40m
-  coder      Retire Python · • Merge #1146?  3 of 7 parts        25m
-  video      Iced coffee reel · • Lo-fi or acoustic?             12m
-Spend this month            finance · as of 7:00     panel
-  [metric] $412 Claude · 64% of week · 3 asks
-  [chart bars] by agent: coder, video, architect, designer, devops
-心安衛士                                 6 topics ›  project
-Kith                                   9 topics ›  project
-CI and main                 devops · as of 9:12      panel
-  [metric] main green 6 h · queue 3 PRs · ios job 23 min (bad, "slower")
-Today                       personal · as of 7:43    panel
-  [rows] 10:00 Jasmine call · 14:30 dentist · 485 lodging check
-Not in a project                       3 topics ›  filter
-Not shown: 12 agent runs without you · 4 small chats
-[ Ask about your work…                           ]   dock
-```
-
-**Jasmine's Work (example).** She is an invited person with designer, product-lead, sound and video (can work) and
-whos-kai (can ask). She can't use coder or architect.
-
-```
-Crew  Feed  [Work]
-Your turn                                            fixed
-  video      5 Dec demo · • Subtitles: 中文 or 中文 + English?    1h
-心安衛士                                 3 topics ›  project (only topics she's in)
-Demo countdown         product-lead · as of 8:00     panel (she asked for it)
-  [progress] 4 of 6 ready for 5 Dec
-  [rows] Subtitles (yours) · Intro cut · Voice-over
-Reels for 心安衛士           video · as of Sun        panel
-  [image wide] Long Reef reel, 17 s
-[ Ask about your work…                           ]
-```
-
-**The difference comes from grants, not from layout:**
-- Her project section counts and lists only the topics she is part of (`memberFeed`'s basis). "N topics" is her number.
-- "Add a section" and the routing offer only agents shared with her. No Spend, no CI, no Kai-wide filters, no "With …"
-  filter for people she can't see. An ask for coder data gets "coder isn't shared with you. Kai can add it."
-- A panel is her run on Kai's agent and counts toward her limit for that agent; the preview says so in one muted line
-  ("Updates every morning · uses your video allowance"). A can-ask agent (whos-kai) may fill a panel from what it can
-  read, and it changes nothing outside her page.
-- Her layout is hers. Kai doesn't see or edit it. He sees the panels' runs only in Usage, as today.
-- A `link` to anything she can't reach is dropped, so a panel can't leak a Kai-only topic.
-- No footer about agent runs: she has none that happen without her.
-
-### 2.5 Prototype screens to add
-
-To Kith Playable (`agents/designer/files/kith/proto/index.html`), with their own screen ids:
-- `work-shaped`: Kai's Work above, with live long-press menus. Replaces `work` as the default once agreed.
-- `work-jas`: Jasmine's Work, reached from the Jasmine side (`~/Workspace/design/kith/real/jasmine.html`).
-- `c-personal-shape`: Kai asks "add today's calendar to Work": the Work preview message, the Add tap, the folded line
-  with Undo, and the page with the new section.
-- `blocks`: a reference board of each of the 10 blocks in chat, room, Feed and Work (where allowed), light and dark,
-  Dynamic Type at default and AX3, plus each fallback. It is also the spec board for coder. Source:
-  `~/Workspace/design/kith/dynamic-ui/` (gen.py to board.html), rendered through the taste-check before it is shown.
-
-## 3. Architecture (the architect)
+## 5. Architecture (the architect)
 
 ```mermaid
 flowchart LR
   subgraph Mac["Kai's Mac"]
-    run["agent run, owner token or her token"]
-    core["core, core.db: work_pages, proposals, validator, default layouts"]
-    host["host, serve.db: entries, posts, panel blocks, section sources"]
+    kinds["kinds: kernel/kinds, agent role/kinds (files)"]
+    run["owner run or job: flow + fill script"]
+    core["core, core.db: project_pages, section_data, page_proposals, validator"]
+    host["host: host sections, projectPage, cards"]
   end
   subgraph Apps["iOS, desktop, web"]
-    r["native block renderers in a fixed native frame"]
+    r["native block renderers in a fixed frame"]
   end
-  run -- "post_blocks, feed_post, panel_put on the host run socket" --> host
-  run -- "propose_section to the core, owner.sock or run.sock" --> core
-  host -- "work_pages.get for the person" --> core
-  host -- "blocks, sections resolved as the viewer, through the relay" --> r
-  r -- "blockAnswer, pageAccept, pageUndo, pageEdit" --> host
+  kinds -- "read" --> core
+  run -- "kith page fill (pageFill on run socket, or owner.sock)" --> core
+  host -- "page.get as the viewer" --> core
+  host -- "sections, resolved as the viewer, through the relay" --> r
+  r -- "pageAccept, pageEdit, pageUndo" --> host
 ```
 
-### 3.1 Where blocks and layouts live
+### 5.1 Kinds ("work kinds") as files
 
-**Blocks in messages live in the host, inside the row they belong to.** Entries and Feed posts are in serve.db, and
-blocks are part of those rows, so they need no store of their own.
-
-- **Chat and room entries.** An `agent` entry gets `data.blocks = {v, blocks: [Block]}` next to `data.text`. The host
-  always sets `text` to the twin: the message's own text followed by each block's `fallback`. The host adds `agent`,
-  `topic`, `updated` and `answered`.
-- **Updating in place.** When the same agent in the same topic sends a block with an `id` it already used, the host
-  updates the earlier entry and bumps its rev instead of writing a new one. A `choice` or `form` that a newer send
-  replaced folds to "No longer needed". To make that hold, an answer carries the rev of the block it answers.
-- **Feed posts.** The owner's `Post.attachment` gets a new form `{type: "blocks", block}` holding one block of
-  `image`, `metric`, `chart`, `rows`, `choice` or `link`. An invited person's `MemberPost` gets an optional `block?`.
-- **Limits** are the per-place limits of 2.2 and 2.3, checked by the validator on write and again by each renderer
-  when it draws. Also: no nesting, and at most 32 KiB serialized per message, under the run socket's 64 KiB line. A
-  message over a limit gets an error the agent reads in its own turn; the host never cuts silently.
-
-**Work layouts live in the core, in core.db.** The core is the authority for people and grants, so a revoke, undo,
-remove or rename changes a person's layout in the same transaction (`core/runtime/src/authority/revoke.rs`:
-`person_suspend`, `person_remove`, `person_rename`). `kith work show|propose|undo` also works from the CLI with no host
-running.
+A kind is a folder of files, shipped like a skill. It is not a core.db row.
 
 ```
-work_pages(person TEXT PRIMARY KEY, rev INT, doc JSON, prev JSON, by TEXT, at INT, held INT)
-work_proposals(person TEXT, id TEXT, agent TEXT, chat TEXT, entry TEXT, based_on INT, op JSON, state TEXT, at INT)
-   -- state: open | added | declined | replaced | void
+kinds/<kind>/
+  kind.json     sections, their block schema, who fills each, refresh, audience, the inputs asked at bind
+  flow.md       the work's steps, as agent instructions (skill-shaped)
+  fill/<id>     optional deterministic scripts that print a section's blocks as JSON
+  sample.json   sample fills, so a preview can be drawn before any real run
 ```
 
-- `doc` holds the shaped area only: `{sections: [{id, kind, title, args, agent?, fresh_for?}]}`. The frame is never in
-  `doc`. `prev` keeps the doc from before the last change, so Undo needs nothing else.
-- `person` is the person's first id, the id room stays are written under, so a rename moves nothing. The owner's layout
-  is keyed by the owner's person id.
-- **No row means the default layout:** one `project` section per project the person is in, from a template shipped with
-  the CLI (`core/kernel/layouts/work.json`). A CLI release changes the default on every phone without TestFlight.
-- **Panel blocks live in the host**, in a serve.db table `panels(person, section, agent, blocks, rev, updated,
-  fresh_for)`. The host shows a panel only while a live section in the core's doc names it, and deletes panels that no
-  section names on every read and at host start, so a removed section leaves nothing behind.
-- **Each Mac keeps its own layouts; the cloud gets no copy.** The cloud only carries host answers through the relay, as
-  today. Jasmine's layout lives on the owner's Mac she is invited to.
-- **One layout per Mac now, open to one shared layout later** (Kai: "one layout per max, but will move to one shared
-  in future"). The sync is not designed here. What keeps it open: `work_pages` is keyed by person id, not by Mac; `doc`
-  is Mac-independent, with no Mac-local ids or paths in sections (an agent, project or topic is named by its id, and a
-  section whose source isn't on this Mac draws nothing, as a refused section does); `rev` and `prev` are usable as the
-  base of a later merge; panel blocks stay in the host, so they never need to move.
-- **Other pages** (You, an agent's page, a project page) are laid out by the host in phase 3 from
-  `core/kernel/layouts/<slot>.json`. People can't change them until a design for that exists.
+- **Where they live.** Kinds that come with Kith (`release`, `bug-hunt`, and the default `topics`, today's project
+  page: Your turn, Last 3 days, Earlier) ship in the CLI: `kernel/kinds/<kind>/` (new). A kind one agent owns lives in
+  its package: `agents/<agent>/role/kinds/<kind>/` (new). A kind is named `<owner>/<kind>`, such as `kith/release` or
+  `careers/job-application`, and is versioned and synced with what owns it, like `jobs.json`. A per-project tweak is
+  not a fork: it is stored in the binding as `extra` or `hidden` sections.
+- **Version.** A kind's content hash. Each section carries `schema`, a hash of its block rules, and its data is stored
+  with that hash.
+- **Updates ship with no TestFlight**, as a CLI release or a package snapshot. The core re-reads the kind and the host
+  serves the new shape at the next read. A section whose `schema` is unchanged keeps its data. A changed schema blanks
+  the section (its "as of" empty) until a refill. A removed section keeps its data, hidden, 30 days. TestFlight is
+  needed only for a new block type or section kind.
+- **Each section in `kind.json`:** `id`, `title`, `place` (`page`, or `glance`); `blocks` (allowed types and limits,
+  checked by the core); `fill` (`host:<source>`, `agent:<agent>`, or `script:<id>` run by `agent:<agent>`); `refresh`
+  (`on_open`, `cron:<expr>` or `on_change`, plus `fresh_for`); `audience` (`owner` or `shared`: people the project is
+  shared with who also hold the filling agent).
+- **Bindings live in core.db**, beside the layouts (settled):
 
-### 3.2 Contract and versioning
+```
+project_pages(project TEXT PRIMARY KEY, kind TEXT, kind_hash TEXT, inputs JSON, extra JSON, hidden JSON,
+              rev INT, prev JSON, at INT)
+section_data(project TEXT, section TEXT, schema TEXT, blocks JSON, filled_by TEXT, run TEXT, rev INT, at INT,
+             PRIMARY KEY (project, section))
+page_proposals(id TEXT, project TEXT, agent TEXT, chat TEXT, entry TEXT, based_on INT, op JSON, state TEXT, at INT)
+```
 
-**A fourth contract, `serve/contract/blocks/contract.json`**, beside the cloud, host and kernel contracts
-(`serve/contract/README.md` gets a row). It defines the 10 block types and their fields; the closed lists (`lead`
-kinds, about 24 icon names, `link` targets, `form` field kinds, tones, chart kinds, image ratios); the places (`chat`,
-`room`, `feed`, `section`, `page`) with their limits; and `Section` with its kinds. The host contract uses these types
-by name: `MemberPost.block?`, `WorkPage`, `WorkProposal`, and the new methods. `Entry.data` stays `json`.
+`project` is the projects.json id; the core checks the id exists and does not copy the registry. No row means the kind
+`kith/topics`. `inputs` holds what the kind asks at bind time (trip dates, a job posting URL). **Keeping one shared
+layout across Macs open:** state is keyed by project id and person id, never by Mac; sections name ids only, with no
+Mac-local paths; `rev` and `prev` can serve as the base of a later merge; a section whose source isn't on this Mac
+draws nothing. The sync itself is not designed here.
 
-`serve/contract/gen.mjs` gets one new form, a tagged union `{ "union": "type", "variants": {...}, "unknown":
-"fallback" }`, and writes three files: `apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift`,
-`apps/desktop/src/shared/blocks-contract.gen.ts` and `core/kernel/src/blocks/gen.rs` (the host already depends on
-`kith-kernel`, `serve/host/Cargo.toml`, so core and host share one copy). Each carries `CONTRACT_SHA256`, and CI runs
-`gen.mjs --check`.
+### 5.2 The flow and the script, in today's terms
 
-**How things degrade.** A renderer draws the `fallback` as a `body` text block, with no warning, when it doesn't know
-the type, doesn't know the version, or the block fails a check. An unknown field is ignored. An unknown enum value
-reads as the enum's `unknown` (for a chart kind, one the app knows; if no safe reading exists, `fallback`). Nothing a
-renderer meets is an error.
+| Part | Today's thing |
+|---|---|
+| The flow | `flow.md`, a skill the section's agent reads when it works on that project |
+| The script (no model) | `fill/<id>`, run by the agent's run or a job, never by the host |
+| When it runs | jobs in the agent's `jobs.json` made at bind time, `page-<project>-<section>` (`cron`), or "run now" from the host on `on_open` / `on_change` |
+| How it writes | `kith page fill <project> <section> --json -` (blocks on stdin) |
 
-**Old app builds:** they ignore `data.blocks` and draw `text`, the twin. A Feed attachment they don't know shows as a
-plain card (contract `Post` doc). They never call the Work layout methods, so they keep today's native Work. The host
-keeps every method it has now; contract changes are additive only.
+- **How `kith page fill` writes**, the way `kith feed post` does: inside an agent run (or a tool it started) as
+  `pageFill` on the host run socket with the run's token, which the host forwards to the core with the identity it read
+  from the token; from Kai's own shell or launchd over `owner.sock`. That also covers owner codex runs. In one
+  transaction the core checks the project is bound, the section exists in the current kind (or `extra`) with the same
+  `schema` the writer read, the section's `fill` names the writer's agent, and the blocks pass the validator under the
+  section's rules. Only then does it write `section_data` and bump `rev`. A fill that started before a kind update or a
+  section removal is refused, so it can't land on the wrong shape.
+- **Who runs a fill:** always the owner's run of the section's agent, as an owner job with no `person`. Guest and
+  room-person runs can't fill. A section's data is the owner's words; who sees it is decided by `audience`, which the
+  owner accepted.
+- **Refresh.** `cron` sections fire through the core's schedule fire (once per slot, no stacking, never paused).
+  `on_open` and `on_change` use "run now" on the same job, only when the data is older than `fresh_for`; a busy job is
+  never queued twice, and the section shows "as of <time>" until the fill lands.
+- **Host sections** (`host:topics`, `host:asks`, `host:prs`, `host:files`) need no run. The host builds them at read
+  time, as the viewer.
 
-**Ships by a CLI or host release, no TestFlight:** new default layouts, new section sources (host code), anything
-agents make, new combinations of existing blocks, wording and order.
+### 5.3 New kinds and changes, and previews as cards
 
-**Still needs TestFlight:** a new block type or a new field a renderer must draw; a new `lead` kind or icon name, a
-new `link` target or form field kind; a new section kind; the frame and navigation; design tokens; renderer fixes.
-The closed lists are what to grow carefully, since each addition costs one build.
+Every change goes through a Kith-drawn host card and a rev check in the core:
+1. **A new kind.** An agent writes the kind folder in a scratch copy and runs `kith kind propose <path>`. The core
+   checks `kind.json` against the blocks contract, `sample.json` against the section rules, that `fill` agents exist,
+   and that `shared` sections name only agents the owner may grant. The host posts the **Kind card** in the agent's
+   chat (the page drawn from `sample.json`, the sections, who fills each and how often, what invited people would see,
+   the jobs it would add). Accept writes the folder into the agent's package through `kith self apply` (the diff of
+   `fill/` scripts shown, since they are code), or into `kernel/kinds/` by a coder PR for kinds that ship with Kith.
+2. **Binding a project.** `kith page bind <project> <kind> --inputs -` stores a proposal. The **Project page card**
+   shows the page drawn from samples with real host sections, and the jobs it will add. Add binds the project and
+   writes the jobs in one core transaction plus the `jobs.json` writes under the schedule lock. Undo restores `prev`
+   and removes the jobs.
+3. **Changing sections.** `kith page propose <project> --op add|remove|move|rename|audience` makes the same kind of
+   card, showing the page after the change. Add calls `pageAccept {proposal, rev}`, applied only if the proposal is
+   open and `based_on` equals the live `rev`. Kai's hand edits are `pageEdit {project, rev, op}`. Making a section
+   `shared` is a widening, so it is a card every time and never applies at once.
+4. **Who may accept:** the owner only. An invited person can't change a shared project page.
 
-### 3.3 How an agent writes
+### 5.4 Access
 
-**Messages.** One new kith MCP tool, `post_blocks`, plus the verb `kith blocks post` for tools that run as a child of
-a run. It works like `feed_post`: `core/kernel/src/permit/blocks.rs` builds the line and sends `postBlocks` on the host
-run socket with the run's own token. The host picks chat and author from the token (owner token: the run's session;
-her token: her own chat; a room person's token: the room, as `room_source` in `serve/host/src/feed/agent.rs` does).
-`feed_post` gets a `block` argument. The validator in `core/kernel/src/blocks/` runs in the tool so the agent sees its
-error in the same turn, and again in the host; the host's check counts. Beyond the limits the host also refuses
-`choice` options that copy the host cards' words, icons off the list, remote images, and a `form` field asking for a
-secret.
+A new member method `projectPage {project}` answers an invited person only when the project is in `people.projects`
+for her, she is not held (`core_revokes`), and at least one section is hers. A section is hers when it is `shared` and
+its filling agent is one she `may_use` now (for a `host:` section, at least one agent of the project she holds). Host
+sections are built as her: the topics she is in (`memberFeed`'s basis), never Kai's other topics. Every `link` is
+resolved for her and an unreachable target is dropped. `owner` sections, inputs, jobs, `filled_by` run ids and the
+kind's own name never reach her. The answer goes through `shape`. No other new method is a member method (`pageAccept`,
+`pageEdit`, the kind and bind cards are owner-only).
 
-**Panels.** A panel section names one agent. That agent fills it with `panel_put {section, blocks}`, sent as `panelPut`
-on the host run socket. The host accepts it only if the token's person owns the layout, the token's agent is the
-section's agent, and the section is live in the core's doc. A run can therefore fill only panels that the person it
-runs for asked that agent to keep. A room person's token and a bot guest's token are refused, because they stand for
-several people or none.
-
-**Changing the Work page by asking.** A run never writes a live layout. It proposes:
-1. The agent calls `propose_section {op: add|remove|rename|move, section, place, id?}` (MCP tool, or `kith work
-   propose`). An owner run goes to the core over `owner.sock`, only for the owner's layout. Her run goes over the core
-   run socket as `run.workPropose` (a row in `core/api/src/table/runs.rs`); the core takes the person from the token
-   (`core/runtime/src/runs.rs`), so it can only be for her. A room person's run and a bot guest's run are refused.
-2. The core checks that the doc is valid, a panel's agent is one she may use now, a project, topic or filter is one she
-   can see, and a person filter names only people she can see. It stores the proposal with `based_on` set to the live
-   rev. A proposal that reuses an `id` replaces the earlier open one, which is how "Change something?" revises in place.
-3. The host posts the **Work preview** into the run's chat. It is a host card, like a permission card, not an agent
-   block, because it changes her page; the agent can't make or copy it. It shows the section drawn as her, where it
-   goes and how it updates, and **Add to Work** / **Not now**.
-4. **Add** calls `pageAccept {proposal, rev}`. In one transaction the core applies it only if the proposal is still
-   open, `based_on` equals the live rev, and the person is not held. It moves the live doc to `prev` and writes the
-   new one. **Undo** calls `pageUndo {rev}`, which restores `prev` only if `rev` is still the live one.
-5. Her hand edits are `pageEdit {rev, op}` (move up, move down, rename, remove). They check the rev and use no
-   proposal.
-
-### 3.4 Answers, links and access
-
-The only interactive blocks are `choice` and `form`; `link` and a row's `open` are links. Agents can't add new kinds of
-action.
-
-- **An answer is the person's own message.** The app sends `blockAnswer {entryId, blockId, rev, picks? | values?}`. The
-  host reads the stored block, checks `rev` is current and the block isn't answered or past `until`, checks the picks
-  and values against the declared options and fields, writes the answer text ("You picked Ship tonight", or the form's
-  labels and values), and sends it with the same `guard` and handler as `send` in the conversation the block lives in
-  (for a Feed `choice`, the post's source chat or room). Then it marks the block answered. The app never names a method
-  or a chat.
-- **Links are checked per viewer.** Before an answer leaves the host, `shape` (`serve/host/src/api/roles.rs`) resolves
-  each `link` target and each row's `open` for the viewer. A topic, project, page, agent, person or file she can't
-  reach is removed, never sent greyed out. Opening a link calls only existing methods (`thread`, `history`,
-  `agentCard`), each with its own guard.
-- **Host sections are resolved as the viewer.** `project`, `topic`, `filter` and `page` sections are built in
-  `serve/host/src/blocks/sections.rs`. They call the same handlers the apps call, through `guard` and `shape`, as that
-  person. A section that is refused or can't be read draws nothing (fails closed).
+**Revoke.** Project pages are the owner's, so a revoke deletes nothing. Her reach ends because `projectPage` checks
+held and `may_use` on every call and fails closed. Undoing the revoke restores her view with no write. Unsharing a
+project ends her view at the next call. **Old builds** never call `projectPage`. **Stale pages:** a section older than
+`fresh_for` shows "as of <time>"; opening a shared page triggers a refresh as the owner's run.
 
 **Rules that must stay true:**
-- **B1, never wider.** Whatever a viewer sees in a section or link is what the method behind it answers her now. An
-  answer is a `send` she could make herself, guarded when it runs.
-- **B2, the client names no method.** `blockAnswer` carries ids and values only; the host builds the message from the
-  stored block.
-- **B3, data, not code.** No expressions, conditions, scripts, colours, sizes, remote content or deep links outside the
-  `link` targets.
-- **B4, her page changes only by her tap.** Add, Undo or the long-press menu. A run writes proposals only, and only for
-  the person its token names. Nobody else sees or edits her layout.
-- **B5, a revoke ends reach.** `person_suspend` holds her layout and open proposals: she can't read the page, nothing
-  can write it, nothing can be accepted. An undo of the revoke gives back exactly the layout and proposals she had.
-  `person_remove` deletes them and the host's sweep drops her panels. Every core write and accept checks "not held"
-  inside its own transaction. A stale panel (one whose section is gone) is deleted on read.
-- **B6, unknown things degrade.** An unknown type, a failed check or an unknown field becomes `fallback` or is ignored.
-  The text twin is always there.
+- **A1, never wider.** What she sees of a section is either built as her (host sections), or owner-filled blocks of a
+  section the owner marked `shared`, filled by an agent she holds now.
+- **A2, the shape is fixed when written.** A fill lands only in the section and schema it was written for, by the
+  agent the kind names.
+- **A3, data, not code.** The host and the app never run a kind's code. Blocks stay the 10 types with fallbacks.
+- **A4, nothing changes without a tap.** Kinds, bindings, section changes and widening the audience change only
+  through the owner's tap on a host card.
+- **A5, revoke ends reach on the next call.** The undo restores it exactly, with no write.
+- **A6, unknown things degrade.** An unknown type, version, field, or a block failing a check becomes its `fallback`;
+  an unknown enum reads as its `unknown`.
 
-**Effects on the existing property checks** (how they test it stays coder's call):
-
-| Property | What changes |
+| Property | Rows needed |
 |---|---|
-| invitee-access (`guard`, `member_may`, `MEMBER_METHODS`, `shape`, `event_for` in `roles.rs`) | New member methods `blockAnswer`, `workPage`, `pageAccept`, `pageDecline`, `pageUndo`, `pageEdit`, each in the contract with its reason. New properties: a section resolved for her is a subset of what the direct member call answers her; link shaping drops every target she can't reach; `blockAnswer` passes exactly when `send` with the built text would. `MemberPost.block`, `history` and `thread` drop links per viewer. A `workChanged {rev}` event goes only to the layout's person |
-| revoke-access (TLA+: `person_suspend`, undo, remove; models in `verification/revoke/`) | New rows: page read, `pageAccept`, `panelPut` and `blockAnswer` after a suspend change nothing; an undo restores layout and open proposals exactly; a proposal from a run whose token is older than the revoke is refused in the core's transaction |
-| run-tokens (`runs.rs`, `runsock.rs`, `runtools.rs`) | `run.workPropose`: the person comes from the token; room persons and bot guests are refused. `panelPut` and `postBlocks` on the host socket: same scopes as `feedPost`, plus panel ownership (person and agent of the section) |
-| agent rename (`core/kernel/src/rename`) | `work_pages` section `agent` fields, `work_proposals.agent` and `panels.agent` join the things a rename re-keys |
-| new: `verification/work-page/WorkPage.tla` | Actions: propose, revise by `id`, add (rev CAS), decline, undo, hand edit, `panelPut` against removing a section, block update in place against `blockAnswer`, suspend, undo of the suspend, remove, agent rename. Must hold: nothing applies over a newer rev; nothing applies while held; the undo of a revoke restores exactly; an answer never lands on a replaced block. It passes before phase 4 is marked `proposed` |
+| invitee-access (`guard`, `member_may`, `MEMBER_METHODS`, `shape`, `event_for` in `roles.rs`) | `projectPage` in `MEMBER_METHODS` with its reason. Her answer contains only sections that are (`shared` and filler granted now and project shared); host sections equal the member-call answers built as her; links are dropped per viewer; refused while held and for a project not shared with her |
+| revoke-access (TLA+; `person_suspend`, undo, remove in `core/runtime/src/authority/revoke.rs`; models in `verification/revoke/`) | `projectPage` after a suspend returns nothing and the undo restores the same view. Unsharing ends it at the next call. If the share list moves to the core, suspend keeps it so the undo restores it, and remove deletes it |
+| run-tokens (`core/runtime/src/runs.rs`, `core/api/src/table/runs.rs`) | Core `run.pageFill` and `run.pagePropose` are refused for every guest and room-person token. Host `pageFill`: an owner token only, and the token's agent must be the section's `fill` agent |
+| schedule-fire (`core/runtime/src/schedules/`) | Bind and Undo add and remove `page-*` jobs. "Run now" on open keeps its rule: a busy job says busy and doesn't take the slot |
+| agent rename (`core/kernel/src/rename`) | Kinds move with the package folder. `section_data.filled_by`, `fill` agents in `extra` and `page-*` job ids join the re-key list |
+| new: `verification/project-page/ProjectPage.tla` (replaces the first draft's WorkPage.tla; new directory) | Actions: propose, revise, accept (rev CAS), undo, hand edit, kind update (schema change), a fill started before the change and landing after it, run now against a cron fire, share/unshare, suspend, undo of the suspend, rename. Must hold: no fill under a stale schema or into a removed section; nothing over a newer rev; she never sees an `owner` section or a section whose agent she lost; the undo of a suspend restores her view exactly. It passes before P3 is `proposed` |
 
-### 3.5 Desktop and web
+### 5.5 Contract, versioning and the renderers
 
-`apps/desktop/src/renderer` serves both desktop and web, so there are two renderers: one React renderer in
-`apps/desktop/src/renderer/blocks/` over `blocks-contract.gen.ts`, and one SwiftUI renderer in
+**A fourth contract, `serve/contract/blocks/contract.json`** (new), beside the cloud, host and kernel contracts
+(`serve/contract/README.md` gets a row). It defines the 10 blocks and their fields, the closed lists (`lead` kinds,
+about 24 icon names, `link` targets, form field kinds, tones, chart kinds, image ratios), the places (`glance`,
+`page`; chat, room and Feed come later) with limits, and the section kinds. The host contract uses these types by name.
+`serve/contract/gen.mjs` gets one new form, a tagged union `{ "union": "type", "variants": {...}, "unknown":
+"fallback" }`, and writes `apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift`,
+`apps/desktop/src/shared/blocks-contract.gen.ts` and `core/kernel/src/blocks/gen.rs` (the host depends on
+`kith-kernel`, `serve/host/Cargo.toml`). Each carries `CONTRACT_SHA256` and CI runs `gen.mjs --check`.
+
+**Ships by a CLI or host release, no TestFlight:** kind updates, new default kinds, new section sources (host code),
+fill scripts and flows, wording and order. **Still needs TestFlight:** a new block type or renderer-drawn field, a new
+`lead` kind, icon, `link` target or form field kind, a new section kind, the frame and navigation, design tokens,
+renderer fixes. The closed lists are what to grow carefully, since each addition costs one build.
+
+**Renderers.** `apps/desktop/src/renderer` serves desktop and web; there are two renderers, a React one in
+`apps/desktop/src/renderer/blocks/` over `blocks-contract.gen.ts` and a SwiftUI one in
 `apps/ios/Kit/Sources/KithUI/Blocks/` over `Blocks.gen.swift`. They share no code. They share fixtures in
-`serve/contract/blocks/fixtures/`: one per block type and place, each with the twin text it should give; `unknown/`
-holds a type, field and enum value from a newer contract, and `compat/` holds older shapes. Every side's tests decode
-all of them, and the host's validator test checks the twins. The designer's `blocks` board is the visual spec, and a
-debug-only gallery screen in each app draws every fixture to compare against it.
+`serve/contract/blocks/fixtures/` (one per block type and place, each with its twin text), `unknown/` (a type, field
+and enum value from a newer contract) and `compat/` (older shapes). Every side's tests decode all of them and the host
+validator test checks the twins. A debug-only gallery screen in each app draws every fixture against the designer's
+board.
 
-### 3.6 Risks
+### 5.6 Risks
 
-- **Look-alike UI.** Agent content dressed as a permission card or a Work preview. Host cards are never blocks, the
-  validator refuses their words, and every block sits under the agent's own name.
-- **Confused deputy.** A block making her app act as her. B2 and the rev check hold it: an answer is a visible message
-  of hers, built by the host.
-- **Prompt-injected proposals.** A proposal from her run can be steered by text others sent. It only rearranges what
-  she can already reach (B1), and she taps Add on a preview drawn as her.
-- **Silent spend.** Panels refresh on her allowance; settled: an invited person's panels refresh only when she opens Work.
-- **Two kinds of card.** Rich cards stay until the host sends blocks for them as well. Then callers move first and the
-  per-type renderers are deleted after.
+- **Look-alike UI.** Agent content dressed as a permission card or a preview card. Host cards are never blocks, the
+  validator refuses their words, and the Kind and Project page cards are host-drawn.
+- **A fill landing on the wrong shape.** A2 and the schema check in the core's transaction hold it.
+- **Prompt-injected proposals.** A proposal only rearranges what the owner can reach and shows as a card before it
+  applies (A4).
+- **Silent spend.** A shared page refresh is the owner's run; see Open decisions.
+- **Two kinds of card.** Rich cards stay until blocks replace them; callers move first, old code is deleted after.
 
-## 4. Phases
+## 6. Phases
 
-Phases 1 to 3 are ready for a detailed design. Phase 4 has state that depends on order (propose, revise, add, undo,
-hand edit, revoke, undo of a revoke, rename), so it gets its model first. Each package starts with the designer's
-prototype and `blocks` board.
+Each package starts with the designer's drawn design and `blocks` board. P3 starts only after ProjectPage.tla passes.
 
-### Phase 1a: the block contract and the validator
-Files: `serve/contract/blocks/contract.json` with `fixtures/`, `unknown/`, `compat/`; `serve/contract/gen.mjs` (union
-form) and `serve/contract/README.md`; generated `core/kernel/src/blocks/gen.rs`, `Blocks.gen.swift`,
-`blocks-contract.gen.ts`; `core/kernel/src/blocks/{mod,validate,twin}.rs`; CI `gen.mjs --check`.
+### P1: blocks contract, validator and renderers (one TestFlight build, with P2's project-page view)
+Files: `serve/contract/blocks/` (contract, `fixtures/`, `unknown/`, `compat/`; new); `serve/contract/gen.mjs` and
+`serve/contract/README.md`; generated `core/kernel/src/blocks/gen.rs`, `Blocks.gen.swift`, `blocks-contract.gen.ts`
+(new); `core/kernel/src/blocks/{mod,validate,twin}.rs` (new); `apps/ios/Kit/Sources/KithUI/Blocks/`,
+`apps/desktop/src/renderer/blocks/` (new); gallery screens; `docs/design/DESIGN.md` blocks section (designer).
 - [ ] Every fixture decodes on all three sides.
-- [ ] An unknown type, field or enum value degrades as B6.
-- [ ] The validator refuses each limit, a remote image, an icon off the list, a secret form field and host-card words.
-- [ ] The validator writes `fallback` and the twin the same way every time.
-
-### Phase 1b: the renderers (one TestFlight build)
-Files: `apps/ios/Kit/Sources/KithUI/Blocks/*.swift`; `apps/desktop/src/renderer/blocks/*.tsx`; a debug-only gallery
-screen in each app; `docs/design/DESIGN.md` "Reply cards become blocks" (designer).
-- [ ] Every fixture draws in each place, light and dark, at default size and AX3, matching the `blocks` board.
-- [ ] An unknown block draws its fallback.
+- [ ] Unknown types, fields and enum values degrade as A6.
+- [ ] The validator refuses each limit, a remote image, an icon off the list, a secret form field and host-card words,
+  and writes `fallback` and the twin the same way every time.
+- [ ] Every fixture draws in glance and page places, light and dark, at default size and AX3, matching the `blocks`
+  board.
 - [ ] No fixture content is reachable outside `#if DEBUG`.
 
-### Phase 2a: blocks in chat and rooms
-Files: `core/kernel/src/permit/{blocks.rs,mcp.rs}` and the `kith blocks post` verb; `serve/host/src/runauth.rs`
-(`postBlocks`), `serve/host/src/blocks/{mod,answer}.rs`, the entry write and update-by-`id` in
-`serve/host/src/chat/`, `serve/host/src/api/roles.rs` (`blockAnswer` in `guard`, links in `shape`); `blockAnswer` in
-`serve/contract/host/contract.json`; `ChatRows` on iOS and desktop.
-- [ ] An owner run's blocks draw on the phone.
-- [ ] An older build and Telegram show the twin.
-- [ ] A resent `id` updates the block in place; an answer to a replaced block is refused.
-- [ ] A `choice` tap appears as her own message.
-- [ ] Her run posts only into her own chat.
-- [ ] The invitee-access and run-tokens rows pass.
+### P2: kinds and the owner's project page
+Files: `core/kernel/src/kinds/{mod,load,check}.rs` and the `kith kind list|show|check` verbs (new); core.db migrations
+for `project_pages` and `section_data`; rows `page.get` and `page.fill` (`core/api/src/table/pages.rs`, new);
+`kith page show|fill` and `kith page bind` (owner-only, applied directly in this phase); `kernel/kinds/{topics,release,
+bug-hunt}/` (new); `serve/host/src/pages/{mod,host_sections}.rs` (new), `pageFill` in `serve/host/src/runauth.rs`, and
+an owner method `projectPage` in `serve/contract/host/contract.json`; the apps' project page drawn from sections,
+opened from Work.
+- [ ] `kith page bind kith kith/release` and a fill script make the phone show the release page.
+- [ ] Editing `kernel/kinds/release/kind.json` in a CLI release changes the phone's page with no app update.
+- [ ] A fill whose schema or section changed is refused.
+- [ ] An unbound project looks as it does today (`kith/topics`); old builds keep today's page.
 
-### Phase 2b: the Feed
-Files: `serve/host/src/feed/agent.rs` and `core/kernel/src/permit/feed.rs` (`block` argument);
-`serve/host/src/feed/member.rs` and `MemberPost.block?`.
-- [ ] A post shows one block from the allowed six.
-- [ ] Jasmine sees it only for her seated rooms, with links resolved for her.
-- [ ] A Feed `choice` answer lands in the post's source conversation.
+### P3: flows and refresh (ProjectPage.tla passes first)
+Files: jobs made and removed at bind time (`core/runtime/src/schedules/edit.rs` path); "run now" on open and on change
+in the host; `fresh_for` and the "as of" line; the `flow.md` convention in the kinds; a careers `job-application`
+kind and a personal `trip` kind (in their packages, by builder); `verification/project-page/ProjectPage.tla`.
+- [ ] Opening a stale page starts exactly one run, a busy job is not queued twice, and the section shows "as of" until
+  the fill lands.
+- [ ] A cron refresh fires once per slot.
+- [ ] Unbinding removes the jobs.
+- [ ] A failed fill keeps the last good value and shows "Couldn't refresh · <time>".
 
-### Phase 3: Work and other pages laid out by the host
-Files: `core/kernel/layouts/{work,you,agent,project}.json`; core.db `work_pages` and the `work.get` row
-(`core/api/src/table/work.rs`, new); `serve/host/src/blocks/sections.rs`, the host method `workPage` and the
-`workChanged` event; the shaped area of Work inside the fixed frame on iOS and desktop. This builds on the Work page
-work already under way by other managers; it adds the shaped area and does not redo the frame.
-- [ ] A default layout changed in a CLI release shows on the phone with no app update.
-- [ ] Jasmine's Work lists only her topics and projects.
-- [ ] A section that is refused draws nothing.
-- [ ] Old builds keep today's native Work.
+### P4: shared project pages for invited people
+Files: the share list moved into the core authority (if agreed, see Open decisions); `projectPage` added to
+`MEMBER_METHODS` (contract `who`) with `shape` for sections and links in `serve/host/src/api/roles.rs`; section
+`audience`; the invitee-access, revoke-access and run-tokens rows; the project page on the invited person's side.
+- [ ] Jasmine sees only `shared` sections whose agent she holds, and host sections built as her.
+- [ ] An `owner` section never reaches her.
+- [ ] Opening a shared page refreshes at most once per `fresh_for`, as Kai's run, and never while no one has it open.
+- [ ] After a revoke she gets nothing, and the undo brings back the same view; unsharing ends it at the next call.
 
-### Phase 4: people shape their own Work page
-Before the build: `WorkPage.tla` passes and the revoke-access rows are added.
-Files: core rows `work.propose`, `accept`, `decline`, `undo`, `edit` and `run.workPropose`; `revoke.rs`
-(`person_suspend`, `person_remove`, undo of a revoke) and the agent-rename re-key list; kernel `kith work` verbs and
-the `propose_section` and `panel_put` tools; host `panels` table and `panelPut`, the Work preview card, and
-`pageAccept`, `pageDecline`, `pageUndo`, `pageEdit`; apps: the preview card, the long-press menu and the list for
-editing sections.
-- [ ] Jasmine asks for "Demo countdown", sees the preview drawn as her, taps Add, the section appears and its panel
-  fills.
-- [ ] Undo puts the page back.
-- [ ] A proposal for another person is refused, and so is a panel for an agent she lacks.
-- [ ] After a revoke her Work shows nothing and Add is refused.
-- [ ] The undo of the revoke brings back exactly her sections and open preview.
-- [ ] A stale panel (section removed) is gone on the next read.
-- [ ] A guest panel never refreshes while her Work is closed, and refreshes at most once per `fresh_for` when she opens it.
+### P5: changing pages and making kinds by asking
+Files: core `page_proposals` and rows `page.propose|accept|undo|edit` and `kind.propose`; host Kind card and Project
+page card (previews from `sample.json`) plus `pageAccept`, `pageUndo`, `pageEdit`; the self-apply hook for kinds
+stored in packages (waits on `kith self apply` landing); P2's direct `kith page bind` becomes a proposal.
+- [ ] Kai asks careers for a job-application page, sees the card drawn from samples, taps Add, and the project is bound
+  with its jobs; Undo removes them.
+- [ ] A proposal over a newer rev is refused.
+- [ ] Making a section `shared` always shows a card.
+- [ ] The card is host-drawn and an agent cannot produce a lookalike.
 
-## 5. Settled and open decisions
+## 7. Later
 
-Settled 2026-12-02 (Kai), in his words:
+- Blocks in chat, rooms and the Feed: `post_blocks`, `blockAnswer`, the Feed `block` attachment, `MemberPost.block`,
+  update in place by id (the first draft's phases 2a and 2b).
+- The personal Work layout: `work_pages` per person, her own sections and long-press menus on her own Work.
+- Fills by guests ("her own section in a shared project").
 
-- settles 2026-12-02: tinted asks vs white options. Kai: "tinted". Asks keep the agent tint; the host applies the
-  author's colour, the agent never chooses it (2.1, 2.2).
-- settles 2026-12-02: panel refresh for invited people. Kai: "only when open". An invited person's panels refresh only
-  when she opens Work, at most once per `fresh_for`; the owner's panels may refresh on a routine. She is never charged
-  silently and no scheduled guest-run path is needed.
-- settles 2026-12-02: layouts in core.db or serve.db. Kai: "yes" (core.db). The core shares the transaction with a
-  revoke, and `kith work` stays CLI-first.
-- settles 2026-12-02: DESIGN.md's rule "the host builds every card; agents send nothing new". Kai: "YES", reverse it for
-  blocks. Host-only cards (Approval, Access, Key, Command, Draft) stay host-built. The designer edits DESIGN.md in
-  phase 1b.
-- settles 2026-12-02: Kai's Work across several Macs. Kai: "one layout per max, but will move to one shared in
-  future". One layout per Mac now, with the design kept open to one shared layout (3.1).
+Dropped from the first draft: per-person panels in serve.db and `panel_put` (section data now lives in core.db, keyed
+by project); free sections an agent composes by asking (sections come from a kind or a proposal against one); the
+fenced-text question; `pageShare`.
 
-Still open:
+## 8. Open decisions
 
-- open: should an agent send blocks as a fenced part of its final text, for engines without the kith MCP? (rec: no,
-  the tool only, until an engine needs it.)
-- open: the two inputs differ in small ways. The architect lists Work preview as a host card; the designer calls it an
-  agent's message with "live blocks". This plan follows the architect (host card, section drawn as the viewer), since
-  it changes her page and must not be copyable by an agent. (rec: confirm with the designer when the preview is drawn.)
-- open: the phase-4 model name and place. The architect names `WorkPage.tla`; no model with that name exists at main,
-  and `verification/` is organised per property. (rec: `verification/work-page/WorkPage.tla`.)
+- open: move `people.projects` from serve.db into the core authority before shared pages (P4), so revoke, undo and
+  rename treat it like grants. (rec: yes. Today it is the only reach list outside the core. Kai's leaning: yes.)
+- open: kind updates. (rec: apply at once. Data stays where `schema` is unchanged; a changed schema blanks the section
+  until a refill; a removed section's data is kept hidden for 30 days.)
+- open: a stale shared page. Opening it refreshes as Kai's run, at most once per `fresh_for`. (rec: allowed, shown in
+  Kai's Usage as "refresh for Jasmine". Consistent with "only when open".)
+- open: one page per project, or several. (rec: one kind per project, plus `extra` sections borrowed from another
+  kind.)
+- open: the designer's flag, per-section "who sees" in a template (`who` or `audience`). (rec: keep it, as the
+  `audience` field, owner by default; widening is always a card.)
+- open: the designer's flag, a job-application send. (rec: still goes through the host Draft card; the template's ask
+  only decides to apply, never sends.)
+- open: where kinds live. (rec: files in `kernel/kinds/` and agent `role/kinds/`, versioned with what owns them; the
+  alternatives are core.db rows or a per-project file.)
+- open: where a binding lives. (rec: core.db `project_pages`; a `kind` field in projects.json is simpler but can't
+  carry rev, prev and proposals in one transaction.)
+- open: fill scripts. (rec: they run only inside agent runs or jobs, never from the host or the app.)
+- open: the model's name and place. (rec: `verification/project-page/ProjectPage.tla`; the architect's name has no
+  file at main.)
