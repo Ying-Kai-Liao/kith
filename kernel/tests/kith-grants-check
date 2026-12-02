@@ -235,6 +235,22 @@ OUT=$("$KITH" connector accounts xconn --rm work --json); check "connector accou
 check "connector accounts --rm: the other account is untouched" "[ \"\$(\"$KITH\" auth exec --for mute xconn -- sh -c 'printf %s \"\$X_KEY\"')\" = home-secret ]"
 OUT=$("$KITH" connector accounts xconn --rm work --json); check "connector accounts --rm again: nothing to do" "is \"d['changed']\" False"
 
+# --- connector close / purge / drop: removing a connector (O5a), in that order --------------------------------------------
+sed 's/xconn/xconn2/g' "$M/services/xconn.json" > "$M/services/xconn2.json"
+printf '{"X_KEY": "other-secret"}' | "$KITH" auth set xconn2/work --stdin-json >/dev/null
+"$KITH" auth connector purge xconn --json >/dev/null 2>&1; check "connector purge: refused before the close, and the keys stay" \
+  "[ $? != 0 ] && grep -q home-secret '$T/keychain.json'"
+OUT=$("$KITH" auth connector close xconn --json); check "connector close: every grant of the connector goes, the accounts stay" \
+  "is \"d['ok']\" True && [ \"\$(auth \"'xconn' in d['grants'].get('mute', {}) or 'xconn/home' not in d['profiles']\")\" = False ]"
+"$KITH" auth connector close xconn --json >/dev/null; check "connector close again: nothing to do" "[ $? = 0 ]"
+OUT=$("$KITH" auth connector purge xconn --json 2>&1); check "connector purge: its own items are gone, and no value is printed" "! grep -q home-secret '$T/keychain.json' && ! echo '$OUT' | grep -q -e home-secret -e work-secret"
+check "connector purge: another connector's item, and an op: reference's, stay" "grep -q other-secret '$T/keychain.json' && [ \"\$(auth \"d['profiles']['xconn/vault']['X_KEY']\")\" = 'op:op://vault/item/field' ]"
+"$KITH" auth connector purge xconn --json >/dev/null; check "connector purge again: nothing to do" "[ $? = 0 ]"
+"$KITH" auth connector drop xconn --json >/dev/null; check "connector drop: the accounts are gone, another connector's stay" \
+  "[ \"\$(auth \"[p for p in d['profiles'] if p.startswith('xconn/')]\")\" = '[]' ] && [ \"\$(auth \"'xconn2/work' in d['profiles']\")\" = True ]"
+"$KITH" auth connector drop xconn --json >/dev/null; check "connector drop again: nothing to do" "[ $? = 0 ]"
+"$KITH" auth connector close 'x/y' --json >/dev/null 2>&1; check "connector close: a name with a / is refused" "[ $? != 0 ]"
+
 # --- skills: catalog -------------------------------------------------------------------------------------------------
 OUT=$("$KITH" skills available --json); check "skills available: name and description (folded too) from the anthropics catalog" \
   "is \"[(r['name'], r['description']) for r in d]\" \"[('pdf', 'Work with PDF files'), ('xlsx', 'Spreadsheets, folded description')]\""

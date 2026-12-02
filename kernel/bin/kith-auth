@@ -65,6 +65,14 @@
   kith-auth accounts <connector> --rm <account> [--json]   delete an account: its grants go first (the core marks it as
                                           being deleted: connect and set refuse meanwhile), then its Keychain items, then
                                           its references. Run again to finish one that stopped part way
+  kith-auth connector close <connector> [--json]   removing a connector, step 1 (the host's remove runs the three in order): the
+                                          core marks the connector as being removed and drops every grant of it in one step
+                                          (a connect, a set or a re-point is refused from then on); asking again changes nothing
+  kith-auth connector purge <connector> [--json]   step 2, only after the close: deletes each account's own Keychain items
+                                          (kith/<account> or kith/<account>@<inc>), never another profile's or an op: reference's
+                                          target; run again to finish one that stopped part way
+  kith-auth connector drop <connector> [--json]   step 3: removes the accounts' references (the mark stays, so the id is never
+                                          handed out again)
   kith-auth mcp-config <agent>              the --mcp-config JSON for an agent's granted MCP services (bin/kith uses it)
   kith-auth mcp-names <agent>               the same servers by name and real command only: reads auth.json, no secrets, no keychain,
                                           no browser profile (what kith <agent> --info-json lists)
@@ -1897,6 +1905,83 @@ def delete_account(svc, account, as_json):
         print(json.dumps({'ok': True, 'profile': profile, 'changed': done, 'message': msg}))
     else:
         print(msg)
+
+
+def cmd_connector(args):
+    """connector close|purge|drop <id> [--json]: the three steps of removing a connector, in this order (the host runs
+    them). Each is safe to repeat; a run that stopped part way is finished by running the same step again."""
+    as_json = '--json' in args
+    rest = [a for a in args if a != '--json']
+    if len(rest) != 2 or rest[0] not in ('close', 'purge', 'drop'):
+        jfail('connector close|purge|drop <connector> [--json]', as_json, 2)
+    step, svc = rest
+    if not SERVICE_RE.match(svc):
+        jfail(f"no connector '{svc}' on this Mac (kith connectors)", as_json)
+    accounts = []
+    if step == 'close':
+        accounts = close_connector(svc)
+    elif step == 'purge':
+        accounts = purge_connector(svc, as_json)
+    else:
+        drop_connector(svc, as_json)
+    if as_json:
+        print(json.dumps({'ok': True, 'connector': svc, 'step': step, 'accounts': accounts}))
+    else:
+        print(f'{svc}: {step} done')
+
+
+def connector_accounts(auth, svc):
+    return [p for p in sorted(auth['profiles']) if p.startswith(svc + '/')]
+
+
+def close_connector(svc):
+    """Step 1: the connector is marked as being removed and every grant of it goes, in one step (the core's R-live): after
+    this a connect, a set or a re-point of it is refused. Asking again changes nothing. On auth.json (no core) there is no
+    mark: the grants go, and nothing keeps a late connect out."""
+    auth, in_core = load_for_write()
+    if in_core:
+        ans = core_write('people.secretClose', {'service': svc})
+        marked = ans.get('accounts')
+        return [m['profile'] for m in marked if isinstance(m, dict) and 'profile' in m] if isinstance(marked, list) else []
+    for agent, g in list(auth['grants'].items()):
+        if isinstance(g, dict) and svc in g:
+            g.pop(svc)
+            if not g:
+                auth['grants'].pop(agent)
+    save_auth(auth)
+    return connector_accounts(auth, svc)
+
+
+def purge_connector(svc, as_json):
+    """Step 2: each account's OWN Keychain items go (`kith/<profile>` or `kith/<profile>@<inc>`), and nothing else: not
+    another profile's item an account points at, and not an `op:` reference's target, which is a reference and no item.
+    Only after the close: an account that is still live never loses its values. A Keychain that does not let go stops it;
+    run it again."""
+    auth = read_auth()
+    if core_store():   # the view leaves the table out while nothing is closing
+        closed = svc in (auth.get('closing_services') or {})
+    else:   # auth.json has no mark: closed when no agent holds the connector
+        closed = not any(isinstance(g, dict) and svc in g for g in auth['grants'].values())
+    if not closed:
+        jfail(f'{svc} is not being removed: close it first (nothing was deleted)', as_json)
+    accounts = connector_accounts(auth, svc)
+    for profile in accounts:
+        refs = auth['profiles'][profile]
+        for kc, var in own_item_refs(profile, refs) if isinstance(refs, dict) else []:
+            if not keychain_delete(kc, var):
+                jfail(f'the Keychain did not let go of one of the keys of {profile}: run this again', as_json)
+    return accounts
+
+
+def drop_connector(svc, as_json):
+    """Step 3: the accounts' references go (values before references: the purge ran first). Asking again changes nothing."""
+    auth, in_core = load_for_write()
+    if in_core:
+        core_write('people.secretDrop', {'service': svc})
+        return
+    for profile in connector_accounts(auth, svc):
+        auth['profiles'].pop(profile, None)
+    save_auth(auth)
 
 
 def last_used():
@@ -4130,6 +4215,8 @@ def dispatch(cmd, rest):
         cmd_connectors(rest)
     elif cmd == 'accounts':
         cmd_accounts(rest)
+    elif cmd == 'connector':
+        cmd_connector(rest)
     elif cmd == 'mcp-config' and len(rest) == 1:
         cmd_mcp_config(rest[0])
     elif cmd == 'mcp-names' and len(rest) == 1:
