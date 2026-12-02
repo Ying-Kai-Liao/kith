@@ -92,10 +92,11 @@ public enum FeedDemo {
         return [
             ask("ask-1", chat: "otto", ago: 14, data: ["title": "git push origin main", "toolKind": "execute",
                 "options": [option("o1", "Allow once", "allow_once"), option("o2", "Deny", "reject_once")]]),
-            ask("ask-2", chat: "cards:house", ago: 9, data: ["title": "Read ~/Documents/lease.pdf", "toolKind": "read", "approver": "owner",
-                "personName": "Lee", "agent": "house",
-                "options": [option("o1", "Allow once", "allow_once"), option("o2", "Always allow", "allow_always"),
-                            option("o3", "Deny", "reject_once")]]),
+            ask("ask-2", chat: "juno", ago: 9, data: ["card": "account", "agent": "juno",
+                "options": [option("deny", "Not now", "reject_once")],
+                "accounts": [["profile": "notion/kai", "account": "kai", "agents": ["juno"]]],
+                "secret": ["service": "notion", "vars": ["NOTION_TOKEN"], "purpose": "Read the design notes in your library.",
+                           "replaces": false, "state": "pending"]]),
             ask("ask-3", chat: "mira", ago: 5, data: ["card": "key", "agent": "mira", "secret": ["service": "github", "vars": ["GITHUB_TOKEN"]]]),
         ].compactMap { $0 }
     }

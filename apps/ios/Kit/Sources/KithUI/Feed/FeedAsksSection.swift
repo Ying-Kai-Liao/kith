@@ -13,11 +13,19 @@ public struct FeedAskSource: Identifiable {
     let deciding: (String) -> String?
     let respond: (Entry, String?) -> Void
     let decide: (BotGuest, String) -> Void
+    /// This account owns the computer (an invitee's asks are only those the host lets them answer).
+    let isOwner: Bool
+    /// A chat's own entries, for the chat's ring when the host sends no list of asks.
+    let entries: (String) -> [Entry]
+    /// Sends a key (`BotStore.provideSecret`); the demo's does nothing.
+    let provide: (Entry, String?, [String: String]) async throws -> Void
 
     public init(id: ComputerID, hostName: String, feed: FeedStore, bots: @escaping () -> [String: Bot] = { [:] },
                 requests: @escaping () -> [BotGuest] = { [] }, answering: @escaping (String) -> String? = { _ in nil },
                 deciding: @escaping (String) -> String? = { _ in nil }, respond: @escaping (Entry, String?) -> Void,
-                decide: @escaping (BotGuest, String) -> Void = { _, _ in }) {
+                decide: @escaping (BotGuest, String) -> Void = { _, _ in }, isOwner: Bool = true,
+                entries: @escaping (String) -> [Entry] = { _ in [] },
+                provide: @escaping (Entry, String?, [String: String]) async throws -> Void = { _, _, _ in }) {
         self.id = id
         self.hostName = hostName
         self.feed = feed
@@ -27,6 +35,9 @@ public struct FeedAskSource: Identifiable {
         self.deciding = deciding
         self.respond = respond
         self.decide = decide
+        self.isOwner = isOwner
+        self.entries = entries
+        self.provide = provide
     }
 
     public init(store: BotStore) {
@@ -34,24 +45,32 @@ public struct FeedAskSource: Identifiable {
                   requests: { store.botGuests.requests }, answering: { store.answering[$0] },
                   deciding: { store.botGuests.deciding[$0] },
                   respond: { store.respond($0, option: $1, fromFeed: true) },
-                  decide: { bot, option in Task { await store.botGuests.decide(bot, option: option) } })
+                  decide: { bot, option in Task { await store.botGuests.decide(bot, option: option) } },
+                  isOwner: store.isOwner, entries: { store.allEntries($0) },
+                  provide: { try await store.provideSecret($0, account: $1, values: $2) })
     }
 
     var computer: FeedAskComputer {
-        FeedAskComputer(id: id, hostName: hostName, bots: bots(), asks: feed.openAsks, botRequests: requests())
+        FeedAskComputer(id: id, hostName: hostName, bots: bots(), asks: feed.openAsks, botRequests: requests(), isOwner: isOwner)
+    }
+
+    /// One chat's view of the computer: the list's asks plus the chat's own pending ones, so a host without the list
+    /// (or before it was read) still counts what the chat shows.
+    func computer(chat: String) -> FeedAskComputer {
+        var one = computer
+        one.asks = AskQueue.merged(listed: feed.openAsks.filter { $0.botId == chat }, chatEntries: entries(chat), isOwner: isOwner)
+        one.botRequests = []
+        return one
     }
 }
 
 /// What waits on the person, pinned above the Feed's stories, with no header of its own: a question from an agent is a
-/// post tagged "Your turn", the rest a card. One per ask of every owned computer, answered in place with the chat's
-/// own call, so the chat and Crew clear when the entry's event comes back.
+/// post tagged "Your turn", a bot from outside asking to join a card. Permission asks are the story ring's (`AskRing`).
 struct FeedAsksSection: View {
     let sources: [FeedAskSource]
-    /// A key row opens the card where it is: the computer, the chat, the entry.
-    let onOpen: (ComputerID, String, String?) -> Void
 
     var body: some View {
-        let cards = FeedAskCards.cards(computers: sources.map(\.computer))
+        let cards = FeedAskCards.cards(computers: sources.map(\.computer)).filter { $0.botRequest != nil || $0.question != nil }
         if !cards.isEmpty {
             let showsHosts = sources.count > 1
             VStack(alignment: .leading, spacing: 0) {
@@ -78,48 +97,6 @@ struct FeedAsksSection: View {
             }
         } else if let bot = item.botRequest {
             DecisionCard(item.card, tint: .neutral, answering: source.deciding(bot.botId)) { source.decide(bot, $0) }
-        } else if item.opensChat {
-            // Never a field here: the key is typed on the agent's own card in the chat.
-            Button { onOpen(item.computerId, item.chat, item.entry?.id) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "key").foregroundStyle(Palette.muted)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let heading = item.card.heading { Text(heading).kithText(.label).foregroundStyle(Palette.muted) }
-                        Text(item.card.question).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the chat")
-        } else if let entry = item.entry, let limit = entry.data.limit {
-            // An agent at its limit with a run waiting, or a person at theirs: answered here, in its pair.
-            LimitCardView(entry: entry,
-                          tint: .neutral,
-                          answering: source.answering(entry.id), board: true) {
-                source.respond(entry, $0)
-            }
-        } else if let entry = item.entry {
-            // The same pending state as the chat's card: a second tap while one is on its way does nothing.
-            VStack(alignment: .leading, spacing: 0) {
-                DecisionCard(item.inline, tint: .neutral, answering: source.answering(entry.id)) {
-                    source.respond(entry, $0)
-                }
-                if !item.more.isEmpty {
-                    Menu {
-                        ForEach(item.more) { option in Button(option.title) { source.respond(entry, option.id) } }
-                    } label: {
-                        Text("More options").kithText(.secondary).foregroundStyle(Palette.muted)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .disabled(source.answering(entry.id) != nil)
-                }
-            }
         }
     }
 }
