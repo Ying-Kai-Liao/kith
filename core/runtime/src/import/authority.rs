@@ -716,7 +716,7 @@ pub(super) fn clear(conn: &Connection) -> Result<()> {
         "INSERT INTO secret_grant_revs (agent, service, rev) SELECT agent, service, 1 FROM secret_grants GROUP BY agent, service \
          ON CONFLICT(agent, service) DO UPDATE SET rev = rev + 1; \
          DELETE FROM people; DELETE FROM memberships; DELETE FROM presets; DELETE FROM invites; DELETE FROM retired; DELETE FROM agent_access; \
-         DELETE FROM secret_profiles; DELETE FROM secret_vars; DELETE FROM secret_grants; DELETE FROM secret_env; DELETE FROM secret_stale; DELETE FROM secret_closing; \
+         DELETE FROM secret_profiles; DELETE FROM secret_vars; DELETE FROM secret_grants; DELETE FROM secret_env; DELETE FROM secret_stale; DELETE FROM secret_closing; DELETE FROM secret_retired; \
          DELETE FROM authority_settings WHERE key IN ('owner_bots_budget', 'handles_stale', 'helper_since_stale');",
     )?;
     Ok(())

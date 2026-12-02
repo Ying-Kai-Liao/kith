@@ -1131,6 +1131,8 @@ def cmd_connect(args):
                             continue   # the app or another CLI got in first: look again once
                         jfail(why, as_json, code)
         break
+    if in_core and changed:
+        auth, _ = load_for_write()   # the core may have redirected a retired <id>/host to <id>/default: say what it wrote
     row = connector_row(auth, agent, svc, svc in needs(agent))
     if as_json:
         print(json.dumps({'ok': True, 'agent': agent, 'connector': svc, 'changed': changed, 'profile': row['profile'],
@@ -1499,7 +1501,13 @@ def cmd_set_stdin(profile, grant_agent):
     raw = None
     if not isinstance(values, dict) or not values:
         die('refused: stdin must be one JSON object of VAR: value; nothing stored', 2)
-    declared = service(svc, grant_agent).get('secrets', [])
+    spec = service(svc, grant_agent)
+    declared = list(spec.get('secrets', []))
+    if profile == f'{svc}/default' and grant_agent is None:
+        # The connector migration (O5) copies a host connector's values into <id>/default before the file names them in
+        # `secrets` (it writes that only for a migrated row). Only that profile, and never with --grant: a Key card can't.
+        migrating = spec.get('migrating')
+        declared += [n for n in migrating if isinstance(n, str)] if isinstance(migrating, list) else []
     ops = {}
     for var, value in values.items():
         if not (VAR_RE.match(var) and var in declared):

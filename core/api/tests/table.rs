@@ -514,6 +514,10 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
         ),
         ("people secret-drop --service github", "people.secretDrop"),
         ("people secret-reopen github", "people.secretReopen"),
+        (
+            "people secret-repoint github --from github/host --to github/default --to-inc c1",
+            "people.secretRepoint",
+        ),
         ("people link telegram 42 ABC234", "people.link"),
         ("people revision", "people.revision"),
         ("people ledger --person ann", "people.ledger"),
