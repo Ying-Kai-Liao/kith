@@ -370,6 +370,16 @@ impl Shared {
             Ok(list) => self.packages.queue_repair(list),
             Err(e) => log::note(&self.logs, &format!("daemon: folder repair: {e}")),
         }
+        // The agent renames a crash left `moving`: their folders, transcripts, ledger and cost rows follow now.
+        let own = crate::authority::agent_move::AgentMove::new(
+            self.own.clone(),
+            self.own.home.join("kernel"),
+            0,
+        );
+        match self.with_core(|c| crate::authority::agent_move::unfinished(c, &own)) {
+            Ok(list) => self.packages.queue_agent_repair(list),
+            Err(e) => log::note(&self.logs, &format!("daemon: agent rename repair: {e}")),
+        }
     }
 
     /// The secrets master key if the key store holds one, read at most until found and never under the core lock.
@@ -500,6 +510,7 @@ impl Shared {
                     .filter(|m| !m.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                trigger: None,
             };
             let switched = self.authority_switched();
             let mut answer = self.with_core(|c| {
@@ -544,6 +555,25 @@ impl Shared {
         if method.starts_with("gate.") {
             let answer =
                 self.with_core(|c| crate::gate::call(c, method, params, &crate::gate::System))?;
+            self.served.fetch_add(1, Ordering::SeqCst);
+            return Ok(answer);
+        }
+        // An agent's rename (P1 of the agent-rename design): a claim transaction over the authority tables and the rows
+        // keyed by the name. The record it leaves is what the folder mover and the host follow.
+        if crate::authority::agents::serves(method) {
+            let (answer, moving) = self.with_packages(method, params, || {
+                self.with_core(|c| {
+                    let (answer, mv) = crate::authority::agents::call(c, method, params)?;
+                    // The disk work follows the commit once the lock is let go. Queued here, so the order of the moves is
+                    // the order of the commits.
+                    Ok((answer, mv.map(|mv| self.packages.queue_agent_move(mv))))
+                })
+            })?;
+            // The lock is let go: this caller waits for the disk work, but not for ever.
+            let answer = match moving {
+                Some(wait) => wait.finish(answer, crate::packages::MOVE_WAIT),
+                None => answer,
+            };
             self.served.fetch_add(1, Ordering::SeqCst);
             return Ok(answer);
         }
@@ -987,6 +1017,16 @@ fn run(shared: &Arc<Shared>, paths: &Paths, layout: &Layout, cfg: &Config) {
         let logs = shared.logs.clone();
         shared.packages.set_log(Arc::new(move |n| {
             log::note(&logs, &format!("daemon: folders: {n}"));
+        }));
+        // The mover's way to the core for the rows of an agent's rename (a weak hold: the cache lives inside `Shared`).
+        let weak = Arc::downgrade(shared);
+        shared.packages.set_door(Arc::new(move |f| {
+            if let Some(s) = weak.upgrade() {
+                let _ = s.with_core(|c| {
+                    f(c);
+                    Ok(())
+                });
+            }
         }));
         shared.queue_repairs();
     }

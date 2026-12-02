@@ -29,6 +29,7 @@ mod cli;
 mod clock;
 #[cfg(unix)]
 mod edits;
+mod limits;
 mod listing;
 #[cfg(unix)]
 mod logins;

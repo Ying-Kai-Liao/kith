@@ -500,6 +500,8 @@ pub fn out_marks(machine: &Path, state: &Map, now: f64) -> HashMap<String, Mark>
             );
         }
     }
+    // A guessed rate_limit mark does not outlive a newer usage reading that shows room (a view; the row stays).
+    marks.retain(|k, m| !super::limits::reading_clears(state.get(k), m));
     marks
 }
 

@@ -46,7 +46,9 @@ impl Rig {
             vec![("KITH_AUTH", dir.join("auth.json")), ("KITH_HOME", home.clone()), ("KITH_STATE", dir.join("state"))];
         let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kernel/bin/kith-auth");
         *TEST_BIN.lock().unwrap() = Some(bin.clone());
-        let store = Store::open(&dir.join("t.db")).unwrap();
+        let mut store = Store::open(&dir.join("t.db")).unwrap();
+        // Connector tests must not reach the real Keychain.
+        store.vault = crate::market::vault::memory::open_vault().0;
         let hub = Hub::new(store, "host".into(), Identity::load_or_create(&dir).unwrap(), "token".into(), 0);
         let fake = Arc::new(FakeCloud::default());
         let base = fake_cloud(fake.clone()).await;

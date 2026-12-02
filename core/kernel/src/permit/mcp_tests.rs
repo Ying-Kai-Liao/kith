@@ -117,6 +117,13 @@ fn the_tool_list_follows_the_environment() {
     let mut person = Env::with(&[("KITH_ASK_TOKEN", "t"), ("KITH_ASK_SOCKET", "/s")]);
     person.set("KITH_PERSON", "sam");
     assert!(!names(&person).contains(&"feed_post".to_owned()));
+    // a room person's run (a turn of a group room with people) holds a guest token and is offered it; an invitee's is not
+    let mut room = Env::with(&[("KITH_RUN_TOKEN", "t"), ("KITH_RUN_SOCKET", "/s")]);
+    room.set("KITH_PERSON", "room-grp1-9");
+    assert!(names(&room).contains(&"feed_post".to_owned()));
+    let mut invitee = Env::with(&[("KITH_RUN_TOKEN", "t"), ("KITH_RUN_SOCKET", "/s")]);
+    invitee.set("KITH_PERSON", "sam");
+    assert!(!names(&invitee).contains(&"feed_post".to_owned()));
     // a token with no socket is no way to ask
     assert_eq!(names(&Env::with(&[("KITH_ASK_TOKEN", "t")])).len(), 3);
     assert_eq!(

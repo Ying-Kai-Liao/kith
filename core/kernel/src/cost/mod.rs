@@ -19,6 +19,7 @@
 mod clock;
 mod ledger;
 pub(crate) mod pyfmt;
+mod rekey;
 mod reports;
 mod tag;
 #[cfg(test)]
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 pub use clock::Now;
 pub use ledger::price;
+pub use rekey::rekey_agent;
 
 /// `kith-cost --help` and the text it dies with on a line it does not know.
 const USAGE: &str = include_str!("usage.txt");

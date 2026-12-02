@@ -23,7 +23,7 @@ fn store() -> Store {
 }
 
 fn put(s: &Store, id: &str, lane: &Lane, kind: EntryKind, data: Value, at: i64, hint: Option<&str>) -> Entry {
-    s.insert_entry_stamped(id, lane, kind, 1, &data, at, None, hint).unwrap().0
+    s.insert_entry_stamped(id, lane, kind, 1, &data, at, None, hint, false).unwrap().0
 }
 
 fn says(who: &str, text: &str) -> Value {

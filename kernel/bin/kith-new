@@ -43,6 +43,7 @@ if [[ -n $instr_from ]]; then
 fi
 [[ $name =~ ^[a-z][a-z0-9-]{1,30}$ ]] || fail 2 "name must be lowercase letters, digits, dashes (got '$name')"
 [[ $name != kith ]] || fail 2 "an agent can't be called 'kith' (it is the command's own name)"
+[[ $name != rename ]] || fail 2 "an agent can't be called 'rename' (kith rename is a command)"
 [[ -n $desc && $desc != *": "* ]] || fail 2 "give a one-line description without ': ' in it"
 eval "$(python3 "$KITH/lib/kith_paths.py" --sh)"   # KITH_HOME, KITH_STATE, KITH_AGENTS
 agents=$KITH_AGENTS

@@ -2,8 +2,8 @@
 """A fake ACP agent for tests: speaks initialize, session/new, session/set_model, session/set_mode, session/prompt over
 stdio.
 
-FAKE_ACP_MODE   ok (default) | signin (session/new says authentication required) | depleted (the prompt fails with a
-                usage limit) | hang (the prompt is never answered) | crash (exits during the prompt, saying why on stderr; with FAKE_ACP_COST it first
+FAKE_ACP_MODE   ok (default) | signin (session/new says authentication required) | depleted (a rejected rate limit, then the prompt fails with
+                rate_limit) | throttled (the prompt fails with rate_limit and no rejection) | hang (the prompt is never answered) | crash (exits during the prompt, saying why on stderr; with FAKE_ACP_COST it first
                 reports that cost in a usage_update) | answer-exit (answers, then exits at once)
 FAKE_ACP_ANSWER  the answer, instead of echoing the task
 FAKE_ACP_DIRS   set: initialize says the agent takes session additionalDirectories
@@ -95,9 +95,15 @@ for line in sys.stdin:
             sys.stderr.write('fake agent: out of memory\n')
             sys.stderr.flush()
             sys.exit(3)
-        elif mode == 'depleted':
+        elif mode in ('depleted', 'throttled'):
+            if mode == 'depleted':
+                # The adapter's rate_limit_event arrives as a usage_update before the failed prompt.
+                send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {
+                    'sessionId': params.get('sessionId'),
+                    'update': {'sessionUpdate': 'usage_update', 'used': 1, 'size': 2,
+                               '_meta': {'_claude/rateLimit': {'status': 'rejected', 'resetsAt': 1790000000}}}}})
             reply(id, error={'code': -32603, 'message': 'Internal error',
-                             'data': {'errorKind': 'rate_limit', 'resetsAt': 1790000000}})
+                             'data': {'errorKind': 'rate_limit'}})
         elif os.environ.get('FAKE_ACP_ASK'):
             ask = json.loads(os.environ['FAKE_ACP_ASK'])
             if ask.get('call'):

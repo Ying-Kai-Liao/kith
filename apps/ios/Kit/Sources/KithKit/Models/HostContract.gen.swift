@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "b7956a8c6167ea43370c391cd99f9807f61c85afc7d0acff675fab7984b2a8b3"
+    public static let sha256 = "5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de"
 }
 
 extension HostContract {
@@ -324,6 +324,17 @@ extension HostContract {
         }
     }
 
+    /// A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client.
+    public struct SendFrom: Codable, Hashable, Sendable {
+        public var botId: String
+        public var rootId: String
+
+        public init(botId: String, rootId: String) {
+            self.botId = botId
+            self.rootId = rootId
+        }
+    }
+
     /// Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile.
     public struct StoreHealth: Codable, Hashable, Sendable {
         public var writable: Bool
@@ -589,8 +600,9 @@ extension HostContract {
         public var createdAt: Int64
         public var updatedAt: Int64
         public var topicId: String?
+        public var aside: Bool?
 
-        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil) {
+        public init(id: String, seq: Int64, botId: String, threadId: String? = nil, rev: Int64, kind: EntryKind, turn: Int64, data: JSONValue, createdAt: Int64, updatedAt: Int64, topicId: String? = nil, aside: Bool? = nil) {
             self.id = id
             self.seq = seq
             self.botId = botId
@@ -602,6 +614,7 @@ extension HostContract {
             self.createdAt = createdAt
             self.updatedAt = updatedAt
             self.topicId = topicId
+            self.aside = aside
         }
     }
 
@@ -2141,6 +2154,7 @@ extension HostContract {
         public var attachments: [String]?
         public var pasted: [String]?
         public var newTask: Bool?
+        public var from: SendFrom?
         public var via: MessageVia?
         public var project: String?
         public var folder: String?
@@ -2150,7 +2164,7 @@ extension HostContract {
         public var engine: String?
         public var engineModel: String?
 
-        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
+        public init(botId: String, text: String, clientNonce: String? = nil, threadId: String? = nil, attachments: [String]? = nil, pasted: [String]? = nil, newTask: Bool? = nil, from: SendFrom? = nil, via: MessageVia? = nil, project: String? = nil, folder: String? = nil, clear: Bool? = nil, budget: Int64? = nil, stay: Int64? = nil, engine: String? = nil, engineModel: String? = nil) {
             self.botId = botId
             self.text = text
             self.clientNonce = clientNonce
@@ -2158,6 +2172,7 @@ extension HostContract {
             self.attachments = attachments
             self.pasted = pasted
             self.newTask = newTask
+            self.from = from
             self.via = via
             self.project = project
             self.folder = folder
@@ -3098,6 +3113,7 @@ extension HostContract {
         let d = JSONDecoder()
         switch name {
         case "Empty": _ = try d.decode(Empty.self, from: data)
+        case "SendFrom": _ = try d.decode(SendFrom.self, from: data)
         case "StoreHealth": _ = try d.decode(StoreHealth.self, from: data)
         case "GrantedAgent": _ = try d.decode(GrantedAgent.self, from: data)
         case "Hello": _ = try d.decode(Hello.self, from: data)

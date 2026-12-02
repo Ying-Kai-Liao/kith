@@ -378,6 +378,10 @@ pub struct Entry {
     /// The work item the entry belongs to; `None` is plain chat. Set when the entry is written, never changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic_id: Option<String>,
+    /// The line is not Kai <-> the agent (an ask, a brief, a routine run, what happens in a room): the owner's main chat,
+    /// its unread and its preview leave it out. Set when written (`store::aside`), only in the owner's agent chats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aside: bool,
 }
 
 /// The one test for "a person wrote this" (rule C1 of the agent-conversations plan): an entry of kind `user` without a
@@ -420,6 +424,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             topic_id: None,
+            aside: false,
         }
     }
 

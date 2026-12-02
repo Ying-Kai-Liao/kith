@@ -118,6 +118,14 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// `expand_keep(text, keep)` of an argument; anything that is no string stays as it is.
+    pub fn expand_keep(&self, v: &Value, keep: &[String]) -> Value {
+        match v {
+            Value::String(s) => Value::String(expand_keep(&self.env, s, keep)),
+            other => other.clone(),
+        }
+    }
+
     /// `settings(auth, agent, svc)`: the service's env with this agent's own overrides on top. `$KITH_AGENT` in a value is this
     /// agent, `$KITH_BROWSER` and `$KITH_BROWSER_PROFILE` its browser profile. A browser service that can't drive the profile's
     /// browser is a refusal. Like the Python it edits the environment: later reads of `$VAR` see it.
@@ -228,6 +236,17 @@ pub(super) fn expanduser(env: &Env, s: &str) -> String {
     } else {
         joined
     }
+}
+
+/// `expand_keep`: `~` and `$VAR` as [`expandvars`] does, except that a variable named in `keep` stays as written (a secret
+/// never lands in a config).
+pub(super) fn expand_keep(env: &Env, s: &str, keep: &[String]) -> String {
+    let hidden: Env = env
+        .iter()
+        .filter(|(k, _)| !keep.contains(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    expandvars(&hidden, &expanduser(env, s))
 }
 
 /// `os.path.expandvars`: `$name` and `${name}` that name a variable; one that does not stays as it is.

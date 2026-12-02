@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = 'b7956a8c6167ea43370c391cd99f9807f61c85afc7d0acff675fab7984b2a8b3'
+export const CONTRACT_SHA256 = '5414811e97ffe20abc17081277f65e9a36b31c2afec7a1bb4c84c66d18f953de'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -128,6 +128,12 @@ function known<T extends string, U extends string>(values: readonly T[], raw: un
 
 /** An answer with nothing in it. */
 export type Empty = Record<string, never>
+
+/** A thread the room shows, named by its chat and root: where the owner's message in a room comes from. The host takes the topic from it, never from the client. */
+export interface SendFrom {
+  botId: string
+  rootId: string
+}
 
 /** Whether the host can save: writable is false while the disk is full or read-only; entries wait in memory meanwhile. */
 export interface StoreHealth {
@@ -272,6 +278,7 @@ export interface Entry {
   createdAt: number
   updatedAt: number
   topicId?: string | null
+  aside?: boolean | null
 }
 
 /** A page of a chat or a thread. folder is where it works on this computer: the owner's alone. conversation is the room conversation of that lane (the chat's main lane, or the thread) that was opened last, so a reconnecting app can draw the live line; null when the lane never had one. A host from before it leaves the field out. */
@@ -1093,6 +1100,7 @@ export interface SendParams {
   attachments?: string[] | null
   pasted?: string[] | null
   newTask?: boolean | null
+  from?: SendFrom | null
   via?: MessageVia | null
   project?: string | null
   folder?: string | null
@@ -1548,6 +1556,7 @@ export type PeopleParams = Record<string, never>
 
 export interface Types {
   Empty: Empty
+  SendFrom: SendFrom
   StoreHealth: StoreHealth
   GrantedAgent: GrantedAgent
   Hello: Hello
@@ -2066,6 +2075,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   },
   types: {
     Empty: { fields: {} },
+    SendFrom: { fields: { botId: 'string', rootId: 'string' } },
     StoreHealth: { fields: { writable: 'bool', unsaved: 'int', dropped: 'int', error: 'string?' }, mayOmit: ['error'] },
     GrantedAgent: { fields: { agent: 'string', name: 'string?', role: 'AgentRole' } },
     Hello: { fields: { hostId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string', name: 'string', version: 'string', protocol: 'int', minProtocol: 'int', os: 'string', rev: 'int', store: 'StoreHealth', grantedAgents: '[GrantedAgent]?', cloud: 'string?', device: 'Device?', home: 'string?', backends: 'json?', screen: 'json?', analytics: 'json?', urls: 'json?', cli: 'json?', nativeBots: 'int?', wakeRunner: 'bool?' }, mayOmit: ['grantedAgents', 'cloud', 'device', 'home', 'backends', 'screen', 'analytics', 'urls', 'cli', 'nativeBots', 'wakeRunner'] },
@@ -2075,7 +2085,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotGuestRef: { fields: { botId: 'string', name: 'string', provider: 'BotProvider', ownerPerson: 'string?', ownerName: 'string?' } },
     Bot: { fields: { id: 'string', kind: 'BotKind', members: '[string]', labels: '[string]?', name: 'string', description: 'string', avatarColor: 'string', avatarShape: 'string', avatarSource: 'string', backend: 'string', command: 'string?', cwd: 'string?', permission: 'Permission', model: 'string?', modelOptions: '{string}', fastMode: 'bool', pinned: 'bool', position: 'int', hidden: 'bool', notify: 'bool?', connectors: '[string]', skills: '[string]', computer: 'bool', sharedMemory: 'bool?', harnessMemory: 'bool?', rowShowsSummary: 'bool', autoName: 'bool', tasks: 'bool?', hqAgent: 'string?', builtin: 'bool?', needsKithAgent: 'bool?', project: 'string?', person: 'string?', createdAt: 'int', managedWorkspace: 'bool', folder: 'json?', memoryRev: 'int?', workingLanes: '[WorkingLane]', rev: 'int', deleted: 'bool', status: 'BotStatus', activity: 'string', startedAt: 'int?', workingChat: 'string?', workingThread: 'string?', fastModeSupport: 'string', fastModeIssue: 'string?', unread: 'int', lastMessage: 'string?', lastSummary: 'string?', lastAt: 'int', botGuest: 'BotGuestRef?' }, mayOmit: ['labels', 'command', 'cwd', 'folder', 'sharedMemory', 'memoryRev', 'tasks', 'hqAgent', 'builtin', 'needsKithAgent', 'project', 'person', 'botGuest'] },
     BotAnswer: { fields: { bot: 'Bot' } },
-    Entry: { fields: { id: 'string', seq: 'int', botId: 'string', threadId: 'string?', rev: 'int', kind: 'EntryKind', turn: 'int', data: 'json', createdAt: 'int', updatedAt: 'int', topicId: 'string?' }, mayOmit: ['topicId'] },
+    Entry: { fields: { id: 'string', seq: 'int', botId: 'string', threadId: 'string?', rev: 'int', kind: 'EntryKind', turn: 'int', data: 'json', createdAt: 'int', updatedAt: 'int', topicId: 'string?', aside: 'bool?' }, mayOmit: ['topicId', 'aside'] },
     Entries: { fields: { entries: '[Entry]', folder: 'json?', conversation: 'RoomConversation?' }, mayOmit: ['folder', 'conversation'] },
     RoomConversation: { fields: { conversation: 'string', chat: 'string', lane: 'string?', budget: 'int', left: 'int', state: 'RoomConversationState', endedWhy: 'RoomConversationEnd?', current: 'RoomSpeaker?', waitUntil: 'int?', opening: 'string?' } },
     RoomSpeaker: { fields: { id: 'string', kind: 'RoomSpeakerKind', name: 'string' } },
@@ -2177,7 +2187,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
     StartChatParams: { fields: { agent: 'string' } },
-    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
+    SendParams: { fields: { botId: 'string', text: 'string', clientNonce: 'string?', threadId: 'string?', attachments: '[string]?', pasted: '[string]?', newTask: 'bool?', from: 'SendFrom?', via: 'MessageVia?', project: 'string?', folder: 'string?', clear: 'bool?', budget: 'int?', stay: 'int?', engine: 'string?', engineModel: 'string?' } },
     ThreadParams: { fields: { botId: 'string', rootId: 'string' } },
     HistoryParams: { fields: { botId: 'string', beforeSeq: 'int?', limit: 'int?' } },
     NewSessionParams: { fields: { botId: 'string' } },

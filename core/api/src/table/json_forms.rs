@@ -117,6 +117,11 @@ pub(super) const ROWS: &[Method] = &[
                 "[string]",
                 "A room person's run: the people the turn is for. The token's audience is the room cut to what every one of them may see; a revoked member ends the token.",
             ),
+            caller(
+                "trigger",
+                "string",
+                "A room person's run: the id of the room's message the turn answers. A Feed post the run makes points at it. Fixed here, never taken from a request.",
+            ),
         ],
         "json",
         &["kernel", "core-run", "mint"],

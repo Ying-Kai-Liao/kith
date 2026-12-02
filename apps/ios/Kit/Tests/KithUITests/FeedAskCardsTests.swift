@@ -111,3 +111,28 @@ private func computer(_ id: String = "mac", bots: [Bot] = [], asks: [Entry]) -> 
     #expect(FeedAskCards.waitingCount(in: entries) == 2)
     #expect(FeedAskCards.waitingCount(in: []) == 0)
 }
+
+@Test func anAgentsQuestionShowsItsOwnAnswersAndAPermissionKeepsItsCard() throws {
+    let question = permission("q", chat: "demo") {
+        $0.toolName = "AskUserQuestion"
+        $0.agent = "video"
+        $0.title = "Subtitles: Chinese only, or Chinese and English?"
+        $0.options = [PermissionOption(optionId: "zh", name: "中文", kind: "allow_once"),
+                      PermissionOption(optionId: "both", name: "中文 + English", kind: "reject_once")]
+    }
+    let cards = FeedAskCards.cards(computers: [computer(bots: [try bot("video", name: "Video")], asks: [question, permission("p", chat: "x", at: 2000)])])
+    let asked = try #require(cards.first { $0.entry?.id == "q" }?.question)
+    #expect(asked.agent == "Video")
+    #expect(asked.title == "Subtitles: Chinese only, or Chinese and English?")
+    #expect(asked.options.map(\.title) == ["中文", "中文 + English"])
+    #expect(asked.options.map(\.role) == [.primary, .normal])
+    #expect(cards.first { $0.entry?.id == "p" }?.question == nil)
+}
+
+@Test func aQuestionNeedsTheToolNameAndItsOwnOptions() {
+    // An older host sends no tool name; a question with one option has nothing to choose between.
+    #expect(!FeedAskCards.isQuestion(permission("a", chat: "x")))
+    #expect(!FeedAskCards.isQuestion(permission("b", chat: "x") { $0.toolName = "AskUserQuestion"; $0.options = [PermissionOption(optionId: "y", name: "Yes", kind: "allow_once")] }))
+    #expect(FeedAskCards.isQuestion(permission("c", chat: "x") { $0.toolName = "AskUserQuestion"; $0.options = [PermissionOption(optionId: "y", name: "Yes", kind: "allow_once"), PermissionOption(optionId: "n", name: "No", kind: "reject_once")] }))
+    #expect(!FeedAskCards.isQuestion(permission("d", chat: "x") { $0.toolName = "Bash" }))
+}

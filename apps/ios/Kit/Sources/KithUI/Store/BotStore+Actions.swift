@@ -204,7 +204,7 @@ extension BotStore {
                 // The card's own update follows on the events stream; hold the spinner until then.
                 try? await Task.sleep(for: .seconds(2))
             } catch {
-                if fromFeed {
+                if fromFeed, isOwner {
                     await feed.loadAsks()
                     if feed.asks[entry.id] != nil { lastError = error.localizedDescription }
                 } else {
