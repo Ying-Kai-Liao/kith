@@ -1302,6 +1302,15 @@ pub fn plan_in(
     } else {
         None
     };
+    // The non-secret env of the services this agent opted into (`env_from`), for an engine whose sandbox can't ask the core.
+    // Owner runs only; a name already set stays as it is.
+    if p_owner {
+        let mut sctx = secrets::Ctx::from_process(kernel);
+        sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
+        let made = secrets::service_env(&sctx, &env, agent);
+        made.notes.iter().for_each(|n| say(n));
+        secrets::apply_service_env(&mut env, made.vars);
+    }
     let merged = mcp::merged(
         p_owner,
         permit_bin.as_deref(),
