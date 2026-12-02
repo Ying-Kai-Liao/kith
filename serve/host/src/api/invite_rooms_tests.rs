@@ -241,7 +241,7 @@ async fn a_room_deleted_before_the_join_is_marked_done_with_no_join() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn an_agent_added_to_the_room_after_the_invite_holds_the_join_until_the_person_has_it() {
+async fn an_agent_added_to_the_room_after_the_invite_does_not_hold_the_join() {
     let r = Rig::new().await;
     flag_on(&r);
     let room = room_of(&r, &["house"]);
@@ -250,8 +250,12 @@ async fn an_agent_added_to_the_room_after_the_invite_holds_the_join_until_the_pe
     let money = r.owner_bot("money");
     owner(&r, "updateBot", json!({"id": room, "members": [house, money]})).await.unwrap();
     prove(&r, "sam-phone", &invite, &token).await;
-    assert!(people(&r, &room).is_empty(), "rule 5: not granted every agent in the room");
-    assert!(!r.hub.store.invite_room_done(&invite, &room), "the part waits");
+    assert_eq!(
+        people(&r, &room),
+        vec!["sam".to_owned()],
+        "one agent of the room is enough; money is met as its reader"
+    );
+    assert!(r.hub.store.invite_room_done(&invite, &room));
     owner(&r, "setPersonAccess", json!({"personId": "sam", "agents": {"house": "member", "money": "member"}}))
         .await
         .unwrap();

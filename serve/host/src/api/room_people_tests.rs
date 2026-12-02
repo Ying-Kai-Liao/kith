@@ -108,17 +108,21 @@ async fn an_add_and_a_remove_each_take_one_gen_and_a_re_add_opens_a_new_stay() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_person_not_granted_every_agent_of_the_room_is_refused_and_so_is_the_owner() {
+async fn a_person_not_granted_any_agent_of_the_room_is_refused_and_so_is_the_owner() {
     let r = Rig::new().await;
     flag_on(&r);
     sam_with(&r, json!({"house": "member"})).await;
+    let none = room_of(&r, &["money"]);
+    let e = add(&r, &none, "sam").await.unwrap_err();
+    assert!(format!("{e:#}").contains("isn't granted any agent"), "{e:#}");
+    // One agent of the room is enough: the other is met in the room as its reader.
     let both = room_of(&r, &["house", "money"]);
-    let e = add(&r, &both, "sam").await.unwrap_err();
-    assert!(format!("{e:#}").contains("isn't granted money"), "{e:#}");
+    add(&r, &both, "sam").await.unwrap();
+    remove(&r, &both, "sam").await.unwrap();
     for who in ["kai", "owner", "", "room-abc", "nobody"] {
         assert!(add(&r, &both, who).await.is_err(), "{who:?} must not become a room person");
     }
-    assert!(r.hub.store.room_stays(&both).is_empty(), "nothing was written");
+    assert!(r.hub.store.room_stays(&none).is_empty(), "nothing was written");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -169,7 +173,7 @@ async fn a_room_takes_people_only_with_kith_agents_in_it() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn an_agent_joins_a_room_with_people_only_when_every_person_has_it() {
+async fn an_agent_may_join_a_room_with_people_that_one_of_them_lacks() {
     let r = Rig::new().await;
     flag_on(&r);
     sam_with(&r, json!({"house": "member"})).await;
@@ -178,9 +182,10 @@ async fn an_agent_joins_a_room_with_people_only_when_every_person_has_it() {
     let house_bot = r.hub.store.bot(&room).unwrap().unwrap().config.members[0].clone();
     add(&r, &room, "sam").await.unwrap();
 
-    let e = call(&r, "updateBot", json!({"id": room, "members": [house_bot, money]})).await.unwrap_err();
-    assert!(format!("{e:#}").contains("isn't granted money"), "{e:#}");
-    assert_eq!(r.hub.store.bot(&room).unwrap().unwrap().config.members, std::slice::from_ref(&house_bot), "not saved");
+    // Sam lacks money: it joins, and he meets it as its reader (`room_access`).
+    call(&r, "updateBot", json!({"id": room, "members": [house_bot.clone(), money.clone()]})).await.unwrap();
+    assert_eq!(r.hub.store.bot(&room).unwrap().unwrap().config.members.len(), 2);
+    call(&r, "updateBot", json!({"id": room, "members": [house_bot.clone()]})).await.unwrap();
 
     // The same edit through a path that checked nothing is refused too.
     let e = r.hub.update_bot(&json!({"id": room, "members": [house_bot, money]})).unwrap_err();
@@ -219,7 +224,7 @@ async fn a_revoke_writes_no_room_row_and_its_undo_gives_back_exactly_what_was_th
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn room_member_may_needs_an_open_stay_and_every_agent_live() {
+async fn room_member_may_needs_an_open_stay_and_one_agent_live() {
     let r = Rig::new().await;
     flag_on(&r);
     sam_with(&r, json!({"house": "member", "money": "member"})).await;
@@ -229,7 +234,9 @@ async fn room_member_may_needs_an_open_stay_and_every_agent_live() {
     assert!(room_people::room_member_may(&r.hub.store, "sam", &room).await);
     // A grant taken away later closes it for them (the row stays), and putting it back opens it again.
     call(&r, "setPersonAccess", json!({"personId": "sam", "agents": {"house": "member"}})).await.unwrap();
-    assert!(!room_people::room_member_may(&r.hub.store, "sam", &room).await, "lost money");
+    assert!(room_people::room_member_may(&r.hub.store, "sam", &room).await, "lost money, still holds house");
+    call(&r, "setPersonAccess", json!({"personId": "sam", "agents": {}})).await.unwrap();
+    assert!(!room_people::room_member_may(&r.hub.store, "sam", &room).await, "lost every agent");
     assert_eq!(r.hub.store.room_open_people(&room), ["sam"], "the stay itself is untouched");
     call(&r, "setPersonAccess", json!({"personId": "sam", "agents": {"house": "member", "money": "member"}}))
         .await

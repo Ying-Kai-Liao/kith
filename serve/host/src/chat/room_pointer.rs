@@ -24,13 +24,11 @@ pub const NOTICE: &str = "roomCardWaiting";
 /// The rows of a room's `entries` a person may be shown on a read: messages, and the pointer of a card still open.
 pub const SEEN_ROWS_SQL: &str = "(kind IN ('user', 'agent')
     OR (kind = 'notice' AND json_extract(entries.data, '$.notice') = 'roomCardWaiting'
-        AND EXISTS (SELECT 1 FROM cards WHERE cards.entry_id = json_extract(entries.data, '$.card')
-                    AND cards.state IN ('pending', 'live', 'parked'))
-        -- a hold has no card row: its entry is the card, open while it is pending
-        OR (kind = 'notice' AND json_extract(entries.data, '$.notice') = 'roomCardWaiting'
-            AND EXISTS (SELECT 1 FROM entries h WHERE h.id = json_extract(entries.data, '$.card')
+        AND (EXISTS (SELECT 1 FROM cards WHERE cards.entry_id = json_extract(entries.data, '$.card')
+                     AND cards.state IN ('pending', 'live', 'parked'))
+             OR EXISTS (SELECT 1 FROM entries h WHERE h.id = json_extract(entries.data, '$.card')
                         AND json_extract(h.data, '$.roomAllow') IS NOT NULL
-                        AND json_extract(h.data, '$.status') = 'pending')))";
+                        AND json_extract(h.data, '$.status') = 'pending'))))";
 
 /// Whether the entry of `kind` with `data` is a pointer.
 pub fn is_pointer(kind: &str, data: &Value) -> bool {
