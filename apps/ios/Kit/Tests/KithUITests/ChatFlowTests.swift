@@ -185,7 +185,7 @@ private func ask(_ status: String, selected: String? = nil, title: String = "npm
 
 // MARK: topic dividers
 
-@Test func aDividerPrecedesATopicAndCarriesTheDateOnlyWithoutADaySeparator() {
+@Test func aDividerCarriesNoDateAndNeedsNoSeparatorOfItsOwnOnTheSameDay() {
     var root = entry(2, "user", "plan", prompter: own)
     root.data.topic = EntryTopic(id: "t", title: "Trip", untilAt: 3000)
     let built = ChatItem.build([entry(1, "agent", "before"), root, entry(3, "agent", "in topic")], groupingExchanges: true)
@@ -195,28 +195,53 @@ private func ask(_ status: String, selected: String? = nil, title: String = "npm
         case .separator: "sep"
         case .entry: "entry"
         case .topic: "topic"
-        case let .subject(_, dated): dated ? "subject+date" : "subject"
+        case .subject: "subject"
         default: "other"
         }
     }
-    #expect(kinds == ["sep", "entry", "subject+date", "topic"])
+    #expect(kinds == ["sep", "entry", "subject", "topic"])
 }
 
-@Test func aDividerOmitsTheDateRightBelowASeparator() {
-    var root = entry(2, "user", "plan", prompter: own)
-    root.data.topic = EntryTopic(id: "t", title: "Trip", untilAt: 3000)
-    // More than an hour after the first message: the topic gets a time separator above it.
-    root.createdAt = 7_300_000
-    root.updatedAt = 7_300_000
-    let divided = TopicDivider.insert(into: ChatItem.build([entry(1, "agent", "before"), root], groupingExchanges: true))
-    guard let at = divided.firstIndex(where: { if case .subject = $0.kind { true } else { false } }),
-          case let .subject(_, dated) = divided[at].kind else { Issue.record("no divider"); return }
-    #expect(!dated)
-    if case .separator = divided[at - 1].kind {} else { Issue.record("no separator above") }
+private func at(_ e: Entry, _ date: Date) -> Entry {
+    var e = e
+    e.createdAt = Int64(date.timeIntervalSince1970 * 1000)
+    e.updatedAt = e.createdAt
+    return e
+}
+
+private func flow(_ items: [ChatItem]) -> [String] {
+    items.map { item in
+        switch item.kind {
+        case .separator: "sep"
+        case let .entry(e, _): e.id
+        case .topicDivider: "divider"
+        default: "other"
+        }
+    }
+}
+
+@Test func aTopicChangeOnTheSameDayIsADividerWithoutASeparator() {
+    let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 86_400 * 300))!
+    let entries = [at(topical(entry(1, "agent", "a"), "a"), noon), at(topical(entry(2, "agent", "b"), "b"), noon.addingTimeInterval(600))]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { $0 })
+    #expect(flow(divided) == ["sep", "divider", "e1", "divider", "e2"])
+}
+
+@Test func aTopicChangeAcrossADayGetsASeparatorThenTheDivider() {
+    // Twenty minutes apart, across midnight: the chat's own hour rule adds no separator, the day change does.
+    let late = Calendar.current.date(bySettingHour: 23, minute: 50, second: 0, of: Date(timeIntervalSince1970: 86_400 * 300))!
+    let entries = [at(topical(entry(1, "agent", "a"), "a"), late), at(topical(entry(2, "agent", "b"), "b"), late.addingTimeInterval(1200))]
+    let divided = TopicDivider.insert(into: ChatItem.build(entries, groupingExchanges: true), titles: { $0 })
+    #expect(flow(divided) == ["sep", "divider", "e1", "sep", "divider", "e2"])
+}
+
+@Test func anAgentToAgentExchangeTheHostFilesAsideNeverShowsInTheMainChat() {
+    let items = ChatItem.build(MainChat.visible([entry(1, "user", "hi", prompter: own), aside(exchange(2))]), groupingExchanges: true)
+    #expect(!items.contains { if case .exchanges = $0.kind { true } else { false } })
 }
 
 private func dividers(_ items: [ChatItem]) -> [String] {
-    items.compactMap { if case let .topicDivider(topic, title, _, _) = $0.kind { "\(topic):\(title)" } else { nil } }
+    items.compactMap { if case let .topicDivider(topic, title) = $0.kind { "\(topic):\(title)" } else { nil } }
 }
 
 @Test func aDividerStandsWhereTheFlowGoesIntoAnotherHostTopic() {

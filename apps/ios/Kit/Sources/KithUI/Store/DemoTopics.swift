@@ -55,6 +55,8 @@ public enum DemoTopics {
             WorkTopic(id: ask, kind: .thread, title: "Is 0.85 safe for the crop?", project: WorkProject(id: "kith", name: "kith"), agents: ["designer"],
                       msgCount: 2, updatedAt: now - 30 * minute),
             WorkTopic(id: "tt-board", title: "Board waits", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"], msgCount: 5, updatedAt: now - 20 * minute),
+            WorkTopic(id: "tt-long", title: "Codex one-shots get their MCP config from the wrong place", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"],
+                      msgCount: 2, updatedAt: now - 2000 * minute),
             WorkTopic(id: "tt-swap", title: "Swap on the mini", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"], msgCount: 3, updatedAt: now - 50 * minute),
         ]
         store.work.apply(WorkAnswer(sections: [.init(project: WorkProject(id: "kith", name: "kith"), topics: topics)], rev: 1))
@@ -80,6 +82,8 @@ public enum DemoTopics {
             let app: [String: Any] = ["kind": "app"]
             let manager: [String: Any] = ["kind": "manager"]
             let list = [
+                // A day back, under a title too long for the divider: the day separator, then the truncated title.
+                entry("m0", 0, chat: id, "agent", ago: 2000, topic: "tt-long", data: said("Codex reads its MCP config from the profile, not the repo.")),
                 entry("m1", 1, chat: id, "user", ago: 300, data: asked("Why did the nightly archive fail?", app)),
                 entry("m2", 2, chat: id, "agent", ago: 298, data: said("The Notion token expired. I renewed it and ran it again.")),
                 entry("m3", 3, chat: id, "user", ago: 120, topic: "tt-aside", aside: true, data: asked("Add a test for the sweep", manager)),

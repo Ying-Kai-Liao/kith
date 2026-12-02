@@ -31,31 +31,56 @@ struct PromptLine: View {
     }
 }
 
-/// Where the flow goes into a topic: its title between hairlines, and the day when no time separator says it.
+/// Where the flow goes into a topic (v52 `f-subj`): its title alone between hairlines; the day is the time separator's
+/// job. ~16pt of air above the hairline and 8pt below it, the title capped at 190pt so both hairlines always show.
 /// Tapping opens the topic.
 struct SubjectDivider: View {
     let title: String
-    let date: Date?
     let open: () -> Void
 
     var body: some View {
-        let day = date.map { " · " + $0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) } ?? ""
         Button(action: open) {
-            HStack(spacing: 10) {
-                Rectangle().fill(Palette.border).frame(height: 1)
-                Text("\(Text(title).fontWeight(.semibold).foregroundStyle(Palette.ink))\(day)")
-                    .kithText(.secondary)
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Rectangle().fill(Palette.border).frame(height: 1)
+            HStack(spacing: 8) {
+                hairline
+                CappedWidth(max: 190) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .layoutPriority(1)
+                hairline
             }
-            .frame(minHeight: 44)
+            // The air is the tap target too: the hit area is the whole row, so it adds no visible space of its own.
+            .padding(.top, 16)
+            .padding(.bottom, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
-        .padding(.top, 8)
         .accessibilityLabel("Topic: \(title)")
         .accessibilityHint("Opens the topic")
+    }
+
+    /// A title hugs its text up to 190pt (a plain `.frame(maxWidth:)` would claim all 190 and push the hairlines away).
+    private struct CappedWidth: Layout {
+        let max: CGFloat
+
+        private func width(_ subviews: Subviews, _ proposal: ProposedViewSize) -> CGFloat {
+            let ideal = subviews[0].sizeThatFits(.unspecified).width
+            return Swift.min(ideal, max, proposal.width ?? .infinity)
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            subviews[0].sizeThatFits(ProposedViewSize(width: width(subviews, proposal), height: proposal.height))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        }
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Palette.border).frame(minWidth: 24, maxWidth: .infinity).frame(height: 1)
     }
 }

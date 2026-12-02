@@ -151,14 +151,12 @@ enum MainChat {
 
 /// The topic divider of v52 (`f-subj`): the topic's title between hairlines, where the flow goes into a topic.
 enum TopicDivider {
-    /// `items` with a divider before each folded topic card; dated unless a time separator sits right above.
+    /// `items` with a divider before each folded topic card. It shows the title only; the day is a time separator's.
     static func insert(into items: [ChatItem]) -> [ChatItem] {
         var out: [ChatItem] = []
         for item in items {
             if case let .topic(group) = item.kind {
-                var dated = true
-                if case .separator? = out.last?.kind { dated = false }
-                out.append(ChatItem(id: "subj-\(group.id)", kind: .subject(group, dated: dated)))
+                out.append(ChatItem(id: "subj-\(group.id)", kind: .subject(group)))
             }
             out.append(item)
         }
@@ -171,21 +169,30 @@ enum TopicDivider {
     static func insert(into items: [ChatItem], titles: (String) -> String?) -> [ChatItem] {
         var out: [ChatItem] = []
         var current: String?
+        var lastDate: Date?
+        let calendar = Calendar.current
         for item in items {
+            if case let .separator(date) = item.kind { lastDate = date }
             if case let .entry(e, _) = item.kind, e.kind == "user" || e.kind == "agent" || e.kind == "permission", let topic = e.topicId {
                 if topic != current, let title = titles(topic), !title.isEmpty {
-                    var dated = true
-                    if case .separator? = out.last?.kind { dated = false }
-                    out.append(ChatItem(id: "topic-\(topic)-\(e.id)", kind: .topicDivider(topicId: topic, title: title, date: e.date, dated: dated)))
+                    // A new day gets its separator above the divider even when the last message was under an hour ago.
+                    if let last = lastDate, !calendar.isDate(last, inSameDayAs: e.date) {
+                        if case .separator? = out.last?.kind {} else {
+                            out.append(ChatItem(id: "sep-topic-\(topic)-\(e.id)", kind: .separator(e.date)))
+                        }
+                    }
+                    out.append(ChatItem(id: "topic-\(topic)-\(e.id)", kind: .topicDivider(topicId: topic, title: title)))
                     // A divider breaks the run: the first message after it shows its face and name again.
                     current = topic
                     if case let .entry(entry, false) = item.kind {
                         out.append(ChatItem(id: item.id, kind: .entry(entry, groupStart: true)))
+                        lastDate = entry.date
                         continue
                     }
                 }
                 current = topic
             }
+            if case let .entry(e, _) = item.kind { lastDate = e.date }
             out.append(item)
         }
         return out

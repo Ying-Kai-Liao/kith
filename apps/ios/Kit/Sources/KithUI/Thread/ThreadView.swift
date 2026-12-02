@@ -178,10 +178,10 @@ public struct ThreadView: View {
             BotMessageRow(group: group) { botChat = BotChatTarget(id: group.peerId) }
         case .topic(let group):
             topicRow(group)
-        case .subject(let group, let dated):
-            SubjectDivider(title: group.topic.title, date: dated ? group.date : nil) { toggleTopic(group.id) }
-        case .topicDivider(let topicId, let title, let date, let dated):
-            SubjectDivider(title: title, date: dated ? date : nil) { room = RoomRoute(topicId: topicId) }
+        case .subject(let group):
+            SubjectDivider(title: group.topic.title) { toggleTopic(group.id) }
+        case .topicDivider(let topicId, let title):
+            SubjectDivider(title: title) { room = RoomRoute(topicId: topicId) }
         case .entry(let e, let groupStart):
             if e.kind == "notice", let id = e.data.routineId {
                 Button {
@@ -394,9 +394,9 @@ struct ChatItem: Identifiable {
         /// Main chat only: a run the owner split off, folded into one card (see `Topics`).
         case topic(TopicGroup)
         /// An agent's own 1:1 chat only: the divider where the flow goes into a topic (see `TopicDivider`).
-        case subject(TopicGroup, dated: Bool)
+        case subject(TopicGroup)
         /// An agent's own 1:1 chat only: the divider where the flow goes into a host topic; a tap opens its room.
-        case topicDivider(topicId: String, title: String, date: Date, dated: Bool)
+        case topicDivider(topicId: String, title: String)
     }
 
     let id: String
