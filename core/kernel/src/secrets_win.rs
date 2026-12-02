@@ -96,6 +96,29 @@ pub fn mcp_config(
     })
 }
 
+/// What the launch exports from the services' `env_from` and what it says on stderr; there is no `env_from` on Windows.
+#[derive(Debug, Default)]
+pub struct ServiceEnv {
+    pub vars: Vec<(String, String)>,
+    pub notes: Vec<String>,
+}
+
+/// No service env on Windows (the shared services themselves are not there yet): the same signature as the Unix build's.
+#[allow(clippy::implicit_hasher)]
+pub fn service_env(_c: &Ctx, _env: &HashMap<String, String>, _agent: &str) -> ServiceEnv {
+    ServiceEnv::default()
+}
+
+/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is.
+#[allow(clippy::implicit_hasher)]
+pub fn apply_service_env(env: &mut HashMap<String, String>, vars: Vec<(String, String)>) {
+    for (k, v) in vars {
+        if env.get(&k).is_none_or(String::is_empty) {
+            env.insert(k, v);
+        }
+    }
+}
+
 /// The account's home folder: `%USERPROFILE%` (an absolute one), or `$HOME` where Git Bash sets it.
 pub(crate) fn os_home() -> Option<PathBuf> {
     let home = crate::paths::process_home();
