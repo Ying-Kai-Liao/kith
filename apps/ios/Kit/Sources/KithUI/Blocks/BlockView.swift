@@ -12,10 +12,15 @@ public struct BlockContext {
     public var onSubmit: ([String: String]) -> Void
     /// "Not now" on a form.
     public var onDismiss: () -> Void
+    /// The stored colour (`kith:coral`) an agent's ask is tinted with. A block's `agent` is the agent's id; a screen that
+    /// knows the agent's chat answers its colour. The default reads `agent` as the colour itself (the gallery's fixtures).
+    public var agentColor: (String?) -> String?
 
     public init(now: Date = .distantPast, loadImage: @escaping (String) -> Image? = { _ in nil },
                 onOpen: @escaping (Blocks.Target) -> Void = { _ in }, onPick: @escaping ([String]) -> Void = { _ in },
-                onSubmit: @escaping ([String: String]) -> Void = { _ in }, onDismiss: @escaping () -> Void = {}) {
+                onSubmit: @escaping ([String: String]) -> Void = { _ in }, onDismiss: @escaping () -> Void = {},
+                agentColor: @escaping (String?) -> String? = { $0 }) {
+        self.agentColor = agentColor
         self.now = now
         self.loadImage = loadImage
         self.onOpen = onOpen
@@ -127,10 +132,12 @@ struct BlockPill: View {
 struct AgentFace: View {
     let agent: String?
     var size: CGFloat
+    /// The agent's stored colour, when the screen knows it; else the face takes the one its id gives.
+    var color: String = ""
 
     var body: some View {
         if let agent, !agent.isEmpty {
-            BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: size, showsBadge: false)
+            BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), color: color, id: agent, size: size, showsBadge: false)
         }
     }
 }
