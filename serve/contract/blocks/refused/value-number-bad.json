@@ -1,0 +1,24 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "number",
+          "value": "two"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[0].value",
+      "code": "BadNumber"
+    }
+  ]
+}

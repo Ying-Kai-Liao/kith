@@ -1,0 +1,13 @@
+{
+  "place": "page",
+  "input": {
+    "type": "text"
+  },
+  "refusals": [
+    {
+      "index": null,
+      "path": "",
+      "code": "NotList"
+    }
+  ]
+}

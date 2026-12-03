@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "topic",
+      "ref": "t",
+      "href": "https://example.com",
+      "label": "L"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "href",
+      "code": "BadHref"
+    }
+  ]
+}

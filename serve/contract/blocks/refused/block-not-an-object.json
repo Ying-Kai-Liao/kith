@@ -1,0 +1,13 @@
+{
+  "place": "page",
+  "input": [
+    "text"
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "WrongType"
+    }
+  ]
+}

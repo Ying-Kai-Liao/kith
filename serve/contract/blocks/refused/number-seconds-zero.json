@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "image",
+      "file": "img_abc_0001",
+      "alt": "a picture",
+      "video": true,
+      "seconds": 0
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "seconds",
+      "code": "BadNumber"
+    }
+  ]
+}

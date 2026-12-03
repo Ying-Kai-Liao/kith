@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "space",
+      "ref": "x",
+      "label": "L"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "to",
+      "code": "BadEnum"
+    }
+  ]
+}

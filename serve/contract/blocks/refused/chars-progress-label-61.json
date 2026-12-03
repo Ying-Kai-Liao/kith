@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "progress",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "done": 1,
+      "total": 2
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "label",
+      "code": "TooLong"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ],
+      "ask": "Grant access?"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "ask",
+      "code": "HostCardWords"
+    }
+  ]
+}

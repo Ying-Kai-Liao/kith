@@ -1,0 +1,23 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "TypeNotHere"
+    }
+  ]
+}

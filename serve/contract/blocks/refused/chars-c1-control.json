@@ -1,0 +1,16 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "a\u0085b"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "md",
+      "code": "BadChars"
+    }
+  ]
+}

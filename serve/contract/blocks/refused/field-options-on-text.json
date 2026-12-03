@@ -1,0 +1,31 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text",
+          "options": [
+            {
+              "label": "Option 0"
+            },
+            {
+              "label": "Option 1"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[0].options",
+      "code": "UnknownField"
+    }
+  ]
+}

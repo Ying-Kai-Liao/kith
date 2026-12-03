@@ -1,0 +1,22 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "trail": "t",
+          "tone": "unknown"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].tone",
+      "code": "BadEnum"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "facts",
+      "items": [
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        },
+        {
+          "label": "L",
+          "value": "v"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items",
+      "code": "TooMany"
+    }
+  ]
+}

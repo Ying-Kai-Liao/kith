@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "topic",
+      "ref": "t",
+      "label": "Always allow"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "label",
+      "code": "HostCardWords"
+    }
+  ]
+}

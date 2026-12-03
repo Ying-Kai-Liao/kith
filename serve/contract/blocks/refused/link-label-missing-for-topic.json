@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "topic",
+      "ref": "t"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "label",
+      "code": "Missing"
+    }
+  ]
+}
