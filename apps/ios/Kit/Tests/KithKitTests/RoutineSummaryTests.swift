@@ -26,9 +26,11 @@ import Testing
 @Test func intervalsOnceAndWebhookReadAsWords() {
     #expect(ScheduleWords.every(7200) == "Every 2 hours")
     #expect(ScheduleWords.every(1800) == "Every 30 minutes")
-    #expect(ScheduleWords.every(90) == nil)
-    var parts = DateComponents(year: 2026, month: 11, day: 7, hour: 9, minute: 0)
+    #expect(ScheduleWords.every(90) == "Every 90 seconds")
+    // A fixed year: the weekday depends on it (7 Nov 2025 is a Friday). once() formats in the device zone.
+    var parts = DateComponents(year: 2025, month: 11, day: 7, hour: 9, minute: 0)
     parts.calendar = Calendar(identifier: .gregorian)
+    parts.timeZone = .current
     #expect(ScheduleWords.once(parts.date!) == "Once · Fri 7 Nov 9:00")
     #expect(ScheduleWords.webhook == "When its webhook is called")
 }

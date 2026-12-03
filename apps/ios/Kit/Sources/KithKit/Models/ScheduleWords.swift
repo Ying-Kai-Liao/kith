@@ -38,10 +38,10 @@ public enum ScheduleWords {
         }
     }
 
-    /// "Every 2 hours", "Every 30 minutes", "Every day"; nil for a number that isn't a whole minute.
+    /// "Every 2 hours", "Every 30 minutes", "Every day", "Every 90 seconds"; the largest unit that divides evenly.
     public static func every(_ seconds: Int64) -> String? {
         guard seconds > 0 else { return nil }
-        for (unit, name) in [(Int64(86_400), "day"), (3_600, "hour"), (60, "minute")] where seconds % unit == 0 {
+        for (unit, name) in [(Int64(86_400), "day"), (3_600, "hour"), (60, "minute"), (1, "second")] where seconds % unit == 0 {
             let n = seconds / unit
             return n == 1 ? "Every \(name)" : "Every \(n) \(name)s"
         }
