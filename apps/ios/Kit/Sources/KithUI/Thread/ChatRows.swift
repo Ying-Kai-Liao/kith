@@ -166,6 +166,8 @@ struct ChatRow: View {
     @ViewBuilder private func permissionBody(tint: AgentTint) -> some View {
         if entry.data.isSecretCard {
             secretCard(tint: tint)
+        } else if RoomInviteLogic.isCard(entry) {
+            RoomInviteCardView(entry: entry, room: chat?.name, answering: model.answering[entry.id]) { model.respond(entry, option: $0) }
         } else if entry.data.limit != nil {
             // An agent at its monthly limit (the owner's message waits under it), or a person at theirs.
             LimitCardView(entry: entry, tint: tint, answering: model.answering[entry.id],

@@ -61,7 +61,7 @@ struct HomeFeedStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["feed", "asks-feed", "asks-sheet", "asks-key"].contains($0) } == true
+        DemoScreens.name.map { ["feed", "asks-feed", "asks-invite", "asks-sheet", "asks-key"].contains($0) } == true
         #else
         false
         #endif

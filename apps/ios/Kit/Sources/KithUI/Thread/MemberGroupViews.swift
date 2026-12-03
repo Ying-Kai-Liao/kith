@@ -47,7 +47,12 @@ struct MemberPointerRow: View {
     var body: some View {
         let room = entry.botId
         let agents = model.groupAgents(room)
-        if let ask = MemberGroupLogic.ask(from: entry) {
+        if RoomInviteLogic.isInvitePointer(entry) {
+            // Her ask (or someone's in the room) to let a person in: a quiet note, no card and never a link.
+            if let note = RoomInviteLogic.note(for: entry, owner: model.groupOwner(room), mine: model.roomInvitesAsked[room] ?? []) {
+                GroupNoteLine(lead: note.lead, emphasis: note.waiting)
+            }
+        } else if let ask = MemberGroupLogic.ask(from: entry) {
             MemberAskCard(ask: ask)
         } else if let note = MemberGroupLogic.note(for: entry, entries: model.chat(room), agents: agents, owner: model.groupOwner(room)) {
             GroupNoteLine(lead: note.lead, emphasis: note.waiting) {

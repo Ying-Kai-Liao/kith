@@ -124,6 +124,9 @@ struct FeedQuestionPost: View {
                 }
                 Text("Your turn").font(KithText.label.font).fontWeight(.semibold).foregroundStyle(Palette.muted)
                 Text(question.title).font(KithText.body.font).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                if let detail = question.detail, !detail.isEmpty {
+                    Text(detail).font(KithText.secondary.font).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 QuestionAnswerButtons(options: question.options, answering: answering, onChoose: onChoose)
             }
         }

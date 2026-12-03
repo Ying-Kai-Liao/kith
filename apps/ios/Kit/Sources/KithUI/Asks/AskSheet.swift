@@ -170,6 +170,10 @@ struct AskSheet: View {
                 AccessCard(entry: entry, agentName: agent, tint: tint, answering: answering) { option in
                     answer(card, source, entry, option: option)
                 }
+            } else if RoomInviteLogic.isCard(entry) {
+                RoomInviteCardView(entry: entry, room: bot?.name, answering: answering) { option in
+                    answer(card, source, entry, option: option)
+                }
             } else if entry.data.limit != nil {
                 LimitCardView(entry: entry, tint: tint, answering: answering, board: true) { option in
                     answer(card, source, entry, option: option)

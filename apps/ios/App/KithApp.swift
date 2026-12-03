@@ -252,11 +252,11 @@ private struct DebugHooks: ViewModifier {
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you": youScreen = screen
                 case "invitee-agent": agentScreen = screen
-                case "invitee-group", "invitee-group-add":
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
                     }
-                    if screen == "invitee-group-add" {
+                    if screen == "invitee-group-add" || screen == "invitee-group-invite" {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
