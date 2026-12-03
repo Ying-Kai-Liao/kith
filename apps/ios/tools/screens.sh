@@ -52,6 +52,8 @@ modes=(
   "demo-asks-chat|-kithDemoScreens asks-chat"
   "demo-asks-work|-kithDemoScreens asks-work"
   "demo-invitee-work|-kithDemoScreens invitee-work"
+  "demo-invitee-work-empty|-kithDemoScreens invitee-work-empty"
+  "demo-invitee-work-unreachable|-kithDemoScreens invitee-work-unreachable"
   "demo-work-bound|-kithDemoScreens work-bound"
   "demo-work-release|-kithDemoScreens work-release"
   "demo-work-release-end|-kithDemoScreens work-release-end"

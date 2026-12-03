@@ -61,6 +61,9 @@ public final class MemberWorkStore {
     }
 
     private func read() async {
+        #if DEBUG
+        if pinned { return }
+        #endif
         guard let host = host() else {
             if topics.isEmpty { phase = .unreachable }
             return
@@ -99,10 +102,20 @@ public final class MemberWorkStore {
     }
 
     #if DEBUG
+    /// A demo's answer stands: the demo computer has no host to read from.
+    @ObservationIgnored private var pinned = false
+
     /// The demo's topics, as the host would have answered.
     public func seed(_ topics: [HostContract.MemberWorkTopic]) {
         self.topics = topics
         phase = .ready
+        pinned = true
+    }
+
+    public func seedUnreachable() {
+        topics = []
+        phase = .unreachable
+        pinned = true
     }
     #endif
 }

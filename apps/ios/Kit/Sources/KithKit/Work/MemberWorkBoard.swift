@@ -44,10 +44,10 @@ public struct MemberWorkInput: Sendable {
 
 /// The pure part of the invited person's Work: wording, order, sections.
 public enum MemberWorkBoard {
-    /// The designer's footer; it names the owner, and says "his" only for Kai.
+    /// The designer's footer; it names the owner when there is one, and never guesses a pronoun.
     public static func footer(owners: [String]) -> String {
-        guard owners.count == 1, let owner = owners.first else { return "Only topics you\u{2019}re part of. Other work stays with its owner." }
-        return "Only topics you\u{2019}re part of. \(owner)\u{2019}s other work stays \(owner == "Kai" ? "his" : "theirs")."
+        guard owners.count == 1, let owner = owners.first else { return "Only topics you\u{2019}re part of. Everything else stays with its owner." }
+        return "Only topics you\u{2019}re part of. Everything else stays \(owner)\u{2019}s."
     }
 
     public static func sourceName(_ open: HostContract.MemberWorkOpen, owner: String, roomNames: [String: String]) -> String {
