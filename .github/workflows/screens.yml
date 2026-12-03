@@ -109,7 +109,9 @@ jobs:
         with:
           name: screens-ios
           pattern: screens-ios-*
-          delete-merged: true
+          # Keep the shard artifacts: a re-run of one shard re-runs this merge and must still see all three.
+          delete-merged: false
+          overwrite: true
           retention-days: 14
           separate-directories: false
       - uses: actions/download-artifact@v4
