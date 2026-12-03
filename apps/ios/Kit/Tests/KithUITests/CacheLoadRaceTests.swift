@@ -40,6 +40,9 @@ private func entryJSON(_ id: String, seq: Int, status: String? = nil, nonce: Str
     await fake.holdSends()
     let store = BotStore(computer: computer, storage: storage) { fake }
     defer { store.retire(); Task { await fake.releaseSends() } }
+    // This store is never connected, so the send waits for a link under the store's patience (20 s of wall clock).
+    // On a stalled runner that ran out: the message turned "failed" and the file got a sixth entry. Waiting, not giving up.
+    store.actionPatienceDuration = .seconds(600)
     // The file is not in yet.
     #expect(!store.cacheLoaded)
     store.send("sent at launch", to: "dex")
