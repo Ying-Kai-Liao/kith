@@ -1353,6 +1353,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
     async fn the_real_kith_auth_lists_and_releases_every_kind_of_row() {
         let r = crate::api::rig::Rig::new().await;
         let held = |row: &str| json!({row: {"composio-gmail": "composio-gmail/host", "github": "github/host"}});
