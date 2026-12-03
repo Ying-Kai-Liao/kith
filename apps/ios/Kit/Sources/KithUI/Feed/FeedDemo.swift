@@ -20,7 +20,8 @@ public final class FeedDemoHost: FeedHost, @unchecked Sendable {
     public func feedRoute(text: String) async throws -> HostContract.FeedRoute {
         throw NSError(domain: "demo", code: 2, userInfo: [NSLocalizedDescriptionKey: "not yet"])
     }
-    public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: FeedDemo.asks(), rev: 100, more: 0) }
+    /// `-kithDemoScreens asks-empty`: nothing waiting, so no ring.
+    public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: DemoScreens.name == "asks-empty" ? [] : FeedDemo.asks(), rev: 100, more: 0) }
     public func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws {}
     public func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
 }
@@ -113,7 +114,8 @@ public enum FeedDemo {
         let asks = FeedAskSource(id: "demo", hostName: "Studio Mac", feed: feed,
                                  bots: { Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) }) }, respond: { entry, _ in
             var closed = entry
-            closed.rev += 1
+            // Above the demo list's rev (100), or the store takes the close for a stale event.
+            closed.rev = max(entry.rev, 100) + 1
             closed.data.status = "answered"
             feed.askEvent(closed)
         })
