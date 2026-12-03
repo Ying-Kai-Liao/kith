@@ -50,12 +50,12 @@ private func houseInfo() throws -> KithInfo {
 @Test func scheduleReadsStatusDatesAndPlainCron() throws {
     let job = try decode(KithSchedule.self, #"{"id":"j","cron":"0 9 * * 1-5","task":"Check bills","paused":true,"last_run":"2026-10-21T09:00:03+11:00","last_status":"running","next_run":null}"#)
     #expect(job.paused && job.isRunning && job.lastRun != nil && job.nextRun == nil)
-    #expect(job.plainCron == "Weekdays at 09:00")
-    #expect(KithSchedule.describe("30 7 * * *") == "Daily at 07:30")
+    #expect(job.plainCron == "Weekdays at 9:00")
+    #expect(KithSchedule.describe("30 7 * * *") == "Every day at 7:30")
     #expect(KithSchedule.describe("*/15 * * * *") == "Every 15 minutes")
-    #expect(KithSchedule.describe("0 * * * *") == "Hourly")
-    #expect(KithSchedule.describe("0 9 1 * *") == "0 9 1 * *")
-    #expect(KithSchedule.describe("nonsense") == "nonsense")
+    #expect(KithSchedule.describe("0 * * * *") == "Every hour")
+    #expect(KithSchedule.describe("0 9 1 * *") == "On the 1st at 9:00")
+    #expect(KithSchedule.describe("nonsense") == "Custom schedule")
 }
 
 @Test func costFormatsTinyAmounts() {
