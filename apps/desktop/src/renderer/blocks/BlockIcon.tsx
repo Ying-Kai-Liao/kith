@@ -33,7 +33,7 @@ const ICONS: Record<Icon, Node> = {
 }
 
 /** UI marks the blocks draw themselves (not a block's `icon` field). */
-const MARKS = { play: L.Play, up: L.ArrowUpRight, check: L.Check, chevron: L.ChevronRight, updown: L.ChevronsUpDown, refresh: L.RotateCw } as const
+const MARKS = { play: L.Play, up: L.ArrowUpRight, check: L.Check, chevron: L.ChevronRight, down: L.ChevronDown, upChevron: L.ChevronUp, updown: L.ChevronsUpDown, refresh: L.RotateCw } as const
 
 export type Mark = keyof typeof MARKS
 

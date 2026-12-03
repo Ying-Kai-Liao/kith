@@ -56,7 +56,7 @@ test('chart numbers are the contract fmt: padded digits, a dot, a sign, prefix a
 
 test('only https hrefs open; an unknown or half-given target never does', () => {
   assert.ok(safeHref('https://claude.ai/x'))
-  for (const bad of ['http://x.com', 'javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'notaurl', '', null, undefined]) assert.equal(safeHref(bad), undefined, String(bad))
+  for (const bad of ['http://x.com', 'javascript:alert(1)', 'data:text/html,hi', 'file:///tmp/x', 'notaurl', '', null, undefined]) assert.equal(safeHref(bad), undefined, String(bad))
   assert.equal(openable({ to: 'url', href: 'http://x.com' }), false)
   assert.equal(openable({ to: 'url', href: 'https://x.com' }), true)
   assert.equal(openable({ to: 'topic', ref: 'a' }), true)
