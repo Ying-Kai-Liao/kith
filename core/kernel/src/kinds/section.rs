@@ -282,6 +282,10 @@ fn refresh(v: Option<&Value>, at: &str, errs: &mut Vec<String>) -> (Refresh, Opt
 fn fresh_for(v: Option<&Value>, at: &str, errs: &mut Vec<String>) -> u64 {
     let Some(v) = v else { return DEFAULT_FRESH_FOR };
     let parsed = v.as_str().and_then(|s| {
+        // Not ASCII: a multi-byte last character would split inside it.
+        if !s.is_ascii() {
+            return None;
+        }
         let (digits, unit) = s.split_at(s.len().checked_sub(1)?);
         let ok = (1..=4).contains(&digits.len())
             && !digits.starts_with('0')

@@ -12,7 +12,7 @@ FILL=$KERNEL/kinds/release/fill/release
 [ -x "$FILL" ] || { echo "FAIL fill/release is not executable"; exit 1; }
 command -v python3 >/dev/null || { echo "FAIL no python3"; exit 1; }
 
-FILL="$FILL" exec python3 -I - <<'EOF'
+FILL="$FILL" SAMPLE="$KERNEL/kinds/release/sample.json" exec python3 -I - <<'EOF'
 import importlib.machinery
 import importlib.util
 import json
@@ -44,6 +44,55 @@ def data(**kw):
     }
     d.update(kw)
     return d
+
+
+TITLES = [
+    "Topic dividers in main chat", "Work lists every topic", "Extensions catalogue is back",
+    "Fix room seat after a rename", "Composio apps connect", "Keys and accounts settings page",
+    "Fix empty key on the keys page", "Block renderers for iOS", "Blocks validator in Rust",
+    "Single-key delete for connectors", "Desktop agent page", "Agent page on iOS",
+    "Permission stories on the ring sheet", "Room member invites",
+]
+
+
+def fixture():
+    """What the shipped sample.json is built from: 14 merged, 2 open and 1 draft, CI passing, two releases."""
+    merged = [pr(1500 + i, t, "2026-12-03T%02d:00:00Z" % (23 - i)) for i, t in enumerate(TITLES)]
+    return {
+        "releases": [
+            {"tagName": "0.1.3", "publishedAt": "2026-11-11T09:00:00Z", "isDraft": False},
+            {"tagName": "0.1.4", "publishedAt": "2026-11-25T09:00:00Z", "isDraft": False},
+        ],
+        "merged": merged,
+        "open": [{"number": 1, "isDraft": False}, {"number": 2, "isDraft": False}, {"number": 3, "isDraft": True}],
+        "runs": [{"status": "completed", "conclusion": "success"}],
+        "counts": {"0.1.4": 22, "0.1.3": 17},
+    }
+
+
+class Sample(unittest.TestCase):
+    def test_sample_json_is_what_the_script_builds(self):
+        built = fill.build(fixture())
+        if os.environ.get("KIND_WRITE_SAMPLE"):  # to regenerate: KIND_WRITE_SAMPLE=1 kernel/tests/kith-kind-release-check
+            with open(os.environ["SAMPLE"], "w") as f:
+                json.dump(built, f, indent=2)
+                f.write("\n")
+        with open(os.environ["SAMPLE"]) as f:
+            self.assertEqual(built, json.load(f))
+
+
+class Truncated(unittest.TestCase):
+    def test_a_list_that_fills_the_limit_is_not_counted_as_a_number(self):
+        many = [pr(n, "Change %d" % n, "2026-12-03T10:00:00Z") for n in range(fill.LIMIT)]
+        out = fill.build(data(merged=many))
+        self.assertEqual(out["glance"], [])  # progress is whole numbers only
+        self.assertEqual([b["type"] for b in out["next"]], ["metric"])
+        self.assertEqual(out["next"][0]["items"][0]["value"], "%d+" % fill.LIMIT)
+        opens = [{"number": n, "isDraft": False} for n in range(fill.LIMIT)]
+        facts = {f["label"]: f["value"] for f in fill.build(data(open=opens))["checks"][0]["items"]}
+        self.assertEqual((facts["Open PRs"], facts["Drafts"]), ("%d+" % fill.LIMIT, "0+"))
+        counts = fill.build(data(counts={"0.1.4": fill.LIMIT}))["released"][0]["items"][0]
+        self.assertEqual(counts["sub"], "%d+ PRs" % fill.LIMIT)
 
 
 class Build(unittest.TestCase):

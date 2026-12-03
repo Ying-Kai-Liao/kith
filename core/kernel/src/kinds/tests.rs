@@ -530,6 +530,10 @@ fn inputs_are_checked() {
     assert!(refused(with(input(json!({"maxChars": 501})))).contains("maxChars"));
     assert!(refused(with(input(json!({"label": ""})))).contains("label"));
     assert!(
+        refused(demo(json!([]), |v| v["inputs"] = json!(["repo"])))
+            .contains("an input is an object")
+    );
+    assert!(
         refused(with(input(
             json!({"default": "not a repo", "pattern": "repo"})
         )))

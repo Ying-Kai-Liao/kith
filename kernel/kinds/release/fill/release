@@ -19,6 +19,7 @@ import sys
 import unicodedata
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+LIMIT = 1000  # every gh list; a list that fills it is cut off, and a count of it is written as "1000+"
 SHOWN = 12  # What's in it: the newest PRs
 RELEASED = 5  # Released: the newest releases
 TITLE_MAX = 80  # Row.title maxChars
@@ -86,9 +87,14 @@ def build(data):
     releases = published(data["releases"])
     last = releases[0]["tagName"] if releases else None
     merged = sorted(data["merged"], key=lambda p: p["mergedAt"], reverse=True)
+    cut_merged = len(merged) >= LIMIT
+    cut_open = len(data["open"]) >= LIMIT
     drafts = sum(1 for p in data["open"] if p.get("isDraft"))
     open_now = len(data["open"]) - drafts
     total = len(merged) + open_now
+    # A cut-off list has no true count: text shows "N+", and a progress block (whole numbers only) is left out.
+    plus = lambda n, cut: ("%d+" % n) if cut else str(n)
+    exact = not (cut_merged or cut_open)
     word, tone = ci_state(data["runs"])
     out = {}
 
@@ -99,21 +105,19 @@ def build(data):
         "total": total,
         "unit": "PRs",
     }
-    out["glance"] = [progress] if total else []
+    out["glance"] = [progress] if total and exact else []
 
     if total:
         ci = {"label": "Main", "value": {"Passing": "Pass", "Failing": "Fail"}.get(word, word)}
         if tone:
             ci["delta"] = "CI passing" if tone == "good" else "CI failing"
             ci["tone"] = tone
-        out["next"] = [
-            progress,
-            {"type": "metric", "items": [
-                {"label": "Merged", "value": str(len(merged))},
-                {"label": "Open", "value": str(open_now)},
-                ci,
-            ]},
-        ]
+        metric = {"type": "metric", "items": [
+            {"label": "Merged", "value": plus(len(merged), cut_merged)},
+            {"label": "Open", "value": plus(open_now, cut_open)},
+            ci,
+        ]}
+        out["next"] = [progress, metric] if exact else [metric]
     else:
         out["next"] = []
 
@@ -136,8 +140,8 @@ def build(data):
     out["checks"] = [{"type": "facts", "items": [
         fact,
         {"label": "Latest release", "value": last or "None"},
-        {"label": "Open PRs", "value": str(open_now)},
-        {"label": "Drafts", "value": str(drafts)},
+        {"label": "Open PRs", "value": plus(open_now, cut_open)},
+        {"label": "Drafts", "value": plus(drafts, cut_open)},
     ]}]
 
     rows = []
@@ -145,7 +149,7 @@ def build(data):
         row = {"lead": {"kind": "icon", "icon": "package"}, "title": r["tagName"], "trail": day(r["publishedAt"])}
         n = data.get("counts", {}).get(r["tagName"])
         if n is not None:
-            row["sub"] = "%d PRs" % n
+            row["sub"] = "%s PRs" % plus(n, n >= LIMIT)
         rows.append(row)
     out["released"] = [{"type": "rows", "items": rows}] if rows else []
     return out
@@ -181,8 +185,8 @@ def read(repo):
     else:
         since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
     merged = gh_json(["pr", "list", "-R", repo, "--state", "merged", "--search", "merged:>=" + since,
-                      "--limit", "100", "--json", "number,title,mergedAt"])
-    open_prs = gh_json(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "number,isDraft"])
+                      "--limit", str(LIMIT), "--json", "number,title,mergedAt"])
+    open_prs = gh_json(["pr", "list", "-R", repo, "--state", "open", "--limit", str(LIMIT), "--json", "number,isDraft"])
     runs = gh_json(["run", "list", "-R", repo, "--branch", "main", "--limit", "1", "--json", "conclusion,status"])
     counts = {}
     for i, r in enumerate(live[:RELEASED]):
@@ -190,7 +194,7 @@ def read(repo):
         start = live[i + 1]["publishedAt"] if i + 1 < len(live) else None
         window = "merged:%s..%s" % (start, r["publishedAt"]) if start else "merged:<=" + r["publishedAt"]
         counts[r["tagName"]] = len(gh_json(["pr", "list", "-R", repo, "--state", "merged", "--search", window,
-                                            "--limit", "100", "--json", "number"]))
+                                            "--limit", str(LIMIT), "--json", "number"]))
     return {"releases": releases, "merged": merged, "open": open_prs, "runs": runs, "counts": counts}
 
 

@@ -127,7 +127,10 @@ fn inputs(v: Option<&Value>, errs: &mut Vec<String>) -> Vec<Input> {
 }
 
 fn input(v: &Value, seen: &mut BTreeSet<String>, errs: &mut Vec<String>) -> Option<Input> {
-    let m = v.as_object()?;
+    let Some(m) = v.as_object() else {
+        errs.push("an input is an object".into());
+        return None;
+    };
     let id = m.get("id").and_then(Value::as_str).unwrap_or("");
     let at = format!("input {id}");
     let before = errs.len();

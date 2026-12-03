@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use super::Error;
@@ -64,6 +65,8 @@ pub fn read(dir: &Path) -> Result<Folder, Error> {
     Ok(folder)
 }
 
+// TODO(P3, agent-writable snapshots): open with O_NOFOLLOW instead of symlink_metadata-then-read (a swap between the
+// two), and count folders toward MAX_FILES. Today the folder is the kernel's own, which a run cannot write.
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Folder) -> Result<(), Error> {
     if depth > MAX_DEPTH {
         return Err(refuse("folders nest too deep"));
@@ -103,7 +106,14 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Folder) -> Result<(), Err
         if meta.len() > cap {
             return Err(refuse(format!("{path} is over {} KiB", cap / 1024)));
         }
-        let bytes = fs::read(entry.path()).map_err(|e| refuse(format!("{path}: {e}")))?;
+        // Read at most cap+1 bytes, so a file that grew after the size check is still refused.
+        let mut bytes = Vec::new();
+        fs::File::open(entry.path())
+            .and_then(|f| f.take(cap + 1).read_to_end(&mut bytes))
+            .map_err(|e| refuse(format!("{path}: {e}")))?;
+        if bytes.len() as u64 > cap {
+            return Err(refuse(format!("{path} is over {} KiB", cap / 1024)));
+        }
         if is_executable(&meta) {
             out.executable.insert(path.clone());
         }
