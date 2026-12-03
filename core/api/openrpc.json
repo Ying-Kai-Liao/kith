@@ -17772,6 +17772,407 @@
           }
         }
       }
+    },
+    {
+      "name": "page.get",
+      "summary": "A project's page: its binding (no row is `kith/topics`, `bound: false`, rev 0) and each section of the bound kind with its current schema and, only while the schema the data was filled under equals it, the data. A bound kind that cannot be read gives `error` and no sections. `from` is the kinds folder the core read.",
+      "params": [
+        {
+          "name": "project",
+          "summary": "The project's id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (ignored: the core reads kinds from its own kernel folder).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (ignored).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner",
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [],
+        "requires": [],
+        "args": {
+          "project": {
+            "kind": "caller"
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "page.glances",
+      "summary": "Every bound project with its kind's title and its glance section's blocks (null when there are none or the schema moved on), for Work. One call, each kind read once.",
+      "params": [
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (ignored: the core reads kinds from its own kernel folder).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (ignored).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner",
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [],
+        "requires": [],
+        "args": {
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "page.fill",
+      "summary": "Fill one section of a project's page with blocks. Answers `{ok, code, ...}` with `code` one of `filled`, `checked` (a dry run), `refused` (with the validator's lines), `stale` (the schema, section or binding moved on; `schema` says the current one), `notBound`, `notFiller`, `tooLarge` or `files`. Only a real fault is an error. From the Host `agent` (the run's agent) and `run` are required and `agent` must be the binding's filler; from the Owner both are refused and the filler is recorded as `owner`.",
+      "params": [
+        {
+          "name": "project",
+          "summary": "The project's id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "section",
+          "summary": "The section's id in the bound kind.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "schema",
+          "summary": "The section's schema as `page.get` gave it: what the blocks were written for.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "blocksJson",
+          "summary": "The blocks, as the JSON text of a list (at most 32 KiB, checked before it is parsed).",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "agent",
+          "summary": "The Host only: the run's agent.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "run",
+          "summary": "The Host only: the run's id.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "dryRun",
+          "summary": "Check everything, write nothing.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (ignored: the core reads kinds from its own kernel folder).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (ignored).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner",
+        "host"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [],
+        "requires": [],
+        "args": {
+          "project": {
+            "kind": "caller"
+          },
+          "section": {
+            "kind": "caller"
+          },
+          "schema": {
+            "kind": "caller"
+          },
+          "blocksJson": {
+            "kind": "caller"
+          },
+          "agent": {
+            "kind": "caller"
+          },
+          "run": {
+            "kind": "caller"
+          },
+          "dryRun": {
+            "kind": "caller"
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        },
+        "hidden": true
+      }
+    },
+    {
+      "name": "page.bind",
+      "summary": "Bind a project to a work kind (`kith/topics` removes the binding). The project is its id or one of its aliases in projects.json; `agent` is required when the kind has sections an agent fills and must be an agent folder here; `inputs` are checked against the kind's. A bind again of the same kind keeps the previous row as `prev`. Applied directly in P2 (a card comes later). Answers `{ok, project, kind, rev, sections, jobs}`.",
+      "params": [
+        {
+          "name": "project",
+          "summary": "The project's id or an alias of it.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "kind",
+          "summary": "The kind's full name (`kith/release`).",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "agent",
+          "summary": "Who fills the kind's agent sections.",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "inputs",
+          "summary": "The kind's inputs by id (4 KiB in all).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "dryRun",
+          "summary": "Check everything, write nothing.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "kernel",
+          "summary": "The kernel folder (default: the one this program finds).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "home",
+          "summary": "The caller's home folder (ignored: the core reads kinds from its own kernel folder).",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "env",
+          "summary": "The caller's KITH_* and HQ_* variables (ignored).",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {}
+      },
+      "x-kith-principals": [
+        "owner"
+      ],
+      "x-kith-stability": "experimental",
+      "x-kith-served": "core",
+      "x-kith-cli": {
+        "path": [],
+        "aliases": [],
+        "formats": [],
+        "requires": [],
+        "args": {
+          "project": {
+            "kind": "caller"
+          },
+          "kind": {
+            "kind": "caller"
+          },
+          "agent": {
+            "kind": "caller"
+          },
+          "inputs": {
+            "kind": "caller"
+          },
+          "dryRun": {
+            "kind": "caller"
+          },
+          "kernel": {
+            "kind": "flag",
+            "spellings": [
+              "--kernel"
+            ]
+          },
+          "home": {
+            "kind": "caller"
+          },
+          "env": {
+            "kind": "caller"
+          }
+        },
+        "hidden": true
+      }
     }
   ],
   "components": {

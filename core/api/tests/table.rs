@@ -110,6 +110,10 @@ fn every_row_is_well_formed() {
                 "ask.peerThread",
                 "ask.peerStop",
                 "ask.peerList",
+                // P2 project pages: the host reads them for the app and fills for a run's token (page.bind is the owner's).
+                "page.get",
+                "page.glances",
+                "page.fill",
             ]
             .contains(&m.name)
         {

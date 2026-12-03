@@ -18,6 +18,8 @@ path = "src/lib.rs"
 kith-kernel = { path = "../kernel" }
 # The method table: kith-core calls through it with a principal (kith-api depends on no kith crate).
 kith-api = { path = "../api" }
+# A fill is held to the section's block rules (the validator and the twin); serde only.
+kith-blocks = { path = "../blocks" }
 # The holder's client, its owner-only sockets (Unix socket with a peer check, named pipe with an owner-only access
 # list), its detached launch and the mutual proof: the owner socket and the holder link reuse them. The holder links
 # nothing of ours (scripts/check-holder-deps.sh).
