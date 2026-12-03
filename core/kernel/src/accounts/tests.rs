@@ -754,19 +754,21 @@ fn pick_skips_what_is_out_or_signed_out() {
     assert_eq!(p.candidates, ["claude", "claude:a", "claude:b"]);
 }
 
-fn status_of(h: &Home, fake: &Fake, id: &str) -> pick::Status {
+fn status_of(h: &Home, fake: &Fake, id: &str) -> Status {
     picked(h, fake, "echo", true, 1_900_000_100.0)
         .skipped
         .into_iter()
         .find(|s| s.id == id)
-        .map(|s| s.status)
-        .unwrap_or_else(|| pick::Status {
-            status: "ready",
-            why: None,
-            fix: None,
-            out_until: None,
-            reason: None,
-        })
+        .map_or_else(
+            || Status {
+                status: "ready",
+                why: None,
+                fix: None,
+                out_until: None,
+                reason: None,
+            },
+            |s| s.status,
+        )
 }
 
 #[test]
