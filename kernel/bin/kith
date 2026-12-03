@@ -249,6 +249,11 @@ case $1 in
                       . "$KITH/lib/kith-core.sh"
                       kith_core_exec kind --kernel "$KITH" "${@:---help}" || true
                       echo "kith kind: this Mac has no kith program that lists the kinds module (update kith)" >&2; exit 1 ;;
+  page)               shift
+                      # A client of the core's `page.*` rows (no Python twin): only a program that lists the `pages` module answers. Stdin goes on to it (a fill's blocks).
+                      . "$KITH/lib/kith-core.sh"
+                      kith_core_exec page --kernel "$KITH" "${@:---help}" || true
+                      echo "kith page: this Mac has no kith program that lists the pages module (update kith)" >&2; exit 1 ;;
   remote)             shift; exec "$KITH/bin/kith-remote" "${@:---help}" ;;
   recall)             shift; exec "$KITH/bin/kith-recall" "${@:---help}" ;;
   summarise|forget)   exec "$KITH/bin/kith-recall" "$@" ;;

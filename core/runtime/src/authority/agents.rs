@@ -651,6 +651,9 @@ fn follow(tx: &Connection, e: &mut Edit) -> Result<()> {
         ("waiters", "agent", "waiter(s)"),
         ("asks", "caller_agent", "ask(s) as caller"),
         ("asks", "asked", "ask(s) as callee"),
+        // The pages' filler. Their schema names the old agent, so each section reads empty until the next fill.
+        ("project_pages", "agent", "project page binding(s)"),
+        ("section_data", "filled_by", "page section(s)"),
     ] {
         let moved = tx.execute(
             &format!("UPDATE {table} SET {col} = ?2 WHERE {col} = ?1"),

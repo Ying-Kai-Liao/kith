@@ -19,6 +19,8 @@ use serde_json::{Map, Value};
 
 pub mod guest;
 pub use guest::Guest;
+mod lookup;
+pub use lookup::lookup;
 
 use crate::paths::realpath;
 use crate::secrets::pyjson;

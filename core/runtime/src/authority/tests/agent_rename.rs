@@ -128,7 +128,10 @@ fn other_tables(rig: &Rig) {
          INSERT INTO wake_sessions (session, agent, door) VALUES ('ws1', 'ask-kai', 'files');
          INSERT INTO waiters (id, session, agent, waits_on, kind, until) VALUES ('wt1', 'ws1', 'ask-kai', 'x', 'pr', 99);
          INSERT INTO asks (id, chain, state, asked, caller_agent) VALUES
-            ('a1', 'a1', 'answered', 'ask-kai', 'whos-kai'), ('a2', 'a2', 'answered', 'x', 'ask-kai');",
+            ('a1', 'a1', 'answered', 'ask-kai', 'whos-kai'), ('a2', 'a2', 'answered', 'x', 'ask-kai');
+         INSERT INTO project_pages (project, kind, agent, kind_hash, rev, at) VALUES ('kith', 'kith/release', 'ask-kai', 'h', 1, 1);
+         INSERT INTO section_data (project, section, schema, blocks, filled_by, rev, at)
+            VALUES ('kith', 'next', 's', '[]', 'ask-kai', 1, 1);",
     );
 }
 
@@ -250,6 +253,12 @@ fn on_a_hand_moved_folder_the_new_names_own_row_wins_in_every_table() {
     assert_eq!(t["room_grants"][NEW]["grp1"]["tommy"]["since"], 1);
     assert_eq!(t["agent_groups"][NEW], "keep");
     // the other tables
+    // a project page's filler: the schema then names the old agent, so the sections read empty until the next fill
+    assert_eq!(every(&rig, "SELECT agent FROM project_pages"), ["whos-kai"]);
+    assert_eq!(
+        every(&rig, "SELECT filled_by FROM section_data"),
+        ["whos-kai"]
+    );
     assert_eq!(
         every(
             &rig,

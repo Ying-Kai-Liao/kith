@@ -39,6 +39,7 @@ mod lifecycle_cmd;
 mod limits;
 mod market;
 mod mcp;
+mod page_cmd;
 #[cfg(unix)]
 mod pkg_cmd;
 mod prompter;
@@ -594,6 +595,14 @@ enum KernelCmd {
     // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
     #[command(disable_help_flag = true)]
     Kind {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// `kith page show|bind|fill`: a client of the core's `page.*` rows (a project's kind, its sections and their data).
+    /// `kernel/bin/kith` routes `kith page` here when the program lists the `pages` module.
+    // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
+    #[command(disable_help_flag = true)]
+    Page {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -1840,6 +1849,9 @@ async fn main() -> Result<()> {
             if let KernelCmd::Rename { args } = cmd {
                 std::process::exit(rename_cmd::main(&args));
             }
+            if let KernelCmd::Page { args } = cmd {
+                std::process::exit(page_cmd::main(&args));
+            }
             if let KernelCmd::Kind { args } = cmd {
                 let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
                 std::process::exit(kith_kernel::kind_cli::run(&args, &mut out, &mut err));
@@ -1957,6 +1969,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::Wake { .. }
                     | KernelCmd::Rename { .. }
                     | KernelCmd::Kind { .. }
+                    | KernelCmd::Page { .. }
                     | KernelCmd::Ask { .. }
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
