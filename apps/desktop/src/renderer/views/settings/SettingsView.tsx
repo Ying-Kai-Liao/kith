@@ -44,7 +44,7 @@ const pages: { id: SettingsPage; title: string; icon: string; gapAfter?: boolean
   { id: 'account', title: 'Account', icon: 'person.crop.circle' },
   { id: 'crew', title: 'Chat', icon: 'person.2' },
   { id: 'people', title: 'People', icon: 'person.2' },
-  { id: 'keys', title: 'Keys', icon: 'key' },
+  { id: 'keys', title: 'Keys and accounts', icon: 'key' },
   { id: 'accounts', title: 'Accounts', icon: 'person.crop.circle.badge.checkmark' },
   { id: 'bots', title: 'Your bots', icon: 'bubble.left.and.bubble.right' },
   { id: 'voice', title: 'Voice chat', icon: 'waveform' },
