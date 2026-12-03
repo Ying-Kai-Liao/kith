@@ -5,7 +5,13 @@ import type { BotStore } from '../store/bot-store'
 import { Hairline } from '../components/Controls'
 import { ProjectPageBody, type PageHost, type Who } from '../views/project/ProjectPage'
 import { TopicList, type TopicItem } from '../views/project/TopicList'
-import type { Page, Topic } from '../views/project/model'
+import type { Page, Topic, WorkPart } from '../views/project/model'
+import { AppContext } from '../store/context'
+import type { AppModel } from '../store/app-model'
+import { Projects } from '../views/crew/BoardList'
+import { Bar } from '../views/project/ProjectView'
+import '../views/crew/crew-sidebar.css'
+import '../views/chat-window.css'
 import '../views/project/project.css'
 
 interface KindFile {
@@ -76,6 +82,7 @@ function releasePage(sample: Record<string, unknown[]>, kind: KindFile, states: 
 export function DevProject({ sample, kind }: { sample: Record<string, unknown[]>; kind: KindFile }) {
   const q = new URLSearchParams(location.search)
   const page = releasePage(sample, kind, q.has('states'))
+  if (q.get('view') === 'desk') return <Desk page={page} />
   return (
     <div style={{ background: 'var(--background)', color: 'var(--kith-ink)', height: '100vh', overflowY: 'auto' }}>
       <div style={{ maxWidth: 720 + 88, margin: '0 auto' }}>
@@ -84,5 +91,28 @@ export function DevProject({ sample, kind }: { sample: Record<string, unknown[]>
         <div className="pj-page"><TopicList items={items} open={() => {}} now={now} /></div>
       </div>
     </div>
+  )
+}
+
+/** Board's Projects section beside the page in the main pane, as `desk.png` draws it (`?view=desk`). Fake store and app, no host. */
+function Desk({ page }: { page: Page }) {
+  const sections = [
+    { project: { id: 'kith', name: 'Kith' }, topics: TOPICS, kind: { id: 'kith/release', title: 'Release' }, glance: [{ type: 'progress', id: 'g', fallback: '14 of 16 merged' }] },
+    { project: { id: 'taipei', name: 'Taipei' }, topics: TOPICS.slice(0, 1) },
+  ] as unknown as WorkPart[]
+  const fake = { isOwner: true, computer: { id: 'mac' }, subscribe: () => () => {}, getVersion: () => 0, workProjects: { sections, load: async () => {} } } as unknown as BotStore
+  const app = { project: { id: 'kith', name: 'Kith' }, openProject: () => {}, subscribe: () => () => {}, getVersion: () => 0 } as unknown as AppModel
+  return (
+    <AppContext.Provider value={app}>
+      <div style={{ display: 'flex', height: '100vh', background: 'var(--background)', color: 'var(--kith-ink)' }}>
+        <aside className="sidebar" style={{ width: 300 }}>
+          <div className="cs-board"><Projects stores={[fake]} /></div>
+        </aside>
+        <main className="pj-view" style={{ position: 'relative' }}>
+          <Bar name="Kith" line="Release" faces={['coder', 'architect', 'devops'].map((n) => who(n)!)} menu={() => []} />
+          <div className="pj-scroll"><ProjectPageBody page={page} topics={items} host={host()} asksOpen={false} showAsks={() => {}} /></div>
+        </main>
+      </div>
+    </AppContext.Provider>
   )
 }

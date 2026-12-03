@@ -55,7 +55,7 @@ function Skeleton() {
   )
 }
 
-function Bar({ name, line, faces, menu }: { name: string; line: ReactNode; faces: Who[]; menu: () => MenuItem[] }) {
+export function Bar({ name, line, faces, menu }: { name: string; line: ReactNode; faces: Who[]; menu: () => MenuItem[] }) {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   return (

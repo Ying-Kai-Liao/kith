@@ -69,7 +69,7 @@ export function BoardList({ board, selected, bots, stores, open }: {
 const PROJECTS_MS = 30_000
 
 /** The owner's projects, a row each; one that is bound to a kind reads "Release · 14 of 16 merged". A click opens its page in the main pane. */
-function Projects({ stores }: { stores: BotStore[] }) {
+export function Projects({ stores }: { stores: BotStore[] }) {
   const app = useApp()
   const owned = stores.filter((s) => s.isOwner)
   useModels(owned)

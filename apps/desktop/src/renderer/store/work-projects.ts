@@ -11,7 +11,13 @@ export class WorkProjects {
   sections: WorkPart[] = []
   version = 0
 
-  constructor(private readonly changed: () => void, private readonly link: <T>(op: (c: HostClient) => Promise<T>) => Promise<T>) {}
+  private readonly changed: () => void
+  private readonly link: <T>(op: (c: HostClient) => Promise<T>) => Promise<T>
+
+  constructor(changed: () => void, link: <T>(op: (c: HostClient) => Promise<T>) => Promise<T>) {
+    this.changed = changed
+    this.link = link
+  }
 
   /** Reads Work again; a host without it leaves the list as it was. */
   async load() {

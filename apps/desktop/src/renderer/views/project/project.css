@@ -20,6 +20,7 @@
 .pj-bar-text b { font: 600 calc(15px * var(--scale)) / 1.2 var(--font-ui); color: var(--kith-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-bar-text small { display: flex; align-items: center; gap: 6px; font: 400 calc(12px * var(--scale)) / 1.2 var(--font-ui); color: var(--kith-muted); }
 .pj-faces { display: inline-flex; }
+.pj-faces > span { display: inline-flex; width: 16px; height: 16px; }
 .pj-faces > span + span { margin-left: -4px; }
 .pj-menu { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: var(--kith-muted); }
 .pj-menu:hover { background: var(--kith-panel); }
