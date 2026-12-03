@@ -36,6 +36,7 @@ mod logins;
 mod mirror;
 pub use mirror::main_claude_paths;
 mod pick;
+mod probe;
 mod pyjson;
 #[cfg(unix)]
 mod set_verbs;
@@ -495,6 +496,12 @@ fn logged_in(ctx: &Ctx<'_>, harness: &str, directory: Option<&Path>) -> (bool, O
                 && d.get("loggedIn") == Some(&Value::Bool(false))
             {
                 return (false, Some("not logged in".to_owned()));
+            }
+            // Signed in is not allowed to run: a refused subscription (403, payment past due) is not ready.
+            if harness == "claude"
+                && let Some(why) = probe::refused(ctx, directory, clock::now())
+            {
+                return (false, Some(format!("{why}; settle it at claude.ai")));
             }
             (true, None)
         }

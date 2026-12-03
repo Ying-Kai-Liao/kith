@@ -254,6 +254,8 @@ exit 0
         let runs = std::fs::read_dir(&self.rec)
             .unwrap()
             .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            // The login probe (`claude -p ok --model haiku ...`) runs the same fake; only engine runs count.
+            .filter(|r| !r.contains("argv=-p ok --model haiku"))
             .collect();
         (turn, claim, runs)
     }
