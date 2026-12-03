@@ -219,6 +219,10 @@ struct KeyCard: View {
             }
             .padding(.trailing, 40)
             .onDisappear(perform: clear)
+            #if DEBUG
+            // `-kithDemoScreens asks-key-keyboard`: the secure field focused, the keyboard up.
+            .task { if DemoScreens.name == "asks-key-keyboard" { try? await Task.sleep(for: .seconds(1)); focus = request.vars.first } }
+            #endif
             // Answered on another device while typing: drop what was typed and show the state.
             .onChange(of: outcome) { _, now in if now != .pending { clear() } }
         }
