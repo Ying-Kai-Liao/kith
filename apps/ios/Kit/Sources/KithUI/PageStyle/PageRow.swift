@@ -45,14 +45,17 @@ public struct PageRow<Picture: View>: View {
     let title: String
     let subtitle: String
     var trailing: PageRowTrailing = .none
+    /// The subtitle names a problem ("Signed out"): warning colour.
+    var warning = false
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, warning: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
+        self.warning = warning
         self.open = open
         self.picture = picture()
     }
@@ -76,7 +79,7 @@ public struct PageRow<Picture: View>: View {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
+                Text(subtitle).font(.subheadline).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             slot

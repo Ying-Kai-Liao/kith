@@ -355,6 +355,27 @@
 .composio-connected {
   color: var(--added);
 }
+.market-row-warning,
+.composio-warning {
+  color: var(--warning);
+}
+.composio-faces {
+  align-items: center;
+}
+.composio-face {
+  display: inline-flex;
+  margin-left: -8px;
+  border-radius: 50%;
+}
+.composio-face:first-child {
+  margin-left: 0;
+}
+.composio-face-more {
+  margin-left: 6px;
+}
+.composio-apps-search {
+  margin: 0 0 4px;
+}
 
 /* SkillSheet's "added" check, in the place of the Add button. */
 .skill-added {

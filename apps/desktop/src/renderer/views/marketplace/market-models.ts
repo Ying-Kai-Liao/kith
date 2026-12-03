@@ -20,9 +20,13 @@ export interface InstalledConnector {
   logo?: string | null
   /** Remote servers: `none`, `signedOut` (waits for sign-in; bots don't get it yet) or `signedIn`. */
   auth?: string | null
+  /** Composio apps: the sign-in expired or failed (null otherwise). */
+  needsSignIn?: boolean | null
+  /** Composio apps: the connected account's email, when Composio sends it. */
+  accountLabel?: string | null
 }
 
-export const needsSignIn = (c: InstalledConnector) => c.auth === 'signedOut'
+export const needsSignIn = (c: InstalledConnector) => c.auth === 'signedOut' || c.needsSignIn === true
 
 /** Where a connector's sign-in page is and who catches its return: `app` or `host`. */
 export interface ConnectorSignIn {
@@ -42,7 +46,9 @@ export interface ComposioApp {
   description?: string | null
   logo?: string | null
   /** Composio's status: `active`, `initiated`, `failed`, `expired`… */
-  connection?: { id: string; status: string } | null
+  connection?: { id: string; status: string; /** The account's email, when Composio sends it. */ accountLabel?: string | null } | null
+  /** The sign-in expired or failed (a host from before this leaves it out); null when fine. */
+  needsSignIn?: boolean | null
 }
 
 export const appConnected = (a: ComposioApp) => a.connection?.status === 'active'
@@ -203,7 +209,20 @@ export const market = {
   composioStatus: (c: HostClient) => c.call<ComposioStatus>('composioStatus'),
   /** Checks the key with Composio before keeping it; an empty key forgets Composio. */
   setComposioKey: (c: HostClient, key: string) => c.call<ComposioStatus>('setComposioKey', { key }, s(60)),
-  composioApps: async (c: HostClient, search: string) => (await c.call<{ items: ComposioApp[] }>('composioToolkits', { search }, s(60))).items,
+  /** A page of apps; `next` is the cursor for the page after it, null at the end. */
+  composioApps: async (c: HostClient, search: string, cursor: string | null = null) => {
+    const res = await c.call<{ items: ComposioApp[]; nextCursor?: string | null }>('composioToolkits', { search, cursor: cursor ?? '' }, s(60))
+    return { items: res.items, next: res.nextCursor || null }
+  },
+  /** Removes the account at Composio, the agents' grants and the app, or none of it. A host from before the call removes the connector alone. */
+  composioDisconnect: async (c: HostClient, app: string) => {
+    try {
+      await c.call('composioDisconnect', { toolkit: app }, s(60))
+    } catch (e) {
+      if (!/unknown method/i.test(errorText(e)) && (e as { status?: number } | null)?.status !== 404) throw e
+      await c.call('removeConnector', { id: `composio-${app}` })
+    }
+  },
   composioConnect: (c: HostClient, app: string) => c.call<ComposioConnect>('composioConnect', { toolkit: app }, s(60)),
   composioConnectFields: (c: HostClient, app: string, mode: string, fields: Record<string, string>) =>
     c.call<ComposioConnectionState>('composioConnectFields', { toolkit: app, mode, fields }, s(60)),
