@@ -173,12 +173,16 @@ pub fn composio_entries(connections: &[Connection]) -> Vec<Entry> {
 }
 
 /// `composio_entries` without the apps whose removal is still owed (see `removal::owed`): no row, so no service file and
-/// nothing can connect them. An owed list that can't be read hides nothing (the sweep reads it again).
+/// nothing can connect them. An owed list that can't be read hides every app (unknown is not "none owed"); the next
+/// write after it reads again puts them back.
 pub fn composio_entries_in(store: &crate::store::Store, connections: &[Connection]) -> Vec<Entry> {
-    let owed = super::removal::owed(store).unwrap_or_else(|error| {
-        tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps owed a release");
-        Vec::new()
-    });
+    let owed = match super::removal::owed(store) {
+        Ok(owed) => owed,
+        Err(error) => {
+            tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps owed a release");
+            return Vec::new();
+        }
+    };
     composio_entries(connections).into_iter().filter(|e| !owed.contains(&e.id)).collect()
 }
 

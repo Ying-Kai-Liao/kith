@@ -148,18 +148,21 @@ pub(super) fn owed(store: &Store) -> Result<Vec<String>> {
 }
 
 /// Marks `ids` owed (under the connector lock) and takes them out of the catalog and the mirror, so nothing can connect
-/// them while their grants are being taken back. Only [`clear_owed`] ends a mark.
-fn mark_owed(store: &Store, ids: &[String]) -> Result<()> {
+/// them while their grants are being taken back. Only [`clear_owed`] ends a mark. Returns the ids this call newly marked:
+/// one already marked belongs to an earlier release that is not done, and only that release's settle may end it.
+fn mark_owed(store: &Store, ids: &[String]) -> Result<Vec<String>> {
     let _guard = store.connector_lock.locked();
     let mut all = owed(store)?;
+    let mut added = Vec::new();
     for id in ids {
         if !all.contains(id) {
             all.push(id.clone());
+            added.push(id.clone());
         }
     }
     store.kv_set(OWED, &serde_json::to_string(&all)?)?;
     super::composio::publish_cached(store);
-    Ok(())
+    Ok(added)
 }
 
 /// Ends the mark of `id` and puts its row back if the app is still there. Only after a fresh read of the holders was empty.
@@ -206,6 +209,7 @@ async fn settle(store: &Store, grants: &impl Grants, id: &str) -> Result<()> {
 /// connection, so a release that failed once finishes by itself and a reconnect never meets an old grant. The first
 /// failure is the error; the marks stay.
 pub async fn settle_owed(store: &Store, grants: &impl Grants, only: Option<&str>) -> Result<()> {
+    resolve_key_change(store, grants).await?;
     let mut first = None;
     for id in owed(store)? {
         if only.is_some_and(|t| id != format!("{}{t}", super::composio::PREFIX)) {
@@ -235,12 +239,15 @@ pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants)
         .holders(&id)
         .await
         .map_err(|e| anyhow!("Couldn't disconnect {name}: couldn't see who uses it: {e:#}. Nothing changed."))?;
-    mark_owed(store, std::slice::from_ref(&id))
+    let ours = mark_owed(store, std::slice::from_ref(&id))
         .map_err(|e| anyhow!("Couldn't disconnect {name}: {e:#}. Nothing changed."))?;
     if let Err(failed) = super::composio::disconnect(store, toolkit).await {
         let why = failed.error;
         if failed.removed == 0 {
-            clear_owed(store, &id)?;
+            // Only a mark this call set: an earlier release still owed keeps its mark and its holders.
+            if !ours.is_empty() {
+                clear_owed(store, &id)?;
+            }
             return Err(anyhow!("Couldn't disconnect {name}: {why:#}. Nothing changed."));
         }
         return Err(anyhow!(
@@ -285,6 +292,44 @@ pub fn gone_apps(before: &[super::composio::Connection], after: &[super::composi
     gone.sort();
     gone.dedup();
     gone
+}
+
+/// The host store's key of a Composio key change whose app lists were not compared yet: `{at, accounts}`, the accounts
+/// the old key listed.
+const KEY_CHANGE: &str = "composio.key_change";
+
+#[derive(Serialize, Deserialize)]
+struct KeyChange {
+    at: i64,
+    accounts: Vec<super::composio::Connection>,
+}
+
+/// Before a new key is set: keeps the accounts the old one lists, to compare with what the new one lists on the first good
+/// read, even if that read fails now (an earlier note of an unfinished change is kept: it holds the oldest list).
+pub fn note_key_change(store: &Store) -> Result<()> {
+    if store.kv_read(KEY_CHANGE)?.is_some() {
+        return Ok(());
+    }
+    let accounts = super::composio::connections(store)?;
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    store.kv_set(KEY_CHANGE, &serde_json::to_string(&KeyChange { at: crate::store::now_ms(), accounts })?)
+}
+
+/// Releases the apps a changed key no longer lists, once a read with the new key has been saved (`refreshed_at` after
+/// the note). Without a key the note is dropped: clearing the key releases everything itself.
+async fn resolve_key_change(store: &Store, grants: &impl Grants) -> Result<()> {
+    let Some(raw) = store.kv_read(KEY_CHANGE)? else { return Ok(()) };
+    let note: KeyChange = serde_json::from_str(&raw).context("the note of a Composio key change can't be read")?;
+    match super::composio::cached(store)? {
+        None => store.kv_delete(KEY_CHANGE),
+        Some((after, read_at)) if read_at > note.at => {
+            release_apps(store, grants, &gone_apps(&note.accounts, &after)).await?;
+            store.kv_delete(KEY_CHANGE)
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// Takes the apps `toolkits` from every holder: marked first, then released, then the mark ends once the holders read empty.

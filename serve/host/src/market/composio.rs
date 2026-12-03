@@ -124,6 +124,11 @@ fn config(store: &Store) -> Result<Config> {
     load(store)?.ok_or_else(|| anyhow!("Set up Composio in Extensions first."))
 }
 
+/// The cached accounts and when they were read from Composio, or None with no key.
+pub(super) fn cached(store: &Store) -> Result<Option<(Vec<Connection>, i64)>> {
+    Ok(load(store)?.map(|c| (c.connections, c.refreshed_at)))
+}
+
 /// Cached connected apps (possibly stale; `refresh` updates them).
 pub fn connections(store: &Store) -> Result<Vec<Connection>> {
     Ok(load(store)?.map(|c| c.connections).unwrap_or_default())
@@ -1367,5 +1372,51 @@ mod tests {
         assert!(removal::Grants::holders(&removal::AuthCli, "composio-gmail").await.unwrap().is_empty());
         let others = removal::Grants::holders(&removal::AuthCli, "github").await.unwrap();
         assert_eq!(others.len(), 3, "another connector is untouched");
+    }
+
+    #[tokio::test]
+    async fn a_second_remove_that_fails_early_does_not_end_an_earlier_owed_release() {
+        let _fake = Fake::start(|_, _, _| (503, json!({}))).await;
+        let store = store_with(vec![conn("ca1", "gmail", "active")], 0);
+        let grants = rows(&[("nova@sam", "composio-gmail")]);
+        // An earlier remove left gmail owed: its grant is still held.
+        removal::release_apps(&store, &rows(&[]), &[]).await.unwrap();
+        store.kv_set("composio.release_owed", r#"["composio-gmail"]"#).unwrap();
+        let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
+        assert!(error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the earlier mark stays");
+        assert_eq!(grants.held.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_owed_list_that_cannot_be_read_hides_every_app() {
+        let store = store_with(vec![conn("ca1", "gmail", "active")], 0);
+        let list = [conn("ca1", "gmail", "active")];
+        assert_eq!(super::super::catalog::composio_entries_in(&store, &list).len(), 1);
+        store.kv_set("composio.release_owed", "{broken").unwrap();
+        assert!(super::super::catalog::composio_entries_in(&store, &list).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_key_change_is_compared_on_the_first_good_read_even_if_the_first_one_failed() {
+        let store = store_with(vec![conn("a1", "gmail", "active"), conn("s1", "slack", "active")], 1);
+        let grants = rows(&[("nova", "composio-gmail"), ("nova", "composio-slack")]);
+        removal::note_key_change(&store).unwrap();
+        // The new key was saved but its first read failed: nothing to compare yet, nothing released.
+        let mut c = config(&store).unwrap();
+        c.key = "ak_NEWKEY".into();
+        c.generation += 1;
+        save(&store, &c).unwrap();
+        removal::settle_owed(&store, &grants, None).await.unwrap();
+        assert_eq!(grants.held.lock().unwrap().len(), 2);
+        // A later read lists slack's account only.
+        let mut c = config(&store).unwrap();
+        c.connections = vec![conn("s1", "slack", "active")];
+        c.refreshed_at = crate::store::now_ms() + 1000;
+        save(&store, &c).unwrap();
+        removal::settle_owed(&store, &grants, None).await.unwrap();
+        assert_eq!(*grants.held.lock().unwrap(), [("nova".to_owned(), "composio-slack".to_owned())]);
+        assert!(store.kv_read("composio.key_change").unwrap().is_none(), "the note is spent");
+        assert!(removal::owed(&store).unwrap().is_empty());
     }
 }

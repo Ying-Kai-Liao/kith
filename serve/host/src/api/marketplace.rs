@@ -120,11 +120,10 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 answer
             } else {
                 // Another key may be another Composio project: apps it doesn't list are released like a removed app.
-                let before = market::composio::connections(&hub.store).unwrap_or_default();
+                // The comparison is noted first and made on the first good read with the new key, which may be a later one.
+                market::removal::note_key_change(&hub.store)?;
                 let answer = market::composio::set_key(&hub.store, key).await?;
-                let after = market::composio::connections(&hub.store).unwrap_or_default();
-                let gone = market::removal::gone_apps(&before, &after);
-                market::removal::release_apps(&hub.store, &grants, &gone).await?;
+                market::removal::settle_owed(&hub.store, &grants, None).await?;
                 answer
             }
         }
