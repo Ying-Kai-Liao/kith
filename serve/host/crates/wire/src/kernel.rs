@@ -434,7 +434,11 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "Caller", fields: &[("agent", "string?"), ("person", "string?"), ("via", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReplyTo", fields: &[("session", "string?"), ("ask", "string?")], may_omit: &[] },
     ],
-    methods: &[],
+    unions: &[
+    ],
+    methods: &[
+    ],
+    imports: &[],
 };
 
 /// Decodes `value` as the contract type `name`; None when the contract has no such type. For the fixtures' tests.
