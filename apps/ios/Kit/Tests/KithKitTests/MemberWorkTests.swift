@@ -22,7 +22,7 @@ struct MemberWorkTests {
 
     @Test func plainTopicIsSourceAndLine() {
         let t = topic("a", line: "On demo.", open: ("chat", "c1"))
-        #expect(MemberWorkBoard.line(t, source: "Your chat with Kai", owner: "Kai") == "Your chat with Kai \u{00B7} On demo.")
+        #expect(MemberWorkBoard.line(t, source: "Your chat with Kai", owner: "Kai") == "Your chat with Kai \u{00B7} On demo")
     }
 
     @Test func sourceNamesTheOwnerForChatAndTheRoomForRooms() {

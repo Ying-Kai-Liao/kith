@@ -46,11 +46,14 @@ public final class MemberWorkStore {
             await inFlight.value
             return
         }
+        // Reset before the task starts: a call that lands before its first turn must still ask for one more read.
+        again = false
         let task = Task { [weak self] in
-            repeat {
+            await self?.read()
+            while self?.again == true {
                 self?.again = false
                 await self?.read()
-            } while self?.again == true
+            }
         }
         inFlight = task
         await task.value

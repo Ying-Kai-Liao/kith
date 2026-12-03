@@ -66,8 +66,8 @@ public struct WorkView: View {
         await withTaskGroup(of: Void.self) { group in
             for store in owned { group.addTask { await store.load() } }
             for feed in feeds { group.addTask { await feed.loadAsks() } }
-            if let joined { group.addTask { await MemberWorkView.load(joined.stores) } }
         }
+        if let joined { await MemberWorkView.load(joined.stores) }
     }
 
     private var phases: [WorkStore.Phase] { sources.map(\.work.phase) }
