@@ -53,6 +53,7 @@ modes=(
   "demo-asks-work|-kithDemoScreens asks-work"
   "demo-work-bound|-kithDemoScreens work-bound"
   "demo-work-release|-kithDemoScreens work-release"
+  "demo-work-release-end|-kithDemoScreens work-release-end"
   "demo-news|-kithDemoScreens news"
   "demo-fold|-kithDemoScreens fold"
   "demo-settings|-kithDemoScreens settings"

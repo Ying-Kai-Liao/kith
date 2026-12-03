@@ -56,6 +56,10 @@ struct ProjectPageView: View {
                 ProjectPageFooter(text: ProjectPageRules.footer(kind: page.kind.title, agent: ownerName(page.agent), when: page.when))
             }
         }
+        #if DEBUG
+        // `-kithDemoScreens work-release-end`: the shot of Topics, the footer and the box.
+        .defaultScrollAnchor(DemoScreens.name == "work-release-end" ? .bottom : .top)
+        #endif
         .animation(Motion.fade, value: page)
         .refreshable { await refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) {

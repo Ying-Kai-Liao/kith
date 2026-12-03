@@ -236,7 +236,7 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["work", "work-project", "asks-work", "work-bound", "work-release"].contains($0) } == true
+        DemoScreens.name.map { ["work", "work-project", "asks-work", "work-bound", "work-release", "work-release-end"].contains($0) } == true
         #else
         false
         #endif
@@ -268,7 +268,7 @@ struct HomeWorkStack: View {
         #if DEBUG
         .task {
             if DemoScreens.name == "work-project" { path.append(WorkProjectRoute(projectId: "harbour")) }
-            if DemoScreens.name == "work-release" { path.append(WorkProjectRoute(projectId: "kith")) }
+            if DemoScreens.name == "work-release" || DemoScreens.name == "work-release-end" { path.append(WorkProjectRoute(projectId: "kith")) }
         }
         #endif
     }
@@ -277,7 +277,7 @@ struct HomeWorkStack: View {
 #if DEBUG
 /// `-kithDemoScreens work`: Work over invented items; `work-bound` and `work-release` put Kith on the Release kind.
 private struct WorkDemoScreen: View {
-    @State private var source = (DemoScreens.name.map { ["work-bound", "work-release"].contains($0) } == true) ? ProjectPageDemo.make() : WorkDemo.make()
+    @State private var source = (DemoScreens.name.map { ["work-bound", "work-release", "work-release-end"].contains($0) } == true) ? ProjectPageDemo.make() : WorkDemo.make()
     var body: some View { WorkView(sources: [source]) }
 }
 #endif

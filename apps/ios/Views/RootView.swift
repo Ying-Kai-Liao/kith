@@ -18,7 +18,7 @@ struct RootView: View {
     @State private var homeTab: HomeTab = {
         #if DEBUG
         if DemoScreens.name == "feed" || DemoScreens.name == "invitee-feed" || DemoScreens.name == "asks-feed" || DemoScreens.name == "asks-sheet" || DemoScreens.name == "asks-key" { return .feed }
-        if ["work", "work-project", "asks-work", "work-bound", "work-release"].contains(DemoScreens.name ?? "") { return .work }
+        if ["work", "work-project", "asks-work", "work-bound", "work-release", "work-release-end"].contains(DemoScreens.name ?? "") { return .work }
         #endif
         return .crew
     }()
