@@ -1234,7 +1234,7 @@ mod tests {
         assert_eq!(*grants.held.lock().unwrap(), [("kit".to_owned(), "github".to_owned())]);
         assert_eq!(removal::owed(&store).unwrap().len(), 2, "marked until the slot is cleared and the holders re-read");
         removal::settle_owed(&store, &grants, None).await.unwrap();
-        assert!(removal::owed(&store).unwrap().is_empty());
+        assert_eq!(removal::owed(&store).unwrap().len(), 0);
     }
 
     fn catalog_with_apps(store: &Store, connections: &[Connection]) {
@@ -1283,7 +1283,7 @@ mod tests {
         assert_eq!(removal::owed(&store).unwrap().len(), 1);
         grants.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
         removal::settle_owed(&store, &grants, None).await.unwrap();
-        assert!(removal::owed(&store).unwrap().is_empty());
+        assert_eq!(removal::owed(&store).unwrap().len(), 0);
         assert!(grants.held.lock().unwrap().is_empty());
     }
 
@@ -1349,7 +1349,7 @@ mod tests {
         let before = [conn("a1", "gmail", "active"), conn("s1", "slack", "active"), conn("s2", "slack", "expired")];
         let after = [conn("s2", "slack", "expired"), conn("n1", "notion", "active")];
         assert_eq!(removal::gone_apps(&before, &after), ["gmail"]);
-        assert!(removal::gone_apps(&before, &before).is_empty());
+        assert_eq!(removal::gone_apps(&before, &before).len(), 0);
     }
 
     #[tokio::test]
@@ -1369,7 +1369,7 @@ mod tests {
         for row in &seen {
             removal::Grants::release(&removal::AuthCli, row, "composio-gmail").await.unwrap();
         }
-        assert!(removal::Grants::holders(&removal::AuthCli, "composio-gmail").await.unwrap().is_empty());
+        assert_eq!(removal::Grants::holders(&removal::AuthCli, "composio-gmail").await.unwrap().len(), 0);
         let others = removal::Grants::holders(&removal::AuthCli, "github").await.unwrap();
         assert_eq!(others.len(), 3, "another connector is untouched");
     }
@@ -1394,7 +1394,7 @@ mod tests {
         let list = [conn("ca1", "gmail", "active")];
         assert_eq!(super::super::catalog::composio_entries_in(&store, &list).len(), 1);
         store.kv_set("composio.release_owed", "{broken").unwrap();
-        assert!(super::super::catalog::composio_entries_in(&store, &list).is_empty());
+        assert_eq!(super::super::catalog::composio_entries_in(&store, &list).len(), 0);
     }
 
     #[tokio::test]
@@ -1417,6 +1417,6 @@ mod tests {
         removal::settle_owed(&store, &grants, None).await.unwrap();
         assert_eq!(*grants.held.lock().unwrap(), [("nova".to_owned(), "composio-slack".to_owned())]);
         assert!(store.kv_read("composio.key_change").unwrap().is_none(), "the note is spent");
-        assert!(removal::owed(&store).unwrap().is_empty());
+        assert_eq!(removal::owed(&store).unwrap().len(), 0);
     }
 }
