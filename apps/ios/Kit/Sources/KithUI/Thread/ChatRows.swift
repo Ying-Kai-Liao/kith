@@ -147,6 +147,8 @@ struct ChatRow: View {
                 PersonLine(entry: entry).padding(.top, 10)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
                 MemberPointerRow(entry: entry).padding(.top, 8)
+            } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry) {
+                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
                 WaitingPointer(entry: entry, agent: agent).padding(.top, 8)
             } else {

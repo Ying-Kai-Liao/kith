@@ -89,6 +89,14 @@ private func answer(_ json: String) throws -> RoomInviteAnswer {
     #expect(RoomInviteLogic.note(for: closed, owner: "Kai", mine: [])?.lead == "Kai answered Jasmine's invite for Ben")
 }
 
+@Test func theOwnersPointerWaitsOnHim() {
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben"))?.lead == "Jasmine wants to invite Ben")
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben"))?.waiting == "waiting on you")
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "Ben", state: "closed"))?.waiting == nil)
+    // A room hold's pointer (no kind) keeps its own reading.
+    #expect(RoomInviteLogic.ownerNote(for: pointer(invitee: "video", kind: nil)) == nil)
+}
+
 @Test func theHostsOutcomeLineReplacesTheClosedPointersNote() {
     var line = EntryData(text: "Kai let Ben in.")
     line.author = ""

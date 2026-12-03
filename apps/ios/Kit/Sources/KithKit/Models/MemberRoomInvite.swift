@@ -101,6 +101,14 @@ public enum RoomInviteLogic {
 
     // MARK: his side
 
+    /// The pointer under the owner's own card: he is the one it waits on ("waiting on you"); closed, he answered it.
+    public static func ownerNote(for pointer: Entry) -> GroupNote? {
+        guard isInvitePointer(pointer) else { return nil }
+        let invitee = pointer.data.invitee ?? "someone"
+        if pointer.data.state == "closed" { return GroupNote(kind: .answered, lead: "You answered \u{00B7} invite for \(invitee)", waiting: nil) }
+        return GroupNote(kind: .invite, lead: "\(pointer.data.proposer ?? "Someone") wants to invite \(invitee)", waiting: "waiting on you")
+    }
+
     public static func isCard(_ entry: Entry) -> Bool {
         entry.kind == "permission" && entry.data.roomInvite != nil
     }
