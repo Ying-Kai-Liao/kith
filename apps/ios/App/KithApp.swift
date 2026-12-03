@@ -227,7 +227,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list": app.showSettings = true
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "installed", "who-can-use": connectorScreen = screen
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "installed", "who-can-use": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
