@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "507f1bd139b9f84c18f6da2662e7945519df427dea96aeaaae643b8a35009693"
+    public static let sha256 = "a74679edc61bfb7a0d418107fcdb9742acffc2b19d949dac1ebd614b027775ec"
 }
 
 extension HostContract {
@@ -1336,6 +1336,17 @@ extension HostContract {
 
         public init(changed: Bool) {
             self.changed = changed
+        }
+    }
+
+    /// A proposal to let someone into a room is waiting for the owner (repeat: the same name was already waiting, so this joined it). It never says whether the owner knows the name.
+    public struct RoomInviteProposed: Codable, Hashable, Sendable {
+        public var proposed: Bool
+        public var `repeat`: Bool
+
+        public init(proposed: Bool, `repeat`: Bool) {
+            self.proposed = proposed
+            self.`repeat` = `repeat`
         }
     }
 
@@ -3021,6 +3032,19 @@ extension HostContract {
         }
     }
 
+    /// What `proposeRoomInvite` takes.
+    public struct ProposeRoomInviteParams: Codable, Hashable, Sendable {
+        public var room: String
+        public var name: String
+        public var contact: String?
+
+        public init(room: String, name: String, contact: String? = nil) {
+            self.room = room
+            self.name = name
+            self.contact = contact
+        }
+    }
+
     /// What `roomAgentGroups` takes.
     public struct RoomAgentGroupsParams: Codable, Hashable, Sendable {
         public var agent: String
@@ -3313,6 +3337,7 @@ extension HostContract {
         case leaveRoom
         case addRoomAgent
         case removeRoomAgent
+        case proposeRoomInvite
         case roomAgentGroups
         case roomGrants
         case memberFeed
@@ -3342,7 +3367,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .memberFeed, .memberWork, .agentCard, .myUsage]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -3422,6 +3447,7 @@ extension HostContract {
         case "MyRoom": _ = try d.decode(MyRoom.self, from: data)
         case "MyRooms": _ = try d.decode(MyRooms.self, from: data)
         case "RoomAgentChange": _ = try d.decode(RoomAgentChange.self, from: data)
+        case "RoomInviteProposed": _ = try d.decode(RoomInviteProposed.self, from: data)
         case "RoomAgentGroup": _ = try d.decode(RoomAgentGroup.self, from: data)
         case "RoomGrant": _ = try d.decode(RoomGrant.self, from: data)
         case "RoomGrants": _ = try d.decode(RoomGrants.self, from: data)
@@ -3543,6 +3569,7 @@ extension HostContract {
         case "LeaveRoomParams": _ = try d.decode(LeaveRoomParams.self, from: data)
         case "AddRoomAgentParams": _ = try d.decode(AddRoomAgentParams.self, from: data)
         case "RemoveRoomAgentParams": _ = try d.decode(RemoveRoomAgentParams.self, from: data)
+        case "ProposeRoomInviteParams": _ = try d.decode(ProposeRoomInviteParams.self, from: data)
         case "RoomAgentGroupsParams": _ = try d.decode(RoomAgentGroupsParams.self, from: data)
         case "RoomGrantsParams": _ = try d.decode(RoomGrantsParams.self, from: data)
         case "MemberFeedParams": _ = try d.decode(MemberFeedParams.self, from: data)

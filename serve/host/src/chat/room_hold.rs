@@ -245,6 +245,7 @@ pub fn drop_person(hub: &Hub, ids: &[String], forget: bool) {
             close(hub, &h, "cancelled", "", Some("They no longer have access."));
         }
     }
+    super::room_invite::drop_person(hub, ids);
     if forget {
         room_access::forget_person(&hub.store, ids);
     }

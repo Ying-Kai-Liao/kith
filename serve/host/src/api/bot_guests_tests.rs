@@ -566,7 +566,7 @@ async fn a_bot_guest_and_a_member_cannot_call_the_room_people_methods() {
         }
     }
     // A person's own room methods are not a bot guest's either.
-    for m in ["myRooms", "leaveRoom", "addRoomAgent", "removeRoomAgent"] {
+    for m in ["myRooms", "leaveRoom", "addRoomAgent", "removeRoomAgent", "proposeRoomInvite"] {
         let e = call(&r, &active.caller, m, json!({"room": "r"})).await.unwrap_err();
         assert!(e.is::<NotAllowed>() || e.is::<super::devices::Forbidden>(), "{m}: {e:#}");
         assert!(!roles::bot_may(m) && !roles::BOT_PENDING_METHODS.contains(&m), "{m} is a bot's");

@@ -480,6 +480,18 @@ impl Store {
         logged("pending_room_holds", found).unwrap_or_default()
     }
 
+    /// The proposals of a person to let someone into a room still waiting for the owner (`data.roomInvite`,
+    /// `chat::room_invite`), oldest first.
+    pub fn pending_room_invites(&self) -> Vec<Entry> {
+        let c = self.db.locked();
+        let rows = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE kind = 'permission' AND json_extract(data, '$.roomInvite') IS NOT NULL
+               AND json_extract(data, '$.status') = 'pending' ORDER BY seq"
+        ));
+        let found = rows.and_then(|mut st| st.query_map([], row_entry)?.collect::<rusqlite::Result<_>>());
+        logged("pending_room_invites", found).unwrap_or_default()
+    }
+
     /// Cards still waiting for the user to sign in to agent `backend`, oldest first.
     // ponytail: scans notices without an index; sign-ins are rare, add one if it shows up in profiles.
     pub fn pending_sign_ins(&self, backend: &str) -> Result<Vec<Entry>> {

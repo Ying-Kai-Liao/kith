@@ -478,7 +478,8 @@ impl Store {
                     owner
                         && (e.data["limit"].is_object()
                             || e.data["delegation"].is_object()
-                            || e.data["roomAllow"].is_object())
+                            || e.data["roomAllow"].is_object()
+                            || e.data["roomInvite"].is_object())
                 }
             };
             if keep {
