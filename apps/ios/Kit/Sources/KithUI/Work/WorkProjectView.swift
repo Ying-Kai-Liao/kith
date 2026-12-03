@@ -20,7 +20,7 @@ struct WorkProjectView: View {
                     WorkItemGrid {
                         ForEach(group.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
-                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1)
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, showsProject: projectId.isEmpty)
                             }
                         }
                     }

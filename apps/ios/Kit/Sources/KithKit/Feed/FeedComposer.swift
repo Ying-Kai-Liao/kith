@@ -59,7 +59,8 @@ public final class FeedComposer {
     /// The agents an @ chip can name: the owner's kith agents, one each.
     public var agents: [Agent] {
         var seen = Set<String>()
-        return chats().compactMap { bot in
+        // The chats come from a dictionary: by name, so the chips never change places between renders.
+        return chats().sorted { ($0.name, $0.id) < ($1.name, $1.id) }.compactMap { bot in
             guard !bot.isGroup, let id = bot.hqAgent, seen.insert(id).inserted else { return nil }
             return Agent(id: id, name: bot.name)
         }
