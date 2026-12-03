@@ -355,6 +355,18 @@
 .composio-connected {
   color: var(--added);
 }
+.market-row-warning,
+.composio-warning {
+  color: var(--warning);
+}
+.composio-holders {
+  max-width: 160px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.composio-apps-search {
+  margin: 0 0 4px;
+}
 
 /* SkillSheet's "added" check, in the place of the Add button. */
 .skill-added {
