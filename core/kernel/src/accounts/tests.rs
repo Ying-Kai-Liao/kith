@@ -10,6 +10,8 @@ struct Fake {
     /// Config dirs that count as logged in; "" is the ambient login.
     logged: Vec<String>,
     grants: Vec<String>,
+    /// What the one-request probe answers instead of a good reply: (exit code, stdout).
+    refusal: Option<(i32, &'static str)>,
     asked: RefCell<Vec<String>>,
 }
 
@@ -19,6 +21,7 @@ impl Fake {
             installed: vec!["claude", "codex"],
             logged: vec![],
             grants: vec![],
+            refusal: None,
             asked: RefCell::new(vec![]),
         }
     }
@@ -39,6 +42,12 @@ impl Outside for Fake {
             return (None, String::new());
         }
         let dir = env.first().map_or("", |e| e.1);
+        if argv.contains(&"-p") {
+            return self.refusal.map_or(
+                (Some(0), r#"{"is_error":false,"result":"ok"}"#.to_owned()),
+                |(c, o)| (Some(c), o.to_owned()),
+            );
+        }
         if self.logged.iter().any(|d| d == dir) {
             (Some(0), r#"{"loggedIn":true}"#.to_owned())
         } else {
@@ -743,6 +752,79 @@ fn pick_skips_what_is_out_or_signed_out() {
     // after the mark lapses the first account leads again
     let p = picked(&h, &fake, "echo", true, 1_900_000_600.0);
     assert_eq!(p.candidates, ["claude", "claude:a", "claude:b"]);
+}
+
+fn status_of(h: &Home, fake: &Fake, id: &str) -> pick::Status {
+    picked(h, fake, "echo", true, 1_900_000_100.0)
+        .skipped
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| s.status)
+        .unwrap_or_else(|| pick::Status {
+            status: "ready",
+            why: None,
+            fix: None,
+            out_until: None,
+            reason: None,
+        })
+}
+
+#[test]
+fn a_signed_in_login_the_subscription_refuses_is_not_ready() {
+    let refusals = [
+        (
+            r#"{"is_error":true,"result":"API Error: 403 payment past due"}"#,
+            "subscription refused (403): payment past due; settle it at claude.ai",
+        ),
+        (
+            r#"{"is_error":true,"result":"Your credit balance is too low to access the API"}"#,
+            "subscription refused: billing problem; settle it at claude.ai",
+        ),
+    ];
+    for (n, (answer, why)) in refusals.into_iter().enumerate() {
+        let h = Home::new(&format!("refused-{n}"));
+        h.agent("echo", "claude");
+        let a = h.account("claude", "a");
+        h.settings(r#"{"accounts": ["claude:a"]}"#);
+        let mut fake = Fake::new();
+        fake.login(&[a]);
+        // works: ready
+        assert_eq!(status_of(&h, &fake, "claude:a").status, "ready");
+        // refused: not ready, with the reason and no sign-in command, and never picked
+        std::fs::remove_file(h.machine().join("accounts").join("probe.json")).unwrap();
+        fake.refusal = Some((1, answer));
+        let st = status_of(&h, &fake, "claude:a");
+        assert_eq!(st.status, "signed_out");
+        assert_eq!(st.why.as_deref(), Some(why));
+        assert_eq!(st.fix, None);
+        assert!(picked(&h, &fake, "echo", true, 1_900_000_100.0).all_out);
+        // the answer is kept: the next ask makes no second request
+        let probes = |f: &Fake| {
+            f.asked
+                .borrow()
+                .iter()
+                .filter(|a| a.contains(" -p "))
+                .count()
+        };
+        let before = probes(&fake);
+        status_of(&h, &fake, "claude:a");
+        assert_eq!(probes(&fake), before);
+    }
+}
+
+#[test]
+fn a_signed_out_login_is_not_probed() {
+    let h = Home::new("refused-out");
+    h.agent("echo", "claude");
+    h.account("claude", "a");
+    h.settings(r#"{"accounts": ["claude:a"]}"#);
+    let fake = Fake::new();
+    let st = status_of(&h, &fake, "claude:a");
+    assert_eq!(
+        (st.status, st.why.as_deref()),
+        ("signed_out", Some("not logged in"))
+    );
+    assert!(fake.asked.borrow().iter().all(|a| !a.contains(" -p ")));
 }
 
 #[test]
