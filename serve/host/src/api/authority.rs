@@ -47,6 +47,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tracing::Level;
 
 /// The opt-in: set to `1` and the event filter asks the core's authority.
 pub const SWITCH: &str = "KITH_CORE_AUTHORITY";
@@ -618,7 +619,13 @@ impl Drop for CloseOnExit {
     fn drop(&mut self) {
         close_gate();
         if std::thread::panicking() {
-            tracing::error!("the authority gate thread panicked; staying on kith-auth until the host restarts");
+            if switched() {
+                tracing::error!(
+                    "the authority gate thread panicked; authority stays on the core (auth.json is switched)"
+                );
+            } else {
+                tracing::error!("the authority gate thread panicked; staying on kith-auth until the host restarts");
+            }
         }
     }
 }
@@ -702,31 +709,54 @@ pub fn start_gate() {
         let _closes = CloseOnExit;
         let core = CoreData::from_process();
         let auth = auth_of(&core);
-        let mut last: Option<(bool, Option<String>)> = None;
+        let mut last: Option<(bool, Option<String>, bool)> = None;
         loop {
             // Fingerprint first: a write that lands during the ask leaves the answer older than the file, and it is dropped.
             let asked_at = Instant::now();
             let fingerprint = fingerprint_of(&auth);
             let (ok, line) = ask_gate(&core);
             *GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Gate { ok, fingerprint, asked_at });
-            if last.as_ref() != Some(&(ok, line.clone())) {
-                match (ok, &line) {
-                    (true, None) => tracing::info!("KITH_CORE_AUTHORITY=1: the core serves authority"),
-                    (true, Some(w)) => tracing::warn!("KITH_CORE_AUTHORITY=1: the core serves authority. {w}"),
-                    (false, w) => tracing::warn!(
-                        "KITH_CORE_AUTHORITY=1 is not honoured: {}",
-                        w.as_deref().unwrap_or("the core does not serve authority")
-                    ),
+            let switched_now = switched();
+            if last.as_ref() != Some(&(ok, line.clone(), switched_now)) {
+                match gate_note(switched_now, ok, line.clone()) {
+                    (Level::WARN, m) => tracing::warn!("{m}"),
+                    (_, m) => tracing::info!("{m}"),
                 }
-                last = Some((ok, line));
+                last = Some((ok, line, switched_now));
             }
             std::thread::sleep(GATE_EVERY);
         }
     });
     if let Err(e) = spawned {
-        tracing::warn!(
-            "KITH_CORE_AUTHORITY=1 is not honoured: the gate thread would not start ({e}); staying on kith-auth"
-        );
+        if switched() {
+            tracing::warn!(
+                "the authority gate thread would not start ({e}); authority stays on the core (auth.json is switched)"
+            );
+        } else {
+            tracing::warn!(
+                "KITH_CORE_AUTHORITY=1 is not honoured: the gate thread would not start ({e}); staying on kith-auth"
+            );
+        }
+    }
+}
+
+/// The line the gate thread logs when its answer changes. A switched host (auth.json holds the core's tombstone) is on the
+/// core whatever the gate says, since [`core_selected`] is true for it, so the gate's reasons, which all end in "staying on
+/// kith-auth", are not logged there: kith-auth is not the authority on that host.
+fn gate_note(switched: bool, ok: bool, line: Option<String>) -> (Level, String) {
+    if switched {
+        return (Level::INFO, "KITH_CORE_AUTHORITY=1: authority is on the core (auth.json is switched)".into());
+    }
+    match (ok, line) {
+        (true, None) => (Level::INFO, "KITH_CORE_AUTHORITY=1: the core serves authority".into()),
+        (true, Some(w)) => (Level::WARN, format!("KITH_CORE_AUTHORITY=1: the core serves authority. {w}")),
+        (false, w) => (
+            Level::WARN,
+            format!(
+                "KITH_CORE_AUTHORITY=1 is not honoured: {}",
+                w.as_deref().unwrap_or("the core does not serve authority")
+            ),
+        ),
     }
 }
 
@@ -1122,6 +1152,35 @@ fn revoke_warning(said: &Value, person: &str) -> String {
 #[cfg(test)]
 mod gate_tests {
     use super::*;
+
+    #[test]
+    fn a_switched_host_never_logs_staying_on_kith_auth() {
+        for ok in [true, false] {
+            for line in [None, Some("the core did not answer the authority gate; staying on kith-auth".to_owned())] {
+                let (level, msg) = gate_note(true, ok, line);
+                assert_eq!(level, Level::INFO);
+                assert!(msg.contains("on the core"), "{msg}");
+                assert!(!msg.contains("kith-auth"), "{msg}");
+                assert!(!msg.contains("not honoured"), "{msg}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unswitched_host_warns_with_the_gate_reason() {
+        let reason = "authority is not switched to the core; staying on kith-auth".to_owned();
+        let (level, msg) = gate_note(false, false, Some(reason.clone()));
+        assert_eq!(level, Level::WARN);
+        assert_eq!(msg, format!("KITH_CORE_AUTHORITY=1 is not honoured: {reason}"));
+
+        let (level, msg) = gate_note(false, false, None);
+        assert_eq!(level, Level::WARN);
+        assert!(msg.ends_with("the core does not serve authority"), "{msg}");
+
+        let (level, msg) = gate_note(false, true, None);
+        assert_eq!(level, Level::INFO);
+        assert_eq!(msg, "KITH_CORE_AUTHORITY=1: the core serves authority");
+    }
 
     #[test]
     fn the_read_cache_holds_for_one_gate_period_and_writes_do_not_use_it() {
