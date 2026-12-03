@@ -27,7 +27,8 @@ pub const SEEN_ROWS_SQL: &str = "(kind IN ('user', 'agent')
         AND (EXISTS (SELECT 1 FROM cards WHERE cards.entry_id = json_extract(entries.data, '$.card')
                      AND cards.state IN ('pending', 'live', 'parked'))
              OR EXISTS (SELECT 1 FROM entries h WHERE h.id = json_extract(entries.data, '$.card')
-                        AND json_extract(h.data, '$.roomAllow') IS NOT NULL
+                        AND (json_extract(h.data, '$.roomAllow') IS NOT NULL
+                             OR json_extract(h.data, '$.roomInvite') IS NOT NULL)
                         AND json_extract(h.data, '$.status') = 'pending'))))";
 
 /// Whether the entry of `kind` with `data` is a pointer.
@@ -44,6 +45,12 @@ pub fn person_copy(data: &Value, viewer: &str) -> Value {
         json!({"notice": NOTICE, "author": data["author"], "agent": data["agent"], "state": state, "waitingOn": on});
     if let Some(name) = data.get("ownerName").filter(|n| n.is_string()) {
         out["ownerName"] = name.clone();
+    }
+    // A proposal to let someone in says who asked and who for, to everyone in the room (the prototype's pointer line).
+    for k in ["kind", "proposer", "invitee"] {
+        if let Some(v) = data.get(k).filter(|v| v.is_string()) {
+            out[k] = v.clone();
+        }
     }
     if on == viewer && on != "owner" {
         out["card"] = data["card"].clone();
@@ -101,7 +108,9 @@ pub fn sweep(hub: &Hub) {
             .store
             .card_by_entry(card)
             .is_some_and(|c| matches!(c.state, CardState::Pending | CardState::Live | CardState::Parked))
-            || hub.store.entry(card).is_some_and(|e| e.data["roomAllow"].is_object() && e.data["status"] == "pending");
+            || hub.store.entry(card).is_some_and(|e| {
+                (e.data["roomAllow"].is_object() || e.data["roomInvite"].is_object()) && e.data["status"] == "pending"
+            });
         if !open {
             let status = hub.store.entry(card).and_then(|e| e.data["status"].as_str().map(str::to_owned));
             card_closed(hub, card, status.as_deref().filter(|s| *s != "pending").unwrap_or("expired"));

@@ -213,7 +213,7 @@ fn invite_rooms_of(hub: &Hub, v: &Value) -> Result<Vec<String>> {
     Ok(rooms)
 }
 
-async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
+pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if hub.cloud.status().owner.is_none() {
         bail!("Sign in to a Kith account on this computer first: invites need it to be claimed.");
     }
@@ -417,7 +417,7 @@ fn invite_room_waiting(hub: &Hub, invite: &Invite, room: &str) -> String {
     }
 }
 
-async fn revoke_invite(hub: &Arc<Hub>, id: &str) -> Result<Value> {
+pub(crate) async fn revoke_invite(hub: &Arc<Hub>, id: &str) -> Result<Value> {
     let revoked = hub.store.revoke_invite(id)?;
     let mut in_cloud = false;
     if revoked {
