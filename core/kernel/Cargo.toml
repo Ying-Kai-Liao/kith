@@ -27,6 +27,8 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 libc = "0.2"
 # Process start stamps (`kith_kernel::procstart` re-exports it); the stub links the same crate.
 kith-procstart = { path = "../procstart" }
+# Work kinds (`kinds/`): a section's blocks are held to kith-blocks' rules. Only serde and serde_json come with it.
+kith-blocks = { path = "../blocks" }
 # Triggers (schedule): the host's routines use the same crates and majors, so one Cargo.lock holds one copy of each.
 chrono = "0.4.45"
 chrono-tz = "0.10.4"

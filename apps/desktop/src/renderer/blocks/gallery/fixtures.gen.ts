@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb'
+export const CONTRACT_SHA256 = '77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e'
 
 /** One fixture file of serve/contract/blocks/fixtures. Dev only: reached through a dynamic import under import.meta.env.DEV. */
 export interface BlocksFixture {

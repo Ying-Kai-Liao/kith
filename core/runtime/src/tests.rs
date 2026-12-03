@@ -1087,6 +1087,7 @@ mod embedded_authority {
             "people.job",
             // the secret writers (S-b) and `agent-access ... domain`
             "people.secretSet",
+            "people.secretUnset",
             "people.secretGrant",
             "people.secretRevoke",
             "people.secretEnv",

@@ -100,6 +100,16 @@
       "doc": "The machine word in an error answer of the bot guest methods, {status, message, code}, which a bot acts on (apps ignore it; tooMany answers a person making one bot too many). One this version doesn't know is its own: a bot acts on the answer's HTTP status.",
       "values": ["pending", "notGranted", "rateLimited", "busy", "notFound", "badRequest", "tooLong", "notSupported", "syncing", "heldByOtherWriter", "tooMany", "nonceReused"],
       "unknown": "unknown"
+    },
+    "SectionSource": {
+      "doc": "Where a project page section's blocks come from. `blocks`: the section's filler wrote them. One this version doesn't know (a host section, later) is its own state: an app skips the section.",
+      "values": ["blocks"],
+      "unknown": "unknown"
+    },
+    "SectionState": {
+      "doc": "Whether a section has blocks to draw: `filled`, or `empty` (nothing filled yet, or what was filled no longer fits the section). One this version doesn't know reads as empty.",
+      "values": ["filled", "empty"],
+      "unknown": "empty"
     }
   },
   "types": {
@@ -542,6 +552,22 @@
       "fields": { "asks": "[Entry]", "posts": "[MemberPost]", "next": "int?" },
       "mayOmit": ["next"]
     },
+    "MemberWorkOpen": {
+      "doc": "Where a topic opens: kind room (id is the room, as myRooms lists it) or chat (id is their person chat's contact id).",
+      "fields": { "kind": "string", "id": "string" }
+    },
+    "MemberWorkTopic": {
+      "doc": "One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, \"Chat\" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step.",
+      "fields": {
+        "id": "string", "title": "string", "line": "string", "open": "MemberWorkOpen", "updatedAt": "int",
+        "waitingOn": "string?", "ownerName": "string?", "agents": "[string]"
+      },
+      "mayOmit": ["waitingOn", "ownerName"]
+    },
+    "MemberWork": {
+      "doc": "An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed.",
+      "fields": { "topics": "[MemberWorkTopic]" }
+    },
     "AgentAvatar": {
       "doc": "How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source.",
       "fields": { "source": "string", "color": "string", "shape": "string" }
@@ -740,9 +766,30 @@
       },
       "mayOmit": ["project", "ask", "staleAsk", "lastLine"]
     },
+    "PageSection": {
+      "doc": "One section of a project page: `blocks` is what the section's filler wrote (at most four), `place` where they go (an app draws a section whose place it knows, and never draws a `glance` section on the page: that one is Work's), `at` when they were filled and `freshFor` how long (ms) they count as fresh. `state` is empty when nothing is filled; then `empty` is the words to show. An app skips a section whose `source` or `place` it doesn't know. `failedAt` is when the last refresh failed and `new` marks a section that changed since the owner last looked; the host does not send either yet.",
+      "fields": {
+        "id": "string", "title": "string", "place": "blocks.Place", "source": "SectionSource", "blocks": "[blocks.Block]?",
+        "state": "SectionState", "at": "int?", "freshFor": "int?", "empty": "string?", "failedAt": "int?", "new": "bool?"
+      },
+      "mayOmit": ["blocks", "at", "freshFor", "empty", "failedAt", "new"]
+    },
+    "PageKind": {
+      "doc": "The kind of page a project is bound to: its id (`kith/topics`, `kith/release`) and the title shown.",
+      "fields": { "id": "string", "title": "string" }
+    },
+    "ProjectPage": {
+      "doc": "The owner's page of one project, drawn from sections of blocks. `bound` is false for a project with no kind of its own (the default kind, `kith/topics`); `rev` changes whenever the page does; `agent` is the filler's bot id (the footer name and the first face in the bar). A bound kind the host can't read comes with `note` and no sections. The app draws the frame itself (Waiting on you, Topics) and the sections here, and keeps today's page when the call fails or the host doesn't have it.",
+      "fields": {
+        "project": "WorkProject", "kind": "PageKind", "when": "string?", "bound": "bool", "rev": "int", "agent": "string?",
+        "sections": "[PageSection]", "note": "string?"
+      },
+      "mayOmit": ["when", "agent", "note"]
+    },
     "WorkSection": {
-      "doc": "The topics of one project; project is null for \"Not in a project\". Topics with an ask first, then newest.",
-      "fields": { "project": "WorkProject?", "topics": "[WorkTopic]" }
+      "doc": "The topics of one project; project is null for \"Not in a project\". Topics with an ask first, then newest. `kind` and `glance` (a few blocks) come with a project bound to a page kind: Work draws the glance under the project's name.",
+      "fields": { "project": "WorkProject?", "topics": "[WorkTopic]", "kind": "PageKind?", "glance": "[blocks.Block]?" },
+      "mayOmit": ["kind", "glance"]
     },
     "WorkCounts": {
       "doc": "What the answer leaves out: thread topics the owner never wrote in, and small chats.",
@@ -1266,6 +1313,12 @@
       "params": { "before": "int?", "limit": "int?" },
       "result": "MemberFeed"
     },
+    "memberWork": {
+      "doc": "Member: their Work, the topics they are part of (a room they are seated in now, their person chat with the owner) and no other of the owner's. Asked again on every call, so a room left or a revoke empties it at once. No event of its own: read again when a room entry or a chat message arrives.",
+      "who": ["member"],
+      "params": {},
+      "result": "MemberWork"
+    },
     "agentCard": {
       "doc": "Member: the sheet for an agent they meet, to say whose it is and what they have of it. Only for an agent they hold or one in a room they are in (agent is its Kith id or the bot id a room lists it by); any other id is refused as an agent that does not exist is.",
       "who": ["member"],
@@ -1319,6 +1372,12 @@
       "who": ["owner"],
       "params": { "project": "string?", "agent": "string?" },
       "result": "WorkAnswer"
+    },
+    "projectPage": {
+      "doc": "The owner's page of one project (see ProjectPage). Owner-only until invited people get pages (P4): never a member's or a bot's method. A host from before project pages refuses it; the app then keeps today's page.",
+      "who": ["owner"],
+      "params": { "project": "string" },
+      "result": "ProjectPage"
     },
     "topicEntries": {
       "doc": "A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.",

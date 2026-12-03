@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "topic",
+      "ref": "t",
+      "label": "L",
+      "thumb": "https://x.com/a.png"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "thumb",
+      "code": "RemoteImage"
+    }
+  ]
+}

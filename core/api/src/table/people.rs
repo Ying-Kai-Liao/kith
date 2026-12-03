@@ -658,6 +658,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The incarnation (8 to 64 lowercase hex digits, one the core has never seen) these values were written for. When sent, each reference is recorded as `keychain:kith/<profile>@<inc>#VAR`, so the caller wrote the Keychain item under that name. A profile that exists must still be that incarnation, or the call is refused; a new profile takes it. A set that sends none writes the plain reference (incarnation `0`) and is refused for a profile that has one. The answer carries the profile's incarnation as `inc`.",
             ),
             sw(
+                "existing",
+                &["--existing"],
+                "Refuse (nothing is written) when the profile does not exist, instead of making it: the host's add of a key to `<service>/default`, which a Delete of the account may have finished in between. The names `optional` and `addable` of a migrated connector's service file are taken for `<service>/default` without `grant`, as `migrating` is.",
+            ),
+            sw(
                 "dies",
                 &["--dies"],
                 "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
@@ -668,6 +673,38 @@ pub(super) const ROWS: &[Method] = &[
             VIA,
         ],
         &["people", "secret-set"],
+    ),
+    people(
+        "people.secretUnset",
+        "Record that `kith-auth unset` is taking keys out of a profile: the references of the named variables leave `<service>/<account>` in one step, and the caller deletes the Keychain items after this answers (so a crash leaves an orphan item, never a reference to a deleted one). A name that is not a variable name (the service's declared names are not checked: an unset only narrows, and the host's Delete drops the name from the service file first), a profile that is not `<service>/<account>`, a profile (or its connector) that is being deleted (`people.secretClose`), a profile that is now another incarnation than `inc`, and a caller who is not the owner are refused. A variable the profile has no reference for, or a profile that does not exist, is skipped and the call still succeeds; the answer's `removed` lists the names that had a reference. It only narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            pos(
+                "profile",
+                "string",
+                true,
+                "The profile, `<service>/<account>`.",
+            ),
+            caller(
+                "vars",
+                "[string]",
+                "The names of the variables to take out.",
+            ),
+            caller(
+                "inc",
+                "string",
+                "The incarnation the caller read the profile at. A profile that has one is refused without it, and when it is another one now (it was re-made since).",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-unset"],
     ),
     people(
         "people.secretGrant",

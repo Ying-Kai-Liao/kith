@@ -80,7 +80,7 @@ export function CredentialsView({ onBack }: { onBack: () => void }) {
   )
 }
 
-function ConnectorCredentialEditor({ connector }: { connector: InstalledConnector }) {
+export function ConnectorCredentialEditor({ connector }: { connector: InstalledConnector }) {
   const store = useStore()
   const dismiss = useDismiss()
   const [fields, setFields] = useState<Record<string, string>>({})

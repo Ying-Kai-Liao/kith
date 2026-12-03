@@ -84,3 +84,23 @@ struct WhoCanUseIt: View {
         .task { await store.refresh(model) }
     }
 }
+
+/// "Give" on an installed connector that no agent has: the same picker as after an install.
+struct GiveConnectorSheet: View {
+    let name: String
+    @Environment(BotStore.self) private var model
+    @State private var grants: ConnectorGrantStore
+
+    init(connector: String, name: String) {
+        self.name = name
+        _grants = State(initialValue: ConnectorGrantStore(ids: [connector]))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(name)
+            WhoCanUseIt(title: name, store: grants)
+        }
+        .background(Palette.background)
+    }
+}

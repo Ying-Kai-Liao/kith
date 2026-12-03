@@ -47,15 +47,18 @@ public struct PageRow<Picture: View>: View {
     /// Shorter versions of the subtitle, longest first: the row shows the first one that fits its width, so it is never cut with "…".
     var shorter: [String] = []
     var trailing: PageRowTrailing = .none
+    /// The subtitle names a problem ("Signed out"): warning colour.
+    var warning = false
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.shorter = shorter
         self.trailing = trailing
+        self.warning = warning
         self.open = open
         self.picture = picture()
     }
@@ -102,7 +105,7 @@ public struct PageRow<Picture: View>: View {
     }
 
     private func subtitleText(_ text: String) -> some View {
-        Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.secondary).lineLimit(1)
+        Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1)
     }
 
     @ViewBuilder private var slot: some View {

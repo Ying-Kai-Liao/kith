@@ -1,0 +1,24 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text"
+        }
+      ],
+      "title": "Unlock your account"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "title",
+      "code": "HostCardWords"
+    }
+  ]
+}

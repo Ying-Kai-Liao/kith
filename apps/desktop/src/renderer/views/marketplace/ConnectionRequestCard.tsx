@@ -104,7 +104,7 @@ export function ConnectionRequestCard({ entry }: { entry: Entry }) {
         {item ? <InstallConnectorSheet item={item} requestId={entry.id} done={() => setItem(null)} /> : null}
       </FormSheet>
       <FormSheet open={app !== null} onClose={() => setApp(null)}>
-        {app ? <ComposioConnectSheet app={app} requestId={entry.id} done={() => setApp(null)} /> : null}
+        {app ? <ComposioConnectSheet app={app} requestId={entry.id} agentName={store.bots.get(request.botId)?.name} done={() => setApp(null)} /> : null}
       </FormSheet>
       <FormSheet open={agent !== null} onClose={() => setAgent(null)} width={560} height={560}>
         {agent ? <AgentSheet key={agent.id} initial={agent} recheck /> : null}

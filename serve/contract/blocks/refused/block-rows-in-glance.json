@@ -1,0 +1,20 @@
+{
+  "place": "glance",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "x"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "TypeNotHere"
+    }
+  ]
+}

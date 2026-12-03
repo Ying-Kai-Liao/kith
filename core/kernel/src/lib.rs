@@ -14,6 +14,8 @@ pub mod delegation;
 pub mod engines;
 pub mod helpers;
 pub mod hostlocal;
+pub mod kind_cli;
+pub mod kinds;
 // On Windows the launch is the plan and its settings (`launch::assemble`, what the host launches in process); the one-shot run
 // (`launch::exec`, `launch::start`) stands on claims and `kith-permit` and stays Unix only until W12. A guest's launch is
 // refused there (guests are not offered on Windows).
@@ -79,6 +81,8 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "engine-run",
         "engine-run-tui",
         "engines",
+        // `kernel kind`: `kith kind list|show|check|path`, local and pure. A token of its own: the router sends `kind` only to a program that lists it.
+        "kinds",
         "launch",
         // `kernel launch-exec`: a one-shot run in this process (the entry's one-shot branch). A token of its own: an older
         // program that lists `launch` must not be sent `--exec`.
@@ -135,6 +139,7 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "engine-run",
         "engine-run-tui",
         "engines",
+        "kinds",
         "paths",
         // Owner runs only: the hooks, `issue`, and the MCP server's `approve` and key/access cards, over the host's named pipe.
         // The guest halves (apply, door, helper, bug) are refused by name.
@@ -170,7 +175,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","launch","launch-exec","launch-exec-term","lifecycle","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }

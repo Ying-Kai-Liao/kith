@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "name": "release",
+  "title": "Release",
+  "when": "after each merge",
+  "about": "One release at a time: what is merged, what is in it, the checks, what shipped.",
+  "inputs": [
+    {"id": "repo", "label": "GitHub repo", "kind": "text", "required": true, "pattern": "repo", "maxChars": 100}
+  ],
+  "sections": [
+    {
+      "id": "glance", "title": "Next release", "place": "glance",
+      "blocks": {"types": ["progress"], "max": 1},
+      "fill": {"agent": "@owner", "script": "release"},
+      "refresh": {"onChange": true}, "freshFor": "1d", "audience": "owner",
+      "empty": "Nothing merged since the last release."
+    },
+    {
+      "id": "next", "title": "Next release", "place": "page",
+      "blocks": {"types": ["progress", "metric"], "max": 2},
+      "fill": {"agent": "@owner", "script": "release"},
+      "refresh": {"onChange": true}, "freshFor": "1h", "audience": "owner",
+      "empty": "Nothing merged since the last release."
+    },
+    {
+      "id": "changes", "title": "What's in it", "place": "page",
+      "blocks": {"types": ["rows", "text"], "max": 2, "narrow": {"RowsBlock.items": {"max": 12}}},
+      "fill": {"agent": "@owner", "script": "release"},
+      "refresh": {"onChange": true}, "freshFor": "1h", "audience": "owner",
+      "empty": "Nothing merged since the last release."
+    },
+    {
+      "id": "checks", "title": "Checks", "place": "page",
+      "blocks": {"types": ["facts"], "max": 1},
+      "fill": {"agent": "@owner", "script": "release"},
+      "refresh": {"onChange": true}, "freshFor": "1h", "audience": "owner"
+    },
+    {
+      "id": "released", "title": "Released", "place": "page",
+      "blocks": {"types": ["rows"], "max": 1, "narrow": {"RowsBlock.items": {"max": 5}}},
+      "fill": {"agent": "@owner", "script": "release"},
+      "refresh": {"cron": "0 9 * * *"}, "freshFor": "1d", "audience": "owner",
+      "empty": "Nothing released from this project yet."
+    }
+  ]
+}

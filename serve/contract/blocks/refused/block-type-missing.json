@@ -1,0 +1,15 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "md": "x"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "Missing"
+    }
+  ]
+}

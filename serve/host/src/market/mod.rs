@@ -111,6 +111,12 @@ pub struct Connector {
     /// incarnation (R-incRefs). An older host ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrated_inc: Option<String>,
+    /// For a migrated row: the key fields (env keys, header names) that were empty when the keys moved and have been set
+    /// since (O5K). They are the account's OPTIONAL names: the service file lists them under `optional`, not `secrets`, so
+    /// `kith-auth exec` fills one only for an account that holds it and never refuses an account that lacks it. Set in the
+    /// commit that writes the value; an older host ignores it (its residual: the key counts as required there).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub optional_keys: std::collections::BTreeSet<String>,
     /// What the update loop knows about this row's version; rows from before it load as empty.
     #[serde(default, skip_serializing_if = "updates::Track::is_empty")]
     pub track: Track,
@@ -295,6 +301,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: Track::default(),
         };
         assert!(c.public().get("env").is_none(), "secrets never leave the host");

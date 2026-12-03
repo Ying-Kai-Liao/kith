@@ -1,0 +1,24 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "lead": {
+            "kind": "time",
+            "text": "xxxxxxxxxxx"
+          }
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].lead.text",
+      "code": "TooLong"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "options[0].id",
+      "code": "BadId"
+    }
+  ]
+}

@@ -2236,6 +2236,7 @@ dependencies = [
  "croner",
  "fs2",
  "junction",
+ "kith-blocks",
  "kith-procstart",
  "kith-winsys",
  "libc",

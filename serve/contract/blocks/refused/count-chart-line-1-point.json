@@ -1,0 +1,27 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "chart",
+      "kind": "line",
+      "alt": "a",
+      "series": [
+        {
+          "points": [
+            {
+              "x": "0",
+              "y": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "series[0].points",
+      "code": "TooFew"
+    }
+  ]
+}

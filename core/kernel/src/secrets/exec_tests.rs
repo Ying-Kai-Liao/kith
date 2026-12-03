@@ -251,3 +251,61 @@ fn a_cut_person_s_grant_starts_nothing_and_an_undo_starts_it_again() {
     h.tables(&t);
     assert!(prepare(&h.ctx(), env, "echo", "svca", &cmd()).is_ok());
 }
+
+#[test]
+fn an_optional_name_is_filled_at_the_profile_s_incarnation_skipped_when_absent_or_stale_and_refused_when_it_does_not_resolve()
+ {
+    // O5K MUST 3, in step with kith-auth's `secrets(optional=True)`
+    let (h, mut env) = home("optional");
+    let mut spec = svca();
+    spec["optional"] = json!(["LATE"]);
+    h.service("svca", &spec);
+    env.insert("SVC_LATE".to_owned(), "late".to_owned());
+    let with = |profiles: serde_json::Value, incs: Option<serde_json::Value>| {
+        let mut t = tables();
+        t["profiles"] = json!({ "p1": profiles });
+        if let Some(i) = incs {
+            t["profile_incs"] = i;
+        }
+        h.tables(&t);
+    };
+    // the profile holds a reference of its current incarnation: filled, after the required names
+    with(
+        json!({"TOKEN": "env:SVC_TOKEN", "LATE": "env:SVC_LATE"}),
+        None,
+    );
+    let s = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap();
+    assert_eq!(
+        (s.env["TOKEN"].as_str(), s.env["LATE"].as_str()),
+        ("tok", "late")
+    );
+    // none: the name is skipped and the run starts as before
+    with(json!({"TOKEN": "env:SVC_TOKEN"}), None);
+    let s = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap();
+    assert_eq!(s.env["TOKEN"], "tok");
+    assert!(!s.env.contains_key("LATE"));
+    // a reference of another incarnation than the profile has now: skipped, never read
+    with(
+        json!({"TOKEN": "env:SVC_TOKEN", "LATE": "keychain:kith/p1@aaaa1111#LATE"}),
+        Some(json!({"p1": "bbbb2222"})),
+    );
+    let s = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap();
+    assert!(!s.env.contains_key("LATE"));
+    // this incarnation's reference that does not resolve: refused, like a required name
+    with(
+        json!({"TOKEN": "env:SVC_TOKEN", "LATE": "env:SVC_MISSING"}),
+        None,
+    );
+    let d = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap_err();
+    assert_eq!(
+        (d.code, d.msg.as_str()),
+        (
+            1,
+            "p1: LATE does not resolve (env:SVC_MISSING; kith-auth set p1 LATE)"
+        )
+    );
+    // the required name still refuses on its own
+    with(json!({"LATE": "env:SVC_LATE"}), None);
+    let d = prepare(&h.ctx(), env, "echo", "svca", &cmd()).unwrap_err();
+    assert!(d.msg.contains("TOKEN does not resolve"), "{}", d.msg);
+}

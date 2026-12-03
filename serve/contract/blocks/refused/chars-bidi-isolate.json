@@ -1,0 +1,20 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "a\u2066b"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].title",
+      "code": "BadChars"
+    }
+  ]
+}

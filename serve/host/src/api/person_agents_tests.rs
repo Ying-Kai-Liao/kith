@@ -277,3 +277,31 @@ async fn a_work_level_runs_permission_asks_are_the_owners_alone() {
     };
     assert_eq!(crate::access::approver(&r.hub.store, &req).await, None);
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn her_work_lists_the_topic_of_a_run_in_her_chat_from_the_agents_reply() {
+    let r = rig().await;
+    call(&r, "personChatSend", json!({"contactId": CONTACT, "text": "@house how big is this?", "msgId": MSG}))
+        .await
+        .unwrap();
+    assert!(until(|| started(&r, MSG, "house")).await, "the run started");
+    let run = r.hub.store.pc_run(MSG, "house").unwrap();
+    let lane = crate::store::Lane::main(run.chat_id.as_deref().unwrap());
+    person_agents::turn_done(&r.hub, &lane, run.turn, Some("Small. About a day with tests."));
+    assert!(until(|| r.hub.store.pc_topic_messages(CONTACT, 2).unwrap().len() == 2).await, "filed under the topic");
+    // The read itself: the rig's cloud pulls drop a made-up device, so the dispatch is covered by `member_work_tests`.
+    let v = super::member_work::member_work(&r.hub, "sam").await.unwrap();
+    let t = &v["topics"][0];
+    assert_eq!(v["topics"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(
+        (t["title"].as_str(), t["line"].as_str()),
+        (crate::store::agent_title("Small. About a day with tests.").as_deref(), Some("Small."))
+    );
+    assert_eq!(t["open"], json!({"kind": "chat", "id": CONTACT}));
+    assert_eq!(t["agents"], json!(["house"]));
+    // An ended chat lists nothing.
+    r.set_cloud_state(state(&contact(&r, false)));
+    cloud::pull(&r.hub, &cloud::url(&r.hub.store).unwrap()).await.unwrap();
+    assert_eq!(super::member_work::member_work(&r.hub, "sam").await.unwrap(), json!({"topics": []}));
+}

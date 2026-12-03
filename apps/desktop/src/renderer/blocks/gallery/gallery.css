@@ -1,0 +1,18 @@
+/* Dev only. The blocks follow the system scheme through tokens.css; the gallery can force either one by setting the
+   same tokens (the dark values are tokens.css's), so a block is never styled for it. */
+.kbg { min-height: 100%; background: var(--kith-ground); color: var(--kith-ink); font: 400 14px / 1.4 var(--font-ui); padding: 20px; }
+.kbg-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: 10px 0; background: var(--kith-ground); }
+.kbg-bar button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--kith-line); background: var(--kith-panel); color: var(--kith-ink); font: inherit; cursor: pointer; }
+.kbg-bar button[aria-pressed='true'] { background: var(--kith-ink); color: var(--kith-ground); }
+.kbg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 24px; align-items: start; }
+.kbg-fixture h3 { margin: 0 0 8px; font: 600 12px var(--font-code); color: var(--kith-muted); }
+.kbg-fixture h3 span { margin-left: 8px; padding: 1px 6px; border-radius: 6px; background: var(--kith-panel); }
+.kbg-stack { display: flex; flex-direction: column; gap: var(--kith-block-gap, 10px); max-width: 380px; }
+.kbg[data-scheme='light'] {
+  --kith-ink: #14161b; --kith-muted: #6b7280; --kith-line: #ecedf2; --kith-panel: #f6f6fa; --kith-positive: #178357; --kith-negative: #c93450;
+  --kith-ground: #ffffff; --kith-ink2: #3a3d45; --kith-faint: #b4b8c2; --kith-border: #e7e8ee;
+}
+.kbg[data-scheme='dark'] {
+  --kith-ink: #ffffff; --kith-muted: #b4bac4; --kith-line: #2c303a; --kith-panel: #1e2129; --kith-positive: #4cc38a; --kith-negative: #ff7a8e;
+  --kith-ground: #14161b; --kith-ink2: #d5d9e0; --kith-faint: #5b6170; --kith-border: #2c303a;
+}

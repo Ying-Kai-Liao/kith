@@ -1,0 +1,196 @@
+{
+  "glance": [
+    {
+      "type": "progress",
+      "label": "Since 0.1.4",
+      "done": 14,
+      "total": 16,
+      "unit": "PRs"
+    }
+  ],
+  "next": [
+    {
+      "type": "progress",
+      "label": "Since 0.1.4",
+      "done": 14,
+      "total": 16,
+      "unit": "PRs"
+    },
+    {
+      "type": "metric",
+      "items": [
+        {
+          "label": "Merged",
+          "value": "14"
+        },
+        {
+          "label": "Open",
+          "value": "2"
+        },
+        {
+          "label": "Main",
+          "value": "Pass",
+          "delta": "CI passing",
+          "tone": "good"
+        }
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Topic dividers in main chat",
+          "trail": "#1500"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Work lists every topic",
+          "trail": "#1501"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Extensions catalogue is back",
+          "trail": "#1502"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "bug"
+          },
+          "title": "Fix room seat after a rename",
+          "trail": "#1503"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Composio apps connect",
+          "trail": "#1504"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Keys and accounts settings page",
+          "trail": "#1505"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "bug"
+          },
+          "title": "Fix empty key on the keys page",
+          "trail": "#1506"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Block renderers for iOS",
+          "trail": "#1507"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Blocks validator in Rust",
+          "trail": "#1508"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Single-key delete for connectors",
+          "trail": "#1509"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Desktop agent page",
+          "trail": "#1510"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "code"
+          },
+          "title": "Agent page on iOS",
+          "trail": "#1511"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "md": "and 2 more",
+      "style": "note"
+    }
+  ],
+  "checks": [
+    {
+      "type": "facts",
+      "items": [
+        {
+          "label": "CI on main",
+          "value": "Passing",
+          "tone": "good"
+        },
+        {
+          "label": "Latest release",
+          "value": "0.1.4"
+        },
+        {
+          "label": "Open PRs",
+          "value": "2"
+        },
+        {
+          "label": "Drafts",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "released": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "package"
+          },
+          "title": "0.1.4",
+          "trail": "25 Nov",
+          "sub": "22 PRs"
+        },
+        {
+          "lead": {
+            "kind": "icon",
+            "icon": "package"
+          },
+          "title": "0.1.3",
+          "trail": "11 Nov",
+          "sub": "17 PRs"
+        }
+      ]
+    }
+  ]
+}

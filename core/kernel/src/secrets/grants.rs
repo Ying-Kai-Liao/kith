@@ -223,9 +223,18 @@ impl Session<'_> {
             .unwrap_or_else(|| "/usr/bin/security".to_owned())
     }
 
-    /// `secrets(auth, svc, profile, agent)`: `{VAR: value}` for every secret the service needs, from the profile, in the order
-    /// the service names them. A missing one is a refusal.
-    pub fn secrets(&self, svc: &str, profile: &str, agent: &str) -> R<Vec<(String, String)>> {
+    /// `secrets(auth, svc, profile, agent, optional)`: `{VAR: value}` for every secret the service needs, from the profile, in
+    /// the order the service names them. A missing one is a refusal. With `optional` (exec; never mcp-config) the names the
+    /// service lists under `optional` (a migrated connector's key that was empty when the keys moved) follow: filled when the
+    /// profile holds a reference at its current incarnation, skipped when it holds none or one of another incarnation, a
+    /// refusal when this incarnation's reference does not resolve.
+    pub fn secrets(
+        &self,
+        svc: &str,
+        profile: &str,
+        agent: &str,
+        optional: bool,
+    ) -> R<Vec<(String, String)>> {
         let refs = get(get(self.auth, "profiles"), profile);
         if refs.is_null() {
             return die(format!(
@@ -246,6 +255,29 @@ impl Session<'_> {
                     msg: format!(
                         "{profile}: {var} does not resolve ({}; kith-auth set {profile} {var})",
                         reference.unwrap_or("not set")
+                    ),
+                    code: 1,
+                });
+            };
+            out.push((var.to_owned(), value));
+        }
+        let names = if optional {
+            arr(get(&spec, "optional"))
+        } else {
+            &[]
+        };
+        for var in names {
+            let var = var.as_str().unwrap_or_default();
+            let Some(reference) = get(refs, var).as_str().filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            if self.ref_stale(profile, reference) {
+                continue;
+            }
+            let Some(value) = self.resolve_ref(reference).filter(|v| !v.is_empty()) else {
+                return Err(Die {
+                    msg: format!(
+                        "{profile}: {var} does not resolve ({reference}; kith-auth set {profile} {var})"
                     ),
                     code: 1,
                 });

@@ -18,6 +18,7 @@ fn connector(command: &str, args: &[&str]) -> Connector {
         secret_args: None,
         migrated: false,
         migrated_inc: None,
+        optional_keys: std::collections::BTreeSet::new(),
         track: Track::default(),
     }
 }

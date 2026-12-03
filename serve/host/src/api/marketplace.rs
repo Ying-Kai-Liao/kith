@@ -97,8 +97,36 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             .await?;
             json!({"result": result})
         }
-        "composioStatus" => market::composio::status(&hub.store)?,
-        "setComposioKey" => market::composio::set_key(&hub.store, b["key"].as_str().unwrap_or_default()).await?,
+        "composioStatus" => {
+            // The clients poll this: a connection made elsewhere (the phone's browser) shows up without the sheet open.
+            let polled = hub.clone();
+            tokio::spawn(async move {
+                // A release that failed once finishes here, whoever asks.
+                if let Err(error) = market::removal::settle_owed(&polled.store, &market::removal::AuthCli, None).await {
+                    tracing::warn!(error = format!("{error:#}"), "couldn't finish releasing a Composio app");
+                }
+                market::composio::refresh_soon(&polled.store).await;
+            });
+            market::composio::status(&hub.store)?
+        }
+        "setComposioKey" => {
+            let key = b["key"].as_str().unwrap_or_default();
+            let grants = market::removal::AuthCli;
+            if key.trim().is_empty() {
+                // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
+                market::removal::release_composio(&hub.store, &grants).await?;
+                let answer = market::composio::set_key(&hub.store, key).await?;
+                market::removal::settle_owed(&hub.store, &grants, None).await?;
+                answer
+            } else {
+                // Another key may be another Composio project: apps it doesn't list are released like a removed app.
+                // The comparison is noted first and made on the first good read with the new key, which may be a later one.
+                market::removal::note_key_change(&hub.store)?;
+                let answer = market::composio::set_key(&hub.store, key).await?;
+                market::removal::settle_owed(&hub.store, &grants, None).await?;
+                answer
+            }
+        }
         "composioToolkits" => {
             market::composio::toolkits(
                 &hub.store,
@@ -107,13 +135,32 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             )
             .await?
         }
-        "composioConnect" => market::composio::connect(&hub.store, str_arg(&b, "toolkit")?).await?,
+        "composioConnect" => {
+            let toolkit = str_arg(&b, "toolkit")?;
+            // An app being disconnected is finished first: a new account must not meet an old grant.
+            market::removal::settle_owed(&hub.store, &market::removal::AuthCli, Some(&toolkit.to_lowercase())).await?;
+            market::composio::connect(&hub.store, toolkit).await?
+        }
         "composioConnectFields" => {
+            market::removal::settle_owed(
+                &hub.store,
+                &market::removal::AuthCli,
+                Some(&str_arg(&b, "toolkit")?.to_lowercase()),
+            )
+            .await?;
             let fields = b["fields"].as_object().ok_or_else(|| anyhow!("`fields` is required"))?;
             market::composio::connect_with_fields(&hub.store, str_arg(&b, "toolkit")?, str_arg(&b, "mode")?, fields)
                 .await?
         }
-        "composioConnection" => market::composio::connection(&hub.store, str_arg(&b, "id")?).await?,
+        // All or nothing: every holder, the accounts at Composio, the app. The same as `removeConnector` on its id.
+        "composioDisconnect" => {
+            market::removal::remove_composio(&hub.store, str_arg(&b, "toolkit")?, &market::removal::AuthCli).await?;
+            json!({})
+        }
+        "composioConnection" => {
+            market::removal::settle_owed(&hub.store, &market::removal::AuthCli, None).await?;
+            market::composio::connection(&hub.store, str_arg(&b, "id")?).await?
+        }
         "marketConnectors" => {
             market::browse_connectors(
                 &hub.store,
@@ -171,9 +218,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "removeConnector" => {
             let id = str_arg(&b, "id")?;
             if let Some(toolkit) = id.strip_prefix(market::composio::PREFIX) {
-                // Grants first: an agent must not keep a connector that is gone (a failure names the agent).
-                super::kith_tools::disconnect_everywhere(id).await?;
-                market::composio::disconnect(&hub.store, toolkit).await?;
+                // Every grant row first and again after (an id is reused on reconnect, so none may be left behind).
+                market::removal::remove_composio(&hub.store, toolkit, &market::removal::AuthCli).await?;
             } else {
                 // Key and Access cards of the connector first: its accounts are answerable cards' targets now (O5).
                 crate::cards::withdraw_service(hub, id);

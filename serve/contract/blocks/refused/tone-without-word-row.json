@@ -1,0 +1,21 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "tone": "good"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].tone",
+      "code": "ToneWithoutWord"
+    }
+  ]
+}

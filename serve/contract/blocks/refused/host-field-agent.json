@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "agent": "personal"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "agent",
+      "code": "HostField"
+    }
+  ]
+}

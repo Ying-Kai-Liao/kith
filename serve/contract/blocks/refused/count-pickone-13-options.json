@@ -1,0 +1,64 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "pickOne",
+          "options": [
+            {
+              "label": "Option 0"
+            },
+            {
+              "label": "Option 1"
+            },
+            {
+              "label": "Option 2"
+            },
+            {
+              "label": "Option 3"
+            },
+            {
+              "label": "Option 4"
+            },
+            {
+              "label": "Option 5"
+            },
+            {
+              "label": "Option 6"
+            },
+            {
+              "label": "Option 7"
+            },
+            {
+              "label": "Option 8"
+            },
+            {
+              "label": "Option 9"
+            },
+            {
+              "label": "Option 10"
+            },
+            {
+              "label": "Option 11"
+            },
+            {
+              "label": "Option 12"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[0].options",
+      "code": "TooMany"
+    }
+  ]
+}

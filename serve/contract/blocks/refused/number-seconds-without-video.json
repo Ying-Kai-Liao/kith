@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "image",
+      "file": "img_abc_0001",
+      "alt": "a picture",
+      "seconds": 12
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "seconds",
+      "code": "BadNumber"
+    }
+  ]
+}

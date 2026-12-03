@@ -11,8 +11,8 @@
 //! 4. a main-lane prompt outside a task, from a sender other than the app, starts a topic of its own and later ones from
 //!    the same sender continue it while within the task idle time. The owner's own main-lane words outside a task are in no topic.
 //!
-//! What the agent writes follows the turn: the running turn's topic (`hint`), else the thread's. Invitee chats, bot
-//! guests' chats and rooms never get a topic.
+//! What the agent writes follows the turn: the running turn's topic (`hint`), else the thread's. Invitee chats and bot
+//! guests' chats never get a topic; a room's lines follow `room_topics`.
 
 use super::topic_names::{agent_title, name_topic, prompt_title};
 use super::topics::{make, resolve, thread_topic_in};
@@ -33,10 +33,13 @@ pub(super) fn assign(
     now: i64,
 ) -> Result<Option<String>> {
     let Some(cfg) = bot_config(c, &lane.chat) else { return Ok(None) };
-    if cfg.person.is_some() || cfg.is_group() {
+    if cfg.person.is_some() {
         return Ok(None);
     }
-    let topic = if kind == EntryKind::User {
+    // A room's topics have rules of their own (`room_topics`); an agent's title still comes from its first line.
+    let topic = if cfg.is_group() {
+        super::room_topics::assign(c, lane, kind == EntryKind::User, now)?
+    } else if kind == EntryKind::User {
         prompt_topic(c, id, lane, &cfg, data, hint, now)?
     } else {
         // The turn that is running decides, so a prompt that lands meanwhile can't pull its remaining replies.

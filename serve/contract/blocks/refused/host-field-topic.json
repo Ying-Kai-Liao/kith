@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "topic": "daily-news"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "topic",
+      "code": "HostField"
+    }
+  ]
+}

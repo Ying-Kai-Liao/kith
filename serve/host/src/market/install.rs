@@ -307,6 +307,7 @@ async fn install_registry(store: &crate::store::Store, name: &str, option: &str,
         secret_args: None,
         migrated: false,
         migrated_inc: None,
+        optional_keys: std::collections::BTreeSet::new(),
         track: crate::market::Track::default(),
     };
     match kind {
@@ -421,6 +422,7 @@ async fn custom(store: &crate::store::Store, name: &str, b: &Value, all: &[Conne
         secret_args: None,
         migrated: false,
         migrated_inc: None,
+        optional_keys: std::collections::BTreeSet::new(),
         track: crate::market::Track::default(),
     };
     let url =
