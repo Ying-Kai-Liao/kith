@@ -27,6 +27,7 @@ src/api/room_people_tests.rs	api::room_people_tests::
 src/api/member_reads_tests.rs	api::member_reads_tests::
 src/api/member_work_tests.rs	api::member_work_tests::
 src/api/invite_rooms_tests.rs	api::invite_rooms_tests::
+src/api/room_facts_tests.rs	api::room_facts_tests::
 src/api/room_member_tests.rs	api::room_member_tests::
 src/api/room_hold_tests.rs	api::room_hold_tests::
 src/api/room_invite_tests.rs	api::room_invite_tests::
