@@ -628,7 +628,7 @@ fn the_cli_verbs() {
     );
     let (code, out, _) = run(&["path", "kith/release", "--kernel", k]);
     assert!(
-        code == 0 && out.trim_end().ends_with("kinds/release"),
+        code == 0 && Path::new(out.trim_end()).ends_with("kinds/release"),
         "{out}"
     );
     let (code, _, err) = run(&["path", "kith/nope", "--kernel", k]);
