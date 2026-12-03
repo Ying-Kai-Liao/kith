@@ -670,6 +670,38 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "secret-set"],
     ),
     people(
+        "people.secretUnset",
+        "Record that `kith-auth unset` is taking keys out of a profile: the references of the named variables leave `<service>/<account>` in one step, and the caller deletes the Keychain items after this answers (so a crash leaves an orphan item, never a reference to a deleted one). A name that is not a variable name (the service's declared names are not checked: an unset only narrows, and the host's Delete drops the name from the service file first), a profile that is not `<service>/<account>`, a profile (or its connector) that is being deleted (`people.secretClose`), a profile that is now another incarnation than `inc`, and a caller who is not the owner are refused. A variable the profile has no reference for, or a profile that does not exist, is skipped and the call still succeeds; the answer's `removed` lists the names that had a reference. It only narrows access, so it still goes through on a damaged cutover record. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
+        &[
+            pos(
+                "profile",
+                "string",
+                true,
+                "The profile, `<service>/<account>`.",
+            ),
+            caller(
+                "vars",
+                "[string]",
+                "The names of the variables to take out.",
+            ),
+            caller(
+                "inc",
+                "string",
+                "The incarnation the caller read the profile at. A profile that has one is refused without it, and when it is another one now (it was re-made since).",
+            ),
+            sw(
+                "dies",
+                &["--dies"],
+                "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "secret-unset"],
+    ),
+    people(
         "people.secretGrant",
         "`kith-auth grant` and `connect`: the agents (`agent`, or `agent@person` for one person's own account) may use the profiles for the service. An `agent@person` needs that person now; every profile starts with `<service>/`; a host connector's `<id>/host` profile is marked as the host's own. An `agent@person` is refused while that person is revoked or suspended, checked in the same transaction as the write. A profile or connector that is being deleted (`people.secretClose`) is refused. With `ifRev` (or `ifHave`, the older check) a profile that does not exist is refused (except `<service>/host`), so a stale connect cannot make a dropped account again; `ifRev` must name every agent written. With `ifHave` (what `connect` saw) or `ifRev` (the revision of the row `connect` saw, which a disconnect and a reconnect to the same value still move) a grant that changed meanwhile is refused instead of overwritten. Only through the daemon, and only for `kith-auth`'s router (`viaSwitch`).",
         &[

@@ -1,0 +1,22 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "metric",
+      "items": [
+        {
+          "label": "L",
+          "value": "1",
+          "unit": "xxxxxxxxx"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].unit",
+      "code": "TooLong"
+    }
+  ]
+}

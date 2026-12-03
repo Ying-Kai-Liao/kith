@@ -27,7 +27,7 @@ pub(super) fn call(hub: &Hub, method: &str, b: Value) -> Result<ControlFlow<Valu
 }
 
 /// The first sentence of `text` (up to a full stop followed by a space, or the first line), for a row's subtitle.
-fn first_sentence(text: &str) -> String {
+pub(super) fn first_sentence(text: &str) -> String {
     let text = text.trim();
     let line = text.lines().next().unwrap_or_default();
     let end = line

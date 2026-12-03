@@ -1,0 +1,16 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": "none"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items",
+      "code": "WrongType"
+    }
+  ]
+}

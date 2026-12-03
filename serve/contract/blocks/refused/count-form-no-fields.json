@@ -1,0 +1,17 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": []
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields",
+      "code": "TooFew"
+    }
+  ]
+}

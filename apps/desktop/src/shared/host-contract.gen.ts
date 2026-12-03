@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '5306a46007f8ab1ea13eb644307852b4df10f4183ddb604f7c92ee230565cdf6'
+export const CONTRACT_SHA256 = 'a0d820fd31bcc10b5de827378cab23cc3935c4ae7d0464e8a6b8fbef4a9093e1'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -696,6 +696,29 @@ export interface MemberFeed {
   asks: Entry[]
   posts: MemberPost[]
   next?: number | null
+}
+
+/** Where a topic opens: kind room (id is the room, as myRooms lists it) or chat (id is their person chat's contact id). */
+export interface MemberWorkOpen {
+  kind: string
+  id: string
+}
+
+/** One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step. */
+export interface MemberWorkTopic {
+  id: string
+  title: string
+  line: string
+  open: MemberWorkOpen
+  updatedAt: number
+  waitingOn?: string | null
+  ownerName?: string | null
+  agents: string[]
+}
+
+/** An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed. */
+export interface MemberWork {
+  topics: MemberWorkTopic[]
 }
 
 /** How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source. */
@@ -1511,6 +1534,9 @@ export interface MemberFeedParams {
   limit?: number | null
 }
 
+/** What `memberWork` takes. */
+export type MemberWorkParams = Record<string, never>
+
 /** What `agentCard` takes. */
 export interface AgentCardParams {
   agent: string
@@ -1674,6 +1700,9 @@ export interface Types {
   RoomLeft: RoomLeft
   MemberPost: MemberPost
   MemberFeed: MemberFeed
+  MemberWorkOpen: MemberWorkOpen
+  MemberWorkTopic: MemberWorkTopic
+  MemberWork: MemberWork
   AgentAvatar: AgentAvatar
   AgentCardRoom: AgentCardRoom
   AgentCard: AgentCard
@@ -1786,6 +1815,7 @@ export interface Types {
   RoomAgentGroupsParams: RoomAgentGroupsParams
   RoomGrantsParams: RoomGrantsParams
   MemberFeedParams: MemberFeedParams
+  MemberWorkParams: MemberWorkParams
   AgentCardParams: AgentCardParams
   MyUsageParams: MyUsageParams
   FeedParams: FeedParams
@@ -1894,6 +1924,7 @@ export const METHODS = {
   roomAgentGroups: { who: ['owner'], params: 'RoomAgentGroupsParams', result: 'RoomAgentGroup' },
   roomGrants: { who: ['owner'], params: 'RoomGrantsParams', result: 'RoomGrants' },
   memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
+  memberWork: { who: ['member'], params: 'MemberWorkParams', result: 'MemberWork' },
   agentCard: { who: ['member'], params: 'AgentCardParams', result: 'AgentCard' },
   myUsage: { who: ['member'], params: 'MyUsageParams', result: 'MyUsage' },
   feed: { who: ['owner'], params: 'FeedParams', result: 'Feed' },
@@ -1983,6 +2014,7 @@ export interface Params {
   roomAgentGroups: RoomAgentGroupsParams
   roomGrants: RoomGrantsParams
   memberFeed: MemberFeedParams
+  memberWork: MemberWorkParams
   agentCard: AgentCardParams
   myUsage: MyUsageParams
   feed: FeedParams
@@ -2071,6 +2103,7 @@ export interface Results {
   roomAgentGroups: RoomAgentGroup
   roomGrants: RoomGrants
   memberFeed: MemberFeed
+  memberWork: MemberWork
   agentCard: AgentCard
   myUsage: MyUsage
   feed: Feed
@@ -2095,7 +2128,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2213,6 +2246,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomLeft: { fields: { left: 'bool' } },
     MemberPost: { fields: { id: 'string', rev: 'int', agent: 'string', kind: 'string', title: 'string', line: 'string', factAt: 'int', updatedAt: 'int', source: 'PostSource' } },
     MemberFeed: { fields: { asks: '[Entry]', posts: '[MemberPost]', next: 'int?' }, mayOmit: ['next'] },
+    MemberWorkOpen: { fields: { kind: 'string', id: 'string' } },
+    MemberWorkTopic: { fields: { id: 'string', title: 'string', line: 'string', open: 'MemberWorkOpen', updatedAt: 'int', waitingOn: 'string?', ownerName: 'string?', agents: '[string]' }, mayOmit: ['waitingOn', 'ownerName'] },
+    MemberWork: { fields: { topics: '[MemberWorkTopic]' } },
     AgentAvatar: { fields: { source: 'string', color: 'string', shape: 'string' } },
     AgentCardRoom: { fields: { kind: 'string', id: 'string', name: 'string' } },
     AgentCard: { fields: { agent: 'string', name: 'string', avatar: 'AgentAvatar', ownerName: 'string?', shared: 'AgentShared', where: '[AgentCardRoom]' }, mayOmit: ['ownerName'] },
@@ -2325,6 +2361,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomAgentGroupsParams: { fields: { agent: 'string', value: 'string?' } },
     RoomGrantsParams: { fields: { room: 'string?', person: 'string?', agent: 'string?', remove: 'bool?' } },
     MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },
+    MemberWorkParams: { fields: {} },
     AgentCardParams: { fields: { agent: 'string' } },
     MyUsageParams: { fields: {} },
     FeedParams: { fields: { before: 'int?', limit: 'int?' } },

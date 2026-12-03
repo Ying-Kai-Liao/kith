@@ -1,0 +1,23 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Authorize",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "submit",
+      "code": "HostCardWords"
+    }
+  ]
+}

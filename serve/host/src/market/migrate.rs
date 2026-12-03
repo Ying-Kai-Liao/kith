@@ -139,6 +139,9 @@ pub trait Ports {
     async fn view(&self) -> Result<Value>;
     /// `kith-auth set <profile> --stdin-json` with `body` as its whole stdin.
     async fn set(&self, profile: &str, body: Zeroizing<Vec<u8>>) -> Result<()>;
+    /// `kith-auth unset <profile> VAR...`: the account loses these keys (reference first, then its Keychain items). A key
+    /// the account doesn't hold is skipped.
+    async fn unset(&self, profile: &str, vars: &[String]) -> Result<()>;
     /// `people.secretRepoint {service, from: <service>/host, to: <service>/default, toInc}`.
     async fn repoint(&self, service: &str, to_inc: &str) -> Result<()>;
 }
@@ -159,6 +162,20 @@ impl Ports for AuthPorts {
             serde_json::from_slice(ran.stdout.split(|b| *b == b'\n').next().unwrap_or_default()).unwrap_or_default();
         if !ran.ok || said["profile"] != profile {
             bail!("kith-auth did not take the keys for {profile}");
+        }
+        Ok(())
+    }
+
+    async fn unset(&self, profile: &str, vars: &[String]) -> Result<()> {
+        let mut args = vec!["unset", profile];
+        args.extend(vars.iter().map(String::as_str));
+        args.push("--json");
+        let ran = crate::cards::secret::kith_auth(&args, None).await.ok_or_else(|| anyhow!("kith-auth didn't run"))?;
+        // As for `set`: its stderr is never read; its answer names the profile it changed.
+        let said: Value =
+            serde_json::from_slice(ran.stdout.split(|b| *b == b'\n').next().unwrap_or_default()).unwrap_or_default();
+        if !ran.ok || said["ok"] != true || said["profile"] != profile {
+            bail!("kith-auth did not remove the keys from {profile}");
         }
         Ok(())
     }
@@ -212,6 +229,11 @@ pub(super) fn stdin_json(items: &[(String, Item)]) -> Zeroizing<Vec<u8>> {
 /// Writes `items` into `<id>/default` (a credential edit of a migrated row, MUST 5).
 pub(super) async fn write_account(ports: &impl Ports, id: &str, items: &[(String, Item)]) -> Result<()> {
     ports.set(&format!("{id}/default"), stdin_json(items)).await
+}
+
+/// `unset <id>/default VAR...` for the keys a Delete cleared.
+pub(super) async fn remove_from_account(ports: &impl Ports, id: &str, vars: &[String]) -> Result<()> {
+    ports.unset(&format!("{id}/default"), vars).await
 }
 
 // MARK: the pass

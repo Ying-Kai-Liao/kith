@@ -230,6 +230,13 @@ async fn start_run(hub: &Arc<Hub>, contact_id: &str, msg_id: &str, m: &Mentionab
     if !hub.store.pc_run_claim(msg_id, &m.agent, contact_id, contact.epoch)? {
         return Ok(());
     }
+    // The message and the agent's reply go under one topic of this chat (member Work). A failure here only costs the
+    // topic: the run goes on.
+    if let Some(sent) = hub.store.pc_message(msg_id)?
+        && let Err(e) = hub.store.pc_topic_of_run(contact_id, contact.epoch, msg_id, sent.sent_at)
+    {
+        tracing::warn!(error = format!("{e:#}"), "couldn't file a person chat run under a topic");
+    }
     let joined = hub.store.pc_agent_join(contact_id, &m.agent, PC_ASK, now_ms())?;
     let level = hub.store.pc_agent(contact_id, &m.agent)?.map_or(PC_ASK.to_owned(), |a| a.level);
     if joined {
@@ -404,6 +411,9 @@ async fn post_reply(hub: &Arc<Hub>, run: &PcRun, text: &str) -> Result<()> {
     let extra = json!({"author": {"agent": run.agent, "name": name, "ofUser": owner_uid(hub).unwrap_or_default()}});
     let id = derived_msg_id(&run.msg_id, &run.agent, "reply");
     person_chat::send_with(hub, &run.contact_id, text, &id, &extra, Some(run.epoch)).await?;
+    if let Err(e) = hub.store.pc_topic_follow(&run.msg_id, &id, now_ms()) {
+        tracing::warn!(error = format!("{e:#}"), "couldn't file an agent's reply under its topic");
+    }
     Ok(())
 }
 

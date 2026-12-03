@@ -1,0 +1,19 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "answered": {
+        "at": 1
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "answered",
+      "code": "HostField"
+    }
+  ]
+}

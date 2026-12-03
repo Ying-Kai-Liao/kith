@@ -39,6 +39,8 @@ mod secret_op_refs;
 #[cfg(unix)]
 mod secret_repoint;
 #[cfg(unix)]
+mod secret_unset;
+#[cfg(unix)]
 mod secret_writes;
 mod writes;
 

@@ -1,0 +1,17 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "url",
+      "href": "javascript:alert(1)"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "href",
+      "code": "BadHref"
+    }
+  ]
+}

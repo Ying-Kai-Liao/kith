@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb'
+export const CONTRACT_SHA256 = '77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -348,7 +348,8 @@ export const LIMITS = {
   },
   "Metric.spark": {
     "min": 2,
-    "max": 30
+    "max": 30,
+    "absMax": 9007199254740991
   },
   "ChartBlock.series": {
     "min": 1,
@@ -381,6 +382,9 @@ export const LIMITS = {
   },
   "Point.x": {
     "maxChars": 24
+  },
+  "Point.y": {
+    "absMax": 9007199254740991
   },
   "Series.name": {
     "maxChars": 24
@@ -460,6 +464,10 @@ export const LIMITS = {
   },
   "Target.href": {
     "maxChars": 2048
+  },
+  "FileRef": {
+    "minChars": 8,
+    "maxChars": 64
   },
   "Fallback": {
     "maxChars": 1000

@@ -16,9 +16,11 @@ mod contacts;
 mod conversations;
 mod devices;
 mod entries;
+mod member_topics;
 mod memory;
 mod model;
 mod pc_agents;
+mod pc_topics;
 mod peers;
 mod people;
 mod person_chats;
@@ -33,6 +35,7 @@ mod threads;
 
 #[cfg(test)]
 mod aside_tests;
+mod room_topics;
 mod topic_assign;
 #[cfg(test)]
 mod topic_assign_tests;
@@ -66,6 +69,7 @@ pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
 #[cfg(test)]
 pub use suspended::Moved;
+pub use topic_names::agent_title;
 
 use crate::LockExt;
 use anyhow::Result;

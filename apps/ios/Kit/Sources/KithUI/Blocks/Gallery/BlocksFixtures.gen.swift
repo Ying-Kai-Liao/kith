@@ -6,7 +6,7 @@ import Foundation
 
 /// Every fixture of serve/contract/blocks/fixtures, for the debug gallery. Debug builds only: no fixture reaches a release.
 public enum BlocksFixtures {
-    public static let contractSha256 = "04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb"
+    public static let contractSha256 = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e"
 
     public struct Entry: Sendable {
         public let path: String

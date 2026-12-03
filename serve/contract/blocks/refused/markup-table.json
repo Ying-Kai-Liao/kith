@@ -1,0 +1,16 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "| a | b |\n|---|---|"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "md",
+      "code": "Markup"
+    }
+  ]
+}

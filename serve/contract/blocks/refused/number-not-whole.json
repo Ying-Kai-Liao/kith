@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "progress",
+      "label": "L",
+      "done": 1.5,
+      "total": 4
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "done",
+      "code": "BadNumber"
+    }
+  ]
+}

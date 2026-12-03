@@ -14,6 +14,8 @@ export interface InstalledConnector {
   url?: string | null
   /** Names of the keys and headers that are set; their values stay on the computer. */
   keys: string[]
+  /** Each key with whether a value is saved and whether it is a 1Password reference; an older host sends only `keys`. */
+  keyStatus?: { name: string; set: boolean; op: boolean }[] | null
   /** Composio apps: the app's logo. */
   logo?: string | null
   /** Remote servers: `none`, `signedOut` (waits for sign-in; bots don't get it yet) or `signedIn`. */

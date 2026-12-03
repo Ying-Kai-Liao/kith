@@ -82,7 +82,7 @@ The blocks contract adds four top-level keys, which `gen.mjs` accepts for it alo
   `Type[kind=value].path` for a limit that holds only when the type's enum field `kind` has that value
   (`ChartBlock[kind=bars].series.points`, `Lead[kind=time].text`). Every path segment must be a field of the type before
   it, or `gen.mjs` refuses the key (`Row.bars.points` is refused). Props are whole numbers: `min`/`max` count a list or bound
-  a number, `minChars`/`maxChars` count Unicode scalars of a string, `foldAt` is where a text folds. The validator enforces
+  a number, `minChars`/`maxChars` count Unicode scalars of a string, `foldAt` is where a text folds, `absMax` bounds a whole number's size either way (a renderer may do arithmetic on it). The validator enforces
   them; a renderer draws what it gets and reads only `foldAt` (and a place's `shown` and `perPage`). The words of the key
   name the constant: Swift `Blocks.Limits.rowsBlockItemsMax`, Rust `ROWS_BLOCK_ITEMS_MAX`, TS `LIMITS['RowsBlock.items'].max`.
 - `omitNone`: a top-level `true` says a producer leaves out a field it has no value for (the host's serde skips a `None`), so

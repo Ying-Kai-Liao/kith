@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "5306a46007f8ab1ea13eb644307852b4df10f4183ddb604f7c92ee230565cdf6"
+    public static let sha256 = "a0d820fd31bcc10b5de827378cab23cc3935c4ae7d0464e8a6b8fbef4a9093e1"
 }
 
 extension HostContract {
@@ -1397,6 +1397,49 @@ extension HostContract {
             self.asks = asks
             self.posts = posts
             self.next = next
+        }
+    }
+
+    /// Where a topic opens: kind room (id is the room, as myRooms lists it) or chat (id is their person chat's contact id).
+    public struct MemberWorkOpen: Codable, Hashable, Sendable {
+        public var kind: String
+        public var id: String
+
+        public init(kind: String, id: String) {
+            self.kind = kind
+            self.id = id
+        }
+    }
+
+    /// One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step.
+    public struct MemberWorkTopic: Codable, Hashable, Sendable {
+        public var id: String
+        public var title: String
+        public var line: String
+        public var `open`: MemberWorkOpen
+        public var updatedAt: Int64
+        public var waitingOn: String?
+        public var ownerName: String?
+        public var agents: [String]
+
+        public init(id: String, title: String, line: String, `open`: MemberWorkOpen, updatedAt: Int64, waitingOn: String? = nil, ownerName: String? = nil, agents: [String]) {
+            self.id = id
+            self.title = title
+            self.line = line
+            self.`open` = `open`
+            self.updatedAt = updatedAt
+            self.waitingOn = waitingOn
+            self.ownerName = ownerName
+            self.agents = agents
+        }
+    }
+
+    /// An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed.
+    public struct MemberWork: Codable, Hashable, Sendable {
+        public var topics: [MemberWorkTopic]
+
+        public init(topics: [MemberWorkTopic]) {
+            self.topics = topics
         }
     }
 
@@ -2925,6 +2968,12 @@ extension HostContract {
         }
     }
 
+    /// What `memberWork` takes.
+    public struct MemberWorkParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
     /// What `agentCard` takes.
     public struct AgentCardParams: Codable, Hashable, Sendable {
         public var agent: String
@@ -3168,6 +3217,7 @@ extension HostContract {
         case roomAgentGroups
         case roomGrants
         case memberFeed
+        case memberWork
         case agentCard
         case myUsage
         case feed
@@ -3192,7 +3242,7 @@ extension HostContract {
     public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .memberFeed, .agentCard, .myUsage]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .memberFeed, .memberWork, .agentCard, .myUsage]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -3278,6 +3328,9 @@ extension HostContract {
         case "RoomLeft": _ = try d.decode(RoomLeft.self, from: data)
         case "MemberPost": _ = try d.decode(MemberPost.self, from: data)
         case "MemberFeed": _ = try d.decode(MemberFeed.self, from: data)
+        case "MemberWorkOpen": _ = try d.decode(MemberWorkOpen.self, from: data)
+        case "MemberWorkTopic": _ = try d.decode(MemberWorkTopic.self, from: data)
+        case "MemberWork": _ = try d.decode(MemberWork.self, from: data)
         case "AgentAvatar": _ = try d.decode(AgentAvatar.self, from: data)
         case "AgentCardRoom": _ = try d.decode(AgentCardRoom.self, from: data)
         case "AgentCard": _ = try d.decode(AgentCard.self, from: data)
@@ -3390,6 +3443,7 @@ extension HostContract {
         case "RoomAgentGroupsParams": _ = try d.decode(RoomAgentGroupsParams.self, from: data)
         case "RoomGrantsParams": _ = try d.decode(RoomGrantsParams.self, from: data)
         case "MemberFeedParams": _ = try d.decode(MemberFeedParams.self, from: data)
+        case "MemberWorkParams": _ = try d.decode(MemberWorkParams.self, from: data)
         case "AgentCardParams": _ = try d.decode(AgentCardParams.self, from: data)
         case "MyUsageParams": _ = try d.decode(MyUsageParams.self, from: data)
         case "FeedParams": _ = try d.decode(FeedParams.self, from: data)

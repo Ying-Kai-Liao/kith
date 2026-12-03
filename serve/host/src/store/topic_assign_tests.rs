@@ -170,15 +170,100 @@ fn a_merge_is_an_alias_one_hop_deep_and_entries_keep_their_ids() {
 }
 
 #[test]
-fn invitee_and_room_chats_never_get_a_topic() {
+fn invitee_chats_never_get_a_topic() {
     let s = store();
-    for bot in ["sam", "room"] {
-        let root = put(&s, &format!("r-{bot}"), &Lane::main(bot), EntryKind::User, task_root("app"), 1, None);
-        assert_eq!(root.topic_id, None, "{bot}");
-        let t = Lane::in_thread(bot, &root.id);
-        assert_eq!(put(&s, &format!("a-{bot}"), &t, EntryKind::Agent, json!({}), 2, Some("any")).topic_id, None);
-    }
+    let root = put(&s, "r-sam", &Lane::main("sam"), EntryKind::User, task_root("app"), 1, None);
+    assert_eq!(root.topic_id, None);
+    let t = Lane::in_thread("sam", &root.id);
+    assert_eq!(put(&s, "a-sam", &t, EntryKind::Agent, json!({}), 2, Some("any")).topic_id, None);
     assert_eq!(s.topic_count_for_test(), 0);
+}
+
+fn room_user(s: &Store, id: &str, at: i64, origin: Option<i64>) -> Entry {
+    let data = json!({"text": id, "prompter": {"kind": "person", "name": "Sam"}});
+    s.insert_entry_stamped(id, &Lane::main("room"), EntryKind::User, 1, &data, at, origin, None, false).unwrap().0
+}
+
+fn room_agent(s: &Store, id: &str, at: i64, hint: Option<&str>) -> Entry {
+    let data = json!({"text": "Done. And more.", "author": "b"});
+    s.insert_entry_stamped(id, &Lane::main("room"), EntryKind::Agent, 1, &data, at, Some(0), hint, false).unwrap().0
+}
+
+#[test]
+fn a_room_line_starts_a_topic_and_the_agents_answer_and_later_lines_follow_it() {
+    let s = store();
+    let one = room_user(&s, "u1", 1, Some(0));
+    let topic = one.topic_id.clone().expect("a person's line in a room starts a topic");
+    // The agent follows it, whatever hint a turn carries (a hint is memory, not a fact of the room).
+    assert_eq!(room_agent(&s, "a1", 2, Some("some-other-topic")).topic_id.as_ref(), Some(&topic));
+    assert_eq!(room_user(&s, "u2", 3, Some(0)).topic_id.as_ref(), Some(&topic), "within the idle time");
+    let later = room_user(&s, "u3", 3 + 11 * 60 * 1000, Some(0));
+    assert_ne!(later.topic_id.as_ref(), Some(&topic), "after the idle time it is a new topic");
+    assert_eq!(room_agent(&s, "a2", 3 + 11 * 60 * 1000 + 1, None).topic_id, later.topic_id);
+    // A notice before any user line has none; one after it rides the topic.
+    let n = s
+        .insert_entry_stamped(
+            "n",
+            &Lane::main("room"),
+            EntryKind::Notice,
+            1,
+            &json!({"text": "n"}),
+            99,
+            None,
+            None,
+            false,
+        )
+        .unwrap()
+        .0;
+    assert_eq!(n.topic_id, later.topic_id);
+}
+
+#[test]
+fn a_join_cuts_the_topic_so_a_later_line_never_continues_one_older_than_the_person() {
+    let s = store();
+    let one = room_user(&s, "u1", 1, Some(0));
+    s.exec_for_test("INSERT INTO room_people(room, person, joined_gen, left_gen) VALUES('room', 'sam', 5, NULL);");
+    let two = room_user(&s, "u2", 2, Some(5));
+    assert_ne!(one.topic_id, two.topic_id);
+    assert_eq!(room_user(&s, "u3", 3, Some(5)).topic_id, two.topic_id, "after the join it goes on");
+}
+
+#[test]
+fn an_open_conversation_keeps_a_room_topic_going_past_the_idle_time() {
+    let s = store();
+    let one = room_user(&s, "u1", 1, Some(0));
+    let conv = s.open_conversation(&Lane::main("room"), 5, "sam").unwrap();
+    s.set_opening(&conv.id, "u1").unwrap();
+    let later = room_user(&s, "u2", 1 + 3 * 60 * 60 * 1000, Some(0));
+    assert_eq!(later.topic_id, one.topic_id);
+    s.end_conversation(&conv.id, crate::store::ConvState::Ended, crate::store::EndedWhy::Spent).unwrap();
+    let fresh = room_user(&s, "u3", 1 + 9 * 60 * 60 * 1000, Some(0));
+    assert_ne!(fresh.topic_id, one.topic_id);
+}
+
+#[test]
+fn a_rooms_topics_are_not_in_the_owners_work_yet() {
+    let s = store();
+    room_user(&s, "u1", 1, Some(0));
+    room_agent(&s, "a1", 2, None);
+    assert!(s.work_read(0).unwrap().topics.is_empty());
+}
+
+#[test]
+fn a_person_chats_runs_share_a_topic_while_going_on_and_a_new_one_starts_after() {
+    let s = store();
+    let t = crate::store::now_ms();
+    let a = s.pc_topic_of_run("ct", 2, "pm_a", t).unwrap();
+    assert_eq!(s.pc_topic_of_run("ct", 2, "pm_a", t).unwrap(), a, "a repeat is the same topic");
+    s.pc_topic_follow("pm_a", "pm_reply", t + 1).unwrap();
+    let b = s.pc_topic_of_run("ct", 2, "pm_b", t + 2).unwrap();
+    assert_eq!(b, a, "the next message a moment later continues it");
+    let other_epoch = s.pc_topic_of_run("ct", 3, "pm_c", t + 3).unwrap();
+    assert_ne!(other_epoch, a, "a new epoch is a new chat");
+    assert_eq!(
+        s.pc_topic_messages("ct", 2).unwrap(),
+        vec![(a.clone(), "pm_a".to_owned()), (a.clone(), "pm_reply".to_owned()), (a, "pm_b".to_owned())]
+    );
 }
 
 /// What hq knows, always the same list, so tests that read it can run side by side.

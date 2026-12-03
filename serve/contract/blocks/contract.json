@@ -81,7 +81,7 @@
     "Metric.value": { "minChars": 1, "maxChars": 16 },
     "Metric.unit": { "maxChars": 8 },
     "Metric.delta": { "maxChars": 24 },
-    "Metric.spark": { "min": 2, "max": 30 },
+    "Metric.spark": { "min": 2, "max": 30, "absMax": 9007199254740991 },
     "ChartBlock.series": { "min": 1, "max": 2 },
     "ChartBlock[kind=bars].series": { "max": 1 },
     "ChartBlock[kind=bars].series.points": { "min": 1, "max": 7 },
@@ -91,6 +91,7 @@
     "ChartBlock.prefix": { "maxChars": 4 },
     "ChartBlock.suffix": { "maxChars": 4 },
     "Point.x": { "maxChars": 24 },
+    "Point.y": { "absMax": 9007199254740991 },
     "Series.name": { "maxChars": 24 },
     "ImageBlock.alt": { "minChars": 1, "maxChars": 300 },
     "ImageBlock.caption": { "maxChars": 120 },
@@ -114,6 +115,7 @@
     "LinkBlock.href": { "maxChars": 2048 },
     "Target.ref": { "maxChars": 128 },
     "Target.href": { "maxChars": 2048 },
+    "FileRef": { "minChars": 8, "maxChars": 64 },
     "Fallback": { "maxChars": 1000 }
   },
   "places": {
@@ -122,8 +124,8 @@
     "ask": { "maxBlocks": 1, "types": ["choice", "form"] }
   },
   "words": {
-    "hostCard": ["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token"],
-    "secret": ["password", "passcode", "pin", "key", "api key", "private key", "secret", "token", "otp", "one-time code", "verification code", "2fa", "card number", "cvv", "cvc", "security code", "seed phrase", "recovery phrase", "ssn"],
-    "refusedChars": ["U+1F510-U+1F513", "U+1F5DD", "U+1F6E1", "U+202A-U+202E", "U+2066-U+2069"]
+    "hostCard": ["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token", "access", "auto mode", "trust", "bypass"],
+    "secret": ["password", "passcode", "pin", "key", "api key", "private key", "secret", "token", "otp", "one-time code", "verification code", "2fa", "card number", "cvv", "cvc", "security code", "seed phrase", "recovery phrase", "ssn", "passphrase", "passwd", "pwd", "credential", "login", "card", "iban", "bsb", "account number", "routing number", "security question"],
+    "refusedChars": ["U+1F510-U+1F513", "U+1F5DD", "U+1F6E1", "U+202A-U+202E", "U+2066-U+2069", "U+115F", "U+1160", "U+3164", "U+FFA0", "U+2061-U+2064", "U+206A-U+206F", "U+180E", "U+FFF9-U+FFFB", "U+E0000-U+E007F", "U+1D400-U+1D7FF", "U+2460-U+24FF", "U+1F130-U+1F189", "U+1D00-U+1D2B"]
   }
 }

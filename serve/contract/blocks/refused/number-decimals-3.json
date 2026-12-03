@@ -1,0 +1,36 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "chart",
+      "kind": "line",
+      "alt": "a",
+      "decimals": 3,
+      "series": [
+        {
+          "points": [
+            {
+              "x": "0",
+              "y": 0
+            },
+            {
+              "x": "1",
+              "y": 1
+            },
+            {
+              "x": "2",
+              "y": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "decimals",
+      "code": "BadNumber"
+    }
+  ]
+}
