@@ -229,7 +229,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list": app.showSettings = true
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "installed", "who-can-use",
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info":
                     if let computer = app.accounts.computers.first {

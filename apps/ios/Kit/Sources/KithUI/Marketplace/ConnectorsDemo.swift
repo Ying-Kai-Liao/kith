@@ -2,11 +2,11 @@
 import KithKit
 import SwiftUI
 
-/// Obvious fakes for the connector screenshots: `-kithDemoScreens keys-accounts`, `keys-connector`, `extensions`,
+/// Obvious fakes for the connector screenshots: `-kithDemoScreens keys-accounts`, `keys-connector`, `extensions`, `extensions-connectors`,
 /// `who-can-use`, `installed`, `agent-connectors` and the `composio-*` ones (apps, connect, connected, manage,
 /// manage-signedout). Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "who-can-use", "installed", "agent-connectors",
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors",
                                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
