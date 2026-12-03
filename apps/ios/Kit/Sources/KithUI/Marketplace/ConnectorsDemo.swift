@@ -128,6 +128,11 @@ enum ConnectorsDemo {
     /// Demo agents the sheets can name: coder and designer hold Notion, personal does not.
     @MainActor static func seedBots(_ store: BotStore) {
         for (agent, color) in [("coder", "cyan"), ("designer", "violet"), ("personal", "amber")] {
+            // The demo roster may already have this agent under its own id: it becomes the holder, not a second one.
+            if let id = store.bots.values.first(where: { $0.name.lowercased() == agent })?.id {
+                store.bots[id]?.hqAgent = agent
+                continue
+            }
             let json: [String: Any] = [
                 "id": "\(agent)-hq", "name": agent.capitalized, "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
                 "pinned": false, "lastAt": 0, "avatarColor": "kith:\(color)", "backend": "claude", "hqAgent": agent,

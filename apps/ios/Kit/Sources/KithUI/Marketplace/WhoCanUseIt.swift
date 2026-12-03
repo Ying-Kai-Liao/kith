@@ -101,9 +101,18 @@ struct WhoCanUseIt: View {
                 ForEach(agents) { bot in
                     let granted = bot.hqAgent.map(store.isGranted) ?? false
                     Button { Task { await store.grant(bot, model) } } label: {
-                        SheetRow(icon: granted ? "checkmark.circle.fill" : "circle", title: bot.name, accent: granted) {
-                            if store.busy.contains(bot.id) { Spinner() }
+                        HStack(spacing: 12) {
+                            CharacterAvatar(bot: bot, size: 32, animated: false)
+                            Text(bot.name).foregroundStyle(Palette.text).lineLimit(1)
+                            Spacer(minLength: 8)
+                            if store.busy.contains(bot.id) {
+                                Spinner()
+                            } else {
+                                Image(systemName: granted ? "checkmark.circle.fill" : "circle").foregroundStyle(granted ? Palette.accent : Palette.muted)
+                            }
                         }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(granted || store.busy.contains(bot.id) || model.isOffline)

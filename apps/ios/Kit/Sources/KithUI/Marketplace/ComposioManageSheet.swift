@@ -112,10 +112,16 @@ struct ComposioManageSheet: View {
             if holders.isEmpty { PageEmptyLine("No agent has it yet.") }
             PageGrid {
                 ForEach(holders, id: \.self) { agent in
-                    PageRow(title: name(agent), subtitle: "",
-                            trailing: busy(agent) ? .busy : .pill("Remove", action: { Task { await grants.remove(agent: agent, model) } })) {
-                        ComposioAgentFace(agent: agent)
+                    // Not a PageRow: with no subtitle its empty second line pushes the name above the avatar and Remove.
+                    HStack(spacing: 14) {
+                        ComposioAgentFace(agent: agent).frame(width: 46, height: 46)
+                        Text(name(agent)).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if busy(agent) { Spinner() } else { FixPill(label: "Remove") { Task { await grants.remove(agent: agent, model) } } }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 ManageActionRow(title: "Give to an agent", systemImage: "plus", disabled: model.isOffline) { giving = true }
             }

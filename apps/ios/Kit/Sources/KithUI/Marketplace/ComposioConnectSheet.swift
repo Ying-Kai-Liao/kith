@@ -94,8 +94,10 @@ struct ComposioConnectSheet: View {
                     AppLogo(url: app.logo, name: app.name, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.name).font(.title3.weight(.semibold))
-                        if let d = app.description, !d.isEmpty {
-                            Text(d).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(3)
+                        // The first sentence, whole: it wraps rather than being cut off.
+                        let about = ComposioWords.firstSentence(app.description)
+                        if !about.isEmpty {
+                            Text(about).font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -137,6 +139,8 @@ struct ComposioConnectSheet: View {
             CardSection(footer: "Sent to Composio, which keeps it for \(app.name).") {
                 ForEach(plan.fields ?? [], id: \.name) { f in
                     VStack(alignment: .leading, spacing: 4) {
+                        // A label of its own: the placeholder alone is too faint to read as the field's name.
+                        Text(f.label + (f.required ? "" : " (optional)")).font(.caption.weight(.medium)).foregroundStyle(Palette.secondary)
                         Group {
                             if f.secret {
                                 SecureField(f.label, text: binding(f.name))

@@ -43,6 +43,36 @@ struct ComposioAgentFace: View {
     }
 }
 
+/// One line of text that never ends in an ellipsis: the whole sentence if it fits the width, else the most words that
+/// do (cut at a word boundary, a dangling "and" or "for" dropped with it).
+struct FittedLine: View {
+    let text: String
+
+    private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your", "as", "on"]
+
+    private var candidates: [String] {
+        let words = text.split(separator: " ").map(String.init)
+        guard words.count > 1 else { return [text] }
+        var out = [text]
+        for n in stride(from: words.count - 1, through: 1, by: -1) {
+            guard let last = words[n - 1].last, !Self.dangling.contains(words[n - 1].lowercased()) else { continue }
+            var line = words.prefix(n).joined(separator: " ")
+            if ",;:-".contains(last) { line.removeLast() }
+            out.append(line)
+        }
+        return out
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(candidates, id: \.self) { line in
+                Text(line).font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: Catalogue rows
 
 /// "Apps through Composio", the last row of the Connectors section; opens the Apps page.
@@ -75,8 +105,11 @@ struct ComposioAppRow: View {
                     AppLogo(url: app.logo, name: app.name)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.name).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                        Text(state == .signedOut ? "Signed out" : ComposioWords.firstSentence(app.description))
-                            .font(.subheadline).foregroundStyle(state == .signedOut ? Palette.warning : Palette.secondary).lineLimit(1)
+                        if state == .signedOut {
+                            Text("Signed out").font(.subheadline).foregroundStyle(Palette.warning).lineLimit(1)
+                        } else {
+                            FittedLine(text: ComposioWords.firstSentence(app.description))
+                        }
                     }
                 }
                 .contentShape(Rectangle())
