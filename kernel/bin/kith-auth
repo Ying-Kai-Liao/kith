@@ -36,6 +36,14 @@
                                           A profile's reference may also be `op:op://vault/item/field` (a 1Password
                                           reference, read by `op read` when a run starts, with the service-account token of
                                           the profile onepassword/default, OP_SERVICE_ACCOUNT_TOKEN, when it has one).
+  kith-auth unset <profile> VAR [VAR ...] [--json]   take keys out of an account (the host's Delete of a key): any variable
+                                          name (an unset only narrows, so no declared check). The reference goes first (on the core one checked step:
+                                          owner only, refused while the account or its connector is being deleted or when the
+                                          account was re-made since it was read), then the key's own Keychain item
+                                          (kith/<profile> or kith/<profile>@<inc>), so a crash leaves an orphan item and never a
+                                          reference to a deleted one. A variable the account has no reference for, or an
+                                          account that is gone, is skipped: asking again is ok. Prints {"profile","service",
+                                          "vars","changed"} (vars: those that had a reference); on failure a fixed message only
   kith-auth account-state <agent> <service> --json   read-only, no secret read: {declared, secrets, granted, missing,
                                           profiles:[{profile, account, owner, agents}]} (missing: the VARs the agent's first
                                           granted profile lacks, all of them when it has none)
@@ -1566,6 +1574,57 @@ def cmd_set_stdin(profile, grant_agent):
             auth['grants'][grant_agent][svc] = have if len(have) > 1 else have[0]   # one profile stays the plain string
         save_auth(auth)
     print(json.dumps({'profile': profile, 'service': svc, 'vars': names + list(ops), 'granted': grant_agent}))
+
+
+def cmd_unset(args):
+    """unset <profile> VAR [VAR ...] [--json]: the references of these variables leave the profile, then their own Keychain
+    items. The reference goes FIRST (the core's one checked step, or auth.json), so a crash leaves an orphan item and never
+    a reference to a deleted one; asking again finds the reference gone and deletes the item by its name. A variable the
+    account has no reference for, or an account that is gone, is skipped (changed false). Every refusal is a fixed message."""
+    as_json = '--json' in args
+    rest = [a for a in args if a != '--json']
+    if len(rest) < 2:
+        jfail('unset <profile> VAR [VAR ...] [--json]', as_json, 2)
+    profile, names = rest[0], list(dict.fromkeys(rest[1:]))
+    svc, _ = split_profile(profile)
+    service(svc)   # a connector this Mac knows; no declared-name check: an unset only narrows, and the host's Delete has
+    # already dropped the name from the service file's `secrets` when it asks
+    if not all(VAR_RE.match(v) for v in names):
+        jfail('refused: not a variable name; nothing removed', as_json, 2)
+    core = core_store()
+    if core:
+        probe_core()   # no daemon, or not switched, is exit 3 with nothing changed
+        view = core_tables()
+        once_owner_only(view)   # a guest's MCP server runs outside the box
+        refuse_closing(view, profile)
+        refs = view['profiles'].get(profile)
+        inc = (view.get('profile_incs') or {}).get(profile)
+        inc = inc if isinstance(inc, str) and inc != '0' else None
+    else:
+        view, refs, inc = None, load_auth()['profiles'].get(profile), None
+    removed = []
+    if isinstance(refs, dict):
+        removed = [v for v in names if v in refs]
+        if core:
+            params = {'profile': profile, 'vars': names}
+            if inc:
+                params['inc'] = inc
+            removed = core_write('people.secretUnset', params).get('removed', removed)
+        else:
+            auth = load_auth(write=True)
+            refs = auth['profiles'].get(profile)
+            removed = [v for v in names if isinstance(refs, dict) and v in refs]
+            for v in removed:
+                refs.pop(v)
+            save_auth(auth)
+        # only now the items: the account's OWN (kith/<profile>[@<inc>]), by name, so one a crashed run left is found too
+        kc = f'kith/{profile}@{inc}' if inc else f'kith/{profile}'
+        for v in names:
+            if not keychain_delete(kc, v):
+                jfail(f'the Keychain did not let go of a key of {profile}; its reference is gone: run this again',
+                      as_json)
+    out = {'profile': profile, 'service': svc, 'vars': removed, 'changed': bool(removed)}
+    print(json.dumps({'ok': True, **out}) if as_json else json.dumps(out))
 
 
 ONCE_ID_RE = re.compile(r'^rs_[0-9a-f]{16}$')
@@ -4122,6 +4181,8 @@ def dispatch(cmd, rest):
         cmd_set_op(rest[0], rest[1], rest[3])
     elif cmd == 'set' and len(rest) in (2, 4) and rest[1] == '--stdin-json' and (len(rest) == 2 or rest[2] == '--grant'):
         cmd_set_stdin(rest[0], rest[3] if len(rest) == 4 else None)
+    elif cmd == 'unset':
+        cmd_unset(rest)
     elif cmd == 'account-state':
         cmd_account_state(rest)
     elif cmd == 'holders':
