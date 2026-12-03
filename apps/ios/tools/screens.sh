@@ -80,6 +80,7 @@ modes=(
   "demo-extensions|-kithDemoScreens extensions"
   "demo-extensions-installed|-kithDemoScreens installed"
   "demo-extensions-skills|-kithDemoScreens extensions-skills"
+  "demo-extensions-connectors|-kithDemoScreens extensions-connectors"
   "demo-who-can-use|-kithDemoScreens who-can-use"
   "demo-composio-apps|-kithDemoScreens composio-apps"
   "demo-composio-connect|-kithDemoScreens composio-connect"

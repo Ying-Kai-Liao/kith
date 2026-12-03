@@ -45,13 +45,13 @@ struct ComposioAgentFace: View {
 
 // MARK: Catalogue rows
 
-/// "Apps through Composio", the last row of the Connectors section; opens the Apps page.
+/// "Composio apps", the last row of the Connectors section; opens the Apps page.
 struct ComposioEntryRow: View {
     let catalog: ComposioCatalog
     let open: () -> Void
 
     var body: some View {
-        PageRow(title: "Apps through Composio",
+        PageRow(title: "Composio apps",
                 subtitle: catalog.status != nil && !catalog.configured ? "Needs a Composio key" : "Gmail, Slack, Google Calendar and 1,000 more",
                 trailing: .chevron, open: open) {
             TileIcon(systemName: "square.grid.3x3")

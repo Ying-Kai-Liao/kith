@@ -104,6 +104,8 @@ public struct MarketplaceView: View {
             if DemoScreens.name == "installed" { route = .installedConnectors }
             // The catalogue page ends below the Connectors rows; this shows the Skills rows of the same load.
             if DemoScreens.name == "extensions-skills" { route = .skills }
+            // The Connectors page ends on the "Composio apps" row, so its whole title shows.
+            if DemoScreens.name == "extensions-connectors" { route = .connectors }
             // The Apps page of the Composio demo: connected, signed-out and plain rows, with more to load.
             if DemoScreens.name == "composio-apps" { route = .apps }
         }

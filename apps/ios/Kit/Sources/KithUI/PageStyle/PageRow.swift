@@ -77,12 +77,15 @@ public struct PageRow<Picture: View>: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var large: Bool { typeSize >= .accessibility1 }
+
     private var content: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: large ? .top : .center, spacing: 14) {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 0) {
-                // A title is never cut: it wraps to a second line before it truncates.
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(2)
+                // One line at normal sizes (titles are written to fit); from AX1 up it may wrap, never cut mid-word.
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(large ? 2 : 1)
                 if fitted {
                     FittedSubtitle(description: subtitle)
                 } else if !subtitle.isEmpty {
