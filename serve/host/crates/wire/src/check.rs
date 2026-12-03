@@ -237,7 +237,7 @@ impl Schema {
                         match v.as_str() {
                             None => out.push(format!("{at}: not a string")),
                             Some(w) if mode == Mode::Producer && !e.values.contains(&w) => {
-                                out.push(format!("{at}: {v} is not a {name}"))
+                                out.push(format!("{at}: {v} is not a {name}"));
                             }
                             Some(_) => {}
                         }

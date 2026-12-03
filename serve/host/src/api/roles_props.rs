@@ -1763,7 +1763,10 @@ fn the_work_methods_are_on_no_guest_list_and_a_topic_event_reaches_only_the_owne
     // comes in the host package, which moves it into the list above (the router walk must then find it); until then
     // the contract has it and the router doesn't, and no guest list may name it.
     for m in ["projectPage"] {
-        assert!(kith_wire::rpc::SCHEMA.method(m).is_some_and(|c| c.who == ["owner"]), "{m} is owner-only in the contract");
+        assert!(
+            kith_wire::rpc::SCHEMA.method(m).is_some_and(|c| c.who == ["owner"]),
+            "{m} is owner-only in the contract"
+        );
         assert!(!MEMBER_METHODS.contains(&m), "{m} on MEMBER_METHODS");
         assert!(!roles::BOT_METHODS.contains(&m), "{m} on BOT_METHODS");
         assert!(!roles::BOT_PENDING_METHODS.contains(&m), "{m} on BOT_PENDING_METHODS");
