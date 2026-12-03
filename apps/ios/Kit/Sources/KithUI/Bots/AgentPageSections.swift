@@ -121,8 +121,6 @@ struct AgentExtensionsSection: View {
     let add: () -> Void
     let remove: (KithAgentConnector) -> Void
     private let cap = 6
-    /// About what a row's subtitle shows at 393 pt, so it is cut at a word here instead of by "…".
-    private static let fits = 30
 
     var body: some View {
         PageSection("Connectors & skills", accessory: {
@@ -146,14 +144,16 @@ struct AgentExtensionsSection: View {
                 } else {
                     PageGrid {
                         ForEach(tools.connectors.prefix(cap)) { c in
-                            PageRow(title: tools.title(of: c), subtitle: (c.isReady ? c.description : c.statusText).oneLine(limit: Self.fits),
+                            let line = (c.isReady ? c.description : c.statusText).oneLineCandidates()
+                            PageRow(title: tools.title(of: c), subtitle: line.first ?? "", shorter: Array(line.dropFirst()),
                                     trailing: tools.busy.contains(c.name) ? .busy : c.isReady ? .done(label: "Ready") : .text(c.statusWord),
                                     open: offline ? nil : { remove(c) }) {
                                 ServiceLogo(website: nil, name: c.name)
                             }
                         }
                         ForEach(skills.prefix(max(0, cap - tools.connectors.count))) { skill in
-                            PageRow(title: skill.name, subtitle: skill.description.oneLine(limit: Self.fits), trailing: .done(label: "Installed")) { SkillGlyph() }
+                            let line = skill.description.oneLineCandidates()
+                            PageRow(title: skill.name, subtitle: line.first ?? "", shorter: Array(line.dropFirst()), trailing: .done(label: "Installed")) { SkillGlyph() }
                         }
                     }
                 }

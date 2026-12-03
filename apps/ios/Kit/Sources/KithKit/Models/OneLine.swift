@@ -23,6 +23,16 @@ public extension String {
         return cut
     }
 
+    /// The same line at shrinking lengths, longest first and without repeats: a row picks the longest one its width
+    /// holds (`ViewThatFits`), so it never has to end on "…".
+    func oneLineCandidates(limits: [Int] = [60, 40, 30, 24, 18]) -> [String] {
+        var out: [String] = []
+        for candidate in [oneLine(limit: .max)] + limits.map({ oneLine(limit: $0) }) where !candidate.isEmpty && !out.contains(candidate) {
+            out.append(candidate)
+        }
+        return out
+    }
+
     private static let functionWords: Set<String> = ["and", "or", "the", "a", "an", "your", "to", "of", "in", "for", "with", "on", "from", "by"]
 
     /// A connector id as a name when the catalogue doesn't know it: `github` is "Github".

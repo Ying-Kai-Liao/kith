@@ -87,3 +87,13 @@ private func routine(_ triggers: [RoutineTrigger], described: [String] = [], err
     #expect(RoutineSummary.attention(routine([]), lastRun: failed) == "Needs attention: last run failed: timed out")
     #expect(RoutineSummary.attention(routine([]), lastRun: nil) == nil)
 }
+
+@Test func oneLineCandidatesShrinkWithoutRepeats() {
+    let all = "Model-checks one writer at a time, across every claim. Extra.".oneLineCandidates()
+    #expect(all.first == "Model-checks one writer at a time, across every claim")
+    #expect(all.allSatisfy { !$0.hasSuffix("…") && !$0.isEmpty })
+    #expect(Set(all).count == all.count)
+    #expect(all.map(\.count) == all.map(\.count).sorted(by: >))
+    #expect("Short".oneLineCandidates() == ["Short"])
+    #expect("".oneLineCandidates().isEmpty)
+}

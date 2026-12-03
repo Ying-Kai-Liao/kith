@@ -44,14 +44,17 @@ public enum PageRowTrailing {
 public struct PageRow<Picture: View>: View {
     let title: String
     let subtitle: String
+    /// Shorter versions of the subtitle, longest first: the row shows the first one that fits its width, so it is never cut with "…".
+    var shorter: [String] = []
     var trailing: PageRowTrailing = .none
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
+        self.shorter = shorter
         self.trailing = trailing
         self.open = open
         self.picture = picture()
@@ -76,7 +79,7 @@ public struct PageRow<Picture: View>: View {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.secondary).lineLimit(1)
+                subtitleView
             }
             Spacer(minLength: 8)
             slot
@@ -84,6 +87,22 @@ public struct PageRow<Picture: View>: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var subtitleView: some View {
+        if shorter.isEmpty {
+            subtitleText(subtitle)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(([subtitle] + shorter).enumerated()), id: \.offset) { _, text in subtitleText(text).fixedSize(horizontal: true, vertical: false) }
+                // Nothing fit: the shortest one, truncated, as a last resort.
+                subtitleText(shorter.last ?? subtitle)
+            }
+        }
+    }
+
+    private func subtitleText(_ text: String) -> some View {
+        Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.secondary).lineLimit(1)
     }
 
     @ViewBuilder private var slot: some View {
