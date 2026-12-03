@@ -74,6 +74,8 @@ struct AskSheet: View {
                 .scrollPosition(id: $page)
                 .scrollDismissesKeyboard(.interactively)
             }
+            // The pages run to the sheet's own bottom edge, so the next card peeking is cut by the sheet, not by a line above it.
+            .ignoresSafeArea(.container, edges: .bottom)
         }
         .background(Palette.background)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
@@ -105,7 +107,7 @@ struct AskSheet: View {
         if isKey(slot) {
             target = .large
         } else if slot.outcome == nil, let content = heights[slot.card.id], headerHeight > 0 {
-            let total = (content + headerHeight + Self.pagePadding + bottomInset).rounded(.up)
+            let total = (content + headerHeight + Self.pagePadding + edge).rounded(.up)
             if total > Self.tallest {
                 target = .large
             } else {
@@ -119,8 +121,12 @@ struct AskSheet: View {
         withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { detent = target }
     }
 
-    /// The page's own top and bottom padding, and the tallest page that still fits a sheet that is not large.
-    private static let pagePadding: CGFloat = 24 + 16
+    /// The home-indicator band under the pages. The sheet floats, so a taller reading is not clearance the cards need.
+    private var edge: CGFloat { min(bottomInset, 34) }
+
+    /// The page's own top and bottom padding (12 each) and 4 more, so a short card has the bottom edge plus 16 under it;
+    /// and the tallest page that still fits a sheet that is not large.
+    private static let pagePadding: CGFloat = 24 + 4
     private static let tallest: CGFloat = 620
 
     private func isKey(_ slot: Slot?) -> Bool { slot?.card.entry?.data.card == "key" && slot?.outcome == nil }
@@ -171,6 +177,7 @@ struct AskSheet: View {
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[card.id] = $0.rounded(.up) }
                 }
+                .contentMargins(.bottom, edge, for: .scrollContent)
             }
         }
         .padding(.vertical, 12)

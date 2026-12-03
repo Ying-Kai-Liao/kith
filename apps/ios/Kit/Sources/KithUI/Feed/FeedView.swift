@@ -76,8 +76,8 @@ public struct FeedView: View {
         #if DEBUG
         // `-kithDemoScreens asks-sheet` / `asks-key` / `asks-answered` / `asks-key-keyboard`: the sheet open on the Command
         // card, or on the Key card.
-        if let name = DemoScreens.name, ["asks-sheet", "asks-key", "asks-answered", "asks-key-keyboard"].contains(name), askSheet == nil {
-            askSheet = AskSheetRequest(entryId: name.hasPrefix("asks-key") ? "ask-3" : "ask-1")
+        if let name = DemoScreens.name, ["asks-sheet", "asks-key", "asks-answered", "asks-key-keyboard", "asks-invitee"].contains(name), askSheet == nil {
+            askSheet = AskSheetRequest(entryId: name.hasPrefix("asks-key") ? "ask-3" : name == "asks-invitee" ? nil : "ask-1")
         }
         #endif
     }

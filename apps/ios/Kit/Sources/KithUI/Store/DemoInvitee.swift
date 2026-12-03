@@ -75,7 +75,15 @@ extension AccountStore {
             "data": ["title": "Which cut do you want first?", "toolKind": "other", "status": "pending",
                      "options": [["optionId": "o1", "name": "Short", "kind": "allow_once"], ["optionId": "o2", "name": "Long", "kind": "reject_once"]]],
         ]
-        let feedAsk: [String: Any] = [
+        // `asks-invitee`: the one ask that names her is her own agent's Access card (a question would not be in the ring).
+        let feedAsk: [String: Any] = DemoScreens.name == "asks-invitee" ? [
+            "id": "ask-v1", "seq": 1, "botId": "video", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
+            "data": ["card": "account", "agent": "video", "status": "pending", "canAnswer": true,
+                     "options": [["optionId": "deny", "name": "Not now", "kind": "reject_once"]],
+                     "accounts": [["profile": "google/jasmine", "account": "jasmine", "agents": ["video"]]],
+                     "secret": ["service": "google", "vars": ["GOOGLE_TOKEN"], "purpose": "To put the Tokyo trip flights on your calendar.",
+                                "replaces": false, "state": "pending"]],
+        ] : [
             "id": "ask1", "seq": 1, "botId": "demo", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
             "data": ["title": "Subtitles: Chinese only, or Chinese and English?", "toolKind": "other", "toolName": "AskUserQuestion", "agent": "video", "status": "pending", "canAnswer": true,
                      "options": [["optionId": "o1", "name": "中文", "kind": "allow_once"], ["optionId": "o2", "name": "中文 + English", "kind": "reject_once"]]],

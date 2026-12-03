@@ -110,7 +110,8 @@ public enum FeedDemo {
         let asks = FeedAskSource(id: "demo", hostName: "Studio Mac", feed: feed,
                                  bots: { Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) }) }, respond: { entry, _ in
             var closed = entry
-            closed.rev += 1
+            // Above the demo list's rev (100), or the store takes the close for a stale event.
+            closed.rev = max(entry.rev, 100) + 1
             closed.data.status = "answered"
             feed.askEvent(closed)
         })
