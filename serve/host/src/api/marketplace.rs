@@ -100,16 +100,33 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "composioStatus" => {
             // The clients poll this: a connection made elsewhere (the phone's browser) shows up without the sheet open.
             let polled = hub.clone();
-            tokio::spawn(async move { market::composio::refresh_soon(&polled.store).await });
+            tokio::spawn(async move {
+                // A release that failed once finishes here, whoever asks.
+                if let Err(error) = market::removal::settle_owed(&polled.store, &market::removal::AuthCli, None).await {
+                    tracing::warn!(error = format!("{error:#}"), "couldn't finish releasing a Composio app");
+                }
+                market::composio::refresh_soon(&polled.store).await;
+            });
             market::composio::status(&hub.store)?
         }
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
+            let grants = market::removal::AuthCli;
             if key.trim().is_empty() {
                 // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
-                market::removal::release_composio(&hub.store, &market::removal::AuthCli).await?;
+                market::removal::release_composio(&hub.store, &grants).await?;
+                let answer = market::composio::set_key(&hub.store, key).await?;
+                market::removal::settle_owed(&hub.store, &grants, None).await?;
+                answer
+            } else {
+                // Another key may be another Composio project: apps it doesn't list are released like a removed app.
+                let before = market::composio::connections(&hub.store).unwrap_or_default();
+                let answer = market::composio::set_key(&hub.store, key).await?;
+                let after = market::composio::connections(&hub.store).unwrap_or_default();
+                let gone = market::removal::gone_apps(&before, &after);
+                market::removal::release_apps(&hub.store, &grants, &gone).await?;
+                answer
             }
-            market::composio::set_key(&hub.store, key).await?
         }
         "composioToolkits" => {
             market::composio::toolkits(
@@ -119,8 +136,19 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             )
             .await?
         }
-        "composioConnect" => market::composio::connect(&hub.store, str_arg(&b, "toolkit")?).await?,
+        "composioConnect" => {
+            let toolkit = str_arg(&b, "toolkit")?;
+            // An app being disconnected is finished first: a new account must not meet an old grant.
+            market::removal::settle_owed(&hub.store, &market::removal::AuthCli, Some(&toolkit.to_lowercase())).await?;
+            market::composio::connect(&hub.store, toolkit).await?
+        }
         "composioConnectFields" => {
+            market::removal::settle_owed(
+                &hub.store,
+                &market::removal::AuthCli,
+                Some(&str_arg(&b, "toolkit")?.to_lowercase()),
+            )
+            .await?;
             let fields = b["fields"].as_object().ok_or_else(|| anyhow!("`fields` is required"))?;
             market::composio::connect_with_fields(&hub.store, str_arg(&b, "toolkit")?, str_arg(&b, "mode")?, fields)
                 .await?
@@ -130,7 +158,10 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             market::removal::remove_composio(&hub.store, str_arg(&b, "toolkit")?, &market::removal::AuthCli).await?;
             json!({})
         }
-        "composioConnection" => market::composio::connection(&hub.store, str_arg(&b, "id")?).await?,
+        "composioConnection" => {
+            market::removal::settle_owed(&hub.store, &market::removal::AuthCli, None).await?;
+            market::composio::connection(&hub.store, str_arg(&b, "id")?).await?
+        }
         "marketConnectors" => {
             market::browse_connectors(
                 &hub.store,

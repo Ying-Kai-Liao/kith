@@ -13,8 +13,9 @@
 //! the three before it are done. A read or write that fails never deletes anything (I4).
 
 use super::{connectors, update_connectors};
+use crate::LockExt;
 use crate::store::Store;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 /// The host store's key of the removed ids. Not a catalog field: the catalog is rewritten from the vault on every update.
@@ -133,38 +134,127 @@ impl Grants for AuthCli {
     }
 }
 
+// MARK: Composio apps
+
+/// The host store's key of the Composio apps whose grants are still owed a release: ids `composio-<toolkit>`.
+const OWED: &str = "composio.release_owed";
+
+/// The apps marked owed. A read that fails is an error: a caller must not clear or hide on a guess.
+pub(super) fn owed(store: &Store) -> Result<Vec<String>> {
+    match store.kv_read(OWED)? {
+        None => Ok(Vec::new()),
+        Some(raw) => serde_json::from_str(&raw).context("the list of Composio apps to release can't be read"),
+    }
+}
+
+/// Marks `ids` owed (under the connector lock) and takes them out of the catalog and the mirror, so nothing can connect
+/// them while their grants are being taken back. Only [`clear_owed`] ends a mark.
+fn mark_owed(store: &Store, ids: &[String]) -> Result<()> {
+    let _guard = store.connector_lock.locked();
+    let mut all = owed(store)?;
+    for id in ids {
+        if !all.contains(id) {
+            all.push(id.clone());
+        }
+    }
+    store.kv_set(OWED, &serde_json::to_string(&all)?)?;
+    super::composio::publish_cached(store);
+    Ok(())
+}
+
+/// Ends the mark of `id` and puts its row back if the app is still there. Only after a fresh read of the holders was empty.
+fn clear_owed(store: &Store, id: &str) -> Result<()> {
+    let _guard = store.connector_lock.locked();
+    let mut all = owed(store)?;
+    all.retain(|o| o != id);
+    store.kv_set(OWED, &serde_json::to_string(&all)?)?;
+    super::composio::publish_cached(store);
+    Ok(())
+}
+
+/// What the owner calls the app of `id`, for the words of an error (never the id).
+fn app_name(store: &Store, id: &str) -> String {
+    let toolkit = id.strip_prefix(super::composio::PREFIX).unwrap_or(id);
+    super::composio::connections(store)
+        .ok()
+        .and_then(|all| all.into_iter().find(|c| c.toolkit == toolkit).map(|c| c.name))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| super::composio::title_case(toolkit))
+}
+
 /// Takes `connector` from every row that holds it. The first failure stops it and names the row.
-async fn release_all(grants: &impl Grants, connector: &str) -> Result<()> {
-    let rows = grants.holders(connector).await.map_err(|e| anyhow!("couldn't see who uses {connector}: {e:#}"))?;
+async fn release_all(grants: &impl Grants, connector: &str, name: &str) -> Result<()> {
+    let rows = grants.holders(connector).await.map_err(|e| anyhow!("couldn't see who uses {name}: {e:#}"))?;
     for row in rows {
-        grants.release(&row, connector).await.map_err(|e| anyhow!("couldn't take {connector} from {row}: {e:#}"))?;
+        grants.release(&row, connector).await.map_err(|e| anyhow!("couldn't take {name} from {row}: {e:#}"))?;
     }
     Ok(())
 }
 
-/// Removes the Composio app `composio-<toolkit>` all or nothing as far as the owner can tell. Not [`remove`]: kith-auth
-/// refuses to close a Composio id (`connector_closable`) because the id is deliberately reused when the app is connected
-/// again, so there is no tombstone and no close mark. What keeps an old grant from coming back on a reconnect is that
-/// none is left. The order: (0) read the holders (all rows, `agent@person` and retired agents' too): if kith-auth can't
-/// say, nothing has changed; (1) delete the accounts at Composio: if that fails, nothing has changed and every grant is
-/// still there; (2) take the app from every holder, read again so a connect that landed meanwhile is caught. After (1)
-/// the app has left the catalog and the mirror, so nothing new can connect it; a failure in (2) says to remove it again,
-/// which runs the same steps (a second remove of an app already gone only takes the grants).
+/// Takes the app from every row, then reads the holders again: only an empty read ends its owed mark.
+async fn settle(store: &Store, grants: &impl Grants, id: &str) -> Result<()> {
+    let name = app_name(store, id);
+    release_all(grants, id, &name).await?;
+    let left = grants.holders(id).await.map_err(|e| anyhow!("couldn't see who uses {name}: {e:#}"))?;
+    if !left.is_empty() {
+        bail!("{name} is still held by {}", left.join(", "));
+    }
+    clear_owed(store, id)
+}
+
+/// Finishes every owed release (of `only` that app, or of all). Run by the host's start, a status poll and before a new
+/// connection, so a release that failed once finishes by itself and a reconnect never meets an old grant. The first
+/// failure is the error; the marks stay.
+pub async fn settle_owed(store: &Store, grants: &impl Grants, only: Option<&str>) -> Result<()> {
+    let mut first = None;
+    for id in owed(store)? {
+        if only.is_some_and(|t| id != format!("{}{t}", super::composio::PREFIX)) {
+            continue;
+        }
+        if let Err(e) = settle(store, grants, &id).await {
+            first.get_or_insert_with(|| anyhow!("Couldn't finish disconnecting {}: {e:#}", app_name(store, &id)));
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// Removes the Composio app `composio-<toolkit>`. Not [`remove`]: kith-auth refuses to close a Composio id
+/// (`connector_closable`) because the id is deliberately reused when the app is connected again, so there is no
+/// tombstone and no close mark. What keeps an old grant from coming back on a reconnect is that none is left, and the
+/// durable owed mark (`composio.release_owed`) until that is so. The order:
+/// 0. read the holders (all rows, `agent@person` and retired agents' too): if kith-auth can't say, nothing has changed;
+/// 1. mark the app owed, under the connector lock: its row and service file go, so nothing can connect it;
+/// 2. delete its accounts at Composio. If Composio refuses before any went, the mark ends and nothing has changed;
+///    if some went, the mark stays and the answer says so;
+/// 3. take the app from every holder and read the holders again; an empty read ends the mark. A failure leaves the mark,
+///    and the host finishes it by itself (start, status poll, or before the app is connected again).
 pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants) -> Result<()> {
     let id = format!("{}{toolkit}", super::composio::PREFIX);
+    let name = app_name(store, &id);
     grants
         .holders(&id)
         .await
-        .map_err(|e| anyhow!("Couldn't disconnect: couldn't see who uses {id}: {e:#}. Nothing changed."))?;
-    if let Err(e) = super::composio::disconnect(store, toolkit).await {
-        return Err(anyhow!("Couldn't disconnect: {e:#}. Nothing changed."));
+        .map_err(|e| anyhow!("Couldn't disconnect {name}: couldn't see who uses it: {e:#}. Nothing changed."))?;
+    mark_owed(store, std::slice::from_ref(&id))
+        .map_err(|e| anyhow!("Couldn't disconnect {name}: {e:#}. Nothing changed."))?;
+    if let Err(failed) = super::composio::disconnect(store, toolkit).await {
+        let why = failed.error;
+        if failed.removed == 0 {
+            clear_owed(store, &id)?;
+            return Err(anyhow!("Couldn't disconnect {name}: {why:#}. Nothing changed."));
+        }
+        return Err(anyhow!(
+            "Couldn't disconnect {name}: {why:#}. Some of its accounts were removed; Kith will finish this by itself."
+        ));
     }
-    release_all(grants, &id).await.map_err(|e| anyhow!("Disconnected, but {e:#}. Remove it again to finish."))
+    settle(store, grants, &id)
+        .await
+        .map_err(|e| anyhow!("Disconnected {name}, but {e:#}. Kith will finish taking it from agents by itself."))
 }
 
-/// Takes every Composio app from every row that holds it, before the key goes (`setComposioKey("")`): with no key the
-/// apps vanish, and a new key may bring them back under the same ids. The apps are those the catalog or the cached
-/// accounts name. A failure stops it and the key stays.
+/// Before the key goes (`setComposioKey("")`): marks every Composio app owed (those the catalog, the cached accounts or an
+/// earlier mark name) and takes each from every row that holds it. The marks stay until the caller has cleared the slot
+/// and run [`settle_owed`], which reads the holders again. A failure stops it and the key stays.
 pub async fn release_composio(store: &Store, grants: &impl Grants) -> Result<()> {
     let mut ids: Vec<String> = super::catalog::entries(store)?
         .into_iter()
@@ -174,10 +264,35 @@ pub async fn release_composio(store: &Store, grants: &impl Grants) -> Result<()>
     ids.extend(
         super::composio::connections(store)?.into_iter().map(|c| format!("{}{}", super::composio::PREFIX, c.toolkit)),
     );
+    ids.extend(owed(store)?);
     ids.sort();
     ids.dedup();
+    mark_owed(store, &ids)?;
     for id in ids {
-        release_all(grants, &id).await?;
+        release_all(grants, &id, &app_name(store, &id)).await?;
+    }
+    Ok(())
+}
+
+/// The apps (toolkit slugs) of `before` that no account of `after` belongs to: a new Composio key (another project) that
+/// does not list what the old one did.
+pub fn gone_apps(before: &[super::composio::Connection], after: &[super::composio::Connection]) -> Vec<String> {
+    let mut gone: Vec<String> = before
+        .iter()
+        .filter(|b| !before.iter().any(|x| x.toolkit == b.toolkit && after.iter().any(|a| a.id == x.id)))
+        .map(|b| b.toolkit.clone())
+        .collect();
+    gone.sort();
+    gone.dedup();
+    gone
+}
+
+/// Takes the apps `toolkits` from every holder: marked first, then released, then the mark ends once the holders read empty.
+pub async fn release_apps(store: &Store, grants: &impl Grants, toolkits: &[String]) -> Result<()> {
+    let ids: Vec<String> = toolkits.iter().map(|t| format!("{}{t}", super::composio::PREFIX)).collect();
+    mark_owed(store, &ids)?;
+    for id in &ids {
+        settle(store, grants, id).await?;
     }
     Ok(())
 }

@@ -172,6 +172,16 @@ pub fn composio_entries(connections: &[Connection]) -> Vec<Entry> {
         .collect()
 }
 
+/// `composio_entries` without the apps whose removal is still owed (see `removal::owed`): no row, so no service file and
+/// nothing can connect them. An owed list that can't be read hides nothing (the sweep reads it again).
+pub fn composio_entries_in(store: &crate::store::Store, connections: &[Connection]) -> Vec<Entry> {
+    let owed = super::removal::owed(store).unwrap_or_else(|error| {
+        tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps owed a release");
+        Vec::new()
+    });
+    composio_entries(connections).into_iter().filter(|e| !owed.contains(&e.id)).collect()
+}
+
 impl Entry {
     /// What `connectors` answers, as `Connector::public` did, minus the URL (the catalog keeps none).
     pub fn public(&self) -> Value {
@@ -242,7 +252,7 @@ pub fn entries(store: &crate::store::Store) -> Result<Vec<Entry>> {
         return Ok(all);
     }
     let mut all: Vec<Entry> = super::connectors(store)?.iter().map(Entry::from).collect();
-    all.extend(composio::connections(store).map(|c| composio_entries(&c)).unwrap_or_default());
+    all.extend(composio::connections(store).map(|c| composio_entries_in(store, &c)).unwrap_or_default());
     Ok(all)
 }
 
@@ -256,7 +266,7 @@ pub fn rebuild(store: &crate::store::Store) -> Result<()> {
     // Apps connected before the catalog carried them appear here. A vault read that fails keeps the rows as they are.
     match apps {
         Ok(apps) => {
-            if let Some(with_apps) = write_composio(store, composio_entries(&apps))? {
+            if let Some(with_apps) = write_composio(store, composio_entries_in(store, &apps))? {
                 entries = with_apps;
             }
         }

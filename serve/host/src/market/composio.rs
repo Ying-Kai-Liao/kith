@@ -49,6 +49,11 @@ struct Config {
     /// When `connections` was last read from Composio (ms since the epoch); 0 for a slot written before this existed.
     #[serde(default)]
     refreshed_at: i64,
+    /// Bumped under the connector lock by everything that changes accounts at Composio (a disconnect, dropping older
+    /// accounts, a new key) before it calls Composio: a refresh that started earlier saw the old accounts and must not
+    /// save them over what came after.
+    #[serde(default)]
+    generation: u64,
 }
 
 /// A connected account, cached so connector listings work offline.
@@ -91,11 +96,28 @@ fn save(store: &Store, c: &Config) -> Result<()> {
 /// Puts the connected apps in the catalog and the mirror, after the vault write and under the connector lock. Failing
 /// to is only logged: the vault is the truth and the next vault open rebuilds the catalog.
 fn publish(store: &Store, connections: &[Connection]) {
-    match super::catalog::write_composio(store, super::catalog::composio_entries(connections)) {
+    match super::catalog::write_composio(store, super::catalog::composio_entries_in(store, connections)) {
         Ok(Some(entries)) => super::mirror::refresh(&entries),
         Ok(None) => {}
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't update the Composio apps in the catalog"),
     }
+}
+
+/// `publish` from the cached accounts, for a change of the owed marks (call it under the connector lock).
+pub(super) fn publish_cached(store: &Store) {
+    match load(store) {
+        Ok(c) => publish(store, c.as_ref().map(|c| c.connections.as_slice()).unwrap_or_default()),
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the Composio apps for the catalog"),
+    }
+}
+
+/// Raises the generation (see `Config::generation`) and returns the config as it now is.
+fn bump(store: &Store) -> Result<Config> {
+    let _guard = store.connector_lock.lock().map_err(|_| anyhow!("connector storage is busy"))?;
+    let mut c = config(store)?;
+    c.generation += 1;
+    save(store, &c)?;
+    Ok(c)
 }
 
 fn config(store: &Store) -> Result<Config> {
@@ -171,7 +193,7 @@ fn checked_slug(s: &str) -> Result<&str> {
 }
 
 /// `google_calendar` → `Google Calendar`.
-fn title_case(s: &str) -> String {
+pub(super) fn title_case(s: &str) -> String {
     s.split(['_', '-'])
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -205,6 +227,7 @@ pub async fn set_key(store: &Store, key: &str) -> Result<Value> {
             // Another key means another account list.
             c.refreshed_at = 0;
         }
+        c.generation += 1;
         key.clone_into(&mut c.key);
         if c.user_id.is_empty() {
             c.user_id = format!("kith-{}", uuid::Uuid::new_v4());
@@ -287,13 +310,20 @@ pub async fn refresh_if_stale(store: &Store) -> Result<Vec<Connection>> {
 /// `refresh_if_stale` for a caller that must not wait (a status poll): one runs at a time, a failure is only logged.
 pub async fn refresh_soon(store: &Store) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Puts the flag back however this ends, a cancelled task included.
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            RUNNING.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
     if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
+    let _running = Running;
     if let Err(error) = refresh_if_stale(store).await {
         tracing::debug!(error = format!("{error:#}"), "couldn't refresh the Composio accounts");
     }
-    RUNNING.store(false, std::sync::atomic::Ordering::Release);
 }
 
 fn save_refresh(store: &Store, refreshed: &Config) -> Result<()> {
@@ -301,6 +331,9 @@ fn save_refresh(store: &Store, refreshed: &Config) -> Result<()> {
     let current = config(store)?;
     if current.key != refreshed.key || current.user_id != refreshed.user_id {
         bail!("Composio credentials changed. Refresh the connections again.");
+    }
+    if current.generation != refreshed.generation {
+        bail!("Composio's accounts changed while they were being read. Refresh the connections again.");
     }
     save(store, refreshed)
 }
@@ -498,7 +531,16 @@ pub async fn connection(store: &Store, id: &str) -> Result<Value> {
 /// the next poll tries again.
 async fn drop_older(key: &str, store: &Store, toolkit: &str, keep: &str) {
     let Ok(listed) = refresh(store).await else { return };
-    for old in listed.iter().filter(|x| x.toolkit == toolkit && x.id != keep) {
+    let older: Vec<&Connection> = listed.iter().filter(|x| x.toolkit == toolkit && x.id != keep).collect();
+    if older.is_empty() {
+        return;
+    }
+    // A read that started before this must not put the accounts about to go back.
+    if let Err(error) = bump(store) {
+        tracing::warn!(toolkit, error = format!("{error:#}"), "couldn't drop an older Composio account");
+        return;
+    }
+    for old in older {
         let gone = match checked_slug(&old.id) {
             Ok(id) => request(key, reqwest::Method::DELETE, &format!("/connected_accounts/{id}"), &[], None).await,
             Err(e) => Err(e),
@@ -509,28 +551,41 @@ async fn drop_older(key: &str, store: &Store, toolkit: &str, keep: &str) {
     }
 }
 
+/// A disconnect that did not finish: how many accounts went before it stopped (0 means nothing changed at Composio).
+pub struct DisconnectFailed {
+    pub removed: usize,
+    pub error: anyhow::Error,
+}
+
 /// Disconnects the app behind connector `composio-<toolkit>` (every account of it).
-pub async fn disconnect(store: &Store, toolkit: &str) -> Result<()> {
-    let c = config(store)?;
-    let mut deleted = Ok(());
-    for conn in refresh(store).await?.iter().filter(|x| x.toolkit == toolkit) {
-        deleted = request(
-            &c.key,
-            reqwest::Method::DELETE,
-            &format!("/connected_accounts/{}", checked_slug(&conn.id)?),
-            &[],
-            None,
-        )
-        .await
-        .map(drop);
-        if deleted.is_err() {
-            break;
+pub async fn disconnect(store: &Store, toolkit: &str) -> Result<(), DisconnectFailed> {
+    let fail = |removed, error| DisconnectFailed { removed, error };
+    let c = bump(store).map_err(|e| fail(0, e))?;
+    let listed = refresh(store).await.map_err(|e| fail(0, e))?;
+    let mut removed = 0;
+    let mut stopped = None;
+    for conn in listed.iter().filter(|x| x.toolkit == toolkit) {
+        let gone = match checked_slug(&conn.id) {
+            Ok(id) => request(&c.key, reqwest::Method::DELETE, &format!("/connected_accounts/{id}"), &[], None).await,
+            Err(e) => Err(e),
+        };
+        match gone {
+            Ok(_) => removed += 1,
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
         }
     }
-    // Also after a failure: an account that did go must not stay listed.
-    let read = refresh(store).await;
-    deleted?;
-    read.map(drop)
+    // Also after a failure: an account that did go must not stay listed. A read that fails here only leaves the cache as
+    // it was; the app is held back by its owed mark until the next read.
+    if let Err(error) = refresh(store).await {
+        tracing::warn!(toolkit, error = format!("{error:#}"), "couldn't read the Composio accounts after a disconnect");
+    }
+    match stopped {
+        Some(error) => Err(fail(removed, error)),
+        None => Ok(()),
+    }
 }
 
 // MARK: tools for kith agents
@@ -779,6 +834,7 @@ mod tests {
 
     // MARK: against a fake Composio
 
+    use super::super::removal;
     use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
@@ -830,7 +886,8 @@ mod tests {
 
     fn store_with(connections: Vec<Connection>, refreshed_at: i64) -> Store {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
-        save(&store, &Config { key: KEY.into(), user_id: "u1".into(), connections, refreshed_at }).unwrap();
+        save(&store, &Config { key: KEY.into(), user_id: "u1".into(), connections, refreshed_at, generation: 0 })
+            .unwrap();
         store
     }
 
@@ -1096,16 +1153,21 @@ mod tests {
     struct Rows {
         held: Mutex<Vec<(String, String)>>,
         calls: Mutex<Vec<String>>,
+        /// kith-auth refusing every release (a core that is down).
+        refuse: std::sync::atomic::AtomicBool,
     }
 
     #[allow(clippy::unused_async_trait_impl)] // the fake rows have nothing to wait for
-    impl super::super::removal::Grants for Rows {
+    impl removal::Grants for Rows {
         async fn holders(&self, connector: &str) -> Result<Vec<String>> {
             self.calls.lock().unwrap().push(format!("holders {connector}"));
             Ok(self.held.lock().unwrap().iter().filter(|(_, c)| c == connector).map(|(r, _)| r.clone()).collect())
         }
         async fn release(&self, row: &str, connector: &str) -> Result<()> {
             self.calls.lock().unwrap().push(format!("release {row}"));
+            if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+                bail!("the core is down");
+            }
             self.held.lock().unwrap().retain(|(r, c)| !(r == row && c == connector));
             Ok(())
         }
@@ -1132,7 +1194,7 @@ mod tests {
             ("retired", "composio-gmail"),
             ("nova", "composio-slack"),
         ]);
-        super::super::removal::remove_composio(&store, "gmail", &grants).await.unwrap();
+        removal::remove_composio(&store, "gmail", &grants).await.unwrap();
         assert_eq!(fake.count("DELETE", "/connected_accounts/ca1"), 1);
         assert_eq!(*grants.held.lock().unwrap(), [("nova".to_owned(), "composio-slack".to_owned())]);
         let calls = grants.calls.lock().unwrap();
@@ -1150,10 +1212,12 @@ mod tests {
         .await;
         let store = store_with(vec![], 0);
         let grants = rows(&[("nova", "composio-gmail")]);
-        let error = super::super::removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
-        assert!(error.starts_with("Couldn't disconnect: "), "{error}");
+        let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
+        assert!(error.starts_with("Couldn't disconnect Gmail: "), "{error}");
         assert!(error.contains("upstream down") && error.ends_with("Nothing changed."), "{error}");
+        assert!(!error.contains("composio-"), "no id on screen: {error}");
         assert_eq!(grants.held.lock().unwrap().len(), 1);
+        assert!(removal::owed(&store).unwrap().is_empty(), "the mark ended: nothing changed");
         assert!(!grants.calls.lock().unwrap().iter().any(|c| c.starts_with("release")));
     }
 
@@ -1161,7 +1225,147 @@ mod tests {
     async fn forgetting_the_key_first_takes_every_composio_app_from_its_holders() {
         let store = store_with(vec![conn("ca1", "gmail", "active"), conn("ca2", "slack", "expired")], 0);
         let grants = rows(&[("nova@sam", "composio-gmail"), ("kit", "composio-slack"), ("kit", "github")]);
-        super::super::removal::release_composio(&store, &grants).await.unwrap();
+        removal::release_composio(&store, &grants).await.unwrap();
         assert_eq!(*grants.held.lock().unwrap(), [("kit".to_owned(), "github".to_owned())]);
+        assert_eq!(removal::owed(&store).unwrap().len(), 2, "marked until the slot is cleared and the holders re-read");
+        removal::settle_owed(&store, &grants, None).await.unwrap();
+        assert!(removal::owed(&store).unwrap().is_empty());
+    }
+
+    fn catalog_with_apps(store: &Store, connections: &[Connection]) {
+        super::super::catalog::write(store, &[]).unwrap();
+        super::super::catalog::write_composio(store, super::super::catalog::composio_entries_in(store, connections))
+            .unwrap();
+    }
+
+    fn app_ids(store: &Store) -> Vec<String> {
+        super::super::catalog::read(store).unwrap().unwrap().into_iter().map(|e| e.id).collect()
+    }
+
+    /// One Gmail account that is gone from the list once it is deleted.
+    fn gmail_fake() -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+        let deleted = std::sync::atomic::AtomicBool::new(false);
+        move |method, path, _| match (method, path) {
+            ("GET", "/connected_accounts") if deleted.load(std::sync::atomic::Ordering::Relaxed) => {
+                (200, json!({"items": []}))
+            }
+            ("GET", "/connected_accounts") => {
+                (200, json!({"items": [account_json("ca1", "gmail", "ACTIVE", "2026-12-01T10:00:00Z")]}))
+            }
+            ("DELETE", "/connected_accounts/ca1") => {
+                deleted.store(true, std::sync::atomic::Ordering::Relaxed);
+                (200, json!({}))
+            }
+            _ => (404, json!({})),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_owed_release_survives_a_failed_one_and_the_app_stays_out_of_the_catalog() {
+        let _fake = Fake::start(gmail_fake()).await;
+        let store = store_with(vec![conn("ca1", "gmail", "active")], 0);
+        catalog_with_apps(&store, &[conn("ca1", "gmail", "active")]);
+        assert_eq!(app_ids(&store), ["composio-gmail"]);
+        let grants = rows(&[("nova@sam", "composio-gmail")]);
+        grants.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
+        assert!(error.starts_with("Disconnected Gmail, but "), "{error}");
+        assert!(error.contains("by itself") && !error.contains("composio-"), "{error}");
+        assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"], "the mark is durable");
+        assert!(app_ids(&store).is_empty(), "no row, so no service file: nothing can connect it");
+        // The sweep (host start, a status poll) finishes it once kith-auth answers.
+        assert!(removal::settle_owed(&store, &grants, None).await.is_err(), "still refused: the mark stays");
+        assert_eq!(removal::owed(&store).unwrap().len(), 1);
+        grants.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
+        removal::settle_owed(&store, &grants, None).await.unwrap();
+        assert!(removal::owed(&store).unwrap().is_empty());
+        assert!(grants.held.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn connecting_an_app_first_finishes_its_owed_release_and_refuses_if_it_cannot() {
+        let store = store_with(vec![], 0);
+        removal::release_apps(&store, &rows(&[]), &[]).await.unwrap();
+        let grants = rows(&[("nova", "composio-gmail"), ("nova", "composio-slack")]);
+        grants.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(removal::release_apps(&store, &grants, &["gmail".to_owned(), "slack".to_owned()]).await.is_err());
+        assert_eq!(removal::owed(&store).unwrap().len(), 2);
+        let refused = removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap_err().to_string();
+        assert!(refused.starts_with("Couldn't finish disconnecting Gmail: "), "{refused}");
+        grants.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
+        removal::settle_owed(&store, &grants, Some("gmail")).await.unwrap();
+        assert_eq!(removal::owed(&store).unwrap(), ["composio-slack"], "only that app was finished");
+        assert_eq!(grants.held.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_partial_delete_does_not_say_nothing_changed_and_keeps_the_mark() {
+        let fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/connected_accounts") => (
+                200,
+                json!({"items": [
+                    account_json("ca1", "gmail", "ACTIVE", "2026-12-02T10:00:00Z"),
+                    account_json("ca2", "gmail", "ACTIVE", "2026-12-01T10:00:00Z"),
+                ]}),
+            ),
+            ("DELETE", "/connected_accounts/ca1") => (200, json!({})),
+            _ => (500, json!({"message": "boom"})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let grants = rows(&[("nova", "composio-gmail")]);
+        let error = removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
+        assert!(error.contains("Some of its accounts were removed") && !error.contains("Nothing changed"), "{error}");
+        assert_eq!(removal::owed(&store).unwrap(), ["composio-gmail"]);
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca1"), 1);
+        assert_eq!(grants.held.lock().unwrap().len(), 1, "grants wait for the sweep");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_started_before_a_disconnect_cannot_save_over_it() {
+        let _fake = Fake::start(gmail_fake()).await;
+        let store = store_with(vec![conn("ca1", "gmail", "active")], 0);
+        let before = config(&store).unwrap();
+        removal::remove_composio(&store, "gmail", &rows(&[])).await.unwrap();
+        assert!(config(&store).unwrap().generation > before.generation);
+        // The old read still carries the account that was deleted.
+        assert!(save_refresh(&store, &before).is_err());
+        assert!(connections(&store).unwrap().is_empty(), "the stale list was not put back");
+        // A new key counts too.
+        let keyed = config(&store).unwrap();
+        let mut other = keyed.clone();
+        other.generation += 1;
+        save(&store, &other).unwrap();
+        assert!(save_refresh(&store, &keyed).is_err());
+    }
+
+    #[test]
+    fn a_new_key_that_lists_none_of_an_apps_accounts_releases_that_app() {
+        let before = [conn("a1", "gmail", "active"), conn("s1", "slack", "active"), conn("s2", "slack", "expired")];
+        let after = [conn("s2", "slack", "expired"), conn("n1", "notion", "active")];
+        assert_eq!(removal::gone_apps(&before, &after), ["gmail"]);
+        assert!(removal::gone_apps(&before, &before).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_real_kith_auth_lists_and_releases_every_kind_of_row() {
+        let r = crate::api::rig::Rig::new().await;
+        let held = |row: &str| json!({row: {"composio-gmail": "composio-gmail/host", "github": "github/host"}});
+        // auth.json as kith-auth keeps it: a live agent, a person's row on it, and a retired agent that is gone.
+        let path = r.dir.join("auth.json");
+        let mut auth: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for row in ["house", "house@sam", "retired-agent"] {
+            auth["grants"].as_object_mut().unwrap().extend(held(row).as_object().unwrap().clone());
+        }
+        std::fs::write(&path, serde_json::to_string(&auth).unwrap()).unwrap();
+        let mut seen = removal::Grants::holders(&removal::AuthCli, "composio-gmail").await.unwrap();
+        seen.sort();
+        assert_eq!(seen, ["house", "house@sam", "retired-agent"], "agent@person and retired rows are listed");
+        for row in &seen {
+            removal::Grants::release(&removal::AuthCli, row, "composio-gmail").await.unwrap();
+        }
+        assert!(removal::Grants::holders(&removal::AuthCli, "composio-gmail").await.unwrap().is_empty());
+        let others = removal::Grants::holders(&removal::AuthCli, "github").await.unwrap();
+        assert_eq!(others.len(), 3, "another connector is untouched");
     }
 }
