@@ -279,7 +279,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
     <ItemGrid>
       <ItemRow
         title="Composio apps"
-        subtitle={composio === null || composio.configured ? 'Gmail, Slack, Google Calendar and 1,000 more' : 'Needs a Composio key'}
+        subtitle={composio === null || composio.configured ? 'Gmail, Slack and 1,000 more' : 'Needs a Composio key'}
         icon={<AppLogo name="Composio" />}
         onOpen={() => setShowApps('')}
         trailing={<Icon name="chevron.right" size={10} weight="semibold" color="var(--tertiary)" />}

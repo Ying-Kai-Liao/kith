@@ -52,7 +52,7 @@ struct ComposioEntryRow: View {
 
     var body: some View {
         PageRow(title: "Composio apps",
-                subtitle: catalog.status != nil && !catalog.configured ? "Needs a Composio key" : "Gmail, Slack, Google Calendar and 1,000 more",
+                subtitle: catalog.status != nil && !catalog.configured ? "Needs a Composio key" : "Gmail, Slack and 1,000 more",
                 trailing: .chevron, open: open) {
             TileIcon(systemName: "square.grid.3x3")
         }
