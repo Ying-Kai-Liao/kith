@@ -47,15 +47,18 @@ public struct PageRow<Picture: View>: View {
     var trailing: PageRowTrailing = .none
     /// The subtitle names a problem ("Signed out"): warning colour.
     var warning = false
+    /// The subtitle is a description: shown by `SubtitleRule` (a whole phrase that fits, or no line).
+    var fitted = false
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, warning: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, warning: Bool = false, fitted: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
         self.warning = warning
+        self.fitted = fitted
         self.open = open
         self.picture = picture()
     }
@@ -77,9 +80,13 @@ public struct PageRow<Picture: View>: View {
     private var content: some View {
         HStack(spacing: 14) {
             picture.frame(width: 46, height: 46)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.subheadline).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1)
+                if fitted {
+                    FittedSubtitle(description: subtitle)
+                } else if !subtitle.isEmpty {
+                    Text(subtitle).font(.subheadline).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1).padding(.top, 2)
+                }
             }
             Spacer(minLength: 8)
             slot

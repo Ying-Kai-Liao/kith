@@ -23,7 +23,7 @@ enum ConnectorsDemo {
           "keys":[],"keyStatus":[],"auth":"signedOut"},
          {"id":"files","name":"Files","description":"Local files","kind":"local","command":"npx",
           "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"},
-         {"id":"composio-gmail","name":"Gmail","description":"Send, read and organise email.","kind":"composio","keys":[],"auth":"signedIn",
+         {"id":"composio-gmail","name":"Gmail","description":"Send and read email.","kind":"composio","keys":[],"auth":"signedIn",
           "needsSignIn":null,"accountLabel":"kai@example.com"},
          {"id":"composio-googlecalendar","name":"Google Calendar","description":"Events and invites.","kind":"composio","keys":[],"auth":"signedOut",
           "needsSignIn":true,"accountLabel":null}]
@@ -42,7 +42,7 @@ enum ConnectorsDemo {
     /// The catalogue the Extensions page browses: GitHub and Figma to add, Notion done.
     static var catalogue: [MarketConnector] {
         decode("""
-        [{"name":"com.github/mcp","title":"GitHub","description":"Repos, issues and PRs","website":"https://github.com","installed":false,"options":[]},
+        [{"name":"com.github/mcp","title":"GitHub","description":"Code, issues and reviews","website":"https://github.com","installed":false,"options":[]},
          {"name":"com.figma/mcp","title":"Figma","description":"Read files and comments","website":"https://figma.com","installed":false,"options":[]},
          {"name":"com.posthog/mcp","title":"PostHog","description":"Events and dashboards","website":"https://posthog.com","installed":false,"options":[]},
          {"name":"com.notion/mcp","title":"Notion","description":"Pages and databases","website":"https://notion.so","installed":true,"options":[]}]
@@ -83,13 +83,13 @@ enum ConnectorsDemo {
     static func composioPage(search: String, cursor: String?) -> ComposioAppsPage {
         let first = """
         {"items":[
-         {"slug":"gmail","name":"Gmail","description":"Send, read and organise email. Works with labels and drafts.",
+         {"slug":"gmail","name":"Gmail","description":"Send and read email. Works with labels and drafts.",
           "connection":{"id":"ca_demo1","status":"active","accountLabel":"kai@example.com"},"needsSignIn":null},
          {"slug":"googlecalendar","name":"Google Calendar","description":"Events and invites. Find free time.",
           "connection":{"id":"ca_demo2","status":"expired","accountLabel":null},"needsSignIn":true},
-         {"slug":"github","name":"GitHub","description":"Repos, issues and pull requests.",
+         {"slug":"github","name":"GitHub","description":"Code, issues and reviews.",
           "connection":{"id":"ca_demo3","status":"active","accountLabel":null},"needsSignIn":null},
-         {"slug":"slack","name":"Slack","description":"Channels, messages and people. Post as you."},
+         {"slug":"slack","name":"Slack","description":"Channels and messages. Post as you."},
          {"slug":"mailchimp","name":"Mailchimp","description":"Audiences and campaigns."}],
          "nextCursor":"page2"}
         """

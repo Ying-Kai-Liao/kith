@@ -62,11 +62,11 @@ struct InstalledView: View {
     }
 
     /// The row's second line: the problem when there is one, else what the connector is.
-    private func status(_ c: InstalledConnector) -> (text: String, warning: Bool) {
-        if c.needsSignIn { return ("Signed out", true) }
-        if c.kind == "composio" { return ("Through Composio", false) }
-        if let who = users(of: c.id), who.isEmpty { return ("No agent has it yet", false) }
-        return (MarketText.oneLine(c.description.isEmpty ? (c.command ?? c.url ?? "") : c.description), false)
+    private func status(_ c: InstalledConnector) -> (text: String, warning: Bool, fitted: Bool) {
+        if c.needsSignIn { return ("Signed out", true, false) }
+        if c.kind == "composio" { return ("Through Composio", false, false) }
+        if let who = users(of: c.id), who.isEmpty { return ("No agent has it yet", false, false) }
+        return (c.description.isEmpty ? (c.command ?? c.url ?? "") : c.description, false, true)
     }
 
     private var list: some View {
@@ -81,7 +81,7 @@ struct InstalledView: View {
                             ForEach(model.installedConnectors) { c in
                                 let line = status(c)
                                 let app = ComposioApp(installed: c)
-                                InstalledRow(title: c.name, subtitle: line.text, warning: line.warning, open: {
+                                InstalledRow(title: c.name, subtitle: line.text, warning: line.warning, fitted: line.fitted, open: {
                                     // A Composio app has its own page: no keys, Disconnect instead of Remove.
                                     if let app { composio.sheet = .manage(app) } else { detailing = ConnectorRef(id: c.id) }
                                 }) {
@@ -118,7 +118,7 @@ struct InstalledView: View {
                     PageSection("Skills", accessory: { PageSectionCount(text: "\(model.installedSkills.count)") }) {
                         PageGrid {
                             ForEach(model.installedSkills) { s in
-                                InstalledRow(title: s.name, subtitle: MarketText.oneLine(s.description), open: { viewingSkill = SkillRef(s) }) {
+                                InstalledRow(title: s.name, subtitle: s.description, fitted: true, open: { viewingSkill = SkillRef(s) }) {
                                     SkillGlyph().frame(width: 46, height: 46)
                                 } accessory: {
                                     EmptyView()
@@ -153,6 +153,7 @@ private struct InstalledRow<Icon: View, Accessory: View>: View {
     let title: String
     let subtitle: String
     var warning = false
+    var fitted = false
     /// Opens the item's details from its name.
     var open: (() -> Void)?
     @ViewBuilder let icon: Icon
@@ -176,9 +177,13 @@ private struct InstalledRow<Icon: View, Accessory: View>: View {
     private var label: some View {
         HStack(spacing: 12) {
             icon
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1)
+                if fitted {
+                    FittedSubtitle(description: subtitle, font: .caption)
+                } else if !subtitle.isEmpty {
+                    Text(subtitle).font(.caption).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1).padding(.top, 2)
+                }
             }
         }
         .contentShape(Rectangle())

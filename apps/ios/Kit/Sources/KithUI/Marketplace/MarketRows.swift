@@ -112,27 +112,23 @@ struct WebLink: View {
     }
 }
 
-/// Catalogue text for a row's second line, cut to fit one line on a 393 pt phone without an ellipsis.
-enum MarketText {
-    private static let limit = 28
-    private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your"]
+/// A description cut by `SubtitleRule`: the first candidate that fits one line at the width the row gives it, else no
+/// line at all. One helper for every row that shows a description (Apps, catalogue, Installed, skills). The 2 pt gap to
+/// the title lives here, so a row with no subtitle has a title alone, centred in its 46 pt.
+struct FittedSubtitle: View {
+    let description: String?
+    var font: Font = .subheadline
 
-    /// The first sentence, shortened at a word boundary; a dangling "and" or "for" is dropped with it.
-    static func oneLine(_ text: String) -> String {
-        var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let end = line.range(of: ". ") { line = String(line[..<end.lowerBound]) }
-        line = line.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        guard line.count > limit else { return line }
-        var words: [String] = []
-        var length = 0
-        for word in line.split(separator: " ").map(String.init) {
-            let next = length + (words.isEmpty ? 0 : 1) + word.count
-            if next > limit { break }
-            words.append(word)
-            length = next
+    var body: some View {
+        let lines = SubtitleRule.candidates(description)
+        if !lines.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                ForEach(lines, id: \.self) { line in
+                    Text(line).font(font).foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false).padding(.top, 2)
+                }
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        while words.count > 1, let last = words.last, dangling.contains(last.lowercased()) { words.removeLast() }
-        let joined = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ",;:- "))
-        return joined.isEmpty ? String(line.prefix(limit)) : joined
     }
 }

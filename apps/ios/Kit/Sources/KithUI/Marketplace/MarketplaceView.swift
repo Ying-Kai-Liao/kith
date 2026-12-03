@@ -231,16 +231,16 @@ public struct MarketplaceView: View {
     }
 
     private func connectorRow(_ c: MarketConnector) -> some View {
-        PageRow(title: c.title, subtitle: MarketText.oneLine(c.description ?? c.name),
-                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c })) {
+        PageRow(title: c.title, subtitle: c.description ?? c.name,
+                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c }), fitted: true) {
             ServiceLogo(website: c.website, name: c.title, registryName: c.name)
         }
     }
 
     private func skillRow(_ s: MarketSkill) -> some View {
         let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
-        return PageRow(title: s.name, subtitle: MarketText.oneLine(s.description),
-                       trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }),
+        return PageRow(title: s.name, subtitle: s.description,
+                       trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }), fitted: true,
                        open: { viewingSkill = SkillRef(s, installed: added) }) {
             SkillGlyph()
         }

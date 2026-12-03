@@ -9,7 +9,7 @@ import { useStore } from '../../store/context'
 import { ComputerBadge } from '../ComputerBadge'
 import { AgentSheet, AgentTile, NodeNotice } from './AgentSheet'
 import { ComposioAppsPage, ComposioConnectSheet, ComposioManageSheet, FaceStack } from './ComposioViews'
-import { appState, composioConnectorId, composioSlug, disconnectMessage, firstSentence, type AppRow } from './composio-models'
+import { appState, composioConnectorId, composioSlug, disconnectMessage, type AppRow } from './composio-models'
 import { CredentialsView } from './CredentialsView'
 import { CustomConnectorSheet, InstallConnectorSheet } from './ConnectorSheets'
 import { BotPreviewSheet, WhichBotsSheet } from './KithSheets'
@@ -196,7 +196,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
     const names = kith.botsOf(agents).map((b) => b.name)
     return names.length ? `On ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` : null
   }
-  const withHolders = (held: string | null, text: string) => (held ? `${held} · ${text}` : text)
+  const leadOf = (held: string | null) => (held ? `${held} · ` : '')
   const skillOwners = kith.skillHolders()
 
   const header = (
@@ -306,7 +306,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
                   <MarketRow
                     key={b.repo}
                     title={b.name}
-                    subtitle={`${b.stars} ${b.stars === 1 ? 'star' : 'stars'} · ${b.description || b.repo}`}
+                    lead={`${b.stars} ${b.stars === 1 ? 'star' : 'stars'} · `} description={b.description || b.repo}
                     added={b.installed}
                     icon={<TileIcon name="person.crop.circle" />}
                     addLabel="Install"
@@ -338,7 +338,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
                     <MarketRow
                       key={c.name}
                       title={c.title}
-                      subtitle={withHolders(heldBy(kith.connectorHolders(installedId(c) ?? c.name)), c.description ?? c.name)}
+                      lead={leadOf(heldBy(kith.connectorHolders(installedId(c) ?? c.name)))} description={c.description ?? c.name}
                       added={c.installed}
                       icon={<ServiceLogo website={c.website} name={c.title} registryName={c.name} />}
                       onAdd={() => setInstalling(c)}
@@ -364,7 +364,8 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
                   <ItemRow
                     key={a.slug}
                     title={a.name}
-                    subtitle={appState(a) === 'signedOut' ? 'Signed out' : firstSentence(a.description)}
+                    subtitle={appState(a) === 'signedOut' ? 'Signed out' : undefined}
+                    description={a.description}
                     warning={appState(a) === 'signedOut'}
                     icon={<AppLogo url={a.logo} name={a.name} />}
                     onOpen={() => (appState(a) === 'notConnected' ? setConnectingApp({ app: a, pick: true }) : setShowApps(query))}
@@ -393,7 +394,7 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
                   <MarketRow
                     key={s.source}
                     title={s.name}
-                    subtitle={withHolders(heldBy(skillOwners.get(s.source) ?? []), s.description)}
+                    lead={leadOf(heldBy(skillOwners.get(s.source) ?? []))} description={s.description}
                     added={(skillOwners.get(s.source) ?? []).length > 0}
                     icon={<SkillGlyph />}
                     onAdd={() => setPlacing({ kind: 'skill', name: s.source, title: s.name })}
@@ -535,7 +536,8 @@ function InstalledView({ back }: { back: () => void }) {
                     <ItemRow
                       key={c.id}
                       title={c.name}
-                      subtitle={c.kind === 'composio' ? (needsSignIn(c) ? 'Signed out' : 'Through Composio') : needsSignIn(c) ? 'Sign in so agents can use it' : (c.command ?? c.url ?? c.description)}
+                      subtitle={c.kind === 'composio' ? (needsSignIn(c) ? 'Signed out' : 'Through Composio') : needsSignIn(c) ? 'Sign in so agents can use it' : undefined}
+                      description={c.command ?? c.url ?? c.description}
                       warning={c.kind === 'composio' && needsSignIn(c)}
                       onOpen={c.kind === 'composio' ? () => setManaging(c) : undefined}
                       icon={c.kind === 'composio' ? <AppLogo url={c.logo} name={c.name} /> : <ServiceLogo name={c.name} registryName={c.registryName} />}
@@ -557,7 +559,7 @@ function InstalledView({ back }: { back: () => void }) {
                     <ItemRow
                       key={s.id}
                       title={s.name}
-                      subtitle={s.description}
+                      description={s.description}
                       icon={<SkillGlyph />}
                       onOpen={() => setViewingSkill({ id: s.id, name: s.name, description: s.description })}
                       trailing={<RemoveButton title={s.name} onClick={() => setRemoving({ id: s.id, name: s.name, isSkill: true })} />}
