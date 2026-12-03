@@ -5,7 +5,7 @@ import SwiftUI
 /// Obvious fakes for the connector screenshots: `-kithDemoScreens keys-accounts`, `keys-connector`, `extensions`,
 /// `who-can-use`, `installed` and `agent-connectors`. Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "extensions", "who-can-use", "installed", "agent-connectors"]
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "who-can-use", "installed", "agent-connectors"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
 
@@ -18,7 +18,7 @@ enum ConnectorsDemo {
          {"id":"slack","name":"Slack","description":"Channels and messages","registryName":"com.slack/mcp","kind":"remote","url":"https://api.example.com/mcp",
           "keys":["Authorization"],"keyStatus":[{"name":"Authorization","set":true,"op":true}],"auth":"none"},
          {"id":"linear","name":"Linear","description":"Issues and projects","registryName":"app.linear/mcp","kind":"remote",
-          "keys":[],"keyStatus":[],"auth":"signedIn"},
+          "keys":[],"keyStatus":[],"auth":"signedOut"},
          {"id":"files","name":"Files","description":"Local files","kind":"local","command":"npx",
           "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"}]
         """) ?? []
@@ -27,14 +27,45 @@ enum ConnectorsDemo {
     static var available: [KithAvailableConnector] {
         [KithAvailableConnector(name: "notion", display: "Notion", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "slack", display: "Slack", connected: ["coder"]),
-         KithAvailableConnector(name: "linear", display: "Linear", auth: "signedIn", connected: ["designer"]),
+         KithAvailableConnector(name: "linear", display: "Linear", auth: "signedOut", connected: ["designer"]),
          KithAvailableConnector(name: "files", display: "Files", connected: [])]
+    }
+
+    /// The catalogue the Extensions page browses: GitHub and Figma to add, Notion done.
+    static var catalogue: [MarketConnector] {
+        decode("""
+        [{"name":"com.github/mcp","title":"GitHub","description":"Repos, issues and PRs","website":"https://github.com","installed":false,"options":[]},
+         {"name":"com.figma/mcp","title":"Figma","description":"Read files and comments","website":"https://figma.com","installed":false,"options":[]},
+         {"name":"com.posthog/mcp","title":"PostHog","description":"Events and dashboards","website":"https://posthog.com","installed":false,"options":[]},
+         {"name":"com.notion/mcp","title":"Notion","description":"Pages and databases","website":"https://notion.so","installed":true,"options":[]}]
+        """) ?? []
+    }
+
+    static var catalogueSkills: [MarketSkill] {
+        decode("""
+        [{"source":"pdf","name":"pdf","description":"Read and fill PDF files","installed":true},
+         {"source":"docx","name":"docx","description":"Write Word documents","installed":false},
+         {"source":"brand","name":"brand-guidelines","description":"Apply a brand's colours and type","installed":false}]
+        """) ?? []
+    }
+
+    static var backends: [Backend] {
+        decode("""
+        [{"id":"claude","name":"Claude Code","available":true,"command":"claude","installHint":"","registry":"claude-acp","installed":true,"curated":true,"signedIn":true},
+         {"id":"codex","name":"Codex","available":true,"command":"codex","installHint":"","registry":"codex-acp","installed":true,"curated":true,"signedIn":true},
+         {"id":"gemini","name":"Gemini","available":false,"command":"gemini","installHint":"","registry":"gemini","installed":false,"curated":true}]
+        """) ?? []
     }
 
     static var skills: [InstalledSkill] {
         decode("""
         [{"id":"pdf","name":"pdf","description":"Read and fill PDF files","source":"anthropics/skills","path":"/skills/pdf"}]
         """) ?? []
+    }
+
+    static var modelAccounts: [HarnessAccount] {
+        [HarnessAccount(id: "claude", harness: "claude", windows: [.init(name: "seven_day", percent: 38)]),
+         HarnessAccount(id: "codex", harness: "codex")]
     }
 
     static var composio: ComposioStatus? { decode(#"{"configured":true,"keyUrl":"https://platform.composio.dev"}"#) }
@@ -75,8 +106,17 @@ public struct DemoKeysScreen: View {
         ConnectorsDemo.seedBots(store)
     }
 
+    private var route: KeysRoute? {
+        switch screen {
+        case "keys-connector": .connector(ConnectorsDemo.connectorId)
+        // The problem state: a signed-out connector's page, alert and Sign in first.
+        case "keys-connector-signedout": .connector("linear")
+        default: nil
+        }
+    }
+
     public var body: some View {
-        KeysAndAccountsView(keys: keys, hostName: store.hostName, route: screen == "keys-connector" ? .connector(ConnectorsDemo.connectorId) : nil)
+        KeysAndAccountsView(keys: keys, hostName: store.hostName, route: route)
     }
 }
 
@@ -87,6 +127,10 @@ public struct DemoExtensionsScreen: View {
     public init(store: BotStore) {
         self.store = store
         ConnectorsDemo.seedBots(store)
+        if store.hello == nil {
+            store.hello = try? JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"demo","name":"\#(store.hostName)","version":"0.1.0","os":"macOS","rev":1,"backends":[]}"#.utf8))
+        }
+        store.hello?.backends = ConnectorsDemo.backends
     }
 
     public var body: some View { MarketplaceView().environment(store) }

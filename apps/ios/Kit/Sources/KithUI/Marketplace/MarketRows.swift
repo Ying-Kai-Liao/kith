@@ -4,17 +4,19 @@ import SwiftUI
 /// An agent as a glance card: its icon, name and state.
 struct AgentCard: View {
     let backend: Backend
+    /// Set in a carousel; nil shares the row's width.
+    var width: CGFloat?
     let action: () -> Void
 
     private var status: String {
         if backend.installed != true, backend.curated == true { return "Not installed" }
         if backend.needsNode { return "Needs Node.js" }
         if backend.installed != true { return "Sets up on first use" }
-        return backend.signedIn == false ? "Not signed in" : "Installed"
+        return backend.signedIn == false ? "Not signed in" : "Added"
     }
 
     var body: some View {
-        GlanceCard(title: backend.name, status: status, action: action) {
+        GlanceCard(title: backend.name, status: status, width: width, action: action) {
             AgentIcon(registry: backend.registry ?? backend.id, size: 34)
                 .frame(width: 64, height: 64)
                 .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -33,7 +35,7 @@ struct ServiceLogo: View {
     var registryName: String?
     var size: CGFloat = 46
 
-    private var domain: String? {
+    var domain: String? {
         if let site { return site }
         if let website, let host = URL(string: website)?.host(), host != "github.com" { return host }
         guard let owner = registryName?.split(separator: "/").first else { return nil }
@@ -107,5 +109,30 @@ struct WebLink: View {
             .foregroundStyle(Palette.text)
             .underline()
             .help(url.absoluteString)
+    }
+}
+
+/// Catalogue text for a row's second line, cut to fit one line on a 393 pt phone without an ellipsis.
+enum MarketText {
+    private static let limit = 28
+    private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your"]
+
+    /// The first sentence, shortened at a word boundary; a dangling "and" or "for" is dropped with it.
+    static func oneLine(_ text: String) -> String {
+        var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let end = line.range(of: ". ") { line = String(line[..<end.lowerBound]) }
+        line = line.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        guard line.count > limit else { return line }
+        var words: [String] = []
+        var length = 0
+        for word in line.split(separator: " ").map(String.init) {
+            let next = length + (words.isEmpty ? 0 : 1) + word.count
+            if next > limit { break }
+            words.append(word)
+            length = next
+        }
+        while words.count > 1, let last = words.last, dangling.contains(last.lowercased()) { words.removeLast() }
+        let joined = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ",;:- "))
+        return joined.isEmpty ? String(line.prefix(limit)) : joined
     }
 }
