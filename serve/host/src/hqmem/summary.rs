@@ -306,7 +306,7 @@ async fn write_now(
     let user = format!("<conversation>\n{text}\n</conversation>");
     // A host-native row has no agent to write for (C5): refused with the one error every native path gives.
     runner.refuse_native()?;
-    let reply = oneshot::one_shot_plain(hub, SYSTEM, &user).await?;
+    let reply = oneshot::one_shot_plain(hub, runner.hq_agent.as_deref(), SYSTEM, &user).await?;
     let f = facets(&cfg, thread.and_then(|t| hub.store.entry(t)).as_ref());
     // Tagged to the person and project the thread was for (the room is the agent and person). A terminal thread is the
     // owner's whoever the chat belongs to, so it carries no person.

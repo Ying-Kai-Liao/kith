@@ -38,6 +38,7 @@ pub(crate) use writer::{Pulled, core as writer_core};
 mod writer_turn;
 mod writer_wait;
 
+pub(crate) use hq::background_env;
 pub(crate) use launch::{launch_commands, select_model, start_agent, system_prompt};
 pub(crate) use room_turn::session_owner;
 

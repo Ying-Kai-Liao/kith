@@ -30,6 +30,20 @@ pub(super) async fn fetch_chain(hub: &Hub, agent: &str) -> Vec<ChainEntry> {
     hub.backups.known_chain(agent).unwrap_or_default()
 }
 
+/// `agent`'s account chain as a turn reads it: what is known (refreshed in the background when stale), else asked now.
+pub(super) async fn chain_for(hub: &Arc<Hub>, agent: &str) -> Vec<ChainEntry> {
+    if let Some((age, chain)) = hub.backups.chain_state(agent) {
+        if Backups::chain_stale(age, &chain) {
+            refresh_chain_later(hub, agent);
+        }
+        return chain;
+    }
+    let (hub2, name) = (hub.clone(), agent.to_owned());
+    hub.backups
+        .chain_within(agent, FIRST_CHAIN_WAIT, move || async move { drop(fetch_chain(&hub2, &name).await) })
+        .await
+}
+
 /// [`fetch_chain`] in the background, one at a time per agent.
 fn refresh_chain_later(hub: &Arc<Hub>, agent: &str) {
     if hub.backups.begin_refresh(agent) {
@@ -69,11 +83,61 @@ fn start_refusal(launch: &hq::Launch) -> Option<String> {
 /// `CLAUDE_CONFIG_DIR` and `apiKeyHelper`, so a run on a login of its own gets none of them: a Claude backup, and any
 /// run on a named account or API profile (`KITH_ACCOUNT`), the agent's main account included.
 fn process_env(saved: Vec<(String, String)>, launch: &hq::Launch, backup: bool) -> Vec<(String, String)> {
-    let named = launch.env.get("KITH_ACCOUNT").is_some_and(|a| !a.is_empty());
-    let own_login = named || (backup && launch.other_engine().is_none());
-    let mut env = if own_login { Vec::new() } else { saved };
+    let mut env = if runs_on_own_login(launch, backup) { Vec::new() } else { saved };
     env.extend(launch.env());
     env
+}
+
+/// Whether the run `launch` describes uses a login of its own (a named account, or a Claude backup), not the default one.
+fn runs_on_own_login(launch: &hq::Launch, backup: bool) -> bool {
+    let named = launch.env.get("KITH_ACCOUNT").is_some_and(|a| !a.is_empty());
+    named || (backup && launch.other_engine().is_none())
+}
+
+/// The environment of a background Claude run (tidying, summaries) for `agent`: the account the account set picks for
+/// it, as a turn of the agent would, and nothing else of the agent's launch. The same rule as [`process_env`]: a run on
+/// a login of its own gets `CLAUDE_CONFIG_DIR` (and the account's `KITH_ACCOUNT*` names) and none of the default
+/// login's saved keys; a run on the default login keeps `saved` as it is. The second value is the account's
+/// `apiKeyHelper` (an API profile), which the run's settings need as the account has no folder.
+pub(crate) async fn background_env(
+    hub: &Arc<Hub>,
+    agent: &str,
+    saved: Vec<(String, String)>,
+) -> Result<(Vec<(String, String)>, Option<String>)> {
+    let Some(bin) = tokio::task::spawn_blocking(hq::bin).await.ok().flatten() else { return Ok((saved, None)) };
+    let chain = chain_for(hub, agent).await;
+    let backup = match hub.backups.pick(agent, &chain, &HashSet::new()) {
+        Pick::Primary => None,
+        Pick::Backup(entry) => Some(entry.id),
+        Pick::AllOut(outs) => return Err(NoAccount(hub.backups.all_out_text(&outs)).into()),
+    };
+    let cwd = crate::service::data_dir().join("background").to_string_lossy().into_owned();
+    let room = hq::room_of(agent, None, None);
+    let launch =
+        hq::launch(&bin, agent, &cwd, None, backup.as_deref(), None, &room, &hq::Members::Unknown, None, None).await?;
+    Ok(account_env(saved, &launch, backup.is_some()))
+}
+
+/// [`background_env`] once the launch is known.
+fn account_env(
+    saved: Vec<(String, String)>,
+    launch: &hq::Launch,
+    backup: bool,
+) -> (Vec<(String, String)>, Option<String>) {
+    if !runs_on_own_login(launch, backup) {
+        return (saved, None);
+    }
+    let var = launch.env.get("KITH_ACCOUNT_VAR").cloned().unwrap_or_default();
+    let env = launch
+        .env
+        .iter()
+        .filter(|(k, _)| {
+            k.starts_with("KITH_ACCOUNT") || k.as_str() == "KITH_PROVIDER" || (!var.is_empty() && **k == var)
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let helper = launch.settings.as_ref().and_then(|s| s["apiKeyHelper"].as_str()).map(str::to_owned);
+    (env, helper)
 }
 
 /// Whether a process for `person` in `room` is the owner's own 1:1 with `agent`: the only run of the app that gets an
@@ -283,17 +347,7 @@ impl Actor {
     /// agent's account out (a terminal run, another agent that asked it), and a first turn that doesn't know starts on
     /// that account. No chain, or any failure, is an empty chain.
     async fn hq_chain(&self, agent: &str) -> Vec<ChainEntry> {
-        if let Some((age, chain)) = self.hub.backups.chain_state(agent) {
-            if Backups::chain_stale(age, &chain) {
-                refresh_chain_later(&self.hub, agent);
-            }
-            return chain;
-        }
-        let (hub, name) = (self.hub.clone(), agent.to_owned());
-        self.hub
-            .backups
-            .chain_within(agent, FIRST_CHAIN_WAIT, move || async move { drop(fetch_chain(&hub, &name).await) })
-            .await
+        chain_for(&self.hub, agent).await
     }
 
     /// A Codex backup's new session starts in the mode that matches the agent's permission mode, when the adapter lists
@@ -957,6 +1011,42 @@ mod tests {
         }
         // The default login as the main account keeps them, as it always did.
         assert!(names(&process_env(keys(), &launch("claude", ""), false)).contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
+    }
+
+    fn account_launch(account: &str, dir: &str) -> hq::Launch {
+        hq::printed_launch(json!({"harness": "claude", "env": {
+            "KITH_ACCOUNT": account, "KITH_ACCOUNT_ID": format!("claude:{account}"), "KITH_ACCOUNT_VAR": "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CONFIG_DIR": dir, "KITH_ROOM": "r", "KITH_PERSON": "p",
+        }}))
+    }
+
+    #[test]
+    fn a_background_run_follows_the_account_the_set_picks() {
+        let (env, helper) = account_env(keys(), &account_launch("main", "/m/accounts/claude/main"), false);
+        assert!(!names(&env).iter().any(|k| ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"].contains(k)));
+        assert!(env.contains(&("CLAUDE_CONFIG_DIR".into(), "/m/accounts/claude/main".into())));
+        assert!(names(&env).contains(&"KITH_ACCOUNT"));
+        // Nothing of the agent's own launch goes into a plain run.
+        assert!(!names(&env).contains(&"KITH_ROOM") && !names(&env).contains(&"KITH_PERSON"));
+        assert_eq!(helper, None);
+        // A Claude backup of the default login is a login of its own too.
+        assert!(!names(&account_env(keys(), &launch("claude", ""), true).0).contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
+    }
+
+    #[test]
+    fn a_background_run_on_the_default_login_keeps_its_environment() {
+        let (env, helper) = account_env(keys(), &launch("claude", ""), false);
+        assert_eq!(env, keys());
+        assert_eq!(helper, None);
+    }
+
+    #[test]
+    fn a_background_run_on_an_api_profile_gets_its_key_helper() {
+        let mut launch = launch("claude", "api");
+        launch.settings = Some(json!({"apiKeyHelper": "/k/helper"}));
+        let (env, helper) = account_env(keys(), &launch, false);
+        assert!(!names(&env).contains(&"ANTHROPIC_API_KEY"));
+        assert_eq!(helper.as_deref(), Some("/k/helper"));
     }
 
     #[test]
