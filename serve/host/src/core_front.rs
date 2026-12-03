@@ -821,6 +821,22 @@ pub fn core_call_within(method: &str, params: &Value, limit: std::time::Duration
     rx.recv_timeout(limit).unwrap_or_else(|_| CallEnd::NoAnswer("the core did not answer in time".to_owned(), 5))
 }
 
+/// One owner call of a `page.*` row for `kith page` (`page_cmd`), by the same route as `core_call_within` but not on
+/// `CORE_CALL_METHODS`: that list is what the host's own clients may reach, and `page.bind` is the owner's shell alone.
+/// Daemon only (no embedded run: a fill is two claim transactions beside the running core). Not repeated when the
+/// connection breaks. Any other method is no answer.
+pub fn page_call(method: &str, params: &Value, limit: std::time::Duration) -> CallEnd {
+    if !matches!(method, "page.get" | "page.fill" | "page.bind") {
+        return CallEnd::NoAnswer(format!("page_call: {method} is not a page row"), 2);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (m, p) = (method.to_owned(), params.clone());
+    std::thread::spawn(move || {
+        let _ = tx.send(core_call_dispatch(&m, &p));
+    });
+    rx.recv_timeout(limit).unwrap_or_else(|_| CallEnd::NoAnswer("the core did not answer in time".to_owned(), 5))
+}
+
 /// `kith kernel core-call METHOD --params-stdin`: one owner-socket call, the JSON answer on stdout. 0 answered (for the
 /// people.* writes with no daemon: ran in an embedded core, or `{"noCore":true}` when there is no core to update), 3 no
 /// daemon answers and nothing ran (the caller falls back), 4 refused, 5 lost after sending, 2 usage.

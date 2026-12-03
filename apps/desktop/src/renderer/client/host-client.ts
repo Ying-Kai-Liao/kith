@@ -334,6 +334,16 @@ export class HostClient {
     return this.callHost('workItems', {})
   }
 
+  /** A project's page, drawn from sections of blocks (owner only; a host from before it answers "unknown method"). */
+  projectPage(project: string) {
+    return this.callHost('projectPage', { project })
+  }
+
+  /** A new task in `botId`'s chat that belongs to `project` (the project page's dock). */
+  async sendInProject(botId: string, text: string, project: string) {
+    return asEntry((await this.callHost('send', { botId, text, clientNonce: crypto.randomUUID(), newTask: true, project })).entry)
+  }
+
   /** Keeps a quick chat (a thread of the built-in scratch agent) as a real agent. Owner only; a refusal throws the host's own text. */
   keepScratchThread(botId: string, threadId: string, name: string) {
     return this.call<{ agent: string; botId: string | null }>('keepScratchThread', { botId, threadId, name }, 240_000)

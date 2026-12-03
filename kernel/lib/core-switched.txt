@@ -16,6 +16,8 @@ room-ledger	room-ledger
 #rename	rename
 # `kith kind`: local and pure (it reads kernel/kinds), no Python twin: this line lets the router find the program that lists `kinds`.
 kind	kinds
+# `kith page`: a client of the core's `page.*` rows, no Python twin: this line lets the router find the program that lists `pages`.
+page	pages
 # `threads` also sends bin/kith's last exec (`kith-sessions run`) to `kernel threads run`, when the program lists `threads-run` too.
 threads	threads-writer
 lifecycle	lifecycle

@@ -205,12 +205,16 @@ button.blk-row:active { background: var(--kith-block-pressed); }
 }
 .blk-row-trail {
   flex: none;
+  /* the title is 15 and the trail 12: this lines their baselines up */
+  padding-top: calc(3px * var(--scale));
   font-size: var(--kith-block-caption);
   color: var(--kith-muted);
   white-space: nowrap;
 }
 .blk-see-all {
-  display: inline-flex;
+  display: flex;
+  width: 100%;
+  border-top: 1px solid var(--kith-line);
   align-items: center;
   gap: 2px;
   min-height: calc(44px * var(--scale));

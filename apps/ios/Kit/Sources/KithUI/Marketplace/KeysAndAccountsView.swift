@@ -140,7 +140,7 @@ public struct KeysAndAccountsView: View {
                                 }
                                 if keys.composio?.configured == true {
                                     // Composio's one key serves every app; Kith itself holds it, no agent does.
-                                    PageRow(title: "Composio", subtitle: "Kith only", trailing: .chevron, open: { composio = true }) {
+                                    PageRow(title: "Composio", subtitle: composioLine, trailing: .chevron, open: { composio = true }) {
                                         TileIcon(systemName: "square.grid.3x3")
                                     }
                                 }
@@ -168,6 +168,12 @@ public struct KeysAndAccountsView: View {
 
     private var keyRowCount: Int {
         keys.groups.count + keys.connectorRows.count + (keys.composio?.configured == true ? 1 : 0)
+    }
+
+    /// "3 apps connected"; a signed-out app isn't connected.
+    private var composioLine: String {
+        let n = keys.store.installedConnectors.filter { $0.kind == "composio" && !$0.needsSignIn }.count
+        return n == 0 ? "No apps connected" : "\(n) \(n == 1 ? "app" : "apps") connected"
     }
 
     private var onePasswordLine: String {

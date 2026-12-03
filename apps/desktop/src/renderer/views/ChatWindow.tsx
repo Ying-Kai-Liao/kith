@@ -22,6 +22,7 @@ import { useComputerRoster } from '../store/computer-roster'
 import { CrewSidebar, RosterEmpty } from './crew/CrewSidebar'
 import { ComputerFilterHeader, computerSelection } from './ComputerFilterHeader'
 import { ThreadView } from './thread/ThreadView'
+import { ProjectView } from './project/ProjectView'
 import { canShareAgent, ShareAgentSheet } from './ShareAgentSheet'
 import { peopleFor } from '../store/people-store'
 import { NewChatView } from './bots/NewChatView'
@@ -374,6 +375,8 @@ function ChatSplitView() {
         </StoreContext.Provider>
       </div>
     )
+  } else if (app.project && !selected) {
+    detail = <ProjectView key={app.project.id} project={app.project} />
   } else if (selected && selectedStore && selectedBot) {
     detail = (
       <StoreContext.Provider value={selectedStore}>

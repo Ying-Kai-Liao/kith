@@ -13,15 +13,19 @@ public struct WorkView: View {
     let sources: [WorkSource]
     @State private var askSheet: AskSheetRequest?
 
-    /// The asks of the computers Work reads from; the demo has no store, so no strip.
-    private var askSources: [FeedAskSource] { sources.compactMap { $0.askSource ?? $0.store.map { FeedAskSource(store: $0) } } }
+    /// Opens an agent's chat (the project page's menu and links); nil where the screen has no chats to open.
+    let onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)?
 
-    public init(sources: [WorkSource]) {
+    /// The asks of the computers Work reads from; the demo has no store, so no strip.
+    private var askSources: [FeedAskSource] { WorkSource.askSources(sources) }
+
+    public init(sources: [WorkSource], onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
         self.sources = sources
+        self.onOpenChat = onOpenChat
     }
 
-    public init(stores: [BotStore]) {
-        self.init(sources: stores.map { WorkSource(store: $0) })
+    public init(stores: [BotStore], onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
+        self.init(sources: stores.map { WorkSource(store: $0) }, onOpenChat: onOpenChat)
     }
 
     public var body: some View {
@@ -29,7 +33,7 @@ public struct WorkView: View {
             .task { await load() }
             .askSheet($askSheet, sources: askSources)
             .navigationDestination(for: WorkProjectRoute.self) { route in
-                WorkProjectView(projectId: route.projectId, sources: sources)
+                ProjectRouteView(projectId: route.projectId, sources: sources, onOpenChat: onOpenChat).id(route.projectId)
             }
             .navigationDestination(for: WorkRoomRoute.self) { route in
                 if let store = sources.first(where: { $0.id == route.computerId })?.store {
@@ -74,9 +78,10 @@ public struct WorkView: View {
             if sections.isEmpty { note("No topics yet.", systemImage: "checkmark.circle").frame(minHeight: 280) }
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 12) {
-                    WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total)
+                    WorkProjectLink(projectId: section.projectId, name: section.name, total: section.total, kind: section.kind?.title)
+                    if !section.glance.isEmpty { WorkGlance(blocks: section.glance) }
                     WorkItemGrid {
-                        ForEach(section.entries) { entry in
+                        ForEach(section.shownEntries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
                                 WorkRow(entry: entry, source: source, showsHost: sources.count > 1)
                             }
@@ -102,19 +107,20 @@ public struct WorkView: View {
     }
 }
 
-/// A section's header row: the project name at the left, "N topics ›" at the right. The whole row, 44 pt tall and full
-/// width, opens the project's page.
+/// A section's header row: the project name at the left, "N topics ›" at the right, or the page kind's word ("Release ›")
+/// for a bound project. The whole row, 44 pt tall and full width, opens the project's page.
 struct WorkProjectLink: View {
     let projectId: String
     let name: String
     let total: Int
+    var kind: String?
 
     var body: some View {
         NavigationLink(value: WorkProjectRoute(projectId: projectId)) {
             HStack(alignment: .center, spacing: 8) {
                 Text(name).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
                 Spacer(minLength: 8)
-                Text(total == 1 ? "1 topic" : "\(total) topics")
+                Text(kind ?? (total == 1 ? "1 topic" : "\(total) topics"))
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.secondary)
             }
@@ -123,7 +129,22 @@ struct WorkProjectLink: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("\(name), \(total) topics, project"))
+        .accessibilityLabel(Text(kind.map { "\(name), \($0), project" } ?? "\(name), \(total) topics, project"))
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A bound project's glance under its name: the few blocks its page kind keeps for Work, 10 apart, on the title's edge
+/// (rows keep their 12). No state marks here; the page shows those.
+struct WorkGlance: View {
+    let blocks: [Blocks.Block]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BlockMetrics.blockSpacing) {
+            ForEach(blocks) { block in BlockView(block: block, place: .glance) }
+        }
+        .padding(.horizontal, 4)
+        // 8 to the first row, not the stack's 12.
+        .padding(.bottom, -4)
     }
 }

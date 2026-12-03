@@ -5,11 +5,14 @@ public struct WorkSnapshot: Sendable {
     public var computerId: ComputerID
     public var topics: [WorkTopic]
     public var counts: WorkCounts
+    /// The projects this computer binds to a page kind, with their glance, by project id.
+    public var glances: [String: ProjectGlance]
 
-    public init(computerId: ComputerID, topics: [WorkTopic], counts: WorkCounts = WorkCounts()) {
+    public init(computerId: ComputerID, topics: [WorkTopic], counts: WorkCounts = WorkCounts(), glances: [String: ProjectGlance] = [:]) {
         self.computerId = computerId
         self.topics = topics
         self.counts = counts
+        self.glances = glances
     }
 }
 
@@ -29,8 +32,15 @@ public struct WorkSection: Identifiable, Sendable, Hashable {
     public var entries: [WorkEntry]
     /// All the project's topics, for "N topics".
     public var total: Int
+    /// The page kind a computer binds the project to, with the glance blocks Work draws under the name; nil for an
+    /// unbound project (every project on a host from before project pages).
+    public var kind: HostContract.PageKind?
+    public var glance: [Blocks.Block] = []
     public var id: String { projectId }
     public var inProject: Bool { !projectId.isEmpty }
+
+    /// The rows Work draws: a bound project's glance stands in for the rest, so three; an unbound one keeps six.
+    public var shownEntries: [WorkEntry] { kind == nil ? entries : Array(entries.prefix(WorkBoard.boundLimit)) }
 }
 
 /// A group on a project page.
@@ -85,6 +95,9 @@ public struct WorkNotShown: Sendable, Hashable {
 public enum WorkBoard {
     public static let noProjectName = "Not in a project"
     public static let homeLimit = 6
+    /// Rows under a bound project's glance on Work, and on its page before "N topics".
+    public static let boundLimit = 3
+    public static let pageTopicLimit = 6
     /// Rows on a project page before "Load more topics", and how many each press adds.
     public static let pageSize = 12
     static let day: Int64 = 86_400_000
@@ -115,7 +128,13 @@ public enum WorkBoard {
         let sections = order.map { pid -> WorkSection in
             let held = byProject[pid]!
             let sorted = held.entries.sorted(by: askFirstNewest)
-            return WorkSection(projectId: pid, name: held.name, entries: Array(sorted.prefix(homeLimit)), total: sorted.count)
+            var section = WorkSection(projectId: pid, name: held.name, entries: Array(sorted.prefix(homeLimit)), total: sorted.count)
+            // The first computer (in order) that binds the project; the page itself takes the highest rev.
+            if let glance = snapshots.lazy.compactMap({ $0.glances[pid] }).first {
+                section.kind = glance.kind
+                section.glance = glance.blocks
+            }
+            return section
         }
         func hasAsk(_ s: WorkSection) -> Bool { s.entries.first?.topic.isYourTurn ?? false }
         func newest(_ s: WorkSection) -> Int64 { s.entries.map(\.topic.updatedAt).max() ?? 0 }
@@ -124,6 +143,12 @@ public enum WorkBoard {
             if hasAsk($0) != hasAsk($1) { return hasAsk($0) }
             return newest($0) != newest($1) ? newest($0) > newest($1) : $0.name < $1.name
         }
+    }
+
+    /// A bound project's page rows: topics with an open ask first, then newest, from every computer; `total` is all of them.
+    public static func projectTopics(_ projectId: String, _ snapshots: [WorkSnapshot], limit: Int = pageTopicLimit) -> (entries: [WorkEntry], total: Int) {
+        let mine = entries(snapshots).filter { ($0.topic.project?.id ?? "") == projectId }.sorted(by: askFirstNewest)
+        return (Array(mine.prefix(limit)), mine.count)
     }
 
     /// "Not shown": every computer's small chats; nil when there are none. Agent-only topics are listed, not counted.

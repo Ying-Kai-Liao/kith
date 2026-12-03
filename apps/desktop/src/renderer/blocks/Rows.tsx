@@ -63,7 +63,7 @@ export function RowsView({ block, host }: { block: Of<'rows'>; host: BlockHost }
       {limit !== undefined && items.length > limit ? (
         <button className="blk-see-all" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `See all ${items.length}`}
-          {all ? null : <BlockMark mark="chevron" size={12} />}
+          <BlockMark mark={all ? 'upChevron' : 'down'} size={12} />
         </button>
       ) : null}
     </div>

@@ -6,13 +6,15 @@ import SwiftUI
 private struct AskSurface<Content: View>: View {
     let agent: String?
     let heading: String?
+    /// The agent's stored colour for the tint: the screen resolves it from the agent (`BlockContext.agentColor`).
+    let color: String?
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: BlockMetrics.blockSpacing) {
             if (agent?.isEmpty == false) || heading != nil {
                 HStack(alignment: .top, spacing: 8) {
-                    AgentFace(agent: agent, size: BlockMetrics.surfaceFace)
+                    AgentFace(agent: agent, size: BlockMetrics.surfaceFace, color: color ?? "")
                     if let heading { Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink) }
                 }
             }
@@ -20,7 +22,7 @@ private struct AskSurface<Content: View>: View {
         }
         .padding(BlockMetrics.surfacePadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AgentTint.resolve(agent).b.opacity(BlockMetrics.tintStrength),
+        .background(AgentTint.resolve(color).b.opacity(BlockMetrics.tintStrength),
                     in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
         .accessibilityElement(children: .contain)
     }
@@ -46,7 +48,7 @@ struct ChoiceBlockView: View {
         } else if BlockFormat.lapsed(until: choice.until, now: context.now), let until = choice.until {
             BlockPill(check: false, lead: "No longer needed", bold: nil, time: BlockFormat.clock(ms: until))
         } else {
-            AskSurface(agent: block.agent, heading: choice.ask) {
+            AskSurface(agent: block.agent, heading: choice.ask, color: context.agentColor(block.agent)) {
                 VStack(spacing: BlockMetrics.optionGap) {
                     ForEach(choice.options, id: \.id) { option in optionButton(option) }
                 }
@@ -139,7 +141,7 @@ struct FormBlockView: View {
         if let answered = block.answered {
             BlockPill(check: true, lead: "You sent", bold: form.title ?? form.submit, time: BlockFormat.clock(ms: answered.at))
         } else {
-            AskSurface(agent: block.agent, heading: form.title) {
+            AskSurface(agent: block.agent, heading: form.title, color: context.agentColor(block.agent)) {
                 VStack(spacing: 0) {
                     ForEach(Array(form.fields.enumerated()), id: \.element.id) { index, field in
                         if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
