@@ -213,6 +213,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: crate::market::Track::default(),
         };
         let id = add_connector(&store, c).unwrap()["id"].as_str().unwrap().to_owned();

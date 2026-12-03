@@ -89,7 +89,7 @@ pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String])
     // os.environ as it was before `settings()` edited it: that is what CMD inherits
     let mut env = s.env.clone();
     let settings = s.settings(agent, svc)?;
-    let secrets = s.secrets(svc, &profile, agent)?;
+    let secrets = s.secrets(svc, &profile, agent, true)?;
     let mut own = Env::new();
     for (var, value) in settings {
         let Value::String(v) = value else {

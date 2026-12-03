@@ -8047,6 +8047,14 @@
           }
         },
         {
+          "name": "existing",
+          "summary": "Refuse (nothing is written) when the profile does not exist, instead of making it: the host's add of a key to `<service>/default`, which a Delete of the account may have finished in between. The names `optional` and `addable` of a migrated connector's service file are taken for `<service>/default` without `grant`, as `migrating` is.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
           "name": "dies",
           "summary": "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",
           "required": false,
@@ -8127,6 +8135,12 @@
           },
           "inc": {
             "kind": "caller"
+          },
+          "existing": {
+            "kind": "switch",
+            "spellings": [
+              "--existing"
+            ]
           },
           "dies": {
             "kind": "switch",
