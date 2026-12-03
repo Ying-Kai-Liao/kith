@@ -1,0 +1,27 @@
+{
+  "glance": [
+    {"type": "metric", "items": [
+      {"label": "Open bugs", "value": "7"},
+      {"label": "Fixed in 7 days", "value": "5", "tone": "good", "delta": "5 fixed"}
+    ]}
+  ],
+  "open": [
+    {"type": "rows", "items": [
+      {"lead": {"kind": "icon", "icon": "bug"}, "title": "Badge count wrong after a rename", "trail": "12d"},
+      {"lead": {"kind": "icon", "icon": "bug"}, "title": "Share sheet drops the budget field", "trail": "6d"},
+      {"lead": {"kind": "icon", "icon": "bug"}, "title": "Work page flickers on a slow Mac", "trail": "2d"}
+    ]}
+  ],
+  "fixed": [
+    {"type": "rows", "items": [
+      {"lead": {"kind": "icon", "icon": "check"}, "title": "Room seat after a rename", "trail": "#1476"},
+      {"lead": {"kind": "icon", "icon": "check"}, "title": "Keys page shows an empty key", "trail": "#1498"}
+    ]}
+  ],
+  "checks": [
+    {"type": "facts", "items": [
+      {"label": "Flaky tests", "value": "2", "tone": "waiting"},
+      {"label": "CI on main", "value": "Passing", "tone": "good"}
+    ]}
+  ]
+}

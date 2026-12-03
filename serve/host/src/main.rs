@@ -589,6 +589,14 @@ enum KernelCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// `kith kind list|show|check|path`: the work kinds of the kernel folder (local and pure; nothing in a kind is run).
+    /// `kernel/bin/kith` routes `kith kind` here when the program lists the `kinds` module.
+    // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
+    #[command(disable_help_flag = true)]
+    Kind {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// The kith project of a directory (`kernel/bin/project-id` is a stub that runs this; a guest run asks the host over the run socket).
     #[command(name = "project-id", disable_help_flag = true)]
     ProjectId {
@@ -1832,6 +1840,10 @@ async fn main() -> Result<()> {
             if let KernelCmd::Rename { args } = cmd {
                 std::process::exit(rename_cmd::main(&args));
             }
+            if let KernelCmd::Kind { args } = cmd {
+                let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+                std::process::exit(kith_kernel::kind_cli::run(&args, &mut out, &mut err));
+            }
             if let KernelCmd::Ask { kernel, args } = cmd {
                 std::process::exit(ask_cmd::main(kernel, &args));
             }
@@ -1944,6 +1956,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::Lifecycle { .. }
                     | KernelCmd::Wake { .. }
                     | KernelCmd::Rename { .. }
+                    | KernelCmd::Kind { .. }
                     | KernelCmd::Ask { .. }
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
