@@ -220,7 +220,7 @@ export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => voi
       <FormSheet open={giving !== null} onClose={() => setGiving(null)}>
         {giving ? <ComposioGiveSheet key={giving.slug} app={giving} done={changed} /> : null}
       </FormSheet>
-      <FormSheet open={managing !== null} onClose={() => setManaging(null)}>
+      <FormSheet open={managing !== null} onClose={() => setManaging(null)} height={720}>
         {managing ? <ComposioManageSheet key={managing.slug} app={managing} changed={changed} /> : null}
       </FormSheet>
     </SheetPage>
@@ -538,7 +538,7 @@ function AgentRows({ app, error, setError }: { app: ManagedApp; error: string | 
               key={bot.id}
               title={bot.name}
               subtitle={on ? 'Has it' : bot.description}
-              icon={<Icon name="person.crop.circle" size={20} />}
+              icon={<BotAvatar bot={bot} size={28} animated={false} />}
               trailing={busy ? <Spinner /> : <button className="capsule-action" onClick={() => void toggle(bot)}>{on ? 'Remove' : 'Add'}</button>}
             />
           )
@@ -557,7 +557,8 @@ function ComposioPickerSheet({ app, title }: { app: ManagedApp; title: string })
     <SheetPage>
       <ModalHeader title={title} trailing={<IconButton title="Done" icon="checkmark" onClick={dismiss} />} />
       <CardForm>
-        <CardSection title="Who can use it?" footer="Pick the agents that should have it.">
+        <CardSection title="Who can use it?">
+          <Text size="subheadline" tone="secondary">Pick the agents that should have it.</Text>
           <AgentRows app={app} error={error} setError={setError} />
         </CardSection>
       </CardForm>
@@ -678,7 +679,7 @@ export function ComposioManageSheet({ app: first, changed }: { app: ManagedApp; 
                 <Text weight="semibold" className="composio-warning">Signed out</Text>
                 <Text size="subheadline" tone="secondary">{`Agents can't use ${app.name} until you sign in again.`}</Text>
               </VStack>
-              <Button onClick={() => setMode('signIn')}>Sign in</Button>
+              <button className="capsule-action" onClick={() => setMode('signIn')}>Sign in</button>
             </HStack>
           </CardSection>
         ) : (
@@ -692,7 +693,7 @@ export function ComposioManageSheet({ app: first, changed }: { app: ManagedApp; 
         <CardSection title="Who has it">
           {agents.map((bot) => (
             <HStack key={bot.id} gap={10}>
-              <Icon name="person.crop.circle" size={20} />
+              <BotAvatar bot={bot} size={28} animated={false} />
               <Text grow>{bot.name}</Text>
               {kith.isPending(bot, 'connector', id)
                 ? <Spinner />

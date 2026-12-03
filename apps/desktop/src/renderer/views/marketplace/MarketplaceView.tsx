@@ -579,7 +579,7 @@ function InstalledView({ back }: { back: () => void }) {
       <FormSheet open={viewingSkill !== null} onClose={() => setViewingSkill(null)}>
         {viewingSkill ? <SkillSheet key={viewingSkill.name} skill={viewingSkill} /> : null}
       </FormSheet>
-      <FormSheet open={managing !== null} onClose={() => setManaging(null)}>
+      <FormSheet open={managing !== null} onClose={() => setManaging(null)} height={720}>
         {managing ? <ComposioManageSheet key={managing.id} app={managedApp(managing)} changed={() => { void plugins.refresh(); void kith.refreshConnectors() }} /> : null}
       </FormSheet>
       <FormSheet open={signingInApp !== null} onClose={() => setSigningInApp(null)}>
