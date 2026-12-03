@@ -1,0 +1,56 @@
+#if DEBUG
+import KithKit
+import Foundation
+
+/// The `invitee-group` and `invitee-group-add` demos: Jasmine's group "5 Dec demo" with Kai, coder (Kai's, not shared with
+/// her) and video (shared with her), as the designer's prototype draws it (pp_pages.py jasmine(), S['jv:demo'], K['jvadd']).
+extension DemoScreens {
+    public static var isInviteeGroup: Bool { name?.hasPrefix("invitee-group") == true }
+    public static let inviteeGroupId = "demo"
+}
+
+extension AccountStore {
+    @MainActor
+    static func seedInviteeGroup(_ store: BotStore, now: Int64) {
+        func decode<T: Decodable>(_ json: [String: Any]) -> T? {
+            (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+        }
+        let id = DemoScreens.inviteeGroupId, minute: Int64 = 60_000
+        store.myRooms[id] = HostContract.MyRoom(
+            id: id, name: "5 Dec demo", agents: ["coder", "video"],
+            agentList: [HostContract.MyRoomAgent(id: "coder", name: "coder"), HostContract.MyRoomAgent(id: "video", name: "video")],
+            ownerName: "Kai", stay: 1)
+        var seq: Int64 = 0
+        func entry(_ kind: String, ago: Int64, data: [String: Any]) -> Entry? {
+            seq += 1
+            return decode(["id": "g\(seq)", "seq": seq, "botId": id, "rev": seq, "kind": kind, "turn": seq, "data": data,
+                           "createdAt": now - ago * minute, "updatedAt": now - ago * minute])
+        }
+        func hers(_ text: String, ago: Int64) -> Entry? { entry("user", ago: ago, data: ["text": text, "clientNonce": "n\(seq + 1)", "status": "sent"]) }
+        func kai(_ text: String, ago: Int64) -> Entry? { entry("user", ago: ago, data: ["text": text, "status": "sent"]) }
+        func agent(_ by: String, _ text: String, ago: Int64) -> Entry? { entry("agent", ago: ago, data: ["text": text, "final": true, "author": by]) }
+        func pointer(_ by: String, on: String, ago: Int64, ask: [String: Any]? = nil) -> Entry? {
+            var data: [String: Any] = ["text": "\(by) is waiting for the owner to answer a card.", "style": "info", "notice": "roomCardWaiting",
+                                       "agent": by, "state": "waiting", "waitingOn": on, "ownerName": "Kai"]
+            if let ask { data["card"] = "q-\(by)"; data["ask"] = ask }
+            return entry("notice", ago: ago, data: data)
+        }
+        let subtitles: [String: Any] = [
+            "title": "Subtitles in Chinese only, or Chinese and English?",
+            "options": [["optionId": "zh", "name": "中文", "kind": "allow_once"], ["optionId": "both", "name": "中文 + English", "kind": "allow_once"]],
+        ]
+        let list: [Entry?] = [
+            hers("@video can you cut the expo film to 30 s for LinkedIn, ending on the new PDF report?", ago: 9),
+            agent("video", "Here's a 30 s cut. It ends on the dashboard, then the report download.", ago: 7),
+            pointer("video", on: "jasmine", ago: 6, ask: subtitles),
+            kai("Report fix is merged. Ready for production?", ago: 4),
+            pointer("coder", on: "owner", ago: 3),
+            hers("@coder can the PDF carry our logo on the cover?", ago: 1),
+            pointer("coder", on: "owner", ago: 1),
+        ]
+        store.entries[id] = list.compactMap { $0 }
+        store.historyComplete.insert(id)
+        store.setComposerDraft("", for: id)
+    }
+}
+#endif
