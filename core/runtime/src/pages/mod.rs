@@ -10,7 +10,7 @@
 //! (`Where::kernel`), never from a call's `kernel` param: a run on another CLI version must not fill under schemas the
 //! host's reads never show.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kith_api::Principal;
 use kith_kernel::kinds::{self, Kind};
@@ -49,12 +49,14 @@ pub(crate) struct Where {
 }
 
 impl Where {
-    /// The folders the core was opened with.
+    /// The folders the core was opened with, and the kernel it reads kinds from (see [`kernel_of`]).
     pub(crate) fn of(own: &Paths) -> Self {
-        let kernel = crate::call::folders_in(Some(own), &Value::Null)
-            .map_or_else(|_| own.home.join("kernel"), |(_, k)| k);
         Self {
-            kernel,
+            kernel: kernel_of(
+                std::env::var_os("KITH_KERNEL"),
+                &own.machine,
+                &own.home.join("kernel"),
+            ),
             agents: own.agents.clone(),
             state: own.state.clone(),
         }
@@ -63,6 +65,24 @@ impl Where {
     pub(crate) fn kinds_dir(&self) -> String {
         kinds::dir(&self.kernel).display().to_string()
     }
+}
+
+/// The kernel folder the core's kinds come from, as the host finds its own (`find_kernel`): a set `$KITH_KERNEL` alone,
+/// else the installed CLI's `cli/current`, else the flat install, and only then `fallback` (`<home>/kernel`, which on a
+/// dev Mac follows a checkout). One answer for every call, never the call's own `kernel` param: a run on another CLI
+/// version must not fill under schemas the host's reads never show. Looked up per call, so `kith update` applies at once.
+fn kernel_of(env: Option<std::ffi::OsString>, machine: &Path, fallback: &Path) -> PathBuf {
+    if let Some(k) = env.filter(|k| !k.is_empty()) {
+        return PathBuf::from(k);
+    }
+    let shipped = "share/kith/kernel";
+    [
+        machine.join("cli/current").join(shipped),
+        machine.join(shipped),
+    ]
+    .into_iter()
+    .find(|k| kinds::dir(k).is_dir())
+    .unwrap_or_else(|| fallback.to_path_buf())
 }
 
 /// One call. `who` is the connection's principal: `page.fill` reads it (the Host carries a run's agent).

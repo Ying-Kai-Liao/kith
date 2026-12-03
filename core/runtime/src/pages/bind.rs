@@ -41,11 +41,18 @@ pub(super) fn bind(lock: &impl CoreLock, params_in: &Value, at: &Where) -> Resul
         return Ok(said);
     }
     let stored_inputs = kinds::canonical(&Value::Object(inputs.into_iter().collect()));
+    // What the new kind shows: the old rows of anything else are swept in the same transaction.
+    let shown: Vec<(String, String)> = kind
+        .sections
+        .iter()
+        .filter_map(|s| Some((s.id.clone(), kind.schema(&s.id, agent.unwrap_or(""))?)))
+        .collect();
     let rev = lock.with_core(|c| {
         let tx = c.claim_tx()?;
         let old = read_binding(&tx, &project)?;
         if full == DEFAULT_KIND {
             tx.execute("DELETE FROM project_pages WHERE project = ?1", [&project])?;
+            super::fill::sweep(&tx, &project, now_ms(), &shown)?;
             tx.commit()?;
             return Ok(0);
         }
@@ -74,6 +81,7 @@ pub(super) fn bind(lock: &impl CoreLock, params_in: &Value, at: &Where) -> Resul
                 now_ms()
             ],
         )?;
+        super::fill::sweep(&tx, &project, now_ms(), &shown)?;
         tx.commit()?;
         Ok(rev)
     })?;

@@ -453,3 +453,22 @@ fn an_older_core_is_told_to_update() {
     assert_eq!(none.code, 1);
     assert!(none.err.contains("did not answer"), "{}", none.err);
 }
+
+#[test]
+fn an_ask_token_without_a_socket_has_no_route_and_never_uses_the_owner_socket() {
+    for pairs in [
+        vec![("KITH_ASK_TOKEN", "a")],
+        vec![("KITH_ASK_TOKEN", "a"), ("KITH_ASK_SOCKET", "")],
+    ] {
+        let env = Env::with(&pairs);
+        let said = go(
+            &["fill", "kith", "next", "--schema", "s", "--json", "-"],
+            &env,
+            b"[]",
+            Ok(json!({"code": "filled"})),
+        );
+        assert_eq!(said.code, 1);
+        assert!(said.err.contains("no host socket"), "{}", said.err);
+        assert!(said.calls.is_empty());
+    }
+}

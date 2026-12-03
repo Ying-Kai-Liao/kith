@@ -68,7 +68,17 @@ pub(super) fn run(
             return 1;
         }
     };
-    let said = if env.get("KITH_ASK_TOKEN").is_some() && env.get("KITH_ASK_SOCKET").is_some() {
+    // An ask token is an owner's run: its fill goes through the host, and a run with the token but no socket has no route at
+    // all (owner.sock would lose the fill's author).
+    let ask_token = env.get("KITH_ASK_TOKEN").is_some_and(|t| !t.is_empty());
+    if ask_token && env.get("KITH_ASK_SOCKET").is_none_or(str::is_empty) {
+        let _ = writeln!(
+            err,
+            "kith page: this run has an ask token but no host socket (KITH_ASK_SOCKET): nothing was filled"
+        );
+        return 1;
+    }
+    let said = if ask_token {
         host(env, project, section, schema, &text, o.dry, err)
     } else {
         let mut params = json!({

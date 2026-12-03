@@ -690,3 +690,57 @@ fn a_call_s_kernel_param_is_ignored_the_core_reads_its_own_kinds() {
         "{page}"
     );
 }
+
+#[test]
+fn the_kernel_is_the_installed_clis_and_only_then_the_homes() {
+    let t = tempfile::tempdir().unwrap();
+    let (machine, home) = (t.path().join("machine"), t.path().join("home/kernel"));
+    std::fs::create_dir_all(home.join("kinds")).unwrap();
+    // Nothing installed: the home's kernel.
+    assert_eq!(super::kernel_of(None, &machine, &home), home);
+    let flat = machine.join("share/kith/kernel");
+    std::fs::create_dir_all(flat.join("kinds")).unwrap();
+    assert_eq!(super::kernel_of(None, &machine, &home), flat);
+    let cli = machine.join("cli/current/share/kith/kernel");
+    std::fs::create_dir_all(cli.join("kinds")).unwrap();
+    assert_eq!(
+        super::kernel_of(None, &machine, &home),
+        cli,
+        "the CLI beats the flat install and the home"
+    );
+    let dev = std::ffi::OsString::from("/dev/kernel");
+    assert_eq!(
+        super::kernel_of(Some(dev), &machine, &home),
+        Path::new("/dev/kernel")
+    );
+    assert_eq!(
+        super::kernel_of(Some("".into()), &machine, &home),
+        cli,
+        "empty is unset"
+    );
+}
+
+#[test]
+fn a_bind_sweeps_old_rows_the_new_kind_does_not_show() {
+    let r = rig();
+    r.bind("coder");
+    r.exec("INSERT INTO section_data (project, section, schema, blocks, filled_by, rev, at) VALUES ('kith', 'gone', 'x', '[]', 'owner', 1, 1), ('other', 'gone', 'x', '[]', 'owner', 1, 1)");
+    r.bind("coder");
+    assert_eq!(
+        r.count("SELECT COUNT(*) FROM section_data WHERE project = 'kith'"),
+        0
+    );
+    assert_eq!(
+        r.count("SELECT COUNT(*) FROM section_data WHERE project = 'other'"),
+        1
+    );
+    r.exec("INSERT INTO section_data (project, section, schema, blocks, filled_by, rev, at) VALUES ('kith', 'gone', 'x', '[]', 'owner', 1, 1)");
+    r.owner(
+        "page.bind",
+        &json!({"project": "kith", "kind": "kith/topics"}),
+    );
+    assert_eq!(
+        r.count("SELECT COUNT(*) FROM section_data WHERE project = 'kith'"),
+        0
+    );
+}

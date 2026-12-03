@@ -154,7 +154,7 @@ fn refused(lines: &[Value]) -> Value {
 }
 
 /// Drops this project's rows older than 30 days that the loaded kind does not show (another section, or another schema).
-fn sweep(
+pub(super) fn sweep(
     tx: &rusqlite::Connection,
     project: &str,
     now: i64,
