@@ -58,6 +58,12 @@ test("a newer host's words read as the contract says", () => {
   assert.deepEqual([guest.provider, guest.state], ['other', 'unknown'])
   assert.equal(receive('ThreadProjects', one('unknown/', 'thread-projects-new-by.json').body).by, 'inferred')
   assert.equal(receive('Citation', one('unknown/', 'citation-new-error.json').body).error, 'not_shared')
+  // A project page: a block type, a place and a source this version doesn't know are read by the blocks contract's own
+  // decoders, so the app can skip the section or draw the block's fallback.
+  const page = receive('ProjectPage', one('unknown/', 'project-page-new-words.json').body)
+  const [status, shelf, map, later] = page.sections
+  assert.deepEqual(status.blocks?.map((b) => [b.type, b.fallback]), [['progress', '3 of 5 steps'], ['unknown', 'A block from a newer host']])
+  assert.deepEqual([status.place, shelf.place, map.source, later.state], ['page', 'unknown', 'unknown', 'empty'])
 })
 
 test("an older host's answers leave out what it didn't have", () => {

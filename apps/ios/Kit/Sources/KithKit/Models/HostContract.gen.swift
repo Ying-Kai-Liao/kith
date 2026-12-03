@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "a0d820fd31bcc10b5de827378cab23cc3935c4ae7d0464e8a6b8fbef4a9093e1"
+    public static let sha256 = "507f1bd139b9f84c18f6da2662e7945519df427dea96aeaaae643b8a35009693"
 }
 
 extension HostContract {
@@ -272,6 +272,29 @@ extension HostContract {
         /// A value this version doesn't know is `.unknown`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Where a project page section's blocks come from. `blocks`: the section's filler wrote them. One this version doesn't know (a host section, later) is its own state: an app skips the section.
+    public enum SectionSource: String, Codable, Hashable, Sendable {
+        case blocks
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// Whether a section has blocks to draw: `filled`, or `empty` (nothing filled yet, or what was filled no longer fits the section). One this version doesn't know reads as empty.
+    public enum SectionState: String, Codable, Hashable, Sendable {
+        case filled
+        case empty
+
+        /// A value this version doesn't know is `.empty`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .empty
         }
     }
 
@@ -1908,14 +1931,81 @@ extension HostContract {
         }
     }
 
-    /// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest.
+    /// One section of a project page: `blocks` is what the section's filler wrote (at most four), `place` where they go (an app draws a section whose place it knows, and never draws a `glance` section on the page: that one is Work's), `at` when they were filled and `freshFor` how long (ms) they count as fresh. `state` is empty when nothing is filled; then `empty` is the words to show. An app skips a section whose `source` or `place` it doesn't know. `failedAt` is when the last refresh failed and `new` marks a section that changed since the owner last looked; the host does not send either yet.
+    public struct PageSection: Codable, Hashable, Sendable {
+        public var id: String
+        public var title: String
+        public var place: Blocks.Place
+        public var source: SectionSource
+        public var blocks: [Blocks.Block]?
+        public var state: SectionState
+        public var at: Int64?
+        public var freshFor: Int64?
+        public var empty: String?
+        public var failedAt: Int64?
+        public var new: Bool?
+
+        public init(id: String, title: String, place: Blocks.Place, source: SectionSource, blocks: [Blocks.Block]? = nil, state: SectionState, at: Int64? = nil, freshFor: Int64? = nil, empty: String? = nil, failedAt: Int64? = nil, new: Bool? = nil) {
+            self.id = id
+            self.title = title
+            self.place = place
+            self.source = source
+            self.blocks = blocks
+            self.state = state
+            self.at = at
+            self.freshFor = freshFor
+            self.empty = empty
+            self.failedAt = failedAt
+            self.new = new
+        }
+    }
+
+    /// The kind of page a project is bound to: its id (`kith/topics`, `kith/release`) and the title shown.
+    public struct PageKind: Codable, Hashable, Sendable {
+        public var id: String
+        public var title: String
+
+        public init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+    }
+
+    /// The owner's page of one project, drawn from sections of blocks. `bound` is false for a project with no kind of its own (the default kind, `kith/topics`); `rev` changes whenever the page does; `agent` is the filler's bot id (the footer name and the first face in the bar). A bound kind the host can't read comes with `note` and no sections. The app draws the frame itself (Waiting on you, Topics) and the sections here, and keeps today's page when the call fails or the host doesn't have it.
+    public struct ProjectPage: Codable, Hashable, Sendable {
+        public var project: WorkProject
+        public var kind: PageKind
+        public var when: String?
+        public var bound: Bool
+        public var rev: Int64
+        public var agent: String?
+        public var sections: [PageSection]
+        public var note: String?
+
+        public init(project: WorkProject, kind: PageKind, when: String? = nil, bound: Bool, rev: Int64, agent: String? = nil, sections: [PageSection], note: String? = nil) {
+            self.project = project
+            self.kind = kind
+            self.when = when
+            self.bound = bound
+            self.rev = rev
+            self.agent = agent
+            self.sections = sections
+            self.note = note
+        }
+    }
+
+    /// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest. `kind` and `glance` (a few blocks) come with a project bound to a page kind: Work draws the glance under the project's name.
     public struct WorkSection: Codable, Hashable, Sendable {
         public var project: WorkProject?
         public var topics: [WorkTopic]
+        public var kind: PageKind?
+        public var glance: [Blocks.Block]?
 
-        public init(project: WorkProject? = nil, topics: [WorkTopic]) {
+        public init(project: WorkProject? = nil, topics: [WorkTopic], kind: PageKind? = nil, glance: [Blocks.Block]? = nil) {
             self.project = project
             self.topics = topics
+            self.kind = kind
+            self.glance = glance
         }
     }
 
@@ -3054,6 +3144,15 @@ extension HostContract {
         }
     }
 
+    /// What `projectPage` takes.
+    public struct ProjectPageParams: Codable, Hashable, Sendable {
+        public var project: String
+
+        public init(project: String) {
+            self.project = project
+        }
+    }
+
     /// What `topicEntries` takes.
     public struct TopicEntriesParams: Codable, Hashable, Sendable {
         public var topicId: String
@@ -3227,6 +3326,7 @@ extension HostContract {
         case feedAsks
         case feedRoute
         case workItems
+        case projectPage
         case topicEntries
         case personChats
         case personChatHistory
@@ -3239,7 +3339,7 @@ extension HostContract {
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .memberFeed, .memberWork, .agentCard, .myUsage]
@@ -3358,6 +3458,9 @@ extension HostContract {
         case "WorkAsk": _ = try d.decode(WorkAsk.self, from: data)
         case "WorkStop": _ = try d.decode(WorkStop.self, from: data)
         case "WorkTopic": _ = try d.decode(WorkTopic.self, from: data)
+        case "PageSection": _ = try d.decode(PageSection.self, from: data)
+        case "PageKind": _ = try d.decode(PageKind.self, from: data)
+        case "ProjectPage": _ = try d.decode(ProjectPage.self, from: data)
         case "WorkSection": _ = try d.decode(WorkSection.self, from: data)
         case "WorkCounts": _ = try d.decode(WorkCounts.self, from: data)
         case "WorkAnswer": _ = try d.decode(WorkAnswer.self, from: data)
@@ -3453,6 +3556,7 @@ extension HostContract {
         case "FeedAsksParams": _ = try d.decode(FeedAsksParams.self, from: data)
         case "FeedRouteParams": _ = try d.decode(FeedRouteParams.self, from: data)
         case "WorkItemsParams": _ = try d.decode(WorkItemsParams.self, from: data)
+        case "ProjectPageParams": _ = try d.decode(ProjectPageParams.self, from: data)
         case "TopicEntriesParams": _ = try d.decode(TopicEntriesParams.self, from: data)
         case "PersonChatsParams": _ = try d.decode(PersonChatsParams.self, from: data)
         case "PersonChatHistoryParams": _ = try d.decode(PersonChatHistoryParams.self, from: data)

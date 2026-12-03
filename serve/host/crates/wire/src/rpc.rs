@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "a0d820fd31bcc10b5de827378cab23cc3935c4ae7d0464e8a6b8fbef4a9093e1";
+pub const CONTRACT_SHA256: &str = "507f1bd139b9f84c18f6da2662e7945519df427dea96aeaaae643b8a35009693";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -536,6 +536,46 @@ impl BotErrorCode {
             Self::TooMany => "tooMany",
             Self::NonceReused => "nonceReused",
             Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Where a project page section's blocks come from. `blocks`: the section's filler wrote them. One this version doesn't know (a host section, later) is its own state: an app skips the section.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SectionSource {
+    #[serde(rename = "blocks")]
+    Blocks,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl SectionSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Whether a section has blocks to draw: `filled`, or `empty` (nothing filled yet, or what was filled no longer fits the section). One this version doesn't know reads as empty.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SectionState {
+    #[serde(rename = "filled")]
+    Filled,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "empty", other)]
+    Empty,
+}
+
+impl SectionState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Filled => "filled",
+            Self::Empty => "empty",
         }
     }
 }
@@ -1731,13 +1771,65 @@ pub struct WorkTopic {
     pub last_line: Option<String>,
 }
 
-/// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest.
+/// One section of a project page: `blocks` is what the section's filler wrote (at most four), `place` where they go (an app draws a section whose place it knows, and never draws a `glance` section on the page: that one is Work's), `at` when they were filled and `freshFor` how long (ms) they count as fresh. `state` is empty when nothing is filled; then `empty` is the words to show. An app skips a section whose `source` or `place` it doesn't know. `failedAt` is when the last refresh failed and `new` marks a section that changed since the owner last looked; the host does not send either yet.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSection {
+    pub id: String,
+    pub title: String,
+    pub place: serde_json::Value,
+    pub source: SectionSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<Vec<serde_json::Value>>,
+    pub state: SectionState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh_for: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<bool>,
+}
+
+/// The kind of page a project is bound to: its id (`kith/topics`, `kith/release`) and the title shown.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PageKind {
+    pub id: String,
+    pub title: String,
+}
+
+/// The owner's page of one project, drawn from sections of blocks. `bound` is false for a project with no kind of its own (the default kind, `kith/topics`); `rev` changes whenever the page does; `agent` is the filler's bot id (the footer name and the first face in the bar). A bound kind the host can't read comes with `note` and no sections. The app draws the frame itself (Waiting on you, Topics) and the sections here, and keeps today's page when the call fails or the host doesn't have it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPage {
+    pub project: WorkProject,
+    pub kind: PageKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    pub bound: bool,
+    pub rev: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    pub sections: Vec<PageSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest. `kind` and `glance` (a few blocks) come with a project bound to a page kind: Work draws the glance under the project's name.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<WorkProject>,
     pub topics: Vec<WorkTopic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PageKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<Vec<serde_json::Value>>,
 }
 
 /// What the answer leaves out: thread topics the owner never wrote in, and small chats.
@@ -2606,6 +2698,13 @@ pub struct WorkItemsParams {
     pub agent: Option<String>,
 }
 
+/// What `projectPage` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPageParams {
+    pub project: String,
+}
+
 /// What `topicEntries` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2831,6 +2930,8 @@ pub mod method {
     pub const FEED_ROUTE: &str = "feedRoute";
     /// The owner's Work page: topics the owner wrote in (app or terminal), by project, asks first then newest, with the counts of what is left out. project and agent narrow the list. Invitees' chats are never in it. A `topic` event on the owner's stream says a topic changed or merged ({type, id, merged?: {from, into}}). A host from before the work package refuses it.
     pub const WORK_ITEMS: &str = "workItems";
+    /// The owner's page of one project (see ProjectPage). Owner-only until invited people get pages (P4): never a member's or a bot's method. A host from before project pages refuses it; the app then keeps today's page.
+    pub const PROJECT_PAGE: &str = "projectPage";
     /// A page of one topic's entries across agents and threads (the topic and the topics merged into it), newest page first before the entry seq `before`, oldest first within the page; limit is at most 500 and 100 when left out.
     pub const TOPIC_ENTRIES: &str = "topicEntries";
     /// The owner's person chats: each contact with its last message, unread count, live or ended, and devices the other person added after the chat began. Read from the history this computer keeps. A host from before person chats refuses it.
@@ -2852,7 +2953,7 @@ pub mod method {
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE];
@@ -2891,6 +2992,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "RoomConversationEnd", values: &["spent", "quiet", "stopped", "idle", "newer"], unknown: "unknown" },
         crate::check::EnumSchema { name: "RoomSpeakerKind", values: &["agent", "bot"], unknown: "agent" },
         crate::check::EnumSchema { name: "BotErrorCode", values: &["pending", "notGranted", "rateLimited", "busy", "notFound", "badRequest", "tooLong", "notSupported", "syncing", "heldByOtherWriter", "tooMany", "nonceReused"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "SectionSource", values: &["blocks"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "SectionState", values: &["filled", "empty"], unknown: "empty" },
     ],
     types: &[
         crate::check::TypeSchema { name: "Empty", fields: &[], may_omit: &[] },
@@ -2991,7 +3094,10 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "WorkAsk", fields: &[("text", "string"), ("entryId", "string"), ("chat", "string"), ("thread", "string?")], may_omit: &["thread"] },
         crate::check::TypeSchema { name: "WorkStop", fields: &[("n", "int"), ("title", "string?"), ("state", "string?")], may_omit: &["title", "state"] },
         crate::check::TypeSchema { name: "WorkTopic", fields: &[("id", "string"), ("kind", "string"), ("title", "string"), ("project", "WorkProject?"), ("agents", "[string]"), ("ask", "WorkAsk?"), ("staleAsk", "string?"), ("kaiCount", "int"), ("msgCount", "int"), ("threadCount", "int"), ("stops", "[WorkStop]"), ("updatedAt", "int"), ("lastLine", "string?")], may_omit: &["project", "ask", "staleAsk", "lastLine"] },
-        crate::check::TypeSchema { name: "WorkSection", fields: &[("project", "WorkProject?"), ("topics", "[WorkTopic]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PageSection", fields: &[("id", "string"), ("title", "string"), ("place", "blocks.Place"), ("source", "SectionSource"), ("blocks", "[blocks.Block]?"), ("state", "SectionState"), ("at", "int?"), ("freshFor", "int?"), ("empty", "string?"), ("failedAt", "int?"), ("new", "bool?")], may_omit: &["blocks", "at", "freshFor", "empty", "failedAt", "new"] },
+        crate::check::TypeSchema { name: "PageKind", fields: &[("id", "string"), ("title", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectPage", fields: &[("project", "WorkProject"), ("kind", "PageKind"), ("when", "string?"), ("bound", "bool"), ("rev", "int"), ("agent", "string?"), ("sections", "[PageSection]"), ("note", "string?")], may_omit: &["when", "agent", "note"] },
+        crate::check::TypeSchema { name: "WorkSection", fields: &[("project", "WorkProject?"), ("topics", "[WorkTopic]"), ("kind", "PageKind?"), ("glance", "[blocks.Block]?")], may_omit: &["kind", "glance"] },
         crate::check::TypeSchema { name: "WorkCounts", fields: &[("agentRunsWithoutYou", "int"), ("smallChats", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkAnswer", fields: &[("sections", "[WorkSection]"), ("counts", "WorkCounts"), ("rev", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
@@ -3086,6 +3192,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "FeedAsksParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRouteParams", fields: &[("text", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkItemsParams", fields: &[("project", "string?"), ("agent", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProjectPageParams", fields: &[("project", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "TopicEntriesParams", fields: &[("topicId", "string"), ("before", "int?"), ("limit", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatHistoryParams", fields: &[("contactId", "string"), ("before", "string?"), ("limit", "int?")], may_omit: &[] },
@@ -3095,6 +3202,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatAgentRemoveParams", fields: &[("contactId", "string"), ("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatReadParams", fields: &[("contactId", "string"), ("through", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "PeopleParams", fields: &[], may_omit: &[] },
+    ],
+    unions: &[
     ],
     methods: &[
         crate::check::MethodSchema { name: "hello", who: &["member", "bot", "botPending"], params: "HelloParams", result: "Hello" },
@@ -3173,6 +3282,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "feedAsks", who: &["owner"], params: "FeedAsksParams", result: "FeedAsks" },
         crate::check::MethodSchema { name: "feedRoute", who: &["owner"], params: "FeedRouteParams", result: "FeedRoute" },
         crate::check::MethodSchema { name: "workItems", who: &["owner"], params: "WorkItemsParams", result: "WorkAnswer" },
+        crate::check::MethodSchema { name: "projectPage", who: &["owner"], params: "ProjectPageParams", result: "ProjectPage" },
         crate::check::MethodSchema { name: "topicEntries", who: &["owner"], params: "TopicEntriesParams", result: "Entries" },
         crate::check::MethodSchema { name: "personChats", who: &["owner"], params: "PersonChatsParams", result: "PersonChats" },
         crate::check::MethodSchema { name: "personChatHistory", who: &["owner"], params: "PersonChatHistoryParams", result: "PersonChatPage" },
@@ -3183,6 +3293,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "personChatRead", who: &["owner"], params: "PersonChatReadParams", result: "PersonChatReadThrough" },
         crate::check::MethodSchema { name: "people", who: &["owner"], params: "PeopleParams", result: "ListedPeople" },
     ],
+    imports: &[("blocks", &crate::blocks::SCHEMA)],
 };
 
 /// Decodes `value` as the contract type `name`; None when the contract has no such type. For the fixtures' tests.
@@ -3286,6 +3397,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "WorkAsk" => serde_json::from_value::<WorkAsk>(value).map(drop),
         "WorkStop" => serde_json::from_value::<WorkStop>(value).map(drop),
         "WorkTopic" => serde_json::from_value::<WorkTopic>(value).map(drop),
+        "PageSection" => serde_json::from_value::<PageSection>(value).map(drop),
+        "PageKind" => serde_json::from_value::<PageKind>(value).map(drop),
+        "ProjectPage" => serde_json::from_value::<ProjectPage>(value).map(drop),
         "WorkSection" => serde_json::from_value::<WorkSection>(value).map(drop),
         "WorkCounts" => serde_json::from_value::<WorkCounts>(value).map(drop),
         "WorkAnswer" => serde_json::from_value::<WorkAnswer>(value).map(drop),
@@ -3381,6 +3495,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "FeedAsksParams" => serde_json::from_value::<FeedAsksParams>(value).map(drop),
         "FeedRouteParams" => serde_json::from_value::<FeedRouteParams>(value).map(drop),
         "WorkItemsParams" => serde_json::from_value::<WorkItemsParams>(value).map(drop),
+        "ProjectPageParams" => serde_json::from_value::<ProjectPageParams>(value).map(drop),
         "TopicEntriesParams" => serde_json::from_value::<TopicEntriesParams>(value).map(drop),
         "PersonChatsParams" => serde_json::from_value::<PersonChatsParams>(value).map(drop),
         "PersonChatHistoryParams" => serde_json::from_value::<PersonChatHistoryParams>(value).map(drop),

@@ -26,6 +26,7 @@ runs it with `--check`, which fails when a generated file differs from what the 
 | `apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift` | iOS: `Blocks` types, `Block` and its `Body`, `Blocks.Limits`, `Blocks.places` |
 | `core/blocks/src/gen.rs` | the `kith-blocks` crate: serde types, `Block`/`Body`, limit consts, `place_rules`, `WORDS_*` (Rust only: apps never judge words) |
 | `apps/ios/Kit/Sources/KithUI/Blocks/Gallery/BlocksFixtures.gen.swift`, `apps/desktop/src/renderer/blocks/gallery/fixtures.gen.ts` | every fixture of `blocks/fixtures/`, embedded for the debug gallery: the whole Swift file is `#if DEBUG`, and desktop reaches the TS file only through a dynamic import under `import.meta.env.DEV` |
+| `serve/host/crates/wire/src/blocks.rs` | the host's wire crate: the blocks contract as `SCHEMA` data only (enums, types, unions; no Rust types), which the host contract's `blocks.<Type>` fields are checked against |
 | `serve/host/crates/wire/src/rpc.rs` | the host: serde types, `method::`, `MEMBER_METHODS`/`UNPROVEN_METHODS`/`BOT_METHODS`/`BOT_PENDING_METHODS` (`api/roles.rs`), `SCHEMA` for `check.rs`; the guest crate reads the bot answers with these types |
 
 ## What holds
@@ -65,6 +66,14 @@ A method (`host/contract.json`) is
 the lists of what an invited person may call, their device before it has proven its invite, a bot guest the owner
 allowed, and a bot guest still joining or waiting for that allow; the owner may call every method. `params` becomes the
 type `<Method>Params`.
+
+The host contract may name a type, union or enum of the blocks contract as `"blocks.<Type>"` (`"[blocks.Block]?"`, `"blocks.Place"`):
+any other prefix, or a name the blocks contract doesn't define, is refused by `gen.mjs`. Swift spells it `Blocks.<Type>`
+(KithKit has it), TypeScript imports `./blocks-contract.gen.ts` and reads it with that file's own `check` and decoders
+(`decodeBlock`, `decodePlace`), and Rust keeps it `serde_json::Value`: `kith_wire::check` finds the type through the
+schema's `imports` (`wire/src/blocks.rs`), so the wire crate has no second `Block` type and doesn't depend on
+`kith-blocks`. A union is checked like this: a producer's has a known tag, its shared and its variant's fields and no
+other keys; a consumer's is fine whatever its tag or body, as long as its `unknown` field is a string.
 
 The blocks contract adds four top-level keys, which `gen.mjs` accepts for it alone:
 
