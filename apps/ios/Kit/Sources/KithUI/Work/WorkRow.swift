@@ -32,13 +32,27 @@ public struct WorkSource: Identifiable {
     }
 
     var snapshot: WorkSnapshot {
-        WorkSnapshot(computerId: id, topics: Array(work.items.values), counts: work.counts)
+        WorkSnapshot(computerId: id, topics: Array(work.items.values), counts: work.counts, glances: work.glances)
     }
 
     /// The agent's chat bot: by bot id, else by the crew name it carries.
     func bot(_ agent: String) -> Bot? {
         let all = bots()
         return all[agent] ?? all.values.first { !$0.isGroup && $0.hqAgent == agent }
+    }
+
+    /// The asks of the computers Work reads from; the demo has no store, so none unless it brings its own.
+    static func askSources(_ sources: [WorkSource]) -> [FeedAskSource] {
+        sources.compactMap { $0.askSource ?? $0.store.map { FeedAskSource(store: $0) } }
+    }
+
+    /// An agent's face, no tile: its chat's picture, else the crew picture its id or name gives.
+    @ViewBuilder func face(_ agent: String, size: CGFloat) -> some View {
+        if let bot = bot(agent) {
+            BotAvatar(bot: bot, size: size)
+        } else {
+            BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: size)
+        }
     }
 
     /// "mira is working": who works on the topic now; nil when nobody does.
@@ -60,6 +74,8 @@ struct WorkRow: View {
     let entry: WorkEntry
     let source: WorkSource
     let showsHost: Bool
+    /// The face starts on the page's text edge, and the pressed fill reaches 12 pt past it (the bound project page).
+    var flush = false
 
     private var topic: WorkTopic { entry.topic }
     private var lastAgent: String? { topic.agents.last }
@@ -84,12 +100,12 @@ struct WorkRow: View {
                 Spacer(minLength: 8)
                 Text(time).font(.caption).foregroundStyle(Palette.tertiary).frame(width: 60, alignment: .trailing)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, flush ? 0 : 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(WorkRowPressStyle())
+        .buttonStyle(WorkRowPressStyle(bleed: flush ? 12 : 0))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(topic.title), \(source.liveLine(for: topic).map { $0 + ", " } ?? "")\(spoken), \(time)"))
         .accessibilityHint("Opens the topic")
@@ -98,11 +114,7 @@ struct WorkRow: View {
     /// A face straight on the row, no tile.
     @ViewBuilder private var picture: some View {
         if let agent = lastAgent {
-            if let bot = source.bot(agent) {
-                BotAvatar(bot: bot, size: 46)
-            } else {
-                BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: agent, isGroup: false), id: agent, size: 46)
-            }
+            source.face(agent, size: 46)
         } else {
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.bubbleAgent)
         }

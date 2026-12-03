@@ -236,7 +236,7 @@ struct HomeWorkStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["work", "work-project", "asks-work"].contains($0) } == true
+        DemoScreens.name.map { ["work", "work-project", "asks-work", "work-bound", "work-release"].contains($0) } == true
         #else
         false
         #endif
@@ -254,7 +254,9 @@ struct HomeWorkStack: View {
                     WorkDemoScreen()
                     #endif
                 } else {
-                    WorkView(stores: ownedStores)
+                    WorkView(stores: ownedStores) { computer, chat in
+                        app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
+                    }
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -266,15 +268,16 @@ struct HomeWorkStack: View {
         #if DEBUG
         .task {
             if DemoScreens.name == "work-project" { path.append(WorkProjectRoute(projectId: "harbour")) }
+            if DemoScreens.name == "work-release" { path.append(WorkProjectRoute(projectId: "kith")) }
         }
         #endif
     }
 }
 
 #if DEBUG
-/// `-kithDemoScreens work`: Work over invented items.
+/// `-kithDemoScreens work`: Work over invented items; `work-bound` and `work-release` put Kith on the Release kind.
 private struct WorkDemoScreen: View {
-    @State private var source = WorkDemo.make()
+    @State private var source = (DemoScreens.name.map { ["work-bound", "work-release"].contains($0) } == true) ? ProjectPageDemo.make() : WorkDemo.make()
     var body: some View { WorkView(sources: [source]) }
 }
 #endif
