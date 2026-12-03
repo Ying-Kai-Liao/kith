@@ -17,6 +17,12 @@ export interface BotRef {
   botId: string
 }
 
+/** A project open in the main pane (Board's Projects). Its page reads every computer's Work, so it names no computer. */
+export interface ProjectRef {
+  id: string
+  name: string
+}
+
 export const refKey = (r: BotRef) => `${r.computerId}/${r.botId}`
 export const parseRef = (key: string): BotRef | null => {
   const at = key.indexOf('/')
@@ -47,6 +53,8 @@ export class AppModel extends Observable {
   computers: Computer[] = []
   stores = new Map<string, BotStore>()
   selection: BotRef | null = null
+  /** The project page open in the main pane; opening a chat closes it and the other way round. */
+  project: ProjectRef | null = null
   lastError: string | null = null
   /** Kith Screen waits for the user to allow it in System Settings → Login Items. */
   screenNeedsApproval = false
@@ -162,6 +170,13 @@ export class AppModel extends Observable {
 
   select(ref: BotRef | null) {
     this.selection = ref
+    if (ref) this.project = null
+    this.changed()
+  }
+
+  openProject(project: ProjectRef | null) {
+    this.project = project
+    if (project) this.selection = null
     this.changed()
   }
 

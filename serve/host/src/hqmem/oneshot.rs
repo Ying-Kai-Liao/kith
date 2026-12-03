@@ -47,19 +47,32 @@ impl Usage {
 /// prompt, no tools, no settings and no saved session, so nothing remembers the job. It serves an hq agent's
 /// tidying and summaries. The agent itself is not launched (no `--launch-json`, tools, servers or
 /// settings of its own), so the job takes no agent slot: it is plain Claude with model haiku, whatever the agent's
-/// own model. A test host names the ACP command in `KITH_SERVE_HQ_ACP_COMMAND`, as it does for the agents.
-pub async fn one_shot_plain(hub: &Arc<Hub>, system: &str, user: &str) -> Result<Reply> {
+/// own model. It runs on the account the account set picks for `agent`, as the agent's turns do (`background_env`);
+/// without an agent it runs on the default login. A test host names the ACP command in `KITH_SERVE_HQ_ACP_COMMAND`, as it does for the agents.
+pub async fn one_shot_plain(hub: &Arc<Hub>, agent: Option<&str>, system: &str, user: &str) -> Result<Reply> {
     let cfg: BotConfig =
         serde_json::from_value(json!({"id": "background", "name": "background", "backend": "claude", "cwd": "/"}))?;
-    run(hub, &cfg, system, user, true).await
+    run(hub, &cfg, agent, system, user, true).await
 }
 
-async fn run(hub: &Arc<Hub>, cfg: &BotConfig, system: &str, user: &str, plain: bool) -> Result<Reply> {
+async fn run(
+    hub: &Arc<Hub>,
+    cfg: &BotConfig,
+    agent: Option<&str>,
+    system: &str,
+    user: &str,
+    plain: bool,
+) -> Result<Reply> {
     let cwd = crate::service::data_dir().join("background");
     tokio::fs::create_dir_all(&cwd).await?;
     let cwd = cwd.to_string_lossy().into_owned();
     crate::market::vault::unlock_if_sealed(hub, crate::agent::auth::env_slot(&cfg.backend)).await?;
     let mut env = crate::agent::auth::env(&hub.store, &cfg.backend)?;
+    // The account set's pick, not the host's own login. A test host's fake command has no account to follow.
+    let mut api_helper = None;
+    if let Some(agent) = agent.filter(|_| std::env::var(crate::agent::hq::ACP_COMMAND_ENV).is_err()) {
+        (env, api_helper) = crate::agent::bot::background_env(hub, agent, env).await?;
+    }
     let mut commands = match std::env::var(crate::agent::hq::ACP_COMMAND_ENV) {
         Ok(command) if plain && !command.is_empty() => vec![command],
         _ => crate::agent::bot::launch_commands(cfg, |_| {}).await?,
@@ -86,6 +99,9 @@ async fn run(hub: &Arc<Hub>, cfg: &BotConfig, system: &str, user: &str, plain: b
                     "systemPrompt": system,
                     "claudeCode": {"options": {"tools": [], "persistSession": false, "settingSources": [], "model": "haiku"}},
                 });
+                if let Some(helper) = &api_helper {
+                    params["_meta"]["claudeCode"]["options"]["settings"] = json!({"apiKeyHelper": helper});
+                }
                 user.to_owned()
             }
             Instructions::SystemPrompt => {

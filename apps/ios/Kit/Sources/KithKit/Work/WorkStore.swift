@@ -15,6 +15,10 @@ public final class WorkStore {
 
     public private(set) var items: [String: WorkTopic] = [:]
     public private(set) var counts = WorkCounts()
+    /// Each bound project's kind and glance, from the same read as the items.
+    public private(set) var glances: [String: ProjectGlance] = [:]
+    /// The last `projectPage` answer per project, kept so a page that can't be refreshed still draws.
+    public private(set) var pages: [String: HostContract.ProjectPage] = [:]
     public private(set) var phase: Phase = .idle
     /// The newest read applied so far (its host rev).
     @ObservationIgnored private(set) var floor: Int64 = 0
@@ -47,6 +51,30 @@ public final class WorkStore {
         }
     }
 
+    /// What one `projectPage` read came to.
+    public enum PageRead: Equatable, Sendable {
+        case answered(HostContract.ProjectPage)
+        /// The computer is from before project pages.
+        case unsupported
+        /// Could not read it: an offline computer or an error. `cached` is the last answer, if any.
+        case failed(cached: HostContract.ProjectPage?)
+    }
+
+    /// Reads the project's page: on opening it, on pull to refresh and on the "Couldn't refresh" retry. A failure keeps
+    /// the last answer in `pages`; an answer replaces it only when it is not older (by rev) than the one held.
+    public func loadPage(_ project: String) async -> PageRead {
+        guard let host = host() else { return .failed(cached: pages[project]) }
+        do {
+            let page = try await host.projectPage(project: project)
+            if let held = pages[project], held.rev > page.rev, held.bound == page.bound { return .answered(held) }
+            pages[project] = page
+            return .answered(page)
+        } catch {
+            if isUnknownMethod(error) { return .unsupported }
+            return .failed(cached: pages[project])
+        }
+    }
+
     /// Someone spoke in some chat: the list may have moved. Refetched at most once per quiet spell.
     public func entryArrived() {
         guard phase == .ready else { return }
@@ -64,6 +92,8 @@ public final class WorkStore {
         refetch?.cancel()
         items = [:]
         counts = WorkCounts()
+        glances = [:]
+        pages = [:]
         floor = 0
         if phase != .needsUpdate { phase = .idle }
     }
@@ -80,6 +110,8 @@ public final class WorkStore {
         }
         items = merged
         counts = answer.counts
+        // A newer read is the host's whole list, so a project it no longer binds is no longer drawn with a glance.
+        if answer.rev > floor { glances = answer.glances } else { glances.merge(answer.glances) { _, new in new } }
         floor = answer.rev
     }
 }

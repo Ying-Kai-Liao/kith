@@ -558,6 +558,14 @@ impl Shared {
             self.served.fetch_add(1, Ordering::SeqCst);
             return Ok(answer);
         }
+        // A project's page (P2 of dynamic-ui): `page.fill` and `page.bind` take the core lock in short phases and read the
+        // kind's files between them, never inside one. `who` goes on because a fill reads the principal.
+        if crate::pages::serves(method) {
+            let at = crate::pages::Where::of(&self.own);
+            let answer = crate::pages::call(&TwoPhases(self), who, method, params, &at)?;
+            self.served.fetch_add(1, Ordering::SeqCst);
+            return Ok(answer);
+        }
         // An agent's rename (P1 of the agent-rename design): a claim transaction over the authority tables and the rows
         // keyed by the name. The record it leaves is what the folder mover and the host follow.
         if crate::authority::agents::serves(method) {

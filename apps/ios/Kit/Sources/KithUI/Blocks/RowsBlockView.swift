@@ -10,10 +10,9 @@ struct RowsBlockView: View {
     @State private var all = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var shown: Int {
-        let limit = Blocks.places[place]?.shown["rows"] ?? rows.items.count
-        return all ? rows.items.count : min(limit, rows.items.count)
-    }
+    private var limit: Int { Blocks.places[place]?.shown["rows"] ?? rows.items.count }
+
+    private var shown: Int { all ? rows.items.count : min(limit, rows.items.count) }
 
     /// The longest time lead, so every time column is as wide as it.
     private var longestTime: String {
@@ -26,13 +25,14 @@ struct RowsBlockView: View {
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize, context: context)
             }
-            if rows.items.count > shown {
+            if rows.items.count > limit {
+                Rectangle().fill(Palette.line).frame(height: 1)
                 Button {
-                    withAnimation(Motion.layout) { all = true }
+                    withAnimation(Motion.layout) { all.toggle() }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("See all · \(rows.items.count)")
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                        Text(all ? "Show fewer" : "See all \(rows.items.count)")
+                        Image(systemName: all ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
                     }
                     .font(.footnote.weight(.medium)).foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, minHeight: BlockMetrics.tapTarget, alignment: .leading)

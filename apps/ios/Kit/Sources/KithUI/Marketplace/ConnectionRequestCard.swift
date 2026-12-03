@@ -64,7 +64,7 @@ struct ConnectionRequestCard: View {
             InstallConnectorSheet(item: item, requestId: entry.id) { self.item = nil }
         }
         .kithSheet(item: $app) { app in
-            ComposioConnectSheet(app: app, requestId: entry.id) { self.app = nil }
+            ComposioConnectSheet(app: app, requestId: entry.id, agentName: model.bots[request.botId]?.name) { self.app = nil }
         }
         .kithSheet(item: $agent) { AgentSheet(initial: $0, recheck: true) }
         .onDisappear { value = ""; username = "" }
@@ -137,7 +137,7 @@ struct ConnectionRequestCard: View {
                         error = "Open \(request.title) in Extensions to sign in."
                     }
                 } else if request.kind == "app", let toolkit = request.toolkit {
-                    withAnimation(Motion.layout) { app = ComposioApp(slug: toolkit, name: request.title) }
+                    withAnimation(Motion.layout) { app = ComposioApp(slug: toolkit, name: request.title, logo: request.logo) }
                 } else if request.kind == "login" {
                     try await client.finishConnectionRequest(entry.id, value: value, username: username)
                     value = ""

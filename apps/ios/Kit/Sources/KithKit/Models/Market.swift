@@ -18,6 +18,8 @@ public struct InstalledConnector: Codable, Hashable, Sendable, Identifiable {
     public var logo: String?
     /// Remote servers: `none`, `signedOut` (waits for sign-in; bots don't get it yet) or `signedIn`.
     public var auth: String?
+    /// Composio apps: the account's email, when Composio sends one (usually absent).
+    public var accountLabel: String?
 
     public var needsSignIn: Bool { auth == "signedOut" }
 
@@ -67,17 +69,80 @@ public struct ComposioApp: Decodable, Hashable, Sendable, Identifiable {
         public var id: String
         /// Composio's status: `active`, `initiated`, `failed`, `expired`…
         public var status: String
+        /// The account's email, when Composio sends one; on a toolkit row it lives here.
+        public var accountLabel: String?
+
+        public init(id: String, status: String, accountLabel: String? = nil) {
+            self.id = id; self.status = status; self.accountLabel = accountLabel
+        }
     }
+
+    public enum State: Sendable { case notConnected, connected, signedOut }
 
     public var slug: String
     public var name: String
     public var description: String?
     public var logo: String?
     public var connection: Connection?
+    /// Composio says the sign-in expired or failed; null when fine.
+    public var needsSignIn: Bool?
+    /// An installed row keeps the account's email at the top level.
+    public var accountLabel: String?
     public var id: String { slug }
     public var connected: Bool { connection?.status == "active" }
-    public init(slug: String, name: String) {
-        self.slug = slug; self.name = name
+
+    public init(slug: String, name: String, description: String? = nil, logo: String? = nil, connection: Connection? = nil,
+                needsSignIn: Bool? = nil, accountLabel: String? = nil) {
+        self.slug = slug; self.name = name; self.description = description; self.logo = logo
+        self.connection = connection; self.needsSignIn = needsSignIn; self.accountLabel = accountLabel
+    }
+
+    public var state: State {
+        if needsSignIn == true { return .signedOut }
+        return connected ? .connected : .notConnected
+    }
+
+    /// The account's email from either row shape; nil when Composio sent none.
+    public var account: String? {
+        [accountLabel, connection?.accountLabel].compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    /// The id the host gives the installed app (kept off screen).
+    public static func connectorId(_ slug: String) -> String { "composio-\(slug)" }
+    public var connectorId: String { Self.connectorId(slug) }
+
+    /// An installed Composio row as an app: it is connected unless the host says it needs signing in.
+    public init?(installed c: InstalledConnector) {
+        guard c.kind == "composio", c.id.hasPrefix("composio-") else { return nil }
+        self.init(slug: String(c.id.dropFirst("composio-".count)), name: c.name, description: c.description.isEmpty ? nil : c.description,
+                  logo: c.logo, connection: .init(id: "", status: "active"), needsSignIn: c.needsSignIn ? true : nil, accountLabel: c.accountLabel)
+    }
+}
+
+/// One page of `composioToolkits` and where the next starts (nil at the end).
+public struct ComposioAppsPage: Decodable, Sendable, Equatable {
+    public var items: [ComposioApp]
+    public var next: String?
+
+    public init(items: [ComposioApp] = [], next: String? = nil) {
+        self.items = items; self.next = next
+    }
+
+    private enum CodingKeys: String, CodingKey { case items, nextCursor }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decode([ComposioApp].self, forKey: .items)
+        // The host sends an empty cursor, or none, at the end.
+        let cursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        next = cursor?.isEmpty == false ? cursor : nil
+    }
+
+    /// The page after this one: its apps join the loaded ones (an app the host repeats shows once).
+    public mutating func append(_ page: ComposioAppsPage) {
+        var known = Set(items.map(\.slug))
+        items += page.items.filter { known.insert($0.slug).inserted }
+        next = page.next
     }
 }
 
@@ -210,9 +275,18 @@ public extension HostClient {
         try await call("setComposioKey", ["key": key], timeout: 60)
     }
 
-    func composioApps(search: String) async throws -> [ComposioApp] {
-        let res: Items<ComposioApp> = try await call("composioToolkits", ["search": search], timeout: 60)
-        return res.items
+    func composioApps(search: String, cursor: String? = nil) async throws -> ComposioAppsPage {
+        try await call("composioToolkits", ["search": search, "cursor": cursor ?? ""], timeout: 60)
+    }
+
+    /// Removes the account at Composio, uninstalls the app and drops its grants, all or nothing. A host from before
+    /// `composioDisconnect` only knows `removeConnector`; that is the only case the old call stands in for.
+    func composioDisconnect(_ app: String) async throws {
+        do {
+            let _: Empty = try await call("composioDisconnect", ["toolkit": app], timeout: 120)
+        } catch HostError.http(404, let message) where message.lowercased().contains("unknown method") {
+            try await removeConnector(ComposioApp.connectorId(app))
+        }
     }
 
     func composioConnect(_ app: String) async throws -> ComposioConnect {

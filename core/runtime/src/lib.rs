@@ -79,6 +79,8 @@ mod marker;
 mod migrations;
 mod owner;
 mod packages;
+// A project's page: its kind binding and its sections' data (P2 of dynamic-ui); the daemon's `page.*` rows.
+mod pages;
 mod perms;
 mod runs;
 mod runsock;
