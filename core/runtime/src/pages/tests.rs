@@ -190,7 +190,7 @@ fn an_unbound_project_is_the_default_kind() {
     );
     assert_eq!(page["sections"], json!([]));
     assert!(
-        page["from"].as_str().unwrap().ends_with("kernel/kinds"),
+        Path::new(page["from"].as_str().unwrap()).ends_with("kernel/kinds"),
         "{page}"
     );
 }
@@ -683,10 +683,7 @@ fn a_call_s_kernel_param_is_ignored_the_core_reads_its_own_kinds() {
         &json!({"project": "kith", "kernel": "/no/such/kernel"}),
     );
     assert!(
-        page["from"]
-            .as_str()
-            .unwrap()
-            .starts_with(r.t.path().to_str().unwrap()),
+        Path::new(page["from"].as_str().unwrap()).starts_with(r.t.path()),
         "{page}"
     );
 }
