@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Where Extensions can go from its page.
 enum ExtensionsRoute: Hashable {
-    case installedConnectors, installedSkills, agents, connectors, skills, make
+    case installedConnectors, installedSkills, agents, connectors, skills, make, apps
 }
 
 /// The Marketplace (Grok Bot's layout): one page of agents, connectors and
@@ -34,6 +34,8 @@ public struct MarketplaceView: View {
     /// Agents shown before "Load more agents".
     @State private var agentLimit = 10
     @State private var route: ExtensionsRoute?
+    /// The Composio apps behind the Apps page and the "Apps" section of a search, and the sheets their rows open.
+    @State private var composio = ComposioCatalog()
     /// `kithConnectorsAvailable`: how many agents hold the connectors, for the Installed row.
     @State private var available: [KithAvailableConnector]?
     @Environment(\.dismissModal) private var dismiss
@@ -75,6 +77,7 @@ public struct MarketplaceView: View {
         // Picks up CLIs installed or signed in outside Kith.
         .task { await model.refreshBackends() }
         .task { await loadConnectors() }
+        .task { await composio.load(search: "", model) }
         .task {
             #if DEBUG
             if ConnectorsDemo.on {
@@ -93,6 +96,7 @@ public struct MarketplaceView: View {
         .kithSheet(item: $viewingSkill) { SkillSheet(skill: $0) }
         .kithSheet(isPresented: $writingSkill) { NewSkillSheet() }
         .kithSheet(item: $agent) { b in AgentSheet(initial: b) }
+        .composioSheets(composio) { Task { await composioChanged() } }
         .kithSheet(isPresented: $addingNode) { SetupTerminalView(backend: nil, step: .node) { addingNode = false } }
         #if DEBUG
         .task {
@@ -100,11 +104,20 @@ public struct MarketplaceView: View {
             if DemoScreens.name == "installed" { route = .installedConnectors }
             // The catalogue page ends below the Connectors rows; this shows the Skills rows of the same load.
             if DemoScreens.name == "extensions-skills" { route = .skills }
+            // The Apps page of the Composio demo: connected, signed-out and plain rows, with more to load.
+            if DemoScreens.name == "composio-apps" { route = .apps }
         }
         #endif
     }
 
     private func go(_ next: ExtensionsRoute?) { withAnimation(Motion.layout) { route = next } }
+
+    /// A Composio app was connected, signed in again, given or disconnected: every list that shows it reads again.
+    private func composioChanged() async {
+        await composio.load(search: composio.query, model)
+        await model.refreshPlugins()
+        await loadAvailable()
+    }
 
     private func loadAvailable() async {
         #if DEBUG
@@ -187,11 +200,15 @@ public struct MarketplaceView: View {
                 PageSkeleton(rows: 3)
             } else if connectors.isEmpty {
                 PageEmptyLine(query.isEmpty ? "Couldn't load connectors." : "No connectors match “\(query)”.")
-            } else {
-                PageGrid {
-                    ForEach(connectors.visible.prefix(preview)) { c in connectorRow(c) }
-                }
             }
+            // Apps through Composio close the list; a search shows them as their own section instead.
+            PageGrid {
+                if !loadingConnectors { ForEach(connectors.visible.prefix(preview)) { c in connectorRow(c) } }
+                if query.isEmpty { ComposioEntryRow(catalog: composio) { go(.apps) } }
+            }
+        }
+        if !query.isEmpty, composio.configured, composio.query == query {
+            ComposioSearchSection(catalog: composio, available: available) { go(.apps) }
         }
         PageSection("Skills", accessory: { if query.isEmpty { PageSeeAll { go(.skills) } } }) {
             if loadingSkills {
@@ -263,6 +280,8 @@ public struct MarketplaceView: View {
                 addPage("Skills") { skillsContent }
             case .make:
                 addPage("Make your own") { makeContent }
+            case .apps:
+                ComposioAppsScreen(catalog: composio, available: available, initialSearch: query) { go(nil) }
             }
         }
     }
@@ -324,7 +343,9 @@ public struct MarketplaceView: View {
                 }
             }
         }
-        ComposioSection(query: query, searchToken: searchToken)
+        if query.isEmpty {
+            PageGrid { ComposioEntryRow(catalog: composio) { go(.apps) } }
+        }
         PageFooter("Connectors come from the official MCP Registry, apps through Composio. Everything installs on \(model.hostName).")
     }
 
@@ -370,7 +391,7 @@ public struct MarketplaceView: View {
             TextField("Search agents, connectors and skills", text: $search)
                 .textFieldStyle(.plain)
                 .plainTextInput()
-                .onSubmit { searchToken += 1; Task { await loadConnectors() } }
+                .onSubmit { searchToken += 1; Task { await loadConnectors(); await composio.load(search: query, model) } }
                 .onChange(of: search) { agentLimit = 10 }
             if !search.isEmpty {
                 Button { search = ""; searchToken += 1; Task { await loadConnectors() } } label: {
