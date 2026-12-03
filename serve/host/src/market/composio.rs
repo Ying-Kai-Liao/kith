@@ -17,6 +17,22 @@ use std::time::Duration;
 
 const API: &str = "https://backend.composio.dev/api/v3.1";
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the cached accounts count as fresh: a tool call or a status poll inside it asks Composio nothing.
+const FRESH_MS: i64 = 60_000;
+/// The longest Composio error text we pass on.
+const MESSAGE_CAP: usize = 200;
+
+/// Where the tests' fake Composio listens; None means the real one.
+#[cfg(test)]
+static TEST_API: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn api() -> String {
+    #[cfg(test)]
+    if let Some(base) = TEST_API.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+        return base;
+    }
+    API.to_owned()
+}
 /// Connector ids for Composio apps: `composio-<toolkit slug>`.
 pub const PREFIX: &str = "composio-";
 const SLOT: &str = "composio";
@@ -30,6 +46,9 @@ struct Config {
     user_id: String,
     #[serde(default)]
     connections: Vec<Connection>,
+    /// When `connections` was last read from Composio (ms since the epoch); 0 for a slot written before this existed.
+    #[serde(default)]
+    refreshed_at: i64,
 }
 
 /// A connected account, cached so connector listings work offline.
@@ -42,6 +61,9 @@ pub struct Connection {
     pub name: String,
     #[serde(default)]
     pub logo: Option<String>,
+    /// The account's email or label, when Composio's listing names one.
+    #[serde(default)]
+    pub label: Option<String>,
     /// Composio's status, lowercased (`active`, `initiated`, `failed`, `expired`…).
     pub status: String,
 }
@@ -92,7 +114,7 @@ async fn request(
     query: &[(&str, &str)],
     body: Option<&Value>,
 ) -> Result<Value> {
-    let url = reqwest::Url::parse_with_params(&format!("{API}{path}"), query)?;
+    let url = reqwest::Url::parse_with_params(&format!("{}{path}", api()), query)?;
     let mut req = crate::http().request(method.clone(), url).header("x-api-key", key).timeout(TIMEOUT);
     if let Some(body) = body {
         req = req.json(body);
@@ -105,9 +127,29 @@ async fn request(
         if status.as_u16() == 401 {
             bail!("Composio did not accept the API key. Reconnect in Extensions.");
         }
-        bail!("Composio request failed ({status}). Check the connection and try again.");
+        match error_message(&v, key) {
+            Some(why) => bail!("Composio request failed ({status}): {why}"),
+            None => bail!("Composio request failed ({status}). Check the connection and try again."),
+        }
     }
     Ok(v)
+}
+
+/// What Composio itself said was wrong (`error.message`, `message`, a string `error` or `detail`): one line, capped, and
+/// never the API key, whatever the answer echoes.
+fn error_message(body: &Value, key: &str) -> Option<String> {
+    let said = text(&body["error"]["message"])
+        .or_else(|| text(&body["message"]))
+        .or_else(|| text(&body["error"]))
+        .or_else(|| text(&body["detail"]))?;
+    let mut line = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !key.is_empty() {
+        line = line.replace(key, "***");
+    }
+    if line.chars().count() > MESSAGE_CAP {
+        line = line.chars().take(MESSAGE_CAP).collect::<String>() + "…";
+    }
+    Some(line)
 }
 
 async fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<Value> {
@@ -159,6 +201,10 @@ pub async fn set_key(store: &Store, key: &str) -> Result<Value> {
     {
         let _guard = store.connector_lock.lock().map_err(|_| anyhow!("connector storage is busy"))?;
         let mut c = load(store)?.unwrap_or_default();
+        if c.key != key {
+            // Another key means another account list.
+            c.refreshed_at = 0;
+        }
         key.clone_into(&mut c.key);
         if c.user_id.is_empty() {
             c.user_id = format!("kith-{}", uuid::Uuid::new_v4());
@@ -173,6 +219,10 @@ pub async fn set_key(store: &Store, key: &str) -> Result<Value> {
 pub async fn refresh(store: &Store) -> Result<Vec<Connection>> {
     let mut c = config(store)?;
     let v = get(&c.key, "/connected_accounts", &[("user_ids", &c.user_id), ("limit", "200")]).await?;
+    // An answer without the list is a failed read, never "no accounts": the cache and the catalog stay as they are.
+    if !v["items"].is_array() {
+        bail!("Composio's answer had no list of connected apps. Try again.");
+    }
     let mut dated: Vec<(String, Connection)> = v["items"]
         .as_array()
         .into_iter()
@@ -187,6 +237,11 @@ pub async fn refresh(store: &Store) -> Result<Vec<Connection>> {
                     toolkit: text(&a["toolkit"]["slug"])?.to_lowercase(),
                     name: text(&a["toolkit"]["name"]).unwrap_or_default(),
                     logo: text(&a["toolkit"]["logo"]),
+                    label: ["data", "params"]
+                        .iter()
+                        .find_map(|k| text(&a[*k]["email"]))
+                        .or_else(|| text(&a["label"]))
+                        .or_else(|| text(&a["alias"])),
                     status: text(&a["status"]).unwrap_or_default().to_lowercase(),
                 },
             ))
@@ -210,8 +265,35 @@ pub async fn refresh(store: &Store) -> Result<Vec<Connection>> {
         }
     }
     c.connections.clone_from(&list);
+    c.refreshed_at = crate::store::now_ms();
     save_refresh(store, &c)?;
     Ok(list)
+}
+
+fn fresh(c: &Config) -> bool {
+    let age = crate::store::now_ms() - c.refreshed_at;
+    (0..FRESH_MS).contains(&age)
+}
+
+/// The cached accounts while they are under a minute old, else a fresh read.
+pub async fn refresh_if_stale(store: &Store) -> Result<Vec<Connection>> {
+    let c = config(store)?;
+    if fresh(&c) {
+        return Ok(c.connections);
+    }
+    refresh(store).await
+}
+
+/// `refresh_if_stale` for a caller that must not wait (a status poll): one runs at a time, a failure is only logged.
+pub async fn refresh_soon(store: &Store) {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    if let Err(error) = refresh_if_stale(store).await {
+        tracing::debug!(error = format!("{error:#}"), "couldn't refresh the Composio accounts");
+    }
+    RUNNING.store(false, std::sync::atomic::Ordering::Release);
 }
 
 fn save_refresh(store: &Store, refreshed: &Config) -> Result<()> {
@@ -247,13 +329,15 @@ pub async fn toolkits(store: &Store, search: &str, cursor: &str) -> Result<Value
             if slug.starts_with("composio") {
                 return None;
             }
-            let conn = connected.iter().find(|c| c.toolkit == slug);
+            let conn = preferred(&connected, &slug);
             Some(json!({
                 "slug": slug,
                 "name": text(&t["name"]).unwrap_or_else(|| slug.clone()),
                 "description": text(&t["meta"]["description"]).or_else(|| text(&t["description"])),
                 "logo": text(&t["meta"]["logo"]).or_else(|| text(&t["logo"])),
-                "connection": conn.map(|c| json!({"id": c.id, "status": c.status})),
+                "connection": conn.map(|c| json!({"id": c.id, "status": c.status, "accountLabel": c.label})),
+                // Connected but not usable: the app should offer Sign in again.
+                "needsSignIn": conn.is_some_and(|c| !c.active()).then_some(true),
             }))
         })
         .collect();
@@ -271,7 +355,8 @@ pub async fn connect(store: &Store, toolkit: &str) -> Result<Value> {
     if !managed && let Some((mode, fields)) = key_fields(&detail) {
         return Ok(json!({"status": "needsFields", "mode": mode, "fields": fields}));
     }
-    let auth_config = managed_auth_config(&c.key, &slug).await?;
+    let name = text(&detail["name"]).unwrap_or_else(|| title_case(&slug));
+    let auth_config = auth_config_for(&c.key, &slug, managed, &name).await?;
     let v =
         post(&c.key, "/connected_accounts/link", &json!({"auth_config_id": auth_config, "user_id": c.user_id})).await?;
     let url = text(&v["redirect_url"]).ok_or_else(|| anyhow!("Composio didn't return a sign-in link"))?;
@@ -312,15 +397,27 @@ fn key_fields(detail: &Value) -> Option<(String, Vec<Value>)> {
     })
 }
 
-/// A Composio-managed auth config for `slug`, made on first use.
-async fn managed_auth_config(key: &str, slug: &str) -> Result<String> {
+fn enabled(auth_config: &Value) -> bool {
+    text(&auth_config["status"]).is_none_or(|s| s.eq_ignore_ascii_case("enabled") || s.eq_ignore_ascii_case("active"))
+}
+
+async fn auth_configs(key: &str, slug: &str) -> Result<Vec<Value>> {
     let list = get(key, "/auth_configs", &[("toolkit_slug", slug), ("limit", "100")]).await?;
-    let existing = list["items"].as_array().into_iter().flatten().find(|a| {
-        a["is_composio_managed"] == true
-            && text(&a["status"]).is_none_or(|s| s.eq_ignore_ascii_case("enabled") || s.eq_ignore_ascii_case("active"))
-    });
+    Ok(list["items"].as_array().cloned().unwrap_or_default())
+}
+
+/// The auth config a hosted sign-in for `slug` uses. A toolkit Composio manages gets its managed one, made on first use.
+/// One it doesn't manage uses an enabled config the owner made in the Composio dashboard, or is refused with what to do.
+async fn auth_config_for(key: &str, slug: &str, managed: bool, name: &str) -> Result<String> {
+    let all = auth_configs(key, slug).await?;
+    let existing = all.iter().filter(|a| enabled(a)).find(|a| !managed || a["is_composio_managed"] == true);
     if let Some(id) = existing.and_then(|a| text(&a["id"])) {
         return Ok(id);
+    }
+    if !managed {
+        bail!(
+            "Composio has no managed sign-in for {name}; set up an auth config for it in the Composio dashboard first."
+        );
     }
     let v = post(
         key,
@@ -351,15 +448,26 @@ pub async fn connect_with_fields(
     if values.is_empty() {
         bail!("Fill in the fields first.");
     }
-    let config = post(
-        &c.key,
-        "/auth_configs",
-        &json!({"toolkit": {"slug": slug}, "auth_config": {"type": "use_custom_auth", "authScheme": mode, "name": format!("Kith {slug}")}}),
-    )
-    .await?;
-    let config = text(&config["auth_config"]["id"])
-        .or_else(|| text(&config["id"]))
-        .ok_or_else(|| anyhow!("Composio didn't return an auth config"))?;
+    // One custom config per app and sign-in mode, however many times the form is sent.
+    let reuse = auth_configs(&c.key, &slug)
+        .await?
+        .into_iter()
+        .filter(|a| a["is_composio_managed"] != true && enabled(a))
+        .filter(|a| text(&a["auth_scheme"]).is_some_and(|s| s.eq_ignore_ascii_case(&mode)))
+        .find_map(|a| text(&a["id"]));
+    let config = if let Some(id) = reuse {
+        id
+    } else {
+        let created = post(
+            &c.key,
+            "/auth_configs",
+            &json!({"toolkit": {"slug": slug}, "auth_config": {"type": "use_custom_auth", "authScheme": mode, "name": format!("Kith {slug}")}}),
+        )
+        .await?;
+        text(&created["auth_config"]["id"])
+            .or_else(|| text(&created["id"]))
+            .ok_or_else(|| anyhow!("Composio didn't return an auth config"))?
+    };
     let v = post(
         &c.key,
         "/connected_accounts",
@@ -375,30 +483,65 @@ pub async fn connection(store: &Store, id: &str) -> Result<Value> {
     let c = config(store)?;
     let v = get(&c.key, &format!("/connected_accounts/{}", checked_slug(id)?), &[]).await?;
     let status = text(&v["status"]).unwrap_or_default().to_lowercase();
+    let toolkit = text(&v["toolkit"]["slug"]).map(|t| t.to_lowercase());
     if status == "active" {
+        // A reconnect: the new account is the one, the older ones of the app go (grants stay: they are on the app).
+        if let Some(toolkit) = &toolkit {
+            drop_older(&c.key, store, toolkit, id).await;
+        }
         refresh(store).await?;
     }
-    Ok(json!({"id": id, "status": status, "toolkit": text(&v["toolkit"]["slug"])}))
+    Ok(json!({"id": id, "status": status, "toolkit": toolkit}))
+}
+
+/// Deletes every other account of `toolkit` at Composio, so exactly `keep` stays. Best effort: a failure is logged and
+/// the next poll tries again.
+async fn drop_older(key: &str, store: &Store, toolkit: &str, keep: &str) {
+    let Ok(listed) = refresh(store).await else { return };
+    for old in listed.iter().filter(|x| x.toolkit == toolkit && x.id != keep) {
+        let gone = match checked_slug(&old.id) {
+            Ok(id) => request(key, reqwest::Method::DELETE, &format!("/connected_accounts/{id}"), &[], None).await,
+            Err(e) => Err(e),
+        };
+        if let Err(error) = gone {
+            tracing::warn!(toolkit, error = format!("{error:#}"), "couldn't drop an older Composio account");
+        }
+    }
 }
 
 /// Disconnects the app behind connector `composio-<toolkit>` (every account of it).
 pub async fn disconnect(store: &Store, toolkit: &str) -> Result<()> {
     let c = config(store)?;
+    let mut deleted = Ok(());
     for conn in refresh(store).await?.iter().filter(|x| x.toolkit == toolkit) {
-        request(
+        deleted = request(
             &c.key,
             reqwest::Method::DELETE,
             &format!("/connected_accounts/{}", checked_slug(&conn.id)?),
             &[],
             None,
         )
-        .await?;
+        .await
+        .map(drop);
+        if deleted.is_err() {
+            break;
+        }
     }
-    refresh(store).await?;
-    Ok(())
+    // Also after a failure: an account that did go must not stay listed.
+    let read = refresh(store).await;
+    deleted?;
+    read.map(drop)
 }
 
 // MARK: tools for kith agents
+
+/// The account of `toolkit` to show and to use: its active one, else the newest (`connections` is newest first), so an
+/// abandoned connect never hides a working account.
+pub fn preferred<'a>(connections: &'a [Connection], toolkit: &str) -> Option<&'a Connection> {
+    let mut mine = connections.iter().filter(|c| c.toolkit == toolkit);
+    let newest = mine.next()?;
+    Some(if newest.active() { newest } else { mine.find(|c| c.active()).unwrap_or(newest) })
+}
 
 /// The account a call for `toolkit` runs as: the newest active one (`connections` is newest first). An app that is
 /// connected but not active says so the way the app does; one not connected at all says to connect it.
@@ -437,15 +580,40 @@ pub async fn call(store: &Store, connector: &str, name: &str, args: &Value) -> R
         .filter(|t| checked_slug(t).is_ok())
         .ok_or_else(|| anyhow!("`{connector}` isn't a Composio connector"))?;
     let c = config(store)?;
-    // Fresh state, so an account that expired is refused here; the cache serves when Composio can't be reached.
-    let connections = match refresh(store).await {
-        Ok(list) => list,
-        Err(error) => {
-            tracing::debug!(error = format!("{error:#}"), "using the cached Composio accounts");
-            c.connections.clone()
+    // The cache serves while it is under a minute old and when Composio can't be reached; an account that is not usable
+    // there is looked up once more, since the app may have been signed in since.
+    let mut read_now = !fresh(&c);
+    let connections = if read_now {
+        match refresh(store).await {
+            Ok(list) => list,
+            Err(error) => {
+                read_now = false;
+                tracing::debug!(error = format!("{error:#}"), "using the cached Composio accounts");
+                c.connections.clone()
+            }
         }
+    } else {
+        c.connections.clone()
     };
-    let account = account(&connections, &toolkit)?;
+    let account = match account(&connections, &toolkit) {
+        Ok(a) => a.clone(),
+        Err(first) if !read_now => match refresh(store).await {
+            Ok(list) => account(&list, &toolkit)?.clone(),
+            Err(_) => return Err(first),
+        },
+        Err(error) => return Err(error),
+    };
+    let account = &account;
+    let result = run_tool(&c, &toolkit, account, name, args).await;
+    if result.is_err() && !read_now {
+        // A failure on the cached account may be its expiry: look again so the next call and the app say so.
+        let _ = refresh(store).await;
+    }
+    result
+}
+
+async fn run_tool(c: &Config, toolkit: &str, account: &Connection, name: &str, args: &Value) -> Result<Value> {
+    let toolkit = toolkit.to_owned();
     match name {
         "search_tools" => {
             let query = args["query"].as_str().unwrap_or_default();
@@ -535,6 +703,7 @@ mod tests {
             toolkit: toolkit.into(),
             name: title_case(toolkit),
             logo: None,
+            label: None,
             status: status.into(),
         }
     }
@@ -566,7 +735,7 @@ mod tests {
     #[test]
     fn stale_refresh_cannot_restore_removed_or_replaced_credentials() {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
-        let old = Config { key: "old-key".into(), user_id: "user".into(), connections: vec![] };
+        let old = Config { key: "old-key".into(), user_id: "user".into(), ..Config::default() };
         save(&store, &old).unwrap();
         super::super::vault::write(&store, SLOT, "").unwrap();
         assert!(save_refresh(&store, &old).is_err());
@@ -606,5 +775,393 @@ mod tests {
         assert!(checked_slug("../auth_configs").is_err());
         assert!(checked_slug("a/b").is_err());
         assert!(checked_slug("").is_err());
+    }
+
+    // MARK: against a fake Composio
+
+    use std::sync::{Arc, Mutex};
+
+    type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+    /// A Composio on loopback: `answer(method, path, body)` gives the status and JSON; every request is kept. Holding it
+    /// holds the one fake that the module-wide base address allows.
+    struct Fake {
+        seen: Seen,
+        _serial: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Fake {
+        async fn start(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static) -> Self {
+            static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let serial = SERIAL.lock().await;
+            let seen: Seen = Arc::default();
+            let log = seen.clone();
+            let answer = Arc::new(answer);
+            let app = axum::Router::new().fallback(
+                move |method: axum::http::Method, uri: axum::http::Uri, body: axum::body::Bytes| {
+                    let (log, answer) = (log.clone(), answer.clone());
+                    async move {
+                        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        let path = uri.path().to_owned();
+                        log.lock().unwrap().push((method.to_string(), path.clone(), body.clone()));
+                        let (status, v) = answer(method.as_str(), &path, &body);
+                        (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(v))
+                    }
+                },
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            *TEST_API.lock().unwrap() = Some(format!("http://{}", listener.local_addr().unwrap()));
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            Fake { seen, _serial: serial }
+        }
+
+        fn count(&self, method: &str, path: &str) -> usize {
+            self.seen.lock().unwrap().iter().filter(|(m, p, _)| m == method && p == path).count()
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            *TEST_API.lock().unwrap() = None;
+        }
+    }
+
+    const KEY: &str = "ak_SECRETKEY";
+
+    fn store_with(connections: Vec<Connection>, refreshed_at: i64) -> Store {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        save(&store, &Config { key: KEY.into(), user_id: "u1".into(), connections, refreshed_at }).unwrap();
+        store
+    }
+
+    fn account_json(id: &str, toolkit: &str, status: &str, created: &str) -> Value {
+        json!({"id": id, "user_id": "u1", "status": status, "created_at": created,
+               "toolkit": {"slug": toolkit, "name": title_case(toolkit)}})
+    }
+
+    #[test]
+    fn an_account_that_is_active_beats_a_newer_unfinished_one() {
+        let list = [conn("new", "gmail", "initiated"), conn("old", "gmail", "active"), conn("s", "slack", "expired")];
+        assert_eq!(preferred(&list, "gmail").unwrap().id, "old");
+        assert_eq!(preferred(&list, "slack").unwrap().id, "s");
+        let list = [conn("a", "gmail", "failed"), conn("b", "gmail", "expired")];
+        assert_eq!(preferred(&list, "gmail").unwrap().id, "a", "none active: the newest");
+        assert!(preferred(&list, "notion").is_none());
+    }
+
+    #[test]
+    fn composios_message_is_passed_on_in_one_short_line_without_the_key() {
+        let body = json!({"error": {"message": "Bad   request\n  for ak_SECRETKEY here"}});
+        assert_eq!(error_message(&body, KEY).unwrap(), "Bad request for *** here");
+        assert_eq!(error_message(&json!({"message": "nope"}), KEY).unwrap(), "nope");
+        assert_eq!(error_message(&json!({"error": "plain"}), KEY).unwrap(), "plain");
+        assert!(error_message(&json!({"x": 1}), KEY).is_none());
+        let long = error_message(&json!({"message": "x".repeat(500)}), KEY).unwrap();
+        assert!(long.chars().count() <= MESSAGE_CAP + 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_says_what_composio_said() {
+        let _fake = Fake::start(|_, _, _| (400, json!({"error": {"message": "Toolkit is disabled"}}))).await;
+        let store = store_with(vec![], 0);
+        let error = connect(&store, "gmail").await.unwrap_err().to_string();
+        assert_eq!(error, "Composio request failed (400 Bad Request): Toolkit is disabled");
+        assert!(!error.contains(KEY));
+    }
+
+    #[tokio::test]
+    async fn the_key_being_refused_keeps_its_own_words() {
+        let _fake = Fake::start(|_, _, _| (401, json!({"error": {"message": "Invalid API key"}}))).await;
+        let store = store_with(vec![], 0);
+        let error = connect(&store, "gmail").await.unwrap_err().to_string();
+        assert_eq!(error, "Composio did not accept the API key. Reconnect in Extensions.");
+    }
+
+    #[tokio::test]
+    async fn an_oauth_app_composio_does_not_manage_says_what_to_do() {
+        let fake = Fake::start(|_, path, _| match path {
+            "/toolkits/zed" => (
+                200,
+                json!({"name": "Zed", "composio_managed_auth_schemes": [], "auth_config_details": [{"mode": "OAUTH2"}]}),
+            ),
+            _ => (200, json!({"items": []})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let error = connect(&store, "zed").await.unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "Composio has no managed sign-in for Zed; set up an auth config for it in the Composio dashboard first."
+        );
+        assert_eq!(fake.count("POST", "/auth_configs"), 0, "nothing was made");
+    }
+
+    #[tokio::test]
+    async fn an_oauth_app_with_a_dashboard_config_uses_it() {
+        let _fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/toolkits/zed") => (
+                200,
+                json!({"name": "Zed", "composio_managed_auth_schemes": [], "auth_config_details": [{"mode": "OAUTH2"}]}),
+            ),
+            ("GET", "/auth_configs") => (200, json!({"items": [{"id": "ac_mine", "status": "ENABLED"}]})),
+            ("POST", "/connected_accounts/link") => (200, json!({"redirect_url": "https://x/y", "connected_account_id": "ca1"})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        assert_eq!(connect(&store, "zed").await.unwrap()["url"], "https://x/y");
+    }
+
+    #[tokio::test]
+    async fn the_form_reuses_the_custom_auth_config_of_the_same_mode() {
+        let fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/auth_configs") => (
+                200,
+                json!({"items": [
+                    {"id": "ac_managed", "is_composio_managed": true, "auth_scheme": "API_KEY", "status": "ENABLED"},
+                    {"id": "ac_oauth", "auth_scheme": "OAUTH2", "status": "ENABLED"},
+                    {"id": "ac_mine", "auth_scheme": "API_KEY", "status": "ENABLED"},
+                ]}),
+            ),
+            ("POST", "/connected_accounts") => (200, json!({"id": "ca1"})),
+            ("GET", "/connected_accounts/ca1") => (200, json!({"status": "INITIATED", "toolkit": {"slug": "acme"}})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let fields = json!({"api_key": "k"}).as_object().unwrap().clone();
+        connect_with_fields(&store, "acme", "api_key", &fields).await.unwrap();
+        assert_eq!(fake.count("POST", "/auth_configs"), 0, "no second config");
+        let seen = fake.seen.lock().unwrap();
+        let made = seen.iter().find(|(m, p, _)| m == "POST" && p == "/connected_accounts").unwrap();
+        assert_eq!(made.2["auth_config"]["id"], "ac_mine");
+    }
+
+    #[tokio::test]
+    async fn the_form_makes_a_config_when_there_is_none() {
+        let fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/auth_configs") => (200, json!({"items": []})),
+            ("POST", "/auth_configs") => (200, json!({"auth_config": {"id": "ac_new"}})),
+            ("POST", "/connected_accounts") => (200, json!({"id": "ca1"})),
+            ("GET", "/connected_accounts/ca1") => (200, json!({"status": "INITIATED", "toolkit": {"slug": "acme"}})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let fields = json!({"api_key": "k"}).as_object().unwrap().clone();
+        connect_with_fields(&store, "acme", "API_KEY", &fields).await.unwrap();
+        assert_eq!(fake.count("POST", "/auth_configs"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_toolkit_list_shows_the_active_account_not_an_abandoned_connect() {
+        let _fake = Fake::start(|_, path, _| match path {
+            "/toolkits" => (200, json!({"items": [{"slug": "gmail", "name": "Gmail"}], "next_cursor": "c2"})),
+            "/connected_accounts" => (
+                200,
+                json!({"items": [
+                    account_json("ca_new", "gmail", "INITIATED", "2026-12-03T10:00:00Z"),
+                    account_json("ca_old", "gmail", "ACTIVE", "2026-12-01T10:00:00Z"),
+                ]}),
+            ),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let v = toolkits(&store, "", "c1").await.unwrap();
+        assert_eq!(v["items"][0]["connection"]["id"], "ca_old");
+        assert_eq!(v["items"][0]["connection"]["status"], "active");
+        assert!(v["items"][0]["needsSignIn"].is_null());
+        assert_eq!(v["nextCursor"], "c2", "the cursor comes back");
+    }
+
+    #[tokio::test]
+    async fn an_expired_app_is_flagged_for_signing_in_again() {
+        let _fake = Fake::start(|_, path, _| match path {
+            "/toolkits" => (200, json!({"items": [{"slug": "gmail", "name": "Gmail"}]})),
+            "/connected_accounts" => {
+                (200, json!({"items": [account_json("ca1", "gmail", "EXPIRED", "2026-12-01T10:00:00Z")]}))
+            }
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let v = toolkits(&store, "", "").await.unwrap();
+        assert_eq!(v["items"][0]["needsSignIn"], true);
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_a_list_does_not_empty_the_cache_or_the_apps() {
+        let _fake = Fake::start(|_, _, _| (200, json!({"unexpected": true}))).await;
+        let store = store_with(vec![conn("c1", "gmail", "active")], 0);
+        assert!(refresh(&store).await.is_err());
+        assert_eq!(connections(&store).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_list_keeps_what_was_cached() {
+        let _fake = Fake::start(|_, _, _| (503, json!({}))).await;
+        let store = store_with(vec![conn("c1", "gmail", "active")], 0);
+        assert!(refresh(&store).await.is_err());
+        assert_eq!(connections(&store).unwrap().len(), 1);
+    }
+
+    fn tool_fake() -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+        |method, path, _| match (method, path) {
+            ("GET", "/connected_accounts") => {
+                (200, json!({"items": [account_json("ca1", "gmail", "ACTIVE", "2026-12-01T10:00:00Z")]}))
+            }
+            ("GET", "/tools/GMAIL_FETCH") => (200, json!({"slug": "GMAIL_FETCH", "toolkit": {"slug": "gmail"}})),
+            ("POST", "/tools/execute/GMAIL_FETCH") => (200, json!({"successful": true, "data": {"n": 1}})),
+            _ => (404, json!({})),
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_calls_inside_a_minute_do_not_ask_composio_for_the_accounts() {
+        let fake = Fake::start(tool_fake()).await;
+        let store = store_with(vec![conn("ca1", "gmail", "active")], crate::store::now_ms());
+        let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
+        for _ in 0..3 {
+            assert_eq!(call(&store, "composio-gmail", "execute", &args).await.unwrap(), json!({"n": 1}));
+        }
+        assert_eq!(fake.count("GET", "/connected_accounts"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_stale_cache_is_read_once_and_then_serves() {
+        let fake = Fake::start(tool_fake()).await;
+        let store = store_with(vec![], 0);
+        let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
+        for _ in 0..3 {
+            call(&store, "composio-gmail", "execute", &args).await.unwrap();
+        }
+        assert_eq!(fake.count("GET", "/connected_accounts"), 1);
+    }
+
+    #[tokio::test]
+    async fn an_app_signed_in_since_the_cache_is_found_by_one_more_read() {
+        let fake = Fake::start(tool_fake()).await;
+        let store = store_with(vec![conn("ca0", "gmail", "expired")], crate::store::now_ms());
+        let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
+        assert_eq!(call(&store, "composio-gmail", "execute", &args).await.unwrap(), json!({"n": 1}));
+        assert_eq!(fake.count("GET", "/connected_accounts"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_status_poll_refreshes_a_stale_cache_only() {
+        let fake = Fake::start(tool_fake()).await;
+        let stale = store_with(vec![], 0);
+        refresh_soon(&stale).await;
+        assert_eq!(fake.count("GET", "/connected_accounts"), 1);
+        refresh_soon(&stale).await;
+        assert_eq!(fake.count("GET", "/connected_accounts"), 1, "now fresh");
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_leaves_exactly_one_account() {
+        let fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/connected_accounts/ca_new") => (200, json!({"status": "ACTIVE", "toolkit": {"slug": "gmail"}})),
+            ("GET", "/connected_accounts") => (
+                200,
+                json!({"items": [
+                    account_json("ca_new", "gmail", "ACTIVE", "2026-12-03T10:00:00Z"),
+                    account_json("ca_old", "gmail", "ACTIVE", "2026-12-01T10:00:00Z"),
+                    account_json("ca_slack", "slack", "ACTIVE", "2026-12-01T10:00:00Z"),
+                ]}),
+            ),
+            ("DELETE", "/connected_accounts/ca_old") => (200, json!({})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        connection(&store, "ca_new").await.unwrap();
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca_old"), 1);
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca_new"), 0);
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca_slack"), 0);
+    }
+
+    #[test]
+    fn a_slot_from_before_these_fields_still_loads() {
+        let raw =
+            r#"{"key":"k","userId":"u","connections":[{"id":"a","toolkit":"gmail","name":"Gmail","status":"active"}]}"#;
+        let c: Config = serde_json::from_str(raw).unwrap();
+        assert_eq!(c.refreshed_at, 0);
+        assert!(c.connections[0].label.is_none());
+        assert!(!fresh(&c));
+    }
+
+    /// kith-auth's grants as a fake: the rows that hold each connector, and the order of what was asked.
+    #[derive(Default)]
+    struct Rows {
+        held: Mutex<Vec<(String, String)>>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[allow(clippy::unused_async_trait_impl)] // the fake rows have nothing to wait for
+    impl super::super::removal::Grants for Rows {
+        async fn holders(&self, connector: &str) -> Result<Vec<String>> {
+            self.calls.lock().unwrap().push(format!("holders {connector}"));
+            Ok(self.held.lock().unwrap().iter().filter(|(_, c)| c == connector).map(|(r, _)| r.clone()).collect())
+        }
+        async fn release(&self, row: &str, connector: &str) -> Result<()> {
+            self.calls.lock().unwrap().push(format!("release {row}"));
+            self.held.lock().unwrap().retain(|(r, c)| !(r == row && c == connector));
+            Ok(())
+        }
+    }
+
+    fn rows(held: &[(&str, &str)]) -> Rows {
+        Rows { held: Mutex::new(held.iter().map(|(r, c)| ((*r).into(), (*c).into())).collect()), ..Rows::default() }
+    }
+
+    #[tokio::test]
+    async fn removing_an_app_takes_it_from_every_row_including_person_and_retired_ones() {
+        let fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/connected_accounts") => {
+                (200, json!({"items": [account_json("ca1", "gmail", "ACTIVE", "2026-12-01T10:00:00Z")]}))
+            }
+            ("DELETE", "/connected_accounts/ca1") => (200, json!({})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let grants = rows(&[
+            ("nova", "composio-gmail"),
+            ("nova@sam", "composio-gmail"),
+            ("retired", "composio-gmail"),
+            ("nova", "composio-slack"),
+        ]);
+        super::super::removal::remove_composio(&store, "gmail", &grants).await.unwrap();
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca1"), 1);
+        assert_eq!(*grants.held.lock().unwrap(), [("nova".to_owned(), "composio-slack".to_owned())]);
+        let calls = grants.calls.lock().unwrap();
+        assert_eq!(calls[0], "holders composio-gmail", "holders are read before anything is deleted");
+    }
+
+    #[tokio::test]
+    async fn a_composio_failure_leaves_every_grant_and_says_so() {
+        let _fake = Fake::start(|method, path, _| match (method, path) {
+            ("GET", "/connected_accounts") => {
+                (200, json!({"items": [account_json("ca1", "gmail", "ACTIVE", "2026-12-01T10:00:00Z")]}))
+            }
+            _ => (500, json!({"message": "upstream down"})),
+        })
+        .await;
+        let store = store_with(vec![], 0);
+        let grants = rows(&[("nova", "composio-gmail")]);
+        let error = super::super::removal::remove_composio(&store, "gmail", &grants).await.unwrap_err().to_string();
+        assert!(error.starts_with("Couldn't disconnect: "), "{error}");
+        assert!(error.contains("upstream down") && error.ends_with("Nothing changed."), "{error}");
+        assert_eq!(grants.held.lock().unwrap().len(), 1);
+        assert!(!grants.calls.lock().unwrap().iter().any(|c| c.starts_with("release")));
+    }
+
+    #[tokio::test]
+    async fn forgetting_the_key_first_takes_every_composio_app_from_its_holders() {
+        let store = store_with(vec![conn("ca1", "gmail", "active"), conn("ca2", "slack", "expired")], 0);
+        let grants = rows(&[("nova@sam", "composio-gmail"), ("kit", "composio-slack"), ("kit", "github")]);
+        super::super::removal::release_composio(&store, &grants).await.unwrap();
+        assert_eq!(*grants.held.lock().unwrap(), [("kit".to_owned(), "github".to_owned())]);
     }
 }

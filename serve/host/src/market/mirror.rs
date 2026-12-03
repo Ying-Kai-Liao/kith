@@ -41,6 +41,11 @@ fn service(c: &Entry) -> Option<Value> {
         // Toolkit slugs have underscores, which `slug` would turn into dashes; kith-auth's service names take them,
         // up to 40 characters.
         let toolkit = c.id.strip_prefix(super::composio::PREFIX)?;
+        // No server for an app that needs signing in again: it would only answer with errors. The grant stays, and the
+        // row's return to signedIn writes the file again.
+        if c.auth != "signedIn" {
+            return None;
+        }
         let ok = !toolkit.is_empty()
             && c.id.len() <= 40
             && toolkit.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-');
@@ -464,9 +469,25 @@ mod tests {
             toolkit: toolkit.into(),
             name: "Gmail".into(),
             logo: Some("https://logos/g.png".into()),
+            label: None,
             status: "active".into(),
         }])
         .remove(0)
+    }
+
+    #[test]
+    fn a_signed_out_composio_app_has_no_server_until_it_is_active_again() {
+        let (dir, target) = setup();
+        let mut gmail = app("gmail");
+        sync(&target, std::slice::from_ref(&gmail)).unwrap();
+        assert!(target.services.join("composio-gmail.json").is_file());
+        gmail.auth = "signedOut".into();
+        sync(&target, std::slice::from_ref(&gmail)).unwrap();
+        assert!(!target.services.join("composio-gmail.json").exists());
+        gmail.auth = "signedIn".into();
+        sync(&target, &[gmail]).unwrap();
+        assert!(target.services.join("composio-gmail.json").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

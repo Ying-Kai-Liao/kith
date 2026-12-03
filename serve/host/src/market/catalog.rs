@@ -71,6 +71,9 @@ pub struct Entry {
     /// The app's logo, for a Composio app (a public URL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// The connected account's email or label, for a Composio app when Composio names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
     /// The connector's keys live in kith-auth (O5 sets it): the host no longer serves their values.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub migrated: bool,
@@ -116,6 +119,7 @@ impl From<&Connector> for Entry {
             update_failed: c.track.update_failed.clone(),
             previous: c.track.previous.as_ref().map(|p| p.version.clone()),
             logo: None,
+            account_label: None,
             migrated: c.migrated,
             launch: super::launch::Launch::of(c),
             migrating: if c.migrated {
@@ -128,8 +132,9 @@ impl From<&Connector> for Entry {
 }
 
 impl Entry {
-    /// A connected Composio app as a connector `composio-<toolkit>`: name, logo and that it is signed in, nothing else.
-    /// The key and the account ids stay in the vault.
+    /// A Composio app as a connector `composio-<toolkit>`: name, logo, the account's label and whether it is signed in
+    /// (`signedOut` when its account expired, failed or never finished), nothing else. The key and the account ids stay
+    /// in the vault.
     fn composio(c: &Connection) -> Self {
         Entry {
             id: format!("{}{}", composio::PREFIX, c.toolkit),
@@ -140,12 +145,13 @@ impl Entry {
             version: None,
             command: None,
             keys: vec![],
-            auth: "signedIn".to_owned(),
+            auth: if c.active() { "signedIn" } else { "signedOut" }.to_owned(),
             available: None,
             updated_at: None,
             update_failed: None,
             previous: None,
             logo: c.logo.clone(),
+            account_label: c.label.clone(),
             migrated: false,
             launch: None,
             migrating: vec![],
@@ -153,10 +159,17 @@ impl Entry {
     }
 }
 
-/// The catalog rows of the connected apps: the active ones, one per toolkit however many accounts it has.
+/// The catalog rows of the apps: one per toolkit however many accounts it has, from its active account or else its newest
+/// (`connections` is newest first). An app whose account isn't active keeps its row, marked signed out, so it can be
+/// reconnected or removed; the mirror offers no server for it until it is active again.
 pub fn composio_entries(connections: &[Connection]) -> Vec<Entry> {
     let mut seen = std::collections::HashSet::new();
-    connections.iter().filter(|c| c.active() && seen.insert(c.toolkit.clone())).map(Entry::composio).collect()
+    connections
+        .iter()
+        .filter(|c| seen.insert(c.toolkit.clone()))
+        .filter_map(|c| composio::preferred(connections, &c.toolkit))
+        .map(Entry::composio)
+        .collect()
 }
 
 impl Entry {
@@ -180,6 +193,9 @@ impl Entry {
             "updateFailed": self.update_failed,
             "previous": self.previous,
             "logo": self.logo,
+            "accountLabel": self.account_label,
+            // A Composio app whose account needs signing in again (also `auth: "signedOut"`); null otherwise.
+            "needsSignIn": (self.kind == COMPOSIO && self.auth == "signedOut").then_some(true),
         })
     }
 }
@@ -347,6 +363,7 @@ pub(crate) mod tests {
             toolkit: "gmail".into(),
             name: "Gmail".into(),
             logo: Some("https://logos/g.png".into()),
+            label: None,
             status: status.into(),
         }
     }
@@ -365,13 +382,18 @@ pub(crate) mod tests {
         let raw = store.kv_read(KEY).unwrap().unwrap();
         assert!(!raw.contains("SECRETACCOUNT") && !raw.contains("ca_other"));
         let ids = |s: &Store| read(s).unwrap().unwrap().into_iter().map(|e| e.id).collect::<Vec<_>>();
-        assert_eq!(ids(&store), ["files", "composio-gmail"], "one row per app, active only");
+        assert_eq!(ids(&store), ["files", "composio-gmail", "composio-slack"], "one row per app");
+        let rows = read(&store).unwrap().unwrap();
+        assert_eq!(rows[1].auth, "signedIn");
+        assert_eq!(rows[2].auth, "signedOut", "an expired app keeps a row, signed out");
+        assert_eq!(rows[2].public()["needsSignIn"], true);
+        assert!(rows[1].public()["needsSignIn"].is_null());
         update_connectors(&store, |all| {
             all.push(connector("b", true));
             Ok(())
         })
         .unwrap();
-        assert_eq!(ids(&store), ["files", "b", "composio-gmail"]);
+        assert_eq!(ids(&store), ["files", "b", "composio-gmail", "composio-slack"]);
         write_composio(&store, vec![]).unwrap();
         assert_eq!(ids(&store), ["files", "b"]);
     }

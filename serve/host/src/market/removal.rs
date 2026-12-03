@@ -111,6 +111,77 @@ pub async fn remove(store: &Store, id: &str, accounts: &impl Accounts) -> Result
     })
 }
 
+/// Who holds a connector and the taking back of one grant row. The real one asks kith-auth; the tests stand in for it.
+pub trait Grants {
+    /// Every grant row that holds `connector`: agents, `agent@person` rows and retired agents' rows (`holders --all`).
+    async fn holders(&self, connector: &str) -> Result<Vec<String>>;
+    /// Takes `connector` from one row. A row that holds nothing is not an error.
+    async fn release(&self, row: &str, connector: &str) -> Result<()>;
+}
+
+impl Grants for AuthCli {
+    async fn holders(&self, connector: &str) -> Result<Vec<String>> {
+        let bin = auth_bin().await?;
+        let out = crate::remote::account::run(&bin, &["holders", connector, "--all", "--json"]).await?;
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&out).context("kith-auth's holders can't be read")?;
+        Ok(rows.iter().filter_map(|r| r["agent"].as_str().map(str::to_owned)).collect())
+    }
+
+    async fn release(&self, row: &str, connector: &str) -> Result<()> {
+        let bin = auth_bin().await?;
+        crate::remote::account::run(&bin, &["disconnect", row, connector, "--json"]).await.map(drop)
+    }
+}
+
+/// Takes `connector` from every row that holds it. The first failure stops it and names the row.
+async fn release_all(grants: &impl Grants, connector: &str) -> Result<()> {
+    let rows = grants.holders(connector).await.map_err(|e| anyhow!("couldn't see who uses {connector}: {e:#}"))?;
+    for row in rows {
+        grants.release(&row, connector).await.map_err(|e| anyhow!("couldn't take {connector} from {row}: {e:#}"))?;
+    }
+    Ok(())
+}
+
+/// Removes the Composio app `composio-<toolkit>` all or nothing as far as the owner can tell. Not [`remove`]: kith-auth
+/// refuses to close a Composio id (`connector_closable`) because the id is deliberately reused when the app is connected
+/// again, so there is no tombstone and no close mark. What keeps an old grant from coming back on a reconnect is that
+/// none is left. The order: (0) read the holders (all rows, `agent@person` and retired agents' too): if kith-auth can't
+/// say, nothing has changed; (1) delete the accounts at Composio: if that fails, nothing has changed and every grant is
+/// still there; (2) take the app from every holder, read again so a connect that landed meanwhile is caught. After (1)
+/// the app has left the catalog and the mirror, so nothing new can connect it; a failure in (2) says to remove it again,
+/// which runs the same steps (a second remove of an app already gone only takes the grants).
+pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants) -> Result<()> {
+    let id = format!("{}{toolkit}", super::composio::PREFIX);
+    grants
+        .holders(&id)
+        .await
+        .map_err(|e| anyhow!("Couldn't disconnect: couldn't see who uses {id}: {e:#}. Nothing changed."))?;
+    if let Err(e) = super::composio::disconnect(store, toolkit).await {
+        return Err(anyhow!("Couldn't disconnect: {e:#}. Nothing changed."));
+    }
+    release_all(grants, &id).await.map_err(|e| anyhow!("Disconnected, but {e:#}. Remove it again to finish."))
+}
+
+/// Takes every Composio app from every row that holds it, before the key goes (`setComposioKey("")`): with no key the
+/// apps vanish, and a new key may bring them back under the same ids. The apps are those the catalog or the cached
+/// accounts name. A failure stops it and the key stays.
+pub async fn release_composio(store: &Store, grants: &impl Grants) -> Result<()> {
+    let mut ids: Vec<String> = super::catalog::entries(store)?
+        .into_iter()
+        .filter(|e| e.kind == super::catalog::COMPOSIO)
+        .map(|e| e.id)
+        .collect();
+    ids.extend(
+        super::composio::connections(store)?.into_iter().map(|c| format!("{}{}", super::composio::PREFIX, c.toolkit)),
+    );
+    ids.sort();
+    ids.dedup();
+    for id in ids {
+        release_all(grants, &id).await?;
+    }
+    Ok(())
+}
+
 /// Steps 1 to 3, each only when the one before it went through.
 async fn take_accounts(accounts: &impl Accounts, id: &str) -> Result<()> {
     accounts.close(id).await.map_err(|e| anyhow!("Kith couldn't close it ({e:#})."))?;
