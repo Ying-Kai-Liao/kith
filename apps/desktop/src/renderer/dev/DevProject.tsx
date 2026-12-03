@@ -1,0 +1,88 @@
+// Dev only: reached through dev/project.tsx under import.meta.env.DEV. Never imported by the app.
+import { receive } from '../../shared/host-contract.gen.ts'
+import { normalizeBot } from '@shared/models'
+import type { BotStore } from '../store/bot-store'
+import { Hairline } from '../components/Controls'
+import { ProjectPageBody, type PageHost, type Who } from '../views/project/ProjectPage'
+import { TopicList, type TopicItem } from '../views/project/TopicList'
+import type { Page, Topic } from '../views/project/model'
+import '../views/project/project.css'
+
+interface KindFile {
+  title: string
+  when: string
+  sections: { id: string; title: string; place: string; empty?: string }[]
+}
+
+const NAMES = ['coder', 'architect', 'devops', 'designer']
+const bots = new Map(NAMES.map((n) => [n, normalizeBot({ id: n, name: n, avatarSource: `crew:${n}` })]))
+const store = { bots } as unknown as BotStore
+const who = (agent: string): Who | undefined => {
+  const bot = bots.get(agent)
+  return bot ? { name: bot.name, face: { kind: 'crew', name: agent }, color: bot.avatarColor } : undefined
+}
+
+const now = Date.now()
+const topic = (id: string, title: string, agents: string[], ago: number, over: Partial<Topic> = {}): Topic =>
+  ({ id, kind: 'thread', title, agents, kaiCount: 1, msgCount: 6, threadCount: 1, stops: [], updatedAt: now - ago, lastLine: 'Merged and the build is green.', ...over }) as Topic
+const TOPICS: Topic[] = [
+  topic('t1', 'Ship 0.1.5', ['architect', 'coder'], 12 * 60_000, { ask: { text: 'Ship tonight or tomorrow?', entryId: 'e', chat: 'coder' } }),
+  topic('t2', 'Share sheet', ['coder'], 3_600_000, { lastLine: 'coder: budget field' }),
+  topic('t3', 'Project page spec', ['designer'], 5 * 3_600_000, { lastLine: 'designer: states' }),
+  topic('t4', 'Extensions catalogue', ['devops'], 30 * 3_600_000),
+  topic('t5', 'Room seat after a rename', ['coder'], 2 * 86_400_000),
+  topic('t6', 'Topic dividers', ['architect'], 2.5 * 86_400_000),
+  topic('t7', 'Old release notes', ['coder'], 9 * 86_400_000),
+  topic('t8', 'Cloud deploy', ['devops'], 12 * 86_400_000),
+]
+const items: TopicItem[] = TOPICS.map((t) => ({ topic: t, store }))
+
+const host = (): PageHost => ({
+  who,
+  blockHost: { resolveAgent: (a) => who(a), onOpen: () => {} },
+  now,
+  openTopic: () => {},
+  openAsk: () => {},
+  allTopics: () => {},
+  reload: () => {},
+})
+
+/** The Release kind's page, filled from its sample; `states` makes one section stale and another fail to refresh. */
+function releasePage(sample: Record<string, unknown[]>, kind: KindFile, states: boolean): Page {
+  return receive('ProjectPage', {
+    project: { id: 'kith', name: 'Kith' },
+    kind: { id: 'kith/release', title: kind.title },
+    when: kind.when,
+    bound: true,
+    rev: 1,
+    agent: 'coder',
+    sections: kind.sections
+      .filter((s) => s.place === 'page')
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        place: 'page',
+        source: 'blocks',
+        state: 'filled',
+        at: now - (states && s.id === 'checks' ? 3 * 3_600_000 : 600_000),
+        freshFor: 3_600_000,
+        failedAt: states && s.id === 'released' ? now - 2 * 3_600_000 : undefined,
+        new: states && s.id === 'changes' ? true : undefined,
+        blocks: (sample[s.id] ?? []).map((b, i) => ({ id: `${s.id}-${i}`, fallback: s.title, ...(b as object) })),
+      })),
+  }) as Page
+}
+
+export function DevProject({ sample, kind }: { sample: Record<string, unknown[]>; kind: KindFile }) {
+  const q = new URLSearchParams(location.search)
+  const page = releasePage(sample, kind, q.has('states'))
+  return (
+    <div style={{ background: 'var(--background)', color: 'var(--kith-ink)', height: '100vh', overflowY: 'auto' }}>
+      <div style={{ maxWidth: 720 + 88, margin: '0 auto' }}>
+        <ProjectPageBody page={page} topics={items} host={host()} asksOpen={false} showAsks={() => {}} />
+        <Hairline />
+        <div className="pj-page"><TopicList items={items} open={() => {}} now={now} /></div>
+      </div>
+    </div>
+  )
+}

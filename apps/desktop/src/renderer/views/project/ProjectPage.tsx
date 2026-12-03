@@ -1,0 +1,130 @@
+import type { CSSProperties, ReactNode } from 'react'
+import { Block } from '../../blocks/Block'
+import { BlockMark } from '../../blocks/BlockIcon'
+import type { BlockHost } from '../../blocks/types'
+import { LiveBot, type Face } from '../../components/Avatar'
+import { Icon } from '../../components/Icon'
+import { pairOf, pairStyle } from '../../components/kith/pair'
+import { asksOf, asOfWord, failedWord, footerLine, pageSections, pageTopics, sectionBlocks, ASKS_SHOWN, topicCount, type Page, type Section, type Topic } from './model'
+import { TopicRow, type TopicItem } from './TopicList'
+
+/** An agent as the page draws it: a face and its colour. */
+export interface Who {
+  name: string
+  face: Face
+  color: string
+}
+
+/** What a page needs from the app: who an agent is, and what a tap does. */
+export interface PageHost {
+  who: (agent: string) => Who | undefined
+  blockHost: Omit<BlockHost, 'place'>
+  now: number
+  openTopic: (item: TopicItem) => void
+  openAsk: (topic: Topic) => void
+  allTopics: () => void
+  reload: () => void
+}
+
+const Face16 = ({ who }: { who: Who }) => <LiveBot face={who.face} color={who.color} size={16} id={who.name} animated={false} />
+
+function SectionView({ section, page, host }: { section: Section; page: Page; host: PageHost }) {
+  const asOf = asOfWord(section, host.now)
+  const failed = failedWord(section, host.now)
+  const blocks = sectionBlocks(section)
+  const filler = page.agent ? host.who(page.agent) : undefined
+  return (
+    <section className="pj-section" aria-label={section.title}>
+      <div className="pj-title-row">
+        <h2 className="pj-title">{section.title}</h2>
+        {section.new ? <span className="pj-new">New</span> : null}
+        {asOf ? (
+          <span className="pj-aside">
+            {filler ? <Face16 who={filler} /> : null}
+            {asOf}
+          </span>
+        ) : null}
+      </div>
+      {blocks.length ? (
+        <div className="pj-blocks">
+          {blocks.map((b, i) => <Block key={`${b.id}-${i}`} block={b} place="page" now={host.now} {...host.blockHost} />)}
+        </div>
+      ) : section.empty ? (
+        <p className="pj-note">{section.empty}</p>
+      ) : null}
+      {failed ? (
+        <button className="pj-failed press" aria-label={`${failed.replace(' · ', ', ')}. Retry.`} onClick={host.reload}>
+          <BlockMark mark="refresh" size={13} />
+          {failed}
+        </button>
+      ) : null}
+    </section>
+  )
+}
+
+/** The project's open questions as the host's Your-turn topics carry them, tinted by the agent; three, then "N more". */
+function WaitingOn({ topics, host, more, showAll }: { topics: Topic[]; host: PageHost; more: boolean; showAll: () => void }) {
+  const asks = asksOf(topics)
+  if (!asks.length) return null
+  const shown = more ? asks : asks.slice(0, ASKS_SHOWN)
+  return (
+    <section className="pj-section" aria-label="Waiting on you">
+      <div className="pj-title-row"><h2 className="pj-title">Waiting on you</h2></div>
+      <div className="pj-asks">
+        {shown.map(({ topic, ask }) => {
+          const who = host.who([...topic.agents].reverse()[0] ?? '')
+          return (
+            <section key={topic.id} className="kc-decision asking pj-ask" style={pairStyle(pairOf(who?.color)) as CSSProperties}>
+              <button className="pj-ask-row press" onClick={() => host.openAsk(topic)}>
+                {who ? <LiveBot face={who.face} color={who.color} size={22} id={who.name} animated={false} /> : null}
+                <span>{ask.text}</span>
+              </button>
+            </section>
+          )
+        })}
+      </div>
+      {asks.length > shown.length ? (
+        <button className="pj-more-asks press" onClick={showAll}>
+          {asks.length - shown.length} more
+          <BlockMark mark="chevron" size={12} />
+        </button>
+      ) : null}
+    </section>
+  )
+}
+
+/** The bound page: Waiting on you, the kind's sections in order, Topics, the footer. The compact bar and the dock are the view's. */
+export function ProjectPageBody({ page, topics, host, asksOpen, showAsks, footer }: {
+  page: Page
+  topics: TopicItem[]
+  host: PageHost
+  asksOpen: boolean
+  showAsks: () => void
+  footer?: ReactNode
+}) {
+  const all = topics.map((i) => i.topic)
+  const byTopic = new Map(topics.map((i) => [i.topic, i]))
+  const owner = page.agent ? host.who(page.agent) : undefined
+  return (
+    <div className="pj-page">
+      <WaitingOn topics={all} host={host} more={asksOpen} showAll={showAsks} />
+      {pageSections(page).map((s) => <SectionView key={s.id} section={s} page={page} host={host} />)}
+      {page.note ? <p className="pj-note">{page.note}</p> : null}
+      <section className="pj-section" aria-label="Topics">
+        <div className="pj-title-row">
+          <h2 className="pj-title">Topics</h2>
+          <button className="pj-aside pj-count press" onClick={host.allTopics}>
+            {topicCount(all.length)}
+            <Icon name="chevron.right" size={11} weight="semibold" />
+          </button>
+        </div>
+        {all.length ? (
+          <div className="pj-topics">{pageTopics(all).map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={host.openTopic} />)}</div>
+        ) : (
+          <p className="pj-note">No topics yet.</p>
+        )}
+      </section>
+      <p className="pj-footer">{footer ?? footerLine(page, owner?.name ?? null)}</p>
+    </div>
+  )
+}

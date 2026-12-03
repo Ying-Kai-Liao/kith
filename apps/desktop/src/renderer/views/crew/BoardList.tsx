@@ -6,8 +6,10 @@ import { isGroup, type Bot } from '@shared/models'
 import { Icon } from '../../components/Icon'
 import { BotAvatar, CountBadge } from '../../components/kith'
 import { sameRef, type BotRef } from '../../store/app-model'
+import { useApp } from '../../store/context'
+import { projectsOf, type ProjectEntry } from '../project/model'
 import type { BotStore } from '../../store/bot-store'
-import { useModel } from '../../lib/observable'
+import { useModel, useModels } from '../../lib/observable'
 import { GuestPromptList } from '../GuestPromptList'
 import { pairOf } from '../../components/kith/pair.ts'
 import { LimitCard } from '../thread/LimitCard'
@@ -57,9 +59,36 @@ export function BoardList({ board, selected, bots, stores, open }: {
           <BoardRow key={h.id} bot={h.bot} title={h.botName} detail={h.note} selected={isSelected(h.target)} onClick={() => open(h.target)} />
         ))}
       </Section>
-      {/* Projects wait for slice 4 (labels as filters); `board.projects` stays for the callers that use it. */}
+      <Projects stores={stores} />
       {empty ? <div className="cs-board-empty">Nothing is waiting on you.</div> : null}
     </div>
+  )
+}
+
+/** How often the Board reads Work again for its Projects. */
+const PROJECTS_MS = 30_000
+
+/** The owner's projects, a row each; one that is bound to a kind reads "Release · 14 of 16 merged". A click opens its page in the main pane. */
+function Projects({ stores }: { stores: BotStore[] }) {
+  const app = useApp()
+  const owned = stores.filter((s) => s.isOwner)
+  useModels(owned)
+  const key = owned.map((s) => s.computer.id).join()
+  useEffect(() => {
+    const read = () => owned.forEach((s) => void s.workProjects.load())
+    read()
+    const timer = setInterval(read, PROJECTS_MS)
+    return () => clearInterval(timer)
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seen = new Set<string>()
+  const projects: ProjectEntry[] = []
+  for (const s of owned) for (const p of projectsOf(s.workProjects.sections)) if (!seen.has(p.id)) projects.push(p), seen.add(p.id)
+  return (
+    <Section title="Projects" count={projects.length} show={projects.length > 0}>
+      {projects.map((p) => (
+        <BoardRow key={p.id} letter={p.name.slice(0, 1).toUpperCase()} title={p.name} detail={p.detail} selected={app.project?.id === p.id} onClick={() => app.openProject({ id: p.id, name: p.name })} />
+      ))}
+    </Section>
   )
 }
 
@@ -131,9 +160,11 @@ function Section({ title, count, show, children }: { title: string; count: numbe
   )
 }
 
-function BoardRow({ bot, icon, title, detail, ink = false, count = 0, selected, onClick }: {
+function BoardRow({ bot, icon, letter, title, detail, ink = false, count = 0, selected, onClick }: {
   bot?: Bot
   icon?: string
+  /** A project's tile: its first character. */
+  letter?: string
   title: string
   detail: string
   ink?: boolean
@@ -143,8 +174,10 @@ function BoardRow({ bot, icon, title, detail, ink = false, count = 0, selected, 
 }) {
   return (
     <button className={`cs-card ${selected ? 'selected' : ''}`} aria-current={selected || undefined} onClick={onClick}>
-      <span className="cs-card-face">
-        {bot ? (
+      <span className={letter ? 'cs-card-face cs-card-tile' : 'cs-card-face'}>
+        {letter ? (
+          letter
+        ) : bot ? (
           <BotAvatar face={isGroup(bot) ? 'group' : (avatarImage(bot) ?? DEFAULT_IMAGE)} color={bot.avatarColor} id={bot.id} size={24} animated={false} />
         ) : (
           <Icon name={icon ?? 'briefcase'} size={15} color="var(--kith-muted)" />
