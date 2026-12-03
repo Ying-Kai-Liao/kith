@@ -22,6 +22,8 @@ struct ProjectPageView: View {
     let offline: Bool
     /// The kind's word, from the answer or from Work while loading.
     let kindTitle: String
+    /// Work knows the project is bound but the computer could not be read: its name, for one line under Topics.
+    var unreachable: String?
     let refresh: () async -> Void
     var onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)?
     @State private var askSheet: AskSheetRequest?
@@ -48,10 +50,13 @@ struct ProjectPageView: View {
                                            context: context, retry: refresh)
                         .transition(.opacity)
                 }
-            } else {
+            } else if unreachable == nil {
                 ProjectPageSkeleton()
             }
             ProjectTopicsSection(projectId: projectId, sources: sources) { link = .allTopics }
+            if let unreachable {
+                Text("Couldn\u{2019}t reach \(unreachable).").font(.footnote).foregroundStyle(Palette.negative)
+            }
             if let page {
                 ProjectPageFooter(text: ProjectPageRules.footer(kind: page.kind.title, agent: ownerName(page.agent), when: page.when))
             }
@@ -64,7 +69,7 @@ struct ProjectPageView: View {
         .refreshable { await refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let composer {
-                ProjectPageDock(composer: composer, project: name, source: source) { chat in open(chat: chat) }
+                ProjectPageDock(composer: composer, project: name, source: source, members: members) { chat in open(chat: chat) }
             }
         }
         .background {
@@ -157,6 +162,6 @@ struct ProjectPageView: View {
             case .person, .file, .unknown:
                 break
             }
-        })
+        }, agentColor: { agent in agent.flatMap { source?.bot($0)?.avatarColor } })
     }
 }

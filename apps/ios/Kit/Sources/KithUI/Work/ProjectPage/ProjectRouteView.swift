@@ -18,6 +18,13 @@ final class ProjectRouteModel {
         loading = false
     }
 
+    /// The name of the computer that could not be read, when every read failed (none answered, none is from before pages).
+    func unreachable(_ sources: [WorkSource]) -> String? {
+        guard !loading, !reads.isEmpty else { return nil }
+        let failed = sources.filter { if case .failed? = reads[$0.id] { true } else { false } }
+        return failed.count == sources.count ? failed.first?.hostName : nil
+    }
+
     /// Each computer's answer in the computers' order: a fresh one, or the last held when it can't be read now (then
     /// `offline`). Before the first round a held answer stands in; a computer from before project pages says nothing.
     func answers(_ projectId: String, sources: [WorkSource]) -> [(computer: ComputerID, page: HostContract.ProjectPage?, offline: Bool)] {
@@ -55,6 +62,10 @@ struct ProjectRouteView: View {
                 if model.loading, let hint {
                     ProjectPageView(projectId: projectId, sources: sources, page: nil, computerId: nil, offline: false,
                                     kindTitle: hint.kind.title, refresh: refresh, onOpenChat: onOpenChat)
+                } else if let hint, let down = model.unreachable(sources) {
+                    // Work says it is bound but no computer can be read and nothing is held: keep the frame, say so.
+                    ProjectPageView(projectId: projectId, sources: sources, page: nil, computerId: nil, offline: false,
+                                    kindTitle: hint.kind.title, unreachable: down, refresh: refresh, onOpenChat: onOpenChat)
                 } else {
                     WorkProjectView(projectId: projectId, sources: sources)
                 }

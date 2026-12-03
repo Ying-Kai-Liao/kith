@@ -7,6 +7,8 @@ struct ProjectPageDock: View {
     let composer: ProjectComposer
     let project: String
     let source: WorkSource?
+    /// The bar's faces, in order: the chips after the target follow them.
+    var members: [String] = []
     let onOpenChat: ((_ chat: String) -> Void)?
     @State private var dictation = HomeDictation()
 
@@ -49,10 +51,12 @@ struct ProjectPageDock: View {
     private var chips: some View {
         let picked = composer.target
         let all = composer.agents
-        let ordered: [ProjectComposer.Agent] = {
-            guard let picked, let i = all.firstIndex(where: { $0.id == picked }) else { return all }
-            return [all[i]] + all.enumerated().filter { $0.offset != i }.map(\.element)
-        }()
+        // `all` is by name; the target first, then whoever the bar shows, in its order, then the rest.
+        func rank(_ agent: ProjectComposer.Agent) -> Int {
+            if agent.id == picked { return -1 }
+            return members.firstIndex(of: agent.id) ?? members.count
+        }
+        let ordered = all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(ordered) { agent in

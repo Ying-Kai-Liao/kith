@@ -90,7 +90,7 @@ struct ProjectTopicsSection: View {
                 WorkItemGrid {
                     ForEach(topics.entries) { entry in
                         if let source = sources.first(where: { $0.id == entry.computerId }) {
-                            WorkRow(entry: entry, source: source, showsHost: sources.count > 1, flush: true)
+                            WorkRow(entry: entry, source: source, showsHost: sources.count > 1, flush: true, showsProject: false)
                         }
                     }
                 }

@@ -34,7 +34,8 @@ enum ProjectAsks {
         let options = (card.question?.options ?? card.card.options).map { Blocks.ChoiceOption(id: $0.id, label: $0.title) }
         guard !options.isEmpty else { return nil }
         let words = card.question?.title ?? card.card.question
-        return Blocks.Block(id: card.id, fallback: words, agent: card.color.isEmpty ? nil : card.color,
+        // The asking agent's id: the face is theirs, and the page resolves the tint from their chat.
+        return Blocks.Block(id: card.id, fallback: words, agent: card.entry?.data.agent ?? card.chat,
                             body: .choice(Blocks.ChoiceBlock(ask: words, options: options)))
     }
 
@@ -96,6 +97,9 @@ struct WaitingOnYouSection: View {
             WorkSource.askSources(sources).first { $0.id == item.card.computerId }?.respond(entry, option)
             if kept[item.id] == nil { keptOrder.append(item.id) }
             kept[item.id] = ProjectAsks.answered(item.block, picked: [option], at: ProjectPageRules.milliseconds(.now))
+        }, agentColor: { agent in
+            guard let agent else { return nil }
+            return sources.lazy.compactMap { $0.bot(agent)?.avatarColor }.first
         })
     }
 }

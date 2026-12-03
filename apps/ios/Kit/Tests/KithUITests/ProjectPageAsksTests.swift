@@ -46,12 +46,11 @@ private func cards(_ asks: [Entry], computer: String = "mac") throws -> [FeedAsk
         #expect(ProjectAsks.items(projectId: "kith", snapshots: [snapshot], cards: queue).isEmpty)
     }
 
-    @Test func theBlockCarriesTheCardsOwnAnswersAndTheAgentsTint() throws {
-        var card = try #require(try cards([permission("p1", chat: "x")]).first)
-        card.color = "kith:coral"
+    @Test func theBlockCarriesTheCardsOwnAnswersAndTheAskingAgentsId() throws {
+        let card = try #require(try cards([permission("p1", chat: "x")]).first)
         let block = try #require(ProjectAsks.block(for: card))
         guard case let .choice(choice) = block.body else { Issue.record("not a choice"); return }
-        #expect(choice.options.map(\.id) == ["yes", "no"] && block.agent == "kith:coral" && block.answered == nil)
+        #expect(choice.options.map(\.id) == ["yes", "no"] && block.agent == "x" && block.answered == nil)
         #expect(ProjectAsks.answered(block, picked: ["yes"], at: 5).answered?.picked == ["yes"])
     }
 

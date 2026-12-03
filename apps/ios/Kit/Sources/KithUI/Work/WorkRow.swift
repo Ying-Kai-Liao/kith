@@ -76,6 +76,8 @@ struct WorkRow: View {
     let showsHost: Bool
     /// The face starts on the page's text edge, and the pressed fill reaches 12 pt past it (the bound project page).
     var flush = false
+    /// False on a project's own pages, where every row would repeat the project's name.
+    var showsProject = true
 
     private var topic: WorkTopic { entry.topic }
     private var lastAgent: String? { topic.agents.last }
@@ -125,8 +127,8 @@ struct WorkRow: View {
         if topic.kind == .pr, !topic.stops.isEmpty {
             return "\(topic.stops.count) PRs · \(topic.merged) merged"
         }
-        return [topic.project?.name ?? "No project", topic.msgCount == 1 ? "1 message" : "\(topic.msgCount) messages"]
-            .joined(separator: " · ")
+        let messages = topic.msgCount == 1 ? "1 message" : "\(topic.msgCount) messages"
+        return showsProject ? [topic.project?.name ?? "No project", messages].joined(separator: " · ") : messages
     }
 
     private var spoken: String { topic.ask?.text ?? plainLine }
