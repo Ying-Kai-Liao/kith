@@ -658,6 +658,11 @@ pub(super) const ROWS: &[Method] = &[
                 "The incarnation (8 to 64 lowercase hex digits, one the core has never seen) these values were written for. When sent, each reference is recorded as `keychain:kith/<profile>@<inc>#VAR`, so the caller wrote the Keychain item under that name. A profile that exists must still be that incarnation, or the call is refused; a new profile takes it. A set that sends none writes the plain reference (incarnation `0`) and is refused for a profile that has one. The answer carries the profile's incarnation as `inc`.",
             ),
             sw(
+                "existing",
+                &["--existing"],
+                "Refuse (nothing is written) when the profile does not exist, instead of making it: the host's add of a key to `<service>/default`, which a Delete of the account may have finished in between. The names `optional` and `addable` of a migrated connector's service file are taken for `<service>/default` without `grant`, as `migrating` is.",
+            ),
+            sw(
                 "dies",
                 &["--dies"],
                 "Answer a refusal of the rules as `{died, why}`, the exit code and line `kith-auth` dies with, instead of an error; nothing is written then.",

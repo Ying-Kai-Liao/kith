@@ -32,6 +32,8 @@ struct World {
     close_on_set: bool,
     /// kith-auth refuses an `unset` (the account is being deleted, the Keychain didn't let go).
     refuse_unset: bool,
+    /// The race: a Delete of the account finishes between the host's look and its `set`.
+    vanish_on_set: bool,
 }
 
 #[derive(Default)]
@@ -116,14 +118,22 @@ impl Ports for Fake {
         Ok(self.view())
     }
 
-    async fn set(&self, profile: &str, body: Zeroizing<Vec<u8>>) -> Result<()> {
+    async fn set(&self, profile: &str, body: Zeroizing<Vec<u8>>, existing: bool) -> Result<()> {
         let values: serde_json::Map<String, Value> = serde_json::from_slice(&body)?;
         let service = profile.split_once('/').map_or(profile, |(s, _)| s).to_owned();
         let names: Vec<&String> = values.keys().collect();
-        self.calls
-            .locked()
-            .push(format!("set {profile} {}", names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(",")));
+        self.calls.locked().push(format!(
+            "set {profile} {}{}",
+            names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(","),
+            if existing { " --existing" } else { "" }
+        ));
         let mut w = self.world.locked();
+        if w.vanish_on_set {
+            w.profiles.remove(profile);
+        }
+        if existing && !w.profiles.contains_key(profile) {
+            bail!("refused: {profile} is gone");
+        }
         if w.close_on_set {
             w.closing_services.insert(service.clone());
         }
@@ -215,6 +225,7 @@ fn files() -> Connector {
         secret_args: Some(vec![2]),
         migrated: false,
         migrated_inc: None,
+        optional_keys: BTreeSet::new(),
         track: crate::market::Track::default(),
     }
 }
@@ -664,10 +675,7 @@ async fn an_edit_of_a_migrated_row_writes_the_account_first_and_a_refused_write_
     edit(json!({"API_KEY": "EDITEDSECRET"})).await.unwrap();
     assert_eq!(fake.stored("files/default", "API_KEY").as_deref(), Some("EDITEDSECRET"));
     assert_eq!(row(&r.hub.store, "files").env["API_KEY"], "EDITEDSECRET");
-    // A key that was empty when the keys moved was never declared: refused, nothing written.
-    let said = edit(json!({"UNSET": "LATE"})).await.unwrap_err();
-    assert!(format!("{said:#}").contains("add the connector again"), "{said:#}");
-    assert_eq!(row(&r.hub.store, "files").env["UNSET"], "");
+    // A key that was empty when the keys moved is added as an optional name, not refused (the O5K tests below).
 }
 
 #[tokio::test]
@@ -754,7 +762,7 @@ async fn an_edit_that_sets_one_key_and_deletes_another_does_both_set_first() {
     .unwrap();
     assert_eq!(
         fake.calls()[before..],
-        ["set files/default API_KEY".to_owned(), "unset files/default OTHER_KEY".to_owned()]
+        ["set files/default API_KEY --existing".to_owned(), "unset files/default OTHER_KEY".to_owned()]
     );
     assert_eq!(fake.stored("files/default", "API_KEY").as_deref(), Some("EDITEDSECRET"));
     assert_eq!(fake.stored("files/default", "OTHER_KEY"), None);
@@ -788,6 +796,201 @@ fn an_update_that_would_need_a_key_the_account_lacks_is_not_applied() {
     assert_eq!(super::super::updates::missing_keys(&files(), &candidate), None);
 }
 
+// MARK: a key that was empty when the keys moved (O5K)
+
+async fn edit_row(r: &Rig, fake: &Arc<Fake>, id: &'static str, fields: Value) -> Result<()> {
+    let (hub, fake, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+    let fields = fields.as_object().unwrap().clone();
+    tokio::task::spawn_blocking(move || super::super::credentials::edit_with(&hub.store, &handle, &*fake, id, &fields))
+        .await
+        .unwrap()
+}
+
+/// The service file lists `UNSET` (empty when the keys moved) as `addable`, which is what lets kith-auth's `set` take it.
+async fn migrated_with_addable() -> (Rig, Arc<Fake>) {
+    let (r, fake) = rig_setup().await;
+    migrate_one(&r.hub.store, &*fake, "files", None).await.unwrap();
+    fake.world.locked().declared.get_mut("files").unwrap().push("UNSET".into());
+    (r, fake)
+}
+
+fn launch_of(store: &crate::store::Store, id: &str) -> Launch {
+    Launch::of(&row(store, id)).unwrap()
+}
+
+#[tokio::test]
+async fn setting_an_empty_key_makes_it_optional_writes_the_account_first_and_never_grows_secrets() {
+    // O5K tests (a), (c) and (j) with the stand-in; the real kith-auth row is kernel/tests/kith-auth-secret-check
+    let (r, fake) = migrated_with_addable().await;
+    let before = launch_of(&r.hub.store, "files");
+    assert_eq!(
+        (before.secrets.as_slice(), before.addable.as_slice()),
+        (&["API_KEY".to_owned(), "ARG_2".to_owned()][..], &["UNSET".to_owned()][..])
+    );
+    let n = fake.calls().len();
+    edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap();
+    assert_eq!(fake.calls()[n..], ["set files/default UNSET --existing".to_owned()]);
+    let c = row(&r.hub.store, "files");
+    assert!(c.optional_keys.contains("UNSET") && c.env["UNSET"] == "LATESECRET");
+    let now = launch_of(&r.hub.store, "files");
+    assert_eq!(now.secrets, before.secrets, "the launch's required names did not grow");
+    assert_eq!(now.optional, ["UNSET"]);
+    assert_eq!(now.addable, Vec::<String>::new());
+    assert_eq!(fake.stored("files/default", "UNSET").as_deref(), Some("LATESECRET"));
+    // (c) the value of an optional key is edited: the account, then the vault, and the key stays optional
+    edit_row(&r, &fake, "files", json!({"UNSET": "LATERSECRET"})).await.unwrap();
+    assert_eq!(fake.calls().last().unwrap(), "set files/default UNSET --existing");
+    assert_eq!(fake.stored("files/default", "UNSET").as_deref(), Some("LATERSECRET"));
+    assert_eq!(row(&r.hub.store, "files").env["UNSET"], "LATERSECRET");
+    assert_eq!(launch_of(&r.hub.store, "files").optional, ["UNSET"]);
+    // an edit of a required key stays required
+    edit_row(&r, &fake, "files", json!({"API_KEY": "EDITEDSECRET"})).await.unwrap();
+    assert!(!row(&r.hub.store, "files").optional_keys.contains("API_KEY"));
+    assert_eq!(launch_of(&r.hub.store, "files").secrets, before.secrets);
+    // (j) names only in what the stand-in logged
+    for call in fake.calls() {
+        assert!(
+            !call.contains("LATESECRET") && !call.contains("LATERSECRET") && !call.contains("EDITEDSECRET"),
+            "{call}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_add_is_refused_without_an_account_and_the_vault_is_left_alone() {
+    // O5K test (b)
+    let (r, fake) = migrated_with_addable().await;
+    let n = fake.calls().len();
+    let untouched = |why: &str| {
+        let c = row(&r.hub.store, "files");
+        assert_eq!(c.env["UNSET"], "", "{why}");
+        assert!(c.optional_keys.is_empty(), "{why}");
+        assert_eq!(c.env["API_KEY"], "ENVSECRET", "{why}");
+    };
+    // the account is not in the core's view
+    let kept = fake.world.locked().profiles.remove("files/default").unwrap();
+    let said = edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap_err();
+    assert!(format!("{said:#}").contains("account is gone; add the connector again"), "{said:#}");
+    assert!(!format!("{said:#}").contains("LATESECRET"));
+    untouched("no account");
+    assert_eq!(fake.calls().len(), n, "no set was tried");
+    // a value edit of a required key is refused the same way
+    edit_row(&r, &fake, "files", json!({"API_KEY": "EDITEDSECRET"})).await.unwrap_err();
+    untouched("no account, a required key");
+    fake.world.locked().profiles.insert("files/default".into(), kept);
+    // the account is being deleted
+    fake.world.locked().closing_profiles.insert("files/default".into());
+    let said = edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap_err();
+    assert!(format!("{said:#}").contains("account is gone"), "{said:#}");
+    untouched("closing");
+    fake.world.locked().closing_profiles.clear();
+    // the account is deleted between the look and the write: kith-auth's `--existing` refuses, and the vault is untouched
+    fake.world.locked().vanish_on_set = true;
+    let said = edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap_err();
+    assert!(!format!("{said:#}").contains("LATESECRET"));
+    assert_eq!(fake.calls().last().unwrap(), "set files/default UNSET --existing");
+    untouched("the account went in between");
+    assert!(!fake.has_profile("files/default"), "and `--existing` did not make it again");
+}
+
+#[tokio::test]
+async fn deleting_an_optional_key_clears_the_vault_first_and_a_lost_removal_or_a_refill_is_safe() {
+    // O5K test (d)
+    let (r, fake) = migrated_with_addable().await;
+    edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap();
+    let n = fake.calls().len();
+    edit_row(&r, &fake, "files", json!({"UNSET": ""})).await.unwrap();
+    assert_eq!(
+        fake.calls()[n..],
+        ["unset files/default UNSET".to_owned()],
+        "an optional key is taken out of the account"
+    );
+    assert_eq!(fake.stored("files/default", "UNSET"), None);
+    let now = launch_of(&r.hub.store, "files");
+    assert!(now.optional.is_empty() && now.addable == ["UNSET"], "the file lists it as addable again");
+    // adding it again: optional again, the required names still as they were
+    edit_row(&r, &fake, "files", json!({"UNSET": "LATESECRET"})).await.unwrap();
+    assert_eq!(launch_of(&r.hub.store, "files").optional, ["UNSET"]);
+    // a failing removal leaves the vault cleared and the item an orphan nothing lists
+    fake.world.locked().refuse_unset = true;
+    edit_row(&r, &fake, "files", json!({"UNSET": ""})).await.unwrap();
+    assert_eq!(row(&r.hub.store, "files").env["UNSET"], "");
+    assert_eq!(launch_of(&r.hub.store, "files").optional, Vec::<String>::new());
+    assert!(fake.stored("files/default", "UNSET").is_some());
+    // a re-add between the two closures: the clean-up is skipped
+    fake.world.locked().refuse_unset = false;
+    let mut c = row(&r.hub.store, "files");
+    c.env.insert("UNSET".into(), "REFILLED".into());
+    save_connectors(&r.hub.store, &[c]).unwrap();
+    let before = fake.calls().len();
+    let (hub, f, handle) = (r.hub.clone(), fake.clone(), tokio::runtime::Handle::current());
+    tokio::task::spawn_blocking(move || {
+        super::super::credentials::finish_deletes(&hub.store, &handle, &*f, "files", &["UNSET".to_owned()])
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(fake.calls().len(), before);
+    // a key that was required and is deleted, then set again, comes back optional: the file never asks for it again
+    edit_row(&r, &fake, "files", json!({"API_KEY": ""})).await.unwrap();
+    assert_eq!(launch_of(&r.hub.store, "files").secrets, ["ARG_2"]);
+    edit_row(&r, &fake, "files", json!({"API_KEY": "BACKSECRET"})).await.unwrap();
+    let now = launch_of(&r.hub.store, "files");
+    assert_eq!(now.secrets, ["ARG_2"]);
+    assert!(now.optional.contains(&"API_KEY".to_owned()));
+}
+
+#[test]
+fn an_update_does_not_fail_because_of_an_optional_name_and_still_fails_for_a_new_required_one() {
+    // O5K test (e)
+    let mut before = migrated(files(), "ab12");
+    before.env.insert("LATE_KEY".into(), "LATESECRET".into());
+    before.optional_keys.insert("LATE_KEY".into());
+    let mut candidate = before.clone();
+    assert_eq!(super::super::updates::missing_keys(&before, &candidate), None, "an optional name is not required");
+    candidate.env.insert("NEW_KEY".into(), "x".into());
+    let why = super::super::updates::missing_keys(&before, &candidate).unwrap();
+    assert!(why.contains("NEW_KEY") && !why.contains("LATE_KEY"), "{why}");
+}
+
+fn keyed_remote() -> Connector {
+    let mut c = hosted();
+    c.headers.insert("X-Api-Key".into(), String::new());
+    c
+}
+
+#[tokio::test]
+async fn a_header_added_after_the_move_is_optional_and_the_host_names_it_apart_from_the_required_ones() {
+    // O5K test (f), the host's part; the proxy's part is in mcp.rs
+    let r = Rig::new().await;
+    save_connectors(&r.hub.store, &[keyed_remote()]).unwrap();
+    let fake = Arc::new(world());
+    migrate_one(&r.hub.store, &*fake, "hosted", None).await.unwrap();
+    fake.world.locked().declared.get_mut("hosted").unwrap().push("HEADER_X_API_KEY".into());
+    edit_row(&r, &fake, "hosted", json!({"X-Api-Key": "LATEHEADER"})).await.unwrap();
+    assert_eq!(fake.calls().last().unwrap(), "set hosted/default HEADER_X_API_KEY --existing");
+    let c = row(&r.hub.store, "hosted");
+    assert!(c.optional_keys.contains("X-Api-Key"));
+    let l = launch_of(&r.hub.store, "hosted");
+    assert_eq!(l.secrets, ["HEADER_AUTHORIZATION"]);
+    assert_eq!(l.optional, ["HEADER_X_API_KEY"]);
+    assert_eq!(l.optional_headers["X-Api-Key"], "HEADER_X_API_KEY");
+    // what the proxy is told: required headers and optional ones apart, no value
+    let p = Pinned(r); // the rig is one per test: pin the view on it, never make a second
+    Pinned::pin(&tables("hosted/default", c.migrated_inc.as_deref()));
+    let target = p.call("connectorTarget", json!({"id": "hosted", "agent": "house"})).await.unwrap();
+    assert_eq!(target["headers"], json!({}));
+    assert_eq!(target["headerEnv"], json!({"Authorization": "HEADER_AUTHORIZATION"}));
+    assert_eq!(target["headerEnvOptional"], json!({"X-Api-Key": "HEADER_X_API_KEY"}));
+    assert!(!target.to_string().contains("LATEHEADER") && !target.to_string().contains("HEADERSECRET"));
+    // the vault fallback still serves every header of the row, the optional one included, to the migrated account only
+    let ask = json!({"id": "hosted", "agent": "house", "vault": true});
+    let served = p.call("connectorTarget", ask.clone()).await.unwrap();
+    assert_eq!(served["headers"]["X-Api-Key"], "LATEHEADER");
+    Pinned::pin(&tables("hosted/work", None));
+    assert!(p.call("connectorTarget", ask).await.is_err());
+}
+
 // MARK: the real kith-auth call, through a stand-in program that records what it is given
 
 #[cfg(unix)]
@@ -809,9 +1012,14 @@ async fn the_copy_puts_values_on_stdin_only_and_a_refusal_says_no_value() {
         ("API_KEY".to_owned(), Item::Value(Zeroizing::new("ENVSECRET".into()))),
         ("OP_KEY".to_owned(), Item::Op("op://vault/item/field".into())),
     ];
-    AuthPorts.set("files/default", stdin_json(&items)).await.unwrap();
+    AuthPorts.set("files/default", stdin_json(&items), false).await.unwrap();
     let argv = std::fs::read_to_string(&log).unwrap();
     assert_eq!(argv.trim(), "set files/default --stdin-json");
+    // a host write after the mark asks for `--existing`, so kith-auth never makes the account
+    std::fs::remove_file(&log).unwrap();
+    std::fs::remove_file(&stdin).unwrap();
+    AuthPorts.set("files/default", stdin_json(&items), true).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "set files/default --stdin-json --existing");
     // the remove names the account and the keys on its argv, never a value
     std::fs::remove_file(&log).unwrap();
     AuthPorts.unset("files/default", &["API_KEY".to_owned(), "OP_KEY".to_owned()]).await.unwrap();
@@ -824,7 +1032,7 @@ async fn the_copy_puts_values_on_stdin_only_and_a_refusal_says_no_value() {
     std::fs::write(&failing, "#!/bin/sh\ncat >/dev/null\necho 'refused ENVSECRET' >&2\nexit 2\n").unwrap();
     std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
     *crate::remote::account::TEST_BIN.lock().unwrap() = Some(failing);
-    let said = AuthPorts.set("files/default", stdin_json(&items)).await.unwrap_err();
+    let said = AuthPorts.set("files/default", stdin_json(&items), false).await.unwrap_err();
     assert!(format!("{said:#}").contains("files/default"));
     no_value_in(&[format!("{said:#}")]);
 }

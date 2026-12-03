@@ -1119,6 +1119,7 @@ async fn a_stdio_start_makes_no_registry_call() {
         secret_args: None,
         migrated: false,
         migrated_inc: None,
+        optional_keys: BTreeSet::new(),
     };
     save_connectors(&r.hub.store, &[c]).unwrap();
     // A lookup now panics; the start must still answer, from the row alone.
@@ -1148,6 +1149,7 @@ async fn a_migrated_connector_is_not_served_its_values_by_the_old_path() {
         secret_args: Some(vec![]),
         migrated: false,
         migrated_inc: None,
+        optional_keys: BTreeSet::new(),
     };
     let (mut stdio, mut remote) = (row("files", true), row("hosted", false));
     stdio.headers.clear();

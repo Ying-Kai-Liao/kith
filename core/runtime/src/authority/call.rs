@@ -1181,6 +1181,7 @@ pub(super) fn write_in(
                 &ops,
                 word(params, "grant"),
                 word(params, "inc"),
+                switch(params, "existing"),
             )
         }
         "people.secretUnset" => {
