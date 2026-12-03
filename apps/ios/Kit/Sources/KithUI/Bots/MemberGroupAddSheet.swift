@@ -50,7 +50,7 @@ struct MemberGroupAddSheet: View {
 
     @ViewBuilder private func trailing(_ row: GroupAddRow) -> some View {
         switch row.trailing {
-        case .none: EmptyView()
+        case .nothing: EmptyView()
         case .inGroup: Text("In group")
         case .working: ProgressView().controlSize(.small)
         case .add:

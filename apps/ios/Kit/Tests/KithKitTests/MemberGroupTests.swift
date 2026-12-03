@@ -143,7 +143,7 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
     let rows = MemberGroupLogic.ownerRows(owner: "Kai", agents: agents)
     #expect(rows.map(\.name) == ["coder"])
     #expect(rows.first?.line == "Kai's · in this group, asks Kai before answering you")
-    #expect(rows.first?.trailing == .none)
+    #expect(rows.first?.trailing == .nothing)
     #expect(MemberGroupLogic.addFooter(owner: "Kai") == "Only agents Kai shared with you. To bring in another of Kai's agents, ask Kai in the chat.")
 }
 

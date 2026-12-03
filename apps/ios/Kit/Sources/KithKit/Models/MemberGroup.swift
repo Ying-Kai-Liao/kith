@@ -33,7 +33,7 @@ public struct GroupNote: Hashable, Sendable {
 public struct GroupAddRow: Hashable, Identifiable, Sendable {
     public enum Trailing: Hashable, Sendable {
         /// The owner's agent: no button.
-        case none
+        case nothing
         case inGroup
         /// She added it here: it can be taken back.
         case remove
@@ -194,7 +194,7 @@ public enum MemberGroupLogic {
     /// The owner's agents in the group that aren't hers: no button.
     public static func ownerRows(owner: String, agents: [GroupAgent]) -> [GroupAddRow] {
         agents.filter { !$0.isMine }.map {
-            GroupAddRow(id: $0.id, name: $0.name, line: "\(InviteeCrew.possessive(owner)) · in this group, asks \(owner) before answering you", trailing: .none)
+            GroupAddRow(id: $0.id, name: $0.name, line: "\(InviteeCrew.possessive(owner)) · in this group, asks \(owner) before answering you", trailing: .nothing)
         }
     }
 
