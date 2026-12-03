@@ -132,12 +132,18 @@ impl Actor {
         } else {
             serde_json::json!({"title": card.data["title"], "options": card.data["options"], "input": card.data["input"]})
         };
-        let data = room_pointer::data_waiting(&card.id, &self.cfg.name, on, card.data["ownerName"].as_str(), &ask);
+        let mut data = room_pointer::data_waiting(&card.id, &self.cfg.name, on, card.data["ownerName"].as_str(), &ask);
+        data["reason"] = "ask".into();
         if self.add(EntryKind::Notice, turn, data).is_none() {
             return;
         }
         if let Some(now) = self.hub.store.entry(&card.id).filter(|c| c.data["status"] != "pending") {
-            room_pointer::card_closed(&self.hub, &card.id, now.data["status"].as_str().unwrap_or("cancelled"));
+            room_pointer::card_closed(
+                &self.hub,
+                &card.id,
+                now.data["status"].as_str().unwrap_or("cancelled"),
+                &now.data,
+            );
         }
     }
 

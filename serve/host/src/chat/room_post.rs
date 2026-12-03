@@ -263,7 +263,19 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
             row.config.members.iter().filter_map(|m| hub.store.bot(m).ok().flatten().filter(|b| !b.deleted)).collect();
         let agents: Vec<&str> = bots.iter().map(|b| b.config.name.as_str()).collect();
         // A reply's author is the bot id: only id and name of each agent leave here, nothing else of the bot.
-        let agent_list: Vec<Value> = bots.iter().map(|b| json!({"id": b.config.id, "name": b.config.name})).collect();
+        // `addedBy: "you"` marks the ones she added herself (hers to take back), never who else added one.
+        let agent_list: Vec<Value> = bots
+            .iter()
+            .map(|b| {
+                let mut a = json!({"id": b.config.id, "name": b.config.name});
+                if super::room_agents::added_by(&hub.store, &row.config.id, &b.config.id)
+                    .is_some_and(|who| held.ids.contains(&who))
+                {
+                    a["addedBy"] = "you".into();
+                }
+                a
+            })
+            .collect();
         // The owner is one person for every room and agent: asked through the Kith agents of the bots until one answers
         // (the hub keeps an answer, never a missing one).
         if owner.is_none() {
@@ -281,6 +293,9 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
         if let Some(Some(name)) = &owner {
             room["ownerName"] = json!(name);
         }
+        let members =
+            super::room_members::listed(hub, &row.config.id, &held, owner.as_ref().and_then(Option::as_deref)).await;
+        room["members"] = json!(members);
         out.push(room);
     }
     out

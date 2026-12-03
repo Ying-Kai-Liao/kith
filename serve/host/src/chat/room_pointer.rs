@@ -31,6 +31,12 @@ pub const SEEN_ROWS_SQL: &str = "(kind IN ('user', 'agent')
                              OR json_extract(h.data, '$.roomInvite') IS NOT NULL)
                         AND json_extract(h.data, '$.status') = 'pending'))))";
 
+/// Why a pointer waits: her @ of an agent she isn't given (`hold`), or an agent's question (`ask`). A proposal to let
+/// someone in says so with its `kind`.
+pub const REASONS: [&str; 2] = ["hold", "ask"];
+/// How a closed pointer's card ended, as a person is told. Only the live event carries it: a read never shows a closed one.
+pub const OUTCOMES: [&str; 4] = ["allowed", "declined", "expired", "closed"];
+
 /// Whether the entry of `kind` with `data` is a pointer.
 pub fn is_pointer(kind: &str, data: &Value) -> bool {
     kind == EntryKind::Notice.as_str() && data["notice"] == NOTICE
@@ -51,6 +57,18 @@ pub fn person_copy(data: &Value, viewer: &str) -> Value {
         if let Some(v) = data.get(k).filter(|v| v.is_string()) {
             out[k] = v.clone();
         }
+    }
+    // Why it waits (`hold`, `ask`) and, once closed, how it ended: fixed words made by the host from the card's state,
+    // never text the owner or an agent wrote. Pointers written before them have neither. What a person who was asked
+    // answered is told only to her; to the rest of the room it is `closed`.
+    if let Some(reason) = data["reason"].as_str().filter(|r| REASONS.contains(r)) {
+        out["reason"] = reason.into();
+    }
+    if state == "closed"
+        && let Some(outcome) = data["outcome"].as_str().filter(|o| OUTCOMES.contains(o))
+    {
+        let private = on != "owner" && on != viewer && matches!(outcome, "allowed" | "declined");
+        out["outcome"] = if private { "closed" } else { outcome }.into();
     }
     if on == viewer && on != "owner" {
         out["card"] = data["card"].clone();
@@ -79,15 +97,36 @@ pub fn data_waiting(card: &str, name: &str, waiting_on: &str, owner_name: Option
     data
 }
 
+/// How the card (entry data `card`) ended, in the few words a person is told: only its status and the option chosen
+/// decide, never any text on it. A hold's or an invite's own options are all of kind `roomAllow`, so they are told by the
+/// id `allow`; an agent's card by `cards::allows`. Anything cut short (turn ended, room changed, revoke, leave, owner
+/// cancel) is `closed`: its status can't tell those apart, and telling them would say that somebody lost access.
+fn outcome_of(card: &Value, status: &str) -> &'static str {
+    match status {
+        "answered" => {
+            let chosen = card["selected"].as_str();
+            let own = card["roomAllow"].is_object() || card["roomInvite"].is_object();
+            if (own && chosen == Some("allow")) || (!own && crate::cards::allows(card, chosen)) {
+                "allowed"
+            } else {
+                "declined"
+            }
+        }
+        "expired" => "expired",
+        _ => "closed",
+    }
+}
+
 /// The card entry `card_entry` (raised by a room turn) has left `pending` with `status`: its pointers close. The
 /// owner's copy keeps how it ended (`ended`); a person is only told `closed`. Idempotent.
-pub fn card_closed(hub: &Hub, card_entry: &str, status: &str) {
+pub fn card_closed(hub: &Hub, card_entry: &str, status: &str, card: &Value) {
     for mut p in hub.store.room_pointers_of(card_entry) {
         if p.data["state"] == "closed" {
             continue;
         }
         p.data["state"] = "closed".into();
         p.data["ended"] = status.into();
+        p.data["outcome"] = outcome_of(card, status).into();
         hub.set_entry(&p.id, &p.data);
     }
 }
@@ -95,7 +134,7 @@ pub fn card_closed(hub: &Hub, card_entry: &str, status: &str) {
 /// The hook of `Hub::set_entry`: `e` was just written; a room turn's card that is no longer `pending` closes its pointers.
 pub fn after_set(hub: &Hub, e: &Entry) {
     if e.kind == EntryKind::Permission.as_str() && e.data["room"].is_string() && e.data["status"] != "pending" {
-        card_closed(hub, &e.id, e.data["status"].as_str().unwrap_or("cancelled"));
+        card_closed(hub, &e.id, e.data["status"].as_str().unwrap_or("cancelled"), &e.data);
     }
 }
 
@@ -112,8 +151,73 @@ pub fn sweep(hub: &Hub) {
                 (e.data["roomAllow"].is_object() || e.data["roomInvite"].is_object()) && e.data["status"] == "pending"
             });
         if !open {
-            let status = hub.store.entry(card).and_then(|e| e.data["status"].as_str().map(str::to_owned));
-            card_closed(hub, card, status.as_deref().filter(|s| *s != "pending").unwrap_or("expired"));
+            let data = hub.store.entry(card).map_or(Value::Null, |e| e.data);
+            let status = data["status"].as_str().filter(|s| *s != "pending").unwrap_or("expired");
+            card_closed(hub, card, status, &data);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closed(on: &str, outcome: &str) -> Value {
+        let mut d = data_waiting("c1", "coder", on, Some("Kai"), &json!({"title": "Deploy /srv/prod?"}));
+        d["reason"] = "ask".into();
+        d["state"] = "closed".into();
+        d["outcome"] = outcome.into();
+        d
+    }
+
+    #[test]
+    fn an_old_pointer_has_neither_reason_nor_outcome() {
+        let old = json!({"notice": NOTICE, "author": "a", "agent": "coder", "state": "closed", "waitingOn": "owner"});
+        let v = person_copy(&old, "sam");
+        assert!(v.get("reason").is_none() && v.get("outcome").is_none(), "{v}");
+        // And one still waiting never says how it ended, whatever is stored on it.
+        let mut waiting = closed("owner", "allowed");
+        waiting["state"] = "waiting".into();
+        assert!(person_copy(&waiting, "sam").get("outcome").is_none());
+    }
+
+    #[test]
+    fn only_fixed_words_leave_and_never_the_asks_text() {
+        let mut d = closed("owner", "allowed");
+        d["reason"] = "rm -rf /srv".into();
+        let v = person_copy(&d, "sam");
+        assert!(v.get("reason").is_none(), "a reason that is not one of ours is dropped: {v}");
+        d["outcome"] = "They no longer have access.".into();
+        assert!(person_copy(&d, "sam").get("outcome").is_none());
+        let text = person_copy(&closed("owner", "declined"), "sam").to_string();
+        assert!(!text.contains("Deploy") && !text.contains("/srv"), "{text}");
+    }
+
+    #[test]
+    fn what_a_person_answered_is_told_to_her_alone() {
+        assert_eq!(person_copy(&closed("sam", "allowed"), "sam")["outcome"], "allowed");
+        assert_eq!(person_copy(&closed("sam", "declined"), "sam")["outcome"], "declined");
+        assert_eq!(person_copy(&closed("sam", "allowed"), "ann")["outcome"], "closed");
+        assert_eq!(person_copy(&closed("sam", "expired"), "ann")["outcome"], "expired");
+        assert_eq!(
+            person_copy(&closed("owner", "allowed"), "ann")["outcome"],
+            "allowed",
+            "the owner's answer is the room's"
+        );
+    }
+
+    #[test]
+    fn an_outcome_comes_from_the_status_and_the_option_alone() {
+        let hold = json!({"roomAllow": {}, "status": "answered", "selected": "allow", "title": "x", "outcome": "no"});
+        assert_eq!(outcome_of(&hold, "answered"), "allowed");
+        let no = json!({"roomInvite": {}, "selected": "notnow"});
+        assert_eq!(outcome_of(&no, "answered"), "declined");
+        let agent = json!({"selected": "ok", "options": [{"optionId": "ok", "kind": "allow_once"}]});
+        assert_eq!(outcome_of(&agent, "answered"), "allowed");
+        // A card of ours whose option merely has the id `allow` is not an allow of an agent's card.
+        let odd = json!({"selected": "allow", "options": [{"optionId": "allow", "kind": "reject_once"}]});
+        assert_eq!(outcome_of(&odd, "answered"), "declined");
+        assert_eq!(outcome_of(&hold, "cancelled"), "closed");
+        assert_eq!(outcome_of(&hold, "expired"), "expired");
     }
 }

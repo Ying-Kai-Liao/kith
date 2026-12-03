@@ -16,6 +16,7 @@ pub mod room_author;
 pub mod room_hold;
 pub mod room_input;
 pub mod room_invite;
+pub mod room_members;
 pub mod room_people;
 pub mod room_pointer;
 pub mod room_post;

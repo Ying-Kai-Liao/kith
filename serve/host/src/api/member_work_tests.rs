@@ -88,6 +88,7 @@ async fn her_work_is_the_topics_of_her_room_from_her_stay_on_and_only_those() {
     assert_eq!(t["line"], "Here is a 30 s cut.");
     assert_eq!(t["open"], json!({"kind": "room", "id": room}));
     assert_eq!(t["updatedAt"], after.created_at);
+    assert_eq!(t["lastLineId"], after.id, "the newest line she is shown, never one from before her stay");
     assert_eq!(t["agents"], json!(["house"]));
     assert!(t.get("waitingOn").is_none());
     let text = v.to_string();
