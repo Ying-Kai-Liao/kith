@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""fill/release: fills the sections of a project page bound to kith/release.
+
+    release --project ID
+
+A deterministic script: it reads the page and the repo, then fills each section through `kith page fill`. It changes
+nothing anywhere else, and it writes no number it did not read. Standard library only.
+
+The pure part is `build(data)`: the blocks of each section from what `gh ... --json` printed. Tests run it with no
+network (kernel/tests/kith-kind-release-check).
+
+Exit: 0 every section filled, 1 a fill was not accepted (the lines say why), 2 usage or the page has no repo,
+3 gh or kith failed.
+"""
+import datetime
+import json
+import subprocess
+import sys
+import unicodedata
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+SHOWN = 12  # What's in it: the newest PRs
+RELEASED = 5  # Released: the newest releases
+TITLE_MAX = 80  # Row.title maxChars
+# The characters kith-blocks refuses anywhere (words::refused_char), as (first, last): lock, key and shield emoji, bidi
+# controls and look-alike ranges. A PR title with one would refuse the whole fill.
+REFUSED = [
+    (0x1F510, 0x1F513), (0x1F5DD, 0x1F5DD), (0x1F6E1, 0x1F6E1), (0x202A, 0x202E), (0x2066, 0x2069),
+    (0x115F, 0x115F), (0x1160, 0x1160), (0x3164, 0x3164), (0xFFA0, 0xFFA0), (0x2061, 0x2064),
+    (0x206A, 0x206F), (0x180E, 0x180E), (0xFFF9, 0xFFFB), (0xE0000, 0xE007F), (0x1D400, 0x1D7FF),
+    (0x2460, 0x24FF), (0x1F130, 0x1F189), (0x1D00, 0x1D2B),
+]
+
+
+def refused(c):
+    n = ord(c)
+    return any(a <= n <= b for a, b in REFUSED)
+
+
+def clean_title(title):
+    """A PR title as a row title: control and refused characters gone, leading emoji and symbols stripped, cut to 79
+    characters and an ellipsis when over 80."""
+    text = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in title if not refused(c))
+    text = " ".join(text.split())
+    # Leading symbols, emoji and their joiners and selectors (the validator refuses a label that starts with one).
+    while text and unicodedata.category(text[0])[0] in "SMCZ":
+        text = text[1:].lstrip()
+    if len(text) > TITLE_MAX:
+        text = text[: TITLE_MAX - 1].rstrip() + "…"
+    return text
+
+
+def day(iso):
+    """'2026-12-03T09:00:00Z' as '3 Dec'."""
+    d = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    return "%d %s" % (d.day, MONTHS[d.month - 1])
+
+
+def published(releases):
+    """Published (not draft) releases, newest first."""
+    live = [r for r in releases if not r.get("isDraft") and r.get("publishedAt")]
+    return sorted(live, key=lambda r: r["publishedAt"], reverse=True)
+
+
+def ci_state(runs):
+    """(word, tone) of the newest run on main."""
+    if not runs:
+        return "Unknown", None
+    run = runs[0]
+    if run.get("status") not in (None, "completed"):
+        return "Running", None
+    if run.get("conclusion") == "success":
+        return "Passing", "good"
+    return "Failing", "bad"
+
+
+def build(data):
+    """The blocks of every section, from the parsed gh output:
+
+    data = {"releases": [...], "merged": [...], "open": [...], "runs": [...], "counts": {tag: PRs}}
+
+    releases: gh release list (tagName, publishedAt, isDraft); merged: PRs merged since the last release (number, title,
+    mergedAt); open: open PRs (number, isDraft); runs: gh run list on main (status, conclusion); counts: PRs merged in
+    each release's window, where known.
+    """
+    releases = published(data["releases"])
+    last = releases[0]["tagName"] if releases else None
+    merged = sorted(data["merged"], key=lambda p: p["mergedAt"], reverse=True)
+    drafts = sum(1 for p in data["open"] if p.get("isDraft"))
+    open_now = len(data["open"]) - drafts
+    total = len(merged) + open_now
+    word, tone = ci_state(data["runs"])
+    out = {}
+
+    progress = {
+        "type": "progress",
+        "label": "Since %s" % last if last else "Last 30 days",
+        "done": len(merged),
+        "total": total,
+        "unit": "PRs",
+    }
+    out["glance"] = [progress] if total else []
+
+    if total:
+        ci = {"label": "Main", "value": {"Passing": "Pass", "Failing": "Fail"}.get(word, word)}
+        if tone:
+            ci["delta"] = "CI passing" if tone == "good" else "CI failing"
+            ci["tone"] = tone
+        out["next"] = [
+            progress,
+            {"type": "metric", "items": [
+                {"label": "Merged", "value": str(len(merged))},
+                {"label": "Open", "value": str(open_now)},
+                ci,
+            ]},
+        ]
+    else:
+        out["next"] = []
+
+    changes = []
+    if merged:
+        rows = []
+        for p in merged[:SHOWN]:
+            title = clean_title(p["title"]) or "PR #%d" % p["number"]
+            icon = "bug" if title.lower().startswith("fix") else "code"
+            # No `open`: it would make the title tappable text, and the validator's card-word check could refuse it.
+            rows.append({"lead": {"kind": "icon", "icon": icon}, "title": title, "trail": "#%d" % p["number"]})
+        changes.append({"type": "rows", "items": rows})
+        if len(merged) > SHOWN:
+            changes.append({"type": "text", "md": "and %d more" % (len(merged) - SHOWN), "style": "note"})
+    out["changes"] = changes
+
+    fact = {"label": "CI on main", "value": word}
+    if tone:
+        fact["tone"] = tone
+    out["checks"] = [{"type": "facts", "items": [
+        fact,
+        {"label": "Latest release", "value": last or "None"},
+        {"label": "Open PRs", "value": str(open_now)},
+        {"label": "Drafts", "value": str(drafts)},
+    ]}]
+
+    rows = []
+    for r in releases[:RELEASED]:
+        row = {"lead": {"kind": "icon", "icon": "package"}, "title": r["tagName"], "trail": day(r["publishedAt"])}
+        n = data.get("counts", {}).get(r["tagName"])
+        if n is not None:
+            row["sub"] = "%d PRs" % n
+        rows.append(row)
+    out["released"] = [{"type": "rows", "items": rows}] if rows else []
+    return out
+
+
+# ---- reading and filling: the only part that runs anything ----
+
+
+def die(msg, code=3):
+    sys.stderr.write("release: %s\n" % msg)
+    sys.exit(code)
+
+
+def run(cmd, stdin=None):
+    try:
+        return subprocess.run(cmd, input=stdin, capture_output=True, text=True, check=False)
+    except OSError as e:
+        die("%s: %s" % (cmd[0], e))
+
+
+def gh_json(args):
+    p = run(["gh"] + args)
+    if p.returncode != 0:
+        die("gh %s failed: %s" % (" ".join(args[:2]), p.stderr.strip()))
+    return json.loads(p.stdout or "[]")
+
+
+def read(repo):
+    releases = gh_json(["release", "list", "-R", repo, "--limit", "20", "--json", "tagName,name,publishedAt,isDraft"])
+    live = published(releases)
+    if live:
+        since = live[0]["publishedAt"]
+    else:
+        since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    merged = gh_json(["pr", "list", "-R", repo, "--state", "merged", "--search", "merged:>=" + since,
+                      "--limit", "100", "--json", "number,title,mergedAt"])
+    open_prs = gh_json(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "number,isDraft"])
+    runs = gh_json(["run", "list", "-R", repo, "--branch", "main", "--limit", "1", "--json", "conclusion,status"])
+    counts = {}
+    for i, r in enumerate(live[:RELEASED]):
+        # The window of a release: from the one before it to its own date.
+        start = live[i + 1]["publishedAt"] if i + 1 < len(live) else None
+        window = "merged:%s..%s" % (start, r["publishedAt"]) if start else "merged:<=" + r["publishedAt"]
+        counts[r["tagName"]] = len(gh_json(["pr", "list", "-R", repo, "--state", "merged", "--search", window,
+                                            "--limit", "100", "--json", "number"]))
+    return {"releases": releases, "merged": merged, "open": open_prs, "runs": runs, "counts": counts}
+
+
+def main(argv):
+    if len(argv) != 3 or argv[1] != "--project" or not argv[2]:
+        sys.stderr.write("usage: release --project ID\n")
+        return 2
+    project = argv[2]
+    p = run(["kith", "page", "show", project, "--json"])
+    if p.returncode != 0:
+        die("kith page show failed: %s" % (p.stderr.strip() or p.stdout.strip()))
+    page = json.loads(p.stdout)
+    repo = (page.get("inputs") or {}).get("repo")
+    if not repo:
+        sys.stderr.write("release: bind with --input repo=owner/name\n")
+        return 2
+    blocks = build(read(repo))
+    failed = 0
+    for section in page.get("sections", []):
+        sid, schema = section.get("id"), section.get("schema")
+        if sid not in blocks or not schema:
+            continue
+        q = run(["kith", "page", "fill", project, sid, "--schema", schema, "--json", "-"], json.dumps(blocks[sid]))
+        said = (q.stdout.strip() or q.stderr.strip()).splitlines()
+        print("%s: %s" % (sid, said[0] if said else ("exit %d" % q.returncode)))
+        for line in said[1:]:
+            print("  " + line)
+        if q.returncode != 0:
+            failed = 1
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

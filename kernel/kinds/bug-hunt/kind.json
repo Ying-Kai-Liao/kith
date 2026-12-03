@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "bug-hunt",
+  "title": "Bug hunt",
+  "when": "each morning",
+  "about": "What is open, what was fixed this week, and whether main is healthy.",
+  "inputs": [
+    {"id": "repo", "label": "GitHub repo", "kind": "text", "required": true, "pattern": "repo", "maxChars": 100},
+    {"id": "label", "label": "Bug label", "kind": "text", "required": false, "maxChars": 50, "default": "bug"}
+  ],
+  "sections": [
+    {
+      "id": "glance", "title": "Bugs", "place": "glance",
+      "blocks": {"types": ["metric"], "max": 1, "narrow": {"MetricBlock.items": {"max": 2}}},
+      "fill": {"agent": "@owner"},
+      "refresh": {"cron": "0 8 * * *"}, "freshFor": "1d", "audience": "owner",
+      "empty": "No bugs counted yet."
+    },
+    {
+      "id": "open", "title": "Open bugs", "place": "page",
+      "blocks": {"types": ["rows"], "max": 1, "narrow": {"RowsBlock.items": {"max": 12}}},
+      "fill": {"agent": "@owner"},
+      "refresh": {"cron": "0 8 * * *"}, "freshFor": "1d", "audience": "owner",
+      "empty": "No open bugs."
+    },
+    {
+      "id": "fixed", "title": "Fixed this week", "place": "page",
+      "blocks": {"types": ["rows"], "max": 1, "narrow": {"RowsBlock.items": {"max": 8}}},
+      "fill": {"agent": "@owner"},
+      "refresh": {"cron": "0 8 * * *"}, "freshFor": "1d", "audience": "owner",
+      "empty": "Nothing fixed this week."
+    },
+    {
+      "id": "checks", "title": "Checks", "place": "page",
+      "blocks": {"types": ["facts"], "max": 1},
+      "fill": {"agent": "@owner"},
+      "refresh": {"cron": "0 8 * * *"}, "freshFor": "1d", "audience": "owner"
+    }
+  ]
+}

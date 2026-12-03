@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# kith-kind-release-check — the pure part of kernel/kinds/release/fill/release: the blocks it builds from parsed gh JSON,
+# with no network and no gh. Also that the script is executable and that its blocks are what the kind's rules accept
+# (the Rust side checks the same samples: core/kernel/src/kinds/tests.rs).
+#
+#   kernel/tests/kith-kind-release-check     a second; exits 1 when one check fails
+set -uo pipefail
+
+KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
+FILL=$KERNEL/kinds/release/fill/release
+
+[ -x "$FILL" ] || { echo "FAIL fill/release is not executable"; exit 1; }
+command -v python3 >/dev/null || { echo "FAIL no python3"; exit 1; }
+
+FILL="$FILL" exec python3 -I - <<'EOF'
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import unittest
+
+loader = importlib.machinery.SourceFileLoader("release_fill", os.environ["FILL"])
+spec = importlib.util.spec_from_loader("release_fill", loader)
+fill = importlib.util.module_from_spec(spec)
+loader.exec_module(fill)
+
+
+def pr(n, title, at="2026-12-03T10:00:00Z"):
+    return {"number": n, "title": title, "mergedAt": at}
+
+
+def data(**kw):
+    d = {
+        "releases": [
+            {"tagName": "0.1.3", "publishedAt": "2026-11-11T09:00:00Z", "isDraft": False},
+            {"tagName": "0.1.4", "publishedAt": "2026-11-25T09:00:00Z", "isDraft": False},
+            {"tagName": "0.1.5", "publishedAt": "2026-12-09T09:00:00Z", "isDraft": True},
+        ],
+        "merged": [pr(1, "Add a thing"), pr(2, "Fix a crash", "2026-12-02T10:00:00Z")],
+        "open": [{"number": 3, "isDraft": False}, {"number": 4, "isDraft": True}],
+        "runs": [{"status": "completed", "conclusion": "success"}],
+        "counts": {"0.1.4": 22, "0.1.3": 17},
+    }
+    d.update(kw)
+    return d
+
+
+class Build(unittest.TestCase):
+    def test_every_section_is_there(self):
+        self.assertEqual(sorted(fill.build(data())), ["changes", "checks", "glance", "next", "released"])
+
+    def test_progress_counts_merged_over_merged_plus_open_non_draft(self):
+        out = fill.build(data())
+        self.assertEqual(out["glance"], [{"type": "progress", "label": "Since 0.1.4", "done": 2, "total": 3, "unit": "PRs"}])
+        self.assertEqual(out["next"][0], out["glance"][0])
+
+    def test_main_is_a_word_with_a_toned_delta(self):
+        metric = fill.build(data())["next"][1]["items"]
+        self.assertEqual([m["label"] for m in metric], ["Merged", "Open", "Main"])
+        self.assertEqual(metric[2], {"label": "Main", "value": "Pass", "delta": "CI passing", "tone": "good"})
+        bad = fill.build(data(runs=[{"status": "completed", "conclusion": "failure"}]))["next"][1]["items"][2]
+        self.assertEqual((bad["value"], bad["delta"], bad["tone"]), ("Fail", "CI failing", "bad"))
+        running = fill.build(data(runs=[{"status": "in_progress", "conclusion": ""}]))["next"][1]["items"][2]
+        self.assertEqual(running, {"label": "Main", "value": "Running"})  # a tone needs a word to colour
+
+    def test_nothing_merged_and_nothing_open_fills_empty(self):
+        out = fill.build(data(merged=[], open=[]))
+        self.assertEqual((out["glance"], out["next"], out["changes"]), ([], [], []))
+        self.assertEqual(len(out["checks"]), 1)
+
+    def test_no_release_looks_back_30_days(self):
+        out = fill.build(data(releases=[]))
+        self.assertEqual(out["glance"][0]["label"], "Last 30 days")
+        self.assertEqual(out["released"], [])
+        self.assertEqual(out["checks"][0]["items"][1], {"label": "Latest release", "value": "None"})
+
+    def test_changes_are_newest_first_with_icons_and_no_open(self):
+        rows = fill.build(data())["changes"][0]["items"]
+        self.assertEqual([r["trail"] for r in rows], ["#1", "#2"])
+        self.assertEqual([r["lead"]["icon"] for r in rows], ["code", "bug"])
+        self.assertTrue(all("open" not in r for r in rows))
+
+    def test_past_12_prs_a_note_says_how_many_more(self):
+        many = [pr(n, "Change %d" % n, "2026-12-03T%02d:00:00Z" % (n % 24)) for n in range(1, 16)]
+        changes = fill.build(data(merged=many))["changes"]
+        self.assertEqual(len(changes[0]["items"]), 12)
+        self.assertEqual(changes[1], {"type": "text", "md": "and 3 more", "style": "note"})
+
+    def test_titles_are_cleaned_and_cut(self):
+        self.assertEqual(fill.clean_title("\U0001F680 Ship it\n now"), "Ship it now")
+        self.assertEqual(fill.clean_title("✨️  Sparkle"), "Sparkle")
+        self.assertEqual(fill.clean_title("a\x00b"), "a b")
+        self.assertNotIn("‮", fill.clean_title("a‮b"))
+        self.assertNotIn("\U0001F510", fill.clean_title("secure \U0001F510 mode"))
+        long = fill.clean_title("x" * 200)
+        self.assertEqual((len(long), long[-1]), (80, "…"))
+        self.assertEqual(fill.clean_title("fix: keep (parens)"), "fix: keep (parens)")
+
+    def test_checks_and_released(self):
+        out = fill.build(data())
+        facts = {f["label"]: f for f in out["checks"][0]["items"]}
+        self.assertEqual(facts["CI on main"], {"label": "CI on main", "value": "Passing", "tone": "good"})
+        self.assertEqual((facts["Open PRs"]["value"], facts["Drafts"]["value"], facts["Latest release"]["value"]), ("1", "1", "0.1.4"))
+        rows = out["released"][0]["items"]
+        self.assertEqual([r["title"] for r in rows], ["0.1.4", "0.1.3"])  # the draft is not released
+        self.assertEqual(rows[0], {"lead": {"kind": "icon", "icon": "package"}, "title": "0.1.4", "trail": "25 Nov", "sub": "22 PRs"})
+
+    def test_a_release_with_no_count_has_no_sub(self):
+        rows = fill.build(data(counts={}))["released"][0]["items"]
+        self.assertTrue(all("sub" not in r for r in rows))
+
+    def test_blocks_are_json(self):
+        json.dumps(fill.build(data()))
+
+
+if __name__ == "__main__":
+    result = unittest.main(argv=["kith-kind-release-check"], exit=False, verbosity=1).result
+    sys.exit(0 if result.wasSuccessful() else 1)
+EOF
