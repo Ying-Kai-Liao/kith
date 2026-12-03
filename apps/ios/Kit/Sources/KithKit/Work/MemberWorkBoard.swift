@@ -1,6 +1,13 @@
 import Foundation
 
 /// One row of an invited person's Work: a topic of one source, as the designer's spec words it.
+public struct MemberWorkLine: Hashable, Sendable {
+    public var lead: String
+    public var middle: String
+    public var tail: String
+    public var text: String { lead + middle + tail }
+}
+
 public struct MemberWorkRow: Identifiable, Hashable, Sendable {
     public var id: String
     public var computerId: ComputerID
@@ -13,6 +20,8 @@ public struct MemberWorkRow: Identifiable, Hashable, Sendable {
     public var yourCall: Bool
     /// The line under the title, without the dot.
     public var line: String
+    /// The same line in parts.
+    public var parts: MemberWorkLine
 }
 
 /// One owner's computer she joined: its rows, or the word that it could not be reached.
@@ -54,15 +63,21 @@ public enum MemberWorkBoard {
         open.kind == "chat" ? "Your chat with \(owner)" : (roomNames[open.id] ?? "A group")
     }
 
-    /// "<source> · <last shown line>"; her call adds ": your call" to the line, the owner's ends with "Waiting on <owner>".
-    public static func line(_ topic: HostContract.MemberWorkTopic, source: String, owner: String) -> String {
+    /// The line under the title in three parts, so a view can cut the middle and never the end: "<source> · " leads,
+    /// then the topic's last shown line (empty when the owner has the call), then ": your call" or "Waiting on <owner>".
+    public static func lineParts(_ topic: HostContract.MemberWorkTopic, source: String, owner: String) -> MemberWorkLine {
         var text = topic.line.trimmingCharacters(in: .whitespacesAndNewlines)
         while let last = text.last, ".:!".contains(last) { text.removeLast() }
         switch topic.waitingOn {
-        case "you": return "\(source) \u{00B7} \(text.isEmpty ? "Your call" : "\(text): your call")"
-        case "owner": return [source, text, "Waiting on \(topic.ownerName ?? owner)"].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-        default: return [source, text].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        case "you": return MemberWorkLine(lead: "\(source) \u{00B7} ", middle: text, tail: text.isEmpty ? "Your call" : ": your call")
+        case "owner": return MemberWorkLine(lead: "\(source) \u{00B7} ", middle: "", tail: "Waiting on \(topic.ownerName ?? owner)")
+        default: return MemberWorkLine(lead: text.isEmpty ? source : "\(source) \u{00B7} ", middle: text, tail: "")
         }
+    }
+
+    /// "<source> · <state or last shown line>": her call is "<line>: your call", the owner's is "Waiting on <owner>".
+    public static func line(_ topic: HostContract.MemberWorkTopic, source: String, owner: String) -> String {
+        lineParts(topic, source: source, owner: owner).text
     }
 
     /// Her call first, then the newest.
@@ -82,7 +97,8 @@ public enum MemberWorkBoard {
                 let source = sourceName(topic.open, owner: input.owner, roomNames: input.roomNames)
                 return MemberWorkRow(id: "\(input.computerId)/\(topic.open.kind)/\(topic.id)", computerId: input.computerId, topic: topic,
                                      source: source, agent: topic.agents.last, yourCall: topic.waitingOn == "you",
-                                     line: line(topic, source: source, owner: input.owner))
+                                     line: line(topic, source: source, owner: input.owner),
+                                     parts: lineParts(topic, source: source, owner: input.owner))
             }
             return MemberWorkSection(id: input.computerId, owner: input.owner, rows: rows, unreachable: input.unreachable && rows.isEmpty)
         }

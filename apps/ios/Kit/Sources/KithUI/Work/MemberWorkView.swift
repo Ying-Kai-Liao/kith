@@ -119,12 +119,17 @@ struct MemberWorkRowView: View {
                     Text(row.topic.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                     HStack(spacing: 6) {
                         if row.yourCall { Circle().fill(Palette.danger).frame(width: 7, height: 7) }
-                        Text(row.line).lineLimit(1)
+                        HStack(spacing: 0) {
+                            Text(row.parts.lead).lineLimit(1).layoutPriority(1)
+                            // The topic's line gives way first; the lead and the ": your call" tail stay whole.
+                            if !row.parts.middle.isEmpty { Text(row.parts.middle).lineLimit(1).truncationMode(.middle) }
+                            Text(row.parts.tail).lineLimit(1).layoutPriority(2)
+                        }
                     }
                     .font(.subheadline).foregroundStyle(Palette.secondary)
                 }
-                Spacer(minLength: 8)
-                Text(time).font(.caption).foregroundStyle(Palette.tertiary).frame(width: 60, alignment: .trailing)
+                Spacer(minLength: 4)
+                Text(time).font(.caption).foregroundStyle(Palette.tertiary).fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

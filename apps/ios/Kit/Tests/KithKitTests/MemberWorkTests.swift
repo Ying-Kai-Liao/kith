@@ -17,7 +17,7 @@ struct MemberWorkTests {
 
     @Test func ownersCallEndsWithWaitingOnThem() {
         let t = topic("a", line: "Report fix is merged.", waiting: "owner")
-        #expect(MemberWorkBoard.line(t, source: "5 Dec demo", owner: "Kai") == "5 Dec demo \u{00B7} Report fix is merged \u{00B7} Waiting on Kai")
+        #expect(MemberWorkBoard.line(t, source: "5 Dec demo", owner: "Kai") == "5 Dec demo \u{00B7} Waiting on Kai")
     }
 
     @Test func plainTopicIsSourceAndLine() {
@@ -61,6 +61,13 @@ struct MemberWorkTests {
     @Test func unreachableOnlyShowsWhenThereAreNoRows() {
         let s = MemberWorkBoard.sections([MemberWorkInput(computerId: "mac", owner: "Kai", topics: [topic("a")], roomNames: [:], unreachable: true)])
         #expect(!s[0].unreachable)
+    }
+
+    @Test func partsKeepTheTailApartFromTheCuttableMiddle() {
+        let you = MemberWorkBoard.lineParts(topic("a", line: "Subtitles.", waiting: "you"), source: "5 Dec demo", owner: "Kai")
+        #expect(you.middle == "Subtitles" && you.tail == ": your call")
+        let owner = MemberWorkBoard.lineParts(topic("a", line: "Report fix is merged.", waiting: "owner"), source: "5 Dec demo", owner: "Kai")
+        #expect(owner.middle.isEmpty && owner.tail == "Waiting on Kai")
     }
 
     @Test func footerNamesTheOwner() {
