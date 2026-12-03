@@ -695,6 +695,7 @@ fn nothing_to_check(m: &str) -> bool {
             | "leaveRoom"
             | "addRoomAgent"
             | "removeRoomAgent"
+            | "proposeRoomInvite"
             // Reads of their own rows, each judged inside by the live grant and seat (`api/member_reads.rs`).
             | "memberFeed"
             | "agentCard"
@@ -1573,6 +1574,7 @@ fn a_bot_guest_may_call_only_its_short_list() {
         "leaveRoom",
         "addRoomAgent",
         "removeRoomAgent",
+        "proposeRoomInvite",
         "createBot",
         "newKithAgent",
         "exportHostBot",

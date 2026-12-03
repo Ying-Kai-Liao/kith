@@ -89,6 +89,7 @@ extension AccountStore {
             posts: [post("m1", "video", "The 30 s LinkedIn cut is ready", "It ends on the dashboard, then the report download.", minutes: 3),
                     post("m2", "coder", "PDF export is on demo", "HR → Reports → Download PDF.", minutes: 40)].compactMap { $0 },
             asks: [decode(feedAsk) as Entry?].compactMap { $0 })
+        if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
         store.connection = .online
         store.caughtUp = true
     }

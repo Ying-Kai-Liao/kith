@@ -291,23 +291,26 @@ public enum MemberRoomLogic {
 
     public static func closedLine(room: String) -> String { "You're no longer in \(room)." }
 
+    /// Whether `text` @-mentions `agent` as a whole word ("@planner" but not "@planners" or "me@planner").
+    public static func mentions(_ text: String, agent: String) -> Bool {
+        let text = text.lowercased()
+        let tag = "@" + agent.lowercased()
+        var from = text.startIndex
+        while let r = text.range(of: tag, range: from..<text.endIndex) {
+            let before = r.lowerBound == text.startIndex || text[text.index(before: r.lowerBound)].isWhitespace
+            let after = r.upperBound == text.endIndex || !(text[r.upperBound].isLetter || text[r.upperBound].isNumber || text[r.upperBound] == "-")
+            if before && after { return true }
+            from = r.upperBound
+        }
+        return false
+    }
+
     /// "Asked planner" under the person's newest message that @'d an agent, until an agent reply lands after it.
     public static func askedLine(entries: [Entry], agents: [String]) -> String? {
         for e in entries.reversed() {
             if e.kind == "agent" { return nil }
             guard e.kind == "user" else { continue }
-            let text = (e.data.text ?? "").lowercased()
-            let asked = agents.filter { agent in
-                let tag = "@" + agent.lowercased()
-                var from = text.startIndex
-                while let r = text.range(of: tag, range: from..<text.endIndex) {
-                    let before = r.lowerBound == text.startIndex || text[text.index(before: r.lowerBound)].isWhitespace
-                    let after = r.upperBound == text.endIndex || !(text[r.upperBound].isLetter || text[r.upperBound].isNumber || text[r.upperBound] == "-")
-                    if before && after { return true }
-                    from = r.upperBound
-                }
-                return false
-            }
+            let asked = agents.filter { mentions(e.data.text ?? "", agent: $0) }
             return asked.isEmpty ? nil : "Asked \(RoomPeopleLogic.joined(asked))"
         }
         return nil

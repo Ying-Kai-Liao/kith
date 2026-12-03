@@ -524,6 +524,10 @@
       "doc": "Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so).",
       "fields": { "changed": "bool" }
     },
+    "RoomInviteProposed": {
+      "doc": "A proposal to let someone into a room is waiting for the owner (repeat: the same name was already waiting, so this joined it). It never says whether the owner knows the name.",
+      "fields": { "proposed": "bool", "repeat": "bool" }
+    },
     "RoomAgentGroup": {
       "doc": "What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do).",
       "fields": { "agent": "string", "value": "string" }
@@ -1294,6 +1298,12 @@
       "who": ["member"],
       "params": { "room": "string", "agent": "string" },
       "result": "RoomAgentChange"
+    },
+    "proposeRoomInvite": {
+      "doc": "Member: asks the owner to let someone into a room they sit in and were given an agent of. It only writes ONE card for the owner (Let them in / Not now) and a waiting-on-the-owner pointer in the room; a repeat of the same name in the room joins the open card; at most 5 are open per person. Only the owner's answer creates an invite (for that room only, the proposer's agents of the room as guest), so a member can never invite or grant. Closed when they leave or are revoked. Member method because the room's own people are the ones who know whom to ask for.",
+      "who": ["member"],
+      "params": { "room": "string", "name": "string", "contact": "string?" },
+      "result": "RoomInviteProposed"
     },
     "roomAgentGroups": {
       "doc": "Rooms with people: reads an agent's group setting (keep or drop), or sets it when value is given. Owner only.",
