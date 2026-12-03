@@ -81,7 +81,8 @@ public struct PageRow<Picture: View>: View {
         HStack(spacing: 14) {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                // A title is never cut: it wraps to a second line before it truncates.
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(2)
                 if fitted {
                     FittedSubtitle(description: subtitle)
                 } else if !subtitle.isEmpty {
@@ -122,7 +123,7 @@ public struct PageRow<Picture: View>: View {
             Text(text).font(.caption).foregroundStyle(Palette.tertiary).lineLimit(1).frame(minWidth: 60, alignment: .trailing)
         case .chevron:
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-                .frame(width: 60, alignment: .trailing)
+                .frame(width: 28, alignment: .trailing)
         }
     }
 }
