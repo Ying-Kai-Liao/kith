@@ -17,7 +17,8 @@ extension BotStore {
     /// The client once the link is up. A reconnect in progress is waited out (headers show it,
     /// see `shownConnection`), and an unreachable computer gets one fresh attempt first. A computer
     /// that is off or refusing this device throws at once; so does a reconnect that outlasts `deadline`.
-    func ready(until deadline: ContinuousClock.Instant = .now + BotStore.actionPatience) async throws -> HostClient {
+    func ready(until deadline: ContinuousClock.Instant? = nil) async throws -> HostClient {
+        let deadline = deadline ?? .now + actionPatienceDuration
         var counted = false
         var retried = false
         defer { if counted { Motion.animate { waiting -= 1 } } }
@@ -47,7 +48,7 @@ extension BotStore {
     /// Runs `op` once the link is up. With `replay`, only for calls the computer can safely get
     /// twice, a call the link dropped under is tried again after the reconnect.
     func withLink<T>(replay: Bool = false, _ op: @MainActor (HostClient) async throws -> T) async throws -> T {
-        let deadline = ContinuousClock.now + Self.actionPatience
+        let deadline = ContinuousClock.now + actionPatienceDuration
         while true {
             let client = try await ready(until: deadline)
             do {
@@ -318,7 +319,7 @@ extension BotStore {
             // Opening a cached conversation can race the foreground reconnect.
             // This background acknowledgement must never interrupt the conversation.
             if live == nil {
-                try? await Task.sleep(for: Self.initialConnectionGrace)
+                try? await Task.sleep(for: initialGraceDuration)
             }
             guard !Task.isCancelled, isActive, let client = live else { return }
             do {

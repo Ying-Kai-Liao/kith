@@ -727,7 +727,7 @@ def run_all(cases, prefixes, intended, jobs=4, keep=False, out=sys.stdout):
             print(f'ok    {name}' + (f'  ({n} intended difference(s))' if n else ''), file=out)
     ran = [c['name'] for c in cases]
     stale = [e for i, e in enumerate(intended)
-             if i not in used and (WITH_DAEMON or not e.get('daemon_only')) and any(fnmatch.fnmatchcase(n, e['case']) for n in ran)]
+             if i not in used and (WITH_DAEMON or not e.get('daemon_only')) and (RUST_BIN or not e.get('rust_only')) and any(fnmatch.fnmatchcase(n, e['case']) for n in ran)]
     for e in stale:
         print(f'STALE intended difference no longer occurs: case {e["case"]!r} facet {e["facet"]!r} ({e["why"]})', file=out)
     for st in summary.values():
@@ -797,7 +797,9 @@ def main(argv=None):
     default = [str(KERNEL / 'bin' / 'kith')]
     prefixes = {'default': {'old': default, 'new': default},
                 'old': shlex.split(a.old) if a.old else None, 'new': shlex.split(a.new) if a.new else None}
-    intended = [] if GOLDEN else load_intended(a.intended)   # a frozen record has no two sides to differ: any difference fails
+    # a frozen record has no two sides to differ: any difference fails, except an entry that says it holds against the record too
+    # ("golden": true: the record is the Python side, so a difference only the Rust side has is the same difference)
+    intended = [e for e in load_intended(a.intended) if e.get('golden')] if GOLDEN else load_intended(a.intended)
     if WITH_CORE:
         if not RUST_BIN:
             raise SystemExit('--core needs the Rust program: pass --rust (and --bin)')

@@ -1,0 +1,90 @@
+/* The owner's project page in the main pane (docs/design/DESIGN.md, Blocks; the designer's p2 spec): a 720 column,
+   gutter 44, sections 28 apart, the block tokens of blocks.css. */
+.pj-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+.pj-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 18px 0 24px;
+  border-bottom: 1px solid var(--kith-line);
+}
+.pj-bar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pj-bar-text b { font: 600 calc(15px * var(--scale)) / 1.2 var(--font-ui); color: var(--kith-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-bar-text small { display: flex; align-items: center; gap: 6px; font: 400 calc(12px * var(--scale)) / 1.2 var(--font-ui); color: var(--kith-muted); }
+.pj-faces { display: inline-flex; }
+.pj-faces > span { display: inline-flex; width: 16px; height: 16px; }
+.pj-faces > span + span { margin-left: -4px; }
+.pj-menu { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: var(--kith-muted); }
+.pj-menu:hover { background: var(--kith-panel); }
+
+.pj-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.pj-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 44px calc(100px + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  box-sizing: content-box;
+}
+.pj-section { display: flex; flex-direction: column; gap: 12px; }
+.pj-title-row { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
+.pj-title { margin: 0; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 calc(17px * var(--scale)) / 1.25 var(--font-ui); color: var(--kith-ink); }
+.pj-aside { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 400 calc(12px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); }
+.pj-count { min-height: 44px; margin: -12px 0 -12px auto; font-size: calc(15px * var(--scale)); gap: 4px; }
+.pj-new { padding: 2px 6px; border-radius: 6px; background: var(--kith-ink); color: var(--kith-ground); font: 600 calc(11px * var(--scale)) / 1 var(--font-ui); }
+.pj-blocks { display: flex; flex-direction: column; gap: var(--kith-block-gap, 10px); }
+.pj-note { margin: 0; font: 400 calc(13px * var(--scale)) / 1.35 var(--font-ui); color: var(--kith-muted); }
+.pj-footer { margin: 0; font: 400 calc(13px * var(--scale)) / 1.35 var(--font-ui); color: var(--kith-muted); }
+.pj-failed { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-top: -6px; font: 500 calc(13px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); }
+
+.pj-asks { display: flex; flex-direction: column; gap: 8px; }
+.pj-ask { padding: 14px; border-radius: 18px; border: 1px solid var(--kith-line); }
+.pj-ask-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: 600 calc(15px * var(--scale)) / 1.3 var(--font-ui); color: var(--kith-ink); }
+.pj-ask-row > span { flex: 1; overflow-wrap: anywhere; }
+.pj-ask-row > svg:last-child { flex: none; color: var(--kith-muted); }
+.pj-error { margin: 0; font: 400 calc(13px * var(--scale)) / 1.35 var(--font-ui); color: var(--kith-negative); }
+.pj-more-asks { align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; min-height: 44px; font: 500 calc(13px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); }
+
+/* topic rows: face 40, title 15 medium, line 13, time 12 muted; the pressed fill bleeds 12px past the gutter */
+.pj-topics, .pj-group { display: flex; flex-direction: column; }
+.pj-topic { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); margin: 0 -12px; padding: 8px 12px; border-radius: 12px; text-align: left; }
+.pj-topic:hover { background: var(--kith-block-pressed, var(--kith-panel)); }
+.pj-topic-face { flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
+.pj-topic-blank { width: 32px; height: 32px; border-radius: 50%; background: var(--kith-panel); }
+.pj-topic-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pj-topic-text b { font: 500 calc(15px * var(--scale)) / 1.25 var(--font-ui); color: var(--kith-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-topic-text small { display: flex; align-items: center; gap: 6px; font: 400 calc(13px * var(--scale)) / 1.25 var(--font-ui); color: var(--kith-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-topic time { flex: none; font: 400 calc(12px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); }
+.pj-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--kith-negative); }
+
+.pj-list { display: flex; flex-direction: column; gap: 20px; }
+.pj-search { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 999px; background: var(--kith-panel); }
+.pj-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 400 calc(14px * var(--scale)) / 1 var(--font-ui); color: var(--kith-ink); }
+.pj-group-title { margin: 0 0 4px; font: 600 calc(13px * var(--scale)) / 1.2 var(--font-ui); color: var(--kith-muted); }
+.pj-more { align-self: center; min-height: 44px; padding: 0 16px; font: 500 calc(13px * var(--scale)) / 1 var(--font-ui); color: var(--kith-muted); }
+.pj-empty { margin: 0; font: 400 calc(13px * var(--scale)) / 1.35 var(--font-ui); color: var(--kith-muted); }
+
+/* loading: one answer fills the page, so one skeleton; panel colour pulsing 1 <-> 0.5 every 0.9 s */
+.pj-skeleton i { display: block; border-radius: 999px; background: var(--kith-panel); animation: pj-pulse 0.9s ease-in-out infinite alternate; }
+.pj-skeleton i.tile { width: 28px; height: 28px; border-radius: 8px; flex: none; }
+.pj-skel-row { display: flex; align-items: center; gap: 12px; }
+.pj-skel-row > span { display: flex; flex-direction: column; gap: 6px; }
+.pj-skeleton .pj-section { gap: 10px; }
+@keyframes pj-pulse { from { opacity: 1; } to { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .pj-skeleton i { animation: none; } }
+
+.pj-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 0 24px 18px; }
+.pj-dock-fade { position: absolute; z-index: -1; inset: -36px 0 0; pointer-events: none; background: linear-gradient(to top, var(--background) 60%, transparent); }
+.pj-dock-box { display: flex; align-items: center; gap: 8px; max-width: 632px; margin: 0 auto; height: 54px; padding: 0 10px 0 22px; border-radius: 999px; background: var(--kith-ground); box-shadow: 0 0 0 1px var(--kith-line), var(--shadow-m); }
+.pj-dock-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 400 calc(15px * var(--scale)) / 1 var(--font-ui); color: var(--kith-ink); }
+.pj-dock-send { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: var(--kith-ink); color: var(--kith-ground); }
+.pj-dock-send:disabled { opacity: 0.3; }

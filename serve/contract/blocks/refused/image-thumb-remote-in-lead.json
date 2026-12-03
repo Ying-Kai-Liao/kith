@@ -1,0 +1,24 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "lead": {
+            "kind": "thumb",
+            "file": "http://x.com/a.png"
+          }
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].lead.file",
+      "code": "RemoteImage"
+    }
+  ]
+}

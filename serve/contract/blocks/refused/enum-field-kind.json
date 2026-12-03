@@ -1,0 +1,23 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "signature"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "fields[0].kind",
+      "code": "BadEnum"
+    }
+  ]
+}

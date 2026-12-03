@@ -555,6 +555,7 @@ jobs:
               Launchd check|kernel/tests/kith-launchd-check
               Serve check|kernel/tests/kith-serve-check
               Info check|kernel/tests/kith-info-check
+              Release kind fill check (the blocks fill/release builds from parsed gh JSON)|kernel/tests/kith-kind-release-check
               Harness check (kith <agent> set harness, no Claude model on another harness)|kernel/tests/kith-harness-check
               Unknown agent check|kernel/tests/kith-unknown-agent-check
               Self-update check|kernel/tests/kith-self-update-check

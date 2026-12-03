@@ -549,20 +549,22 @@ extension FakeRemote {
     let fake = FakeRemote(.ready(.direct))
     let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
     defer { store.retire() }
+    store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
+    store.dropGraceDuration = .seconds(600) // the drop stays inside its grace for the whole test
     store.setActive(true)
-    #expect(await until { await fake.subscribed })
+    #expect(await untilSettled { await fake.subscribed })
     await fake.emit(botEvent("b1", name: "Bot", rev: 1))
-    #expect(await until { store.connection == .online })
+    #expect(await untilSettled { store.connection == .online })
     // A drop still inside its grace: the header says connected, the link is gone.
     await fake.set(.connecting)
-    #expect(await until { store.hostRoute == nil })
+    #expect(await untilSettled { store.hostRoute == nil })
     store.stop("b1")
-    #expect(await until { store.shownConnection == .connecting })
+    #expect(await untilSettled { store.shownConnection == .connecting })
     #expect(await !fake.calls.contains("stop"))
     await fake.set(.ready(.relay))
-    #expect(await until { await fake.eventSubscriptionCount == 2 })
+    #expect(await untilSettled { await fake.eventSubscriptionCount == 2 })
     await fake.emit(botEvent("b1", name: "Bot", rev: 2))
-    #expect(await until { await fake.calls.contains("stop") })
+    #expect(await untilSettled { await fake.calls.contains("stop") })
     #expect(store.shownConnection == .online)
     #expect(store.lastError == nil)
 }
@@ -573,18 +575,19 @@ extension FakeRemote {
     let fake = FakeRemote(.ready(.direct))
     let store = BotStore(computer: randomComputer("Mac"), storage: storage) { fake }
     defer { store.retire() }
+    store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
     store.setActive(true)
-    #expect(await until { await fake.subscribed })
+    #expect(await untilSettled { await fake.subscribed })
     await fake.emit(botEvent("b1", name: "Bot", rev: 1))
-    #expect(await until { store.connection == .online })
+    #expect(await untilSettled { store.connection == .online })
     await fake.fail("stop", times: 1)
     store.stop("b1")
-    #expect(await until { await fake.calls.filter { $0 == "stop" }.count == 2 })
+    #expect(await untilSettled { await fake.calls.filter { $0 == "stop" }.count == 2 })
     #expect(store.lastError == nil)
     // A new session can't be told apart from a second one, so it isn't sent twice.
     await fake.fail("newSession", times: 1)
     store.newSession("b1")
-    #expect(await until { store.lastError != nil })
+    #expect(await untilSettled { store.lastError != nil })
     #expect(await fake.calls.filter { $0 == "newSession" }.count == 1)
 }
 
@@ -600,11 +603,13 @@ extension FakeRemote {
         return made == 1 ? down : up
     }
     defer { store.retire() }
+    store.actionPatienceDuration = .seconds(600) // waiting, not giving up: a loaded runner must not expire it
+    store.initialGraceDuration = .milliseconds(50) // the failure shows at once; the tap still goes through `ready`
     store.setActive(true)
     // The failure reaches the store at once but is only shown after `initialConnectionGrace` (a wall-clock timer), so
     // the test waits for the store to have taken it (held), not for the timer: under a loaded runner the 2 s poll
     // raced that timer. The tap then waits the grace out inside `ready`, whose own patience is the bound.
-    #expect(await until { store.heldDrop == .offline("Can't reach") || store.connection == .offline("Can't reach") })
+    #expect(await untilSettled { store.heldDrop == .offline("Can't reach") || store.connection == .offline("Can't reach") })
     store.stop("b1")
     // `stop` either reconnects (a second link is made and subscribed) or gives up with an error: wait for either.
     #expect(await untilSettled { await up.subscribed || store.lastError != nil })

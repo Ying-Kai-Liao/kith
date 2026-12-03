@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Every redesign component and state on one screen, for the designer and for screenshots. Debug builds open it
 /// with the launch argument `-kithComponentGallery`; add `-kithGallerySection <name>` (avatars, rows, thread,
-/// cards, dock, bar, terminal) to show one section at the top.
+/// cards, dock, bar, terminal) to show one section at the top; `blocks` opens the blocks gallery.
 public struct KithComponentGallery: View {
     @State private var tab = HomeTab.crew
     @State private var open = true
@@ -21,6 +21,10 @@ public struct KithComponentGallery: View {
     private let designer = CrewFace(portrait: "crew-designer", color: "kith:coral", id: "designer")
 
     public var body: some View {
+        if section == "blocks" { BlocksGallery() } else { components }
+    }
+
+    private var components: some View {
         ZStack(alignment: .top) {
             SkyBackground(.home)
             ScrollView {

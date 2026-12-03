@@ -58,6 +58,10 @@ public final class BotStore {
     var windowFloors: [String: Int64] = [:]
     static let dropGrace: Duration = .seconds(5)
     static let initialConnectionGrace: Duration = .seconds(1)
+    /// Per store so tests can shrink or stretch the timers instead of racing wall-clock defaults.
+    var dropGraceDuration = BotStore.dropGrace
+    var initialGraceDuration = BotStore.initialConnectionGrace
+    var actionPatienceDuration = BotStore.actionPatience
     var heldDrop: Connection?
     var dropTimer: Task<Void, Never>?
     /// How long an action waits for a reconnect before it gives up.

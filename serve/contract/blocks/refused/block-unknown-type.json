@@ -1,0 +1,16 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "table",
+      "fallback": "x"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "UnknownType"
+    }
+  ]
+}

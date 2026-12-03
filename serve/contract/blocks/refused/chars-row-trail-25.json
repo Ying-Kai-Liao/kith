@@ -1,0 +1,21 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row",
+          "trail": "xxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].trail",
+      "code": "TooLong"
+    }
+  ]
+}

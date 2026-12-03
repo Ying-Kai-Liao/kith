@@ -84,8 +84,16 @@ pub fn account_status(
     if ready {
         return Status::of("ready", None);
     }
+    // a refused subscription is not fixed by signing in again: the reason carries its own hint
+    let refused = why
+        .as_deref()
+        .is_some_and(|w| w.starts_with("subscription refused"));
     Status {
-        fix: fix(entry, agent).ok().flatten(),
+        fix: if refused {
+            None
+        } else {
+            fix(entry, agent).ok().flatten()
+        },
         ..Status::of("signed_out", why)
     }
 }

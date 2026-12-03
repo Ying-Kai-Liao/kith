@@ -1,0 +1,25 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "id": "x",
+          "label": "A"
+        },
+        {
+          "id": "x",
+          "label": "B"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "options[1].id",
+      "code": "DuplicateId"
+    }
+  ]
+}

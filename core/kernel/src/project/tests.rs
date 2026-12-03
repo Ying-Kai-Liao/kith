@@ -419,3 +419,41 @@ fn the_registry_is_replaced_over_the_file_that_is_there() {
     assert_eq!(std::fs::read_dir(&c.state).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn lookup_finds_a_project_by_id_remote_or_path_and_refuses_an_ambiguous_name() {
+    let root = scratch("lookup");
+    let state = root.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    assert_eq!(super::lookup(&state, "kith"), Ok(None), "no registry yet");
+    std::fs::write(
+        state.join("projects.json"),
+        r#"{"projects": {
+            "kith": {"remotes": ["github.com/me/kith"], "paths": ["/work/kith"]},
+            "fork": {"remotes": ["github.com/me/fork"], "paths": ["/work/shared"]},
+            "twin": {"paths": ["/work/shared"]}
+        }}"#,
+    )
+    .unwrap();
+    assert_eq!(super::lookup(&state, "kith"), Ok(Some("kith".to_owned())));
+    assert_eq!(
+        super::lookup(&state, "https://github.com/Me/Kith.git"),
+        Ok(Some("kith".to_owned()))
+    );
+    assert_eq!(
+        super::lookup(&state, "/work/kith"),
+        Ok(Some("kith".to_owned()))
+    );
+    assert_eq!(super::lookup(&state, "nothing"), Ok(None));
+    assert!(
+        super::lookup(&state, "/work/shared")
+            .unwrap_err()
+            .contains("more than one")
+    );
+    std::fs::write(state.join("projects.json"), "not json").unwrap();
+    assert!(
+        super::lookup(&state, "kith")
+            .unwrap_err()
+            .contains("not a registry")
+    );
+}

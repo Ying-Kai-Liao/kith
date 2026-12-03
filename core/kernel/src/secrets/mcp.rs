@@ -139,7 +139,7 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
             continue;
         };
         // skip a server whose secrets don't resolve instead of failing at start
-        if let Err(d) = s.secrets(&svc, &profile, agent) {
+        if let Err(d) = s.secrets(&svc, &profile, agent, false) {
             notes.push(line(&d));
             notes.push(format!(
                 "kith: {agent}: {svc} skipped this run, its secrets don't resolve (kith-auth ls)"

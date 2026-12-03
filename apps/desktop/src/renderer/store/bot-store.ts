@@ -26,6 +26,7 @@ import { parsePeek, parsePeeks, type Peek } from '@shared/handoff-peek'
 import type { KernelStatus } from '@shared/new-agent'
 import { FileDownloads } from './file-downloads'
 import { BotSync, sleep } from './bot-sync'
+import { WorkProjects } from './work-projects'
 import { TopicRooms } from './topic-rooms'
 
 export { builtInBackendName, type Connection } from './bot-mirror'
@@ -50,6 +51,9 @@ export class BotStore extends BotSync {
   readonly fileDownloads = new FileDownloads(() => this.changed())
   /** Topic titles for the main chat's dividers, and the rooms those dividers open. */
   readonly topicRooms = new TopicRooms(() => this.changed(), (op) => this.withLink(op))
+
+  /** The owner's projects (Board's list, a project's page and its topics). */
+  readonly workProjects = new WorkProjects(() => this.changed(), (op) => this.withLink(op))
 
   override retire() { this.fileDownloads.retire(); super.retire() }
 

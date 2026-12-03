@@ -30,6 +30,8 @@ struct SkillSheet: View {
     @State private var markdown: String?
     @State private var error: String?
     @State private var adding = false
+    @State private var removing = false
+    @Environment(\.dismissModal) private var dismiss
 
     private var added: Bool {
         guard let source = skill.source else { return true }
@@ -73,9 +75,31 @@ struct SkillSheet: View {
                         Text(error).font(.footnote).foregroundStyle(Palette.danger)
                     }
                 }
+                // Installed rows have no trash button; Remove lives here.
+                if skill.source == nil {
+                    CardSection {
+                        Button("Remove skill", role: .destructive) { removing = true }
+                            .foregroundStyle(Palette.danger)
+                            .disabled(adding)
+                    }
+                }
             }
         }
         .background(Palette.background)
+        .kithDialog("Remove \(skill.name)?", isPresented: $removing, message: "Bots stop using this skill.") {
+            [DialogAction("Remove", destructive: true) {
+                adding = true
+                Task {
+                    do {
+                        try await model.removeSkill(skill.id)
+                        dismiss()
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                    adding = false
+                }
+            }]
+        }
         .task {
             do {
                 markdown = try await model.skillDetails(skill)

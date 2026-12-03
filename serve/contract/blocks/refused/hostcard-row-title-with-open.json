@@ -1,0 +1,24 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Allow once",
+          "open": {
+            "to": "topic",
+            "ref": "t"
+          }
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].title",
+      "code": "HostCardWords"
+    }
+  ]
+}

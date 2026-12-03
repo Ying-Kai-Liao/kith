@@ -1,90 +1,111 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ago } from '@shared/bot-guests'
-import { keysByService, type KeyRow } from '@shared/secret-card'
-import { Button, CardSection, Spinner, ValueRow } from '../../components/Controls'
-import { Dialog } from '../../components/Overlay'
-import { VStack } from '../../components/Stack'
+import { useEffect, useState } from 'react'
+import { fromOnePassword, keyRows, onePasswordLine } from '@shared/keys-rows'
+import { Button, CardSection, Spinner } from '../../components/Controls'
+import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
+import { useModel } from '../../lib/observable'
 import { useApp } from '../../store/context'
+import type { BotStore } from '../../store/bot-store'
+import { KeysStore } from '../../store/keys-store'
+import { pluginsFor } from '../marketplace/plugins'
+import { ServiceLogo } from '../marketplace/pieces'
+import { KeysDetail } from './KeysDetail'
 import { errorText } from './parts'
+import './keys.css'
 
-/** One agent's hold on one key, asked to be removed. */
-interface Removal {
-  key: KeyRow
-  agent: string
+// One store per computer, so reopening Settings shows the last answer while it reads again.
+const stores = new WeakMap<BotStore, KeysStore>()
+
+function useKeys(host: BotStore | null | undefined): KeysStore | null {
+  let model: KeysStore | null = null
+  if (host) {
+    model = stores.get(host) ?? null
+    if (!model) stores.set(host, (model = new KeysStore(() => host.ready())))
+  }
+  useModel(model)
+  const online = host?.connection.kind === 'online'
+  useEffect(() => void (online && model?.load()), [online, model])
+  return model
 }
 
 /**
- * The service keys saved on this Mac, by service: the account, the agents that may use it, when it was last used.
- * Owner only (the page is hidden for members). It never shows or fetches a value; adding a key happens in a chat card.
+ * Settings → Keys and accounts (owner only): the keys agents use, one row per service or connector with who has it,
+ * and the password managers. A row opens its detail in the right-hand pane. It never shows or fetches a value; adding
+ * a key happens in a chat card.
  */
 export function KeysView() {
   const app = useApp()
-  const store = app.local
-  const [keys, setKeys] = useState<KeyRow[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [removal, setRemoval] = useState<Removal | null>(null)
-  const [working, setWorking] = useState<string | null>(null)
-  const online = store?.connection.kind === 'online'
+  const host = app.local
+  const store = useKeys(host)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [signing, setSigning] = useState<string | null>(null)
+  const [signInError, setSignInError] = useState<string | null>(null)
+  if (!host || !store) return <CardSection><Text tone="secondary">Not connected to a computer.</Text></CardSection>
 
-  const refresh = useCallback(async () => {
-    if (!store) return
+  const bots = [...host.bots.values()].filter((b) => b.hqAgent && b.kind !== 'group')
+  const display = (agent: string) => bots.find((b) => b.hqAgent === agent)?.name ?? agent
+  const botFor = (agent: string) => bots.find((b) => b.hqAgent === agent)?.id ?? null
+  const rows = keyRows(store.keys, store.connectors, store.available, display)
+
+  const signIn = async (id: string) => {
+    if (signing) return
+    setSigning(id)
+    setSignInError(null)
     try {
-      setKeys(await store.listKeys())
-      setError(null)
+      await pluginsFor(host).signIn(id)
+      await store.load()
     } catch (e) {
-      setError(errorText(e))
+      setSignInError(errorText(e))
     }
-  }, [store])
-  useEffect(() => void (online && refresh()), [online, refresh])
-
-  const confirm = async () => {
-    if (!store || !removal) return
-    const { key, agent } = removal
-    setRemoval(null)
-    setWorking(`${key.profile}/${agent}`)
-    try {
-      await store.revokeKey(agent, key.service, key.profile)
-      await refresh()
-    } catch (e) {
-      setError(errorText(e))
-    }
-    setWorking(null)
+    setSigning(null)
   }
 
-  if (keys === null) {
-    return <CardSection>{error ? <Text tone="secondary">{error}</Text> : <Spinner size={14} />}</CardSection>
+  if (!store.loaded) {
+    return <CardSection>{store.error ? <Text tone="secondary">{store.error}</Text> : <Spinner size={14} />}</CardSection>
   }
-  if (keys.length === 0) {
-    return <CardSection footer="When an agent needs a service's key, a card in your chat with it asks for the key."><Text tone="secondary">No keys saved yet.</Text></CardSection>
-  }
-  const now = Date.now()
+  const onePassword = onePasswordLine(store.onePassword, fromOnePassword(store.connectors))
+  const current = rows.some((r) => r.id === selected) ? selected : null
+
   return (
-    <>
-      {error ? <CardSection><Text tone="secondary">{error}</Text></CardSection> : null}
-      {keysByService(keys).map((group) => (
-        <CardSection key={group.service} title={group.service} footer="Keys live in the Keychain on this Mac. Removing access stops that agent from using the key.">
-          {group.keys.map((key) => (
-            <VStack key={key.profile} gap={2} className="settings-key">
-              <ValueRow label={key.account} detail={key.lastUsed ? `Last used ${ago(Date.parse(key.lastUsed), now)}` : 'Never used'} />
-              {key.agents.length === 0 ? <Text tone="secondary">No agent has this key.</Text> : null}
-              {key.agents.map((agent) => (
-                <ValueRow key={agent} label={agent}>
-                  {working === `${key.profile}/${agent}` ? <Spinner size={12} /> : null}
-                  <Button kind="secondary" disabled={working !== null} onClick={() => setRemoval({ key, agent })}>Remove access</Button>
-                </ValueRow>
-              ))}
-            </VStack>
+    <div className="keys-split">
+      <div className="keys-list">
+        {store.error ? <CardSection><Text tone="secondary">Couldn't reach this computer: {store.error}{rows.length > 0 ? ' This list may be old.' : ''}</Text></CardSection> : null}
+        {signInError ? <CardSection><Text tone="danger" role="alert">{signInError}</Text></CardSection> : null}
+        <CardSection title="Services" footer="Keys live on this computer. Removing access stops an agent from using a key.">
+          {rows.length === 0 ? <Text tone="secondary">No keys yet. When an agent needs a service's key, a card in your chat with it asks for the key.</Text> : null}
+          {rows.map((row) => (
+            <div key={row.id} className={`keys-row${current === row.id ? ' selected' : ''}`}>
+              <button className="keys-row-open" onClick={() => setSelected(row.id)} aria-pressed={current === row.id}>
+                <ServiceLogo site={row.site} name={row.title} registryName={row.registryName} size={32} />
+                <span className="keys-row-text">
+                  <Text tone="text" truncate>{row.title}</Text>
+                  <Text size="caption" tone="secondary" truncate>{row.subtitle}</Text>
+                </span>
+                {row.signedOut ? null : <Icon name="chevron.right" size={10} />}
+              </button>
+              {row.signedOut ? (
+                <Button disabled={signing !== null} onClick={() => void signIn(row.id.slice('connector:'.length))}>
+                  {signing === row.id.slice('connector:'.length) ? <Spinner size={12} /> : 'Sign in'}
+                </Button>
+              ) : null}
+            </div>
           ))}
         </CardSection>
-      ))}
-      <Dialog
-        open={removal !== null}
-        title={removal ? `Remove ${removal.agent}'s access to ${removal.key.profile}?` : ''}
-        message="The agent can no longer use this key. The key stays saved; you can give it access again later."
-        actions={[{ title: 'Remove access', destructive: true, action: () => void confirm() }]}
-        onClose={() => setRemoval(null)}
-      />
-    </>
+        <CardSection title="Password managers" footer="Connect 1Password in Marketplace › Credentials.">
+          <div className="keys-row">
+            <span className="keys-row-open static">
+              <span className="keys-row-icon"><Icon name="lock.shield" size={18} /></span>
+              <span className="keys-row-text">
+                <Text tone="text">Password managers</Text>
+                <Text size="caption" tone="secondary" truncate>{onePassword || 'Not connected'}</Text>
+              </span>
+            </span>
+          </div>
+        </CardSection>
+      </div>
+      <div className="keys-pane">
+        {current ? <KeysDetail key={current} store={store} selected={current} display={display} botFor={botFor} /> : <Text tone="secondary">Select a key to see who has it.</Text>}
+      </div>
+    </div>
   )
 }

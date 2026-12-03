@@ -29,6 +29,21 @@ export class FakeHost {
     { personId: 'leo', name: 'Leo', agents: { pacer: 'guest' }, projects: [], joined: false, openInvites: 0, devices: [], autoBots: false, revoked: false },
   ]
   private invites: Record<string, unknown>[] = []
+  /** Composio (fake apps only): a key set or not, the app list for the Apps page, and who has each app. */
+  private composioKey = true
+  private composioApps: { slug: string; name: string; description: string; connected: boolean; signedOut: boolean; account: string | null; fields?: boolean }[] = [
+    { slug: 'gmail', name: 'Gmail', description: 'Read, search and send email. Works with labels and drafts.', connected: true, signedOut: false, account: 'kai@example.com' },
+    { slug: 'googlecalendar', name: 'Google Calendar', description: 'See and change events. Finds free time.', connected: true, signedOut: false, account: null },
+    { slug: 'slack', name: 'Slack', description: 'Post and read messages in channels.', connected: true, signedOut: true, account: 'kai@example.com' },
+    { slug: 'notion', name: 'Notion', description: 'Read and write pages and databases.', connected: false, signedOut: false, account: null },
+    { slug: 'github', name: 'GitHub', description: 'Issues, pull requests and code search.', connected: false, signedOut: false, account: null },
+    { slug: 'airtable', name: 'Airtable', description: 'Bases, tables and records.', connected: false, signedOut: false, account: null, fields: true },
+    ...['Linear', 'Asana', 'Trello', 'Dropbox', 'Zoom', 'HubSpot', 'Stripe', 'Figma', 'Jira', 'Discord', 'Todoist', 'Calendly', 'Mailchimp', 'Shopify', 'Typeform', 'Zendesk', 'Box', 'Canva'].map((name) => (
+      { slug: name.toLowerCase(), name, description: `Work with ${name} from an agent. More about it after the first sentence.`, connected: false, signedOut: false, account: null }
+    )),
+  ]
+  /** The agents that have each connected app (by connector id). */
+  private composioHolders = new Map<string, string[]>([['composio-gmail', ['pacer', 'scout']], ['composio-slack', ['scout']]])
   /** Stays in group rooms as `roomPeople` has them (the `?people` scene); null while the scene is off. */
   private stays: { room: string; person: string; joinedGen: number; leftGen: number | null }[] | null = null
   /** The grants ledger as `accessLedger` returns it (fake people, folders and sites). */
@@ -512,12 +527,58 @@ export class FakeHost {
         }
       case 'routines':
         return { routines: [], runs: [] }
-      case 'skills':
       case 'connectors':
+        return { items: this.composioApps.filter((a) => a.connected).map((a) => ({
+          id: `composio-${a.slug}`, name: a.name, description: a.description, kind: 'composio', keys: [], logo: null,
+          auth: a.signedOut ? 'signedOut' : 'signedIn', needsSignIn: a.signedOut ? true : null, accountLabel: a.account,
+        })) }
+      case 'composioToolkits': {
+        const q = str('search').toLowerCase()
+        const rows = this.composioApps.filter((a) => !q || a.name.toLowerCase().includes(q))
+        const from = Number(str('cursor') || 0)
+        const items = rows.slice(from, from + 12).map((a) => ({
+          slug: a.slug, name: a.name, description: a.description, logo: null,
+          connection: a.connected ? { id: `c_${a.slug}`, status: a.signedOut ? 'expired' : 'active', accountLabel: a.account } : null,
+          needsSignIn: a.signedOut ? true : null,
+        }))
+        return { items, nextCursor: from + 12 < rows.length ? String(from + 12) : null }
+      }
+      case 'composioConnect': {
+        const app = this.composioApps.find((a) => a.slug === str('toolkit'))
+        if (!app) throw fail('Composio has no such app.')
+        return app.fields
+          ? { status: 'needsFields', mode: 'API_KEY', fields: [{ name: 'api_key', label: 'API key', secret: true, required: true, description: 'From your Airtable account page' }] }
+          : { status: 'redirect', url: 'https://example.com/sign-in', connection: `c_${app.slug}` }
+      }
+      case 'composioConnection':
+      case 'composioConnectFields': {
+        const slug = String(b.toolkit ?? str('id').replace(/^c_/, ''))
+        const app = this.composioApps.find((a) => a.slug === slug)
+        if (app) Object.assign(app, { connected: true, signedOut: false, account: app.account ?? 'kai@example.com' })
+        return { status: 'active' }
+      }
+      case 'composioDisconnect': {
+        const app = this.composioApps.find((a) => a.slug === str('toolkit'))
+        if (app) Object.assign(app, { connected: false, signedOut: false, account: null })
+        this.composioHolders.delete(`composio-${str('toolkit')}`)
+        return {}
+      }
+      case 'setComposioKey':
+        this.composioKey = str('key') !== ''
+        return { configured: this.composioKey, keyUrl: 'https://platform.composio.dev' }
+      case 'kithConnectorsAvailable':
+        return [...this.composioHolders].map(([name, connected]) => ({ name, display: name, auth: null, connected }))
+      case 'kithConnect':
+      case 'kithDisconnect': {
+        const agent = this.bots.get(str('botId'))?.hqAgent ?? str('botId')
+        const held = (this.composioHolders.get(str('connector')) ?? []).filter((x) => x !== agent)
+        this.composioHolders.set(str('connector'), method === 'kithConnect' ? [...held, agent] : held)
+        return {}
+      }
+      case 'skills':
       case 'marketSkills':
       case 'marketConnectors':
       case 'credentialLogins':
-      case 'composioToolkits':
         return { items: [] }
       case 'devices':
         return { devices: [] }
@@ -529,7 +590,7 @@ export class FakeHost {
       case 'voiceLocalSpeak':
         return { audio: SILENT_WAV, format: 'wav', sampleRate: 24000 }
       case 'composioStatus':
-        return { configured: false, keyUrl: '' }
+        return { configured: this.composioKey, keyUrl: 'https://platform.composio.dev' }
       case 'credentialStatus':
         return { provider: '', onePasswordConnected: false }
       case 'setAnalytics':

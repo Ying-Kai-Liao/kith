@@ -1,0 +1,23 @@
+{
+  "place": "glance",
+  "input": [
+    {
+      "type": "form",
+      "submit": "Send",
+      "fields": [
+        {
+          "id": "f",
+          "label": "Name",
+          "kind": "text"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "TypeNotHere"
+    }
+  ]
+}

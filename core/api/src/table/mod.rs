@@ -36,6 +36,7 @@ mod holder;
 mod import;
 mod json_forms;
 mod json_forms_more;
+mod pages;
 mod people;
 mod run_tokens;
 mod runs;
@@ -102,6 +103,8 @@ const PARTS: &[&[Method]] = &[
     claims_host::ROWS,
     // Agent renames (design 2026-12-01-agent-rename).
     agents::ROWS,
+    // P2: a project's page binding and its sections' data (design dynamic-ui P2).
+    pages::ROWS,
 ];
 
 const LEN: usize = {

@@ -136,18 +136,35 @@ public struct WorkCounts: Decodable, Sendable, Hashable {
     }
 }
 
+/// What Work draws for a bound project under its name: the kind's word and the glance blocks (none yet is fine).
+public struct ProjectGlance: Sendable, Hashable {
+    public static let defaultKind = "kith/topics"
+    public var kind: HostContract.PageKind
+    public var blocks: [Blocks.Block]
+
+    public init(kind: HostContract.PageKind, blocks: [Blocks.Block] = []) {
+        self.kind = kind
+        self.blocks = blocks
+    }
+}
+
 /// `workItems`' answer: a section per project (`project` nil for none), the counts left out, and the host rev.
 public struct WorkAnswer: Decodable, Sendable {
     public struct Section: Decodable, Sendable {
         public var project: WorkProject?
         public var topics: [WorkTopic]
+        /// A project bound to a page kind: its kind and the few blocks Work draws under the name. An old host sends neither.
+        public var kind: HostContract.PageKind?
+        public var glance: [Blocks.Block]?
 
-        public init(project: WorkProject? = nil, topics: [WorkTopic] = []) {
+        public init(project: WorkProject? = nil, topics: [WorkTopic] = [], kind: HostContract.PageKind? = nil, glance: [Blocks.Block]? = nil) {
             self.project = project
             self.topics = topics
+            self.kind = kind
+            self.glance = glance
         }
 
-        private enum CodingKeys: String, CodingKey { case project, topics }
+        private enum CodingKeys: String, CodingKey { case project, topics, kind, glance }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -155,6 +172,8 @@ public struct WorkAnswer: Decodable, Sendable {
             // One bad topic costs only itself.
             let raw = (try? c.decodeIfPresent([Lossy<WorkTopic>].self, forKey: .topics)) ?? []
             topics = raw.compactMap(\.value)
+            kind = try? c.decodeIfPresent(HostContract.PageKind.self, forKey: .kind)
+            glance = try? c.decodeIfPresent([Blocks.Block].self, forKey: .glance)
         }
     }
 
@@ -176,6 +195,17 @@ public struct WorkAnswer: Decodable, Sendable {
         sections = raw.compactMap(\.value)
         counts = (try? c.decodeIfPresent(WorkCounts.self, forKey: .counts)) ?? WorkCounts()
         rev = (try? c.decodeIfPresent(Int64.self, forKey: .rev)) ?? 0
+    }
+
+    /// Each bound project's kind and glance, by project id. The default kind is not a binding.
+    var glances: [String: ProjectGlance] {
+        var out: [String: ProjectGlance] = [:]
+        let limit = Blocks.places[.glance]?.maxBlocks ?? 4
+        for section in sections {
+            guard let id = section.project?.id, let kind = section.kind, kind.id != ProjectGlance.defaultKind else { continue }
+            out[id] = ProjectGlance(kind: kind, blocks: Array((section.glance ?? []).prefix(limit)))
+        }
+        return out
     }
 
     /// Every topic, each with its section's project when it names none.

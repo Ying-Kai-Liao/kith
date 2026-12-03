@@ -25,24 +25,51 @@ struct WorkPageScroll<Content: View>: View {
 /// A titled section with no container: a `.headline` title and an optional view on its baseline at the right.
 struct WorkTitledSection<Trailing: View, Content: View>: View {
     let title: String
+    /// Work keeps its 4 pt so the title sits on the rows' text; the project page has none, so every edge is the gutter.
+    var inset: CGFloat = 4
+    /// A small tag beside the title ("New"): white on ink.
+    var tag: String?
     @ViewBuilder let trailing: Trailing
     @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
-                Spacer(minLength: 8)
-                trailing
+            // At accessibility sizes the right side wraps under the title instead of squeezing it.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    trailing
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    heading
+                    Spacer(minLength: 8)
+                    trailing
+                }
             }
             content
         }
     }
 }
 
+extension WorkTitledSection {
+    private var heading: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline).foregroundStyle(Palette.text).lineLimit(1)
+            if let tag {
+                Text(tag).font(.caption2.weight(.semibold)).foregroundStyle(Palette.background)
+                    .padding(.vertical, 2).padding(.horizontal, 6)
+                    .background(Palette.text, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+        .padding(.leading, inset)
+    }
+}
+
 extension WorkTitledSection where Trailing == EmptyView {
-    init(title: String, @ViewBuilder content: () -> Content) {
-        self.init(title: title, trailing: { EmptyView() }, content: content)
+    init(title: String, inset: CGFloat = 4, @ViewBuilder content: () -> Content) {
+        self.init(title: title, inset: inset, trailing: { EmptyView() }, content: content)
     }
 }
 
@@ -82,10 +109,16 @@ struct WorkSearchField: View {
 
 /// A whole row that opens something: the panel fill at 60% while pressed.
 struct WorkRowPressStyle: ButtonStyle {
+    /// How far the fill reaches past the label on both sides: a flush row's face is on the gutter, its fill is not.
+    var bleed: CGFloat = 0
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(Palette.bubbleAgent.opacity(configuration.isPressed ? 0.6 : 0),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Palette.bubbleAgent.opacity(configuration.isPressed ? 0.6 : 0))
+                    .padding(.horizontal, -bleed)
+            }
             .animation(Motion.hover, value: configuration.isPressed)
     }
 }

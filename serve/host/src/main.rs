@@ -39,6 +39,7 @@ mod lifecycle_cmd;
 mod limits;
 mod market;
 mod mcp;
+mod page_cmd;
 #[cfg(unix)]
 mod pkg_cmd;
 mod prompter;
@@ -354,6 +355,10 @@ enum McpServer {
         /// exec`) instead of asking the host for it.
         #[arg(long = "header-env")]
         header_env: Vec<String>,
+        /// `Header=VAR`, repeatable: like `--header-env`, but a missing or empty VAR means the header is not sent (a key
+        /// added after the keys moved, which an account may not hold).
+        #[arg(long = "header-env-optional")]
+        header_env_optional: Vec<String>,
         #[arg(long, default_value_t = service::DEFAULT_PORT)]
         port: u16,
     },
@@ -586,6 +591,22 @@ enum KernelCmd {
     // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
     #[command(disable_help_flag = true)]
     Rename {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// `kith kind list|show|check|path`: the work kinds of the kernel folder (local and pure; nothing in a kind is run).
+    /// `kernel/bin/kith` routes `kith kind` here when the program lists the `kinds` module.
+    // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
+    #[command(disable_help_flag = true)]
+    Kind {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// `kith page show|bind|fill`: a client of the core's `page.*` rows (a project's kind, its sections and their data).
+    /// `kernel/bin/kith` routes `kith page` here when the program lists the `pages` module.
+    // The verb's own usage (exit 2) belongs to it, so clap must not answer -h.
+    #[command(disable_help_flag = true)]
+    Page {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -1832,6 +1853,13 @@ async fn main() -> Result<()> {
             if let KernelCmd::Rename { args } = cmd {
                 std::process::exit(rename_cmd::main(&args));
             }
+            if let KernelCmd::Page { args } = cmd {
+                std::process::exit(page_cmd::main(&args));
+            }
+            if let KernelCmd::Kind { args } = cmd {
+                let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+                std::process::exit(kith_kernel::kind_cli::run(&args, &mut out, &mut err));
+            }
             if let KernelCmd::Ask { kernel, args } = cmd {
                 std::process::exit(ask_cmd::main(kernel, &args));
             }
@@ -1944,6 +1972,8 @@ async fn main() -> Result<()> {
                     | KernelCmd::Lifecycle { .. }
                     | KernelCmd::Wake { .. }
                     | KernelCmd::Rename { .. }
+                    | KernelCmd::Kind { .. }
+                    | KernelCmd::Page { .. }
                     | KernelCmd::Ask { .. }
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
@@ -1980,8 +2010,8 @@ async fn main() -> Result<()> {
         Sub::Mcp { server: McpServer::Files { bot, port } } => mcp::serve(bot, port, mcp::Server::Files).await,
         Sub::Mcp { server: McpServer::Local { connector, port } } => mcp::serve_local(connector, port).await,
         Sub::Mcp { server: McpServer::Composio { connector, port } } => mcp::serve_composio(connector, port).await,
-        Sub::Mcp { server: McpServer::Remote { connector, header_env, port } } => {
-            mcp::serve_remote(connector, port, &header_env).await
+        Sub::Mcp { server: McpServer::Remote { connector, header_env, header_env_optional, port } } => {
+            mcp::serve_remote(connector, port, &header_env, &header_env_optional).await
         }
         Sub::Tui { url, token, port, budget } => {
             if let Some(budget) = budget {

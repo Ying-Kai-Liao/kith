@@ -291,7 +291,12 @@ async fn allow(
                 return Err(e.context("Couldn't give them access to this room, so no invite was made"));
             }
         }
-        hub.store.put_invite_rooms(&invite, &[room.to_owned()])?;
+        if let Err(e) = hub.store.put_invite_rooms(&invite, &[room.to_owned()]) {
+            // The allows are written already: undo them like a failed allow, so no half-made invite is left.
+            let _ = crate::api::people::revoke_invite(hub, &invite).await;
+            room_access::forget_person(&hub.store, std::slice::from_ref(&new_person));
+            return Err(e.context("Couldn't save the invite's room, so no invite was made"));
+        }
         data["roomInvite"]["inviteId"] = made["inviteId"].clone();
         data["roomInvite"]["personId"] = made["personId"].clone();
         let mut out = made;

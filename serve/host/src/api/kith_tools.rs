@@ -69,31 +69,6 @@ pub(crate) async fn connect(agent: &str, connector: &str) -> Result<Value> {
     hq::json_cmd(&args).await
 }
 
-/// Takes connector `id` from every agent that holds it (`kith connectors --json` lists who, `kith <agent> disconnect`
-/// removes each, the same line as `kithDisconnect`). The first failure stops it and names the agent, so the caller
-/// leaves the connector in place.
-pub(crate) async fn disconnect_everywhere(id: &str) -> Result<()> {
-    let list =
-        hq::json_cmd(&["connectors", "--json"]).await.map_err(|e| anyhow!("couldn't see who uses {id}: {e:#}"))?;
-    for agent in holders(&list, id) {
-        let args = args_for("kithDisconnect", Some(&agent), &json!({"connector": id}))?;
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        hq::json_cmd(&args).await.map_err(|e| anyhow!("couldn't take {id} from {agent}: {e:#}"))?;
-    }
-    Ok(())
-}
-
-/// The agents `kith connectors --json` lists as holding `id`.
-fn holders(list: &Value, id: &str) -> Vec<String> {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["name"] == id)
-        .flat_map(|row| row["connected"].as_array().into_iter().flatten())
-        .filter_map(|a| a.as_str().map(str::to_owned))
-        .collect()
-}
-
 fn needs_bot(method: &str) -> bool {
     matches!(method, "kithConnect" | "kithDisconnect" | "kithSkillAdd" | "kithSkillRemove")
 }
@@ -200,17 +175,6 @@ mod tests {
         assert_eq!(line("kithInstallPreview", None, json!({"link": "a/b"})), "install a/b --preview --json");
         assert_eq!(line("kithInstall", None, json!({"link": "a/b", "as": "b2"})), "install a/b --as b2 --yes --json");
         assert_eq!(line("kithInstall", None, json!({"link": "a/b"})), "install a/b --yes --json");
-    }
-
-    #[test]
-    fn holders_are_the_agents_of_the_one_connector() {
-        let list = json!([
-            {"name": "composio-gmail", "connected": ["nova", "kit"]},
-            {"name": "composio-slack", "connected": ["zed"]},
-        ]);
-        assert_eq!(holders(&list, "composio-gmail"), ["nova", "kit"]);
-        assert_eq!(holders(&list, "composio-notion").len(), 0);
-        assert_eq!(holders(&json!({}), "x").len(), 0);
     }
 
     #[test]

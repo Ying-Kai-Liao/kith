@@ -22,6 +22,7 @@ import { useComputerRoster } from '../store/computer-roster'
 import { CrewSidebar, RosterEmpty } from './crew/CrewSidebar'
 import { ComputerFilterHeader, computerSelection } from './ComputerFilterHeader'
 import { ThreadView } from './thread/ThreadView'
+import { ProjectView } from './project/ProjectView'
 import { canShareAgent, ShareAgentSheet } from './ShareAgentSheet'
 import { peopleFor } from '../store/people-store'
 import { NewChatView } from './bots/NewChatView'
@@ -374,6 +375,8 @@ function ChatSplitView() {
         </StoreContext.Provider>
       </div>
     )
+  } else if (app.project && !selected) {
+    detail = <ProjectView key={app.project.id} project={app.project} />
   } else if (selected && selectedStore && selectedBot) {
     detail = (
       <StoreContext.Provider value={selectedStore}>
@@ -455,7 +458,7 @@ function ChatSplitView() {
       <Sheet open={marketplace !== null} onClose={() => setMarketplace(null)} width={Math.min(920, windowSize.width - 80)} height={sheetHeight} dismissOnDim>
         {marketplace && app.store(marketplace) ? (
           <StoreContext.Provider value={app.store(marketplace)!}>
-            <MarketplaceView appsFirst key={marketplace} computers={onlineStores.map((s) => ({ id: s.computer.id, name: s.hostName }))} computer={marketplace} onComputer={setMarketplace} />
+            <MarketplaceView key={marketplace} computers={onlineStores.map((s) => ({ id: s.computer.id, name: s.hostName }))} computer={marketplace} onComputer={setMarketplace} />
           </StoreContext.Provider>
         ) : null}
       </Sheet>

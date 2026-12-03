@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "topic",
+      "ref": "a b/c",
+      "label": "L"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "ref",
+      "code": "BadRef"
+    }
+  ]
+}

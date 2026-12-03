@@ -57,7 +57,7 @@ pub(super) async fn tidy(hub: &Arc<Hub>, cfg: &BotConfig, messages: &[Message], 
     };
     let material = Arc::new(material);
     let (system, prompt) = kd::prompt(&material.snapshot, messages);
-    let reply = oneshot::one_shot_plain(hub, &system, &prompt).await?;
+    let reply = oneshot::one_shot_plain(hub, Some(&agent), &system, &prompt).await?;
     record_cost(&agent, &Tag { via: "tidy", turn: "tidy", person: None, project: None }, &reply);
     let mut plan = kd::parse(&reply.text).ok_or_else(|| anyhow!("tidying answered without a plan"))?;
     // A note belongs to the agent's own folder: the shared layer's files (people/, projects/) are the user's.

@@ -19,7 +19,8 @@
 //! | 105-109  | M3 account choice (reserved)           | `accounts/`                |
 //! | 110-119  | M3 transcripts (engine sessions)       | `transcripts/`             |
 //! | 120-129  | M4 schedules' run state                | `schedules/`               |
-//! | 130+     | spare (a new lane takes the next 10)   |                            |
+//! | 130-139  | P2 project pages                       | `pages/`                   |
+//! | 140+     | spare (a new lane takes the next 10)   |                            |
 //!
 //! A lane's versions start at its first number and run without a gap; the list is strictly increasing and no number
 //! appears twice ([`check`], run by a test on the real list and on bad ones). A step that has shipped is never edited.
@@ -50,6 +51,7 @@ mod doors;
 mod gate;
 mod import;
 mod m0001_core;
+mod pages;
 mod run_tokens;
 mod schedules;
 mod secrets;
@@ -138,8 +140,13 @@ pub(crate) const LANES: &[Lane] = &[
         last: 129,
     },
     Lane {
-        name: "spare",
+        name: "pages",
         first: 130,
+        last: 139,
+    },
+    Lane {
+        name: "spare",
+        first: 140,
         last: i64::MAX,
     },
 ];
@@ -162,6 +169,7 @@ const PARTS: &[&[Migration]] = &[
     accounts::STEPS,
     transcripts::STEPS,
     schedules::STEPS,
+    pages::STEPS,
 ];
 
 const LEN: usize = {

@@ -201,6 +201,13 @@ async fn unlock_with(
         Ok(Err(error)) => tracing::warn!(error = format!("{error:#}"), "couldn't build the connector catalog"),
         Err(error) => tracing::warn!(%error, "the connector catalog build did not finish"),
     }
+    // A Composio release that did not finish before the host stopped finishes now (marks are durable).
+    let sweeping = hub.clone();
+    tokio::spawn(async move {
+        if let Err(error) = super::removal::settle_owed(&sweeping.store, &super::removal::AuthCli, None).await {
+            tracing::warn!(error = format!("{error:#}"), "couldn't finish releasing a Composio app");
+        }
+    });
     Ok(())
 }
 

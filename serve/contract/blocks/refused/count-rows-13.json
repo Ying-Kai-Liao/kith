@@ -1,0 +1,56 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "rows",
+      "items": [
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        },
+        {
+          "title": "Row"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items",
+      "code": "TooMany"
+    }
+  ]
+}

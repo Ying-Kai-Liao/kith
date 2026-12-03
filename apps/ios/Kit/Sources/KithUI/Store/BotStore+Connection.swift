@@ -164,7 +164,7 @@ extension BotStore {
         let recovering = new == .online && (connection != .online || heldDrop != nil)
         let initialFailure = connection == .connecting && transient && new != .connecting
         if transient && (connection == .online || initialFailure) {
-            let grace = connection == .online ? Self.dropGrace : Self.initialConnectionGrace
+            let grace = connection == .online ? dropGraceDuration : initialGraceDuration
             heldDrop = new
             if dropTimer == nil {
                 dropTimer = Task { [weak self] in

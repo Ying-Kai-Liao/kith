@@ -1,0 +1,21 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "facts",
+      "items": [
+        {
+          "label": "L",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].value",
+      "code": "TooLong"
+    }
+  ]
+}

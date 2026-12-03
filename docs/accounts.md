@@ -93,7 +93,7 @@ folders, every id in a set or pin, bad ids too):
 ```
 
 `status` is `ready`, `out` (with `out_until` epoch seconds and `reason`), `signed_out` (`why`, `fix`: the command that makes it
-ready), `unsupported` or `invalid`. `kind` is `subscription`, `api-key` or `unknown`; `harness` is `null` for an invalid id.
+ready), `unsupported` or `invalid`. A signed-in Claude login whose subscription is refused (HTTP 403, payment past due) is `signed_out` with that reason in `why` and no `fix` (one tiny request, kept 10 minutes in `accounts/probe.json`). `kind` is `subscription`, `api-key` or `unknown`; `harness` is `null` for an invalid id.
 `in_set`/`order` are the global set's, or with `--agent` that agent's order (pin first); with `--agent` each row also has
 `candidate` (its place in pick, or null); `same_login_as` (ids on the same login) only when there are any. `logged_in`, `name` and `dir` are the older fields (`name`/`dir` for folders only).
 

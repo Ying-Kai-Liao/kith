@@ -1,0 +1,23 @@
+{
+  "place": "ask",
+  "input": [
+    {
+      "type": "choice",
+      "options": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "P\u03b1ss"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "options[1].label",
+      "code": "BadChars"
+    }
+  ]
+}

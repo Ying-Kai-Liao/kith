@@ -13,8 +13,9 @@
 //! the three before it are done. A read or write that fails never deletes anything (I4).
 
 use super::{connectors, update_connectors};
+use crate::LockExt;
 use crate::store::Store;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 /// The host store's key of the removed ids. Not a catalog field: the catalog is rewritten from the vault on every update.
@@ -111,6 +112,236 @@ pub async fn remove(store: &Store, id: &str, accounts: &impl Accounts) -> Result
     })
 }
 
+/// Who holds a connector and the taking back of one grant row. The real one asks kith-auth; the tests stand in for it.
+pub trait Grants {
+    /// Every grant row that holds `connector`: agents, `agent@person` rows and retired agents' rows (`holders --all`).
+    async fn holders(&self, connector: &str) -> Result<Vec<String>>;
+    /// Takes `connector` from one row. A row that holds nothing is not an error.
+    async fn release(&self, row: &str, connector: &str) -> Result<()>;
+}
+
+impl Grants for AuthCli {
+    async fn holders(&self, connector: &str) -> Result<Vec<String>> {
+        let bin = auth_bin().await?;
+        let out = crate::remote::account::run(&bin, &["holders", connector, "--all", "--json"]).await?;
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&out).context("kith-auth's holders can't be read")?;
+        Ok(rows.iter().filter_map(|r| r["agent"].as_str().map(str::to_owned)).collect())
+    }
+
+    async fn release(&self, row: &str, connector: &str) -> Result<()> {
+        let bin = auth_bin().await?;
+        crate::remote::account::run(&bin, &["disconnect", row, connector, "--json"]).await.map(drop)
+    }
+}
+
+// MARK: Composio apps
+
+/// The host store's key of the Composio apps whose grants are still owed a release: ids `composio-<toolkit>`.
+const OWED: &str = "composio.release_owed";
+
+/// The apps marked owed. A read that fails is an error: a caller must not clear or hide on a guess.
+pub(super) fn owed(store: &Store) -> Result<Vec<String>> {
+    match store.kv_read(OWED)? {
+        None => Ok(Vec::new()),
+        Some(raw) => serde_json::from_str(&raw).context("the list of Composio apps to release can't be read"),
+    }
+}
+
+/// Marks `ids` owed (under the connector lock) and takes them out of the catalog and the mirror, so nothing can connect
+/// them while their grants are being taken back. Only [`clear_owed`] ends a mark. Returns the ids this call newly marked:
+/// one already marked belongs to an earlier release that is not done, and only that release's settle may end it.
+fn mark_owed(store: &Store, ids: &[String]) -> Result<Vec<String>> {
+    let _guard = store.connector_lock.locked();
+    let mut all = owed(store)?;
+    let mut added = Vec::new();
+    for id in ids {
+        if !all.contains(id) {
+            all.push(id.clone());
+            added.push(id.clone());
+        }
+    }
+    store.kv_set(OWED, &serde_json::to_string(&all)?)?;
+    super::composio::publish_cached(store);
+    Ok(added)
+}
+
+/// Ends the mark of `id` and puts its row back if the app is still there. Only after a fresh read of the holders was empty.
+fn clear_owed(store: &Store, id: &str) -> Result<()> {
+    let _guard = store.connector_lock.locked();
+    let mut all = owed(store)?;
+    all.retain(|o| o != id);
+    store.kv_set(OWED, &serde_json::to_string(&all)?)?;
+    super::composio::publish_cached(store);
+    Ok(())
+}
+
+/// What the owner calls the app of `id`, for the words of an error (never the id).
+fn app_name(store: &Store, id: &str) -> String {
+    let toolkit = id.strip_prefix(super::composio::PREFIX).unwrap_or(id);
+    super::composio::connections(store)
+        .ok()
+        .and_then(|all| all.into_iter().find(|c| c.toolkit == toolkit).map(|c| c.name))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| super::composio::title_case(toolkit))
+}
+
+/// Takes `connector` from every row that holds it. The first failure stops it and names the row.
+async fn release_all(grants: &impl Grants, connector: &str, name: &str) -> Result<()> {
+    let rows = grants.holders(connector).await.map_err(|e| anyhow!("couldn't see who uses {name}: {e:#}"))?;
+    for row in rows {
+        grants.release(&row, connector).await.map_err(|e| anyhow!("couldn't take {name} from {row}: {e:#}"))?;
+    }
+    Ok(())
+}
+
+/// Takes the app from every row, then reads the holders again: only an empty read ends its owed mark.
+async fn settle(store: &Store, grants: &impl Grants, id: &str) -> Result<()> {
+    let name = app_name(store, id);
+    release_all(grants, id, &name).await?;
+    let left = grants.holders(id).await.map_err(|e| anyhow!("couldn't see who uses {name}: {e:#}"))?;
+    if !left.is_empty() {
+        bail!("{name} is still held by {}", left.join(", "));
+    }
+    clear_owed(store, id)
+}
+
+/// Finishes every owed release (of `only` that app, or of all). Run by the host's start, a status poll and before a new
+/// connection, so a release that failed once finishes by itself and a reconnect never meets an old grant. The first
+/// failure is the error; the marks stay.
+pub async fn settle_owed(store: &Store, grants: &impl Grants, only: Option<&str>) -> Result<()> {
+    resolve_key_change(store, grants).await?;
+    let mut first = None;
+    for id in owed(store)? {
+        if only.is_some_and(|t| id != format!("{}{t}", super::composio::PREFIX)) {
+            continue;
+        }
+        if let Err(e) = settle(store, grants, &id).await {
+            first.get_or_insert_with(|| anyhow!("Couldn't finish disconnecting {}: {e:#}", app_name(store, &id)));
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// Removes the Composio app `composio-<toolkit>`. Not [`remove`]: kith-auth refuses to close a Composio id
+/// (`connector_closable`) because the id is deliberately reused when the app is connected again, so there is no
+/// tombstone and no close mark. What keeps an old grant from coming back on a reconnect is that none is left, and the
+/// durable owed mark (`composio.release_owed`) until that is so. The order:
+/// 0. read the holders (all rows, `agent@person` and retired agents' too): if kith-auth can't say, nothing has changed;
+/// 1. mark the app owed, under the connector lock: its row and service file go, so nothing can connect it;
+/// 2. delete its accounts at Composio. If Composio refuses before any went, the mark ends and nothing has changed;
+///    if some went, the mark stays and the answer says so;
+/// 3. take the app from every holder and read the holders again; an empty read ends the mark. A failure leaves the mark,
+///    and the host finishes it by itself (start, status poll, or before the app is connected again).
+pub async fn remove_composio(store: &Store, toolkit: &str, grants: &impl Grants) -> Result<()> {
+    let id = format!("{}{toolkit}", super::composio::PREFIX);
+    let name = app_name(store, &id);
+    grants
+        .holders(&id)
+        .await
+        .map_err(|e| anyhow!("Couldn't disconnect {name}: couldn't see who uses it: {e:#}. Nothing changed."))?;
+    let ours = mark_owed(store, std::slice::from_ref(&id))
+        .map_err(|e| anyhow!("Couldn't disconnect {name}: {e:#}. Nothing changed."))?;
+    if let Err(failed) = super::composio::disconnect(store, toolkit).await {
+        let why = failed.error;
+        if failed.removed == 0 {
+            // Only a mark this call set: an earlier release still owed keeps its mark and its holders.
+            if !ours.is_empty() {
+                clear_owed(store, &id)?;
+            }
+            return Err(anyhow!("Couldn't disconnect {name}: {why:#}. Nothing changed."));
+        }
+        return Err(anyhow!(
+            "Couldn't disconnect {name}: {why:#}. Some of its accounts were removed; Kith will finish this by itself."
+        ));
+    }
+    settle(store, grants, &id)
+        .await
+        .map_err(|e| anyhow!("Disconnected {name}, but {e:#}. Kith will finish taking it from agents by itself."))
+}
+
+/// Before the key goes (`setComposioKey("")`): marks every Composio app owed (those the catalog, the cached accounts or an
+/// earlier mark name) and takes each from every row that holds it. The marks stay until the caller has cleared the slot
+/// and run [`settle_owed`], which reads the holders again. A failure stops it and the key stays.
+pub async fn release_composio(store: &Store, grants: &impl Grants) -> Result<()> {
+    let mut ids: Vec<String> = super::catalog::entries(store)?
+        .into_iter()
+        .filter(|e| e.kind == super::catalog::COMPOSIO)
+        .map(|e| e.id)
+        .collect();
+    ids.extend(
+        super::composio::connections(store)?.into_iter().map(|c| format!("{}{}", super::composio::PREFIX, c.toolkit)),
+    );
+    ids.extend(owed(store)?);
+    ids.sort();
+    ids.dedup();
+    mark_owed(store, &ids)?;
+    for id in ids {
+        release_all(grants, &id, &app_name(store, &id)).await?;
+    }
+    Ok(())
+}
+
+/// The apps (toolkit slugs) of `before` that no account of `after` belongs to: a new Composio key (another project) that
+/// does not list what the old one did.
+pub fn gone_apps(before: &[super::composio::Connection], after: &[super::composio::Connection]) -> Vec<String> {
+    let mut gone: Vec<String> = before
+        .iter()
+        .filter(|b| !before.iter().any(|x| x.toolkit == b.toolkit && after.iter().any(|a| a.id == x.id)))
+        .map(|b| b.toolkit.clone())
+        .collect();
+    gone.sort();
+    gone.dedup();
+    gone
+}
+
+/// The host store's key of a Composio key change whose app lists were not compared yet: `{at, accounts}`, the accounts
+/// the old key listed.
+const KEY_CHANGE: &str = "composio.key_change";
+
+#[derive(Serialize, Deserialize)]
+struct KeyChange {
+    at: i64,
+    accounts: Vec<super::composio::Connection>,
+}
+
+/// Before a new key is set: keeps the accounts the old one lists, to compare with what the new one lists on the first good
+/// read, even if that read fails now (an earlier note of an unfinished change is kept: it holds the oldest list).
+pub fn note_key_change(store: &Store) -> Result<()> {
+    if store.kv_read(KEY_CHANGE)?.is_some() {
+        return Ok(());
+    }
+    let accounts = super::composio::connections(store)?;
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    store.kv_set(KEY_CHANGE, &serde_json::to_string(&KeyChange { at: crate::store::now_ms(), accounts })?)
+}
+
+/// Releases the apps a changed key no longer lists, once a read with the new key has been saved (`refreshed_at` after
+/// the note). Without a key the note is dropped: clearing the key releases everything itself.
+async fn resolve_key_change(store: &Store, grants: &impl Grants) -> Result<()> {
+    let Some(raw) = store.kv_read(KEY_CHANGE)? else { return Ok(()) };
+    let note: KeyChange = serde_json::from_str(&raw).context("the note of a Composio key change can't be read")?;
+    match super::composio::cached(store)? {
+        None => store.kv_delete(KEY_CHANGE),
+        Some((after, read_at)) if read_at > note.at => {
+            release_apps(store, grants, &gone_apps(&note.accounts, &after)).await?;
+            store.kv_delete(KEY_CHANGE)
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+/// Takes the apps `toolkits` from every holder: marked first, then released, then the mark ends once the holders read empty.
+pub async fn release_apps(store: &Store, grants: &impl Grants, toolkits: &[String]) -> Result<()> {
+    let ids: Vec<String> = toolkits.iter().map(|t| format!("{}{t}", super::composio::PREFIX)).collect();
+    mark_owed(store, &ids)?;
+    for id in &ids {
+        settle(store, grants, id).await?;
+    }
+    Ok(())
+}
+
 /// Steps 1 to 3, each only when the one before it went through.
 async fn take_accounts(accounts: &impl Accounts, id: &str) -> Result<()> {
     accounts.close(id).await.map_err(|e| anyhow!("Kith couldn't close it ({e:#})."))?;
@@ -149,6 +380,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: crate::market::Track::default(),
         }
     }

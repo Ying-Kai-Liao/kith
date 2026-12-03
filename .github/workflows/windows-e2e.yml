@@ -45,6 +45,7 @@ on:
       - core/acp/**
       - core/api/**
       - core/attach/**
+      - core/blocks/**
       - core/holder/**
       - core/kernel/**
       - core/procstart/**

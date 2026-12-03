@@ -8,7 +8,8 @@ import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { ComputerBadge } from '../ComputerBadge'
 import { AgentSheet, AgentTile, NodeNotice } from './AgentSheet'
-import { ComposioSection } from './ComposioViews'
+import { ComposioAppsPage, ComposioConnectSheet, ComposioManageSheet, FaceStack } from './ComposioViews'
+import { appState, composioConnectorId, composioSlug, disconnectMessage, firstSentence, type AppRow } from './composio-models'
 import { CredentialsView } from './CredentialsView'
 import { CustomConnectorSheet, InstallConnectorSheet } from './ConnectorSheets'
 import { BotPreviewSheet, WhichBotsSheet } from './KithSheets'
@@ -18,7 +19,7 @@ import { SetupTerminalView } from './SetupTerminal'
 import { SkillSheet, type SkillRef } from './SkillSheet'
 import {
   appendPage, emptyPage, errorText, hasHiddenItems, market, needsSignIn, replacePage, revealMore, visible,
-  type MarketConnector, type MarketSkill,
+  type ComposioStatus, type InstalledConnector, type MarketConnector, type MarketSkill,
 } from './market-models'
 import { AppLogo, FormSheet, ItemGrid, ItemRow, MarketRow, MarketSection, ScreenHeader, ServiceLogo, SkeletonGrid, SkillGlyph, SlideStack, TileIcon } from './pieces'
 import { usePlugins } from './plugins'
@@ -32,14 +33,20 @@ const connectorId = (c: MarketConnector) => c.name
  * installs with `kith install` after its preview.
  * With more than one computer, the header switches between them (the caller swaps the store).
  */
-export function MarketplaceView({ computers, computer, onComputer, appsFirst = false }: { appsFirst?: boolean; computers: { id: string; name: string }[]; computer: string; onComputer: (id: string) => void }) {
+export function MarketplaceView({ computers, computer, onComputer }: { computers: { id: string; name: string }[]; computer: string; onComputer: (id: string) => void }) {
   const store = useStore()
   const plugins = usePlugins(store)
   const kith = useKithTools(store)
   const dismiss = useDismiss()
   const [search, setSearch] = useState('')
-  /** Bumped on each submitted search, so every section searches again. */
-  const [searchToken, setSearchToken] = useState(0)
+  /** Composio: whether a key is set, and the first apps matching a search (for the Apps section). */
+  const [composio, setComposio] = useState<ComposioStatus | null>(null)
+  const [appMatches, setAppMatches] = useState<AppRow[]>([])
+  /** The Apps page, opened with this search (empty for none). */
+  const [showApps, setShowApps] = useState<string | null>(null)
+  const appRequest = useRef(0)
+  /** An app from the Apps search section being connected or signed in again. */
+  const [connectingApp, setConnectingApp] = useState<{ app: AppRow; pick: boolean } | null>(null)
   const [connectors, setConnectors] = useState(emptyPage<MarketConnector>)
   /** The registry page after the ones shown; null at the end. */
   const [connectorCursor, setConnectorCursor] = useState<string | null>(null)
@@ -139,6 +146,7 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
     // Picks up CLIs installed or signed in outside Kith.
     void store.refreshBackends()
     void loadConnectors('')
+    void loadComposio('')
     void loadBots('')
     void kith.refresh()
     void (async () => {
@@ -155,8 +163,23 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
     // Mount only, like the view's `.task`s.
   }, [])
 
+  const loadComposio = async (q: string) => {
+    const id = ++appRequest.current
+    try {
+      const client = await store.ready()
+      const status = await market.composioStatus(client)
+      const found = status.configured && q ? (await market.composioApps(client, q)).items.slice(0, 4) : []
+      if (appRequest.current !== id) return
+      setComposio(status)
+      setAppMatches(found)
+    } catch {
+      // The Apps row still opens the page, which shows the error where it can be retried.
+      if (appRequest.current === id) setAppMatches([])
+    }
+  }
+
   const submit = (q: string) => {
-    setSearchToken((t) => t + 1)
+    void loadComposio(q)
     void loadConnectors(q)
     void loadBots(q)
   }
@@ -251,6 +274,19 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
     </div>
   )
 
+  /** Composio's apps are one row at the end of Connectors; it opens the Apps page. */
+  const appsRow = (
+    <ItemGrid>
+      <ItemRow
+        title="Apps through Composio"
+        subtitle={composio === null || composio.configured ? 'Gmail, Slack, Google Calendar and 1,000 more' : 'Needs a Composio key'}
+        icon={<AppLogo name="Composio" />}
+        onOpen={() => setShowApps('')}
+        trailing={<Icon name="chevron.right" size={10} weight="semibold" color="var(--tertiary)" />}
+      />
+    </ItemGrid>
+  )
+
   const centered = (node: ReactNode) => <HStack align="stretch" justify="center">{node}</HStack>
 
   const page = (
@@ -259,7 +295,6 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
         <div className="market-page-content">
           {header}
           {searchField}
-          {appsFirst ? <ComposioSection query={query} searchToken={searchToken} /> : null}
           <MarketSection title="Bots">
             {loadingBots ? (
               <SkeletonGrid />
@@ -320,8 +355,34 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
                   : null}
               </>
             )}
+            {appsRow}
           </MarketSection>
-          {!appsFirst ? <ComposioSection query={query} searchToken={searchToken} /> : null}
+          {query && appMatches.length > 0 ? (
+            <MarketSection title="Apps">
+              <ItemGrid>
+                {appMatches.map((a) => (
+                  <ItemRow
+                    key={a.slug}
+                    title={a.name}
+                    subtitle={appState(a) === 'signedOut' ? 'Signed out' : firstSentence(a.description)}
+                    warning={appState(a) === 'signedOut'}
+                    icon={<AppLogo url={a.logo} name={a.name} />}
+                    onOpen={() => (appState(a) === 'notConnected' ? setConnectingApp({ app: a, pick: true }) : setShowApps(query))}
+                    trailing={appState(a) === 'notConnected' ? (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setConnectingApp({ app: a, pick: true }) }}>Connect</button>
+                    ) : appState(a) === 'signedOut' ? (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setConnectingApp({ app: a, pick: false }) }}>Sign in</button>
+                    ) : kith.botsOf(kith.connectorHolders(composioConnectorId(a.slug))).length ? (
+                      <FaceStack bots={kith.botsOf(kith.connectorHolders(composioConnectorId(a.slug)))} />
+                    ) : (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setShowApps(query) }}>Give</button>
+                    )}
+                  />
+                ))}
+              </ItemGrid>
+              {centered(<Button kind="secondary" onClick={() => setShowApps(query)}>See all</Button>)}
+            </MarketSection>
+          ) : null}
           <MarketSection title="Skills">
             {kith.skillReadError ? <Text size="footnote" tone="danger" role="alert">Some agents' skills could not be read: {kith.skillReadError}</Text> : null}
             {loadingSkills ? (
@@ -369,9 +430,12 @@ export function MarketplaceView({ computers, computer, onComputer, appsFirst = f
 
   return (
     <>
-      <SlideStack base={page} top={showCredentials ? <CredentialsView onBack={() => setShowCredentials(false)} /> : showInstalled ? <InstalledView back={() => setShowInstalled(false)} /> : null} />
+      <SlideStack base={page} top={showApps !== null ? <ComposioAppsPage initialSearch={showApps} back={() => { setShowApps(null); void loadComposio(connectorQuery.current) }} /> : showCredentials ? <CredentialsView onBack={() => setShowCredentials(false)} /> : showInstalled ? <InstalledView back={() => setShowInstalled(false)} /> : null} />
       <FormSheet open={installing !== null} onClose={() => setInstalling(null)}>
         {installing ? <InstallConnectorSheet key={installing.name} item={installing} done={() => { void loadConnectors(connectorQuery.current); openConnector(installing) }} /> : null}
+      </FormSheet>
+      <FormSheet open={connectingApp !== null} onClose={() => setConnectingApp(null)}>
+        {connectingApp ? <ComposioConnectSheet key={connectingApp.app.slug} app={connectingApp.app} picker={connectingApp.pick} done={() => { void loadComposio(connectorQuery.current); void plugins.refresh(); void kith.refreshConnectors() }} /> : null}
       </FormSheet>
       <FormSheet open={placing !== null} onClose={() => setPlacing(null)}>
         {placing ? <WhichBotsSheet key={`${placing.kind}:${placing.name}`} kind={placing.kind} name={placing.name} title={placing.title} /> : null}
@@ -417,8 +481,13 @@ function AgentCard({ backend, onClick }: { backend: Backend; onClick: () => void
 function InstalledView({ back }: { back: () => void }) {
   const store = useStore()
   const plugins = usePlugins(store)
+  const kith = useKithTools(store)
   const [removing, setRemoving] = useState<{ id: string; name: string; isSkill: boolean } | null>(null)
+  /** A Composio app opened from its row: the same manage page as in Apps. */
+  const [managing, setManaging] = useState<InstalledConnector | null>(null)
+  const [signingInApp, setSigningInApp] = useState<InstalledConnector | null>(null)
   const [signingIn, setSigningIn] = useState<string | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [viewingSkill, setViewingSkill] = useState<SkillRef | null>(null)
   const empty = plugins.installedConnectors.length === 0 && plugins.installedSkills.length === 0
 
@@ -433,11 +502,21 @@ function InstalledView({ back }: { back: () => void }) {
   }
 
   const remove = async (r: { id: string; isSkill: boolean }) => {
+    const slug = composioSlug(r.id)
+    setRemoveError(null)
     try {
       if (r.isSkill) await plugins.removeSkill(r.id)
+      else if (slug) await market.composioDisconnect(await store.ready(), slug)
       else await plugins.removeConnector(r.id)
     } catch (e) {
-      store.setError(errorText(e))
+      // A Composio disconnect says in the host's own sentence where it went wrong, so it stays where the action was.
+      if (slug) setRemoveError(errorText(e))
+      else store.setError(errorText(e))
+    }
+    // Also after "Disconnected, but…": the app is gone and only a grant is left.
+    if (slug) {
+      await plugins.refresh()
+      await kith.refreshConnectors()
     }
   }
 
@@ -447,6 +526,7 @@ function InstalledView({ back }: { back: () => void }) {
       <div className="market-installed-body">
         <div className="market-scroll">
           <div className="market-page-content">
+            {removeError ? <Text size="footnote" tone="danger" className="selectable" role="alert">{removeError}</Text> : null}
             {empty ? <EmptyState icon="shippingbox" title="Nothing installed" detail="Connectors and skills you add show up here." /> : null}
             {plugins.installedConnectors.length ? (
               <MarketSection title="Connectors">
@@ -455,11 +535,13 @@ function InstalledView({ back }: { back: () => void }) {
                     <ItemRow
                       key={c.id}
                       title={c.name}
-                      subtitle={needsSignIn(c) ? 'Sign in so bots can use it' : (c.command ?? c.url ?? c.description)}
+                      subtitle={c.kind === 'composio' ? (needsSignIn(c) ? 'Signed out' : 'Through Composio') : needsSignIn(c) ? 'Sign in so agents can use it' : (c.command ?? c.url ?? c.description)}
+                      warning={c.kind === 'composio' && needsSignIn(c)}
+                      onOpen={c.kind === 'composio' ? () => setManaging(c) : undefined}
                       icon={c.kind === 'composio' ? <AppLogo url={c.logo} name={c.name} /> : <ServiceLogo name={c.name} registryName={c.registryName} />}
                       trailing={(
                         <>
-                          {signingIn === c.id ? <Spinner /> : needsSignIn(c) ? <Button onClick={() => void signIn(c.id)}>Sign in</Button> : null}
+                          {signingIn === c.id ? <Spinner /> : needsSignIn(c) ? <button className="capsule-action" onClick={(e) => { e.stopPropagation(); if (c.kind === 'composio') setSigningInApp(c); else void signIn(c.id) }}>Sign in</button> : null}
                           <RemoveButton title={c.name} onClick={() => setRemoving({ id: c.id, name: c.name, isSkill: false })} />
                         </>
                       )}
@@ -489,17 +571,26 @@ function InstalledView({ back }: { back: () => void }) {
       </div>
       <Dialog
         open={removing !== null}
-        title={`Remove ${removing?.name ?? ''}?`}
-        message={removing ? (removing.isSkill ? 'Bots stop using this skill.' : 'Bots lose this connector, and the keys saved for it are deleted.') : null}
-        actions={removing ? [{ title: 'Remove', destructive: true, action: () => void remove(removing) }] : []}
+        title={`${removing && composioSlug(removing.id) ? 'Disconnect' : 'Remove'} ${removing?.name ?? ''}?`}
+        message={removing ? (removing.isSkill ? 'Agents stop using this skill.' : composioSlug(removing.id) ? disconnectMessage(removing.name, kith.botsOf(kith.connectorHolders(removing.id)).map((b) => b.name)) : 'Agents lose this connector, and the keys saved for it are deleted.') : null}
+        actions={removing ? [{ title: composioSlug(removing.id) ? 'Disconnect' : 'Remove', destructive: true, action: () => void remove(removing) }] : []}
         onClose={() => setRemoving(null)}
       />
       <FormSheet open={viewingSkill !== null} onClose={() => setViewingSkill(null)}>
         {viewingSkill ? <SkillSheet key={viewingSkill.name} skill={viewingSkill} /> : null}
       </FormSheet>
+      <FormSheet open={managing !== null} onClose={() => setManaging(null)} height={720}>
+        {managing ? <ComposioManageSheet key={managing.id} app={managedApp(managing)} changed={() => { void plugins.refresh(); void kith.refreshConnectors() }} /> : null}
+      </FormSheet>
+      <FormSheet open={signingInApp !== null} onClose={() => setSigningInApp(null)}>
+        {signingInApp ? <ComposioConnectSheet key={signingInApp.id} app={managedApp(signingInApp)} picker={false} done={() => void plugins.refresh()} /> : null}
+      </FormSheet>
     </SheetPage>
   )
 }
+
+/** The Composio app an installed connector row stands for. */
+const managedApp = (c: InstalledConnector) => ({ slug: composioSlug(c.id) ?? c.id, name: c.name, logo: c.logo, needsSignIn: c.needsSignIn, accountLabel: c.accountLabel })
 
 /** A quiet "nothing here" message (replaces `ContentUnavailableView`). */
 function EmptyState({ icon, title, detail }: { icon: string; title: string; detail: string }) {

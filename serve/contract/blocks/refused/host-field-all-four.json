@@ -1,0 +1,37 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "agent": "a",
+      "topic": "t",
+      "updated": 1,
+      "answered": {
+        "at": 1
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "agent",
+      "code": "HostField"
+    },
+    {
+      "index": 0,
+      "path": "topic",
+      "code": "HostField"
+    },
+    {
+      "index": 0,
+      "path": "updated",
+      "code": "HostField"
+    },
+    {
+      "index": 0,
+      "path": "answered",
+      "code": "HostField"
+    }
+  ]
+}

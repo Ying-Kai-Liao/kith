@@ -48,6 +48,7 @@ const CONTRACTS = {
       "apps/desktop/src/shared/blocks-contract.gen.ts": "ts",
       "apps/ios/Kit/Sources/KithKit/Models/Blocks.gen.swift": "swift",
       "core/blocks/src/gen.rs": "rust",
+      "serve/host/crates/wire/src/blocks.rs": "rustSchema",
       "apps/ios/Kit/Sources/KithUI/Blocks/Gallery/BlocksFixtures.gen.swift": "gallerySwift",
       "apps/desktop/src/renderer/blocks/gallery/fixtures.gen.ts": "galleryTs",
     },
@@ -106,6 +107,36 @@ function parse(spec) {
   return { opt, list, map, of: list || map ? s.slice(1, -1) : s };
 }
 
+/**
+ * A host field may name a type, union or enum of the blocks contract as `blocks.<Type>` (a project page's sections hold
+ * blocks). Only the host contract imports, and only from blocks: there is no other prefix.
+ */
+const isBlocksRef = (of) => of.includes(".");
+let blocksContract;
+function blocksRefProblem(of) {
+  const [prefix, type, ...more] = of.split(".");
+  if (prefix !== "blocks" || !type || more.length) return `${of}: the only prefix is blocks.<Type>`;
+  if (NAME !== "host") return `${of}: only the host contract imports from blocks`;
+  blocksContract ??= JSON.parse(readFileSync(join(here, "blocks", "contract.json"), "utf8"));
+  const b = blocksContract;
+  if (!b.types?.[type] && !b.unions?.[type] && !b.enums?.[type]) return `${of}: the blocks contract has no ${type}`;
+  return null;
+}
+/** The blocks types this contract names, in the order they first appear, each as an enum, a union or a type. */
+function blocksUsed() {
+  const used = new Map();
+  for (const t of Object.values(C.types)) {
+    for (const spec of Object.values(t.fields)) {
+      const { of } = parse(spec);
+      if (isBlocksRef(of) && !used.has(of)) {
+        const name = of.slice("blocks.".length);
+        used.set(of, blocksContract.enums?.[name] ? "enum" : blocksContract.unions?.[name] ? "union" : "type");
+      }
+    }
+  }
+  return used;
+}
+
 const paramsType = (method) => `${method[0].toUpperCase()}${method.slice(1)}Params`;
 
 function validate() {
@@ -122,7 +153,10 @@ function validate() {
   for (const [name, t] of Object.entries(C.types)) {
     for (const [f, spec] of Object.entries(t.fields)) {
       const { of } = parse(spec);
-      if (!PRIMS.has(of) && !C.enums[of] && !C.types[of] && !C.unions[of]) fail(`${name}.${f}: unknown type ${of}`);
+      if (isBlocksRef(of)) {
+        const why = blocksRefProblem(of);
+        if (why) fail(`${name}.${f}: ${why}`);
+      } else if (!PRIMS.has(of) && !C.enums[of] && !C.types[of] && !C.unions[of]) fail(`${name}.${f}: unknown type ${of}`);
     }
     for (const f of t.mayOmit ?? []) if (!parse(t.fields[f] ?? "x").opt) fail(`${name}.${f}: mayOmit needs an optional field`);
   }
@@ -252,7 +286,9 @@ const docLines = (doc, indent, mark) => (doc ? `${indent}${mark} ${doc}\n` : "")
 
 function typescript() {
   const L = [];
-  L.push(header("//"), "/* eslint-disable */", "", `export const CONTRACT_SHA256 = '${sha}'`, "");
+  L.push(header("//"), "/* eslint-disable */", "");
+  if (blocksUsed().size) L.push("import * as Blocks from './blocks-contract.gen.ts'", "");
+  L.push(`export const CONTRACT_SHA256 = '${sha}'`, "");
   L.push("// ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----", "");
   for (const [name, e] of Object.entries(C.enums)) {
     L.push(docLines(e.doc, "", "/**").replace(/\n$/, " */\n").trimEnd());
@@ -269,7 +305,7 @@ function typescript() {
   L.push("// ---- types ----", "");
   const tsType = (spec) => {
     const { list, map, of } = parse(spec);
-    const base = of === "int" ? "number" : of === "bool" ? "boolean" : of === "json" ? "unknown" : of;
+    const base = of === "int" ? "number" : of === "bool" ? "boolean" : of === "json" ? "unknown" : isBlocksRef(of) ? `Blocks.${of.slice(7)}` : of;
     return list ? `${base}[]` : map ? `Record<string, ${base}>` : base;
   };
   for (const [name, t] of Object.entries(C.types)) {
@@ -291,7 +327,8 @@ function typescript() {
   L.push("}", "export type TypeName = keyof Types", "");
   L.push("type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false");
   L.push(`/** true for an enum whose unknown values are 'unknown': ${openEnums().join(", ") || "none"}. */`);
-  L.push(`type IsOpen<T> = ${openEnums().map((n) => `Same<T, ${n}>`).join(" | ") || "false"}`);
+  const importedOpen = [...blocksUsed()].filter(([of, kind]) => kind === "enum" && isOpen(blocksContract.enums[of.slice(7)])).map(([of]) => `Blocks.${of.slice(7)}`);
+  L.push(`type IsOpen<T> = ${[...openEnums(), ...importedOpen].map((n) => `Same<T, ${n}>`).join(" | ") || "false"}`);
   L.push("/**");
   L.push(" * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may");
   L.push(" * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value");
@@ -329,7 +366,8 @@ function typescript() {
     L.push(`    ${name}: { fields: ${body}${omit} },`);
   }
   L.push("  },", "}", "");
-  L.push(hasUnions() ? tsRuntimeWithUnions() : TS_RUNTIME);
+  const runtime = hasUnions() ? tsRuntimeWithUnions() : TS_RUNTIME;
+  L.push(blocksUsed().size ? tsRuntimeWithImports(runtime) : runtime);
   return L.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
@@ -512,7 +550,7 @@ function swift() {
   if (usesJson) B.push(SWIFT_JSON_VALUE, "");
   const swType = (spec) => {
     const { list, map, of, opt } = parse(spec);
-    const base = of === "string" ? "String" : of === "int" ? "Int64" : of === "bool" ? "Bool" : of === "json" ? "JSONValue" : of;
+    const base = of === "string" ? "String" : of === "int" ? "Int64" : of === "bool" ? "Bool" : of === "json" ? "JSONValue" : isBlocksRef(of) ? `Blocks.${of.slice(7)}` : of;
     return (list ? `[${base}]` : map ? `[String: ${base}]` : base) + (opt ? "?" : "");
   };
   for (const [name, t] of Object.entries(C.types)) {
@@ -648,7 +686,9 @@ function rust() {
   }
   const rsType = (spec) => {
     const { list, map, of, opt } = parse(spec);
-    const base = of === "string" ? "String" : of === "int" ? "i64" : of === "bool" ? "bool" : of === "json" ? "serde_json::Value" : of;
+    // A blocks type stays JSON here: the host reads and writes blocks with kith-blocks, and the wire crate checks them
+    // against the blocks schema (`imports`), so the host has no second Block type.
+    const base = of === "string" ? "String" : of === "int" ? "i64" : of === "bool" ? "bool" : of === "json" || isBlocksRef(of) ? "serde_json::Value" : of;
     const t = list ? `Vec<${base}>` : map ? `BTreeMap<String, ${base}>` : base;
     return opt ? `Option<${t}>` : t;
   };
@@ -765,14 +805,32 @@ function rsSchema(L) {
     const omit = (t.mayOmit ?? []).map((f) => `"${f}"`).join(", ");
     L.push(`        crate::check::TypeSchema { name: "${name}", fields: &[${fields}], may_omit: &[${omit}] },`);
   }
-  if (!Object.keys(C.methods).length) return void L.push("    ],", "    methods: &[],", "};", "");
+  L.push("    ],", "    unions: &[");
+  for (const [name, u] of Object.entries(C.unions)) {
+    const shared = Object.entries(u.shared).map(([f, spec]) => `("${f}", "${spec}")`).join(", ");
+    const hostOnly = (u.hostOnly ?? []).map((f) => `"${f}"`).join(", ");
+    const variants = Object.entries(u.variants).map(([tag, t]) => `("${tag}", "${t}")`).join(", ");
+    L.push(
+      `        crate::check::UnionSchema { name: "${name}", tag: "${u.union}", shared: &[${shared}], host_only: &[${hostOnly}], variants: &[${variants}], unknown: "${u.unknown}" },`,
+    );
+  }
   L.push("    ],", "    methods: &[");
   for (const [name, m] of Object.entries(C.methods)) {
     L.push(
       `        crate::check::MethodSchema { name: "${name}", who: &[${m.who.map((w) => `"${w}"`).join(", ")}], params: "${paramsType(name)}", result: "${m.result}" },`,
     );
   }
-  L.push("    ],", "};", "");
+  L.push("    ],");
+  // The contracts a `blocks.X` field names, by prefix.
+  const imports = blocksUsed().size ? '("blocks", &crate::blocks::SCHEMA)' : "";
+  L.push(`    imports: &[${imports}],`, "};", "");
+}
+
+/** The wire crate's copy of the blocks contract: the schema data alone, with no Rust types (those are kith-blocks'). */
+function rustSchema() {
+  const L = [header("//!"), "", "/// The sha256 of the contract this schema was made from.", `pub const CONTRACT_SHA256: &str = "${sha}";`, ""];
+  rsSchema(L);
+  return L.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
 // ---- unions, limits, places and words (the blocks contract) ----
@@ -893,6 +951,45 @@ function tsRuntimeWithUnions() {
     )
     .join("\n");
   return `${out}\n\n${TS_UNION_RUNTIME}\n\n${decoders}`;
+}
+
+/** The runtime of a contract that names blocks types: a `blocks.X` is checked and received by the blocks contract's own code. */
+function tsRuntimeWithImports(base) {
+  const edits = [
+    ["  const e = SCHEMA.enums[of]\n  if (e) {\n    if (typeof v", "  if (isBlocksRef(of)) return checkBlocks(of.slice(7), v, mode, at)\n  const e = SCHEMA.enums[of]\n  if (e) {\n    if (typeof v"],
+    ["  const e = SCHEMA.enums[of]\n  if (e) return e.values", "  if (isBlocksRef(of)) return receiveBlocks(of.slice(7), v)\n  const e = SCHEMA.enums[of]\n  if (e) return e.values"],
+  ];
+  let out = base;
+  for (const [from, to] of edits) {
+    if (!out.includes(from)) throw new Error("gen.mjs: TS_RUNTIME changed under the import edits");
+    out = out.replace(from, () => to);
+  }
+  const receive = [...blocksUsed()].map(([of, kind]) => {
+    const n = of.slice(7);
+    return `  ${n}: ${kind === "type" ? `(raw) => Blocks.receive('${n}', raw)` : `Blocks.decode${n}`},`;
+  });
+  return `${out}
+
+const isBlocksRef = (of: string) => of.startsWith('blocks.')
+
+/** A \`blocks.X\` field: the blocks contract checks it (a union's unknown type is fine to a consumer, see Blocks.check). */
+function checkBlocks(name: string, v: unknown, mode: 'producer' | 'consumer', at: string): string[] {
+  const e = Blocks.SCHEMA.enums[name]
+  if (e) {
+    if (typeof v !== 'string') return [\`\${at}: not a string\`]
+    return mode === 'producer' && !e.values.includes(v) ? [\`\${at}: \${JSON.stringify(v)} is not a \${name}\`] : []
+  }
+  return Blocks.check(name, v, mode, at)
+}
+
+/** How a consumer reads each blocks type this contract names: by the blocks contract's own decoders. */
+const BLOCKS_RECEIVE: Record<string, (raw: unknown) => unknown> = {
+${receive.join("\n")}
+}
+
+function receiveBlocks(name: string, v: unknown): unknown {
+  return BLOCKS_RECEIVE[name]?.(v) ?? v
+}`;
 }
 
 const TS_UNION_RUNTIME = `/** A union's problems: its shared fields and, when its tag names a variant this version has, that variant's. */
@@ -1138,7 +1235,7 @@ const checking = process.argv.includes("--check");
 let stale = 0;
 for (const name of Object.keys(CONTRACTS)) {
   load(name);
-  const make = { ts: typescript, swift, rust, gallerySwift, galleryTs };
+  const make = { ts: typescript, swift, rust, rustSchema, gallerySwift, galleryTs };
   const made = {};
   for (const [path, kind] of Object.entries(CONTRACTS[name].outputs)) {
     const text = (made[kind] ??= make[kind]());

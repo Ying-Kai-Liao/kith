@@ -110,6 +110,10 @@ fn every_row_is_well_formed() {
                 "ask.peerThread",
                 "ask.peerStop",
                 "ask.peerList",
+                // P2 project pages: the host reads them for the app and fills for a run's token (page.bind is the owner's).
+                "page.get",
+                "page.glances",
+                "page.fill",
             ]
             .contains(&m.name)
         {
@@ -496,6 +500,7 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
             "people secret-set github/work --grant echo",
             "people.secretSet",
         ),
+        ("people secret-unset github/work", "people.secretUnset"),
         (
             "people secret-grant github --known-only",
             "people.secretGrant",

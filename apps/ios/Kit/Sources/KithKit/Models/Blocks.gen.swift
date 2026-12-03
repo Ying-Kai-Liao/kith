@@ -5,7 +5,7 @@ import Foundation
 
 /// The blocks contract these types were made from.
 public enum Blocks {
-    public static let sha256 = "04a26ab1aa36a34891e011e7315534c88fff39a89aa2b18517ad051e3bd6f0eb"
+    public static let sha256 = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e"
 }
 
 extension Blocks {
@@ -662,6 +662,7 @@ extension Blocks {
         public static let metricDeltaMaxChars = 24
         public static let metricSparkMin = 2
         public static let metricSparkMax = 30
+        public static let metricSparkAbsMax = 9007199254740991
         public static let chartBlockSeriesMin = 1
         public static let chartBlockSeriesMax = 2
         public static let chartBlockBarsSeriesMax = 1
@@ -676,6 +677,7 @@ extension Blocks {
         public static let chartBlockPrefixMaxChars = 4
         public static let chartBlockSuffixMaxChars = 4
         public static let pointXMaxChars = 24
+        public static let pointYAbsMax = 9007199254740991
         public static let seriesNameMaxChars = 24
         public static let imageBlockAltMinChars = 1
         public static let imageBlockAltMaxChars = 300
@@ -709,6 +711,8 @@ extension Blocks {
         public static let linkBlockHrefMaxChars = 2048
         public static let targetRefMaxChars = 128
         public static let targetHrefMaxChars = 2048
+        public static let fileRefMinChars = 8
+        public static let fileRefMaxChars = 64
         public static let fallbackMaxChars = 1000
     }
 

@@ -175,9 +175,21 @@ async fn call_composio(port: u16, token: &str, connector: &str, params: &Value) 
 /// `kith-serve mcp remote`: a stdio MCP server that forwards every message to a remote
 /// connector with the headers and fresh sign-in token the host gives it. Speaks streamable
 /// HTTP, and falls back to the older HTTP+SSE transport when the server doesn't.
-pub async fn serve_remote(connector: String, port: u16, header_env: &[String]) -> Result<()> {
+pub async fn serve_remote(
+    connector: String,
+    port: u16,
+    header_env: &[String],
+    header_env_optional: &[String],
+) -> Result<()> {
     // Before anything else: a missing variable is the first thing the person must fix.
-    let headers = env_headers(header_env, |var| std::env::var(var).ok())?;
+    // A session that named the old host account reads nothing from its environment, and asks the host per request.
+    let headers = if old_session(&connector, env_var) {
+        vec![]
+    } else {
+        let mut headers = env_headers(header_env, env_var)?;
+        headers.extend(env_headers_optional(header_env_optional, env_var)?);
+        headers
+    };
     let token = std::fs::read_to_string(crate::service::data_dir().join("token")).map_err(|_| host_down())?;
     let remote = Remote { port, token: token.trim().to_owned(), connector, headers };
     // A kith agent's session starts this with no bot to vouch for it: say why it can't work (host down, connector
@@ -257,13 +269,34 @@ fn env_headers(
     words: &[String],
     get: impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+    env_headers_with(words, get, false)
+}
+
+/// `--header-env-optional Header=VAR` words: the same, except that a missing or empty VAR leaves the header out, with no
+/// error (an account that never held the key starts without it).
+fn env_headers_optional(
+    words: &[String],
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+    env_headers_with(words, get, true)
+}
+
+fn env_headers_with(
+    words: &[String],
+    get: impl Fn(&str) -> Option<String>,
+    optional: bool,
+) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
     let mut out = vec![];
     for word in words {
         let (header, var) = word
             .split_once('=')
             .filter(|(h, v)| !h.is_empty() && !v.is_empty())
             .ok_or_else(|| anyhow::anyhow!("--header-env takes Header=VAR, not `{word}`"))?;
-        let value = get(var).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).ok_or_else(|| {
+        let found = get(var).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        if optional && found.is_none() {
+            continue;
+        }
+        let value = found.ok_or_else(|| {
             anyhow::anyhow!(
                 "the {header} header comes from the environment variable {var}, which isn't set; start this server \
                  through kith-auth (kith <agent> connect <connector>), which fills it from the agent's account"
@@ -277,6 +310,50 @@ fn env_headers(
         out.push((name, value));
     }
     Ok(out)
+}
+
+/// The headers of `headerEnvOptional` (header to variable, from the host) that this environment holds. A session that named
+/// the old host account reads nothing; a header already read from `--header-env-optional` is not read twice; a variable that
+/// is missing is no header and no error. The host is never asked for these: an account without the key starts without it.
+fn optional_from_env(
+    connector: &str,
+    target: &Value,
+    have: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+    let Some(wanted) = target["headerEnvOptional"].as_object().filter(|_| !old_session(connector, &get)) else {
+        return Ok(vec![]);
+    };
+    let words: Vec<String> = wanted
+        .iter()
+        .filter(|(h, _)| !have.iter().any(|(k, _)| k.as_str().eq_ignore_ascii_case(h)))
+        .filter_map(|(h, var)| Some(format!("{h}={}", var.as_str()?)))
+        .collect();
+    env_headers_optional(&words, get)
+}
+
+fn env_var(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// A session started before the keys moved names the old host profile (`<connector>/host`); whatever its environment holds
+/// is not the account's, so it must not use it and asks the host (which serves the vault only to the migrated account).
+/// Shared by the local and the remote proxy; `get` is the environment.
+fn old_session(connector: &str, get: impl Fn(&str) -> Option<String>) -> bool {
+    get("KITH_CONNECTOR_PROFILE").is_some_and(|p| p == format!("{connector}/host"))
+}
+
+/// The headers a migrated connector's host-named variables give from the environment, or None when the host must be
+/// asked for the vault's: an old session (never reads the environment) or a variable this environment lacks.
+fn env_for_target(
+    connector: &str,
+    words: &[String],
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+    if old_session(connector, &get) {
+        return None;
+    }
+    env_headers(words, get).ok()
 }
 
 impl Remote {
@@ -316,11 +393,14 @@ impl Remote {
                 .filter(|(h, _)| !self.headers.iter().any(|(k, _)| k.as_str().eq_ignore_ascii_case(h)))
                 .filter_map(|(h, var)| Some(format!("{h}={}", var.as_str()?)))
                 .collect();
-            match env_headers(&words, |var| std::env::var(var).ok()) {
-                Ok(headers) => from_env = headers,
-                Err(_) => target = self.ask(stale, true).await?,
+            match env_for_target(&self.connector, &words, env_var) {
+                Some(headers) => from_env = headers,
+                None => target = self.ask(stale, true).await?,
             }
         }
+        // The headers the account may or may not hold (a key added after the keys moved, O5K) come from the environment
+        // when they are there. The vault is never asked for them: an account without one starts without it.
+        from_env.extend(optional_from_env(&self.connector, &target, &self.headers, env_var)?);
         let mut headers = reqwest::header::HeaderMap::new();
         for (k, v) in target["headers"].as_object().into_iter().flatten() {
             headers.insert(
@@ -589,8 +669,7 @@ async fn fill_from_environment(port: u16, token: &str, connector: &str, v: Value
     let get = |name: &str| std::env::var(name).ok().filter(|s| !s.is_empty());
     // A session started before the keys moved names the old host profile; whatever its environment holds is not the
     // account's, so it asks the host (which serves the vault only to the migrated account).
-    let old_session = std::env::var("KITH_CONNECTOR_PROFILE").is_ok_and(|p| p == format!("{connector}/host"));
-    if old_session || !declared.iter().all(|n| get(n).is_some()) {
+    if old_session(connector, env_var) || !declared.iter().all(|n| get(n).is_some()) {
         return Ok((runtime(port, token, connector, true).await?, vec![]));
     }
     let args: Vec<String> =
@@ -670,5 +749,80 @@ mod tests {
         }
         assert!(env_headers(&["nonsense".to_owned()], env).is_err());
         assert_eq!(env_headers(&[], env).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn an_optional_header_is_left_out_when_its_variable_is_missing() {
+        let env = |var: &str| match var {
+            "HEADER_X_KEY" => Some("VALUESECRET".to_owned()),
+            "EMPTY" => Some("  ".to_owned()),
+            _ => None,
+        };
+        let words = ["X-Key=HEADER_X_KEY".to_owned(), "X-Gone=NOPE".to_owned(), "X-Empty=EMPTY".to_owned()];
+        let got = env_headers_optional(&words, env).unwrap();
+        assert_eq!(got.len(), 1, "a missing or empty variable is no header and no error");
+        assert_eq!((got[0].0.as_str(), got[0].1.to_str().unwrap()), ("x-key", "VALUESECRET"));
+        assert!(env_headers(&words, env).is_err(), "the required form still names the missing one");
+        assert!(env_headers_optional(&["nonsense".to_owned()], env).is_err(), "a bad word is still refused");
+        let bad = |_: &str| Some("a\nb".to_owned());
+        let error = format!("{:#}", env_headers_optional(&["X-Key=V".to_owned()], bad).unwrap_err());
+        assert!(error.contains('V') && !error.contains("a\nb"), "{error}");
+    }
+
+    #[test]
+    fn a_proxy_without_the_optional_variable_sends_no_header_and_one_with_it_sends_it() {
+        // O5K test (f), the proxy's part: nothing here asks the host's vault, so a missing variable is just no header
+        let target = json!({"headerEnvOptional": {"X-Late": "HEADER_X_LATE", "X-Gone": "HEADER_X_GONE"}});
+        let env = |profile: Option<&'static str>| {
+            move |var: &str| match var {
+                "KITH_CONNECTOR_PROFILE" => profile.map(str::to_owned),
+                "HEADER_X_LATE" => Some("LATEVALUE".to_owned()),
+                _ => None,
+            }
+        };
+        let got = optional_from_env("notion", &target, &[], env(Some("notion/default"))).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0.as_str(), got[0].1.to_str().unwrap()), ("x-late", "LATEVALUE"));
+        let bare = |_: &str| None;
+        assert_eq!(optional_from_env("notion", &target, &[], bare).unwrap(), vec![]);
+        // an old session reads nothing, and a header the command line already gave is not read again
+        assert_eq!(optional_from_env("notion", &target, &[], env(Some("notion/host"))).unwrap(), vec![]);
+        let given = [(
+            reqwest::header::HeaderName::from_static("x-late"),
+            reqwest::header::HeaderValue::from_static("FROMARGS"),
+        )];
+        assert_eq!(optional_from_env("notion", &target, &given, env(None)).unwrap(), vec![]);
+        assert_eq!(optional_from_env("notion", &json!({"headerEnv": {}}), &[], env(None)).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn old_session_ignores_the_environment_for_remote_headers() {
+        let env = |var: &str| match var {
+            "KITH_CONNECTOR_PROFILE" => Some("notion/host".to_owned()),
+            "HEADER_AUTH" => Some("Bearer VALUESECRET".to_owned()),
+            _ => None,
+        };
+        let words = ["Authorization=HEADER_AUTH".to_owned()];
+        assert!(old_session("notion", env));
+        assert!(!old_session("other", env));
+        assert!(env_for_target("notion", &words, env).is_none());
+    }
+
+    #[test]
+    fn other_profiles_read_the_environment_and_a_missing_variable_asks_the_vault() {
+        let words = ["Authorization=HEADER_AUTH".to_owned()];
+        let with = |profile: Option<&'static str>| {
+            move |var: &str| match var {
+                "KITH_CONNECTOR_PROFILE" => profile.map(str::to_owned),
+                "HEADER_AUTH" => Some("Bearer V".to_owned()),
+                _ => None,
+            }
+        };
+        for profile in [Some("notion/default"), None] {
+            let got = env_for_target("notion", &words, with(profile)).unwrap();
+            assert_eq!(got[0].1.to_str().unwrap(), "Bearer V");
+        }
+        let missing = ["Authorization=NOPE".to_owned()];
+        assert!(env_for_target("notion", &missing, with(None)).is_none());
     }
 }

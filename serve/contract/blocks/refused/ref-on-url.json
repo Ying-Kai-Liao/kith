@@ -1,0 +1,18 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "link",
+      "to": "url",
+      "ref": "x",
+      "href": "https://example.com"
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "ref",
+      "code": "BadRef"
+    }
+  ]
+}

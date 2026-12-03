@@ -65,6 +65,7 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.helper"
             | "people.job"
             | "people.secretSet"
+            | "people.secretUnset"
             | "people.secretGrant"
             | "people.secretRevoke"
             | "people.secretEnv"
@@ -90,6 +91,7 @@ fn routed_write(method: &str) -> bool {
             | "people.helper"
             | "people.job"
             | "people.secretSet"
+            | "people.secretUnset"
             | "people.secretGrant"
             | "people.secretRevoke"
             | "people.secretEnv"
@@ -300,6 +302,7 @@ fn removal_only(method: &str, params: &Value) -> bool {
             | "people.secretRevoke"
             | "people.secretClose"
             | "people.secretDrop"
+            | "people.secretUnset"
     ) || (switch(params, "remove")
         && matches!(
             method,
@@ -1177,6 +1180,18 @@ pub(super) fn write_in(
                 &vars,
                 &ops,
                 word(params, "grant"),
+                word(params, "inc"),
+                switch(params, "existing"),
+            )
+        }
+        "people.secretUnset" => {
+            let vars = names(params, "vars")?;
+            secret_writes::secret_unset(
+                a,
+                c,
+                life,
+                need(params, "profile")?,
+                &vars,
                 word(params, "inc"),
             )
         }

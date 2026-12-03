@@ -2,7 +2,9 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '832c4dddd8da54f85cd514301f6fc5a1fc20cb6c02aa3bb78027ac2acdf8527f'
+import * as Blocks from './blocks-contract.gen.ts'
+
+export const CONTRACT_SHA256 = 'a74679edc61bfb7a0d418107fcdb9742acffc2b19d949dac1ebd614b027775ec'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -119,6 +121,18 @@ export const BotErrorCodeValues = ['pending', 'notGranted', 'rateLimited', 'busy
 export type BotErrorCode = (typeof BotErrorCodeValues)[number]
 /** How a consumer reads a BotErrorCode word: one this version doesn't know is 'unknown'. */
 export const decodeBotErrorCode = (raw: unknown): BotErrorCode | 'unknown' => known(BotErrorCodeValues, raw, 'unknown')
+
+/** Where a project page section's blocks come from. `blocks`: the section's filler wrote them. One this version doesn't know (a host section, later) is its own state: an app skips the section. */
+export const SectionSourceValues = ['blocks'] as const
+export type SectionSource = (typeof SectionSourceValues)[number]
+/** How a consumer reads a SectionSource word: one this version doesn't know is 'unknown'. */
+export const decodeSectionSource = (raw: unknown): SectionSource | 'unknown' => known(SectionSourceValues, raw, 'unknown')
+
+/** Whether a section has blocks to draw: `filled`, or `empty` (nothing filled yet, or what was filled no longer fits the section). One this version doesn't know reads as empty. */
+export const SectionStateValues = ['filled', 'empty'] as const
+export type SectionState = (typeof SectionStateValues)[number]
+/** How a consumer reads a SectionState word: one this version doesn't know is 'empty'. */
+export const decodeSectionState = (raw: unknown): SectionState => known(SectionStateValues, raw, 'empty')
 
 function known<T extends string, U extends string>(values: readonly T[], raw: unknown, otherwise: U): T | U {
   return (values as readonly unknown[]).includes(raw) ? (raw as T) : otherwise
@@ -704,6 +718,29 @@ export interface MemberFeed {
   next?: number | null
 }
 
+/** Where a topic opens: kind room (id is the room, as myRooms lists it) or chat (id is their person chat's contact id). */
+export interface MemberWorkOpen {
+  kind: string
+  id: string
+}
+
+/** One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step. */
+export interface MemberWorkTopic {
+  id: string
+  title: string
+  line: string
+  open: MemberWorkOpen
+  updatedAt: number
+  waitingOn?: string | null
+  ownerName?: string | null
+  agents: string[]
+}
+
+/** An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed. */
+export interface MemberWork {
+  topics: MemberWorkTopic[]
+}
+
 /** How to draw an agent's picture, as the owner's roster has it: source is auto, crew:<name>, spare:<name> or shape; shape and color draw the shape source. */
 export interface AgentAvatar {
   source: string
@@ -950,10 +987,45 @@ export interface WorkTopic {
   lastLine?: string | null
 }
 
-/** The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest. */
+/** One section of a project page: `blocks` is what the section's filler wrote (at most four), `place` where they go (an app draws a section whose place it knows, and never draws a `glance` section on the page: that one is Work's), `at` when they were filled and `freshFor` how long (ms) they count as fresh. `state` is empty when nothing is filled; then `empty` is the words to show. An app skips a section whose `source` or `place` it doesn't know. `failedAt` is when the last refresh failed and `new` marks a section that changed since the owner last looked; the host does not send either yet. */
+export interface PageSection {
+  id: string
+  title: string
+  place: Blocks.Place
+  source: SectionSource
+  blocks?: Blocks.Block[] | null
+  state: SectionState
+  at?: number | null
+  freshFor?: number | null
+  empty?: string | null
+  failedAt?: number | null
+  new?: boolean | null
+}
+
+/** The kind of page a project is bound to: its id (`kith/topics`, `kith/release`) and the title shown. */
+export interface PageKind {
+  id: string
+  title: string
+}
+
+/** The owner's page of one project, drawn from sections of blocks. `bound` is false for a project with no kind of its own (the default kind, `kith/topics`); `rev` changes whenever the page does; `agent` is the filler's bot id (the footer name and the first face in the bar). A bound kind the host can't read comes with `note` and no sections. The app draws the frame itself (Waiting on you, Topics) and the sections here, and keeps today's page when the call fails or the host doesn't have it. */
+export interface ProjectPage {
+  project: WorkProject
+  kind: PageKind
+  when?: string | null
+  bound: boolean
+  rev: number
+  agent?: string | null
+  sections: PageSection[]
+  note?: string | null
+}
+
+/** The topics of one project; project is null for "Not in a project". Topics with an ask first, then newest. `kind` and `glance` (a few blocks) come with a project bound to a page kind: Work draws the glance under the project's name. */
 export interface WorkSection {
   project?: WorkProject | null
   topics: WorkTopic[]
+  kind?: PageKind | null
+  glance?: Blocks.Block[] | null
 }
 
 /** What the answer leaves out: thread topics the owner never wrote in, and small chats. */
@@ -1524,6 +1596,9 @@ export interface MemberFeedParams {
   limit?: number | null
 }
 
+/** What `memberWork` takes. */
+export type MemberWorkParams = Record<string, never>
+
 /** What `agentCard` takes. */
 export interface AgentCardParams {
   agent: string
@@ -1565,6 +1640,11 @@ export interface FeedRouteParams {
 export interface WorkItemsParams {
   project?: string | null
   agent?: string | null
+}
+
+/** What `projectPage` takes. */
+export interface ProjectPageParams {
+  project: string
 }
 
 /** What `topicEntries` takes. */
@@ -1688,6 +1768,9 @@ export interface Types {
   RoomLeft: RoomLeft
   MemberPost: MemberPost
   MemberFeed: MemberFeed
+  MemberWorkOpen: MemberWorkOpen
+  MemberWorkTopic: MemberWorkTopic
+  MemberWork: MemberWork
   AgentAvatar: AgentAvatar
   AgentCardRoom: AgentCardRoom
   AgentCard: AgentCard
@@ -1715,6 +1798,9 @@ export interface Types {
   WorkAsk: WorkAsk
   WorkStop: WorkStop
   WorkTopic: WorkTopic
+  PageSection: PageSection
+  PageKind: PageKind
+  ProjectPage: ProjectPage
   WorkSection: WorkSection
   WorkCounts: WorkCounts
   WorkAnswer: WorkAnswer
@@ -1801,6 +1887,7 @@ export interface Types {
   RoomAgentGroupsParams: RoomAgentGroupsParams
   RoomGrantsParams: RoomGrantsParams
   MemberFeedParams: MemberFeedParams
+  MemberWorkParams: MemberWorkParams
   AgentCardParams: AgentCardParams
   MyUsageParams: MyUsageParams
   FeedParams: FeedParams
@@ -1810,6 +1897,7 @@ export interface Types {
   FeedAsksParams: FeedAsksParams
   FeedRouteParams: FeedRouteParams
   WorkItemsParams: WorkItemsParams
+  ProjectPageParams: ProjectPageParams
   TopicEntriesParams: TopicEntriesParams
   PersonChatsParams: PersonChatsParams
   PersonChatHistoryParams: PersonChatHistoryParams
@@ -1823,8 +1911,8 @@ export interface Types {
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode>
+/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -1910,6 +1998,7 @@ export const METHODS = {
   roomAgentGroups: { who: ['owner'], params: 'RoomAgentGroupsParams', result: 'RoomAgentGroup' },
   roomGrants: { who: ['owner'], params: 'RoomGrantsParams', result: 'RoomGrants' },
   memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
+  memberWork: { who: ['member'], params: 'MemberWorkParams', result: 'MemberWork' },
   agentCard: { who: ['member'], params: 'AgentCardParams', result: 'AgentCard' },
   myUsage: { who: ['member'], params: 'MyUsageParams', result: 'MyUsage' },
   feed: { who: ['owner'], params: 'FeedParams', result: 'Feed' },
@@ -1919,6 +2008,7 @@ export const METHODS = {
   feedAsks: { who: ['owner'], params: 'FeedAsksParams', result: 'FeedAsks' },
   feedRoute: { who: ['owner'], params: 'FeedRouteParams', result: 'FeedRoute' },
   workItems: { who: ['owner'], params: 'WorkItemsParams', result: 'WorkAnswer' },
+  projectPage: { who: ['owner'], params: 'ProjectPageParams', result: 'ProjectPage' },
   topicEntries: { who: ['owner'], params: 'TopicEntriesParams', result: 'Entries' },
   personChats: { who: ['owner'], params: 'PersonChatsParams', result: 'PersonChats' },
   personChatHistory: { who: ['owner'], params: 'PersonChatHistoryParams', result: 'PersonChatPage' },
@@ -2000,6 +2090,7 @@ export interface Params {
   roomAgentGroups: RoomAgentGroupsParams
   roomGrants: RoomGrantsParams
   memberFeed: MemberFeedParams
+  memberWork: MemberWorkParams
   agentCard: AgentCardParams
   myUsage: MyUsageParams
   feed: FeedParams
@@ -2009,6 +2100,7 @@ export interface Params {
   feedAsks: FeedAsksParams
   feedRoute: FeedRouteParams
   workItems: WorkItemsParams
+  projectPage: ProjectPageParams
   topicEntries: TopicEntriesParams
   personChats: PersonChatsParams
   personChatHistory: PersonChatHistoryParams
@@ -2089,6 +2181,7 @@ export interface Results {
   roomAgentGroups: RoomAgentGroup
   roomGrants: RoomGrants
   memberFeed: MemberFeed
+  memberWork: MemberWork
   agentCard: AgentCard
   myUsage: MyUsage
   feed: Feed
@@ -2098,6 +2191,7 @@ export interface Results {
   feedAsks: FeedAsks
   feedRoute: FeedRoute
   workItems: WorkAnswer
+  projectPage: ProjectPage
   topicEntries: Entries
   personChats: PersonChats
   personChatHistory: PersonChatPage
@@ -2110,10 +2204,10 @@ export interface Results {
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2161,6 +2255,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomConversationEnd: { values: RoomConversationEndValues, unknown: 'unknown' },
     RoomSpeakerKind: { values: RoomSpeakerKindValues, unknown: 'agent' },
     BotErrorCode: { values: BotErrorCodeValues, unknown: 'unknown' },
+    SectionSource: { values: SectionSourceValues, unknown: 'unknown' },
+    SectionState: { values: SectionStateValues, unknown: 'empty' },
   },
   types: {
     Empty: { fields: {} },
@@ -2232,6 +2328,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomLeft: { fields: { left: 'bool' } },
     MemberPost: { fields: { id: 'string', rev: 'int', agent: 'string', kind: 'string', title: 'string', line: 'string', factAt: 'int', updatedAt: 'int', source: 'PostSource' } },
     MemberFeed: { fields: { asks: '[Entry]', posts: '[MemberPost]', next: 'int?' }, mayOmit: ['next'] },
+    MemberWorkOpen: { fields: { kind: 'string', id: 'string' } },
+    MemberWorkTopic: { fields: { id: 'string', title: 'string', line: 'string', open: 'MemberWorkOpen', updatedAt: 'int', waitingOn: 'string?', ownerName: 'string?', agents: '[string]' }, mayOmit: ['waitingOn', 'ownerName'] },
+    MemberWork: { fields: { topics: '[MemberWorkTopic]' } },
     AgentAvatar: { fields: { source: 'string', color: 'string', shape: 'string' } },
     AgentCardRoom: { fields: { kind: 'string', id: 'string', name: 'string' } },
     AgentCard: { fields: { agent: 'string', name: 'string', avatar: 'AgentAvatar', ownerName: 'string?', shared: 'AgentShared', where: '[AgentCardRoom]' }, mayOmit: ['ownerName'] },
@@ -2259,7 +2358,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkAsk: { fields: { text: 'string', entryId: 'string', chat: 'string', thread: 'string?' }, mayOmit: ['thread'] },
     WorkStop: { fields: { n: 'int', title: 'string?', state: 'string?' }, mayOmit: ['title', 'state'] },
     WorkTopic: { fields: { id: 'string', kind: 'string', title: 'string', project: 'WorkProject?', agents: '[string]', ask: 'WorkAsk?', staleAsk: 'string?', kaiCount: 'int', msgCount: 'int', threadCount: 'int', stops: '[WorkStop]', updatedAt: 'int', lastLine: 'string?' }, mayOmit: ['project', 'ask', 'staleAsk', 'lastLine'] },
-    WorkSection: { fields: { project: 'WorkProject?', topics: '[WorkTopic]' } },
+    PageSection: { fields: { id: 'string', title: 'string', place: 'blocks.Place', source: 'SectionSource', blocks: '[blocks.Block]?', state: 'SectionState', at: 'int?', freshFor: 'int?', empty: 'string?', failedAt: 'int?', new: 'bool?' }, mayOmit: ['blocks', 'at', 'freshFor', 'empty', 'failedAt', 'new'] },
+    PageKind: { fields: { id: 'string', title: 'string' } },
+    ProjectPage: { fields: { project: 'WorkProject', kind: 'PageKind', when: 'string?', bound: 'bool', rev: 'int', agent: 'string?', sections: '[PageSection]', note: 'string?' }, mayOmit: ['when', 'agent', 'note'] },
+    WorkSection: { fields: { project: 'WorkProject?', topics: '[WorkTopic]', kind: 'PageKind?', glance: '[blocks.Block]?' }, mayOmit: ['kind', 'glance'] },
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
@@ -2345,6 +2447,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomAgentGroupsParams: { fields: { agent: 'string', value: 'string?' } },
     RoomGrantsParams: { fields: { room: 'string?', person: 'string?', agent: 'string?', remove: 'bool?' } },
     MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },
+    MemberWorkParams: { fields: {} },
     AgentCardParams: { fields: { agent: 'string' } },
     MyUsageParams: { fields: {} },
     FeedParams: { fields: { before: 'int?', limit: 'int?' } },
@@ -2354,6 +2457,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     FeedAsksParams: { fields: {} },
     FeedRouteParams: { fields: { text: 'string' } },
     WorkItemsParams: { fields: { project: 'string?', agent: 'string?' } },
+    ProjectPageParams: { fields: { project: 'string' } },
     TopicEntriesParams: { fields: { topicId: 'string', before: 'int?', limit: 'int?' } },
     PersonChatsParams: { fields: {} },
     PersonChatHistoryParams: { fields: { contactId: 'string', before: 'string?', limit: 'int?' } },
@@ -2410,6 +2514,7 @@ function checkValue(spec: string, v: unknown, mode: 'producer' | 'consumer', at:
   if (of === 'string') return typeof v === 'string' ? [] : [`${at}: not a string`]
   if (of === 'int') return Number.isSafeInteger(v) ? [] : [`${at}: not an integer`]
   if (of === 'bool') return typeof v === 'boolean' ? [] : [`${at}: not a bool`]
+  if (isBlocksRef(of)) return checkBlocks(of.slice(7), v, mode, at)
   const e = SCHEMA.enums[of]
   if (e) {
     if (typeof v !== 'string') return [`${at}: not a string`]
@@ -2448,8 +2553,31 @@ function receiveValue(spec: string, v: unknown): unknown {
   const { list, map, of } = parseSpec(spec)
   if (list) return Array.isArray(v) ? v.map((x) => receiveValue(of, x)) : v
   if (map) return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, receiveValue(of, x)])) : v
+  if (isBlocksRef(of)) return receiveBlocks(of.slice(7), v)
   const e = SCHEMA.enums[of]
   if (e) return e.values.includes(v as string) ? v : e.unknown
   if (SCHEMA.types[of]) return isObj(v) ? receiveType(of, v) : v
   return v
+}
+
+const isBlocksRef = (of: string) => of.startsWith('blocks.')
+
+/** A `blocks.X` field: the blocks contract checks it (a union's unknown type is fine to a consumer, see Blocks.check). */
+function checkBlocks(name: string, v: unknown, mode: 'producer' | 'consumer', at: string): string[] {
+  const e = Blocks.SCHEMA.enums[name]
+  if (e) {
+    if (typeof v !== 'string') return [`${at}: not a string`]
+    return mode === 'producer' && !e.values.includes(v) ? [`${at}: ${JSON.stringify(v)} is not a ${name}`] : []
+  }
+  return Blocks.check(name, v, mode, at)
+}
+
+/** How a consumer reads each blocks type this contract names: by the blocks contract's own decoders. */
+const BLOCKS_RECEIVE: Record<string, (raw: unknown) => unknown> = {
+  Place: Blocks.decodePlace,
+  Block: Blocks.decodeBlock,
+}
+
+function receiveBlocks(name: string, v: unknown): unknown {
+  return BLOCKS_RECEIVE[name]?.(v) ?? v
 }

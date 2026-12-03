@@ -262,6 +262,7 @@ pub(crate) fn secret_set(
     ops: &[(&str, &str)],
     grant: Option<&str>,
     inc: Option<&str>,
+    existing: bool,
 ) -> R<Value> {
     owner_only(c, auth)?;
     let (svc, account) = profile.split_once('/').unwrap_or((profile, ""));
@@ -295,8 +296,12 @@ pub(crate) fn secret_set(
     // The connector migration (O5) copies the host vault's values into `<id>/default` before the service file names them
     // in `secrets` (it writes that only for a migrated row). Only that profile may, and never with a grant: a Key card
     // (`--grant`) cannot use these names. Everything else refuses an undeclared name as before.
+    // A migrated row's `optional` and `addable` names (O5K) are taken the same way: the host's add of a key that was empty
+    // when the keys moved. `--grant` and any other account refuse them, so a Key card still asks for `secrets` only.
     if profile == format!("{svc}/default") && grant.is_none() {
         declared.extend(names_of("migrating"));
+        declared.extend(names_of("optional"));
+        declared.extend(names_of("addable"));
     }
     if vars
         .iter()
@@ -319,6 +324,12 @@ pub(crate) fn secret_set(
         || format!("kith/{profile}"),
         |i| format!("kith/{profile}@{i}"),
     );
+    // `existing`: a write that must not make the account (the host's add of a key to `<id>/default`). Checked here, in the
+    // same transaction as the write, because a Delete of the account can finish between kith-auth's look and this call and
+    // the closing mark is gone by then: a set would re-make default with that one key only.
+    if existing && !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
+        return die(format!("{profile} is gone; nothing recorded"));
+    }
     check_inc(auth, profile, inc)?;
     ensure_owned(auth, c, life, svc, profile, inc)?;
     let refs = entry(top(auth, "profiles"), profile);
@@ -338,6 +349,59 @@ pub(crate) fn secret_set(
         by_service.insert(svc.to_owned(), grant_value(&have));
     }
     Ok(json!({ "ok": true, "inc": inc_of(auth, profile) }))
+}
+
+/// `kith-auth unset`: the references of these variables leave the profile, in one locked step. The caller deletes the
+/// Keychain items AFTER this answers, so a crash leaves an orphan item (which an `unset` again deletes by its name) and
+/// never a reference to a deleted one. A variable the profile does not hold, or a profile that is not there, is skipped
+/// (`removed` says which names had a reference): asking twice is the same as asking once. The same refusals as
+/// [`secret_set`]: a bad name, a profile being deleted, another incarnation.
+pub(crate) fn secret_unset(
+    auth: &mut Value,
+    c: &Ctx,
+    life: &Life,
+    profile: &str,
+    vars: &[&str],
+    inc: Option<&str>,
+) -> R<Value> {
+    owner_only(c, auth)?;
+    let (svc, account) = profile.split_once('/').unwrap_or((profile, ""));
+    if !(is_label(svc) && is_label(account)) {
+        return usage(
+            "profiles are named <service>/<account> (account: a-z 0-9 . _ -, at most 40), e.g. github/work",
+        );
+    }
+    if vars.is_empty() {
+        return usage("refused: name at least one variable; nothing removed");
+    }
+    need_service(c, life, svc, None)?;
+    // No declared-name check, unlike `secret_set`: an unset only narrows, and the host's Delete clears the vault first, which
+    // drops the name from the service file's `secrets` before this runs.
+    if vars.iter().any(|v| !is_var(v)) {
+        return usage("refused: not a variable name; nothing removed");
+    }
+    refuse_closing(auth, profile)?;
+    if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
+        return Ok(json!({ "ok": true, "removed": [] }));
+    }
+    if inc.is_none() && peek(auth, "profile_incs").is_some_and(|m| m.contains_key(profile)) {
+        return die(format!(
+            "{profile} has an incarnation: send it with the names (inc)"
+        ));
+    }
+    check_inc(auth, profile, inc)?;
+    let mut removed = Vec::new();
+    if let Some(refs) = top(auth, "profiles")
+        .get_mut(profile)
+        .and_then(Value::as_object_mut)
+    {
+        for var in vars {
+            if refs.shift_remove(*var).is_some() {
+                removed.push((*var).to_owned());
+            }
+        }
+    }
+    Ok(json!({ "ok": true, "inc": inc_of(auth, profile), "removed": removed }))
 }
 
 /// A new profile gets its owner (see [`ensure_profile`]) without the host-store mark, which only a grant gives, and its

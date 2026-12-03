@@ -1,0 +1,37 @@
+{
+  "place": "page",
+  "input": [
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "t0"
+    },
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "t1"
+    },
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "t2"
+    },
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "t3"
+    },
+    {
+      "type": "text",
+      "md": "hello",
+      "id": "t4"
+    }
+  ],
+  "refusals": [
+    {
+      "index": null,
+      "path": "",
+      "code": "TooManyBlocks"
+    }
+  ]
+}

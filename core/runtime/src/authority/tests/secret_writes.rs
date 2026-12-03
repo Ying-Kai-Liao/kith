@@ -256,6 +256,7 @@ fn the_writers_need_viaswitch_a_switched_core_and_refuse_a_damaged_record_except
         "people.secretClose",
         "people.secretDrop",
         "people.secretReopen",
+        "people.secretUnset",
     ] {
         let e = rig.call(m, &p).unwrap_err();
         assert!(e.contains("needs viaSwitch"), "{m}: {e}");
@@ -292,6 +293,9 @@ fn the_writers_need_viaswitch_a_switched_core_and_refuse_a_damaged_record_except
     assert_eq!(rig.tables(), before, "a refused write leaves nothing");
     rig.call("people.secretRevoke", &revoke).unwrap();
     assert!(rig.tables()["grants"].get("house").is_none());
+    // an unset only takes a reference away: it goes through on a damaged record too
+    let unset = json!({"profile": "github/work", "vars": ["GITHUB_TOKEN"], "viaSwitch": true});
+    assert_eq!(rig.call("people.secretUnset", &unset).unwrap()["ok"], true);
 }
 
 #[test]

@@ -1,0 +1,29 @@
+{
+  "method": "projectPage",
+  "type": "ProjectPage",
+  "body": {
+    "project": { "id": "kith", "name": "Kith" },
+    "kind": { "id": "kith/release", "title": "Release" },
+    "bound": true,
+    "rev": 3,
+    "agent": "coder",
+    "sections": [
+      {
+        "id": "status",
+        "title": "Status",
+        "place": "page",
+        "source": "blocks",
+        "blocks": [
+          { "type": "progress", "id": "b1", "fallback": "3 of 5 steps", "label": "Steps", "done": 3, "total": 5 },
+          { "type": "hologram", "id": "b2", "fallback": "A block from a newer host", "depth": 3 }
+        ],
+        "state": "filled",
+        "at": 1764700000000,
+        "freshFor": 3600000
+      },
+      { "id": "shelf", "title": "Shelf", "place": "shelf", "source": "blocks", "blocks": [], "state": "filled" },
+      { "id": "map", "title": "Map", "place": "page", "source": "hostMap", "state": "filled" },
+      { "id": "later", "title": "Later", "place": "page", "source": "blocks", "state": "stale" }
+    ]
+  }
+}

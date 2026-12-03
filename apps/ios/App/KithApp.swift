@@ -150,8 +150,10 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { connectorScreen != nil }, set: { if !$0 { connectorScreen = nil } })) {
             if let screen = connectorScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 switch screen {
-                case "keys-accounts", "keys-connector": DemoKeysScreen(store: store, screen: screen)
+                case "keys-accounts", "keys-connector", "keys-connector-signedout": DemoKeysScreen(store: store, screen: screen)
                 case "who-can-use": DemoWhoCanUseScreen(store: store)
+                case "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout":
+                    DemoComposioScreen(store: store, screen: screen)
                 default: DemoExtensionsScreen(store: store)
                 }
             }
@@ -227,7 +229,8 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list": app.showSettings = true
-                case "keys-accounts", "keys-connector", "extensions", "installed", "who-can-use": connectorScreen = screen
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "installed", "who-can-use",
+                     "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)

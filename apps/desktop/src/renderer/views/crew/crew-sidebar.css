@@ -209,6 +209,16 @@ html:not([data-platform='darwin']) .cs-profile {
   height: 24px;
   margin-top: 1px;
 }
+.cs-card-tile {
+  width: 30px;
+  height: 30px;
+  margin-top: 0;
+  border-radius: 8px;
+  background: var(--kith-ground);
+  box-shadow: 0 0 0 1px var(--kith-line);
+  font: 700 13px / 1 var(--font-ui);
+  color: var(--kith-muted);
+}
 .cs-card-text {
   flex: 1;
   min-width: 0;

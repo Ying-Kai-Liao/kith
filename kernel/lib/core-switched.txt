@@ -14,6 +14,10 @@ run-once	acp
 room-ledger	room-ledger
 # `kith rename`: a client of the core's `agents.rename` row; it has no Python twin, so this line only lets the router find the program. Off until P2 (the folder mover) and P3 (the host) land: uncomment it then.
 #rename	rename
+# `kith kind`: local and pure (it reads kernel/kinds), no Python twin: this line lets the router find the program that lists `kinds`.
+kind	kinds
+# `kith page`: a client of the core's `page.*` rows, no Python twin: this line lets the router find the program that lists `pages`.
+page	pages
 # `threads` also sends bin/kith's last exec (`kith-sessions run`) to `kernel threads run`, when the program lists `threads-run` too.
 threads	threads-writer
 lifecycle	lifecycle
