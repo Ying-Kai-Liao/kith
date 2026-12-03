@@ -80,6 +80,7 @@ async fn one_card_in_the_room_and_the_feed_and_a_repeat_joins_it() {
         (Some("owner"), Some("Ben"), Some("Sam"))
     );
     assert!(d.get("card").is_none(), "no buttons for her: {d}");
+    assert!(d.get("reason").is_none() && d["kind"] == "roomInvite", "a proposal says kind, not reason: {d}");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

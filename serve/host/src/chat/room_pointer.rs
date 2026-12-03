@@ -117,6 +117,13 @@ fn outcome_of(card: &Value, status: &str) -> &'static str {
     }
 }
 
+/// The pointer of an agent's own question (`reason: "ask"`), written by a room turn: [`data_waiting`] for the card `card`.
+pub fn data_ask(card: &str, name: &str, waiting_on: &str, owner_name: Option<&str>, ask: &Value) -> Value {
+    let mut data = data_waiting(card, name, waiting_on, owner_name, ask);
+    data["reason"] = "ask".into();
+    data
+}
+
 /// The card entry `card_entry` (raised by a room turn) has left `pending` with `status`: its pointers close. The
 /// owner's copy keeps how it ended (`ended`); a person is only told `closed`. Idempotent.
 pub fn card_closed(hub: &Hub, card_entry: &str, status: &str, card: &Value) {
@@ -168,6 +175,20 @@ mod tests {
         d["state"] = "closed".into();
         d["outcome"] = outcome.into();
         d
+    }
+
+    #[test]
+    fn an_agents_question_says_ask_and_what_a_person_answered_stays_hers() {
+        let mut p = data_ask("c1", "coder", "sam", Some("Kai"), &json!({"title": "Deploy /srv?"}));
+        assert_eq!(person_copy(&p, "ann")["reason"], "ask");
+        p["state"] = "closed".into();
+        p["outcome"] = "allowed".into();
+        assert_eq!(person_copy(&p, "sam")["outcome"], "allowed");
+        let other = person_copy(&p, "ann");
+        assert_eq!(other["outcome"], "closed", "another member never learns her answer: {other}");
+        assert!(other.get("card").is_none() && other.get("ask").is_none());
+        // A pointer written without a reason (a proposal says `kind` instead) shows none.
+        assert!(person_copy(&data_for("c2", "coder"), "ann").get("reason").is_none());
     }
 
     #[test]

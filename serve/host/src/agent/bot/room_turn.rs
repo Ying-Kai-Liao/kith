@@ -132,8 +132,7 @@ impl Actor {
         } else {
             serde_json::json!({"title": card.data["title"], "options": card.data["options"], "input": card.data["input"]})
         };
-        let mut data = room_pointer::data_waiting(&card.id, &self.cfg.name, on, card.data["ownerName"].as_str(), &ask);
-        data["reason"] = "ask".into();
+        let data = room_pointer::data_ask(&card.id, &self.cfg.name, on, card.data["ownerName"].as_str(), &ask);
         if self.add(EntryKind::Notice, turn, data).is_none() {
             return;
         }
