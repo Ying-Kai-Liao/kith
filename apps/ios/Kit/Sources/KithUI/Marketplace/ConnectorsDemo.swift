@@ -37,7 +37,7 @@ enum ConnectorsDemo {
         [{"name":"com.github/mcp","title":"GitHub","description":"Repos, issues and PRs","website":"https://github.com","installed":false,"options":[]},
          {"name":"com.figma/mcp","title":"Figma","description":"Read files and comments","website":"https://figma.com","installed":false,"options":[]},
          {"name":"com.posthog/mcp","title":"PostHog","description":"Events and dashboards","website":"https://posthog.com","installed":false,"options":[]},
-         {"name":"com.notion/mcp","title":"Notion","description":"Pages, databases and comments","website":"https://notion.so","installed":true,"options":[]}]
+         {"name":"com.notion/mcp","title":"Notion","description":"Pages and databases","website":"https://notion.so","installed":true,"options":[]}]
         """) ?? []
     }
 

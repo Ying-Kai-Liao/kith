@@ -12,7 +12,7 @@ struct AgentCard: View {
         if backend.installed != true, backend.curated == true { return "Not installed" }
         if backend.needsNode { return "Needs Node.js" }
         if backend.installed != true { return "Sets up on first use" }
-        return backend.signedIn == false ? "Not signed in" : "Installed"
+        return backend.signedIn == false ? "Not signed in" : "Added"
     }
 
     var body: some View {
@@ -114,7 +114,7 @@ struct WebLink: View {
 
 /// Catalogue text for a row's second line, cut to fit one line on a 393 pt phone without an ellipsis.
 enum MarketText {
-    private static let limit = 32
+    private static let limit = 28
     private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your"]
 
     /// The first sentence, shortened at a word boundary; a dangling "and" or "for" is dropped with it.
