@@ -18,8 +18,8 @@ export interface InstalledConnector {
   logo?: string | null
   /** Remote servers: `none`, `signedOut` (waits for sign-in; bots don't get it yet) or `signedIn`. */
   auth?: string | null
-  /** Composio apps: the sign-in expired or failed. */
-  needsSignIn?: boolean
+  /** Composio apps: the sign-in expired or failed (null otherwise). */
+  needsSignIn?: boolean | null
   /** Composio apps: the connected account's email, when Composio sends it. */
   accountLabel?: string | null
 }
@@ -44,10 +44,9 @@ export interface ComposioApp {
   description?: string | null
   logo?: string | null
   /** Composio's status: `active`, `initiated`, `failed`, `expired`… */
-  connection?: { id: string; status: string } | null
-  /** The sign-in expired or failed (a host from before this leaves it out). */
-  needsSignIn?: boolean
-  accountLabel?: string | null
+  connection?: { id: string; status: string; /** The account's email, when Composio sends it. */ accountLabel?: string | null } | null
+  /** The sign-in expired or failed (a host from before this leaves it out); null when fine. */
+  needsSignIn?: boolean | null
 }
 
 export const appConnected = (a: ComposioApp) => a.connection?.status === 'active'

@@ -11,15 +11,20 @@ export interface ManagedApp {
   slug: string
   name: string
   logo?: string | null
-  /** Composio says the sign-in expired or failed. */
-  needsSignIn?: boolean
-  /** The account's email, when Composio sends it. */
+  /** Composio says the sign-in expired or failed (null when fine). */
+  needsSignIn?: boolean | null
+  /** The account's email, when Composio sends it: top level on installed rows. */
   accountLabel?: string | null
+  /** Toolkit rows keep it here instead. */
+  connection?: { id?: string; status?: string; accountLabel?: string | null } | null
 }
+
+/** The account's email from either wire shape (installed row or toolkit row); null when Composio sent none. */
+export const accountOf = (app: Pick<ManagedApp, 'accountLabel' | 'connection'>): string | null => app.accountLabel || app.connection?.accountLabel || null
 
 export type AppState = 'notConnected' | 'connected' | 'signedOut'
 
-export function appState(app: { connection?: { status: string } | null; needsSignIn?: boolean }): AppState {
+export function appState(app: { connection?: { status?: string } | null; needsSignIn?: boolean | null }): AppState {
   if (app.needsSignIn === true) return 'signedOut'
   return app.connection?.status === 'active' ? 'connected' : 'notConnected'
 }
@@ -50,12 +55,12 @@ export function removeKeyMessage(agents: readonly string[], apps: readonly strin
   return `${who} lose ${joinNames(apps)} until you add a key again.`
 }
 
-export const disconnectFailed = (message: string) => `Couldn't disconnect: ${message.replace(/\.+$/, '')}. Nothing changed.`
+/** The host's disconnect error is a whole sentence; this one means the app is gone and only grants are left. */
+export const disconnectedButLeft = (message: string) => message.startsWith('Disconnected, but')
 
 /** A row of the toolkit list: the screens need the connection and description too. */
 export interface AppRow extends ManagedApp {
   description?: string | null
-  connection?: { id: string; status: string } | null
 }
 
 /** The apps loaded so far and where the next page starts (null at the end). */

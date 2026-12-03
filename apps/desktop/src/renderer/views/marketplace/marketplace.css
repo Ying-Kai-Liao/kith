@@ -359,10 +359,19 @@
 .composio-warning {
   color: var(--warning);
 }
-.composio-holders {
-  max-width: 160px;
-  font-size: var(--text-caption);
-  color: var(--secondary);
+.composio-faces {
+  align-items: center;
+}
+.composio-face {
+  display: inline-flex;
+  margin-left: -8px;
+  border-radius: 50%;
+}
+.composio-face:first-child {
+  margin-left: 0;
+}
+.composio-face-more {
+  margin-left: 6px;
 }
 .composio-apps-search {
   margin: 0 0 4px;

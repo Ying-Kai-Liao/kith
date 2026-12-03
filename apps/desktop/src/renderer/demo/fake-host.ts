@@ -530,7 +530,7 @@ export class FakeHost {
       case 'connectors':
         return { items: this.composioApps.filter((a) => a.connected).map((a) => ({
           id: `composio-${a.slug}`, name: a.name, description: a.description, kind: 'composio', keys: [], logo: null,
-          needsSignIn: a.signedOut, accountLabel: a.account,
+          auth: a.signedOut ? 'signedOut' : 'signedIn', needsSignIn: a.signedOut ? true : null, accountLabel: a.account,
         })) }
       case 'composioToolkits': {
         const q = str('search').toLowerCase()
@@ -538,7 +538,8 @@ export class FakeHost {
         const from = Number(str('cursor') || 0)
         const items = rows.slice(from, from + 12).map((a) => ({
           slug: a.slug, name: a.name, description: a.description, logo: null,
-          connection: a.connected ? { id: `c_${a.slug}`, status: 'active' } : null, needsSignIn: a.signedOut, accountLabel: a.account,
+          connection: a.connected ? { id: `c_${a.slug}`, status: a.signedOut ? 'expired' : 'active', accountLabel: a.account } : null,
+          needsSignIn: a.signedOut ? true : null,
         }))
         return { items, nextCursor: from + 12 < rows.length ? String(from + 12) : null }
       }

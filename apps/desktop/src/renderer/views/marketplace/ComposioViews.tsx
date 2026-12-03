@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, CardForm, CardSection, IconButton, Spinner } from '../../components/Controls'
+import { BotAvatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
+import type { Bot } from '@shared/models'
 import { Dialog, ModalHeader, SheetPage, useDismiss } from '../../components/Overlay'
 import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import {
-  appState, composioConnectorId, composioSlug, disconnectFailed, disconnectMessage, emptyApps, firstSentence, moreApps, removeKeyMessage,
+  accountOf, appState, composioConnectorId, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, firstSentence, moreApps, removeKeyMessage,
   type AppRow, type AppsPage, type ManagedApp,
 } from './composio-models'
 import { useKithTools } from './kith-tools'
 import {
   errorText, market, sleep,
-  type ComposioConnect, type ComposioStatus,
+  type ComposioConnect, type ComposioConnectionState, type ComposioStatus,
 } from './market-models'
+import type { HostClient } from '../../client/host-client'
 import { AppLogo, ErrorText, Field, FormSheet, ItemGrid, ItemRow, ScreenHeader, SkeletonGrid, WebLink, filled } from './pieces'
 import { pluginsFor, usePlugins } from './plugins'
 
@@ -31,6 +34,16 @@ function useHolders() {
   const kith = useKithTools(store)
   const holders = (slug: string) => kith.botsOf(kith.connectorHolders(composioConnectorId(slug)))
   return { kith, holders, names: (slug: string) => holders(slug).map((b) => b.name) }
+}
+
+/** The agents that have an app: overlapped faces, at most three, then "+N". */
+export function FaceStack({ bots }: { bots: Bot[] }) {
+  return (
+    <HStack as="span" gap={0} className="composio-faces" title={bots.map((b) => b.name).join(', ')} role="img" aria-label={`Has it: ${bots.map((b) => b.name).join(', ')}`}>
+      {bots.slice(0, 3).map((b) => <span key={b.id} className="composio-face"><BotAvatar bot={b} size={24} animated={false} /></span>)}
+      {bots.length > 3 ? <Text as="span" size="caption" tone="secondary" className="composio-face-more">{`+${bots.length - 3}`}</Text> : null}
+    </HStack>
+  )
 }
 
 /** "Apps" page: the Composio catalogue, one row per app. Pushed over the Extensions catalogue. */
@@ -132,7 +145,7 @@ export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => voi
       <ItemGrid>
         {page.items.map((app) => {
           const state = appState(app)
-          const names = holders(app.slug).map((b) => b.name)
+          const names = holders(app.slug)
           return (
             <ItemRow
               key={app.slug}
@@ -146,7 +159,7 @@ export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => voi
               ) : state === 'signedOut' ? (
                 <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setConnecting({ app, pick: false }) }}>Sign in</button>
               ) : names.length ? (
-                <Text as="span" truncate className="composio-holders" title={names.join(', ')}>{names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ')}</Text>
+                <FaceStack bots={holders(app.slug)} />
               ) : (
                 <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setGiving(app) }}>Give</button>
               )}
@@ -199,7 +212,7 @@ export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => voi
         </div>
       </div>
       <FormSheet open={settingUp} onClose={() => setSettingUp(false)}>
-        <ComposioKeySheet status={status} done={(s) => { setStatus(s); void load(shown.current); void kith.refreshConnectors() }} />
+        <ComposioKeySheet status={status} done={(s) => { setStatus(s); void load(shown.current); void pluginsFor(store).refresh(); void kith.refreshConnectors() }} />
       </FormSheet>
       <FormSheet open={connecting !== null} onClose={() => setConnecting(null)}>
         {connecting ? <ComposioConnectSheet key={connecting.app.slug} app={connecting.app} picker={connecting.pick} done={changed} /> : null}
@@ -244,7 +257,7 @@ export function ComposioKeySheet({ status, done }: { status: ComposioStatus | nu
   const keyUrl = status?.keyUrl && URL.canParse(status.keyUrl) ? status.keyUrl : SITE
   return (
     <SheetPage>
-      <ModalHeader title="Composio" trailing={saving ? <Spinner /> : <IconButton title="Save" icon="checkmark" disabled={!key.trim()} onClick={() => void save(key)} />} />
+      <ModalHeader title="Composio" trailing={saving ? <Spinner /> : <IconButton title="Save" icon="checkmark" disabled={!key.trim()} onClick={() => void save(key.trim())} />} />
       <CardForm>
         <CardSection
           title="Composio API key"
@@ -271,6 +284,9 @@ export function ComposioKeySheet({ status, done }: { status: ComposioStatus | nu
   )
 }
 
+/** Composio connection statuses that will not turn active by waiting. */
+const FINISHED_BADLY = new Set(['failed', 'expired', 'inactive'])
+
 /** Why a connect attempt stopped; `message` is Composio's own words. */
 type Stopped = { kind: 'failed' } | { kind: 'timeout' } | { kind: 'unsupported'; message: string } | { kind: 'error'; message: string }
 
@@ -280,13 +296,17 @@ type Stopped = { kind: 'failed' } | { kind: 'timeout' } | { kind: 'unsupported';
  * false) goes back to where it came from (`onFinished`, or closes); a connection request card
  * (`requestId`) says which agent can use the app now.
  */
-export function ComposioConnectSheet({ app, requestId, agentName, picker = true, onFinished, done }: {
+export function ComposioConnectSheet({ app, requestId, agentName, picker = true, onFinished, onBack, done }: {
   app: ManagedApp & { description?: string | null }
   requestId?: string
   /** The agent that asked for the app (a request card). */
   agentName?: string
   picker?: boolean
+  /** A sign-in again returns here when it works (the manage page). */
   onFinished?: () => void
+  /** Shows a Back instead of the close button (the manage page's Reconnect). */
+  onBack?: () => void
+  /** Once, when the sheet goes away after the app was connected. */
   done: () => void
 }) {
   const store = useStore()
@@ -298,6 +318,8 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
   const [saving, setSaving] = useState(false)
   const [stopped, setStopped] = useState<Stopped | null>(null)
   const [attempt, setAttempt] = useState(0)
+  /** The app is connected but the request card couldn't be updated: said inline, never as a failure. */
+  const [note, setNote] = useState<string | null>(null)
   const connectedRef = useRef(false)
   const doneRef = useRef(done)
   doneRef.current = done
@@ -310,6 +332,22 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
     if (picker || requestId) setConnected(true)
     else if (onFinished) onFinished()
     else dismiss()
+  }
+
+  useEffect(() => () => {
+    if (connectedRef.current) doneRef.current()
+  }, [])
+
+  /** The account is active: tell the request card (a failure there doesn't undo the connection), then move on. */
+  const finish = async (client: HostClient) => {
+    if (requestId) {
+      try {
+        await market.finishConnectionRequest(client, requestId, { connectorId: composioConnectorId(app.slug) })
+      } catch (e) {
+        setNote(`The request wasn't marked done: ${errorText(e)}`)
+      }
+    }
+    markConnected()
   }
 
   useEffect(() => {
@@ -331,19 +369,30 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
         setPlan(plan)
         if (plan.status !== 'redirect' || !plan.connection) return
         if (plan.url && URL.canParse(plan.url)) window.kith.app.openExternal(plan.url)
-        // Polls until the sign-in finishes (or the sheet goes away): up to 10 minutes.
+        // Polls until the sign-in finishes (or the sheet goes away): up to 10 minutes. A few failed
+        // reads in a row are a flaky network; more than that is the host's answer, shown as it is.
+        let misses = 0
         for (let i = 0; i < 300; i++) {
           await sleep(2000)
           if (cancelled) return
-          const state = await market.composioConnection(client, plan.connection).catch(() => null)
+          let state: ComposioConnectionState
+          try {
+            state = await market.composioConnection(client, plan.connection)
+            misses = 0
+          } catch (e) {
+            if (cancelled) return
+            if (++misses >= 3) {
+              setStopped({ kind: 'error', message: errorText(e) })
+              return
+            }
+            continue
+          }
           if (cancelled) return
-          if (!state) continue
           if (state.status === 'active') {
-            if (requestId) await market.finishConnectionRequest(client, requestId, { connectorId: composioConnectorId(app.slug) })
-            if (!cancelled) markConnected()
+            await finish(client)
             return
           }
-          if (state.status === 'failed' || state.status === 'expired') {
+          if (FINISHED_BADLY.has(state.status)) {
             setStopped({ kind: 'failed' })
             return
           }
@@ -355,7 +404,6 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
     })()
     return () => {
       cancelled = true
-      if (connectedRef.current) doneRef.current()
     }
   }, [store, app.slug, requestId, attempt])
 
@@ -367,8 +415,7 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
     try {
       const state = await market.composioConnectFields(client, app.slug, mode, filled(values))
       if (state.status === 'active') {
-        if (requestId) await market.finishConnectionRequest(client, requestId, { connectorId: composioConnectorId(app.slug) })
-        markConnected()
+        await finish(client)
       } else {
         setStopped({ kind: 'failed' })
       }
@@ -407,7 +454,7 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
 
   return (
     <SheetPage>
-      <ModalHeader title={`Connect ${app.name}`} trailing={trailing} />
+      {onBack ? <ScreenHeader title={`Connect ${app.name}`} onBack={onBack} trailing={trailing} /> : <ModalHeader title={`Connect ${app.name}`} trailing={trailing} />}
       <CardForm>
         <CardSection>
           <HStack gap={14} className="market-card-header">
@@ -422,8 +469,9 @@ export function ComposioConnectSheet({ app, requestId, agentName, picker = true,
           <CardSection>
             <HStack as="span" gap={6} className="composio-connected">
               <Icon name="checkmark.circle.fill" size={12} />
-              {agentName ? `Connected. ${agentName} can use it now.` : 'Connected'}
+              {agentName && !note ? `Connected. ${agentName} can use it now.` : 'Connected'}
             </HStack>
+            {note ? <ErrorText text={note} /> : null}
           </CardSection>
         ) : stopped?.kind === 'unsupported' ? (
           <CardSection>
@@ -489,7 +537,7 @@ function AgentRows({ app, error, setError }: { app: ManagedApp; error: string | 
             <ItemRow
               key={bot.id}
               title={bot.name}
-              subtitle={on ? 'Has it' : bot.hqAgent!}
+              subtitle={on ? 'Has it' : bot.description}
               icon={<Icon name="person.crop.circle" size={20} />}
               trailing={busy ? <Spinner /> : <button className="capsule-action" onClick={() => void toggle(bot)}>{on ? 'Remove' : 'Add'}</button>}
             />
@@ -526,8 +574,12 @@ function ComposioGiveSheet({ app, done }: { app: ManagedApp; done: () => void })
 }
 
 /** A connected app: its account, who has it, Reconnect and Disconnect. */
-export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed: () => void }) {
+export function ComposioManageSheet({ app: first, changed }: { app: ManagedApp; changed: () => void }) {
   const store = useStore()
+  /** The app as the host has it now: Reconnect and Sign in change it under this page. */
+  const [app, setApp] = useState<ManagedApp>(first)
+  /** Set once the app is gone (the host's "Disconnected, but…" sentence): only grants were left. */
+  const [gone, setGone] = useState<string | null>(null)
   const dismiss = useDismiss()
   const { kith, holders } = useHolders()
   const [mode, setMode] = useState<'page' | 'give' | 'signIn'>('page')
@@ -540,6 +592,24 @@ export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed
 
   useEffect(() => void kith.refreshConnectors(), [])
 
+  /** Reads the app again from the installed list; a missing row means it was disconnected elsewhere. */
+  const reload = async () => {
+    const client = store.client
+    if (!client) return
+    try {
+      const row = (await market.connectors(client)).find((c) => c.id === id)
+      if (!row) {
+        changed()
+        dismiss()
+        return
+      }
+      setApp({ slug: app.slug, name: row.name, logo: row.logo, needsSignIn: row.needsSignIn, accountLabel: row.accountLabel })
+    } catch {
+      // The page keeps what it had; the lists refresh the next time they load.
+    }
+    changed()
+  }
+
   const disconnect = async () => {
     const client = store.client
     if (!client || disconnecting) return
@@ -550,15 +620,31 @@ export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed
       changed()
       dismiss()
     } catch (e) {
-      setError(disconnectFailed(errorText(e)))
+      // The host's sentence says whether anything changed; "Disconnected, but…" means the app is gone.
+      if (disconnectedButLeft(errorText(e))) {
+        changed()
+        setGone(errorText(e))
+      } else {
+        setError(errorText(e))
+      }
     }
     setDisconnecting(false)
   }
 
+  if (gone) {
+    return (
+      <SheetPage>
+        <ModalHeader title={app.name} trailing={<IconButton title="Done" icon="checkmark" onClick={dismiss} />} />
+        <CardForm>
+          <CardSection><ErrorText text={gone} /></CardSection>
+        </CardForm>
+      </SheetPage>
+    )
+  }
   if (mode === 'give') {
     return (
       <SheetPage>
-        <ScreenHeader title={`Give ${app.name} to an agent`} onBack={() => { setMode('page'); changed() }} />
+        <ScreenHeader title={`Give ${app.name} to an agent`} onBack={() => { setMode('page'); void reload() }} />
         <CardForm>
           <CardSection footer="Pick the agents that should have it.">
             <AgentRows app={app} error={error} setError={setError} />
@@ -568,7 +654,7 @@ export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed
     )
   }
   if (mode === 'signIn') {
-    return <ComposioConnectSheet app={app} picker={false} done={changed} onFinished={() => { setMode('page'); changed(); dismiss() }} />
+    return <ComposioConnectSheet app={app} picker={false} done={changed} onBack={() => setMode('page')} onFinished={() => { setMode('page'); void reload() }} />
   }
 
   return (
@@ -599,7 +685,7 @@ export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed
           <CardSection title="Account">
             <HStack gap={10}>
               <Text grow>Connected account</Text>
-              <Text tone="secondary" truncate className="selectable">{app.accountLabel || 'Connected'}</Text>
+              <Text tone="secondary" truncate className="selectable">{accountOf(app) || 'Connected'}</Text>
             </HStack>
           </CardSection>
         )}

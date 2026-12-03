@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  appState, composioSlug, disconnectFailed, disconnectMessage, emptyApps, firstSentence, joinNames, moreApps, removeKeyMessage,
+  accountOf, appState, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, firstSentence, joinNames, moreApps, removeKeyMessage,
 } from './composio-models.ts'
 
 const app = (slug: string) => ({ slug, name: slug })
@@ -33,7 +33,20 @@ test('the disconnect and remove-key texts name who loses what', () => {
   assert.equal(disconnectMessage('Gmail', []), 'Composio forgets your Gmail sign-in. No agent uses it now.')
   assert.equal(removeKeyMessage(['scout'], ['Gmail', 'Slack']), 'scout lose Gmail and Slack until you add a key again.')
   assert.equal(removeKeyMessage([], ['Gmail']), 'Agents lose Gmail until you add a key again.')
-  assert.equal(disconnectFailed('Composio is down.'), "Couldn't disconnect: Composio is down. Nothing changed.")
+})
+
+test('the host disconnect sentences: only "Disconnected, but" means the app is already gone', () => {
+  assert.equal(disconnectedButLeft('Disconnected, but one agent kept it. Remove it again to finish.'), true)
+  assert.equal(disconnectedButLeft("Couldn't disconnect: Composio is down. Nothing changed."), false)
+})
+
+test('wire rows: needsSignIn null is fine, the account label is under connection on toolkit rows', () => {
+  assert.equal(appState({ connection: { status: 'active' }, needsSignIn: null }), 'connected')
+  assert.equal(appState({ connection: { status: 'initiated' }, needsSignIn: true }), 'signedOut')
+  assert.equal(accountOf({ connection: { id: 'c', status: 'active', accountLabel: 'kai@example.com' } }), 'kai@example.com')
+  assert.equal(accountOf({ accountLabel: 'a@b.c' }), 'a@b.c')
+  assert.equal(accountOf({ connection: { id: 'c', status: 'active' } }), null)
+  assert.equal(accountOf({}), null)
 })
 
 test('composioSlug only reads Composio connector ids', () => {

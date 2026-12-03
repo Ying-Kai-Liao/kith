@@ -8,8 +8,8 @@ import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import { ComputerBadge } from '../ComputerBadge'
 import { AgentSheet, AgentTile, NodeNotice } from './AgentSheet'
-import { ComposioAppsPage, ComposioConnectSheet, ComposioManageSheet } from './ComposioViews'
-import { appState, composioSlug, disconnectMessage, firstSentence, type AppRow } from './composio-models'
+import { ComposioAppsPage, ComposioConnectSheet, ComposioManageSheet, FaceStack } from './ComposioViews'
+import { appState, composioConnectorId, composioSlug, disconnectMessage, firstSentence, type AppRow } from './composio-models'
 import { CredentialsView } from './CredentialsView'
 import { CustomConnectorSheet, InstallConnectorSheet } from './ConnectorSheets'
 import { BotPreviewSheet, WhichBotsSheet } from './KithSheets'
@@ -45,6 +45,8 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
   /** The Apps page, opened with this search (empty for none). */
   const [showApps, setShowApps] = useState<string | null>(null)
   const appRequest = useRef(0)
+  /** An app from the Apps search section being connected or signed in again. */
+  const [connectingApp, setConnectingApp] = useState<{ app: AppRow; pick: boolean } | null>(null)
   const [connectors, setConnectors] = useState(emptyPage<MarketConnector>)
   /** The registry page after the ones shown; null at the end. */
   const [connectorCursor, setConnectorCursor] = useState<string | null>(null)
@@ -365,7 +367,16 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
                     subtitle={appState(a) === 'signedOut' ? 'Signed out' : firstSentence(a.description)}
                     warning={appState(a) === 'signedOut'}
                     icon={<AppLogo url={a.logo} name={a.name} />}
-                    onOpen={() => setShowApps(query)}
+                    onOpen={() => (appState(a) === 'notConnected' ? setConnectingApp({ app: a, pick: true }) : setShowApps(query))}
+                    trailing={appState(a) === 'notConnected' ? (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setConnectingApp({ app: a, pick: true }) }}>Connect</button>
+                    ) : appState(a) === 'signedOut' ? (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setConnectingApp({ app: a, pick: false }) }}>Sign in</button>
+                    ) : kith.botsOf(kith.connectorHolders(composioConnectorId(a.slug))).length ? (
+                      <FaceStack bots={kith.botsOf(kith.connectorHolders(composioConnectorId(a.slug)))} />
+                    ) : (
+                      <button className="capsule-action" onClick={(e) => { e.stopPropagation(); setShowApps(query) }}>Give</button>
+                    )}
                   />
                 ))}
               </ItemGrid>
@@ -423,6 +434,9 @@ export function MarketplaceView({ computers, computer, onComputer }: { computers
       <FormSheet open={installing !== null} onClose={() => setInstalling(null)}>
         {installing ? <InstallConnectorSheet key={installing.name} item={installing} done={() => { void loadConnectors(connectorQuery.current); openConnector(installing) }} /> : null}
       </FormSheet>
+      <FormSheet open={connectingApp !== null} onClose={() => setConnectingApp(null)}>
+        {connectingApp ? <ComposioConnectSheet key={connectingApp.app.slug} app={connectingApp.app} picker={connectingApp.pick} done={() => { void loadComposio(connectorQuery.current); void plugins.refresh(); void kith.refreshConnectors() }} /> : null}
+      </FormSheet>
       <FormSheet open={placing !== null} onClose={() => setPlacing(null)}>
         {placing ? <WhichBotsSheet key={`${placing.kind}:${placing.name}`} kind={placing.kind} name={placing.name} title={placing.title} /> : null}
       </FormSheet>
@@ -473,6 +487,7 @@ function InstalledView({ back }: { back: () => void }) {
   const [managing, setManaging] = useState<InstalledConnector | null>(null)
   const [signingInApp, setSigningInApp] = useState<InstalledConnector | null>(null)
   const [signingIn, setSigningIn] = useState<string | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [viewingSkill, setViewingSkill] = useState<SkillRef | null>(null)
   const empty = plugins.installedConnectors.length === 0 && plugins.installedSkills.length === 0
 
@@ -487,16 +502,21 @@ function InstalledView({ back }: { back: () => void }) {
   }
 
   const remove = async (r: { id: string; isSkill: boolean }) => {
+    const slug = composioSlug(r.id)
+    setRemoveError(null)
     try {
       if (r.isSkill) await plugins.removeSkill(r.id)
-      else if (composioSlug(r.id)) {
-        await market.composioDisconnect(await store.ready(), composioSlug(r.id)!)
-        await plugins.refresh()
-        await kith.refreshConnectors()
-      }
+      else if (slug) await market.composioDisconnect(await store.ready(), slug)
       else await plugins.removeConnector(r.id)
     } catch (e) {
-      store.setError(errorText(e))
+      // A Composio disconnect says in the host's own sentence where it went wrong, so it stays where the action was.
+      if (slug) setRemoveError(errorText(e))
+      else store.setError(errorText(e))
+    }
+    // Also after "Disconnected, but…": the app is gone and only a grant is left.
+    if (slug) {
+      await plugins.refresh()
+      await kith.refreshConnectors()
     }
   }
 
@@ -506,6 +526,7 @@ function InstalledView({ back }: { back: () => void }) {
       <div className="market-installed-body">
         <div className="market-scroll">
           <div className="market-page-content">
+            {removeError ? <Text size="footnote" tone="danger" className="selectable" role="alert">{removeError}</Text> : null}
             {empty ? <EmptyState icon="shippingbox" title="Nothing installed" detail="Connectors and skills you add show up here." /> : null}
             {plugins.installedConnectors.length ? (
               <MarketSection title="Connectors">
