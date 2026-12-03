@@ -77,15 +77,26 @@ public enum RoomInviteLogic {
     /// "You asked Kai to let Ben in · waiting on Kai", for the one who asked (`mine`: the names she proposed in this room); the
     /// others in the room read "Jasmine asked Kai to let Ben in". Closed: "Kai answered · invite for Ben" (the host's line in the
     /// room says what the answer was).
-    public static func note(for pointer: Entry, owner: String, mine: Set<String>) -> GroupNote? {
+    public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = []) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
         let invitee = pointer.data.invitee ?? "someone"
         let who = pointer.data.ownerName.flatMap { $0.isEmpty ? nil : $0 } ?? owner
+        let own = mine.contains(key(invitee))
         if pointer.data.state == "closed" {
-            return GroupNote(kind: .answered, lead: "\(who) answered \u{00B7} invite for \(invitee)", waiting: nil)
+            // The host's own line ("Kai let Ben in." / "Kai said not now to inviting Ben.") says what the answer was: then the
+            // pointer has nothing to add. Without one, only what the data says (not whether it was yes or no).
+            if entries.contains(where: { isOutcomeLine($0) && $0.seq > pointer.seq && ($0.data.text ?? "").contains(invitee) }) { return nil }
+            let whose = own ? "your" : "\(pointer.data.proposer ?? "someone")'s"
+            return GroupNote(kind: .answered, lead: "\(who) answered \(whose) invite for \(invitee)", waiting: nil)
         }
-        let asker = mine.contains(key(invitee)) ? "You" : (pointer.data.proposer ?? "Someone")
+        let asker = own ? "You" : (pointer.data.proposer ?? "Someone")
         return GroupNote(kind: .invite, lead: "\(asker) asked \(who) to let \(invitee) in", waiting: "waiting on \(who)")
+    }
+
+    /// The line the host adds to the room when the owner answers (`room_invite.rs say`): an agent entry that did not answer,
+    /// with no author. Drawn as a centred note, never as a bubble, and without "Send again".
+    public static func isOutcomeLine(_ entry: Entry) -> Bool {
+        entry.kind == "agent" && entry.data.unanswered == true && entry.data.author == ""
     }
 
     // MARK: his side

@@ -82,9 +82,25 @@ private func answer(_ json: String) throws -> RoomInviteAnswer {
 }
 
 @Test func aClosedInvitePointerSaysKaiAnsweredWithNothingWaiting() {
-    let note = RoomInviteLogic.note(for: pointer(invitee: "Ben", state: "closed"), owner: "Kai", mine: ["ben"])
-    #expect(note?.lead == "Kai answered \u{00B7} invite for Ben")
+    let closed = pointer(invitee: "Ben", state: "closed")
+    let note = RoomInviteLogic.note(for: closed, owner: "Kai", mine: ["ben"])
+    #expect(note?.lead == "Kai answered your invite for Ben")
     #expect(note?.waiting == nil)
+    #expect(RoomInviteLogic.note(for: closed, owner: "Kai", mine: [])?.lead == "Kai answered Jasmine's invite for Ben")
+}
+
+@Test func theHostsOutcomeLineReplacesTheClosedPointersNote() {
+    var line = EntryData(text: "Kai let Ben in.")
+    line.author = ""
+    line.unanswered = true
+    let outcome = Entry(id: "o1", seq: 5, botId: "demo", rev: 1, kind: "agent", turn: 5, data: line, createdAt: 5, updatedAt: 5)
+    #expect(RoomInviteLogic.isOutcomeLine(outcome))
+    #expect(RoomInviteLogic.note(for: pointer(invitee: "Ben", state: "closed"), owner: "Kai", mine: ["ben"], entries: [outcome]) == nil)
+    // A line about someone else leaves the note; an agent's own "didn't answer" is not an outcome line.
+    #expect(RoomInviteLogic.note(for: pointer(invitee: "Mia", state: "closed"), owner: "Kai", mine: [], entries: [outcome]) != nil)
+    var own = line
+    own.author = "b-video"
+    #expect(!RoomInviteLogic.isOutcomeLine(Entry(id: "o2", seq: 6, botId: "demo", rev: 1, kind: "agent", turn: 6, data: own, createdAt: 6, updatedAt: 6)))
 }
 
 @Test func anOlderPointerWithNoKindKeepsTheHoldAndAskReading() {

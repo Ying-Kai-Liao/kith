@@ -66,6 +66,9 @@ struct ChatRow: View {
             }
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
             .padding(.top, groupStart ? 12 : 4)
+        case "agent" where RoomInviteLogic.isOutcomeLine(entry):
+            // The owner's answer to a proposal to let someone in, said by the host: a centred note, not a message.
+            GroupNoteLine(lead: entry.data.text ?? "").padding(.top, 8)
         case "agent" where entry.data.unanswered == true:
             UnansweredLine(entry: entry).padding(.top, 8)
         case "agent":
@@ -116,7 +119,8 @@ struct ChatRow: View {
             .padding(.top, groupStart || entry.data.isLate ? 12 : 4)
         case "permission":
             VStack(alignment: .leading, spacing: 4) {
-                if chat?.isGroup == true { AuthorLabel(botId: entry.data.author) }
+                // The proposal's card is the room's own (its author is the room), so it has no agent name over it.
+                if chat?.isGroup == true, !RoomInviteLogic.isCard(entry) { AuthorLabel(botId: entry.data.author) }
                 if entry.data.room != nil, chat?.isGroup != true { CardOrigin(entry: entry) }
                 if let fold = CardFold.of(entry) {
                     FoldedCard(fold: fold, pill: AskPill.of(entry), time: Self.clock(entry.date)) { permissionBody(tint: tint) }
@@ -158,7 +162,7 @@ struct ChatRow: View {
     /// The sheet answers this card: pending, this person's to answer, and not one a terminal or the owner holds. Those keep
     /// the whole card, with its "Open in the terminal" and "Only the computer's owner answers this." lines.
     private var asksInSheet: Bool {
-        AskQueue.qualifies(entry, isOwner: model.isOwner) && !heldElsewhere
+        AskQueue.qualifies(entry, isOwner: model.isOwner) && !heldElsewhere && !RoomInviteLogic.isCard(entry)
             && chat?.botGuest.map({ $0.canAnswer(isOwner: model.isOwner) }) != false
     }
 

@@ -45,7 +45,7 @@ extension AccountStore {
         }
         func asked() -> [Entry?] {
             store.roomInvitesAsked[id] = ["ben"]
-            return [invitePointer("Mia", "closed", "Jasmine", 5), kai("Kai let Mia in.", ago: 4), invitePointer("Ben", "waiting", "Jasmine", 1)]
+            return [invitePointer("Mia", "closed", "Jasmine", 5), entry("agent", ago: 4, data: ["text": "Kai let Mia in.", "author": "", "final": true, "unanswered": true]), invitePointer("Ben", "waiting", "Jasmine", 1)]
         }
         let subtitles: [String: Any] = [
             "title": "Subtitles in Chinese only, or Chinese and English?",
