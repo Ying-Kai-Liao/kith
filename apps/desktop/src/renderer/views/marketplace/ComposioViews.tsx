@@ -34,7 +34,7 @@ function useHolders() {
 }
 
 /** "Apps" page: the Composio catalogue, one row per app. Pushed over the Extensions catalogue. */
-export function ComposioAppsPage({ back }: { back: () => void }) {
+export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => void; initialSearch?: string }) {
   const store = useStore()
   const { kith, holders } = useHolders()
   const [status, setStatus] = useState<ComposioStatus | null>(null)
@@ -42,7 +42,7 @@ export function ComposioAppsPage({ back }: { back: () => void }) {
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialSearch)
   const [settingUp, setSettingUp] = useState(false)
   const [connecting, setConnecting] = useState<{ app: AppRow; pick: boolean } | null>(null)
   const [giving, setGiving] = useState<AppRow | null>(null)
@@ -99,7 +99,7 @@ export function ComposioAppsPage({ back }: { back: () => void }) {
   }
 
   useEffect(() => {
-    void load('')
+    void load(initialSearch)
     void kith.refreshConnectors()
     return () => void request.current++
   }, [])
@@ -613,14 +613,14 @@ export function ComposioManageSheet({ app, changed }: { app: ManagedApp; changed
                 : <button className="capsule-action" onClick={() => void kith.disconnect(bot, id).catch((e: unknown) => setError(errorText(e)))}>Remove</button>}
             </HStack>
           ))}
-          <button className="plain-row-button" onClick={() => setMode('give')}>
+          <button className="plain-row-button" style={{ gap: 8, justifyContent: 'flex-start' }} onClick={() => setMode('give')}>
             <Icon name="plus" size={13} />
             Give to an agent
           </button>
         </CardSection>
         <CardSection>
           {!signedOut ? (
-            <button className="plain-row-button" onClick={() => setMode('signIn')}>
+            <button className="plain-row-button" style={{ gap: 8, justifyContent: 'flex-start' }} onClick={() => setMode('signIn')}>
               <Icon name="arrow.clockwise" size={13} />
               Reconnect
             </button>
