@@ -76,6 +76,7 @@ modes=(
   "demo-keys-connector-signedout|-kithDemoScreens keys-connector-signedout"
   "demo-extensions|-kithDemoScreens extensions"
   "demo-extensions-installed|-kithDemoScreens installed"
+  "demo-extensions-skills|-kithDemoScreens extensions-skills"
   "demo-who-can-use|-kithDemoScreens who-can-use"
   "demo-agent-connectors|-kithDemoScreens agent-connectors"
   "demo-room-turns|-kithDemoScreens room-turns"

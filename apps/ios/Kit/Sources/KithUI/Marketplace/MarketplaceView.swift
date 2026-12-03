@@ -98,6 +98,8 @@ public struct MarketplaceView: View {
         .task {
             // `-kithDemoScreens installed` opens the Installed list; `extensions` stays on the page.
             if DemoScreens.name == "installed" { route = .installedConnectors }
+            // The catalogue page ends below the Connectors rows; this shows the Skills rows of the same load.
+            if DemoScreens.name == "extensions-skills" { route = .skills }
         }
         #endif
     }

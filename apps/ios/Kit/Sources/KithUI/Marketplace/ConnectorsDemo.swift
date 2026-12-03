@@ -5,7 +5,7 @@ import SwiftUI
 /// Obvious fakes for the connector screenshots: `-kithDemoScreens keys-accounts`, `keys-connector`, `extensions`,
 /// `who-can-use`, `installed` and `agent-connectors`. Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "who-can-use", "installed", "agent-connectors"]
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "who-can-use", "installed", "agent-connectors"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
 
