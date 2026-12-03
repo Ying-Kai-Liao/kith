@@ -3,9 +3,11 @@ import KithKit
 import SwiftUI
 
 /// Obvious fakes for the connector screenshots: `-kithDemoScreens keys-accounts`, `keys-connector`, `extensions`,
-/// `who-can-use`, `installed` and `agent-connectors`. Nothing here connects to a host.
+/// `who-can-use`, `installed`, `agent-connectors` and the `composio-*` ones (apps, connect, connected, manage,
+/// manage-signedout). Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "who-can-use", "installed", "agent-connectors"]
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "who-can-use", "installed", "agent-connectors",
+                                     "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
 
@@ -20,7 +22,11 @@ enum ConnectorsDemo {
          {"id":"linear","name":"Linear","description":"Issues and projects","registryName":"app.linear/mcp","kind":"remote",
           "keys":[],"keyStatus":[],"auth":"signedOut"},
          {"id":"files","name":"Files","description":"Local files","kind":"local","command":"npx",
-          "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"}]
+          "keys":["ROOT_DIR"],"keyStatus":[{"name":"ROOT_DIR","set":false,"op":false}],"auth":"none"},
+         {"id":"composio-gmail","name":"Gmail","description":"Send, read and organise email.","kind":"composio","keys":[],"auth":"signedIn",
+          "needsSignIn":null,"accountLabel":"kai@example.com"},
+         {"id":"composio-googlecalendar","name":"Google Calendar","description":"Events and invites.","kind":"composio","keys":[],"auth":"signedOut",
+          "needsSignIn":true,"accountLabel":null}]
         """) ?? []
     }
 
@@ -28,7 +34,9 @@ enum ConnectorsDemo {
         [KithAvailableConnector(name: "notion", display: "Notion", connected: ["coder", "designer"]),
          KithAvailableConnector(name: "slack", display: "Slack", connected: ["coder"]),
          KithAvailableConnector(name: "linear", display: "Linear", auth: "signedOut", connected: ["designer"]),
-         KithAvailableConnector(name: "files", display: "Files", connected: [])]
+         KithAvailableConnector(name: "files", display: "Files", connected: []),
+         KithAvailableConnector(name: "composio-gmail", display: "Gmail", connected: ["coder", "designer"]),
+         KithAvailableConnector(name: "composio-googlecalendar", display: "Google Calendar", auth: "signedOut", connected: ["designer"])]
     }
 
     /// The catalogue the Extensions page browses: GitHub and Figma to add, Notion done.
@@ -69,6 +77,44 @@ enum ConnectorsDemo {
     }
 
     static var composio: ComposioStatus? { decode(#"{"configured":true,"keyUrl":"https://platform.composio.dev"}"#) }
+
+    /// What `composioToolkits` sends (toolkit rows keep the account inside `connection`): a connected app, a signed-out
+    /// one, one nobody has yet, a key-form one and plain ones; the first page has a cursor.
+    static func composioPage(search: String, cursor: String?) -> ComposioAppsPage {
+        let first = """
+        {"items":[
+         {"slug":"gmail","name":"Gmail","description":"Send, read and organise email. Works with labels and drafts.",
+          "connection":{"id":"ca_demo1","status":"active","accountLabel":"kai@example.com"},"needsSignIn":null},
+         {"slug":"googlecalendar","name":"Google Calendar","description":"Events and invites. Find free time.",
+          "connection":{"id":"ca_demo2","status":"expired","accountLabel":null},"needsSignIn":true},
+         {"slug":"github","name":"GitHub","description":"Repos, issues and pull requests.",
+          "connection":{"id":"ca_demo3","status":"active","accountLabel":null},"needsSignIn":null},
+         {"slug":"slack","name":"Slack","description":"Channels, messages and people. Post as you."},
+         {"slug":"mailchimp","name":"Mailchimp","description":"Audiences and campaigns."}],
+         "nextCursor":"page2"}
+        """
+        let second = """
+        {"items":[
+         {"slug":"linear","name":"Linear","description":"Issues and projects."},
+         {"slug":"trello","name":"Trello","description":"Boards and cards."}],"nextCursor":""}
+        """
+        var page: ComposioAppsPage = decode(cursor == nil ? first : second) ?? ComposioAppsPage()
+        if !search.isEmpty { page.items = page.items.filter { $0.name.localizedCaseInsensitiveContains(search) } }
+        return page
+    }
+
+    /// What connecting an app needs: Mailchimp wants a key, every other app a sign-in page.
+    static func connectPlan(_ slug: String) -> ComposioConnect? {
+        slug == "mailchimp"
+            ? decode(#"{"status":"needsFields","mode":"API_KEY","fields":[{"name":"api_key","label":"API key","description":"From your Mailchimp account.","secret":true,"required":true}]}"#)
+            : decode(#"{"status":"redirect","url":"https://example.com/sign-in","connection":"ca_demo"}"#)
+    }
+
+    static func app(_ slug: String) -> ComposioApp? {
+        installed.compactMap(ComposioApp.init(installed:)).first { $0.slug == slug }
+            ?? composioPage(search: "", cursor: nil).items.first { $0.slug == slug }
+            ?? composioPage(search: "", cursor: "page2").items.first { $0.slug == slug }
+    }
 
     static var agentConnectors: [KithAgentConnector] {
         [KithAgentConnector(name: "notion", description: "Pages and databases"), KithAgentConnector(name: "slack", description: "Channels and messages")]
@@ -150,6 +196,40 @@ public struct DemoWhoCanUseScreen: View {
         VStack(spacing: 0) {
             ModalHeader("Notion")
             WhoCanUseIt(title: "Notion", store: grants)
+        }
+        .background(Palette.background)
+        .environment(store)
+    }
+}
+
+/// `-kithDemoScreens composio-connect`, `composio-connected`, `composio-manage` and `composio-manage-signedout`: the
+/// real sheets of the Composio flows, fed the demo rows.
+public struct DemoComposioScreen: View {
+    let store: BotStore
+    let screen: String
+
+    public init(store: BotStore, screen: String) {
+        self.store = store
+        self.screen = screen
+        ConnectorsDemo.seedBots(store)
+        ConnectorsDemo.seed(store)
+    }
+
+    public var body: some View {
+        Group {
+            switch screen {
+            case "composio-connected":
+                // Just connected: nobody has Linear yet.
+                if let app = ConnectorsDemo.app("linear") { ComposioConnectedPicker(app: app, store: ConnectorGrantStore(ids: [app.connectorId])) }
+            case "composio-manage-signedout":
+                if let app = ConnectorsDemo.app("googlecalendar") { ComposioManageSheet(app: app) {} }
+            case "composio-connect":
+                if let app = ConnectorsDemo.app("slack") { ComposioConnectSheet(app: app) {} }
+            case "composio-connect-fields":
+                if let app = ConnectorsDemo.app("mailchimp") { ComposioConnectSheet(app: app) {} }
+            default:
+                if let app = ConnectorsDemo.app("gmail") { ComposioManageSheet(app: app) {} }
+            }
         }
         .background(Palette.background)
         .environment(store)

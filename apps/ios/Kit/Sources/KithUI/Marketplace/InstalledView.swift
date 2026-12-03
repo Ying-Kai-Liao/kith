@@ -14,6 +14,8 @@ struct InstalledView: View {
     @State private var detailing: ConnectorRef?
     @State private var giving: ConnectorRef?
     @State private var signingIn: String?
+    /// The sheets a Composio row opens (manage, sign in, give); the apps themselves come from the installed list.
+    @State private var composio = ComposioCatalog()
     @State private var viewingSkill: SkillRef?
     /// `kith connectors --json`: which agents hold each connector. Nil until read; a failed read leaves the rows without it.
     @State private var available: [KithAvailableConnector]?
@@ -38,6 +40,7 @@ struct InstalledView: View {
         .kithSheet(item: $giving) { ref in
             GiveConnectorSheet(connector: ref.id, name: model.installedConnectors.first { $0.id == ref.id }?.name ?? ref.id)
         }
+        .composioSheets(composio) { Task { await model.refreshPlugins(); await loadHolders() } }
         .onChange(of: detailing == nil) { Task { await loadHolders() } }
         .onChange(of: giving == nil) { Task { await loadHolders() } }
         .task { await loadHolders() }
@@ -61,6 +64,7 @@ struct InstalledView: View {
     /// The row's second line: the problem when there is one, else what the connector is.
     private func status(_ c: InstalledConnector) -> (text: String, warning: Bool) {
         if c.needsSignIn { return ("Signed out", true) }
+        if c.kind == "composio" { return ("Through Composio", false) }
         if let who = users(of: c.id), who.isEmpty { return ("No agent has it yet", false) }
         return (MarketText.oneLine(c.description.isEmpty ? (c.command ?? c.url ?? "") : c.description), false)
     }
@@ -76,7 +80,11 @@ struct InstalledView: View {
                         PageGrid {
                             ForEach(model.installedConnectors) { c in
                                 let line = status(c)
-                                InstalledRow(title: c.name, subtitle: line.text, warning: line.warning, open: { detailing = ConnectorRef(id: c.id) }) {
+                                let app = ComposioApp(installed: c)
+                                InstalledRow(title: c.name, subtitle: line.text, warning: line.warning, open: {
+                                    // A Composio app has its own page: no keys, Disconnect instead of Remove.
+                                    if let app { composio.sheet = .manage(app) } else { detailing = ConnectorRef(id: c.id) }
+                                }) {
                                     if c.kind == "composio" {
                                         AppLogo(url: c.logo, name: c.name, size: 46)
                                     } else {
@@ -84,10 +92,14 @@ struct InstalledView: View {
                                     }
                                 } accessory: {
                                     if c.needsSignIn {
-                                        FixPill(label: "Sign in", busy: signingIn == c.id) { signIn(c.id) }
+                                        FixPill(label: "Sign in", busy: signingIn == c.id) {
+                                            if let app { composio.sheet = .connect(app, pick: false) } else { signIn(c.id) }
+                                        }
                                     } else if let who = available?.holders(of: c.id) {
                                         if who.isEmpty {
-                                            FixPill(label: "Give") { giving = ConnectorRef(id: c.id) }
+                                            FixPill(label: "Give") {
+                                                if let app { composio.sheet = .give(app) } else { giving = ConnectorRef(id: c.id) }
+                                            }
                                         } else {
                                             FaceStack(agents: who)
                                         }
