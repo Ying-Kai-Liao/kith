@@ -234,7 +234,7 @@ struct AgentPageView: View {
     @ViewBuilder private func settingsRows(_ bot: Bot) -> some View {
         VStack(spacing: 22) {
             CardSection {
-                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model, limits, keys") { subpage = .advanced }
+                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model and more") { subpage = .advanced }
             }
             CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
                 Button { model.setHidden(bot, !bot.hidden) } label: {

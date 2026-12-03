@@ -94,7 +94,8 @@ struct AgentRoutinesSection: View {
         }
     }
 
-    private static let fits = 30
+    /// The status word on the right takes the rest of the row, so a routine has less room than a connector.
+    private static let routineFits = 25
 
     static func statusWord(_ schedule: KithSchedule) -> String {
         if schedule.isRunning { return "Running" }
@@ -104,9 +105,9 @@ struct AgentRoutinesSection: View {
 
     private func subtitle(_ schedule: KithSchedule) -> String {
         guard let last = schedule.lastRun else { return schedule.plainCron }
-        // The row has room for about 30 characters; a long schedule drops the "ago" rather than being cut with "…".
+        // The row has room for about 25 characters beside its status; a long schedule drops the "ago" rather than being cut with "…".
         let full = schedule.plainCron + " · " + kithAgo(last.date)
-        return full.count <= Self.fits ? full : schedule.plainCron
+        return full.count <= Self.routineFits ? full : schedule.plainCron
     }
 }
 

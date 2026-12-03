@@ -35,7 +35,7 @@ final class AgentToolsStore {
 
     func refresh(_ model: BotStore) async {
         #if DEBUG
-        if ConnectorsDemo.on {
+        if ConnectorsDemo.on || DemoScreens.name == "agent" {
             connectors = ConnectorsDemo.agentConnectors
             available = ConnectorsDemo.available
             load = .loaded
