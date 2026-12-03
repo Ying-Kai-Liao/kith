@@ -72,12 +72,14 @@ function WaitingOn({ topics, host, more, showAll }: { topics: Topic[]; host: Pag
       <div className="pj-title-row"><h2 className="pj-title">Waiting on you</h2></div>
       <div className="pj-asks">
         {shown.map(({ topic, ask }) => {
-          const who = host.who([...topic.agents].reverse()[0] ?? '')
+          // The agent that asked (the ask's chat), else the topic's last speaker.
+          const who = host.who(ask.chat) ?? host.who([...topic.agents].reverse()[0] ?? '')
           return (
             <section key={topic.id} className="kc-decision asking pj-ask" style={pairStyle(pairOf(who?.color)) as CSSProperties}>
               <button className="pj-ask-row press" onClick={() => host.openAsk(topic)}>
                 {who ? <LiveBot face={who.face} color={who.color} size={22} id={who.name} animated={false} /> : null}
                 <span>{ask.text}</span>
+                <BlockMark mark="chevron" size={12} />
               </button>
             </section>
           )
@@ -86,9 +88,31 @@ function WaitingOn({ topics, host, more, showAll }: { topics: Topic[]; host: Pag
       {asks.length > shown.length ? (
         <button className="pj-more-asks press" onClick={showAll}>
           {asks.length - shown.length} more
-          <BlockMark mark="chevron" size={12} />
+          <BlockMark mark="down" size={12} />
         </button>
       ) : null}
+    </section>
+  )
+}
+
+/** The page's last section: six topics (an ask first, then newest) and the count that opens the full list. */
+export function TopicsSection({ topics, host }: { topics: TopicItem[]; host: PageHost }) {
+  const all = topics.map((i) => i.topic)
+  const byTopic = new Map(topics.map((i) => [i.topic, i]))
+  return (
+    <section className="pj-section" aria-label="Topics">
+      <div className="pj-title-row">
+        <h2 className="pj-title">Topics</h2>
+        <button className="pj-aside pj-count press" onClick={host.allTopics}>
+          {topicCount(all.length)}
+          <Icon name="chevron.right" size={11} weight="semibold" />
+        </button>
+      </div>
+      {all.length ? (
+        <div className="pj-topics">{pageTopics(all).map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={host.openTopic} />)}</div>
+      ) : (
+        <p className="pj-note">No topics yet.</p>
+      )}
     </section>
   )
 }
@@ -103,27 +127,13 @@ export function ProjectPageBody({ page, topics, host, asksOpen, showAsks, footer
   footer?: ReactNode
 }) {
   const all = topics.map((i) => i.topic)
-  const byTopic = new Map(topics.map((i) => [i.topic, i]))
   const owner = page.agent ? host.who(page.agent) : undefined
   return (
     <div className="pj-page">
       <WaitingOn topics={all} host={host} more={asksOpen} showAll={showAsks} />
       {pageSections(page).map((s) => <SectionView key={s.id} section={s} page={page} host={host} />)}
       {page.note ? <p className="pj-note">{page.note}</p> : null}
-      <section className="pj-section" aria-label="Topics">
-        <div className="pj-title-row">
-          <h2 className="pj-title">Topics</h2>
-          <button className="pj-aside pj-count press" onClick={host.allTopics}>
-            {topicCount(all.length)}
-            <Icon name="chevron.right" size={11} weight="semibold" />
-          </button>
-        </div>
-        {all.length ? (
-          <div className="pj-topics">{pageTopics(all).map((t) => <TopicRow key={t.id} item={byTopic.get(t)!} open={host.openTopic} />)}</div>
-        ) : (
-          <p className="pj-note">No topics yet.</p>
-        )}
-      </section>
+      <TopicsSection topics={topics} host={host} />
       <p className="pj-footer">{footer ?? footerLine(page, owner?.name ?? null)}</p>
     </div>
   )

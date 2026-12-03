@@ -2,6 +2,7 @@
 import { receive } from '../../shared/host-contract.gen.ts'
 import { normalizeBot } from '@shared/models'
 import type { BotStore } from '../store/bot-store'
+import { faceOfBot } from '../views/project/agents'
 import { Hairline } from '../components/Controls'
 import { ProjectPageBody, type PageHost, type Who } from '../views/project/ProjectPage'
 import { TopicList, type TopicItem } from '../views/project/TopicList'
@@ -20,24 +21,24 @@ interface KindFile {
   sections: { id: string; title: string; place: string; empty?: string }[]
 }
 
-const NAMES = ['coder', 'architect', 'devops', 'designer']
+const NAMES = ['coder', 'builder', 'devops', 'designer']
 const bots = new Map(NAMES.map((n) => [n, normalizeBot({ id: n, name: n, avatarSource: `crew:${n}` })]))
 const store = { bots } as unknown as BotStore
 const who = (agent: string): Who | undefined => {
   const bot = bots.get(agent)
-  return bot ? { name: bot.name, face: { kind: 'crew', name: agent }, color: bot.avatarColor } : undefined
+  return bot ? { name: bot.name, ...faceOfBot(bot) } : undefined
 }
 
 const now = Date.now()
 const topic = (id: string, title: string, agents: string[], ago: number, over: Partial<Topic> = {}): Topic =>
   ({ id, kind: 'thread', title, agents, kaiCount: 1, msgCount: 6, threadCount: 1, stops: [], updatedAt: now - ago, lastLine: 'Merged and the build is green.', ...over }) as Topic
 const TOPICS: Topic[] = [
-  topic('t1', 'Ship 0.1.5', ['architect', 'coder'], 12 * 60_000, { ask: { text: 'Ship tonight or tomorrow?', entryId: 'e', chat: 'coder' } }),
+  topic('t1', 'Ship 0.1.5', ['builder', 'coder'], 12 * 60_000, { ask: { text: 'Ship tonight or tomorrow?', entryId: 'e', chat: 'coder' } }),
   topic('t2', 'Share sheet', ['coder'], 3_600_000, { lastLine: 'coder: budget field' }),
   topic('t3', 'Project page spec', ['designer'], 5 * 3_600_000, { lastLine: 'designer: states' }),
   topic('t4', 'Extensions catalogue', ['devops'], 30 * 3_600_000),
   topic('t5', 'Room seat after a rename', ['coder'], 2 * 86_400_000),
-  topic('t6', 'Topic dividers', ['architect'], 2.5 * 86_400_000),
+  topic('t6', 'Topic dividers', ['builder'], 2.5 * 86_400_000),
   topic('t7', 'Old release notes', ['coder'], 9 * 86_400_000),
   topic('t8', 'Cloud deploy', ['devops'], 12 * 86_400_000),
 ]
@@ -109,7 +110,7 @@ function Desk({ page }: { page: Page }) {
           <div className="cs-board"><Projects stores={[fake]} /></div>
         </aside>
         <main className="pj-view" style={{ position: 'relative' }}>
-          <Bar name="Kith" line="Release" faces={['coder', 'architect', 'devops'].map((n) => who(n)!)} menu={() => []} />
+          <Bar name="Kith" line="Release" faces={['coder', 'builder', 'devops'].map((n) => who(n)!)} menu={() => []} />
           <div className="pj-scroll"><ProjectPageBody page={page} topics={items} host={host()} asksOpen={false} showAsks={() => {}} /></div>
         </main>
       </div>

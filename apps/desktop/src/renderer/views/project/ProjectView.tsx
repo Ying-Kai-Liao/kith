@@ -10,7 +10,7 @@ import type { BotStore } from '../../store/bot-store'
 import { RoomView } from '../thread/RoomView'
 import { faceOfBot, findBot, resolver } from './agents'
 import { barAgents, choosePage, topicCount, type Page } from './model'
-import { ProjectPageBody, type PageHost, type Who } from './ProjectPage'
+import { ProjectPageBody, TopicsSection, type PageHost, type Who } from './ProjectPage'
 import { TopicList, type TopicItem } from './TopicList'
 import './project.css'
 
@@ -43,7 +43,7 @@ function useProjectAnswers(project: string, stores: BotStore[]) {
   return { answers: got?.project === project ? got.answers : null, reload: () => setTick((n) => n + 1) }
 }
 
-function Skeleton() {
+function Skeleton({ children }: { children?: ReactNode }) {
   return (
     <div className="pj-page pj-skeleton" aria-busy aria-label="Loading">
       <div className="pj-section"><i style={{ width: 96, height: 14 }} /><i style={{ width: 120, height: 12 }} /><i style={{ width: '100%', height: 4 }} /></div>
@@ -51,6 +51,7 @@ function Skeleton() {
         <i style={{ width: 130, height: 14 }} />
         {[0, 1].map((n) => <div key={n} className="pj-skel-row"><i className="tile" /><span><i style={{ width: 140, height: 12 }} /><i style={{ width: 200, height: 10 }} /></span></div>)}
       </div>
+      {children}
     </div>
   )
 }
@@ -164,7 +165,11 @@ export function ProjectView({ project }: { project: ProjectRef }) {
 
   const bound = !!page && !all
   const faces = bound ? barAgents(page, items.map((i) => i.topic)).map(who).filter((w): w is Who => !!w) : []
-  const line = bound ? page.kind.title : topicCount(items.length)
+  // The kind word is Work's until the page answers, so the bar doesn't change under the reader.
+  const workKind = stores.flatMap((s) => s.workProjects.sections).find((x) => x.project?.id === project.id && x.kind)?.kind?.title
+  const line = bound ? page.kind.title : (workKind ?? topicCount(items.length))
+  // Work says the project has a kind but its computer's page didn't come: say so above the plain list.
+  const unreachable = answers && !page ? answers.find((a) => a.page === null && a.store.workProjects.sections.some((x) => x.project?.id === project.id && x.kind))?.store : undefined
   const menu = (): MenuItem[] => [
     ...(page && !all ? [{ title: 'All topics', action: () => setAll(true) }] : []),
     ...(owner ? [{ title: `Message ${owner.bot.name}`, action: () => openChat(owner.store, owner.bot.id) }] : []),
@@ -172,9 +177,14 @@ export function ProjectView({ project }: { project: ProjectRef }) {
   ]
 
   let body: ReactNode
-  if (!answers) body = <Skeleton />
+  if (!answers) body = <Skeleton><TopicsSection topics={items} host={host} /></Skeleton>
   else if (bound) body = <ProjectPageBody page={page} topics={items} host={host} asksOpen={asksOpen} showAsks={() => setAsksOpen(true)} />
-  else body = <div className="pj-page"><TopicList items={items} open={openTopic} /></div>
+  else body = (
+    <div className="pj-page">
+      {unreachable ? <p className="pj-error" role="status">{`Couldn't reach ${unreachable.computer.name}.`}</p> : null}
+      <TopicList items={items} open={openTopic} />
+    </div>
+  )
 
   return (
     <div className="pj-view">
