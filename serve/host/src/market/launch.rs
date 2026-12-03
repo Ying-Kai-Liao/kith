@@ -25,6 +25,18 @@ pub struct Launch {
     /// variables.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// remote: header name to the variable `--header-env-optional` reads it from (a header that has a value and is in the
+    /// row's `optional_keys`; O5K).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub optional_headers: BTreeMap<String, String>,
+    /// The names the service lists under `optional` (O5K): key fields with a value that were empty when the keys moved. An
+    /// account that holds one gets it at `exec`; one that doesn't starts without it. Never in `secrets`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional: Vec<String>,
+    /// The names of the key fields with no value (env keys, header variables), listed as `addable` so `kith-auth set` takes
+    /// one for `<id>/default` when the host adds it (O5K). Names only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addable: Vec<String>,
 }
 
 /// What kith-auth accepts as a secret name (`VAR_RE` in kernel/bin/kith-auth).
@@ -146,12 +158,12 @@ impl Launch {
             out.extend(c.env.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), of(v))));
             out.extend(arg_secrets(c)?.into_iter().map(|(var, v)| (var, Item::Value(zeroize::Zeroizing::new(v)))));
         } else {
-            for (header, var) in &self.headers {
+            for (header, var) in self.headers.iter().chain(&self.optional_headers) {
                 out.push((var.clone(), of(c.headers.get(header)?)));
             }
         }
         let mut names: Vec<&String> = out.iter().map(|(n, _)| n).collect();
-        let mut declared: Vec<&String> = self.secrets.iter().collect();
+        let mut declared: Vec<&String> = self.secrets.iter().chain(&self.optional).collect();
         names.sort();
         declared.sort();
         (names == declared).then_some(out)
@@ -165,12 +177,18 @@ impl Launch {
             return None;
         }
         let mut secrets: Vec<String> = vec![];
+        let mut optional: Vec<String> = vec![];
+        let mut addable: Vec<String> = vec![];
         let mut launch = Self::default();
         if c.command.is_some() {
             let marks = c.secret_args.as_deref()?;
             arg_secrets(c)?;
             for (k, v) in &c.env {
-                if !v.trim().is_empty() {
+                if v.trim().is_empty() {
+                    addable.push(k.clone());
+                } else if c.optional_keys.contains(k) {
+                    optional.push(k.clone());
+                } else {
                     secrets.push(k.clone());
                 }
             }
@@ -186,8 +204,13 @@ impl Launch {
             }
         } else if c.url.is_some() {
             for (k, v) in &c.headers {
-                if !v.trim().is_empty() {
-                    let var = header_var(k);
+                let var = header_var(k);
+                if v.trim().is_empty() {
+                    addable.push(var);
+                } else if c.optional_keys.contains(k) {
+                    launch.optional_headers.insert(k.clone(), var.clone());
+                    optional.push(var);
+                } else {
                     launch.headers.insert(k.clone(), var.clone());
                     secrets.push(var);
                 }
@@ -196,10 +219,15 @@ impl Launch {
             return None;
         }
         let mut seen = HashSet::new();
-        if !secrets.iter().all(|s| valid_var(s) && seen.insert(s.clone())) {
+        if !secrets.iter().chain(&optional).all(|s| valid_var(s) && seen.insert(s.clone())) {
             return None;
         }
+        // An empty field no one can set under that name (kith-auth would refuse it) is simply not offered, as it was not
+        // before: it never fails the row.
+        addable.retain(|a| valid_var(a) && seen.insert(a.clone()));
         launch.secrets = secrets;
+        launch.optional = optional;
+        launch.addable = addable;
         Some(launch)
     }
 }
@@ -223,6 +251,7 @@ mod tests {
             secret_args: marks,
             migrated: true,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: super::super::Track::default(),
         }
     }
@@ -266,6 +295,68 @@ mod tests {
         assert_eq!(l.secrets, ["HEADER_AUTHORIZATION", "HEADER_X_API_KEY"]);
         c.oauth = Some(super::super::oauth::OAuth::default());
         assert_eq!(Launch::of(&c), None, "a sign-in connector keeps the proxy form");
+    }
+
+    #[test]
+    fn a_key_in_optional_keys_is_optional_an_empty_one_is_addable_and_neither_grows_secrets() {
+        // O5K, MUST 1
+        let mut c = local(&["a"], Some(vec![]));
+        c.env.insert("LATE_KEY".into(), "LATESECRET".into());
+        c.env.insert("BAD-NAME".into(), String::new());
+        let required = Launch::of(&c).unwrap();
+        assert_eq!(required.secrets, ["API_KEY", "LATE_KEY"]);
+        assert_eq!(required.addable, ["UNSET"], "an empty field no one can set under that name is not offered");
+        c.optional_keys.insert("LATE_KEY".into());
+        let l = Launch::of(&c).unwrap();
+        assert_eq!(l.secrets, ["API_KEY"]);
+        assert_eq!(l.optional, ["LATE_KEY"]);
+        assert_eq!(l.addable, ["UNSET"]);
+        // The copy covers both lists.
+        let names: Vec<String> = l.copies(&c).unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["API_KEY", "LATE_KEY"]);
+        let text = serde_json::to_string(&l).unwrap();
+        assert!(!text.contains("LATESECRET") && !text.contains("ENVSECRET"), "names only: {text}");
+        // A header, the same way: optional headers keep their own map and variable.
+        let mut r = local(&[], None);
+        r.command = None;
+        r.url = Some("https://example.com/mcp".into());
+        r.env.clear();
+        r.headers = BTreeMap::from([
+            ("Authorization".into(), "Bearer t".into()),
+            ("X-Late".into(), "LATEHEADER".into()),
+            ("X-Next".into(), String::new()),
+        ]);
+        r.optional_keys.insert("X-Late".into());
+        let l = Launch::of(&r).unwrap();
+        assert_eq!(l.headers.keys().collect::<Vec<_>>(), ["Authorization"]);
+        assert_eq!(l.optional_headers["X-Late"], "HEADER_X_LATE");
+        assert_eq!(l.secrets, ["HEADER_AUTHORIZATION"]);
+        assert_eq!(l.optional, ["HEADER_X_LATE"]);
+        assert_eq!(l.addable, ["HEADER_X_NEXT"]);
+        let names: Vec<String> = l.copies(&r).unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["HEADER_AUTHORIZATION", "HEADER_X_LATE"]);
+    }
+
+    #[test]
+    fn a_row_from_before_optional_keys_loads_and_its_launch_is_unchanged() {
+        // O5K test (i)
+        let c = local(&["a"], Some(vec![]));
+        let mut row = serde_json::to_value(&c).unwrap();
+        assert!(row.get("optionalKeys").is_none(), "an empty set is not written");
+        let back: Connector = serde_json::from_value(row.clone()).unwrap();
+        assert!(back.optional_keys.is_empty());
+        assert_eq!(Launch::of(&back), Launch::of(&c));
+        let l = Launch::of(&c).unwrap();
+        assert_eq!(l.secrets, ["API_KEY"]);
+        assert!(l.optional.is_empty() && l.optional_headers.is_empty());
+        let text = serde_json::to_value(&l).unwrap();
+        assert!(text.get("optional").is_none() && text.get("optional_headers").is_none());
+        // A launch kept in the catalog before it had these fields loads too.
+        let old: Launch = serde_json::from_value(serde_json::json!({"args": ["a"], "secrets": ["API_KEY"]})).unwrap();
+        assert!(old.optional.is_empty() && old.addable.is_empty());
+        row["optionalKeys"] = serde_json::json!(["LATE_KEY"]);
+        let with: Connector = serde_json::from_value(row).unwrap();
+        assert!(with.optional_keys.contains("LATE_KEY"));
     }
 
     #[test]

@@ -37,6 +37,8 @@ mod secret_accounts;
 #[cfg(unix)]
 mod secret_op_refs;
 #[cfg(unix)]
+mod secret_optional;
+#[cfg(unix)]
 mod secret_repoint;
 #[cfg(unix)]
 mod secret_unset;

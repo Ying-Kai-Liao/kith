@@ -262,6 +262,7 @@ pub(crate) fn secret_set(
     ops: &[(&str, &str)],
     grant: Option<&str>,
     inc: Option<&str>,
+    existing: bool,
 ) -> R<Value> {
     owner_only(c, auth)?;
     let (svc, account) = profile.split_once('/').unwrap_or((profile, ""));
@@ -295,8 +296,12 @@ pub(crate) fn secret_set(
     // The connector migration (O5) copies the host vault's values into `<id>/default` before the service file names them
     // in `secrets` (it writes that only for a migrated row). Only that profile may, and never with a grant: a Key card
     // (`--grant`) cannot use these names. Everything else refuses an undeclared name as before.
+    // A migrated row's `optional` and `addable` names (O5K) are taken the same way: the host's add of a key that was empty
+    // when the keys moved. `--grant` and any other account refuse them, so a Key card still asks for `secrets` only.
     if profile == format!("{svc}/default") && grant.is_none() {
         declared.extend(names_of("migrating"));
+        declared.extend(names_of("optional"));
+        declared.extend(names_of("addable"));
     }
     if vars
         .iter()
@@ -319,6 +324,12 @@ pub(crate) fn secret_set(
         || format!("kith/{profile}"),
         |i| format!("kith/{profile}@{i}"),
     );
+    // `existing`: a write that must not make the account (the host's add of a key to `<id>/default`). Checked here, in the
+    // same transaction as the write, because a Delete of the account can finish between kith-auth's look and this call and
+    // the closing mark is gone by then: a set would re-make default with that one key only.
+    if existing && !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
+        return die(format!("{profile} is gone; nothing recorded"));
+    }
     check_inc(auth, profile, inc)?;
     ensure_owned(auth, c, life, svc, profile, inc)?;
     let refs = entry(top(auth, "profiles"), profile);

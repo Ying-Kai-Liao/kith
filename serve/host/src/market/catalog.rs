@@ -274,6 +274,7 @@ pub(crate) mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: crate::market::Track::default(),
         }
     }

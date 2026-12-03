@@ -61,17 +61,21 @@ fn service(c: &Entry) -> Option<Value> {
     let kind = json!(c.kind);
     let description =
         if c.description.is_empty() { format!("{} (MCP connector)", c.name) } else { c.description.clone() };
-    let (mcp, secrets) = match (&c.launch, c.command.as_deref()) {
+    let (mcp, secrets, launched) = match (&c.launch, c.command.as_deref()) {
         // Migrated (plan 7.3): kith-auth starts the real command with the agent's account, so the host is not asked.
         (Some(l), Some(command)) if c.migrated && c.kind == "local" => {
-            (json!({"command": command, "args": l.args}), json!(l.secrets))
+            (json!({"command": command, "args": l.args}), json!(l.secrets), Some(l))
         }
         (Some(l), _) if c.migrated && c.kind == "remote" => {
             let mut args = vec!["serve".to_owned(), "mcp".into(), "remote".into(), "--connector".into(), c.id.clone()];
             for (header, var) in &l.headers {
                 args.extend(["--header-env".to_owned(), format!("{header}={var}")]);
             }
-            (json!({"command": "kith", "args": args}), json!(l.secrets))
+            // A header added after the keys moved (O5K): sent when the account holds it, left out when it doesn't.
+            for (header, var) in &l.optional_headers {
+                args.extend(["--header-env-optional".to_owned(), format!("{header}={var}")]);
+            }
+            (json!({"command": "kith", "args": args}), json!(l.secrets), Some(l))
         }
         _ => {
             // A migrated row that can't be cut safely (no marks, a name kith-auth refuses) keeps the proxy form; a sign-in
@@ -87,6 +91,7 @@ fn service(c: &Entry) -> Option<Value> {
             (
                 json!({"command": "kith", "args": ["serve", "mcp", kind.as_str().unwrap_or("local"), "--connector", c.id]}),
                 json!([]),
+                None,
             )
         }
     };
@@ -104,6 +109,17 @@ fn service(c: &Entry) -> Option<Value> {
     // into `<id>/default` (O5, MUST 1). Names only; `connect`, `mcp-config` and `exec` read `secrets` alone.
     if !c.migrated && !c.migrating.is_empty() {
         file["migrating"] = json!(c.migrating);
+    }
+    // A migrated row that starts through kith-auth names the keys that were empty when they moved (`addable`) and those set
+    // since (`optional`, O5K), so kith-auth's `set` takes them for `<id>/default` and `exec` fills a set one for the accounts
+    // that hold it. Names only; `connect`, `mcp-config` and `ls` read `secrets` alone.
+    if let Some(l) = launched {
+        if !l.optional.is_empty() {
+            file["optional"] = json!(l.optional);
+        }
+        if !l.addable.is_empty() {
+            file["addable"] = json!(l.addable);
+        }
     }
     Some(file)
 }
@@ -221,7 +237,7 @@ fn sync_from_catalog(target: &Target, store: &crate::store::Store) {
 mod tests {
     use super::*;
     use crate::market::Connector;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn connector(id: &str, remote: bool) -> Entry {
         Entry::from(&Connector {
@@ -238,6 +254,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: BTreeSet::new(),
             track: crate::market::Track::default(),
         })
     }
@@ -293,6 +310,7 @@ mod tests {
             secret_args: Some(vec![2]),
             migrated: true,
             migrated_inc: None,
+            optional_keys: BTreeSet::new(),
             track: crate::market::Track::default(),
         };
         if remote {
@@ -338,6 +356,91 @@ mod tests {
     }
 
     #[test]
+    fn a_migrated_row_lists_its_optional_and_addable_keys_and_a_remote_one_reads_the_optional_header() {
+        // O5K, MUST 1: names only; `secrets` is the required names alone.
+        let (dir, target) = setup();
+        let mut files = Connector {
+            id: "files".into(),
+            name: "FILES".into(),
+            description: String::new(),
+            registry_name: None,
+            command: Some("npx".into()),
+            args: vec!["-y".into(), "POSITIONALSECRET".into()],
+            env: BTreeMap::from([
+                ("API_KEY".into(), "ENVSECRET".into()),
+                ("LATE_KEY".into(), "LATESECRET".into()),
+                ("NEXT_KEY".into(), String::new()),
+            ]),
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+            secret_args: Some(vec![1]),
+            migrated: true,
+            migrated_inc: Some("0".into()),
+            optional_keys: BTreeSet::from(["LATE_KEY".to_owned()]),
+            track: crate::market::Track::default(),
+        };
+        let mut hosted = files.clone();
+        hosted.id = "hosted".into();
+        hosted.command = None;
+        hosted.args.clear();
+        hosted.env.clear();
+        hosted.secret_args = None;
+        hosted.url = Some("https://example.com/mcp".into());
+        hosted.headers = BTreeMap::from([
+            ("Authorization".into(), "HEADERSECRET".into()),
+            ("X-Late".into(), "LATEHEADER".into()),
+            ("X-Next".into(), String::new()),
+        ]);
+        hosted.optional_keys = BTreeSet::from(["X-Late".to_owned()]);
+        sync(&target, &[Entry::from(&files), Entry::from(&hosted)]).unwrap();
+        let read_file = |id: &str| -> (String, Value) {
+            let text = std::fs::read_to_string(target.services.join(format!("{id}.json"))).unwrap();
+            let v = serde_json::from_str(&text).unwrap();
+            (text, v)
+        };
+        let (text, v) = read_file("files");
+        for secret in ["ENVSECRET", "LATESECRET", "POSITIONALSECRET"] {
+            assert!(!text.contains(secret), "{secret} leaked");
+        }
+        assert_eq!(v["secrets"], json!(["API_KEY", "ARG_1"]), "an optional key never grows `secrets`");
+        assert_eq!(v["optional"], json!(["LATE_KEY"]));
+        assert_eq!(v["addable"], json!(["NEXT_KEY"]));
+        let (text, v) = read_file("hosted");
+        assert!(!text.contains("LATEHEADER") && !text.contains("HEADERSECRET"));
+        assert_eq!(v["secrets"], json!(["HEADER_AUTHORIZATION"]));
+        assert_eq!(v["optional"], json!(["HEADER_X_LATE"]));
+        assert_eq!(v["addable"], json!(["HEADER_X_NEXT"]));
+        assert_eq!(
+            v["mcp"]["args"],
+            json!([
+                "serve",
+                "mcp",
+                "remote",
+                "--connector",
+                "hosted",
+                "--header-env",
+                "Authorization=HEADER_AUTHORIZATION",
+                "--header-env-optional",
+                "X-Late=HEADER_X_LATE"
+            ])
+        );
+        // A row with nothing optional or addable writes neither key, and one that is not migrated writes neither either.
+        files.env.remove("NEXT_KEY");
+        files.optional_keys.clear();
+        files.env.remove("LATE_KEY");
+        sync(&target, &[Entry::from(&files)]).unwrap();
+        let (_, v) = read_file("files");
+        assert!(v.get("optional").is_none() && v.get("addable").is_none());
+        files.migrated = false;
+        files.env.insert("NEXT_KEY".into(), String::new());
+        sync(&target, &[Entry::from(&files)]).unwrap();
+        let (_, v) = read_file("files");
+        assert!(v.get("optional").is_none() && v.get("addable").is_none(), "unmigrated rows list `migrating` alone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_key_row_that_could_migrate_names_what_its_account_will_hold_until_it_has() {
         // O5, MUST 1: names only, so kith-auth's `set` takes the migration's copy; nothing else in the file changes.
         let (dir, target) = setup();
@@ -355,6 +458,7 @@ mod tests {
             secret_args: Some(vec![1]),
             migrated,
             migrated_inc: migrated.then(|| "0".to_owned()),
+            optional_keys: BTreeSet::new(),
             track: crate::market::Track::default(),
         };
         sync(&target, &[Entry::from(&row(false))]).unwrap();
@@ -395,6 +499,7 @@ mod tests {
             secret_args: None,
             migrated: true,
             migrated_inc: None,
+            optional_keys: BTreeSet::new(),
             track: crate::market::Track::default(),
         };
         let mut signin = unmarked.clone();
@@ -549,6 +654,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: BTreeSet::new(),
             track: crate::market::Track::default(),
         };
         catalog::write(&store, &[c]).unwrap();

@@ -475,6 +475,11 @@ pub async fn target_with_vault(
     // Which header reads which variable, for a proxy started without `--header-env` (names only, never a value).
     if let Some(launch) = launch {
         target["headerEnv"] = json!(launch.headers);
+        // The headers added after the keys moved (O5K): the proxy reads them from its environment when they are there and
+        // never asks the vault for them.
+        if !launch.optional_headers.is_empty() {
+            target["headerEnvOptional"] = json!(launch.optional_headers);
+        }
     }
     Ok(target)
 }
@@ -635,6 +640,7 @@ mod tests {
             secret_args: None,
             migrated: false,
             migrated_inc: None,
+            optional_keys: std::collections::BTreeSet::new(),
             track: market::Track::default(),
         };
         market::save_connectors(&store, &[linear]).unwrap();
