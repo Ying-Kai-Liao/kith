@@ -122,7 +122,7 @@ struct MemberWorkRowView: View {
                         HStack(spacing: 0) {
                             Text(row.parts.lead).lineLimit(1).layoutPriority(1)
                             // The topic's line gives way first; the lead and the ": your call" tail stay whole.
-                            if !row.parts.middle.isEmpty { Text(row.parts.middle).lineLimit(1).truncationMode(.middle) }
+                            if !row.parts.middle.isEmpty { Text(row.parts.middle).lineLimit(1).truncationMode(row.parts.tail.isEmpty ? .tail : .middle) }
                             Text(row.parts.tail).lineLimit(1).layoutPriority(2)
                         }
                     }
