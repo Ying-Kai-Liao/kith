@@ -8,7 +8,7 @@ import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
 import {
-  accountOf, appState, composioConnectorId, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, firstSentence, moreApps, removeKeyMessage,
+  accountOf, appState, composioConnectorId, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, moreApps, removeKeyMessage,
   type AppRow, type AppsPage, type ManagedApp,
 } from './composio-models'
 import { useKithTools } from './kith-tools'
@@ -150,7 +150,8 @@ export function ComposioAppsPage({ back, initialSearch = '' }: { back: () => voi
             <ItemRow
               key={app.slug}
               title={app.name}
-              subtitle={state === 'signedOut' ? 'Signed out' : firstSentence(app.description)}
+              subtitle={state === 'signedOut' ? 'Signed out' : undefined}
+              description={app.description}
               warning={state === 'signedOut'}
               icon={<AppLogo url={app.logo} name={app.name} />}
               onOpen={state === 'notConnected' ? () => setConnecting({ app, pick: true }) : () => setManaging(app)}

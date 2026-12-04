@@ -75,6 +75,8 @@ public struct FeedQuestion: Equatable, Sendable {
     public var group: String?
     public var title: String
     public var options: [DecisionOption]
+    /// What the answer does, under the title (a person's proposal to let someone in: what the new person gets).
+    public var detail: String?
 }
 
 public enum FeedAskCards {
@@ -86,6 +88,15 @@ public enum FeedAskCards {
 
     /// The question's answers as the post's buttons: the first one filled, the rest quiet. Its own words, never "Not now".
     static func question(for entry: Entry, bot: Bot?, bots: [String: Bot]) -> FeedQuestion? {
+        // A person's proposal to let someone into a group: Let <name> in (filled) and Not now, the host's own option ids.
+        if RoomInviteLogic.isCard(entry) {
+            let name = entry.data.roomInvite?.name
+            let options = (entry.data.options ?? []).enumerated().map { index, option in
+                DecisionOption(id: option.optionId, title: RoomInviteLogic.buttonTitle(option, name: name), role: index == 0 ? .primary : .normal)
+            }
+            return FeedQuestion(agent: entry.data.personName ?? "Someone", group: bot?.isGroup == true ? bot?.name : nil,
+                                title: RoomInviteLogic.title(entry), options: options, detail: RoomInviteLogic.detail(entry))
+        }
         guard isQuestion(entry) else { return nil }
         let agent = entry.data.agent.map { bots[$0]?.name ?? $0 } ?? bot?.name ?? "The agent"
         let options = (entry.data.options ?? []).enumerated().map { index, option in

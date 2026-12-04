@@ -109,6 +109,24 @@ async fn the_room_shows_who_it_waits_on_and_no_buttons() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
+async fn the_pointer_says_hold_and_the_owners_no_reaches_her_as_declined() {
+    let (r, room, coder, rgen) = rig().await;
+    let m = said(&r, &room, "@coder hi");
+    room_hold::hold(&r.hub, &room, &coder, "sam", &[m], rgen).await;
+    let pointer = r.hub.store.room_pointers_of(&holds(&r)[0].id).remove(0);
+    let ev = |p: &Entry| json!({"type": "entry", "rev": p.rev, "entry": p});
+    let shown = crate::api::roles::event_for(&r.hub.store, Some("sam"), ev(&pointer)).unwrap();
+    assert_eq!(shown["entry"]["data"]["reason"], "hold", "{shown}");
+    assert!(shown["entry"]["data"].get("outcome").is_none(), "still waiting");
+    call(&r, "respondPermission", json!({"entryId": holds(&r)[0].id, "optionId": "notnow"})).await.unwrap();
+    let closed = r.hub.store.entry(&pointer.id).unwrap();
+    let shown = crate::api::roles::event_for(&r.hub.store, Some("sam"), ev(&closed)).unwrap();
+    assert_eq!(shown["entry"]["data"]["outcome"], "declined", "{shown}");
+    assert_eq!(shown["entry"]["data"]["reason"], "hold");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
 async fn not_now_closes_the_hold_once_and_the_room_is_told() {
     let (r, room, coder, rgen) = rig().await;
     let m = said(&r, &room, "@coder hi");

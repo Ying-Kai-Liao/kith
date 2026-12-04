@@ -36,6 +36,27 @@ export function firstSentence(description: string | null | undefined): string {
   return end === -1 ? text : text.slice(0, end + 1)
 }
 
+/** Words that end in a full stop without ending the sentence ("v1.2" never does: its stop is inside the word). */
+const ABBREVIATIONS = new Set(['e.g.', 'i.e.', 'etc.', 'vs.', 'approx.', 'incl.'])
+
+/**
+ * A row subtitle is a whole phrase or nothing (designer rule 2026-12-03). The candidates, longest first: the first
+ * sentence without its stop, then its first clause (up to , ; — or ( ) when that is two words or more. The row shows
+ * the first that fits one line at its real width and no line when none does; never an ellipsis, never a cut mid-phrase.
+ */
+export function subtitleCandidates(description: string | null | undefined): string[] {
+  const taken: string[] = []
+  for (const word of (description ?? '').split(/\s+/).filter(Boolean)) {
+    taken.push(word)
+    if (/[.!?]$/.test(word) && !ABBREVIATIONS.has(word.toLowerCase())) break
+  }
+  const sentence = taken.join(' ').replace(/[.!?\s]+$/, '')
+  if (!sentence) return []
+  // A comma inside a number ("1,000") is not a clause break.
+  const clause = sentence.match(/^(.*?)(?:,(?!\d)|;|—|\()/)?.[1].trim()
+  return clause && clause.split(' ').length >= 2 ? [sentence, clause] : [sentence]
+}
+
 /** "a", "a and b", "a, b and c". */
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join('')

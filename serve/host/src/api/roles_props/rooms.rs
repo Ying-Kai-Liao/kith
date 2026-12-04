@@ -396,8 +396,19 @@ impl<'a> World<'a> {
                 return Err(fail(format!("pointer event to {who}: shown {}, model disagrees", got.is_some())));
             }
             if let Some(g) = got {
-                let mut keys: Vec<&String> =
-                    g["entry"]["data"].as_object().unwrap().keys().filter(|k| *k != "thread").collect();
+                // `reason` and `outcome` are the host's fixed words: an outcome only on a closed pointer, never free text.
+                let data = &g["entry"]["data"];
+                if let Some(o) = data.get("outcome")
+                    && (!a.closed || !crate::chat::room_pointer::OUTCOMES.contains(&o.as_str().unwrap_or_default()))
+                {
+                    return Err(fail(format!("pointer shown to {who} with an outcome {data}")));
+                }
+                let mut keys: Vec<&String> = data
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .filter(|k| !["thread", "outcome", "reason"].contains(&k.as_str()))
+                    .collect();
                 keys.sort();
                 let state = if a.closed { "closed" } else { "waiting" };
                 if keys != ["agent", "author", "notice", "state", "waitingOn"] || g["entry"]["data"]["state"] != state {

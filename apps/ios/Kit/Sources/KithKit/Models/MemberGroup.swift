@@ -23,7 +23,7 @@ public struct GroupAgent: Hashable, Identifiable, Sendable {
 
 /// A waiting pointer drawn as a quiet note: the line, and the bold "waiting on Kai" after the dot (nil once it closed).
 public struct GroupNote: Hashable, Sendable {
-    public enum Kind: Hashable, Sendable { case ownerAsk, hold, someoneElse, answered }
+    public enum Kind: Hashable, Sendable { case ownerAsk, hold, someoneElse, answered, invite }
     public var kind: Kind
     public var lead: String
     public var waiting: String?
@@ -125,6 +125,8 @@ public enum MemberGroupLogic {
     /// own ask look the same. A hold is an agent that is not hers AND was @'d in her newest message before the pointer.
     public static func note(for pointer: Entry, entries: [Entry], agents: [GroupAgent], owner: String) -> GroupNote? {
         guard isPointer(pointer) else { return nil }
+        // A proposal to let someone in reads on its own (`RoomInviteLogic.note`, which knows which are hers).
+        if pointer.data.kind == RoomInviteLogic.toolKind { return nil }
         let name = pointer.data.agent ?? "An agent"
         let who = clean(pointer.data.ownerName) ?? owner
         let on = pointer.data.waitingOn ?? "owner"

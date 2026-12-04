@@ -134,6 +134,13 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var ownerName: String?
     public var state: String?
     public var ask: RoomAsk?
+    /// notice `roomCardWaiting` for a proposal to let someone in: `kind` is `roomInvite`, `proposer` is who asked and `invitee`
+    /// the name asked for (serve/host/src/chat/room_invite.rs). Nil on every other pointer, and from an older host.
+    public var kind: String?
+    public var proposer: String?
+    public var invitee: String?
+    /// permission, the owner's card for a person's proposal to let someone into a room (`toolKind` `roomInvite`). Never the link.
+    public var roomInvite: RoomInviteCard?
 
     public init(text: String? = nil, status: String? = nil, clientNonce: String? = nil) {
         self.text = text

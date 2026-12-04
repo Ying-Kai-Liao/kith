@@ -107,6 +107,21 @@ extension AccountStore {
             if let c = conversation("open", left: 7, current: ["id": "bg_grok", "kind": "bot", "name": "Grok"], waitUntil: now + 5 * minute) {
                 store.roomConversations.note(c)
             }
+        case "room-invite":
+            // The owner's side of "Jasmine asks to let in Ben": the host's card in the room, and the pointer beside it.
+            list = [
+                person("o1", opening, ago: 20),
+                entry("permission", "inv1", ago: 3, data: [
+                    "title": "Jasmine asks to let in Ben", "personName": "Jasmine", "toolKind": "roomInvite", "approver": "owner",
+                    "canAnswer": true, "status": "pending", "room": id,
+                    "detail": "Ben (new person) joins Launch page \u{00B7} can use video here, up to $10 a month, and nowhere else.",
+                    "roomInvite": ["room": id, "name": "Ben", "contact": "ben@studio.example", "agents": ["video"]],
+                    "options": [["optionId": "allow", "name": "Let them in", "kind": "roomInvite"],
+                                ["optionId": "notnow", "name": "Not now", "kind": "roomInvite"]]]),
+                entry("notice", ago: 3, data: ["text": "Jasmine wants to invite Ben \u{00B7} waiting on Kai", "style": "info", "notice": "roomCardWaiting",
+                                               "card": "inv1", "agent": "Ben", "state": "waiting", "waitingOn": "owner", "kind": "roomInvite",
+                                               "proposer": "Jasmine", "invitee": "Ben"]),
+            ]
         default:
             // room-add and room-info sit over the room as it is.
             list = [

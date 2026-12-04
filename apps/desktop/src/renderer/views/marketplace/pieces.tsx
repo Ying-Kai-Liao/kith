@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { IconButton } from '../../components/Controls'
 import { Sheet, usePresence } from '../../components/Overlay'
 import { Icon } from '../../components/Icon'
 import { HStack, Spacer, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { ThinkingOrb } from '../../components/ThinkingOrb'
+import { subtitleCandidates } from './composio-models'
 import './marketplace.css'
 
 // Building blocks the Marketplace's screens share (kit MarketplaceView.swift "Pieces").
@@ -23,9 +24,12 @@ export function ItemGrid({ children }: { children: ReactNode }) {
   return <div className="item-grid">{children}</div>
 }
 
-export function MarketRow({ title, subtitle, added, busy = false, addLabel = 'Add', icon, onAdd, onOpen }: {
+export function MarketRow({ title, subtitle, description, lead, added, busy = false, addLabel = 'Add', icon, onAdd, onOpen }: {
   title: string
-  subtitle: string
+  subtitle?: string
+  /** A description the row cuts to a phrase that fits (see `ItemRow`). */
+  description?: string | null
+  lead?: string
   added: boolean
   busy?: boolean
   addLabel?: string
@@ -38,6 +42,8 @@ export function MarketRow({ title, subtitle, added, busy = false, addLabel = 'Ad
     <ItemRow
       title={title}
       subtitle={subtitle}
+      description={description}
+      lead={lead}
       icon={icon}
       onOpen={onOpen ?? (added || busy ? undefined : onAdd)}
       trailing={busy ? (
@@ -64,9 +70,14 @@ export function MarketRow({ title, subtitle, added, busy = false, addLabel = 'Ad
 }
 
 /** An `ItemGrid` row: icon, title and subtitle, then `trailing`; `onOpen` makes the whole row a button. */
-export function ItemRow({ title, subtitle, warning = false, icon, trailing, onOpen }: {
+export function ItemRow({ title, subtitle, description, lead, warning = false, icon, trailing, onOpen }: {
   title: string
-  subtitle: string
+  /** A status line ("Signed out"), shown as it is. */
+  subtitle?: string
+  /** A description, shown as the longest whole phrase that fits one line, or not at all. */
+  description?: string | null
+  /** Text before the phrase ("On Kai · "), kept when the phrase is dropped. */
+  lead?: string
   /** The subtitle is a warning ("Signed out"). */
   warning?: boolean
   icon: ReactNode
@@ -88,11 +99,50 @@ export function ItemRow({ title, subtitle, warning = false, icon, trailing, onOp
       }}
     >
       <div className="market-row-icon">{icon}</div>
-      <VStack gap={2} grow>
+      <VStack grow>
         <Text size="body" weight="medium" tone="text" truncate title={title}>{title}</Text>
-        <Text size="subheadline" tone={warning ? undefined : 'secondary'} truncate title={subtitle} className={warning ? 'market-row-warning' : undefined}>{subtitle}</Text>
+        {subtitle !== undefined ? (
+          subtitle ? <Text size="subheadline" tone={warning ? undefined : 'secondary'} truncate title={subtitle} className={warning ? 'market-row-warning market-row-subtitle' : 'market-row-subtitle'}>{subtitle}</Text> : null
+        ) : (
+          <FittedSubtitle description={description} lead={lead} />
+        )}
       </VStack>
       {trailing}
+    </div>
+  )
+}
+
+/**
+ * One line of a description that is a whole phrase or nothing: the first of `subtitleCandidates` (after `lead`) that
+ * fits the row's width, measured with the line's own font. No ellipsis; with nothing to show the title stands alone.
+ */
+function FittedSubtitle({ description, lead = '' }: { description?: string | null; lead?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [shown, setShown] = useState('')
+  const key = `${lead}\u0000${description ?? ''}`
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const lines = subtitleCandidates(description).map((c) => lead + c)
+    const bare = lead.replace(/[\s·]+$/, '')
+    if (bare) lines.push(bare)
+    const pick = () => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      const style = getComputedStyle(el.firstElementChild ?? el)
+      if (ctx) ctx.font = style.font
+      const room = el.clientWidth
+      setShown(lines.find((l) => (ctx ? ctx.measureText(l).width : Infinity) <= room) ?? '')
+    }
+    pick()
+    const watch = new ResizeObserver(pick)
+    watch.observe(el)
+    return () => watch.disconnect()
+    // key stands for lead and description.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return (
+    <div ref={box} className={`market-subtitle${shown ? ' has-text' : ''}`} title={shown ? description ?? undefined : undefined}>
+      <Text size="subheadline" tone="secondary">{shown}</Text>
     </div>
   )
 }

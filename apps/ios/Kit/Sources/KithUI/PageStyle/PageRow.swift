@@ -44,18 +44,24 @@ public enum PageRowTrailing {
 public struct PageRow<Picture: View>: View {
     let title: String
     let subtitle: String
+    /// Shorter versions of the subtitle, longest first: the row shows the first one that fits its width, so it is never cut with "…".
+    var shorter: [String] = []
     var trailing: PageRowTrailing = .none
     /// The subtitle names a problem ("Signed out"): warning colour.
     var warning = false
+    /// What the subtitle does when no variant fits: `.hide` for descriptions (whole phrase or nothing), `.truncate` otherwise.
+    var whenNothingFits: SubtitleFit = .truncate
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, trailing: PageRowTrailing = .none, warning: Bool = false, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
+        self.shorter = shorter
         self.trailing = trailing
         self.warning = warning
+        self.whenNothingFits = whenNothingFits
         self.open = open
         self.picture = picture()
     }
@@ -74,12 +80,16 @@ public struct PageRow<Picture: View>: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var large: Bool { typeSize >= .accessibility1 }
+
     private var content: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: large ? .top : .center, spacing: 14) {
             picture.frame(width: 46, height: 46)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(subtitle).font(.subheadline).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                // One line at normal sizes (titles are written to fit); from AX1 up it may wrap, never cut mid-word.
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(large ? 2 : 1)
+                SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning)
             }
             Spacer(minLength: 8)
             slot
@@ -115,7 +125,7 @@ public struct PageRow<Picture: View>: View {
             Text(text).font(.caption).foregroundStyle(Palette.tertiary).lineLimit(1).frame(minWidth: 60, alignment: .trailing)
         case .chevron:
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-                .frame(width: 60, alignment: .trailing)
+                .frame(width: 28, alignment: .trailing)
         }
     }
 }

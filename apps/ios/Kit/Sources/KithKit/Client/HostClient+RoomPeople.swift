@@ -38,6 +38,18 @@ public extension HostClient {
         let _: HostContract.RoomAgentChange = try await call(.removeRoomAgent, HostContract.RemoveRoomAgentParams(room: room, agent: agent), timeout: 60)
     }
 
+    /// An invited person asks the owner to let someone into a room. A repeat of the same name joins the open card (`repeat`).
+    func proposeRoomInvite(room: String, name: String, contact: String?) async throws -> HostContract.RoomInviteProposed {
+        try await call(.proposeRoomInvite, HostContract.ProposeRoomInviteParams(room: room, name: name, contact: contact), timeout: 60)
+    }
+
+    /// The owner's answer to a room-invite card. For "Let them in" the reply carries the invite link, which is a password: the
+    /// caller shares it once and keeps nothing. Not replayed (a second answer finds the card closed, with no link).
+    func answerRoomInvite(entryId: String, optionId: String) async throws -> RoomInviteAnswer {
+        struct Body: Encodable { var entryId: String; var optionId: String }
+        return try await call(.respondPermission, Body(entryId: entryId, optionId: optionId), timeout: 60)
+    }
+
     func leaveRoom(_ room: String) async throws {
         let _: HostContract.RoomLeft = try await call(.leaveRoom, HostContract.LeaveRoomParams(room: room))
     }

@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "a74679edc61bfb7a0d418107fcdb9742acffc2b19d949dac1ebd614b027775ec"
+    public static let sha256 = "0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085"
 }
 
 extension HostContract {
@@ -1291,18 +1291,33 @@ extension HostContract {
         }
     }
 
-    /// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. Nothing else of the bot.
+    /// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
     public struct MyRoomAgent: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
+        public var addedBy: String?
 
-        public init(id: String, name: String) {
+        public init(id: String, name: String, addedBy: String? = nil) {
             self.id = id
             self.name = name
+            self.addedBy = addedBy
         }
     }
 
-    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
+    /// One person who sits in a room as another in it is told of them: a display name, whether it is the owner, whether it is the reader herself. No id, contact, grant or agent of theirs. Someone set aside is not listed.
+    public struct MyRoomMember: Codable, Hashable, Sendable {
+        public var name: String
+        public var owner: Bool
+        public var you: Bool
+
+        public init(name: String, owner: Bool, you: Bool) {
+            self.name = name
+            self.owner = owner
+            self.you = you
+        }
+    }
+
+    /// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
     public struct MyRoom: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -1310,14 +1325,16 @@ extension HostContract {
         public var agentList: [MyRoomAgent]?
         public var ownerName: String?
         public var stay: Int64
+        public var members: [MyRoomMember]?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
             self.agentList = agentList
             self.ownerName = ownerName
             self.stay = stay
+            self.members = members
         }
     }
 
@@ -1445,7 +1462,7 @@ extension HostContract {
         }
     }
 
-    /// One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step.
+    /// One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. lastLineId is the id of the newest line she is shown in the topic (a message of a room, or a person-chat message id), for scrolling to it; absent when none. No project, count, cost, path, card or agent step.
     public struct MemberWorkTopic: Codable, Hashable, Sendable {
         public var id: String
         public var title: String
@@ -1455,8 +1472,9 @@ extension HostContract {
         public var waitingOn: String?
         public var ownerName: String?
         public var agents: [String]
+        public var lastLineId: String?
 
-        public init(id: String, title: String, line: String, `open`: MemberWorkOpen, updatedAt: Int64, waitingOn: String? = nil, ownerName: String? = nil, agents: [String]) {
+        public init(id: String, title: String, line: String, `open`: MemberWorkOpen, updatedAt: Int64, waitingOn: String? = nil, ownerName: String? = nil, agents: [String], lastLineId: String? = nil) {
             self.id = id
             self.title = title
             self.line = line
@@ -1465,6 +1483,7 @@ extension HostContract {
             self.waitingOn = waitingOn
             self.ownerName = ownerName
             self.agents = agents
+            self.lastLineId = lastLineId
         }
     }
 
@@ -3444,6 +3463,7 @@ extension HostContract {
         case "CreatedInvite": _ = try d.decode(CreatedInvite.self, from: data)
         case "RoomPersonChange": _ = try d.decode(RoomPersonChange.self, from: data)
         case "MyRoomAgent": _ = try d.decode(MyRoomAgent.self, from: data)
+        case "MyRoomMember": _ = try d.decode(MyRoomMember.self, from: data)
         case "MyRoom": _ = try d.decode(MyRoom.self, from: data)
         case "MyRooms": _ = try d.decode(MyRooms.self, from: data)
         case "RoomAgentChange": _ = try d.decode(RoomAgentChange.self, from: data)
