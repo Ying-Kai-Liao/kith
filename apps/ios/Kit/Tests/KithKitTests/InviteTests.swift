@@ -71,6 +71,17 @@ private func link(_ query: String, scheme: String = "kith") -> URL { URL(string:
     #expect(!InviteLink.isPageLink(URL(string: "https://example.com/other")!))
 }
 
+@Test func aPastedInviteMustBeAKithbotPageLink() {
+    let link = "https://kithbot.app/i/comp_1/inv_abc#t=\(fakeToken)"
+    #expect(InviteLink.pasted("  \(link)\n") != nil)
+    #expect(InviteLink.pasted(link).flatMap { InviteLink($0, scheme: "kith") }?.inviteId == "inv_abc")
+    for text in ["https://example.com/i/comp_1/inv_abc#t=\(fakeToken)", "https://kithbot.app/other", "hello", "kith://invite?c=a&i=b&t=\(fakeToken)", ""] {
+        #expect(InviteLink.pasted(text) == nil, "\(text)")
+    }
+    // The app scheme still parses.
+    #expect(InviteLink(URL(string: "kith://invite?c=comp_1&i=inv_abc&t=\(fakeToken)")!, scheme: "kith") != nil)
+}
+
 @Test func aLinkNeverPrintsItsToken() {
     let parsed = InviteLink(computerId: "comp", inviteId: "inv_1", token: fakeToken)
     #expect(!"\(parsed)".contains(fakeToken))

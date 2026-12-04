@@ -32,7 +32,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if !onboardingCompleted && accounts.computers.isEmpty && accounts.cloudComputers.isEmpty {
-                if !welcomed && !account.isSignedIn {
+                if !welcomed && !account.isSignedIn && app.inviteJoin == nil {
                     WelcomeView { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { welcomed = true } }
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 } else {
