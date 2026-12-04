@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a";
+pub const CONTRACT_SHA256: &str = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -237,6 +237,81 @@ impl PersonRevokeMode {
         match self {
             Self::Pause => "pause",
             Self::Remove => "remove",
+        }
+    }
+}
+
+/// Where an invite stands, as the unauthenticated preview route answers it. used wins over expired (an accepted invite stays used); cancelled is a revoke before anyone accepted.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InviteState {
+    #[serde(rename = "live")]
+    Live,
+    #[serde(rename = "expired")]
+    Expired,
+    #[serde(rename = "used")]
+    Used,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl InviteState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Expired => "expired",
+            Self::Used => "used",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What a line of an invite preview is: one agent, or a group of agents.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InvitePreviewKind {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "group")]
+    Group,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl InvitePreviewKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Group => "group",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How far the person may go with that agent or group: ask (answers only) or work (does tasks). A line with no level is null.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InvitePreviewLevel {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "work")]
+    Work,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl InvitePreviewLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Work => "work",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -739,12 +814,56 @@ pub struct Decided {
     pub grant_id: Option<String>,
 }
 
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInvite {
     pub invite_id: String,
     pub token_hash: String,
     pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<InviteSealed>,
+}
+
+/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteSealed {
+    pub nonce: String,
+    pub ct: String,
+}
+
+/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitePreviewContent {
+    pub v: i64,
+    pub owner_name: String,
+    pub computer_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub expires_at: i64,
+    pub items: Vec<InvitePreviewLine>,
+}
+
+/// One thing the person is invited to: its name and a one-line description of what it does for them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitePreviewLine {
+    pub kind: InvitePreviewKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<InvitePreviewLevel>,
+    pub line: String,
+}
+
+/// Answer to the unauthenticated preview route. preview is null for an invite made before previews. It carries nothing about people, hashes or other invites.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitePreviewAnswer {
+    pub state: InviteState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<InviteSealed>,
 }
 
 /// mode remove needs epoch, the contact epoch the Mac last pulled (an undo names the ended one); pgen is the pause generation it last pulled (a pause or resume names it, so a late copy of an old one changes nothing). A request that has a mode must carry its generation (epoch for remove, pgen for pause); only a request with no mode (a host from before contacts) may omit them: its revoke is a pause, its unrevoke undoes the epoch ended now or, when live, resumes.
@@ -1067,6 +1186,9 @@ pub mod path {
     pub fn accept_invite(invite_id: &str) -> String {
         format!("/v1/invites/{invite_id}/accept")
     }
+    pub fn invite_preview(computer_id: &str, invite_id: &str) -> String {
+        format!("/v1/invites/{computer_id}/{invite_id}/preview")
+    }
     pub const HOST_CREATE_BOT_INVITE: &str = "/v1/host/bot-invites";
     pub fn host_revoke_bot_invite(invite_id: &str) -> String {
         format!("/v1/host/bot-invites/{invite_id}/revoke")
@@ -1267,6 +1389,10 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "HostDecision" => serde_json::from_value::<HostDecision>(value).map(drop),
         "Decided" => serde_json::from_value::<Decided>(value).map(drop),
         "CreateInvite" => serde_json::from_value::<CreateInvite>(value).map(drop),
+        "InviteSealed" => serde_json::from_value::<InviteSealed>(value).map(drop),
+        "InvitePreviewContent" => serde_json::from_value::<InvitePreviewContent>(value).map(drop),
+        "InvitePreviewLine" => serde_json::from_value::<InvitePreviewLine>(value).map(drop),
+        "InvitePreviewAnswer" => serde_json::from_value::<InvitePreviewAnswer>(value).map(drop),
         "PersonRevoke" => serde_json::from_value::<PersonRevoke>(value).map(drop),
         "PersonRevoked" => serde_json::from_value::<PersonRevoked>(value).map(drop),
         "ContactPerson" => serde_json::from_value::<ContactPerson>(value).map(drop),

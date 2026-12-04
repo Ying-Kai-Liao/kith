@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a"
+    public static let sha256 = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -125,6 +125,47 @@ public enum PersonRevokeMode: String, Codable, Hashable, Sendable {
     /// A value this version doesn't know is `.pause`.
     public init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .pause
+    }
+}
+
+/// Where an invite stands, as the unauthenticated preview route answers it. used wins over expired (an accepted invite stays used); cancelled is a revoke before anyone accepted.
+public enum InviteState: String, Codable, Hashable, Sendable {
+    case live
+    case expired
+    case used
+    case cancelled
+    /// A value this version doesn't know.
+    case unknown
+
+    /// A value this version doesn't know is `.unknown`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+/// What a line of an invite preview is: one agent, or a group of agents.
+public enum InvitePreviewKind: String, Codable, Hashable, Sendable {
+    case agent
+    case group
+    /// A value this version doesn't know.
+    case unknown
+
+    /// A value this version doesn't know is `.unknown`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+/// How far the person may go with that agent or group: ask (answers only) or work (does tasks). A line with no level is null.
+public enum InvitePreviewLevel: String, Codable, Hashable, Sendable {
+    case ask
+    case work
+    /// A value this version doesn't know.
+    case unknown
+
+    /// A value this version doesn't know is `.unknown`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
     }
 }
 
@@ -741,15 +782,74 @@ public struct Decided: Codable, Hashable, Sendable {
     }
 }
 
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.
 public struct CreateInvite: Codable, Hashable, Sendable {
     public var inviteId: String
     public var tokenHash: String
     public var expiresAt: Int64
+    public var preview: InviteSealed?
 
-    public init(inviteId: String, tokenHash: String, expiresAt: Int64) {
+    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil) {
         self.inviteId = inviteId
         self.tokenHash = tokenHash
         self.expiresAt = expiresAt
+        self.preview = preview
+    }
+}
+
+/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
+public struct InviteSealed: Codable, Hashable, Sendable {
+    public var nonce: String
+    public var ct: String
+
+    public init(nonce: String, ct: String) {
+        self.nonce = nonce
+        self.ct = ct
+    }
+}
+
+/// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
+public struct InvitePreviewContent: Codable, Hashable, Sendable {
+    public var v: Int64
+    public var ownerName: String
+    public var computerName: String
+    public var note: String?
+    public var expiresAt: Int64
+    public var items: [InvitePreviewLine]
+
+    public init(v: Int64, ownerName: String, computerName: String, note: String? = nil, expiresAt: Int64, items: [InvitePreviewLine]) {
+        self.v = v
+        self.ownerName = ownerName
+        self.computerName = computerName
+        self.note = note
+        self.expiresAt = expiresAt
+        self.items = items
+    }
+}
+
+/// One thing the person is invited to: its name and a one-line description of what it does for them.
+public struct InvitePreviewLine: Codable, Hashable, Sendable {
+    public var kind: InvitePreviewKind
+    public var name: String
+    public var level: InvitePreviewLevel?
+    public var line: String
+
+    public init(kind: InvitePreviewKind, name: String, level: InvitePreviewLevel? = nil, line: String) {
+        self.kind = kind
+        self.name = name
+        self.level = level
+        self.line = line
+    }
+}
+
+/// Answer to the unauthenticated preview route. preview is null for an invite made before previews. It carries nothing about people, hashes or other invites.
+public struct InvitePreviewAnswer: Codable, Hashable, Sendable {
+    public var state: InviteState
+    public var preview: InviteSealed?
+
+    public init(state: InviteState, preview: InviteSealed? = nil) {
+        self.state = state
+        self.preview = preview
     }
 }
 
@@ -1097,6 +1197,7 @@ public enum CloudPath {
     public static let hostPcAck = "v1/host/pc/ack"
     public static func hostSendPersonChat(_ contactId: String) -> String { "v1/host/contacts/\(contactId)/messages" }
     public static func acceptInvite(_ inviteId: String) -> String { "v1/invites/\(inviteId)/accept" }
+    public static func invitePreview(_ computerId: String, _ inviteId: String) -> String { "v1/invites/\(computerId)/\(inviteId)/preview" }
     public static let hostCreateBotInvite = "v1/host/bot-invites"
     public static func hostRevokeBotInvite(_ inviteId: String) -> String { "v1/host/bot-invites/\(inviteId)/revoke" }
     public static func hostRevokeBotDevice(_ botDeviceId: String) -> String { "v1/host/bot-devices/\(botDeviceId)/revoke" }
@@ -1236,6 +1337,10 @@ extension CloudContract {
         case "HostDecision": _ = try d.decode(HostDecision.self, from: data)
         case "Decided": _ = try d.decode(Decided.self, from: data)
         case "CreateInvite": _ = try d.decode(CreateInvite.self, from: data)
+        case "InviteSealed": _ = try d.decode(InviteSealed.self, from: data)
+        case "InvitePreviewContent": _ = try d.decode(InvitePreviewContent.self, from: data)
+        case "InvitePreviewLine": _ = try d.decode(InvitePreviewLine.self, from: data)
+        case "InvitePreviewAnswer": _ = try d.decode(InvitePreviewAnswer.self, from: data)
         case "PersonRevoke": _ = try d.decode(PersonRevoke.self, from: data)
         case "PersonRevoked": _ = try d.decode(PersonRevoked.self, from: data)
         case "ContactPerson": _ = try d.decode(ContactPerson.self, from: data)

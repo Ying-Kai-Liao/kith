@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '98fd8d1922093cb1fd251153b07d901c3b3db506431ad8f4be902f93fe94da5a'
+export const CONTRACT_SHA256 = '61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -59,6 +59,24 @@ export const PersonRevokeModeValues = ['pause', 'remove'] as const
 export type PersonRevokeMode = (typeof PersonRevokeModeValues)[number]
 /** How a consumer reads a PersonRevokeMode word: one this version doesn't know is 'pause'. */
 export const decodePersonRevokeMode = (raw: unknown): PersonRevokeMode => known(PersonRevokeModeValues, raw, 'pause')
+
+/** Where an invite stands, as the unauthenticated preview route answers it. used wins over expired (an accepted invite stays used); cancelled is a revoke before anyone accepted. */
+export const InviteStateValues = ['live', 'expired', 'used', 'cancelled'] as const
+export type InviteState = (typeof InviteStateValues)[number]
+/** How a consumer reads a InviteState word: one this version doesn't know is 'unknown'. */
+export const decodeInviteState = (raw: unknown): InviteState | 'unknown' => known(InviteStateValues, raw, 'unknown')
+
+/** What a line of an invite preview is: one agent, or a group of agents. */
+export const InvitePreviewKindValues = ['agent', 'group'] as const
+export type InvitePreviewKind = (typeof InvitePreviewKindValues)[number]
+/** How a consumer reads a InvitePreviewKind word: one this version doesn't know is 'unknown'. */
+export const decodeInvitePreviewKind = (raw: unknown): InvitePreviewKind | 'unknown' => known(InvitePreviewKindValues, raw, 'unknown')
+
+/** How far the person may go with that agent or group: ask (answers only) or work (does tasks). A line with no level is null. */
+export const InvitePreviewLevelValues = ['ask', 'work'] as const
+export type InvitePreviewLevel = (typeof InvitePreviewLevelValues)[number]
+/** How a consumer reads a InvitePreviewLevel word: one this version doesn't know is 'unknown'. */
+export const decodeInvitePreviewLevel = (raw: unknown): InvitePreviewLevel | 'unknown' => known(InvitePreviewLevelValues, raw, 'unknown')
 
 /** How the cloud answered an end, an undo, a pause or a resume of a contact. alreadyEnded and alreadyLive: a repeat of a change that stands. staleEpoch: the contact has moved on to another epoch since the named one (the answer carries it). stalePause: the pause generation named is not the current one (the answer carries it). removed: a pause or resume of a contact that is ended (use the undo). */
 export const ContactChangeValues = ['ok', 'alreadyEnded', 'alreadyLive', 'staleEpoch', 'stalePause', 'removed'] as const
@@ -381,10 +399,42 @@ export interface Decided {
   grantId?: string | null
 }
 
+/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. */
 export interface CreateInvite {
   inviteId: string
   tokenHash: string
   expiresAt: number
+  preview?: InviteSealed | null
+}
+
+/** An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link. */
+export interface InviteSealed {
+  nonce: string
+  ct: string
+}
+
+/** The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any. */
+export interface InvitePreviewContent {
+  v: number
+  ownerName: string
+  computerName: string
+  note?: string | null
+  expiresAt: number
+  items: InvitePreviewLine[]
+}
+
+/** One thing the person is invited to: its name and a one-line description of what it does for them. */
+export interface InvitePreviewLine {
+  kind: InvitePreviewKind
+  name: string
+  level?: InvitePreviewLevel | null
+  line: string
+}
+
+/** Answer to the unauthenticated preview route. preview is null for an invite made before previews. It carries nothing about people, hashes or other invites. */
+export interface InvitePreviewAnswer {
+  state: InviteState
+  preview?: InviteSealed | null
 }
 
 /** mode remove needs epoch, the contact epoch the Mac last pulled (an undo names the ended one); pgen is the pause generation it last pulled (a pause or resume names it, so a late copy of an old one changes nothing). A request that has a mode must carry its generation (epoch for remove, pgen for pause); only a request with no mode (a host from before contacts) may omit them: its revoke is a pause, its unrevoke undoes the epoch ended now or, when live, resumes. */
@@ -584,6 +634,10 @@ export interface Types {
   HostDecision: HostDecision
   Decided: Decided
   CreateInvite: CreateInvite
+  InviteSealed: InviteSealed
+  InvitePreviewContent: InvitePreviewContent
+  InvitePreviewLine: InvitePreviewLine
+  InvitePreviewAnswer: InvitePreviewAnswer
   PersonRevoke: PersonRevoke
   PersonRevoked: PersonRevoked
   ContactPerson: ContactPerson
@@ -609,8 +663,8 @@ export interface Types {
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': AccessState, DevicePlatform, HostPlatform, PcSendStatus, ContactChange, Decision. */
-type IsOpen<T> = Same<T, AccessState> | Same<T, DevicePlatform> | Same<T, HostPlatform> | Same<T, PcSendStatus> | Same<T, ContactChange> | Same<T, Decision>
+/** true for an enum whose unknown values are 'unknown': AccessState, DevicePlatform, HostPlatform, PcSendStatus, InviteState, InvitePreviewKind, InvitePreviewLevel, ContactChange, Decision. */
+type IsOpen<T> = Same<T, AccessState> | Same<T, DevicePlatform> | Same<T, HostPlatform> | Same<T, PcSendStatus> | Same<T, InviteState> | Same<T, InvitePreviewKind> | Same<T, InvitePreviewLevel> | Same<T, ContactChange> | Same<T, Decision>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -678,6 +732,7 @@ export const ROUTES = {
   hostPcAck: { method: 'POST', path: 'v1/host/pc/ack', pattern: /^\/v1\/host\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
   hostSendPersonChat: { method: 'POST', path: 'v1/host/contacts/{contactId}/messages', pattern: /^\/v1\/host\/contacts\/([A-Za-z0-9_-]{1,64})\/messages$/, kind: 'json', request: 'PcSend', response: 'PcSent' },
   acceptInvite: { method: 'POST', path: 'v1/invites/{inviteId}/accept', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/accept$/, kind: 'json', request: 'AcceptInvite', response: 'InviteAccepted' },
+  invitePreview: { method: 'GET', path: 'v1/invites/{computerId}/{inviteId}/preview', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})\/preview$/, kind: 'json', response: 'InvitePreviewAnswer' },
   hostCreateBotInvite: { method: 'POST', path: 'v1/host/bot-invites', pattern: /^\/v1\/host\/bot-invites$/, kind: 'json', request: 'CreateInvite', response: 'OkAnswer' },
   hostRevokeBotInvite: { method: 'POST', path: 'v1/host/bot-invites/{inviteId}/revoke', pattern: /^\/v1\/host\/bot-invites\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
   hostRevokeBotDevice: { method: 'POST', path: 'v1/host/bot-devices/{botDeviceId}/revoke', pattern: /^\/v1\/host\/bot-devices\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
@@ -750,6 +805,7 @@ export interface Responses {
   hostPcAck: OkAnswer
   hostSendPersonChat: PcSent
   acceptInvite: InviteAccepted
+  invitePreview: InvitePreviewAnswer
   hostCreateBotInvite: OkAnswer
   hostRevokeBotInvite: OkAnswer
   hostRevokeBotDevice: OkAnswer
@@ -839,6 +895,7 @@ export const paths = {
   hostPcAck: () => `v1/host/pc/ack`,
   hostSendPersonChat: (contactId: string) => `v1/host/contacts/${contactId}/messages`,
   acceptInvite: (inviteId: string) => `v1/invites/${inviteId}/accept`,
+  invitePreview: (computerId: string, inviteId: string) => `v1/invites/${computerId}/${inviteId}/preview`,
   hostCreateBotInvite: () => `v1/host/bot-invites`,
   hostRevokeBotInvite: (inviteId: string) => `v1/host/bot-invites/${inviteId}/revoke`,
   hostRevokeBotDevice: (botDeviceId: string) => `v1/host/bot-devices/${botDeviceId}/revoke`,
@@ -917,6 +974,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ContactRole: { values: ContactRoleValues, unknown: 'invitee' },
     ContactEndedBy: { values: ContactEndedByValues, unknown: 'system' },
     PersonRevokeMode: { values: PersonRevokeModeValues, unknown: 'pause' },
+    InviteState: { values: InviteStateValues, unknown: 'unknown' },
+    InvitePreviewKind: { values: InvitePreviewKindValues, unknown: 'unknown' },
+    InvitePreviewLevel: { values: InvitePreviewLevelValues, unknown: 'unknown' },
     ContactChange: { values: ContactChangeValues, unknown: 'unknown' },
     Decision: { values: DecisionValues, unknown: 'unknown' },
   },
@@ -963,7 +1023,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostNonce: { fields: { nonce: 'string' } },
     HostDecision: { fields: { decision: 'Decision' } },
     Decided: { fields: { status: 'AccessState', grantId: 'string?' }, mayOmit: ['grantId'] },
-    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int' } },
+    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?' } },
+    InviteSealed: { fields: { nonce: 'string', ct: 'string' } },
+    InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]' } },
+    InvitePreviewLine: { fields: { kind: 'InvitePreviewKind', name: 'string', level: 'InvitePreviewLevel?', line: 'string' } },
+    InvitePreviewAnswer: { fields: { state: 'InviteState', preview: 'InviteSealed?' } },
     PersonRevoke: { fields: { userId: 'string', epoch: 'int?', mode: 'PersonRevokeMode?', pgen: 'int?' } },
     PersonRevoked: { fields: { ok: 'bool', status: 'ContactChange?', epoch: 'int?', live: 'bool?', pgen: 'int?' } },
     ContactPerson: { fields: { userId: 'string', name: 'string?', email: 'string?' } },

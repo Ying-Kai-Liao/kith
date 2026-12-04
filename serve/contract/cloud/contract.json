@@ -48,6 +48,21 @@
       "values": ["pause", "remove"],
       "unknown": "pause"
     },
+    "InviteState": {
+      "doc": "Where an invite stands, as the unauthenticated preview route answers it. used wins over expired (an accepted invite stays used); cancelled is a revoke before anyone accepted.",
+      "values": ["live", "expired", "used", "cancelled"],
+      "unknown": "unknown"
+    },
+    "InvitePreviewKind": {
+      "doc": "What a line of an invite preview is: one agent, or a group of agents.",
+      "values": ["agent", "group"],
+      "unknown": "unknown"
+    },
+    "InvitePreviewLevel": {
+      "doc": "How far the person may go with that agent or group: ask (answers only) or work (does tasks). A line with no level is null.",
+      "values": ["ask", "work"],
+      "unknown": "unknown"
+    },
     "ContactChange": {
       "doc": "How the cloud answered an end, an undo, a pause or a resume of a contact. alreadyEnded and alreadyLive: a repeat of a change that stands. staleEpoch: the contact has moved on to another epoch since the named one (the answer carries it). stalePause: the pause generation named is not the current one (the answer carries it). removed: a pause or resume of a contact that is ended (use the undo).",
       "values": ["ok", "alreadyEnded", "alreadyLive", "staleEpoch", "stalePause", "removed"],
@@ -269,7 +284,26 @@
       "fields": { "status": "AccessState", "grantId": "string?" },
       "mayOmit": ["grantId"]
     },
-    "CreateInvite": { "fields": { "inviteId": "string", "tokenHash": "string", "expiresAt": "int" } },
+    "CreateInvite": {
+      "doc": "preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.",
+      "fields": { "inviteId": "string", "tokenHash": "string", "expiresAt": "int", "preview": "InviteSealed?" }
+    },
+    "InviteSealed": {
+      "doc": "An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = \"kith invite preview v1\") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = \"<computerId>/<inviteId>\" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.",
+      "fields": { "nonce": "string", "ct": "string" }
+    },
+    "InvitePreviewContent": {
+      "doc": "The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.",
+      "fields": { "v": "int", "ownerName": "string", "computerName": "string", "note": "string?", "expiresAt": "int", "items": "[InvitePreviewLine]" }
+    },
+    "InvitePreviewLine": {
+      "doc": "One thing the person is invited to: its name and a one-line description of what it does for them.",
+      "fields": { "kind": "InvitePreviewKind", "name": "string", "level": "InvitePreviewLevel?", "line": "string" }
+    },
+    "InvitePreviewAnswer": {
+      "doc": "Answer to the unauthenticated preview route. preview is null for an invite made before previews. It carries nothing about people, hashes or other invites.",
+      "fields": { "state": "InviteState", "preview": "InviteSealed?" }
+    },
     "PersonRevoke": {
       "doc": "mode remove needs epoch, the contact epoch the Mac last pulled (an undo names the ended one); pgen is the pause generation it last pulled (a pause or resume names it, so a late copy of an old one changes nothing). A request that has a mode must carry its generation (epoch for remove, pgen for pause); only a request with no mode (a host from before contacts) may omit them: its revoke is a pause, its unrevoke undoes the epoch ended now or, when live, resumes.",
       "fields": { "userId": "string", "epoch": "int?", "mode": "PersonRevokeMode?", "pgen": "int?" }
@@ -442,6 +476,10 @@
 
     "acceptInvite": {
       "method": "POST", "path": "v1/invites/{inviteId}/accept", "auth": "user", "request": "AcceptInvite", "response": "InviteAccepted"
+    },
+    "invitePreview": {
+      "doc": "Unauthenticated, rate-limited by IP: what the /i/ page and the app show before sign-in. Unknown invite: 404.",
+      "method": "GET", "path": "v1/invites/{computerId}/{inviteId}/preview", "auth": "none", "response": "InvitePreviewAnswer"
     },
     "hostCreateBotInvite": {
       "method": "POST", "path": "v1/host/bot-invites", "auth": "host", "request": "CreateInvite", "response": "OkAnswer"
