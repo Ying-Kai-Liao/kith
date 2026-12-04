@@ -20,6 +20,7 @@ interface InviteRow {
   revoked_at: number | null;
   preview_nonce: string | null;
   preview_ct: string | null;
+  addr_hash: string | null;
 }
 
 interface MembershipRow {
@@ -64,15 +65,18 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
     throw new ApiError("badRequest", "Invalid expiresAt");
   }
   const sealed = sealedOf(b);
+  // The hash of the address the invite was sent to (never the address); absent for an invite made without one.
+  const addrHash = b.addrHash ?? null;
+  if (addrHash !== null && (typeof addrHash !== "string" || !HEX64.test(addrHash))) throw new ApiError("badRequest", "Invalid addrHash");
   // Invitees join an account's computer; an unclaimed one has no account to invite them into.
   if (!comp.owner_user_id) throw new ApiError("forbidden", "Sign in on the computer to invite people");
   const inserted = await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct, addr_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null)
+    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, addrHash)
     .run();
   if (inserted.meta.changes === 0) {
-    // Re-posting the same invite is a no-op, its preview too (the first write wins); the same id with another hash or computer is a clash.
+    // Re-posting the same invite is a no-op, its preview and addrHash too (the first write wins); the same id with another hash or computer is a clash.
     const row = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
     if (!row || row.computer_id !== comp.id || row.token_hash !== tokenHash) throw new ApiError("conflict", "inviteId is taken");
     return { ok: true };

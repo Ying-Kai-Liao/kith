@@ -54,10 +54,10 @@ public extension HostClient {
         let _: HostContract.RoomLeft = try await call(.leaveRoom, HostContract.LeaveRoomParams(room: room))
     }
 
-    /// `createInvite` that also adds the person to these group rooms once they accept.
-    func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String]) async throws -> CreatedInvite {
-        struct Body: Encodable { var name: String?; var personId: String?; var agents: [String: InviteRole]; var rooms: [String]? }
-        return try await call("createInvite", Body(name: name, personId: personId, agents: agents, rooms: rooms.isEmpty ? nil : rooms), timeout: 60)
+    /// `createInvite` that also adds the person to these group rooms once they accept, and binds the invite to an email or phone.
+    func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String], address: String? = nil) async throws -> CreatedInvite {
+        struct Body: Encodable { var name: String?; var personId: String?; var agents: [String: InviteRole]; var rooms: [String]?; var address: String? }
+        return try await call("createInvite", Body(name: name, personId: personId, agents: agents, rooms: rooms.isEmpty ? nil : rooms, address: address), timeout: 60)
     }
 }
 

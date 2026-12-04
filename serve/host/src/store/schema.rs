@@ -99,7 +99,8 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_23(c)?;
     migrate_24(c)?;
     migrate_25(c)?;
-    migrate_26(c)
+    migrate_26(c)?;
+    migrate_27(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -108,6 +109,17 @@ const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.per
 
 /// The topic each person-chat message that an agent's run is part of belongs to (member Work): the owner's message that
 /// @'d the agent and the agent's reply, per contact and contact epoch. The sealed chat itself has no topic column.
+fn migrate_27(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS invite_addresses(
+            invite_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('email', 'phone')), address TEXT NOT NULL);
+         INSERT INTO kv(k, v) VALUES('schema', '27') ON CONFLICT(k) DO UPDATE SET v = '27';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
 fn migrate_26(c: &Connection) -> Result<()> {
     c.execute_batch(
         "BEGIN;
@@ -628,7 +640,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -649,7 +661,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -672,7 +684,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -692,7 +704,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -719,13 +731,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -760,7 +772,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
