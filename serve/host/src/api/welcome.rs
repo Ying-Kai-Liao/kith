@@ -89,7 +89,7 @@ pub fn shown(level: Level, all: &[String]) -> Vec<String> {
 
 /// A welcome for one agent chat: the owner, the agent as a row, its starters for this level.
 pub fn for_chat(owner: Option<&str>, a: &AgentView) -> Value {
-    finish(owner, vec![item("agent", &a.id, &a.name, a.level, &a.line)], shown(a.level, &a.starters))
+    finish(owner, &[item("agent", &a.id, &a.name, a.level, &a.line)], &shown(a.level, &a.starters))
 }
 
 /// A welcome for a room: the room as the first row (its level is the best of the agents they can use), then each such
@@ -99,15 +99,15 @@ pub fn for_room(owner: Option<&str>, room: (&str, &str), agents: &[AgentView]) -
     let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
     let mut items = vec![item("group", room.0, room.1, best, &names.join(", "))];
     items.extend(agents.iter().map(|a| item("agent", &a.id, &a.name, a.level, &a.line)));
-    let starters = agents.iter().flat_map(|a| shown(a.level, &a.starters)).take(ROOM_STARTERS).collect();
-    (!agents.is_empty()).then(|| finish(owner, items, starters))
+    let starters: Vec<String> = agents.iter().flat_map(|a| shown(a.level, &a.starters)).take(ROOM_STARTERS).collect();
+    (!agents.is_empty()).then(|| finish(owner, &items, &starters))
 }
 
 fn item(kind: &str, id: &str, name: &str, level: Level, line: &str) -> Value {
     json!({"kind": kind, "id": id, "name": name, "level": level.as_str(), "line": line})
 }
 
-fn finish(owner: Option<&str>, items: Vec<Value>, starters: Vec<String>) -> Value {
+fn finish(owner: Option<&str>, items: &[Value], starters: &[String]) -> Value {
     let mut out = json!({"items": items, "starters": starters});
     if let Some(owner) = owner {
         out["ownerName"] = owner.into();
@@ -139,7 +139,10 @@ async fn view(hub: &Hub, person: &str, agent: &str) -> Option<AgentView> {
     let grant = roles::resolve(person, agent).await.filter(|v| v["allowed"].as_bool() == Some(true))?;
     let level = if grant["preset"].as_str() == Some("member") { Level::Work } else { Level::Ask };
     let row = hub.store.bots().ok()?.into_iter().find(|r| {
-        r.is_hq_live() && r.config.person.is_none() && !r.config.is_group() && r.config.hq_agent.as_deref() == Some(agent)
+        r.is_hq_live()
+            && r.config.person.is_none()
+            && !r.config.is_group()
+            && r.config.hq_agent.as_deref() == Some(agent)
     })?;
     let c = row.config;
     Some(AgentView {
@@ -215,7 +218,7 @@ mod tests {
         let all = s(&["Plan my week", "What do you do?"]);
         assert_eq!(shown(Level::Ask, &all), s(&["What do you do?"]));
         assert_eq!(shown(Level::Work, &all), all);
-        assert!(shown(Level::Ask, &s(&["Plan my week"])).is_empty());
+        assert_eq!(shown(Level::Ask, &s(&["Plan my week"])), Vec::<String>::new());
     }
 
     #[test]

@@ -29,7 +29,8 @@ async fn person_with(r: &Rig, name: &str, agents: Value) {
 
 /// Both rig agents share one folder (the rig's): its agent.md holds the starters.
 fn with_starters(r: &Rig) {
-    std::fs::write(r.dir.join("agent.md"), "---\nname: x\nstarters:\n  - Plan my week\n  - What can you do?\n---\n").unwrap();
+    std::fs::write(r.dir.join("agent.md"), "---\nname: x\nstarters:\n  - Plan my week\n  - What can you do?\n---\n")
+        .unwrap();
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
