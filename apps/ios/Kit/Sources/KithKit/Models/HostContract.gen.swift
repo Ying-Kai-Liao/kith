@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085"
+    public static let sha256 = "dd71058a71cd3a2a8813bdd9791de116c78c7add36ee72415b253ccf51b15c0b"
 }
 
 extension HostContract {
@@ -76,6 +76,28 @@ extension HostContract {
         /// A value this version doesn't know is `.notShared`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .notShared
+        }
+    }
+
+    /// What a welcome row is: an agent, or the group room they landed in.
+    public enum WelcomeKind: String, Codable, Hashable, Sendable {
+        case agent
+        case group
+
+        /// A value this version doesn't know is `.agent`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .agent
+        }
+    }
+
+    /// What the person has of it, from their own grant: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.
+    public enum WelcomeLevel: String, Codable, Hashable, Sendable {
+        case ask
+        case work
+
+        /// A value this version doesn't know is `.ask`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .ask
         }
     }
 
@@ -545,8 +567,9 @@ extension HostContract {
         public var lastSummary: String?
         public var lastAt: Int64
         public var botGuest: BotGuestRef?
+        public var welcome: Welcome?
 
-        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil) {
+        public init(id: String, kind: BotKind, members: [String], labels: [String]? = nil, name: String, description: String, avatarColor: String, avatarShape: String, avatarSource: String, backend: String, command: String? = nil, cwd: String? = nil, permission: Permission, model: String? = nil, modelOptions: [String: String], fastMode: Bool, pinned: Bool, position: Int64, hidden: Bool, notify: Bool? = nil, connectors: [String], skills: [String], computer: Bool, sharedMemory: Bool? = nil, harnessMemory: Bool? = nil, rowShowsSummary: Bool, autoName: Bool, tasks: Bool? = nil, hqAgent: String? = nil, builtin: Bool? = nil, needsKithAgent: Bool? = nil, project: String? = nil, person: String? = nil, createdAt: Int64, managedWorkspace: Bool, folder: JSONValue? = nil, memoryRev: Int64? = nil, workingLanes: [WorkingLane], rev: Int64, deleted: Bool, status: BotStatus, activity: String, startedAt: Int64? = nil, workingChat: String? = nil, workingThread: String? = nil, fastModeSupport: String, fastModeIssue: String? = nil, unread: Int64, lastMessage: String? = nil, lastSummary: String? = nil, lastAt: Int64, botGuest: BotGuestRef? = nil, welcome: Welcome? = nil) {
             self.id = id
             self.kind = kind
             self.members = members
@@ -599,6 +622,7 @@ extension HostContract {
             self.lastSummary = lastSummary
             self.lastAt = lastAt
             self.botGuest = botGuest
+            self.welcome = welcome
         }
     }
 
@@ -1291,6 +1315,36 @@ extension HostContract {
         }
     }
 
+    /// One row of a welcome card: an agent (its name, what they have of it, the agent's one-line description, empty when it has none) or the room itself (line names its agents).
+    public struct WelcomeItem: Codable, Hashable, Sendable {
+        public var kind: WelcomeKind
+        public var id: String
+        public var name: String
+        public var level: WelcomeLevel
+        public var line: String
+
+        public init(kind: WelcomeKind, id: String, name: String, level: WelcomeLevel, line: String) {
+            self.kind = kind
+            self.id = id
+            self.name = name
+            self.level = level
+            self.line = line
+        }
+    }
+
+    /// What a person is told on landing in their chat with a shared agent or in a room: who shared it, one row per agent they can use (level from their own grant, never the agent's default) and starters, the owner's own words from the agent's package (at most 3 per agent, 60 characters each; a room shows the first two across its agents; an agent they can only ask contributes only questions; none when the package has none). Built on every call and never stored; never sent to the owner. The app shows it until the person's first message.
+    public struct Welcome: Codable, Hashable, Sendable {
+        public var ownerName: String?
+        public var items: [WelcomeItem]
+        public var starters: [String]
+
+        public init(ownerName: String? = nil, items: [WelcomeItem], starters: [String]) {
+            self.ownerName = ownerName
+            self.items = items
+            self.starters = starters
+        }
+    }
+
     /// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
     public struct MyRoomAgent: Codable, Hashable, Sendable {
         public var id: String
@@ -1326,8 +1380,9 @@ extension HostContract {
         public var ownerName: String?
         public var stay: Int64
         public var members: [MyRoomMember]?
+        public var welcome: Welcome?
 
-        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil) {
+        public init(id: String, name: String, agents: [String], agentList: [MyRoomAgent]? = nil, ownerName: String? = nil, stay: Int64, members: [MyRoomMember]? = nil, welcome: Welcome? = nil) {
             self.id = id
             self.name = name
             self.agents = agents
@@ -1335,6 +1390,7 @@ extension HostContract {
             self.ownerName = ownerName
             self.stay = stay
             self.members = members
+            self.welcome = welcome
         }
     }
 
@@ -3462,6 +3518,8 @@ extension HostContract {
         case "AgentRules": _ = try d.decode(AgentRules.self, from: data)
         case "CreatedInvite": _ = try d.decode(CreatedInvite.self, from: data)
         case "RoomPersonChange": _ = try d.decode(RoomPersonChange.self, from: data)
+        case "WelcomeItem": _ = try d.decode(WelcomeItem.self, from: data)
+        case "Welcome": _ = try d.decode(Welcome.self, from: data)
         case "MyRoomAgent": _ = try d.decode(MyRoomAgent.self, from: data)
         case "MyRoomMember": _ = try d.decode(MyRoomMember.self, from: data)
         case "MyRoom": _ = try d.decode(MyRoom.self, from: data)

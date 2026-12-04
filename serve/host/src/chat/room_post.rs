@@ -296,6 +296,10 @@ pub async fn my_rooms(hub: &Hub, person: &str) -> Vec<Value> {
         let members =
             super::room_members::listed(hub, &row.config.id, &held, owner.as_ref().and_then(Option::as_deref)).await;
         room["members"] = json!(members);
+        // Welcome: each agent they can use now, at their own level (an agent taken from them drops out here).
+        let agent_ids: Vec<String> = bots.iter().filter_map(|b| b.config.hq_agent.as_deref().map(str::to_owned)).collect();
+        let owner_name = owner.as_ref().and_then(Option::as_deref);
+        crate::api::welcome::attach_room(hub, person, owner_name, &agent_ids, &mut room).await;
         out.push(room);
     }
     out

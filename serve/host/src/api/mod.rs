@@ -93,6 +93,7 @@ mod revoke_tests;
 #[cfg(test)]
 pub(crate) mod rig;
 pub mod roles;
+pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 mod member_reads;
 #[cfg(test)]
@@ -107,6 +108,8 @@ mod roles_props;
 mod roles_tests;
 #[cfg(test)]
 mod room_facts_tests;
+#[cfg(test)]
+mod welcome_tests;
 #[cfg(test)]
 mod room_hold_tests;
 #[cfg(test)]
