@@ -219,6 +219,7 @@ extension BotStore {
             noteVisibleConversations(e.botId, entry: e)
             if e.kind == "agent" { feed.entryArrived() }
             if isOwner, e.kind == "agent" || e.kind == "permission" { work.entryArrived() }
+            if !isOwner, e.kind == "agent" || e.kind == "permission" || e.kind == "user" { memberWork.entryArrived() }
             let calls = Array(voiceCalls.values).filter { $0.botId == e.botId && e.rev > $0.startRev }
             guard !calls.isEmpty else { break }
             // The chat's replies and its tasks' are heard; other threads aren't.
@@ -300,6 +301,7 @@ extension BotStore {
         windowFloors = [:]
         feed.resetAsks()
         work.reset()
+        memberWork.reset()
         screen = nil
         incomingCalls = []
         saveCache()

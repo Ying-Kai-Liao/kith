@@ -98,6 +98,21 @@ extension AccountStore {
             posts: [post("m1", "video", "The 30 s LinkedIn cut is ready", "It ends on the dashboard, then the report download.", minutes: 3),
                     post("m2", "coder", "PDF export is on demo", "HR → Reports → Download PDF.", minutes: 40)].compactMap { $0 },
             asks: [decode(feedAsk) as Entry?].compactMap { $0 })
+        // Her Work, as `memberWork` answers it: Jasmine's case, each source its own topics.
+        func topic(_ id: String, _ title: String, _ line: String, open: (String, String), minutes: Int64, waiting: String? = nil, agents: [String]) -> HostContract.MemberWorkTopic {
+            HostContract.MemberWorkTopic(id: id, title: title, line: line, open: HostContract.MemberWorkOpen(kind: open.0, id: open.1),
+                                         updatedAt: now - minutes * 60_000, waitingOn: waiting, ownerName: waiting == "owner" ? "Kai" : nil, agents: agents)
+        }
+        // `invitee-work-empty` and `invitee-work-unreachable` are the other two states of the same screen.
+        if DemoScreens.name == "invitee-work-empty" {
+            store.memberWork.seed([])
+        } else if DemoScreens.name == "invitee-work-unreachable" {
+            store.memberWork.seedUnreachable()
+        } else { store.memberWork.seed([
+            topic("t3", "PDF report for welfare committees", "On demo, HR \u{2192} Reports \u{2192} Download PDF.", open: ("chat", "kai"), minutes: 40, agents: ["coder"]),
+            topic("t2", "PDF report to production", "Report fix is merged.", open: ("room", "demo"), minutes: 25, waiting: "owner", agents: ["coder"]),
+            topic("t1", "30 s LinkedIn cut", "Subtitles", open: ("room", "demo"), minutes: 2, waiting: "you", agents: ["video"]),
+        ]) }
         if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
         if DemoScreens.isInviteeWelcome { seedInviteeWelcome(store) }
         store.connection = .online

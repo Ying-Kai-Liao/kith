@@ -98,7 +98,6 @@ struct InviteJoinView: View {
                 progressBody
             } else {
                 InvitePreviewView(model: model.preview, signedIn: account.isSignedIn, join: { model.accept() })
-                    .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
             }
         }
         .onChange(of: account.isSignedIn) { _, signedIn in
@@ -134,7 +133,6 @@ struct InviteJoinView: View {
         .padding(24)
         .frame(maxWidth: .infinity)
         .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
         .task { model.start() }
         .task(id: state.step) { if state.step == .done { await land() } }
     }
