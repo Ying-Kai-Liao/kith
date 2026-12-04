@@ -15,7 +15,11 @@ public struct DemoRoomSheet: View {
 
     public var body: some View {
         Group {
-            if screen == "room-add", let group = store.bots[DemoScreens.roomId] {
+            if screen == "invitee-group-add" {
+                MemberGroupAddSheet(roomId: DemoScreens.inviteeGroupId)
+            } else if screen == "invitee-group-invite" {
+                MemberInviteSheet(roomId: DemoScreens.inviteeGroupId)
+            } else if screen == "room-add", let group = store.bots[DemoScreens.roomId] {
                 AddToRoomSheet(group: group, pick: "bg_grok")
             } else {
                 RoomInfoView(groupId: DemoScreens.roomId)

@@ -78,7 +78,8 @@ struct ComposioAppRow: View {
                         if state == .signedOut {
                             Text("Signed out").font(.subheadline).foregroundStyle(Palette.warning).lineLimit(1)
                         } else {
-                            FittedSubtitle(description: app.description)
+                            let line = SubtitleRule.variants(app.description)
+                            SubtitleLine(text: line.text, shorter: line.shorter, whenNothingFits: .hide)
                         }
                     }
                 }

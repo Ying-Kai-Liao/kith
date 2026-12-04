@@ -231,7 +231,7 @@ private struct DebugHooks: ViewModifier {
                 case "keys-list": app.showSettings = true
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
-                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info":
+                case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
                     }
@@ -252,6 +252,14 @@ private struct DebugHooks: ViewModifier {
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you": youScreen = screen
                 case "invitee-agent": agentScreen = screen
+                case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)
+                    }
+                    if screen == "invitee-group-add" || screen == "invitee-group-invite" {
+                        try? await Task.sleep(for: .seconds(1))
+                        roomScreen = screen
+                    }
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen

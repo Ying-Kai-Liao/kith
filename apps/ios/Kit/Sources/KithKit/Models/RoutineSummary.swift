@@ -4,7 +4,7 @@ import Foundation
 /// `triggerDescriptions`; these come first from the triggers themselves so a cron reads the same everywhere, and the
 /// host's words (or the raw expression) cover what can't be put into words here.
 public enum RoutineSummary {
-    /// "Every day at 9:00", "Weekdays at 18:30", "Every hour"; the raw text when it can't be put into words.
+    /// "Every day at 9:00", "Weekdays at 18:30", "Every hour"; "Custom schedule" when it can't be put into words.
     public static func schedule(_ routine: Routine) -> String {
         var parts: [String] = []
         for (i, trigger) in routine.triggers.enumerated() {
@@ -21,62 +21,22 @@ public enum RoutineSummary {
         return parts.joined(separator: " · ")
     }
 
+    /// What a trigger says when it can't be put in words: never the raw expression.
     private static func raw(_ trigger: RoutineTrigger) -> String? {
-        trigger.expression ?? (trigger.type == "webhook" ? "When a webhook fires" : nil)
+        trigger.type == "webhook" ? ScheduleWords.webhook : ScheduleWords.custom
     }
 
     private static func words(_ trigger: RoutineTrigger) -> String? {
         switch trigger.type {
-        case "interval": return trigger.seconds.flatMap { every($0) }
+        case "interval": return trigger.seconds.flatMap { ScheduleWords.every($0) }
         case "cron": return trigger.expression.flatMap { cron($0) }
+        case "webhook": return ScheduleWords.webhook
         default: return nil
         }
     }
 
-    private static func every(_ seconds: Int64) -> String? {
-        guard seconds > 0 else { return nil }
-        for (unit, name) in [(Int64(86_400), "day"), (3_600, "hour"), (60, "minute")] where seconds % unit == 0 {
-            let n = seconds / unit
-            return n == 1 ? "Every \(name)" : "Every \(n) \(name)s"
-        }
-        return nil
-    }
-
-    private static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-
-    /// Five-field cron (minute hour day-of-month month day-of-week). Nil for anything beyond the common shapes.
-    public static func cron(_ expression: String) -> String? {
-        let f = expression.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        guard f.count == 5, f[2] == "*", f[3] == "*" else { return nil }
-        let (minute, hour, dow) = (f[0], f[1], f[4])
-        if let n = step(minute), hour == "*", dow == "*" { return n == 1 ? "Every minute" : "Every \(n) minutes" }
-        guard let m = Int(minute), (0..<60).contains(m) else { return nil }
-        if hour == "*" { return dow == "*" ? (m == 0 ? "Every hour" : "Every hour at :\(pad(m))") : nil }
-        if let n = step(hour), m == 0, dow == "*" { return n == 1 ? "Every hour" : "Every \(n) hours" }
-        guard let h = Int(hour), (0..<24).contains(h) else { return nil }
-        let time = "\(h):\(pad(m))"
-        switch dow {
-        case "*": return "Every day at \(time)"
-        case "1-5": return "Weekdays at \(time)"
-        case "0,6", "6,0": return "Weekends at \(time)"
-        default:
-            let days = dow.split(separator: ",").compactMap { Int($0) }
-            guard !days.isEmpty, days.count == dow.split(separator: ",").count, days.allSatisfy({ (0...7).contains($0) }) else {
-                return nil
-            }
-            let names = days.map { weekdayNames[$0 % 7] }
-            if names.count == 1 { return "Every \(names[0]) at \(time)" }
-            return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] + " at \(time)"
-        }
-    }
-
-    /// `*/N` as N.
-    private static func step(_ field: String) -> Int? {
-        guard field.hasPrefix("*/"), let n = Int(field.dropFirst(2)), n > 0 else { return nil }
-        return n
-    }
-
-    private static func pad(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+    /// Five-field cron in words; nil for anything beyond the common shapes.
+    public static func cron(_ expression: String) -> String? { ScheduleWords.cron(expression) }
 
     /// The latest run of this routine, by start time.
     public static func lastRun(of routine: Routine, in runs: [RoutineRun]) -> RoutineRun? {

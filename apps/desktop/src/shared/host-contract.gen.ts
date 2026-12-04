@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '507f1bd139b9f84c18f6da2662e7945519df427dea96aeaaae643b8a35009693'
+export const CONTRACT_SHA256 = '0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -641,13 +641,21 @@ export interface RoomPersonChange {
   changed: boolean
 }
 
-/** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. Nothing else of the bot. */
+/** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot. */
 export interface MyRoomAgent {
   id: string
   name: string
+  addedBy?: string | null
 }
 
-/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). */
+/** One person who sits in a room as another in it is told of them: a display name, whether it is the owner, whether it is the reader herself. No id, contact, grant or agent of theirs. Someone set aside is not listed. */
+export interface MyRoomMember {
+  name: string
+  owner: boolean
+  you: boolean
+}
+
+/** A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it). */
 export interface MyRoom {
   id: string
   name: string
@@ -655,6 +663,7 @@ export interface MyRoom {
   agentList?: MyRoomAgent[] | null
   ownerName?: string | null
   stay: number
+  members?: MyRoomMember[] | null
 }
 
 /** The group rooms a person is in right now. */
@@ -665,6 +674,12 @@ export interface MyRooms {
 /** Whether adding an agent to a room, or taking back one a person added, changed the room's members (false: it already was so). */
 export interface RoomAgentChange {
   changed: boolean
+}
+
+/** A proposal to let someone into a room is waiting for the owner (repeat: the same name was already waiting, so this joined it). It never says whether the owner knows the name. */
+export interface RoomInviteProposed {
+  proposed: boolean
+  repeat: boolean
 }
 
 /** What the owner's turn of an agent does in a group with someone who lacks the agent: keep (the default: the owner's level, shaped as a room's turn) or drop (narrowed to what that person may do). */
@@ -718,7 +733,7 @@ export interface MemberWorkOpen {
   id: string
 }
 
-/** One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step. */
+/** One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. lastLineId is the id of the newest line she is shown in the topic (a message of a room, or a person-chat message id), for scrolling to it; absent when none. No project, count, cost, path, card or agent step. */
 export interface MemberWorkTopic {
   id: string
   title: string
@@ -728,6 +743,7 @@ export interface MemberWorkTopic {
   waitingOn?: string | null
   ownerName?: string | null
   agents: string[]
+  lastLineId?: string | null
 }
 
 /** An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed. */
@@ -1563,6 +1579,13 @@ export interface RemoveRoomAgentParams {
   agent: string
 }
 
+/** What `proposeRoomInvite` takes. */
+export interface ProposeRoomInviteParams {
+  room: string
+  name: string
+  contact?: string | null
+}
+
 /** What `roomAgentGroups` takes. */
 export interface RoomAgentGroupsParams {
   agent: string
@@ -1745,9 +1768,11 @@ export interface Types {
   CreatedInvite: CreatedInvite
   RoomPersonChange: RoomPersonChange
   MyRoomAgent: MyRoomAgent
+  MyRoomMember: MyRoomMember
   MyRoom: MyRoom
   MyRooms: MyRooms
   RoomAgentChange: RoomAgentChange
+  RoomInviteProposed: RoomInviteProposed
   RoomAgentGroup: RoomAgentGroup
   RoomGrant: RoomGrant
   RoomGrants: RoomGrants
@@ -1869,6 +1894,7 @@ export interface Types {
   LeaveRoomParams: LeaveRoomParams
   AddRoomAgentParams: AddRoomAgentParams
   RemoveRoomAgentParams: RemoveRoomAgentParams
+  ProposeRoomInviteParams: ProposeRoomInviteParams
   RoomAgentGroupsParams: RoomAgentGroupsParams
   RoomGrantsParams: RoomGrantsParams
   MemberFeedParams: MemberFeedParams
@@ -1979,6 +2005,7 @@ export const METHODS = {
   leaveRoom: { who: ['member'], params: 'LeaveRoomParams', result: 'RoomLeft' },
   addRoomAgent: { who: ['member'], params: 'AddRoomAgentParams', result: 'RoomAgentChange' },
   removeRoomAgent: { who: ['member'], params: 'RemoveRoomAgentParams', result: 'RoomAgentChange' },
+  proposeRoomInvite: { who: ['member'], params: 'ProposeRoomInviteParams', result: 'RoomInviteProposed' },
   roomAgentGroups: { who: ['owner'], params: 'RoomAgentGroupsParams', result: 'RoomAgentGroup' },
   roomGrants: { who: ['owner'], params: 'RoomGrantsParams', result: 'RoomGrants' },
   memberFeed: { who: ['member'], params: 'MemberFeedParams', result: 'MemberFeed' },
@@ -2070,6 +2097,7 @@ export interface Params {
   leaveRoom: LeaveRoomParams
   addRoomAgent: AddRoomAgentParams
   removeRoomAgent: RemoveRoomAgentParams
+  proposeRoomInvite: ProposeRoomInviteParams
   roomAgentGroups: RoomAgentGroupsParams
   roomGrants: RoomGrantsParams
   memberFeed: MemberFeedParams
@@ -2160,6 +2188,7 @@ export interface Results {
   leaveRoom: RoomLeft
   addRoomAgent: RoomAgentChange
   removeRoomAgent: RoomAgentChange
+  proposeRoomInvite: RoomInviteProposed
   roomAgentGroups: RoomAgentGroup
   roomGrants: RoomGrants
   memberFeed: MemberFeed
@@ -2189,7 +2218,7 @@ export interface Results {
 export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
-export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
+export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
 
 /** What an invited person's unproven device may call. */
 export const UNPROVEN_METHODS = ['proveInvite'] as const satisfies readonly MethodName[]
@@ -2299,10 +2328,12 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     AgentRules: { fields: { agent: 'string', rules: '[AgentRule]' } },
     CreatedInvite: { fields: { inviteId: 'string', link: 'string', appLink: 'string', kithLink: 'string', webLink: 'string?', pageLink: 'string?', expiresAt: 'int', personId: 'string' }, mayOmit: ['webLink', 'pageLink'] },
     RoomPersonChange: { fields: { gen: 'int', changed: 'bool' } },
-    MyRoomAgent: { fields: { id: 'string', name: 'string' } },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int' }, mayOmit: ['agentList', 'ownerName'] },
+    MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
+    MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool' } },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?' }, mayOmit: ['agentList', 'ownerName', 'members'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
+    RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },
     RoomAgentGroup: { fields: { agent: 'string', value: 'string' } },
     RoomGrant: { fields: { room: 'string', person: 'string', agent: 'string', budgetCents: 'int', at: 'int' } },
     RoomGrants: { fields: { grants: '[RoomGrant]' } },
@@ -2310,7 +2341,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MemberPost: { fields: { id: 'string', rev: 'int', agent: 'string', kind: 'string', title: 'string', line: 'string', factAt: 'int', updatedAt: 'int', source: 'PostSource' } },
     MemberFeed: { fields: { asks: '[Entry]', posts: '[MemberPost]', next: 'int?' }, mayOmit: ['next'] },
     MemberWorkOpen: { fields: { kind: 'string', id: 'string' } },
-    MemberWorkTopic: { fields: { id: 'string', title: 'string', line: 'string', open: 'MemberWorkOpen', updatedAt: 'int', waitingOn: 'string?', ownerName: 'string?', agents: '[string]' }, mayOmit: ['waitingOn', 'ownerName'] },
+    MemberWorkTopic: { fields: { id: 'string', title: 'string', line: 'string', open: 'MemberWorkOpen', updatedAt: 'int', waitingOn: 'string?', ownerName: 'string?', agents: '[string]', lastLineId: 'string?' }, mayOmit: ['waitingOn', 'ownerName', 'lastLineId'] },
     MemberWork: { fields: { topics: '[MemberWorkTopic]' } },
     AgentAvatar: { fields: { source: 'string', color: 'string', shape: 'string' } },
     AgentCardRoom: { fields: { kind: 'string', id: 'string', name: 'string' } },
@@ -2424,6 +2455,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     LeaveRoomParams: { fields: { room: 'string' } },
     AddRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
     RemoveRoomAgentParams: { fields: { room: 'string', agent: 'string' } },
+    ProposeRoomInviteParams: { fields: { room: 'string', name: 'string', contact: 'string?' } },
     RoomAgentGroupsParams: { fields: { agent: 'string', value: 'string?' } },
     RoomGrantsParams: { fields: { room: 'string?', person: 'string?', agent: 'string?', remove: 'bool?' } },
     MemberFeedParams: { fields: { before: 'int?', limit: 'int?' } },

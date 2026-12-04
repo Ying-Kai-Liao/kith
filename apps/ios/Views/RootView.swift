@@ -17,8 +17,9 @@ struct RootView: View {
     /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
-        if DemoScreens.name == "feed" || DemoScreens.name == "invitee-feed" || DemoScreens.name == "asks-feed" || DemoScreens.name == "asks-sheet" || DemoScreens.name == "asks-key" { return .feed }
-        if ["work", "work-project", "asks-work", "work-bound", "work-release", "work-release-end"].contains(DemoScreens.name ?? "") { return .work }
+        if let name = DemoScreens.name, ["feed", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
+                                         "asks-invitee", "asks-key-keyboard"].contains(name) { return .feed }
+        if ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end"].contains(DemoScreens.name ?? "") { return .work }
         #endif
         return .crew
     }()
@@ -123,6 +124,12 @@ struct RootView: View {
             NavigationStack { SettingsView() }
         }
         .kithSheet(isPresented: Bindable(app).showUsage) { UsageSheet() }
+        .kithSheet(item: roomInviteShare) { share in
+            // The owner let a person into a group: the invite link to pass on, once. It is cleared when this closes.
+            InviteLinkView(invite: share.invite, name: share.name, joins: "\(share.name) joins the group when they accept.")
+            .background(Palette.background)
+            .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invite ready") }
+        }
         .kithSheet(item: Binding(get: { app.guestPrompt.map(GuestPromptTarget.init) }, set: { app.guestPrompt = $0?.ref })) { target in
             let ref = target.ref
             if let store = accounts.store(for: ref.computerId) {
@@ -215,6 +222,14 @@ struct RootView: View {
 
     private var errorMessage: String? {
         accounts.lastError ?? accounts.computers.lazy.compactMap { accounts.store(for: $0.id)?.lastError }.first
+    }
+
+    /// The invite a "Let <name> in" answer returned, from whichever computer's card was answered.
+    private var roomInviteShare: Binding<RoomInviteShare?> {
+        Binding(get: { accounts.computers.lazy.compactMap { accounts.store(for: $0.id)?.roomInviteShare }.first }, set: { share in
+            guard share == nil else { return }
+            for computer in accounts.computers { accounts.store(for: computer.id)?.roomInviteShare = nil }
+        })
     }
 
     private var errorShown: Binding<Bool> {

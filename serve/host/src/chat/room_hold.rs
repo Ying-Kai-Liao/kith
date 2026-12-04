@@ -136,7 +136,8 @@ pub async fn hold(hub: &Hub, room: &BotConfig, bot: &BotConfig, person: &str, id
     };
     // The pointer in the room carries the room_gen of the message, so only a person seated then is shown it (rule R1).
     let owner = hub.owner_name(&agent).await;
-    let pointer = super::room_pointer::data_waiting(&entry.id, &bot.name, "owner", owner.as_deref(), &Value::Null);
+    let mut pointer = super::room_pointer::data_waiting(&entry.id, &bot.name, "owner", owner.as_deref(), &Value::Null);
+    pointer["reason"] = "hold".into();
     hub.add_entry_from(
         &Lane::main(&room.id),
         EntryKind::Notice,
@@ -245,6 +246,7 @@ pub fn drop_person(hub: &Hub, ids: &[String], forget: bool) {
             close(hub, &h, "cancelled", "", Some("They no longer have access."));
         }
     }
+    super::room_invite::drop_person(hub, ids);
     if forget {
         room_access::forget_person(&hub.store, ids);
     }

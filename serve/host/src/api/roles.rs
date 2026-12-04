@@ -251,8 +251,8 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
         // Checked by their own handlers, or about no chat at all.
         "hello" | "projects" | "linkCode" | "scheduleMessages" | "startChat" | "callAccept" | "callDecline"
         | "callGreet" | "createBotInvite" | "revokeBotInvite" | "revokeBot" | "myBots" | "setBotLimits"
-        | "resolveCitation" | "myRooms" | "leaveRoom" | "addRoomAgent" | "removeRoomAgent" | "memberFeed"
-        | "agentCard" | "myUsage" | "memberWork" => {}
+        | "resolveCitation" | "myRooms" | "leaveRoom" | "addRoomAgent" | "removeRoomAgent" | "proposeRoomInvite"
+        | "memberFeed" | "agentCard" | "myUsage" | "memberWork" => {}
         // A card or message names its chat only through the entry.
         "respondPermission" | "react" | "editHandoff" | "keepConversation" => {
             let id = b["entryId"].as_str().unwrap_or_default();

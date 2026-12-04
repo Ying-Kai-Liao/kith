@@ -6,7 +6,8 @@ import SwiftUI
 /// The `invitee-crew` and `invitee-you` demos: Jasmine, invited into Kai's Kith. Kai shared five agents with her
 /// (four as member, whos-kai as guest) and she is in one group. She owns no computer.
 extension DemoScreens {
-    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true }
+    /// (`asks-invitee` is the same invited person, on her Feed with the one ask that names her.)
+    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" }
 
     /// The invited person's chat with Kai, who invited her: a pinned row of her Crew.
     public static var inviteeKaiChat: PersonChatRow {
@@ -74,7 +75,15 @@ extension AccountStore {
             "data": ["title": "Which cut do you want first?", "toolKind": "other", "status": "pending",
                      "options": [["optionId": "o1", "name": "Short", "kind": "allow_once"], ["optionId": "o2", "name": "Long", "kind": "reject_once"]]],
         ]
-        let feedAsk: [String: Any] = [
+        // `asks-invitee`: the one ask that names her is her own agent's Access card (a question would not be in the ring).
+        let feedAsk: [String: Any] = DemoScreens.name == "asks-invitee" ? [
+            "id": "ask-v1", "seq": 1, "botId": "video", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
+            "data": ["card": "account", "agent": "video", "status": "pending", "canAnswer": true,
+                     "options": [["optionId": "deny", "name": "Not now", "kind": "reject_once"]],
+                     "accounts": [["profile": "google/jasmine", "account": "jasmine", "agents": ["video"]]],
+                     "secret": ["service": "google", "vars": ["GOOGLE_TOKEN"], "purpose": "To put the Tokyo trip flights on your calendar.",
+                                "replaces": false, "state": "pending"]],
+        ] : [
             "id": "ask1", "seq": 1, "botId": "demo", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 2 * 60_000, "updatedAt": now - 2 * 60_000,
             "data": ["title": "Subtitles: Chinese only, or Chinese and English?", "toolKind": "other", "toolName": "AskUserQuestion", "agent": "video", "status": "pending", "canAnswer": true,
                      "options": [["optionId": "o1", "name": "中文", "kind": "allow_once"], ["optionId": "o2", "name": "中文 + English", "kind": "reject_once"]]],
@@ -89,6 +98,7 @@ extension AccountStore {
             posts: [post("m1", "video", "The 30 s LinkedIn cut is ready", "It ends on the dashboard, then the report download.", minutes: 3),
                     post("m2", "coder", "PDF export is on demo", "HR → Reports → Download PDF.", minutes: 40)].compactMap { $0 },
             asks: [decode(feedAsk) as Entry?].compactMap { $0 })
+        if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
         store.connection = .online
         store.caughtUp = true
     }

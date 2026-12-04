@@ -14,10 +14,11 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     #expect(days.plainCron == "Every day")
     let seconds = try decode(KithSchedule.self, #"{"id":"a","trigger":{"type":"interval","every":90},"task":"x"}"#)
     #expect(seconds.plainCron == "Every 90 seconds")
+    #expect(ScheduleWords.every(120) == "Every 2 minutes" && ScheduleWords.every(30) == "Every 30 seconds")
     let once = try decode(KithSchedule.self, #"{"id":"a","trigger":{"type":"once","at":1764752400000},"task":"x"}"#)
-    #expect(once.plainCron.hasPrefix("Once, "))
+    #expect(once.plainCron.hasPrefix("Once · "))
     let cron = try decode(KithSchedule.self, #"{"id":"a","trigger":{"type":"cron","expr":"0 9 * * 1-5","tz":"Asia/Taipei"},"task":"x"}"#)
-    #expect(cron.plainCron == "Weekdays at 09:00" && cron.trigger?.tz == "Asia/Taipei")
+    #expect(cron.plainCron == "Weekdays at 9:00" && cron.trigger?.tz == "Asia/Taipei")
 }
 
 @Test func scheduleWithNeitherCronNorTriggerStillDecodes() throws {

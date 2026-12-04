@@ -408,6 +408,7 @@ impl Hub {
             self.reset_inheriting_stored(&cfg);
         }
         if cfg.is_group() {
+            crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
             crate::chat::group::members_changed(self, &id, &row.config.members, &cfg.members);
             self.close_group_places(&id, &cfg.members);
         } else {

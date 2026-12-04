@@ -330,56 +330,22 @@ public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
     /// Webhook and event jobs: the app doesn't edit them yet.
     public var isEditable: Bool { !["webhook", "event"].contains(trigger?.type ?? "") }
 
-    /// "Daily at 09:00", "Weekdays at 09:00", "Every 15 minutes", "Hourly", "Every 2 hours", "Once, 3 Dec 09:00"; the raw
-    /// cron when it is anything else, and "" for a job with no trigger at all.
+    /// "Every day at 9:00", "Weekdays at 9:00", "Every 15 minutes", "Every 2 hours", "Once · Thu 3 Dec 9:00"; "Custom
+    /// schedule" when it is anything else, and "" for a job with no trigger at all. The same words as `RoutineSummary`.
     public var plainCron: String {
         if let cron, !cron.isEmpty { return KithSchedule.describe(cron) }
         guard let trigger else { return "" }
         switch trigger.type {
         case "cron": return trigger.expr.map(KithSchedule.describe) ?? ""
-        case "interval": return trigger.every.map(KithSchedule.describeEvery) ?? "On an interval"
-        case "once": return trigger.at.map { "Once, " + KithSchedule.onceFormat.string(from: $0.date) } ?? "Once"
-        case "webhook": return "On a webhook"
+        case "interval": return trigger.every.flatMap(ScheduleWords.every) ?? ScheduleWords.custom
+        case "once": return trigger.at.map { ScheduleWords.once($0.date) } ?? "Once"
+        case "webhook": return ScheduleWords.webhook
         case "event": return "On an event"
         default: return ""
         }
     }
 
-    /// "Every 2 hours", "Every 90 seconds", "Every day".
-    static func describeEvery(_ seconds: Int64) -> String {
-        guard seconds > 0 else { return "On an interval" }
-        for (size, one, many) in [(86_400, "day", "days"), (3_600, "hour", "hours"), (60, "minute", "minutes")] as [(Int64, String, String)]
-        where seconds % size == 0 {
-            let n = seconds / size
-            return n == 1 ? "Every \(one)" : "Every \(n) \(many)"
-        }
-        return seconds == 1 ? "Every second" : "Every \(seconds) seconds"
-    }
-
-    private static var onceFormat: DateFormatter {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("d MMM HH:mm")
-        return f
-    }
-
-    static func describe(_ cron: String) -> String {
-        let f = cron.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard f.count == 5 else { return cron }
-        let (minute, hour, dom, month, dow) = (f[0], f[1], f[2], f[3], f[4])
-        guard dom == "*", month == "*" else { return cron }
-        if dow == "*" {
-            if hour == "*", minute == "0" { return "Hourly" }
-            if hour == "*", minute == "*" { return "Every minute" }
-            if hour == "*", minute.hasPrefix("*/"), let n = Int(minute.dropFirst(2)), n > 0 {
-                return n == 1 ? "Every minute" : "Every \(n) minutes"
-            }
-        }
-        guard let h = Int(hour), let m = Int(minute), (0..<24).contains(h), (0..<60).contains(m) else { return cron }
-        let time = String(format: "%02d:%02d", h, m)
-        if dow == "*" { return "Daily at " + time }
-        if ["1-5", "MON-FRI", "mon-fri"].contains(dow) { return "Weekdays at " + time }
-        return cron
-    }
+    static func describe(_ cron: String) -> String { ScheduleWords.cron(cron) ?? ScheduleWords.custom }
 }
 
 public struct KithCost: Decodable, Hashable, Sendable {

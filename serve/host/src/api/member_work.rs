@@ -50,6 +50,7 @@ struct Row {
     line: String,
     open: Value,
     updated_at: i64,
+    last_line_id: Option<String>,
     waiting_on: Option<&'static str>,
     owner_name: Option<String>,
     agents: Vec<String>,
@@ -61,6 +62,9 @@ impl Row {
             "id": self.id, "title": self.title, "line": self.line, "open": self.open, "updatedAt": self.updated_at,
             "agents": self.agents,
         });
+        if let Some(id) = self.last_line_id {
+            v["lastLineId"] = id.into();
+        }
         if let Some(on) = self.waiting_on {
             v["waitingOn"] = on.into();
         }
@@ -174,6 +178,8 @@ fn room_row(
         line: clip(&line),
         open: json!({"kind": "room", "id": room}),
         updated_at: shown.iter().map(|e| e.created_at).max()?,
+        // Lines come oldest first, so the last shown one is the newest: where her Work row scrolls to.
+        last_line_id: shown.last().map(|e| e.id.clone()),
         waiting_on: waiting,
         owner_name: owner_name.filter(|_| waiting == Some("owner")).map(str::to_owned),
         agents,
@@ -224,6 +230,7 @@ fn chat_rows(hub: &Hub, held: &Held) -> Vec<Row> {
             line: clip(&line),
             open: json!({"kind": "chat", "id": contact.contact_id}),
             updated_at: msgs.iter().map(|m| m.2).max().unwrap_or_default(),
+            last_line_id: msgs.iter().max_by_key(|m| m.2).map(|m| m.0.clone()),
             waiting_on: None,
             owner_name: None,
             agents,

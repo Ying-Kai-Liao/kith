@@ -127,6 +127,20 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var room: String?
     /// user: who prompted it (host `prompter.rs`). Owner-only; nil on older entries and for members and bots: unknown.
     public var prompter: EntryPrompter?
+    /// notice `roomCardWaiting` (the pointer to a room turn's open card), as a person is shown it: who it waits on (`owner`
+    /// or a person's id; absent on an older host, which means the owner), the owner's name, `waiting` or `closed`, and for
+    /// the one it waits on, what it asks (`ask`, with `card` the entry to answer).
+    public var waitingOn: String?
+    public var ownerName: String?
+    public var state: String?
+    public var ask: RoomAsk?
+    /// notice `roomCardWaiting` for a proposal to let someone in: `kind` is `roomInvite`, `proposer` is who asked and `invitee`
+    /// the name asked for (serve/host/src/chat/room_invite.rs). Nil on every other pointer, and from an older host.
+    public var kind: String?
+    public var proposer: String?
+    public var invitee: String?
+    /// permission, the owner's card for a person's proposal to let someone into a room (`toolKind` `roomInvite`). Never the link.
+    public var roomInvite: RoomInviteCard?
 
     public init(text: String? = nil, status: String? = nil, clientNonce: String? = nil) {
         self.text = text

@@ -201,7 +201,7 @@ struct AgentPageView: View {
     /// What the agent is, in a line: kith's description, else the one on the bot.
     private func oneLine(_ bot: Bot) -> String? {
         let text = kith?.info?.description ?? bot.description
-        return text.isEmpty ? nil : text
+        return text.isEmpty ? nil : text.oneLine(limit: 44)
     }
 
     private var actions: some View {
@@ -234,7 +234,7 @@ struct AgentPageView: View {
     @ViewBuilder private func settingsRows(_ bot: Bot) -> some View {
         VStack(spacing: 22) {
             CardSection {
-                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model, limits, keys") { subpage = .advanced }
+                navRow("Advanced", icon: "slider.horizontal.3", value: "Asks before, model and more") { subpage = .advanced }
             }
             CardSection(footer: bot.hidden ? "Hidden from the Chat list. Show in Chat puts it back; its chat and files stay." : nil) {
                 Button { model.setHidden(bot, !bot.hidden) } label: {

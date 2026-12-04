@@ -120,6 +120,17 @@ public final class BotStore {
     public internal(set) var myRooms: [String: HostContract.MyRoom] = [:]
     /// A room that went away under an open view (id to name): it shows the one neutral closed state.
     public internal(set) var closedRooms: [String: String] = [:]
+    /// Her side of a group: the agents she added to a room (by grant name, kept for this launch: the host only lets her take
+    /// back her own), the adds and removes on their way, and the questions that closed under her. Never persisted.
+    public internal(set) var roomAgentsAdded: [String: Set<String>] = [:]
+    public internal(set) var roomAgentsWorking: [String: Set<String>] = [:]
+    public internal(set) var roomAsksClosed: Set<String> = []
+    /// The names she asked the owner to let in, per room (normalized, kept for this launch): which pointers read "You asked".
+    public internal(set) var roomInvitesAsked: [String: Set<String>] = [:]
+    /// The owner's side: a room-invite card whose answer is on its way (one at a time), and the invite to share once it arrives.
+    /// The link is a password: it lives here only until the share sheet closes, and is never logged or written down.
+    public internal(set) var roomInviteAnswering: Set<String> = []
+    public var roomInviteShare: RoomInviteShare?
     /// What was pasted into each draft, sent along so memory never takes it as the user's own words.
     @ObservationIgnored var composerPasted: [String: [String]] = [:]
     public var routineDrafts: [String: String] = [:]

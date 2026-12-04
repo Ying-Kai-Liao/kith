@@ -111,24 +111,3 @@ struct WebLink: View {
             .help(url.absoluteString)
     }
 }
-
-/// A description cut by `SubtitleRule`: the first candidate that fits one line at the width the row gives it, else no
-/// line at all. One helper for every row that shows a description (Apps, catalogue, Installed, skills). The 2 pt gap to
-/// the title lives here, so a row with no subtitle has a title alone, centred in its 46 pt.
-struct FittedSubtitle: View {
-    let description: String?
-    var font: Font = .subheadline
-
-    var body: some View {
-        let lines = SubtitleRule.candidates(description)
-        if !lines.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                ForEach(lines, id: \.self) { line in
-                    Text(line).font(font).foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false).padding(.top, 2)
-                }
-                Color.clear.frame(width: 0, height: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
