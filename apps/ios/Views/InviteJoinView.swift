@@ -17,10 +17,10 @@ final class InviteJoinModel: Identifiable {
 
     nonisolated var id: String { link.inviteId }
 
-    init(link: InviteLink, app: AppStore, previews: any InvitePreviewProvider = MockInvitePreviewProvider()) {
+    init(link: InviteLink, app: AppStore, previews: (any InvitePreviewProvider)? = nil) {
         self.link = link
         self.app = app
-        preview = InvitePreviewModel(link: link, provider: previews)
+        preview = InvitePreviewModel(link: link, provider: previews ?? CloudInvitePreviewProvider(baseURL: app.account.cloudURL))
         state = InviteJoinState(.joining, computerId: link.computerId)
     }
 

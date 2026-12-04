@@ -77,6 +77,22 @@ struct Composer: View {
         return MemberGroupLogic.defaultTag(entries: model.chat(botId), agents: memberAgents)
     }
 
+    /// What an invited person's welcome says to try, until her first message in this chat. Never in a thread.
+    private var starters: [String] {
+        guard thread == nil, let welcome = model.myRooms[botId]?.welcome ?? bot?.welcome else { return [] }
+        let sent = WelcomeLogic.hasSent(botId) || model.chat(botId).contains { $0.kind == "user" }
+        return WelcomeLogic.showsStarters(welcome.starters, sent: sent) ? welcome.starters.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } : []
+    }
+
+    /// A tapped chip goes out as her own message (to the agent she last spoke to, in a group); nothing runs by itself.
+    private func sendStarter(_ text: String) {
+        guard model.connection == .online || model.canQueue else { return }
+        let tagged = memberTag.map { MemberGroupLogic.tagged(text, tag: $0, agents: memberAgents) } ?? text
+        withAnimation(Motion.reduced(Motion.conversation, reduceMotion)) {
+            model.send(tagged, to: botId, budget: bot?.isGroup == true ? turns : nil)
+        }
+    }
+
     private var placeholder: String {
         let name = bot?.name ?? ""
         if thread != nil { return "Reply…" }
@@ -136,6 +152,10 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if !starters.isEmpty {
+                StarterChips(starters: starters, send: sendStarter)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let first = workingTasks.first {
                 TaskLiveLine(bot: bot, more: workingTasks.count - 1, stopping: model.isStopping(botId, thread: first)) {
                     model.stop(botId, thread: first)
@@ -146,6 +166,7 @@ struct Composer: View {
             dock
         }
         .animation(Motion.layout, value: suggestions.map(\.id))
+        .animation(Motion.reduced(Motion.layout, reduceMotion), value: starters)
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: workingTasks.first)
         .animation(Motion.layout, value: commands.map(\.id))
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: openConversation?.conversation)
