@@ -1,12 +1,12 @@
 import type { GrantedAgent } from '@shared/mac-role'
 
-export type Level = 'Can chat' | 'Can work'
+export type Level = 'Can ask' | 'Can work'
 
 /** The two sharing levels: guest asks and gets answers; member also runs tools and code on the owner's computer. */
 export const levelLabel = (role: GrantedAgent['role'] | null | undefined): Level | null =>
-  role === 'member' ? 'Can work' : role === 'guest' ? 'Can chat' : null
+  role === 'member' ? 'Can work' : role === 'guest' ? 'Can ask' : null
 
-export const LEVELS_EXPLAINED = "Can chat: ask and get answers. Can work: also runs tools and code on the owner's computer."
+export const LEVELS_EXPLAINED = "Can ask: answers questions, changes nothing. Can work: makes things for you on the owner's Mac."
 
 export interface SharedAgentRow {
   key: string
