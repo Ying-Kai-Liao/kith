@@ -1,10 +1,11 @@
 # Screenshots of the redesigned screens, uploaded as artifacts (screens-ios, screens-desktop).
+# The iOS shots are built once (ios-build) and taken in 3 parallel shards (ios), then merged into screens-ios.
 # Separate from apps.yml/ci.yml on purpose: never a required check, so it cannot block a merge.
 #
 # Adding a screen to the iOS shots:
 #   1. In apps/ios/App/KithApp.swift, add a case to the `-kithDemoScreens` switch (next to the
 #      -kithTokenGallery overlays); the demo account is apps/ios/Kit/Sources/KithUI/Store/DemoAccount.swift.
-#   2. In apps/ios/tools/screens.sh, add one line to `modes`: "demo-<name>|-kithDemoScreens <name>".
+#   2. In apps/ios/tools/screens.sh, add one line to `modes`: "demo-<name>|-kithDemoScreens <name>" (shards pick modes by index, nothing else to do).
 #   3. Optionally map its file to a mock in `mock_for` in scripts/screens-summary.sh.
 # Run it by hand against any branch: gh workflow run screens.yml -f ref=<branch>
 name: Screens
@@ -33,9 +34,11 @@ permissions:
   contents: read
 
 jobs:
-  ios:
+  # Measured (runs 47065595342..47148750469): build 4-8 min, boot 1-2 min, ~158 shots at 7-17 s each = 21-36 min
+  # in one job, which hit the old 45 min cap. Build once, shoot in 3 shards of ~10-12 min.
+  ios-build:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,15 +58,66 @@ jobs:
           -derivedDataPath build/dd
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
+      # tar keeps symlinks and permissions that upload-artifact would drop.
+      - name: Pack the app
+        run: tar -C build/dd -cf ios-app.tar Build/Products/DevDebug-iphonesimulator
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-app
+          path: ios-app.tar
+          retention-days: 1
+          overwrite: true
+
+  ios:
+    needs: ios-build
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-app
+      - name: Unpack the app
+        run: mkdir -p build/dd && tar -C build/dd -xf ios-app.tar
       - name: Screenshots
-        run: bash apps/ios/tools/screens.sh build/dd screens
+        run: bash apps/ios/tools/screens.sh build/dd screens ${{ matrix.shard }} 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens-ios
+          name: screens-ios-${{ matrix.shard }}
           path: screens/*.png
           retention-days: 14
           if-no-files-found: warn
+          overwrite: true
+
+  ios-merge:
+    needs: ios
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/upload-artifact/merge@v4
+        with:
+          name: screens-ios
+          pattern: screens-ios-*
+          # Keep the shard artifacts: a re-run of one shard re-runs this merge and must still see all three.
+          delete-merged: false
+          overwrite: true
+          retention-days: 14
+          separate-directories: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: screens-ios
+          path: screens
       - name: Summary
         if: always() && github.event_name == 'pull_request'
         run: bash scripts/screens-summary.sh ios screens >> "$GITHUB_STEP_SUMMARY"
