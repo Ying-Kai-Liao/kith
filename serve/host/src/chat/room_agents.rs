@@ -24,6 +24,14 @@ pub fn added_by(store: &Store, room: &str, bot: &str) -> Option<String> {
     store.kv_get(&key(room, bot))
 }
 
+/// The member list of `room` went from `old` to `new` by any path (the owner's edit included): the mark of every agent that
+/// left it goes, so an agent the owner puts back later is not shown as one a person added, nor theirs to take back.
+pub fn forget_removed(store: &Store, room: &str, old: &[String], new: &[String]) {
+    for bot in old.iter().filter(|b| !new.contains(b)) {
+        let _ = store.kv_delete(&key(room, bot));
+    }
+}
+
 /// The owner's own bot of `agent`: the one a room lists it by.
 fn bot_of(hub: &Hub, agent: &str) -> Option<String> {
     hub.store
