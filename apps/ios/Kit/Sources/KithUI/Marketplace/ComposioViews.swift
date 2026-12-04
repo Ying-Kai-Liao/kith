@@ -43,46 +43,16 @@ struct ComposioAgentFace: View {
     }
 }
 
-/// One line of text that never ends in an ellipsis: the whole sentence if it fits the width, else the most words that
-/// do (cut at a word boundary, a dangling "and" or "for" dropped with it).
-struct FittedLine: View {
-    let text: String
-
-    private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your", "as", "on"]
-
-    private var candidates: [String] {
-        let words = text.split(separator: " ").map(String.init)
-        guard words.count > 1 else { return [text] }
-        var out = [text]
-        for n in stride(from: words.count - 1, through: 1, by: -1) {
-            guard let last = words[n - 1].last, !Self.dangling.contains(words[n - 1].lowercased()) else { continue }
-            var line = words.prefix(n).joined(separator: " ")
-            if ",;:-".contains(last) { line.removeLast() }
-            out.append(line)
-        }
-        return out
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            ForEach(candidates, id: \.self) { line in
-                Text(line).font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: Catalogue rows
 
-/// "Apps through Composio", the last row of the Connectors section; opens the Apps page.
+/// "Composio apps", the last row of the Connectors section; opens the Apps page.
 struct ComposioEntryRow: View {
     let catalog: ComposioCatalog
     let open: () -> Void
 
     var body: some View {
-        PageRow(title: "Apps through Composio",
-                subtitle: catalog.status != nil && !catalog.configured ? "Needs a Composio key" : "Gmail, Slack, Google Calendar and 1,000 more",
+        PageRow(title: "Composio apps",
+                subtitle: catalog.status != nil && !catalog.configured ? "Needs a Composio key" : "Gmail, Slack and 1,000 more",
                 trailing: .chevron, open: open) {
             TileIcon(systemName: "square.grid.3x3")
         }
@@ -103,12 +73,13 @@ struct ComposioAppRow: View {
             Button { state == .notConnected ? connect(pick: true) : (catalog.sheet = .manage(app)) } label: {
                 HStack(spacing: 14) {
                     AppLogo(url: app.logo, name: app.name)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text(app.name).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                         if state == .signedOut {
                             Text("Signed out").font(.subheadline).foregroundStyle(Palette.warning).lineLimit(1)
                         } else {
-                            FittedLine(text: ComposioWords.firstSentence(app.description))
+                            let line = SubtitleRule.variants(app.description)
+                            SubtitleLine(text: line.text, shorter: line.shorter, whenNothingFits: .hide)
                         }
                     }
                 }

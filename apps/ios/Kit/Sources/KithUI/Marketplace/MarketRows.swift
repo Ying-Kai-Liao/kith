@@ -111,28 +111,3 @@ struct WebLink: View {
             .help(url.absoluteString)
     }
 }
-
-/// Catalogue text for a row's second line, cut to fit one line on a 393 pt phone without an ellipsis.
-enum MarketText {
-    private static let limit = 28
-    private static let dangling: Set<String> = ["and", "or", "for", "the", "of", "to", "in", "with", "a", "an", "your"]
-
-    /// The first sentence, shortened at a word boundary; a dangling "and" or "for" is dropped with it.
-    static func oneLine(_ text: String) -> String {
-        var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let end = line.range(of: ". ") { line = String(line[..<end.lowerBound]) }
-        line = line.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        guard line.count > limit else { return line }
-        var words: [String] = []
-        var length = 0
-        for word in line.split(separator: " ").map(String.init) {
-            let next = length + (words.isEmpty ? 0 : 1) + word.count
-            if next > limit { break }
-            words.append(word)
-            length = next
-        }
-        while words.count > 1, let last = words.last, dangling.contains(last.lowercased()) { words.removeLast() }
-        let joined = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ",;:- "))
-        return joined.isEmpty ? String(line.prefix(limit)) : joined
-    }
-}

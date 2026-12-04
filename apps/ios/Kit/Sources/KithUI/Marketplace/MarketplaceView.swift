@@ -104,6 +104,8 @@ public struct MarketplaceView: View {
             if DemoScreens.name == "installed" { route = .installedConnectors }
             // The catalogue page ends below the Connectors rows; this shows the Skills rows of the same load.
             if DemoScreens.name == "extensions-skills" { route = .skills }
+            // The Connectors page ends on the "Composio apps" row, so its whole title shows.
+            if DemoScreens.name == "extensions-connectors" { route = .connectors }
             // The Apps page of the Composio demo: connected, signed-out and plain rows, with more to load.
             if DemoScreens.name == "composio-apps" { route = .apps }
         }
@@ -231,16 +233,18 @@ public struct MarketplaceView: View {
     }
 
     private func connectorRow(_ c: MarketConnector) -> some View {
-        PageRow(title: c.title, subtitle: MarketText.oneLine(c.description ?? c.name),
-                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c })) {
+        let line = SubtitleRule.variants(c.description ?? c.name)
+        return PageRow(title: c.title, subtitle: line.text, shorter: line.shorter,
+                trailing: c.installed ? .done(label: "Added") : .pill("Add", action: { installing = c }), whenNothingFits: .hide) {
             ServiceLogo(website: c.website, name: c.title, registryName: c.name)
         }
     }
 
     private func skillRow(_ s: MarketSkill) -> some View {
         let added = s.installed || model.installedSkills.contains { $0.id == s.source.lowercased() }
-        return PageRow(title: s.name, subtitle: MarketText.oneLine(s.description),
-                       trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }),
+        let line = SubtitleRule.variants(s.description)
+        return PageRow(title: s.name, subtitle: line.text, shorter: line.shorter,
+                       trailing: busySkill == s.source ? .busy : added ? .done(label: "Added") : .pill("Add", action: { addSkill(s) }), whenNothingFits: .hide,
                        open: { viewingSkill = SkillRef(s, installed: added) }) {
             SkillGlyph()
         }

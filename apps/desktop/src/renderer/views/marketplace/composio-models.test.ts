@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  accountOf, appState, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, firstSentence, joinNames, moreApps, removeKeyMessage,
+  accountOf, appState, composioSlug, disconnectMessage, disconnectedButLeft, emptyApps, firstSentence, joinNames, moreApps, removeKeyMessage, subtitleCandidates,
 } from './composio-models.ts'
 
 const app = (slug: string) => ({ slug, name: slug })
@@ -60,4 +60,20 @@ test('paging appends the next page, keeps the cursor and drops repeats', () => {
   page = moreApps(page, [app('slack'), app('github')], null)
   assert.deepEqual(page.items.map((a) => a.slug), ['gmail', 'slack', 'github'])
   assert.equal(page.next, null)
+})
+
+test('subtitleCandidates: sentence, then a clause of two words or more, else nothing', () => {
+  assert.deepEqual(subtitleCandidates('Manage your boards, cards and lists. More.'), ['Manage your boards, cards and lists', 'Manage your boards'])
+  assert.deepEqual(subtitleCandidates('Events and invites (and more); free time'), ['Events and invites (and more); free time', 'Events and invites'])
+  assert.deepEqual(subtitleCandidates('Plan and track — across teams'), ['Plan and track — across teams', 'Plan and track'])
+  // A one-word clause is not a phrase.
+  assert.deepEqual(subtitleCandidates('Repos, issues and pull requests.'), ['Repos, issues and pull requests'])
+  assert.deepEqual(subtitleCandidates(null), [])
+  assert.deepEqual(subtitleCandidates('   '), [])
+})
+
+test('subtitleCandidates: "e.g.", "v1.2" and "1,000" do not break a phrase', () => {
+  assert.deepEqual(subtitleCandidates('Tools e.g. search and fetch. More.'), ['Tools e.g. search and fetch'])
+  assert.deepEqual(subtitleCandidates('v1.2 of the thing is great. More.'), ['v1.2 of the thing is great'])
+  assert.deepEqual(subtitleCandidates('Gmail and 1,000 more'), ['Gmail and 1,000 more'])
 })
