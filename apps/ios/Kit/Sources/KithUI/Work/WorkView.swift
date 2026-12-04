@@ -1,6 +1,20 @@
 import KithKit
 import SwiftUI
 
+/// The computers an owner also joined, for the Work that shows both.
+public struct JoinedWork {
+    let stores: [BotStore]
+    let owner: (BotStore) -> String
+    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void
+
+    public init(stores: [BotStore], owner: @escaping (BotStore) -> String,
+                onOpen: @escaping (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void) {
+        self.stores = stores
+        self.owner = owner
+        self.onOpen = onOpen
+    }
+}
+
 /// Where a header tap goes: the project's page ("" is "Not in a project").
 public struct WorkProjectRoute: Hashable {
     public var projectId: String
@@ -16,16 +30,20 @@ public struct WorkView: View {
     /// Opens an agent's chat (the project page's menu and links); nil where the screen has no chats to open.
     let onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)?
 
+    /// Computers she joined (not owns), when she has both: their topics follow her own Work, a section per owner.
+    let joined: JoinedWork?
+
     /// The asks of the computers Work reads from; the demo has no store, so no strip.
     private var askSources: [FeedAskSource] { WorkSource.askSources(sources) }
 
-    public init(sources: [WorkSource], onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
+    public init(sources: [WorkSource], joined: JoinedWork? = nil, onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
         self.sources = sources
+        self.joined = joined
         self.onOpenChat = onOpenChat
     }
 
-    public init(stores: [BotStore], onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
-        self.init(sources: stores.map { WorkSource(store: $0) }, onOpenChat: onOpenChat)
+    public init(stores: [BotStore], joined: JoinedWork? = nil, onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)? = nil) {
+        self.init(sources: stores.map { WorkSource(store: $0) }, joined: joined, onOpenChat: onOpenChat)
     }
 
     public var body: some View {
@@ -49,6 +67,7 @@ public struct WorkView: View {
             for store in owned { group.addTask { await store.load() } }
             for feed in feeds { group.addTask { await feed.loadAsks() } }
         }
+        if let joined { await MemberWorkView.load(joined.stores) }
     }
 
     private var phases: [WorkStore.Phase] { sources.map(\.work.phase) }
@@ -88,6 +107,9 @@ public struct WorkView: View {
                         }
                     }
                 }
+            }
+            if let joined {
+                MemberWorkSectionsView(sections: MemberWorkSectionsView.build(joined.stores, owner: joined.owner), stores: joined.stores, onOpen: joined.onOpen)
             }
             if let notShown {
                 Text("Not shown: \(notShown.smallChats) small chats")
