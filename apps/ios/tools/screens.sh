@@ -111,6 +111,7 @@ modes=(
   "demo-room-info|-kithDemoScreens room-info"
   "demo-call|-kithDemoScreens call"
   "demo-incoming-call|-kithDemoScreens incoming-call"
+  "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"
   "pairing-install|-kithDemoScreens pairing-install"
@@ -122,17 +123,86 @@ mine=0
 for i in "${!modes[@]}"; do [ $((i % shards)) -eq "$shard" ] && mine=$((mine + 1)); done
 echo "shard $shard of $shards: $mine of ${#modes[@]} modes"
 
-for appearance in light dark; do
-  xcrun simctl ui "$udid" appearance "$appearance"
-  for i in "${!modes[@]}"; do
-    [ $((i % shards)) -eq "$shard" ] || continue
-    mode="${modes[$i]}"
-    name="${mode%%|*}"
-    args="${mode#*|}"
+# A shot is blank when everything below the status bar is one colour: the app had not drawn yet (a blank was ~76 KB, a
+# real shot is 130 KB+). Big files are real; small ones are decoded (stdlib only) and checked pixel by pixel, so a genuinely
+# plain screen is not mistaken for a blank. Exit 0 = blank.
+is_blank() {
+  [ "$(stat -f %z "$1")" -ge 100000 ] && return 1
+  python3 - "$1" <<'PY'
+import struct, sys, zlib
+b = open(sys.argv[1], "rb").read()
+pos, idat, w, h = 8, b"", 0, 0
+while pos < len(b):
+    n, t = struct.unpack(">I4s", b[pos:pos + 8])
+    d = b[pos + 8:pos + 8 + n]
+    if t == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", d[:10])
+    elif t == b"IDAT":
+        idat += d
+    pos += 12 + n
+bpp = {2: 3, 6: 4}.get(ctype, 4) * (depth // 8)
+raw, stride, prev, rows = zlib.decompress(idat), w * bpp, bytearray(w * bpp), []
+for y in range(h):
+    f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+    if f == 0:
+        pass
+    elif f == 2:
+        line = bytearray((line[i] + prev[i]) & 255 for i in range(stride))
+    else:
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            c = prev[i - bpp] if i >= bpp else 0
+            if f == 1: p = a
+            elif f == 3: p = (a + prev[i]) >> 1
+            else:
+                pa, pb, pc = abs(prev[i] - c), abs(a - c), abs(a + prev[i] - 2 * c)
+                p = a if pa <= pb and pa <= pc else prev[i] if pb <= pc else c
+            line[i] = (line[i] + p) & 255
+    rows.append(bytes(line))
+    prev = line
+body = rows[h // 8:]  # skips the status bar and the clock
+sys.exit(0 if len(set(body)) == 1 and len(set(body[0][i:i + bpp] for i in range(0, stride, bpp))) == 1 else 1)
+PY
+}
+
+failed=()
+shoot() { # name args appearance
+  local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
+  for attempt in 1 2 3; do
     xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
     xcrun simctl launch "$udid" "$bundle" $args >/dev/null
     sleep 5
-    xcrun simctl io "$udid" screenshot "$out/ios-$name-$appearance.png"
+    # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
+    # waiting before relaunching: the cause of the blanks was a capture before the first frame.
+    for waited in 0 1 2 3 4 5 6 7; do
+      xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
+      if [ -f "$file" ] && ! is_blank "$file"; then return 0; fi
+      sleep 3
+    done
+    echo "blank $name ($appearance), attempt $attempt: relaunching" >&2
+  done
+  rm -f "$file"
+  echo "::error::blank shot $name ($appearance) after 3 launches" >&2
+  failed+=("$name ($appearance)")
+}
+
+# Warm-up: the first launch of a cold simulator is the slowest; do it before anything is captured.
+xcrun simctl launch "$udid" "$bundle" >/dev/null || true
+sleep 8
+
+for appearance in light dark; do
+  xcrun simctl ui "$udid" appearance "$appearance"
+  # Let the switch settle: the first launch right after it can come up white.
+  sleep 3
+  for i in "${!modes[@]}"; do
+    [ $((i % shards)) -eq "$shard" ] || continue
+    mode="${modes[$i]}"
+    shoot "${mode%%|*}" "${mode#*|}" "$appearance"
   done
 done
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo "blank shots: ${failed[*]}" >&2
+  exit 1
+fi

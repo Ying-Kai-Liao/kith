@@ -68,6 +68,7 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # screens.sh retakes blank shots and exits non-zero naming any that stay blank; the upload below still runs (if: always()).
   ios:
     needs: ios-build
     runs-on: macos-26

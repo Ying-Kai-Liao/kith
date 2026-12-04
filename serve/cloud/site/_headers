@@ -1,3 +1,7 @@
+# Universal links: Apple fetches this with no redirect and wants JSON, though the file has no extension.
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600
 # Images and fonts of the home page (src/routes/landing.html). Give a changed file a new name: browsers keep these for 30 days.
 /img/*
   Cache-Control: public, max-age=2592000

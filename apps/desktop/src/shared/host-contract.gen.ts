@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085'
+export const CONTRACT_SHA256 = 'dd71058a71cd3a2a8813bdd9791de116c78c7add36ee72415b253ccf51b15c0b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -37,6 +37,18 @@ export const AgentSharedValues = ['none', 'ask', 'work'] as const
 export type AgentShared = (typeof AgentSharedValues)[number]
 /** How a consumer reads a AgentShared word: one this version doesn't know is 'none'. */
 export const decodeAgentShared = (raw: unknown): AgentShared => known(AgentSharedValues, raw, 'none')
+
+/** What a welcome row is: an agent, or the group room they landed in. */
+export const WelcomeKindValues = ['agent', 'group'] as const
+export type WelcomeKind = (typeof WelcomeKindValues)[number]
+/** How a consumer reads a WelcomeKind word: one this version doesn't know is 'agent'. */
+export const decodeWelcomeKind = (raw: unknown): WelcomeKind => known(WelcomeKindValues, raw, 'agent')
+
+/** What the person has of it, from their own grant: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least. */
+export const WelcomeLevelValues = ['ask', 'work'] as const
+export type WelcomeLevel = (typeof WelcomeLevelValues)[number]
+/** How a consumer reads a WelcomeLevel word: one this version doesn't know is 'ask'. */
+export const decodeWelcomeLevel = (raw: unknown): WelcomeLevel => known(WelcomeLevelValues, raw, 'ask')
 
 /** What an invited person is in an agent they hold: a member (the member preset) or a guest. One this version doesn't know is guest, the least. */
 export const AgentRoleValues = ['member', 'guest'] as const
@@ -273,6 +285,7 @@ export interface Bot {
   lastSummary?: string | null
   lastAt: number
   botGuest?: BotGuestRef | null
+  welcome?: Welcome | null
 }
 
 export interface BotAnswer {
@@ -641,6 +654,22 @@ export interface RoomPersonChange {
   changed: boolean
 }
 
+/** One row of a welcome card: an agent (its name, what they have of it, the agent's one-line description, empty when it has none) or the room itself (line names its agents). */
+export interface WelcomeItem {
+  kind: WelcomeKind
+  id: string
+  name: string
+  level: WelcomeLevel
+  line: string
+}
+
+/** What a person is told on landing in their chat with a shared agent or in a room: who shared it, one row per agent they can use (level from their own grant, never the agent's default) and starters, the owner's own words from the agent's package (at most 3 per agent, 60 characters each; a room shows the first two across its agents; an agent they can only ask contributes only questions; none when the package has none). Built on every call and never stored; never sent to the owner. The app shows it until the person's first message. */
+export interface Welcome {
+  ownerName?: string | null
+  items: WelcomeItem[]
+  starters: string[]
+}
+
 /** One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot. */
 export interface MyRoomAgent {
   id: string
@@ -664,6 +693,7 @@ export interface MyRoom {
   ownerName?: string | null
   stay: number
   members?: MyRoomMember[] | null
+  welcome?: Welcome | null
 }
 
 /** The group rooms a person is in right now. */
@@ -1767,6 +1797,8 @@ export interface Types {
   AgentRules: AgentRules
   CreatedInvite: CreatedInvite
   RoomPersonChange: RoomPersonChange
+  WelcomeItem: WelcomeItem
+  Welcome: Welcome
   MyRoomAgent: MyRoomAgent
   MyRoomMember: MyRoomMember
   MyRoom: MyRoom
@@ -2252,6 +2284,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotStatus: { values: BotStatusValues, unknown: 'idle' },
     Permission: { values: PermissionValues, unknown: 'unknown' },
     AgentShared: { values: AgentSharedValues, unknown: 'none' },
+    WelcomeKind: { values: WelcomeKindValues, unknown: 'agent' },
+    WelcomeLevel: { values: WelcomeLevelValues, unknown: 'ask' },
     AgentRole: { values: AgentRoleValues, unknown: 'guest' },
     HostPressure: { values: HostPressureValues, unknown: 'normal' },
     Device: { values: DeviceValues, unknown: 'desktop' },
@@ -2279,7 +2313,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     KithInfo: { fields: { info: 'KithCard?', fetchedAt: 'int', error: 'string?' }, mayOmit: ['error'] },
     WorkingLane: { fields: { chat: 'string', thread: 'string?' } },
     BotGuestRef: { fields: { botId: 'string', name: 'string', provider: 'BotProvider', ownerPerson: 'string?', ownerName: 'string?' } },
-    Bot: { fields: { id: 'string', kind: 'BotKind', members: '[string]', labels: '[string]?', name: 'string', description: 'string', avatarColor: 'string', avatarShape: 'string', avatarSource: 'string', backend: 'string', command: 'string?', cwd: 'string?', permission: 'Permission', model: 'string?', modelOptions: '{string}', fastMode: 'bool', pinned: 'bool', position: 'int', hidden: 'bool', notify: 'bool?', connectors: '[string]', skills: '[string]', computer: 'bool', sharedMemory: 'bool?', harnessMemory: 'bool?', rowShowsSummary: 'bool', autoName: 'bool', tasks: 'bool?', hqAgent: 'string?', builtin: 'bool?', needsKithAgent: 'bool?', project: 'string?', person: 'string?', createdAt: 'int', managedWorkspace: 'bool', folder: 'json?', memoryRev: 'int?', workingLanes: '[WorkingLane]', rev: 'int', deleted: 'bool', status: 'BotStatus', activity: 'string', startedAt: 'int?', workingChat: 'string?', workingThread: 'string?', fastModeSupport: 'string', fastModeIssue: 'string?', unread: 'int', lastMessage: 'string?', lastSummary: 'string?', lastAt: 'int', botGuest: 'BotGuestRef?' }, mayOmit: ['labels', 'command', 'cwd', 'folder', 'sharedMemory', 'memoryRev', 'tasks', 'hqAgent', 'builtin', 'needsKithAgent', 'project', 'person', 'botGuest'] },
+    Bot: { fields: { id: 'string', kind: 'BotKind', members: '[string]', labels: '[string]?', name: 'string', description: 'string', avatarColor: 'string', avatarShape: 'string', avatarSource: 'string', backend: 'string', command: 'string?', cwd: 'string?', permission: 'Permission', model: 'string?', modelOptions: '{string}', fastMode: 'bool', pinned: 'bool', position: 'int', hidden: 'bool', notify: 'bool?', connectors: '[string]', skills: '[string]', computer: 'bool', sharedMemory: 'bool?', harnessMemory: 'bool?', rowShowsSummary: 'bool', autoName: 'bool', tasks: 'bool?', hqAgent: 'string?', builtin: 'bool?', needsKithAgent: 'bool?', project: 'string?', person: 'string?', createdAt: 'int', managedWorkspace: 'bool', folder: 'json?', memoryRev: 'int?', workingLanes: '[WorkingLane]', rev: 'int', deleted: 'bool', status: 'BotStatus', activity: 'string', startedAt: 'int?', workingChat: 'string?', workingThread: 'string?', fastModeSupport: 'string', fastModeIssue: 'string?', unread: 'int', lastMessage: 'string?', lastSummary: 'string?', lastAt: 'int', botGuest: 'BotGuestRef?', welcome: 'Welcome?' }, mayOmit: ['labels', 'command', 'cwd', 'folder', 'sharedMemory', 'memoryRev', 'tasks', 'hqAgent', 'builtin', 'needsKithAgent', 'project', 'person', 'botGuest', 'welcome'] },
     BotAnswer: { fields: { bot: 'Bot' } },
     Entry: { fields: { id: 'string', seq: 'int', botId: 'string', threadId: 'string?', rev: 'int', kind: 'EntryKind', turn: 'int', data: 'json', createdAt: 'int', updatedAt: 'int', topicId: 'string?', aside: 'bool?' }, mayOmit: ['topicId', 'aside'] },
     Entries: { fields: { entries: '[Entry]', folder: 'json?', conversation: 'RoomConversation?' }, mayOmit: ['folder', 'conversation'] },
@@ -2328,9 +2362,11 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     AgentRules: { fields: { agent: 'string', rules: '[AgentRule]' } },
     CreatedInvite: { fields: { inviteId: 'string', link: 'string', appLink: 'string', kithLink: 'string', webLink: 'string?', pageLink: 'string?', expiresAt: 'int', personId: 'string' }, mayOmit: ['webLink', 'pageLink'] },
     RoomPersonChange: { fields: { gen: 'int', changed: 'bool' } },
+    WelcomeItem: { fields: { kind: 'WelcomeKind', id: 'string', name: 'string', level: 'WelcomeLevel', line: 'string' } },
+    Welcome: { fields: { ownerName: 'string?', items: '[WelcomeItem]', starters: '[string]' }, mayOmit: ['ownerName'] },
     MyRoomAgent: { fields: { id: 'string', name: 'string', addedBy: 'string?' }, mayOmit: ['addedBy'] },
     MyRoomMember: { fields: { name: 'string', owner: 'bool', you: 'bool' } },
-    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?' }, mayOmit: ['agentList', 'ownerName', 'members'] },
+    MyRoom: { fields: { id: 'string', name: 'string', agents: '[string]', agentList: '[MyRoomAgent]?', ownerName: 'string?', stay: 'int', members: '[MyRoomMember]?', welcome: 'Welcome?' }, mayOmit: ['agentList', 'ownerName', 'members', 'welcome'] },
     MyRooms: { fields: { rooms: '[MyRoom]' } },
     RoomAgentChange: { fields: { changed: 'bool' } },
     RoomInviteProposed: { fields: { proposed: 'bool', repeat: 'bool' } },

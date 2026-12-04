@@ -5,16 +5,22 @@ import type { Ctx } from "../api";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Static, so one CSP hash covers it; the ids reach it as data attributes, never interpolated into code. */
+/** Where "Get Kith" goes. TODO(main): set the real TestFlight public link now, the App Store page later. */
+export const GET_KITH_URL = "https://testflight.apple.com/join/TODO";
+
+/** Static, so one CSP hash covers it; the ids and store URL reach it as data attributes, never interpolated into code.
+ *  It never leaves the page by itself: kith:// opens only from the "Open in Kith" tap, because Safari shows an error
+ *  for it when the app is not installed. The token stays in the fragment: no request, cookie or log has it. */
 export const INVITE_SCRIPT = `(function(){
 var d=document.body.dataset;
 var t=new URLSearchParams(location.hash.slice(1)).get("t");
-var a=document.getElementById("open");
 if(!t||!/^[A-Za-z0-9_-]{8,512}$/.test(t)){document.getElementById("bad").hidden=false;return;}
-var u="kith://invite?c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);
-a.href=u;a.hidden=false;
-document.getElementById("note").hidden=false;
-location.href=u;
+document.getElementById("open").href="kith://invite?c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);
+document.getElementById("get").onclick=function(){
+var go=function(){location.href=d.store;};
+try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
+};
+document.getElementById("ok").hidden=false;
 })();`;
 
 const escapeHtml = (s: string) =>
@@ -39,8 +45,11 @@ main{position:relative;max-width:24rem;text-align:center;display:flex;flex-direc
 .brand img{width:32px;height:32px}
 h1{margin:0;font:800 clamp(30px,8vw,38px)/1.1 var(--display);letter-spacing:-.035em;text-wrap:balance}
 p{margin:0;color:var(--soft);text-wrap:pretty}
-a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;margin-top:6px;border-radius:24px;
+#ok{display:flex;flex-direction:column;align-items:center;gap:10px}
+a,button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;margin-top:6px;border-radius:24px;border:0;cursor:pointer;
   background:var(--btn);color:var(--btn-fg);font:600 16px var(--body);text-decoration:none}
+a.alt{background:none;color:var(--soft);min-height:40px;margin-top:0;font-weight:500}
+.quiet{font-size:14px;color:var(--muted)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .fine{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px;margin-top:8px}
 `;
@@ -58,13 +67,16 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Open in Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}</style></head>
-<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}"><div class="sky" aria-hidden="true"></div><main>
+<body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <h1>You're invited to Kith</h1>
 <p>Someone invited you to talk to an agent of theirs. An agent is a helper that runs on their Mac, and Kith is the app where you talk to it.</p>
-<a id="open" hidden>Open in Kith</a>
+<div id="ok" hidden>
+<button id="get" type="button">Get Kith</button>
+<p class="quiet">Then tap the link in Messages again</p>
+<a id="open" class="alt">Open in Kith</a>
+</div>
 <p id="bad" hidden>This invite link is incomplete. Ask for a new one.</p>
-<p id="note" hidden>Don't have Kith yet? Ask the person who invited you how to get it.</p>
 <noscript><p>Open this link in a browser with JavaScript on.</p></noscript>
 <p class="fine">The link works for 24 hours and for one person. Keep it to yourself until you have used it.</p>
 </main><script>${INVITE_SCRIPT}</script></body></html>`;

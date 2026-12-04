@@ -162,6 +162,8 @@ struct InviteJoinView: View {
         .background(Palette.background)
         .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Join a computer") }
         .task { model.start() }
+        .notificationsPrePrompt(ready: state.step == .done, owner: name,
+                                agent: model.preview.preview?.items.first?.name ?? "An agent")
     }
 
     /// Opens the first thing they were invited to when the computer has a bot that matches it; else the bot list.

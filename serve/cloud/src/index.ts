@@ -101,6 +101,7 @@ const handlers: Handlers = {
   hostRevokePerson: api.hostRevokePerson,
   hostUnrevokePerson: api.hostUnrevokePerson,
   acceptInvite: api.acceptInvite,
+  invitePreview: api.invitePreview,
   listContacts: api.listContacts,
   sendPersonChat: api.sendPersonChat,
   pcInbox: api.pcInbox,

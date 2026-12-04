@@ -474,3 +474,53 @@ describe("revoking a person on every computer of the owner (R6, R7)", () => {
     expect((await unrevoke(loose, friend.userId)).status).toBe(403);
   });
 });
+
+describe("invite preview", () => {
+  const b64 = (n: number) => Buffer.from(ref.random(n)).toString("base64");
+  const sealed = (ctBytes = 100) => ({ nonce: b64(12), ct: b64(ctBytes) });
+  const post = (host: TestHost, inviteId: string, preview: unknown, ttl = 3600_000) =>
+    call("POST", "/v1/host/invites", { key: host.sign, body: { inviteId, tokenHash: hex(sha256(ref.enc.encode(inviteId))), expiresAt: Date.now() + ttl, preview } });
+  const peek = (host: TestHost, inviteId: string) => call("GET", `/v1/invites/${host.cid}/${inviteId}/preview`);
+
+  it("stores a sealed preview and serves it without a session, and nothing else", async () => {
+    const { host } = await setup();
+    const p = sealed();
+    expect((await post(host, "inv_a", p)).status).toBe(200);
+    expect(await peek(host, "inv_a")).toEqual({ status: 200, body: { state: "live", preview: p } });
+    // A re-post keeps the first preview.
+    expect((await post(host, "inv_a", sealed())).status).toBe(200);
+    expect((await peek(host, "inv_a")).body.preview).toEqual(p);
+  });
+
+  it("answers null for an invite without a preview, and 404 for an unknown or mismatched one", async () => {
+    const { host, inviteId } = await setup();
+    expect((await peek(host, inviteId)).body).toEqual({ state: "live", preview: null });
+    expect((await peek(host, "inv_nope")).status).toBe(404);
+    const other = await newHost();
+    expect((await call("GET", `/v1/invites/${other.cid}/${inviteId}/preview`)).status).toBe(404);
+  });
+
+  it("refuses a preview over 4 KB or malformed, and keeps the invite out", async () => {
+    const { host } = await setup();
+    expect((await post(host, "inv_ok", sealed(4096))).status).toBe(200);
+    expect((await post(host, "inv_big", sealed(4097))).status).toBe(413);
+    expect((await post(host, "inv_nonce", { nonce: b64(8), ct: b64(100) })).status).toBe(400);
+    expect((await post(host, "inv_junk", { nonce: b64(12), ct: "not base64!" })).status).toBe(400);
+    expect((await post(host, "inv_str", "x")).status).toBe(400);
+    expect((await peek(host, "inv_big")).status).toBe(404);
+  });
+
+  it("maps live, used, cancelled and expired", async () => {
+    const { host } = await setup();
+    const used = await invite(host);
+    expect((await accept(await newUser("friend"), used.inviteId, used.token)).status).toBe(200);
+    expect((await peek(host, used.inviteId)).body.state).toBe("used");
+    const gone = await invite(host);
+    await call("POST", `/v1/host/invites/${gone.inviteId}/revoke`, { key: host.sign, body: {} });
+    expect((await peek(host, gone.inviteId)).body.state).toBe("cancelled");
+    const short = await invite(host, { ttl: 1000 });
+    expect((await peek(host, short.inviteId)).body.state).toBe("live");
+    await new Promise((r) => setTimeout(r, 1100));
+    expect((await peek(host, short.inviteId)).body.state).toBe("expired");
+  });
+});

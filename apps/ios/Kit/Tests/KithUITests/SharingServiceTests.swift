@@ -16,7 +16,7 @@ import Testing
         let p = HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member], everyoneAgents: ["coder": .guest, "ada": .guest],
                            projects: ["Launch"], joined: true)
         let shares = SharingMap.shares(of: p)
-        #expect(shares.map(\.chip) == ["ada · can work", "coder · everyone can chat", "Launch"])
+        #expect(shares.map(\.chip) == ["ada · can work", "coder · everyone can ask", "Launch"])
         #expect(shares.map(\.editable) == [true, false, true])
         #expect(shares[2].level == nil)
     }
@@ -88,7 +88,7 @@ private let sam = HostPerson(personId: "sam", name: "Sam", agents: ["ada": .gues
     @Test func listsPeopleWithTheirSharesAndRooms() async {
         let (s, _) = await service()
         #expect(s.persons.map(\.id) == ["sam"])
-        #expect(s.persons[0].shares.map(\.chip) == ["ada · can chat", "remy · can work", "coder · everyone can chat", "Launch"])
+        #expect(s.persons[0].shares.map(\.chip) == ["ada · can ask", "remy · can work", "coder · everyone can ask", "Launch"])
         #expect(s.rooms == ["Launch"])
         #expect(s.agents == ["ada", "remy"])
         #expect(s.summary == "Shared with 1 person")
