@@ -8,6 +8,8 @@ struct InvitePreviewView: View {
     let model: InvitePreviewModel
     /// Already signed in: one "Join" button instead of the sign-in buttons.
     let signedIn: Bool
+    /// The demo shots force the Apple state; a real device asks the account.
+    var showsApple: Bool?
     let join: () -> Void
 
     @State private var others = false
@@ -19,26 +21,24 @@ struct InvitePreviewView: View {
                 case .loading:
                     placeholder
                 case .loaded(let preview):
-                    hero(preview.items)
+                    InviteHero(items: preview.items)
                     Text(preview.isMinimal ? "You're invited" : "\(Self.owner(of: preview)) invited you")
                         .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
                     if let note = preview.note, !note.isEmpty {
-                        Text(note).font(.subheadline).foregroundStyle(Palette.text)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                        noteBubble(note, owner: preview.isMinimal ? nil : Self.owner(of: preview))
                     }
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(preview.items) { InvitePreviewRow(item: $0) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    actions(owner: preview.isMinimal ? nil : Self.owner(of: preview))
+                    Text(InviteJoin.trustLine(owner: preview.isMinimal ? "the person who invited you" : Self.owner(of: preview)))
+                        .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
                 case .generic:
-                    hero([])
+                    InviteHero(items: [])
                     Text("You're invited")
                         .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
-                    actions(owner: nil)
                 case .problem(let problem):
-                    hero([])
+                    InviteHero(items: [])
                     Text(Self.words(for: problem))
                         .font(.title3.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
                     if problem == .network {
@@ -53,7 +53,26 @@ struct InvitePreviewView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.background)
+        // The buttons stay in reach while the rows scroll above them.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            switch model.phase {
+            case .loaded(let preview): actions(owner: preview.isMinimal ? nil : Self.owner(of: preview))
+            case .generic: actions(owner: nil)
+            case .loading, .problem: EmptyView()
+            }
+        }
         .task { await model.load() }
+    }
+
+    /// The owner's note: their face at the bottom left, the bubble's corner next to it squared off.
+    private func noteBubble(_ note: String, owner: String?) -> some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if let owner { PersonFace(name: owner, id: owner, size: 24) }
+            Text(note).font(.subheadline).foregroundStyle(Palette.text)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Palette.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 5, bottomTrailingRadius: 18, topTrailingRadius: 18))
+            Spacer(minLength: 0)
+        }
     }
 
     /// The sign-in buttons and the line on what the owner sees; "Join" when the person is already signed in.
@@ -62,30 +81,14 @@ struct InvitePreviewView: View {
             if signedIn {
                 Button("Join", action: join).buttonStyle(.primary)
             } else {
-                InviteSignIn(others: $others)
+                InviteSignIn(others: $others, showsApple: showsApple)
             }
             Text("\(owner ?? "The person who invited you") sees your name and email. Kith never sees your password.")
                 .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
         }
-        .padding(.top, 4)
-    }
-
-    /// The invited things as overlapping faces.
-    private func hero(_ items: [InvitePreviewItem]) -> some View {
-        HStack(spacing: -10) {
-            if items.isEmpty {
-                Image(systemName: "envelope.open.fill").font(.system(size: 30)).foregroundStyle(Palette.secondary)
-            }
-            ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { _, item in
-                Text(String(item.name.prefix(1)).uppercased())
-                    .font(.headline).foregroundStyle(Palette.text)
-                    .frame(width: 52, height: 52)
-                    .background(Palette.surface, in: Circle())
-                    .overlay(Circle().stroke(Palette.background, lineWidth: 3))
-            }
-        }
-        .padding(.top, 16)
-        .accessibilityHidden(true)
+        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Palette.background)
     }
 
     /// The owner's name; never the computer's.
@@ -123,11 +126,14 @@ struct InvitePreviewView: View {
 /// The buttons are the app's own sign-in buttons: the sheet moves on by itself when the account is signed in.
 private struct InviteSignIn: View {
     @Binding var others: Bool
+    let showsApple: Bool?
     @Environment(AccountSession.self) private var account
+
+    private var offersApple: Bool { showsApple ?? account.showsAppleSignIn }
 
     var body: some View {
         VStack(spacing: 10) {
-            if account.showsAppleSignIn {
+            if offersApple {
                 Button { Task { await account.signIn(provider: .apple) } } label: {
                     ZStack {
                         HStack(spacing: 10) {
@@ -147,7 +153,7 @@ private struct InviteSignIn: View {
                         .font(.subheadline).foregroundStyle(Palette.secondary)
                 }
             }
-            if others || !account.showsAppleSignIn {
+            if others || !offersApple {
                 GoogleSignInButton()
                 GitHubSignInButton()
             }
@@ -161,12 +167,15 @@ struct InvitePreviewRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: item.kind == .agent ? "sparkles" : "person.2.fill")
-                .frame(width: 28).foregroundStyle(Palette.secondary)
+            PersonChatAgentFace(agent: item.id, name: item.name, size: 34, isGroup: item.kind == .room)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(item.name).font(.body.weight(.medium)).foregroundStyle(Palette.text)
-                    Text(tag).font(.caption).foregroundStyle(Palette.secondary)
+                    if item.kind == .room {
+                        InviteChip("Group", outlined: true)
+                    } else if let level = item.level {
+                        InviteChip(level.label)
+                    }
                 }
                 Text(item.suitableFor).font(.subheadline).foregroundStyle(Palette.secondary)
             }
@@ -174,8 +183,32 @@ struct InvitePreviewRow: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var tag: String {
-        item.kind == .room ? "Group" : item.level?.label ?? ""
+/// The invited things as overlapping faces: the first two agents (84 and 60 pt at full size), a group's plain face when
+/// there is no agent. `scale` shrinks it for the wait screen.
+struct InviteHero: View {
+    let items: [InvitePreviewItem]
+    var scale: CGFloat = 1
+
+    private var faces: [InvitePreviewItem] {
+        let agents = items.filter { $0.kind == .agent }
+        return Array((agents.isEmpty ? items : agents).prefix(2))
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: -14 * scale) {
+            if faces.isEmpty {
+                Image(systemName: "envelope.open.fill").font(.system(size: 30)).foregroundStyle(Palette.secondary)
+            }
+            ForEach(Array(faces.enumerated()), id: \.offset) { index, item in
+                PersonChatAgentFace(agent: item.id, name: item.name, size: (index == 0 ? 84 : 60) * scale, isGroup: item.kind == .room)
+                    .padding(3 * scale)
+                    .background(Palette.background, in: Circle())
+                    .zIndex(index == 0 ? 1 : 0)
+            }
+        }
+        .padding(.top, 16)
+        .accessibilityHidden(true)
     }
 }

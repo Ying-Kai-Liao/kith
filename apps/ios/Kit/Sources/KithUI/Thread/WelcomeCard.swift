@@ -15,11 +15,16 @@ enum WelcomeLogic {
 
     /// The meaning line under a level's tag.
     static func meaning(_ level: HostContract.WelcomeLevel, owner: String?) -> String {
-        level == .work ? "Makes things for you here, on \(owner.map { "\($0)'s" } ?? "their") Mac" : "Answers questions, changes nothing"
+        level == .work ? "Makes things for you, on \(owner.map { "\($0)'s" } ?? "their") Mac" : "Answers questions, changes nothing"
     }
 
-    /// The extra line of a 1:1 card for Can ask.
-    static func asksOwner(owner: String?) -> String { "Asking it to make something asks \(owner ?? "the owner")." }
+    /// A 1:1 card's one paragraph after the level tag.
+    static func body(_ level: HostContract.WelcomeLevel, owner: String?) -> String {
+        let name = owner ?? "the owner"
+        return level == .work
+            ? "It runs on \(owner.map { "\($0)'s" } ?? "their") Mac; \(name) is asked first for anything new."
+            : "Answers questions here and changes nothing. Asking it to make something asks \(name)."
+    }
 
     /// The chips show until the person's own first message in the chat; none when the host sent none.
     static func showsStarters(_ starters: [String], sent: Bool) -> Bool {
@@ -42,16 +47,14 @@ struct WelcomeCard: View {
     private var agents: [HostContract.WelcomeItem] { welcome.items.filter { $0.kind == .agent } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                if let owner { PersonFace(name: owner, id: owner, size: 28) }
-                Text(WelcomeLogic.header(owner: owner, items: welcome.items)).kithText(.agentName).foregroundStyle(Palette.ink)
+                if let owner { PersonFace(name: owner, id: owner, size: 22) }
+                Text(WelcomeLogic.header(owner: owner, items: welcome.items)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(14)
             if isRoom {
                 ForEach(agents, id: \.id) { item in
-                    Divider().padding(.leading, 14)
                     Button { open(item) } label: {
                         HStack(spacing: 10) {
                             PersonChatAgentFace(agent: item.id, name: item.name, size: 30)
@@ -61,28 +64,23 @@ struct WelcomeCard: View {
                                     levelTag(item.level)
                                 }
                                 Text(WelcomeLogic.meaning(item.level, owner: owner)).kithText(.secondary).foregroundStyle(Palette.muted)
+                                    .lineLimit(1).minimumScaleFactor(0.9)
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             } else if let item = agents.first {
-                Divider().padding(.leading, 14)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        levelTag(item.level)
-                        Text(WelcomeLogic.meaning(item.level, owner: owner)).kithText(.secondary).foregroundStyle(Palette.muted)
-                    }
-                    if item.level == .ask {
-                        Text(WelcomeLogic.asksOwner(owner: owner)).kithText(.secondary).foregroundStyle(Palette.muted)
-                    }
+                    levelTag(item.level)
+                    Text(WelcomeLogic.body(item.level, owner: owner)).kithText(.secondary).foregroundStyle(Palette.muted)
                 }
-                .padding(14)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -102,7 +100,7 @@ struct StarterChips: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(starters, id: \.self) { text in
                     Button { send(text) } label: {
                         Text(text).kithText(.secondary).foregroundStyle(Palette.ink)
