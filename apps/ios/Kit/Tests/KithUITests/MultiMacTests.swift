@@ -207,7 +207,7 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
     #expect(Set(twins.map(\.title)).count == twins.count)
 }
 
-@Test func anEscapeCardShowsTheHostsOptionNamesAndTheAskerWaitsOnTheFolder() {
+@MainActor @Test func anEscapeCardShowsTheHostsOptionNamesAndTheAskerWaitsOnTheFolder() {
     var entry = card("e1", chat: "c")
     entry.data.options = [
         PermissionOption(optionId: "task", name: "For this task", kind: "allow_once"),
