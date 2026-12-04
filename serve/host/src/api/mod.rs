@@ -93,6 +93,7 @@ mod revoke_tests;
 #[cfg(test)]
 pub(crate) mod rig;
 pub mod roles;
+pub mod welcome;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 mod member_reads;
 #[cfg(test)]
@@ -120,6 +121,8 @@ mod room_people;
 mod room_people_tests;
 #[cfg(test)]
 mod room_pointer_tests;
+#[cfg(test)]
+mod welcome_tests;
 // Unix-only until W22b: built on the Unix-only Keychain stand-in (kith_kernel::secrets, split in W22a).
 #[cfg(test)]
 #[cfg(unix)]

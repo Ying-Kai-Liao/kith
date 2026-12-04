@@ -29,6 +29,16 @@
       "unknown": "none",
       "names": { "none": "notShared" }
     },
+    "WelcomeKind": {
+      "doc": "What a welcome row is: an agent, or the group room they landed in.",
+      "values": ["agent", "group"],
+      "unknown": "agent"
+    },
+    "WelcomeLevel": {
+      "doc": "What the person has of it, from their own grant: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.",
+      "values": ["ask", "work"],
+      "unknown": "ask"
+    },
     "AgentRole": {
       "doc": "What an invited person is in an agent they hold: a member (the member preset) or a guest. One this version doesn't know is guest, the least.",
       "values": ["member", "guest"],
@@ -237,9 +247,10 @@
         "lastMessage": "string?",
         "lastSummary": "string?",
         "lastAt": "int",
-        "botGuest": "BotGuestRef?"
+        "botGuest": "BotGuestRef?",
+        "welcome": "Welcome?"
       },
-      "mayOmit": ["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest"]
+      "mayOmit": ["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"]
     },
     "BotAnswer": { "fields": { "bot": "Bot" } },
 
@@ -507,6 +518,15 @@
       "doc": "What adding or taking out a room's person did: the room's gen after it, and whether anything changed (a repeat changes nothing and takes no new gen).",
       "fields": { "gen": "int", "changed": "bool" }
     },
+    "WelcomeItem": {
+      "doc": "One row of a welcome card: an agent (its name, what they have of it, the agent's one-line description, empty when it has none) or the room itself (line names its agents).",
+      "fields": { "kind": "WelcomeKind", "id": "string", "name": "string", "level": "WelcomeLevel", "line": "string" }
+    },
+    "Welcome": {
+      "doc": "What a person is told on landing in their chat with a shared agent or in a room: who shared it, one row per agent they can use (level from their own grant, never the agent's default) and starters, the owner's own words from the agent's package (at most 3 per agent, 60 characters each; a room shows the first two across its agents; an agent they can only ask contributes only questions; none when the package has none). Built on every call and never stored; never sent to the owner. The app shows it until the person's first message.",
+      "fields": { "ownerName": "string?", "items": "[WelcomeItem]", "starters": "[string]" },
+      "mayOmit": ["ownerName"]
+    },
     "MyRoomAgent": {
       "doc": "One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is \"you\" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.",
       "fields": { "id": "string", "name": "string", "addedBy": "string?" },
@@ -518,8 +538,8 @@
     },
     "MyRoom": {
       "doc": "A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says \"the owner\"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).",
-      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?" },
-      "mayOmit": ["agentList", "ownerName", "members"]
+      "fields": { "id": "string", "name": "string", "agents": "[string]", "agentList": "[MyRoomAgent]?", "ownerName": "string?", "stay": "int", "members": "[MyRoomMember]?", "welcome": "Welcome?" },
+      "mayOmit": ["agentList", "ownerName", "members", "welcome"]
     },
     "MyRooms": {
       "doc": "The group rooms a person is in right now.",

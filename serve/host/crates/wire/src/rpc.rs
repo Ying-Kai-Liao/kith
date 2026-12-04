@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085";
+pub const CONTRACT_SHA256: &str = "dd71058a71cd3a2a8813bdd9791de116c78c7add36ee72415b253ccf51b15c0b";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -143,6 +143,46 @@ impl AgentShared {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotShared => "none",
+            Self::Ask => "ask",
+            Self::Work => "work",
+        }
+    }
+}
+
+/// What a welcome row is: an agent, or the group room they landed in.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WelcomeKind {
+    #[serde(rename = "group")]
+    Group,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "agent", other)]
+    Agent,
+}
+
+impl WelcomeKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Group => "group",
+        }
+    }
+}
+
+/// What the person has of it, from their own grant: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WelcomeLevel {
+    #[serde(rename = "work")]
+    Work,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "ask", other)]
+    Ask,
+}
+
+impl WelcomeLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::Ask => "ask",
             Self::Work => "work",
         }
@@ -775,6 +815,8 @@ pub struct Bot {
     pub last_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_guest: Option<BotGuestRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<Welcome>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -1306,6 +1348,27 @@ pub struct RoomPersonChange {
     pub changed: bool,
 }
 
+/// One row of a welcome card: an agent (its name, what they have of it, the agent's one-line description, empty when it has none) or the room itself (line names its agents).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WelcomeItem {
+    pub kind: WelcomeKind,
+    pub id: String,
+    pub name: String,
+    pub level: WelcomeLevel,
+    pub line: String,
+}
+
+/// What a person is told on landing in their chat with a shared agent or in a room: who shared it, one row per agent they can use (level from their own grant, never the agent's default) and starters, the owner's own words from the agent's package (at most 3 per agent, 60 characters each; a room shows the first two across its agents; an agent they can only ask contributes only questions; none when the package has none). Built on every call and never stored; never sent to the owner. The app shows it until the person's first message.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Welcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    pub items: Vec<WelcomeItem>,
+    pub starters: Vec<String>,
+}
+
 /// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1339,6 +1402,8 @@ pub struct MyRoom {
     pub stay: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<MyRoomMember>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<Welcome>,
 }
 
 /// The group rooms a person is in right now.
@@ -3013,6 +3078,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "BotStatus", values: &["idle", "working", "needsInput", "error"], unknown: "idle" },
         crate::check::EnumSchema { name: "Permission", values: &["default", "acceptEdits", "plan", "auto", "bypassPermissions"], unknown: "unknown" },
         crate::check::EnumSchema { name: "AgentShared", values: &["none", "ask", "work"], unknown: "none" },
+        crate::check::EnumSchema { name: "WelcomeKind", values: &["agent", "group"], unknown: "agent" },
+        crate::check::EnumSchema { name: "WelcomeLevel", values: &["ask", "work"], unknown: "ask" },
         crate::check::EnumSchema { name: "AgentRole", values: &["member", "guest"], unknown: "guest" },
         crate::check::EnumSchema { name: "HostPressure", values: &["normal", "warn", "critical"], unknown: "normal" },
         crate::check::EnumSchema { name: "Device", values: &["laptop", "macmini", "macstudio", "imac", "macpro", "desktop", "linux"], unknown: "desktop" },
@@ -3040,7 +3107,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "KithInfo", fields: &[("info", "KithCard?"), ("fetchedAt", "int"), ("error", "string?")], may_omit: &["error"] },
         crate::check::TypeSchema { name: "WorkingLane", fields: &[("chat", "string"), ("thread", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "BotGuestRef", fields: &[("botId", "string"), ("name", "string"), ("provider", "BotProvider"), ("ownerPerson", "string?"), ("ownerName", "string?")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?")], may_omit: &["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest"] },
+        crate::check::TypeSchema { name: "Bot", fields: &[("id", "string"), ("kind", "BotKind"), ("members", "[string]"), ("labels", "[string]?"), ("name", "string"), ("description", "string"), ("avatarColor", "string"), ("avatarShape", "string"), ("avatarSource", "string"), ("backend", "string"), ("command", "string?"), ("cwd", "string?"), ("permission", "Permission"), ("model", "string?"), ("modelOptions", "{string}"), ("fastMode", "bool"), ("pinned", "bool"), ("position", "int"), ("hidden", "bool"), ("notify", "bool?"), ("connectors", "[string]"), ("skills", "[string]"), ("computer", "bool"), ("sharedMemory", "bool?"), ("harnessMemory", "bool?"), ("rowShowsSummary", "bool"), ("autoName", "bool"), ("tasks", "bool?"), ("hqAgent", "string?"), ("builtin", "bool?"), ("needsKithAgent", "bool?"), ("project", "string?"), ("person", "string?"), ("createdAt", "int"), ("managedWorkspace", "bool"), ("folder", "json?"), ("memoryRev", "int?"), ("workingLanes", "[WorkingLane]"), ("rev", "int"), ("deleted", "bool"), ("status", "BotStatus"), ("activity", "string"), ("startedAt", "int?"), ("workingChat", "string?"), ("workingThread", "string?"), ("fastModeSupport", "string"), ("fastModeIssue", "string?"), ("unread", "int"), ("lastMessage", "string?"), ("lastSummary", "string?"), ("lastAt", "int"), ("botGuest", "BotGuestRef?"), ("welcome", "Welcome?")], may_omit: &["labels", "command", "cwd", "folder", "sharedMemory", "memoryRev", "tasks", "hqAgent", "builtin", "needsKithAgent", "project", "person", "botGuest", "welcome"] },
         crate::check::TypeSchema { name: "BotAnswer", fields: &[("bot", "Bot")], may_omit: &[] },
         crate::check::TypeSchema { name: "Entry", fields: &[("id", "string"), ("seq", "int"), ("botId", "string"), ("threadId", "string?"), ("rev", "int"), ("kind", "EntryKind"), ("turn", "int"), ("data", "json"), ("createdAt", "int"), ("updatedAt", "int"), ("topicId", "string?"), ("aside", "bool?")], may_omit: &["topicId", "aside"] },
         crate::check::TypeSchema { name: "Entries", fields: &[("entries", "[Entry]"), ("folder", "json?"), ("conversation", "RoomConversation?")], may_omit: &["folder", "conversation"] },
@@ -3089,9 +3156,11 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "AgentRules", fields: &[("agent", "string"), ("rules", "[AgentRule]")], may_omit: &[] },
         crate::check::TypeSchema { name: "CreatedInvite", fields: &[("inviteId", "string"), ("link", "string"), ("appLink", "string"), ("kithLink", "string"), ("webLink", "string?"), ("pageLink", "string?"), ("expiresAt", "int"), ("personId", "string")], may_omit: &["webLink", "pageLink"] },
         crate::check::TypeSchema { name: "RoomPersonChange", fields: &[("gen", "int"), ("changed", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "WelcomeItem", fields: &[("kind", "WelcomeKind"), ("id", "string"), ("name", "string"), ("level", "WelcomeLevel"), ("line", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "Welcome", fields: &[("ownerName", "string?"), ("items", "[WelcomeItem]"), ("starters", "[string]")], may_omit: &["ownerName"] },
         crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?")], may_omit: &["addedBy"] },
         crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?")], may_omit: &["agentList", "ownerName", "members"] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?"), ("welcome", "Welcome?")], may_omit: &["agentList", "ownerName", "members", "welcome"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },
@@ -3396,6 +3465,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "AgentRules" => serde_json::from_value::<AgentRules>(value).map(drop),
         "CreatedInvite" => serde_json::from_value::<CreatedInvite>(value).map(drop),
         "RoomPersonChange" => serde_json::from_value::<RoomPersonChange>(value).map(drop),
+        "WelcomeItem" => serde_json::from_value::<WelcomeItem>(value).map(drop),
+        "Welcome" => serde_json::from_value::<Welcome>(value).map(drop),
         "MyRoomAgent" => serde_json::from_value::<MyRoomAgent>(value).map(drop),
         "MyRoomMember" => serde_json::from_value::<MyRoomMember>(value).map(drop),
         "MyRoom" => serde_json::from_value::<MyRoom>(value).map(drop),
