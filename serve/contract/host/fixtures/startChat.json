@@ -3,7 +3,7 @@
   "type": "BotAnswer",
   "body": {
     "bot": {
-      "id": "07497f38-6372-45bb-a21f-d10d1cca365c",
+      "id": "7a4cc395-7990-4686-bf55-3ce2a8fec9b5",
       "kind": "agent",
       "members": [],
       "name": "house",
@@ -13,11 +13,10 @@
       "avatarSource": "auto",
       "backend": "claude",
       "lastSummary": null,
-      "lastAt": 1793638702255,
+      "lastAt": 1796379718229,
       "permission": "default",
       "model": null,
       "modelOptions": {},
-      "fastMode": false,
       "pinned": false,
       "position": 0,
       "hidden": false,
@@ -31,7 +30,7 @@
       "tasks": false,
       "hqAgent": "house",
       "person": "sam",
-      "createdAt": 1793638702255,
+      "createdAt": 1796379718229,
       "managedWorkspace": false,
       "lastMessage": null,
       "sharedMemory": false,
@@ -43,10 +42,23 @@
       "activity": "",
       "startedAt": null,
       "workingChat": null,
-      "fastModeSupport": "unknown",
+      "fastMode": false,
+      "fastModeSupport": "unsupported",
       "fastModeIssue": null,
       "workingThread": null,
-      "unread": 0
+      "unread": 0,
+      "welcome": {
+        "items": [
+          {
+            "kind": "agent",
+            "id": "house",
+            "name": "house",
+            "level": "work",
+            "line": ""
+          }
+        ],
+        "starters": []
+      }
     }
   }
 }
