@@ -52,8 +52,14 @@ public enum InviteJoin {
 
     /// The invitee's wait box shows this until the host proves the address by itself and the owner no longer compares digits.
     /// TODO(D2): a later package (the host's address proof) removes this line.
-    public static func waitCodeLine(owner: String, code: String) -> String {
-        "If \(owner) asks, your code is \(code.prefix(3)) \(code.suffix(3))"
+    public static func waitCodeLabel(owner: String) -> String { "If \(owner) asks, your code is" }
+
+    /// The six digits as two groups, shown on a line of their own under the label.
+    public static func waitCodeDigits(_ code: String) -> String { "\(code.prefix(3)) \(code.suffix(3))" }
+
+    /// Under the invite's rows: where the person's chats live, and the one reason to stop.
+    public static func trustLine(owner: String) -> String {
+        "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
     }
 
     /// Whether the join may start: signing in IS the accept, so it starts the moment the account is signed in, once.
