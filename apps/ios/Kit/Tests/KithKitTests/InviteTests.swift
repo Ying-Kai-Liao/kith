@@ -137,6 +137,27 @@ private final class ClaimStub: URLProtocol, @unchecked Sendable {
         ClaimStub.answer = (429, #"{"error":{"code":"rateLimited","message":"slow down"}}"#)
         await #expect(throws: CloudError.self) { try await cloud().claimInviteByEmail() }
     }
+
+    @Test func acceptingByAddressSendsByAddressAndNoToken() async throws {
+        ClaimStub.answer = (200, #"{"computerId":"comp_1","membershipId":"mem_1"}"#)
+        let accepted = try await cloud().acceptInviteByAddress(computerId: "comp_1", inviteId: "inv_1")
+        #expect(accepted.membershipId == "mem_1")
+        let req = try #require(ClaimStub.seen)
+        #expect(req.url?.path == "/v1/invites/inv_1/accept")
+        let stream = try #require(req.httpBodyStream)
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 512)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            data.append(buf, count: n)
+        }
+        let sent = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(sent["byAddress"] as? Bool == true)
+        #expect(sent["token"] == nil)
+    }
 }
 
 // MARK: - decoding
