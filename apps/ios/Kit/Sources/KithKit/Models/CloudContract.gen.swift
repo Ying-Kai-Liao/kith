@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "731d572162115449531903daee69890155d54b2caf0b2017807e02f0ee5a22fb"
+    public static let sha256 = "158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -1125,6 +1125,19 @@ public struct InviteAccepted: Codable, Hashable, Sendable {
     }
 }
 
+/// Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.
+public struct InviteClaimed: Codable, Hashable, Sendable {
+    public var computerId: String
+    public var inviteId: String
+    public var ownerName: String?
+
+    public init(computerId: String, inviteId: String, ownerName: String? = nil) {
+        self.computerId = computerId
+        self.inviteId = inviteId
+        self.ownerName = ownerName
+    }
+}
+
 public struct AcceptBotInvite: Codable, Hashable, Sendable {
     public var token: String
     public var name: String
@@ -1199,6 +1212,7 @@ public enum CloudPath {
     public static let hostPcAck = "v1/host/pc/ack"
     public static func hostSendPersonChat(_ contactId: String) -> String { "v1/host/contacts/\(contactId)/messages" }
     public static func acceptInvite(_ inviteId: String) -> String { "v1/invites/\(inviteId)/accept" }
+    public static let claimInviteByEmail = "v1/invites/claim"
     public static func invitePreview(_ computerId: String, _ inviteId: String) -> String { "v1/invites/\(computerId)/\(inviteId)/preview" }
     public static let hostCreateBotInvite = "v1/host/bot-invites"
     public static func hostRevokeBotInvite(_ inviteId: String) -> String { "v1/host/bot-invites/\(inviteId)/revoke" }
@@ -1362,6 +1376,7 @@ extension CloudContract {
         case "ContactChanged": _ = try d.decode(ContactChanged.self, from: data)
         case "AcceptInvite": _ = try d.decode(AcceptInvite.self, from: data)
         case "InviteAccepted": _ = try d.decode(InviteAccepted.self, from: data)
+        case "InviteClaimed": _ = try d.decode(InviteClaimed.self, from: data)
         case "AcceptBotInvite": _ = try d.decode(AcceptBotInvite.self, from: data)
         case "BotInviteAccepted": _ = try d.decode(BotInviteAccepted.self, from: data)
         default: return false

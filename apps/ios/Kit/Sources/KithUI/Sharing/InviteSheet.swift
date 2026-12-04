@@ -82,6 +82,11 @@ public struct InviteSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.done)
+                        TextField("Note (optional)", text: $model.note, axis: .vertical)
+                            .lineLimit(1...4)
+                            .onChange(of: model.note) { _, new in
+                                if new.count > InviteSheetModel.noteLimit { model.note = String(new.prefix(InviteSheetModel.noteLimit)) }
+                            }
                     }
                 }
             }
