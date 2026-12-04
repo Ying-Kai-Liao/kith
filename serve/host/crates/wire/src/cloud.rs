@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "44d4998e79d0a8bfb2b7ed460c600ea04ca693cbcc4eaef02298ceaa0fca0bd2";
+pub const CONTRACT_SHA256: &str = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -825,7 +825,7 @@ pub struct CreateInvite {
     pub preview: Option<InviteSealed>,
 }
 
-/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreview. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
+/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InviteSealed {
@@ -836,20 +836,20 @@ pub struct InviteSealed {
 /// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct InvitePreview {
+pub struct InvitePreviewContent {
     pub v: i64,
     pub owner_name: String,
     pub computer_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub expires_at: i64,
-    pub items: Vec<InvitePreviewItem>,
+    pub items: Vec<InvitePreviewLine>,
 }
 
 /// One thing the person is invited to: its name and a one-line description of what it does for them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct InvitePreviewItem {
+pub struct InvitePreviewLine {
     pub kind: InvitePreviewKind,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1390,8 +1390,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Decided" => serde_json::from_value::<Decided>(value).map(drop),
         "CreateInvite" => serde_json::from_value::<CreateInvite>(value).map(drop),
         "InviteSealed" => serde_json::from_value::<InviteSealed>(value).map(drop),
-        "InvitePreview" => serde_json::from_value::<InvitePreview>(value).map(drop),
-        "InvitePreviewItem" => serde_json::from_value::<InvitePreviewItem>(value).map(drop),
+        "InvitePreviewContent" => serde_json::from_value::<InvitePreviewContent>(value).map(drop),
+        "InvitePreviewLine" => serde_json::from_value::<InvitePreviewLine>(value).map(drop),
         "InvitePreviewAnswer" => serde_json::from_value::<InvitePreviewAnswer>(value).map(drop),
         "PersonRevoke" => serde_json::from_value::<PersonRevoke>(value).map(drop),
         "PersonRevoked" => serde_json::from_value::<PersonRevoked>(value).map(drop),

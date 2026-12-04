@@ -289,14 +289,14 @@
       "fields": { "inviteId": "string", "tokenHash": "string", "expiresAt": "int", "preview": "InviteSealed?" }
     },
     "InviteSealed": {
-      "doc": "An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = \"kith invite preview v1\") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = \"<computerId>/<inviteId>\" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreview. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.",
+      "doc": "An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = \"kith invite preview v1\") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = \"<computerId>/<inviteId>\" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.",
       "fields": { "nonce": "string", "ct": "string" }
     },
-    "InvitePreview": {
+    "InvitePreviewContent": {
       "doc": "The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.",
-      "fields": { "v": "int", "ownerName": "string", "computerName": "string", "note": "string?", "expiresAt": "int", "items": "[InvitePreviewItem]" }
+      "fields": { "v": "int", "ownerName": "string", "computerName": "string", "note": "string?", "expiresAt": "int", "items": "[InvitePreviewLine]" }
     },
-    "InvitePreviewItem": {
+    "InvitePreviewLine": {
       "doc": "One thing the person is invited to: its name and a one-line description of what it does for them.",
       "fields": { "kind": "InvitePreviewKind", "name": "string", "level": "InvitePreviewLevel?", "line": "string" }
     },

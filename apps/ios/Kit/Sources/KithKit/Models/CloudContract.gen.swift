@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "44d4998e79d0a8bfb2b7ed460c600ea04ca693cbcc4eaef02298ceaa0fca0bd2"
+    public static let sha256 = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -797,7 +797,7 @@ public struct CreateInvite: Codable, Hashable, Sendable {
     }
 }
 
-/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreview. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
+/// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
 public struct InviteSealed: Codable, Hashable, Sendable {
     public var nonce: String
     public var ct: String
@@ -809,15 +809,15 @@ public struct InviteSealed: Codable, Hashable, Sendable {
 }
 
 /// The plaintext inside an InviteSealed (never sent to the cloud as such; v is 1). expiresAt is epoch ms. note is the inviter's own words, if any.
-public struct InvitePreview: Codable, Hashable, Sendable {
+public struct InvitePreviewContent: Codable, Hashable, Sendable {
     public var v: Int64
     public var ownerName: String
     public var computerName: String
     public var note: String?
     public var expiresAt: Int64
-    public var items: [InvitePreviewItem]
+    public var items: [InvitePreviewLine]
 
-    public init(v: Int64, ownerName: String, computerName: String, note: String? = nil, expiresAt: Int64, items: [InvitePreviewItem]) {
+    public init(v: Int64, ownerName: String, computerName: String, note: String? = nil, expiresAt: Int64, items: [InvitePreviewLine]) {
         self.v = v
         self.ownerName = ownerName
         self.computerName = computerName
@@ -828,7 +828,7 @@ public struct InvitePreview: Codable, Hashable, Sendable {
 }
 
 /// One thing the person is invited to: its name and a one-line description of what it does for them.
-public struct InvitePreviewItem: Codable, Hashable, Sendable {
+public struct InvitePreviewLine: Codable, Hashable, Sendable {
     public var kind: InvitePreviewKind
     public var name: String
     public var level: InvitePreviewLevel?
@@ -1338,8 +1338,8 @@ extension CloudContract {
         case "Decided": _ = try d.decode(Decided.self, from: data)
         case "CreateInvite": _ = try d.decode(CreateInvite.self, from: data)
         case "InviteSealed": _ = try d.decode(InviteSealed.self, from: data)
-        case "InvitePreview": _ = try d.decode(InvitePreview.self, from: data)
-        case "InvitePreviewItem": _ = try d.decode(InvitePreviewItem.self, from: data)
+        case "InvitePreviewContent": _ = try d.decode(InvitePreviewContent.self, from: data)
+        case "InvitePreviewLine": _ = try d.decode(InvitePreviewLine.self, from: data)
         case "InvitePreviewAnswer": _ = try d.decode(InvitePreviewAnswer.self, from: data)
         case "PersonRevoke": _ = try d.decode(PersonRevoke.self, from: data)
         case "PersonRevoked": _ = try d.decode(PersonRevoked.self, from: data)
