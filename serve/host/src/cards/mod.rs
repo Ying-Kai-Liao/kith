@@ -477,6 +477,10 @@ fn show(
     if let Some(line) = waiting_line {
         data["waitingLine"] = line.into();
     }
+    if escape {
+        let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
+        data["barTitle"] = access::bar_title(card, &name.unwrap_or_else(|| card.person.clone())).into();
+    }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();
         data["personName"] = person_name.unwrap_or_else(|| who.person.clone()).into();
