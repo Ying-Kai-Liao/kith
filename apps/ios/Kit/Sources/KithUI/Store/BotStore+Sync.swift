@@ -47,13 +47,18 @@ extension BotStore {
         }
     }
 
-    /// An invited person's device shows the invite token first; until it does the computer refuses everything else,
-    /// the event stream included. The token stays in the Keychain, so a reconnect or a new pairing can do it again.
+    /// An invited person's device shows its invite first; until it does the computer refuses everything else, the event
+    /// stream included. The invite's token always goes (it stays in the Keychain so a reconnect or a new pairing can do
+    /// it again); a sign-in the computer can check goes beside it when there is one.
     func proveInviteIfNeeded(_ client: HostClient) async throws {
         guard let invite = inviteTokens?.stored(for: computer.id) else { return }
+        let idToken = await proofToken?()
         do {
-            try await client.proveInvite(inviteId: invite.inviteId, token: invite.token)
+            let answer = try await client.proveInvite(inviteId: invite.inviteId, token: invite.token, idToken: idToken)
+            if answer == .waiting { throw InviteWaitingOnOwner() }
         } catch {
+            // The owner hasn't answered: ask again on the next round of the loop.
+            if error is InviteWaitingOnOwner { throw error }
             // A device that already showed it is the normal case on every later connection.
             if InviteProof.isAlreadyProven(error) { return }
             // A computer that has no such call can't want the token.

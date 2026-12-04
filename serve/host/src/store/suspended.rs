@@ -22,7 +22,7 @@ pub use kith_wire::rpc::HandleRevoke;
 const DEVICE_COLS: &str =
     "key, name, platform, source, grant_id, scopes, lease_until, created_at, last_seen_at, person_id, proven";
 /// `contact_epoch` rides along so an undo gives the binding back under the epoch it was made (§4.1).
-const MEMBERSHIP_COLS: &str = "membership_id, user_id, person_id, invite_id, created_at, contact_epoch";
+const MEMBERSHIP_COLS: &str = "membership_id, user_id, person_id, invite_id, created_at, contact_epoch, seated_at";
 const INVITE_COLS: &str = "invite_id, person_id, token_hash, agents, created_at, expires_at, used_at, revoked_at";
 
 impl Store {
@@ -45,6 +45,8 @@ impl Store {
             )?;
         }
         tx.execute("DELETE FROM devices WHERE person_id = ?1", [person])?;
+        // A waiting device comes back unproven and asks again: nothing it was waiting on survives the revoke.
+        tx.execute("DELETE FROM invite_waits WHERE person_id = ?1", [person])?;
         let memberships = tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO suspended_memberships({MEMBERSHIP_COLS}) SELECT {MEMBERSHIP_COLS} FROM memberships WHERE person_id = ?1"

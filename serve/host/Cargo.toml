@@ -30,6 +30,8 @@ members = ["crates/memory", "crates/tts", "crates/wire", "crates/guest", "../../
 [dependencies]
 aes-gcm = "0.11.1"
 anyhow = "1.0.104"
+# Already in the tree through rustls; only RSA signature verification is used (the Clerk address proof).
+aws-lc-rs = { version = "1.18.1", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"

@@ -487,7 +487,8 @@ struct AccessBanners: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // A member's device shows its code too: in Code mode the computer's owner compares it before letting it in.
+            // The owner's own devices show the code to compare on the computer. An invited person's never does: the computer
+            // lets it in by itself, or asks its owner (the invite screen says "Waiting on ...").
             ForEach(Array(accounts.pendingAccess.values).sorted { $0.requestId < $1.requestId }) { ticket in
                 let name = accounts.cloudComputers.first { $0.computerId == ticket.computerId }?.name ?? "Your computer"
                 let member = accounts.role(for: ticket.computerId) == .member
@@ -496,8 +497,10 @@ struct AccessBanners: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(member ? "Asking \(name) for access" : "Approve on \(name)")
                             .font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
-                        Text(member ? InviteJoin.codeLine(ticket.code) : "Code \(ticket.code.prefix(3)) \(ticket.code.suffix(3))")
-                            .font(.footnote.monospacedDigit()).foregroundStyle(Palette.secondary)
+                        if !member {
+                            Text("Code \(ticket.code.prefix(3)) \(ticket.code.suffix(3))")
+                                .font(.footnote.monospacedDigit()).foregroundStyle(Palette.secondary)
+                        }
                     }
                     Spacer(minLength: 8)
                     IconButton("Cancel request", systemImage: "xmark") {

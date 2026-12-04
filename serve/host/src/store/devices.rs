@@ -106,6 +106,8 @@ impl Store {
             tx.execute("DELETE FROM push_tickets WHERE device_key = ?1", [&d.key])?;
             tx.execute("DELETE FROM activity_tickets WHERE device_key = ?1", [&d.key])?;
         }
+        // Approved again, it is a new stay: whatever it waited for is not carried over.
+        tx.execute("DELETE FROM invite_waits WHERE device_key = ?1", [&d.key])?;
         tx.execute(
             "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -136,7 +138,16 @@ impl Store {
     }
 
     pub fn set_device_proven(&self, key: &str) -> Result<()> {
-        self.db.locked().execute("UPDATE devices SET proven = 1 WHERE key = ?1", [key])?;
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        tx.execute("UPDATE devices SET proven = 1 WHERE key = ?1", [key])?;
+        // Their membership has a device that proved from now on (see `memberships.seated_at`).
+        tx.execute(
+            "UPDATE memberships SET seated_at = COALESCE(seated_at, ?2)
+             WHERE person_id = (SELECT person_id FROM devices WHERE key = ?1)",
+            params![key, now_ms()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -145,6 +156,7 @@ impl Store {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         let n = tx.execute("DELETE FROM devices WHERE key = ?1", [key])?;
+        tx.execute("DELETE FROM invite_waits WHERE device_key = ?1", [key])?;
         tx.execute("DELETE FROM push_tickets WHERE device_key = ?1", [key])?;
         tx.execute("DELETE FROM activity_tickets WHERE device_key = ?1", [key])?;
         tx.commit()?;

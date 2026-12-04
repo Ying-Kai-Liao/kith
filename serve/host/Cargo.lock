@@ -2321,6 +2321,7 @@ version = "0.1.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "chacha20poly1305",
