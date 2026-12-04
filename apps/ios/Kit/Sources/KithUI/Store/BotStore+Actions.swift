@@ -198,6 +198,8 @@ extension BotStore {
     /// card goes.
     public func respond(_ entry: Entry, option: String?, fromFeed: Bool = false) {
         guard answering[entry.id] == nil else { return }
+        // A person's proposal to let someone in: the answer carries the invite link, which only the share sheet gets.
+        if RoomInviteLogic.isCard(entry), let option { return answerRoomInvite(entry, option: option, fromFeed: fromFeed) }
         Motion.animate { answering[entry.id] = option ?? "" }
         Task {
             do {

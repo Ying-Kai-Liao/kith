@@ -87,11 +87,17 @@ fn stored(r: &Rig, pointer: &Entry) -> Value {
     r.hub.store.entry(&pointer.id).unwrap().data
 }
 
-/// Exactly what a person may be told: who it waits on, but no card, no title, no command.
+/// Exactly what a person may be told: who it waits on, but no card, no title, no command. `reason` and `outcome` are
+/// the host's own fixed words and are checked where they matter.
 fn assert_bare(entry: &Value, state: &str) {
     // The history call adds `thread` (null here) to every entry it shapes.
-    let keys: std::collections::BTreeSet<_> =
-        entry["data"].as_object().unwrap().keys().filter(|k| *k != "thread").cloned().collect();
+    let keys: std::collections::BTreeSet<_> = entry["data"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|k| !["thread", "outcome", "reason"].contains(&k.as_str()))
+        .cloned()
+        .collect();
     let want: std::collections::BTreeSet<_> =
         ["notice", "author", "agent", "state", "waitingOn"].iter().map(|k| (*k).to_owned()).collect();
     assert_eq!(keys, want, "{entry}");
@@ -142,7 +148,23 @@ async fn the_pointer_goes_when_the_owner_answers_and_a_person_hears_it_close() {
             closed = Some(mine);
         }
     }
-    assert_bare(&closed.expect("the close reached sam")["entry"], "closed");
+    let closed = closed.expect("the close reached sam");
+    assert_bare(&closed["entry"], "closed");
+    assert_eq!(closed["entry"]["data"]["outcome"], "allowed", "told how it ended, in a fixed word");
+    assert_eq!(stored(&r, &pointer)["outcome"], "allowed");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_no_and_a_cut_short_card_are_told_as_declined_and_closed_never_as_who_lost_access() {
+    let (r, room, seat) = rig().await;
+    let (card, pointer) = open(&r, &room, &room_person_id(&room, seat), seat, now_ms() + 60_000);
+    crate::cards::answer(&r.hub, card.entry_id.as_ref().unwrap(), Some("deny"), None).unwrap();
+    assert_eq!(stored(&r, &pointer)["outcome"], "declined");
+    // Cancelled (turn ended, owner cancel, room changed, revoke) says only `closed`: nothing tells those apart.
+    let (card, pointer) = open(&r, &room, &room_person_id(&room, seat), seat, now_ms() + 60_000);
+    crate::cards::answer(&r.hub, card.entry_id.as_ref().unwrap(), None, None).unwrap();
+    assert_eq!(stored(&r, &pointer)["outcome"], "closed");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -154,6 +176,7 @@ async fn the_pointer_goes_when_the_card_is_withdrawn_or_cut_off_or_expires() {
     crate::cards::withdraw_room_person(&r.hub, &person);
     assert_eq!(shown(&r, &room).await.len(), 0);
     assert_eq!(stored(&r, &p1)["ended"], "cancelled", "the owner's copy says it was withdrawn, not answered");
+    assert_eq!(stored(&r, &p1)["outcome"], "closed", "a person is not told a withdrawal apart from a cancel");
 
     let (_, p2) = open(&r, &room, &person, seat, now_ms() + 60_000);
     assert_eq!(shown(&r, &room).await.len(), 1);
@@ -164,6 +187,7 @@ async fn the_pointer_goes_when_the_card_is_withdrawn_or_cut_off_or_expires() {
     crate::cards::sweep(&r.hub);
     assert_eq!(stored(&r, &p3)["state"], "closed");
     assert_eq!(stored(&r, &p3)["ended"], "expired");
+    assert_eq!(stored(&r, &p3)["outcome"], "expired");
 }
 
 /// The card closed between its entry and its pointer: nothing finds a pointer to close, yet no read shows it.

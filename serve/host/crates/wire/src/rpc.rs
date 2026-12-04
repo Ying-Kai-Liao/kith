@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "a74679edc61bfb7a0d418107fcdb9742acffc2b19d949dac1ebd614b027775ec";
+pub const CONTRACT_SHA256: &str = "0e40571b2a7d4d227d1a5efc3566dc8f3d1d993c1ba17c36ba869fc6f33c8085";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1306,15 +1306,26 @@ pub struct RoomPersonChange {
     pub changed: bool,
 }
 
-/// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. Nothing else of the bot.
+/// One of a room's agents as a person is shown it: the member bot's id (a reply's author is this id) and its live name. addedBy is "you" when the person added this agent to the room herself (hers to take back with removeRoomAgent); absent for every other agent, and never says who else added one. Nothing else of the bot.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoomAgent {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
 }
 
-/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused).
+/// One person who sits in a room as another in it is told of them: a display name, whether it is the owner, whether it is the reader herself. No id, contact, grant or agent of theirs. Someone set aside is not listed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyRoomMember {
+    pub name: String,
+    pub owner: bool,
+    pub you: bool,
+}
+
+/// A group room a person is in right now: they have an open stay and are still granted at least one agent in it (the others they meet but cannot start, unless the owner lets them in this room). agents are the names of the room's agents; agentList is the same agents with the bot id each reply is authored by (absent from a host before it, then the app has only the names); ownerName is the owner's display name (absent the same way, then the app says "the owner"); stay is the gen of their open stay, which send in the room must carry (a post written in an earlier stay is refused). members are the people seated in the room now (the owner first when his name is known, then by name), read on every call: there is no event for a join, so an app asks again when it opens the room (absent from a host before it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MyRoom {
@@ -1326,6 +1337,8 @@ pub struct MyRoom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
     pub stay: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<MyRoomMember>>,
 }
 
 /// The group rooms a person is in right now.
@@ -1416,7 +1429,7 @@ pub struct MemberWorkOpen {
     pub id: String,
 }
 
-/// One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. No project, count, cost, path, card or agent step.
+/// One topic an invited person is part of: made only from the lines they are shown (the title is the first sentence of the first agent line they are shown, "Chat" when none; line is the first sentence of the newest). updatedAt is the newest shown line. waitingOn is you (an open ask names them) or owner (an open ask waits on the owner, whose name is ownerName), absent otherwise. agents are the display names of the agents that spoke. lastLineId is the id of the newest line she is shown in the topic (a message of a room, or a person-chat message id), for scrolling to it; absent when none. No project, count, cost, path, card or agent step.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberWorkTopic {
@@ -1430,6 +1443,8 @@ pub struct MemberWorkTopic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
     pub agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_line_id: Option<String>,
 }
 
 /// An invited person's Work: the topics in rooms they are in now and in their person chat with the owner, newest first, at most 100. A topic with any message they are not shown, or lines in another chat, is not listed.
@@ -3074,8 +3089,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "AgentRules", fields: &[("agent", "string"), ("rules", "[AgentRule]")], may_omit: &[] },
         crate::check::TypeSchema { name: "CreatedInvite", fields: &[("inviteId", "string"), ("link", "string"), ("appLink", "string"), ("kithLink", "string"), ("webLink", "string?"), ("pageLink", "string?"), ("expiresAt", "int"), ("personId", "string")], may_omit: &["webLink", "pageLink"] },
         crate::check::TypeSchema { name: "RoomPersonChange", fields: &[("gen", "int"), ("changed", "bool")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int")], may_omit: &["agentList", "ownerName"] },
+        crate::check::TypeSchema { name: "MyRoomAgent", fields: &[("id", "string"), ("name", "string"), ("addedBy", "string?")], may_omit: &["addedBy"] },
+        crate::check::TypeSchema { name: "MyRoomMember", fields: &[("name", "string"), ("owner", "bool"), ("you", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyRoom", fields: &[("id", "string"), ("name", "string"), ("agents", "[string]"), ("agentList", "[MyRoomAgent]?"), ("ownerName", "string?"), ("stay", "int"), ("members", "[MyRoomMember]?")], may_omit: &["agentList", "ownerName", "members"] },
         crate::check::TypeSchema { name: "MyRooms", fields: &[("rooms", "[MyRoom]")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomAgentChange", fields: &[("changed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomInviteProposed", fields: &[("proposed", "bool"), ("repeat", "bool")], may_omit: &[] },
@@ -3086,7 +3102,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MemberPost", fields: &[("id", "string"), ("rev", "int"), ("agent", "string"), ("kind", "string"), ("title", "string"), ("line", "string"), ("factAt", "int"), ("updatedAt", "int"), ("source", "PostSource")], may_omit: &[] },
         crate::check::TypeSchema { name: "MemberFeed", fields: &[("asks", "[Entry]"), ("posts", "[MemberPost]"), ("next", "int?")], may_omit: &["next"] },
         crate::check::TypeSchema { name: "MemberWorkOpen", fields: &[("kind", "string"), ("id", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "MemberWorkTopic", fields: &[("id", "string"), ("title", "string"), ("line", "string"), ("open", "MemberWorkOpen"), ("updatedAt", "int"), ("waitingOn", "string?"), ("ownerName", "string?"), ("agents", "[string]")], may_omit: &["waitingOn", "ownerName"] },
+        crate::check::TypeSchema { name: "MemberWorkTopic", fields: &[("id", "string"), ("title", "string"), ("line", "string"), ("open", "MemberWorkOpen"), ("updatedAt", "int"), ("waitingOn", "string?"), ("ownerName", "string?"), ("agents", "[string]"), ("lastLineId", "string?")], may_omit: &["waitingOn", "ownerName", "lastLineId"] },
         crate::check::TypeSchema { name: "MemberWork", fields: &[("topics", "[MemberWorkTopic]")], may_omit: &[] },
         crate::check::TypeSchema { name: "AgentAvatar", fields: &[("source", "string"), ("color", "string"), ("shape", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "AgentCardRoom", fields: &[("kind", "string"), ("id", "string"), ("name", "string")], may_omit: &[] },
@@ -3381,6 +3397,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "CreatedInvite" => serde_json::from_value::<CreatedInvite>(value).map(drop),
         "RoomPersonChange" => serde_json::from_value::<RoomPersonChange>(value).map(drop),
         "MyRoomAgent" => serde_json::from_value::<MyRoomAgent>(value).map(drop),
+        "MyRoomMember" => serde_json::from_value::<MyRoomMember>(value).map(drop),
         "MyRoom" => serde_json::from_value::<MyRoom>(value).map(drop),
         "MyRooms" => serde_json::from_value::<MyRooms>(value).map(drop),
         "RoomAgentChange" => serde_json::from_value::<RoomAgentChange>(value).map(drop),

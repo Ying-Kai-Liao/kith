@@ -52,6 +52,7 @@ enum AskQueue {
             return entry.data.card == "key" ? AskKind(label: "Key", symbol: "key") : AskKind(label: "Access", symbol: "person.badge.key")
         }
         if entry.data.limit != nil { return AskKind(label: "Limit", symbol: "gauge.with.dots.needle.67percent") }
+        if RoomInviteLogic.isCard(entry) { return AskKind(label: "Invite", symbol: "person.badge.plus") }
         switch entry.data.toolKind {
         case "execute": return AskKind(label: "Command", symbol: "terminal")
         case "edit", "delete", "move": return AskKind(label: "Files", symbol: "doc.text")
@@ -83,6 +84,9 @@ enum AskQueue {
             return option == "deny" ? "Not now \u{00B7} \(what)" : "Allowed \u{00B7} \(what)"
         }
         guard let option else { return closedElsewhere }
+        if let name = entry.data.roomInvite?.name {
+            return option == RoomInviteLogic.allow ? "Let \(name) in" : "Not now \u{00B7} \(name)"
+        }
         let kind = entry.data.options?.first { $0.optionId == option }?.kind
         let lead = switch kind {
         case "allow_once": "Allowed once"

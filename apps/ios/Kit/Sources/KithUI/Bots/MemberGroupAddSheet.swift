@@ -2,12 +2,13 @@ import KithKit
 import SwiftUI
 
 /// "Add to 5 Dec demo" for an invited person (designer K['jvadd']): who is in the group, the agents Kai shared with her to bring
-/// in, Kai's own agents that are here already, and whose account her runs are on. "Invite someone" is not here yet.
+/// in, Kai's own agents that are here already, and whose account her runs are on. "Invite someone" asks the owner to let a person in.
 struct MemberGroupAddSheet: View {
     let roomId: String
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismiss
     @State private var usage: [HostContract.MyUsageAgent] = []
+    @State private var inviting = false
 
     private var room: HostContract.MyRoom? { model.myRooms[roomId] }
     private var name: String { room?.name ?? "this group" }
@@ -22,6 +23,18 @@ struct MemberGroupAddSheet: View {
             if model.isOffline { Text("\(model.hostName) is offline.").kithText(.secondary).foregroundStyle(Palette.muted) }
             CardSection("People") {
                 GroupSheetRow(title: owner, detail: "Owner") { PersonFace(name: owner, id: "owner", size: 28) } trailing: { EmptyView() }
+                // The host refuses anyone who holds none of the room's agents, so the row is not offered to them.
+                if RoomInviteLogic.canInvite(agents: agents) {
+                    Button { inviting = true } label: {
+                        GroupSheetRow(title: "Invite someone", detail: RoomInviteLogic.rowSubtitle(owner: owner)) {
+                            Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                                .frame(width: 28, height: 28).background(Palette.bubbleAgent, in: Circle())
+                        } trailing: { EmptyView() }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isOffline)
+                }
             }
             CardSection("Agents shared with you", footer: MemberGroupLogic.addFooter(owner: owner)) {
                 ForEach(shared) { row in
@@ -46,6 +59,7 @@ struct MemberGroupAddSheet: View {
         .background(Palette.background)
         .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Add to \(name)") }
         .task { await loadUsage() }
+        .kithSheet(isPresented: $inviting) { MemberInviteSheet(roomId: roomId) }
     }
 
     @ViewBuilder private func trailing(_ row: GroupAddRow) -> some View {
