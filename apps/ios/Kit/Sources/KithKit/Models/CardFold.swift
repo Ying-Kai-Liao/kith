@@ -30,7 +30,7 @@ public struct CardFold: Equatable, Sendable {
         if status == "answered", let kind = d.options?.first(where: { $0.optionId == d.selected })?.kind {
             let lead: String?
             switch kind {
-            case "allow_once": lead = "Allowed"
+            case "allow_once": lead = d.selected == GuestPrompt.taskOption ? "Allowed for this task" : "Allowed"
             case "allow_always": lead = "Always allowed"
             case "reject_once": lead = "Denied"
             case "reject_always": lead = "Never allowed"

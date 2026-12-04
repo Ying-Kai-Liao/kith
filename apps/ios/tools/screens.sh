@@ -62,6 +62,8 @@ modes=(
   "demo-room-invite|-kithDemoScreens room-invite"
   "demo-asks-key|-kithDemoScreens asks-key"
   "demo-asks-chat|-kithDemoScreens asks-chat"
+  "demo-task-owner|-kithDemoScreens task-owner"
+  "demo-task-invitee|-kithDemoScreens task-invitee"
   "demo-asks-work|-kithDemoScreens asks-work"
   "demo-work-bound|-kithDemoScreens work-bound"
   "demo-work-release|-kithDemoScreens work-release"
