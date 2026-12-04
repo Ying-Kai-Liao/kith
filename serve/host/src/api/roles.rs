@@ -450,6 +450,13 @@ pub fn mark_can_answer(store: &Store, who: Option<&str>, e: &mut Value) {
         && let Some(data) = e["data"].as_object_mut()
     {
         data.remove("formerApprovers");
+        // The detail and the command name the owner's paths ("read /Users/kai/Music"); a person who can't answer sees
+        // the title and the waiting line. Applied on the way out, so entries stored before this are covered too.
+        if !can {
+            for key in ["detail", "command", "diffs"] {
+                data.remove(key);
+            }
+        }
     }
 }
 

@@ -7,7 +7,7 @@ import SwiftUI
 /// (four as member, whos-kai as guest) and she is in one group. She owns no computer.
 extension DemoScreens {
     /// (`asks-invitee` is the same invited person, on her Feed with the one ask that names her.)
-    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" }
+    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" || name == "task-invitee" }
 
     /// The invited person's chat with Kai, who invited her: a pinned row of her Crew.
     public static var inviteeKaiChat: PersonChatRow {
@@ -68,7 +68,11 @@ extension AccountStore {
             "lastMessage": "Designer: which cut do you want first?",
         ]
         if let bot: Bot = decode(group) { store.bots["demo"] = bot }
-        store.myRooms["demo"] = HostContract.MyRoom(id: "demo", name: "5 Dec demo", agents: ["designer", "product-lead"], ownerName: "Kai", stay: 1)
+        // The host names a room's agents with `agentList`; the ids alone would show as "designer, product-lead".
+        store.myRooms["demo"] = HostContract.MyRoom(
+            id: "demo", name: "5 Dec demo", agents: ["designer", "product-lead"],
+            agentList: [HostContract.MyRoomAgent(id: "designer", name: "Designer"), HostContract.MyRoomAgent(id: "product-lead", name: "Product lead")],
+            ownerName: "Kai", stay: 1)
         // An open question for her, so the group's pin shows a badge.
         let ask: [String: Any] = [
             "id": "ask1", "seq": 1, "botId": "demo", "rev": 1, "kind": "permission", "turn": 1, "createdAt": now - 5 * 60_000, "updatedAt": now - 5 * 60_000,
@@ -113,6 +117,7 @@ extension AccountStore {
             topic("t2", "PDF report to production", "Report fix is merged.", open: ("room", "demo"), minutes: 25, waiting: "owner", agents: ["coder"]),
             topic("t1", "30 s LinkedIn cut", "Subtitles", open: ("room", "demo"), minutes: 2, waiting: "you", agents: ["video"]),
         ]) }
+        if DemoScreens.name == "task-invitee" { seedTaskChat(store, now: now, asked: true) }
         if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
         if DemoScreens.isInviteeWelcome { seedInviteeWelcome(store) }
         store.connection = .online

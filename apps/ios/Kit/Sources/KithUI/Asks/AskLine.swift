@@ -22,7 +22,7 @@ struct AskLine: View {
 
     var body: some View {
         let kind = AskQueue.kind(entry)
-        let subject = entry.data.secret.map { $0.service.prefix(1).uppercased() + $0.service.dropFirst() } ?? entry.data.title ?? ""
+        let subject = entry.data.secret.map { $0.service.prefix(1).uppercased() + $0.service.dropFirst() } ?? entry.data.barTitle ?? entry.data.title ?? ""
         Button(action: open) {
             HStack(spacing: 8) {
                 Image(systemName: kind.symbol)
@@ -54,6 +54,14 @@ struct AskChatHost: ViewModifier {
         content
             .environment(\.openAsk, { entryId in request = AskSheetRequest(chat: chat, entryId: entryId) })
             .askSheet($request, sources: [FeedAskSource(store: model)])
+            #if DEBUG
+            // `-kithDemoScreens task-owner-open`: the same card, unfolded.
+            .task {
+                guard DemoScreens.name == "task-owner-open" else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                request = AskSheetRequest(chat: chat, entryId: nil)
+            }
+            #endif
     }
 }
 

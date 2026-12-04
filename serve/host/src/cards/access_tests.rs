@@ -173,6 +173,27 @@ async fn a_secret_is_refused_with_no_card_and_a_folder_outside_the_box_goes_to_t
         "For this task, Always, Not now"
     );
     assert_eq!(entry.data["title"], "house asks for your x for Sam", "the folder's name, not its path");
+    assert_eq!(entry.data["barTitle"], "x folder for Sam", "the approval bar's short title");
+    assert_eq!(
+        entry.data["waitingLine"],
+        "Waiting on Owner \u{b7} x folder".replace(
+            "Owner",
+            entry.data["waitingLine"]
+                .as_str()
+                .unwrap()
+                .split(" \u{b7} ")
+                .next()
+                .unwrap()
+                .trim_start_matches("Waiting on ")
+        )
+    );
+    assert!(
+        entry.data["detail"].as_str().unwrap().ends_with(
+            "For this task: house can read x for Sam, up to 24 hours. Always for Sam: whenever Sam asks house, until you take it away."
+        ),
+        "plain words under the buttons: {}",
+        entry.data["detail"]
+    );
     // A6: the same ask joins the card, a write ask is its own.
     request(&r.hub, &who, &ask_for(&docs)).await;
     assert_eq!(open_cards(&r).len(), 1);
@@ -738,6 +759,6 @@ fn the_asker_waits_on_the_owner_and_the_folder() {
         access::waiting_line("Kai", "access:write:/Users/kai/Music/reels"),
         "Waiting on Kai \u{b7} reels folder"
     );
-    assert_eq!(access::waiting_line("Kai", "access:domain:api.github.com"), "Waiting for Kai");
-    assert_eq!(access::waiting_line("Kai", "other"), "Waiting for Kai");
+    assert_eq!(access::waiting_line("Kai", "access:domain:api.github.com"), "Waiting on Kai");
+    assert_eq!(access::waiting_line("Kai", "other"), "Waiting on Kai");
 }

@@ -226,6 +226,26 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
     #expect(GuestPrompt.waitingText(for: entry, activity: nil, isOwner: false) == "Waiting for the owner")
 }
 
+@MainActor @Test func aCardNobodyHereCanAnswerShowsNoDetailsAndTheHostsWaitingLine() {
+    var entry = card("w1", chat: "c")
+    entry.data.detail = "read /Users/kai/Music"
+    entry.data.command = "ls /Users/kai/Music"
+    entry.data.canAnswer = false
+    entry.data.waitingLine = "Waiting on Kai \u{00B7} Music folder"
+    let waiting = GuestPrompt.waitingText(for: entry, activity: nil, isOwner: false)
+    let view = PermissionCard(entry: entry, hostName: "Mac", waiting: waiting, respond: { _ in })
+    #expect(view.slimLine == "Waiting on Kai \u{00B7} Music folder")
+    #expect(!view.hasDetail)
+    // An older host sends no line: today's card, still without Details.
+    entry.data.waitingLine = nil
+    let older = PermissionCard(entry: entry, hostName: "Mac", waiting: GuestPrompt.waitingText(for: entry, activity: nil, isOwner: false), respond: { _ in })
+    #expect(older.slimLine == nil)
+    #expect(!older.hasDetail)
+    // The owner's own copy keeps its Details.
+    entry.data.canAnswer = true
+    #expect(PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).hasDetail)
+}
+
 @Test func theInviteesChatShowsWaitingTextInPlaceOfButtons() {
     let waiting = card("p1", chat: "c")
     #expect(GuestPrompt.waitingText(for: waiting, activity: "Waiting for Kai", isOwner: false) == "Waiting for Kai")

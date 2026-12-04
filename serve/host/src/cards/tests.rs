@@ -383,6 +383,15 @@ async fn a_card_with_no_chat_goes_to_the_approvers_needs_you_list() {
     crate::access::rederive(&r.hub).await;
     let for_sam = shaped(Some("sam"), &card).expect("the former approver is told");
     assert_eq!(for_sam["entry"]["data"]["canAnswer"], false);
+    let for_owner = shaped(None, &card).unwrap();
+    for key in ["detail", "command", "diffs"] {
+        assert!(
+            for_sam["entry"]["data"].get(key).is_none(),
+            "{key}: what the owner's Mac holds is not for who can't answer"
+        );
+    }
+    assert!(for_sam["entry"]["data"]["title"].is_string(), "the title stays");
+    assert!(for_owner["entry"]["data"]["detail"].is_string(), "the owner keeps the detail");
     assert!(for_sam["entry"]["data"].get("formerApprovers").is_none(), "who answered before is the owner's to see");
     assert_eq!(shaped(None, &card).unwrap()["entry"]["data"]["formerApprovers"], json!(["sam"]));
     answer(&r.hub, card.entry_id.as_ref().unwrap(), Some("allow"), None).unwrap();
