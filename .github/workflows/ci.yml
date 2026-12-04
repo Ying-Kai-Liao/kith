@@ -239,6 +239,7 @@ jobs:
               - 'serve/host/src/launch_cmd.rs'
               - 'serve/host/src/core_front.rs'
               - 'kernel/lib/core-switched.txt'
+              - 'core/winsys/src/procs.rs'
             # The TLA+ models of the writer lock and the holder's claim rules and the code they cover (the list in the writer-lock skill),
             # plus the thread-writers code (the writer lock is what makes one thread have one writer). A filter here runs the model's
             # job and its drift report; whether the job runs the full rows is the model's pass key (Model pass keys below), so no
@@ -323,6 +324,8 @@ jobs:
               # the access rules (cut_off, held, may, take_once) the core and the Rust kith-auth both call
               - 'core/kernel/src/access.rs'
               - 'core/kernel/src/access/**'
+              - 'core/kernel/src/launch/terminal.rs'
+              - 'core/kernel/src/launch/held.rs'
             # The TLA+ model of one secret card's steps and the code it covers (the list in the secret-cards skill).
             secrets:
               - 'verification/secrets/**'
@@ -428,6 +431,7 @@ jobs:
               - 'core/procstart/**'
               - 'serve/host/src/agent/bot/writer_turn.rs'
               - 'kernel/bin/kith-sched'
+              - 'serve/host/src/detached/run_door.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.
@@ -1970,9 +1974,26 @@ jobs:
   # The single check to require: passes when every needed job passed or was
   # skipped by the filter, fails on any failure or cancellation.
   # Skipped when the run itself is cancelled (a re-push superseded it), so it reports no failing `ci`. A job cancelled or timed out inside a live run still fails it through RESULTS.
+  # Every change, seconds, no build: the skills stay small and current, CLAUDE.md short, every doc, section and link
+  # that code or markdown cites exists, and every file a model covers (its drift.sh FILES) exists and re-runs it here.
+  agent-text:
+    if: ${{ inputs.mode != 'check' && inputs.mode != 'model' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Agent text check
+        run: kernel/tests/kith-agent-text-check
+      - name: Agent text self-test (each rule fails on a deliberate break)
+        run: kernel/tests/kith-agent-text-check --selftest
+      - name: Model coverage check
+        run: kernel/tests/kith-model-coverage-check
+      - name: Model coverage self-test (a dropped filter path and a missing covered file both fail)
+        run: kernel/tests/kith-model-coverage-check --selftest
+
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

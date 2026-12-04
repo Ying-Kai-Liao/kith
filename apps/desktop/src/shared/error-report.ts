@@ -1,6 +1,6 @@
 // Error tracking: an uncaught error, as the host's loopback `reportError` takes it. The host
 // sends it to PostHog with usage analytics (same switch) after cutting paths down; the
-// message never leaves this computer (docs/features/analytics.md).
+// message never leaves this computer.
 
 export interface ErrorReport {
   process: 'desktop-main' | 'desktop-renderer'
