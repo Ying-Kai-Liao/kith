@@ -7,9 +7,9 @@ import Foundation
 extension DemoScreens {
     /// Named as Crew names them, so the faces are the crew portraits.
     public static let inviteeDemoItems = [
-        InvitePreviewItem(kind: .agent, id: "designer", name: "designer", suitableFor: "Designs screens and pages", level: .work),
-        InvitePreviewItem(kind: .agent, id: "product-lead", name: "product-lead", suitableFor: "Keeps the product plan and backlog", level: .ask),
-        InvitePreviewItem(kind: .room, id: "demo", name: "5 Dec demo", suitableFor: "designer and product-lead", level: nil),
+        InvitePreviewItem(kind: .agent, id: "designer", name: "Designer", suitableFor: "Designs screens and pages", level: .work),
+        InvitePreviewItem(kind: .agent, id: "product-lead", name: "Product lead", suitableFor: "Keeps the product plan and backlog", level: .ask),
+        InvitePreviewItem(kind: .room, id: "demo", name: "5 Dec demo", suitableFor: "Designer and Product lead", level: nil),
     ]
 
     private struct DemoInvitePreview: InvitePreviewProvider {

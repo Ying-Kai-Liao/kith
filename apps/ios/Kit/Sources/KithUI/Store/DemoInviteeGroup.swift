@@ -18,7 +18,7 @@ extension AccountStore {
         let id = DemoScreens.inviteeGroupId, minute: Int64 = 60_000
         store.myRooms[id] = HostContract.MyRoom(
             id: id, name: "5 Dec demo", agents: ["coder", "video"],
-            agentList: [HostContract.MyRoomAgent(id: "coder", name: "coder"), HostContract.MyRoomAgent(id: "video", name: "video")],
+            agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder"), HostContract.MyRoomAgent(id: "video", name: "Video")],
             ownerName: "Kai", stay: 1)
         var seq: Int64 = 0
         func entry(_ kind: String, ago: Int64, data: [String: Any]) -> Entry? {
