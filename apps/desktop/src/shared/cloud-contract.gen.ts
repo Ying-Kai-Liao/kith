@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '731d572162115449531903daee69890155d54b2caf0b2017807e02f0ee5a22fb'
+export const CONTRACT_SHA256 = '158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -580,6 +580,13 @@ export interface InviteAccepted {
   membershipId?: string | null
 }
 
+/** Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart. */
+export interface InviteClaimed {
+  computerId: string
+  inviteId: string
+  ownerName?: string | null
+}
+
 export interface AcceptBotInvite {
   token: string
   name: string
@@ -658,6 +665,7 @@ export interface Types {
   ContactChanged: ContactChanged
   AcceptInvite: AcceptInvite
   InviteAccepted: InviteAccepted
+  InviteClaimed: InviteClaimed
   AcceptBotInvite: AcceptBotInvite
   BotInviteAccepted: BotInviteAccepted
 }
@@ -733,6 +741,7 @@ export const ROUTES = {
   hostPcAck: { method: 'POST', path: 'v1/host/pc/ack', pattern: /^\/v1\/host\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
   hostSendPersonChat: { method: 'POST', path: 'v1/host/contacts/{contactId}/messages', pattern: /^\/v1\/host\/contacts\/([A-Za-z0-9_-]{1,64})\/messages$/, kind: 'json', request: 'PcSend', response: 'PcSent' },
   acceptInvite: { method: 'POST', path: 'v1/invites/{inviteId}/accept', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/accept$/, kind: 'json', request: 'AcceptInvite', response: 'InviteAccepted' },
+  claimInviteByEmail: { method: 'POST', path: 'v1/invites/claim', pattern: /^\/v1\/invites\/claim$/, kind: 'json', response: 'InviteClaimed' },
   invitePreview: { method: 'GET', path: 'v1/invites/{computerId}/{inviteId}/preview', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})\/preview$/, kind: 'json', response: 'InvitePreviewAnswer' },
   hostCreateBotInvite: { method: 'POST', path: 'v1/host/bot-invites', pattern: /^\/v1\/host\/bot-invites$/, kind: 'json', request: 'CreateInvite', response: 'OkAnswer' },
   hostRevokeBotInvite: { method: 'POST', path: 'v1/host/bot-invites/{inviteId}/revoke', pattern: /^\/v1\/host\/bot-invites\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
@@ -806,6 +815,7 @@ export interface Responses {
   hostPcAck: OkAnswer
   hostSendPersonChat: PcSent
   acceptInvite: InviteAccepted
+  claimInviteByEmail: InviteClaimed
   invitePreview: InvitePreviewAnswer
   hostCreateBotInvite: OkAnswer
   hostRevokeBotInvite: OkAnswer
@@ -896,6 +906,7 @@ export const paths = {
   hostPcAck: () => `v1/host/pc/ack`,
   hostSendPersonChat: (contactId: string) => `v1/host/contacts/${contactId}/messages`,
   acceptInvite: (inviteId: string) => `v1/invites/${inviteId}/accept`,
+  claimInviteByEmail: () => `v1/invites/claim`,
   invitePreview: (computerId: string, inviteId: string) => `v1/invites/${computerId}/${inviteId}/preview`,
   hostCreateBotInvite: () => `v1/host/bot-invites`,
   hostRevokeBotInvite: (inviteId: string) => `v1/host/bot-invites/${inviteId}/revoke`,
@@ -1048,6 +1059,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ContactChanged: { fields: { status: 'ContactChange', epoch: 'int', live: 'bool', pgen: 'int?' } },
     AcceptInvite: { fields: { token: 'string' } },
     InviteAccepted: { fields: { computerId: 'string', membershipId: 'string?' } },
+    InviteClaimed: { fields: { computerId: 'string', inviteId: 'string', ownerName: 'string?' } },
     AcceptBotInvite: { fields: { token: 'string', name: 'string', provider: 'string?' } },
     BotInviteAccepted: { fields: { computerId: 'string', botDeviceId: 'string' } },
   },

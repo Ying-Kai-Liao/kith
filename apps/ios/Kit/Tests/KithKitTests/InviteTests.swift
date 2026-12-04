@@ -96,6 +96,49 @@ private func link(_ query: String, scheme: String = "kith") -> URL { URL(string:
     }
 }
 
+// MARK: - claiming by the account's email
+
+private final class ClaimStub: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var answer: (Int, String) = (404, "")
+    nonisolated(unsafe) static var seen: URLRequest?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.seen = request
+        let (status, body) = Self.answer
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@Suite(.serialized) struct ClaimInviteByEmail {
+    private func cloud() -> CloudClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ClaimStub.self]
+        return CloudClient(baseURL: URL(string: "https://cloud.example")!, identity: nil, session: URLSession(configuration: config)) { "jwt" }
+    }
+
+    @Test func aHitDecodesTheIdsAndPostsSignedInWithoutABody() async throws {
+        ClaimStub.answer = (200, #"{"computerId":"comp_1","inviteId":"inv_1","ownerName":"Kai"}"#)
+        let claimed = try #require(try await cloud().claimInviteByEmail())
+        #expect(claimed == InviteClaimed(computerId: "comp_1", inviteId: "inv_1", ownerName: "Kai"))
+        let req = try #require(ClaimStub.seen)
+        #expect(req.url?.path == "/v1/invites/claim")
+        #expect(req.httpMethod == "POST")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer jwt")
+    }
+
+    @Test func noInviteIsNilAndOtherFailuresThrow() async throws {
+        ClaimStub.answer = (404, #"{"error":{"code":"notFound","message":"No invite for this address"}}"#)
+        #expect(try await cloud().claimInviteByEmail() == nil)
+        ClaimStub.answer = (429, #"{"error":{"code":"rateLimited","message":"slow down"}}"#)
+        await #expect(throws: CloudError.self) { try await cloud().claimInviteByEmail() }
+    }
+}
+
 // MARK: - decoding
 
 @Test func peopleDecodeFromTheHostShape() throws {

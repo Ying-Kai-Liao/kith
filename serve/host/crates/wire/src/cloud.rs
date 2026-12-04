@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "731d572162115449531903daee69890155d54b2caf0b2017807e02f0ee5a22fb";
+pub const CONTRACT_SHA256: &str = "158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1068,6 +1068,16 @@ pub struct InviteAccepted {
     pub membership_id: Option<String>,
 }
 
+/// Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteClaimed {
+    pub computer_id: String,
+    pub invite_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptBotInvite {
@@ -1188,6 +1198,7 @@ pub mod path {
     pub fn accept_invite(invite_id: &str) -> String {
         format!("/v1/invites/{invite_id}/accept")
     }
+    pub const CLAIM_INVITE_BY_EMAIL: &str = "/v1/invites/claim";
     pub fn invite_preview(computer_id: &str, invite_id: &str) -> String {
         format!("/v1/invites/{computer_id}/{invite_id}/preview")
     }
@@ -1414,6 +1425,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "ContactChanged" => serde_json::from_value::<ContactChanged>(value).map(drop),
         "AcceptInvite" => serde_json::from_value::<AcceptInvite>(value).map(drop),
         "InviteAccepted" => serde_json::from_value::<InviteAccepted>(value).map(drop),
+        "InviteClaimed" => serde_json::from_value::<InviteClaimed>(value).map(drop),
         "AcceptBotInvite" => serde_json::from_value::<AcceptBotInvite>(value).map(drop),
         "BotInviteAccepted" => serde_json::from_value::<BotInviteAccepted>(value).map(drop),
         _ => return None,

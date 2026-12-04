@@ -154,6 +154,17 @@ public struct CloudClient: Sendable {
         return try await request("POST", CloudPath.acceptInvite(inviteId), body: AcceptInvite(token: proof))
     }
 
+    /// The invite the cloud holds for this account's verified email address (a fresh install with no link), or nil when
+    /// there is none. The cloud answers one 404 for every kind of miss; read-only, it accepts nothing: the caller
+    /// continues with the returned ids.
+    public func claimInviteByEmail() async throws -> InviteClaimed? {
+        do {
+            return try await request("POST", CloudPath.claimInviteByEmail)
+        } catch let e as CloudError where e.status == 404 && e.code == CloudErrorCode.notFound.rawValue {
+            return nil
+        }
+    }
+
     // MARK: claims (§4.2 A)
 
     // MARK: plumbing

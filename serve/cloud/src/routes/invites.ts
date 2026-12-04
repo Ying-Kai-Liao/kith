@@ -4,6 +4,7 @@
 import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
 import { ApiError, audit, body, host, notify, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
+import { verifiedEmails } from "../profile";
 import { contactBetween, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
 
 /** The host makes 24 h invites; a longer ask is a bug or a hostile host, not clock skew. */
@@ -345,4 +346,39 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
   await audit(c.env, u.userId, "invite.accept", inviteId!, "ok", c.now).run();
   await notify(c.env, inv.computer_id);
   return { computerId: inv.computer_id, membershipId: saved?.membership_id ?? membershipId };
+}
+
+/** The address hash a host stores: hex sha256("kith-invite-addr|" + the address trimmed and lowercased). */
+async function addrHashOf(address: string): Promise<string> {
+  return hex(await sha256(utf8(`kith-invite-addr|${address.trim().toLowerCase()}`)));
+}
+
+/**
+ * `POST /v1/invites/claim`: a fresh install with no link asks which invite was sent to the signed-in account's verified
+ * email. The addresses come from Clerk, never from the client. Read-only: it seats nobody and marks nothing used (a
+ * claim that set accepted_by without a membership would lock the account out of acceptInvite's repeat path); the app
+ * continues with acceptInvite / proveInvite. Every miss (none, expired, used, cancelled) is the same 404, and a hit
+ * carries only the ids and the owner's name. Limited per account (HOOK_LIMITER's budget, its own key).
+ */
+export async function claimInviteByEmail(c: Ctx): Promise<Responses["claimInviteByEmail"]> {
+  const u = await user(c);
+  if (c.env.HOOK_LIMITER && !(await c.env.HOOK_LIMITER.limit({ key: `invite-claim|${u.userId}` })).success) throw new ApiError("rateLimited");
+  const none = () => new ApiError("notFound", "No invite for this address");
+  const emails = await verifiedEmails(c.env, u.userId);
+  if (emails === null) throw new ApiError("internal", "Couldn't check your email address, try again");
+  if (emails.length === 0) throw none();
+  const hashes = [...new Set(await Promise.all(emails.slice(0, 10).map(addrHashOf)))];
+  const row = await c.env.DB.prepare(
+    `SELECT i.invite_id, i.computer_id, a.name AS owner_name
+     FROM invites i JOIN computers k ON k.id = i.computer_id LEFT JOIN accounts a ON a.user_id = k.owner_user_id
+     WHERE i.addr_hash IN (${hashes.map(() => "?").join(",")})
+       AND i.accepted_by IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
+       AND k.owner_user_id IS NOT NULL AND k.owner_user_id != ?
+       AND NOT EXISTS(SELECT 1 FROM revocations r WHERE r.owner_user_id = k.owner_user_id AND r.user_id = ?)
+     ORDER BY i.created_at DESC LIMIT 1`,
+  )
+    .bind(...hashes, c.now, u.userId, u.userId)
+    .first<{ invite_id: string; computer_id: string; owner_name: string | null }>();
+  if (!row) throw none();
+  return { computerId: row.computer_id, inviteId: row.invite_id, ...(row.owner_name ? { ownerName: row.owner_name } : {}) };
 }
