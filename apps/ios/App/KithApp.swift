@@ -176,6 +176,9 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "page-kit" { PageKitGallery() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
+            if DemoScreens.name == "notif-preprompt" {
+                NotificationsPrePromptView(owner: "Kai", agent: "Ada", turnOn: {}, notNow: {}).background(Palette.background)
+            }
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
                 Group {
                     if screen == "pairing-welcome" { WelcomeView {} } else { PairingView(onSkip: {}) { BackButton {} } }

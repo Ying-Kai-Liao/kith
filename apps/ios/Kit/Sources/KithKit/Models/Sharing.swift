@@ -13,11 +13,11 @@ public enum ShareLevel: String, CaseIterable, Sendable {
     public init(role: InviteRole) { self = role == .member ? .work : .chat }
 
     public var role: InviteRole { self == .work ? .member : .guest }
-    public var title: String { self == .work ? "Can work" : "Can chat" }
+    public var title: String { self == .work ? "Can work" : "Can ask" }
     /// "can work", for a chip after the agent's name.
     public var phrase: String { title.lowercased() }
     public var detail: String {
-        self == .work ? "Also runs tools and code on your computer." : "Asks questions and gets answers. The safer start."
+        self == .work ? "Makes things for you here, on your Mac." : "Answers questions, changes nothing. The safer start."
     }
 }
 
@@ -55,7 +55,7 @@ public struct Share: Hashable, Sendable, Identifiable {
         self.everyone = everyone
     }
 
-    /// "Ada · can work", "Room X", "Ada · everyone can chat".
+    /// "Ada · can work", "Room X", "Ada · everyone can ask".
     public var chip: String {
         switch what {
         case .room(let r): return r
