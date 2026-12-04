@@ -133,7 +133,6 @@ fn migrate_28(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-
 /// The address each invite is for (an email or a phone), in its own table keyed by invite.
 fn migrate_27(c: &Connection) -> Result<()> {
     c.execute_batch(
@@ -873,7 +872,8 @@ mod tests {
             }
             drop(s);
             let c = Connection::open(&db).unwrap();
-            c.execute_batch("UPDATE memberships SET seated_at = NULL; UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
+            c.execute_batch("UPDATE memberships SET seated_at = NULL; UPDATE kv SET v = '27' WHERE k = 'schema';")
+                .unwrap();
         }
         let s = Store::open(&db).unwrap();
         assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
