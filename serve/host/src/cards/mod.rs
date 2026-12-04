@@ -410,7 +410,7 @@ fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extr
     let (title, kind) = (title_of(&card.tool, titled), tool_kind(&card.tool));
     let (title, mut detail, mut options) = if escape {
         let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-        access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()))
+        access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()), access::task_title(hub, card).as_deref())
     } else {
         let (yes, no) = match &extra {
             Some((_, _, kept)) if kept["kind"] == "auto" => ("Allow once".into(), "Deny"),

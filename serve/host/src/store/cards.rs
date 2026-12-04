@@ -564,6 +564,29 @@ impl Store {
         )?)
     }
 
+    /// The "for this task" grants of access cards for `session`: approved, never used up, until their deadline (24 hours
+    /// after the yes, set by [`Store::card_task`]). The caller's live checks decide whether one is handed out.
+    pub fn card_access_task(&self, session: &str, now: i64) -> Result<Vec<Card>> {
+        Ok(list(
+            &self.db.locked(),
+            "WHERE session = ?1 AND tool = 'request_access' AND scope = 'task' AND state = 'approved'
+               AND allowed = 1 AND granted_at IS NOT NULL AND deadline >= ?2 ORDER BY answered_at",
+            params![session, now],
+        )?)
+    }
+
+    /// An access card's yes was "for this task": it stays approved as a standing grant until `until`, and still owes its
+    /// session the resume. A yes spent for a live asker that did not hear it comes back to approved too. False when the
+    /// card is not an unused yes any more (closed, withdrawn).
+    pub fn card_task(&self, id: &str, until: i64) -> Result<bool> {
+        Ok(self.db.locked().execute(
+            "UPDATE cards SET scope = 'task', deadline = ?2, state = 'approved', answered_parked = 1
+              WHERE id = ?1 AND allowed = 1 AND tool = 'request_access'
+                AND (state = 'approved' OR (state = 'used' AND used_by_ask = 0))",
+            params![id, until],
+        )? == 1)
+    }
+
     /// Marks the once grants `ids` used, each in one compare-and-set, so of two takers racing for one grant exactly one
     /// gets it (L3). Returns the ids this call took. The card stays owed its resume (`used_by_ask`): a later message may
     /// have taken the grant first, and the resume then runs without it (C7).
@@ -639,7 +662,9 @@ impl Store {
     pub fn cards_withdraw_person(&self, person: &str, agent: Option<&str>) -> Result<Vec<Card>> {
         ensure!(!person.is_empty(), "the owner's cards are never withdrawn");
         let c = self.db.locked();
-        let states = "state IN ('pending','live','parked','approved')";
+        // A task grant (a standing yes of 24 hours) is not withdrawn: it is only handed out while the person may use the
+        // agent, so a revoke stops it and an undo inside the window brings it back.
+        let states = "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))";
         match agent {
             Some(a) => move_where(
                 &c,

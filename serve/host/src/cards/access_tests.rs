@@ -5,8 +5,9 @@
 use super::access::{self, consume, request};
 use super::tests::{guest_run, joined, owner_run};
 use super::*;
+use crate::api::devices::Caller;
 use crate::api::rig::Rig;
-use crate::api::roles;
+use crate::api::{dispatch, roles};
 use std::path::{Path, PathBuf};
 
 /// The strings of `NAME = (...)` in `kernel/lib/kith_guard.py`.
@@ -105,6 +106,16 @@ fn ask_for(target: &str) -> Value {
 
 /// The answer an approver gives to the entry of `card`.
 fn reply(r: &Rig, card: &Card, option: &str) {
+    // A card made before "For this task" offered "Allow once": its entry still answers to it.
+    if option == "allow" {
+        let id = card.entry_id.as_ref().unwrap();
+        let mut e = r.hub.store.entry(id).unwrap();
+        e.data["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"optionId": "allow", "name": "Allow once", "kind": "allow_once"}));
+        r.hub.set_entry(id, &e.data);
+    }
     let out = answer(&r.hub, card.entry_id.as_ref().unwrap(), Some(option), None).unwrap();
     assert!(matches!(out, Outcome::Recorded { .. }), "{out:?}");
 }
@@ -155,10 +166,13 @@ async fn a_secret_is_refused_with_no_card_and_a_folder_outside_the_box_goes_to_t
     let entry = r.hub.store.entry(c.entry_id.as_ref().unwrap()).unwrap();
     assert!(entry.data["detail"].as_str().unwrap().contains(&docs), "the resolved path is shown");
     assert!(
-        roles::offered(&entry.data, "allow")
+        roles::offered(&entry.data, "task")
             && roles::offered(&entry.data, "always")
             && roles::offered(&entry.data, "deny")
+            && !roles::offered(&entry.data, "allow"),
+        "For this task, Always, Not now"
     );
+    assert_eq!(entry.data["title"], "house asks for your x for Sam", "the folder's name, not its path");
     // A6: the same ask joins the card, a write ask is its own.
     request(&r.hub, &who, &ask_for(&docs)).await;
     assert_eq!(open_cards(&r).len(), 1);
@@ -454,7 +468,7 @@ async fn the_owner_reads_the_grants_ledger_and_a_removed_grant_is_gone_from_the_
     assert!(r.auth_ok(&["grant", "house@sam", "notion", "notion/sam"]));
     let call = |method: &'static str, body: Value| {
         let hub = r.hub.clone();
-        async move { crate::api::dispatch(&hub, &crate::api::devices::Caller::Local, method, body).await }
+        async move { dispatch(&hub, &Caller::Local, method, body).await }
     };
     let listed = call("accessLedger", json!({"agent": "house"})).await.unwrap();
     let grants = listed["grants"].as_array().unwrap();
@@ -519,7 +533,7 @@ async fn a_member_cant_read_the_ledger_or_remove_a_grant() {
         ("accessLedger", json!({"person": "sam"})),
         ("removeGrant", json!({"kind": "domain", "key": "domain:house:sam:pypi.org"})),
     ] {
-        assert!(crate::api::dispatch(&r.hub, &sam_phone, method, body).await.is_err(), "{method}");
+        assert!(dispatch(&r.hub, &sam_phone, method, body).await.is_err(), "{method}");
     }
     assert!(r.auth(&["ledger", "--json"]).contains("pypi.org"), "still there");
 }
@@ -566,4 +580,94 @@ fn the_shared_config_folder_is_refused_whole_by_both_sides() {
         assert_eq!(resource::holds_secrets_folder(Path::new(p), &roots), *want, "host: {p}");
         assert_eq!(k, *want, "kernel: {p}");
     }
+}
+
+/// "For this task": a yes kept 24 hours from the answer, handed to every activation of the conversation, never used up.
+#[tokio::test]
+async fn a_task_yes_is_handed_to_every_activation_until_24_hours_and_a_revoke_ends_it_and_an_undo_brings_it_back() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    let who = sam("1:1:house:sam", "r1");
+    request(&r.hub, &who, &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    let granted = r.hub.store.card(&card.id).unwrap();
+    assert_eq!((granted.state, granted.scope.as_str(), granted.allowed), (CardState::Approved, "task", Some(true)));
+    assert_eq!(granted.deadline, granted.answered_at.unwrap() + access::TASK_MS, "24 hours from the yes");
+    assert!(granted.answered_parked, "the session is still owed its resume");
+
+    // Every activation gets it again; a once grant would have been used up by the first.
+    for run in ["a", "b", "c"] {
+        assert_eq!(consume(&r.hub, &sam("1:1:house:sam", run)).await["grants"]["read"], json!([docs]), "{run}");
+    }
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved, "never consumed");
+    // A reserving app activation holds nothing of it back from the next one either.
+    let turn = access::Reservation::open("t-1", Vec::new());
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "t-1")).await["grants"]["read"], json!([docs]));
+    assert!(turn.commit(&r.hub.store).is_empty(), "a task yes is not a once grant the session carries");
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "t-2")).await["grants"]["read"], json!([docs]));
+    // Only its own conversation, and a second ask for the same place sees the live yes and asks nobody.
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam-other", "o")).await["grants"]["read"], json!([]));
+    let again = request(&r.hub, &who, &ask_for(&docs)).await;
+    assert!(again["message"].as_str().unwrap().contains("already approved"), "{again}");
+    assert_eq!(open_cards(&r), Vec::<Card>::new());
+
+    // A revoke stops it (the card is kept), an undo inside the window brings it back.
+    dispatch(&r.hub, &Caller::Local, "revokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "revoked")).await["ok"], false);
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved);
+    dispatch(&r.hub, &Caller::Local, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "undone")).await["grants"]["read"], json!([docs]));
+
+    // After the 24 hours it is no grant and the sweep closes it.
+    let past = granted.deadline + 1;
+    assert_eq!(r.hub.store.card_access_task("1:1:house:sam", past).unwrap(), Vec::<Card>::new());
+    r.hub.store.cards_sweep(past).unwrap();
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Expired);
+}
+
+/// Allow once and Always are as they were: "task" is a third answer, and Not now grants nothing.
+#[tokio::test]
+async fn a_not_now_grants_nothing_and_a_secret_is_refused_before_any_card() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let (a, b) = (place(&r, "a"), place(&r, "b"));
+    let who = sam("1:1:house:sam", "r1");
+    request(&r.hub, &who, &ask_for(&a)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "deny");
+    assert_eq!(r.hub.store.card(&card.id).unwrap().scope, "once", "the scope is only set by a yes");
+    assert_eq!(r.hub.store.card_access_task("1:1:house:sam", now_ms()).unwrap(), Vec::<Card>::new());
+    // A task yes can't be given to a request the host refuses: there is no card to answer.
+    let secret = resource::roots().kith[0].join("secrets/env");
+    assert_eq!(request(&r.hub, &who, &ask_for(&secret.to_string_lossy())).await["ok"], false);
+    assert_eq!(open_cards(&r), Vec::<Card>::new());
+    // A link moved since the yes makes the path a different place: the grant isn't handed out.
+    request(&r.hub, &who, &ask_for(&b)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    std::fs::remove_dir_all(&b).unwrap();
+    std::os::unix::fs::symlink(resource::roots().kith[0].join("secrets"), &b).unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "moved")).await["grants"]["read"], json!([]));
+}
+
+/// A room run is for its whole basis: the yes counts only for the people named on the card.
+#[tokio::test]
+async fn a_task_yes_in_a_room_needs_every_person_of_the_run() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    let asked = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "r1") };
+    request(&r.hub, &asked, &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&card.input).unwrap()["for"], json!(["sam"]));
+    reply(&r, &card, "task");
+    let same = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "n1") };
+    assert_eq!(consume(&r.hub, &same).await["grants"]["read"], json!([docs]));
+    let wider = RunIdentity { members: vec!["ann".into(), "sam".into()], ..sam("1:1:house:sam", "n2") };
+    assert_eq!(consume(&r.hub, &wider).await["grants"]["read"], json!([]), "ann was not asked about");
 }

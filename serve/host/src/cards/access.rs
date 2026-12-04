@@ -11,6 +11,12 @@
 //!   marks the grant used in one compare-and-set (L3) and returns it for the profile. One grant, one activation. An app
 //!   chat's launch [reserves](Reservation) the grant instead: it is taken when the session started or loaded with it,
 //!   and stays for the next activation when that failed.
+//! - **task** ("For this task"): the yes is kept on the card for 24 hours from the answer (its deadline moves to
+//!   [`TASK_MS`] after it). Every activation of that conversation is handed it again, never used up, while the person is
+//!   still an invitee who may use the agent (the same live checks as once), so a revoke stops it and an undo inside the
+//!   window brings it back. In a room it is handed out only when every person of the run's basis was named on the card
+//!   (`input.for`) and still may use the agent. A warm session sees it end by itself: each turn's launch asks again, and
+//!   a profile without it loads afresh.
 //! - **always**: a kith-auth write (`kith-auth access`, under the auth.json lock, refused for secrets, rule W and for
 //!   anyone but a member). `consumeAccess` then reads it back from kith-auth every time, so a revoke ends it (A7).
 //!
@@ -34,6 +40,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 pub const TOOL: &str = "request_access";
 
 const MAX_REASON: usize = 500;
+
+/// How long a "for this task" yes lasts, from the answer.
+pub const TASK_MS: i64 = 24 * 3_600_000;
+
+/// The option id of "For this task".
+pub const TASK: &str = "task";
 
 /// Runs that already took their grants.
 static CONSUMED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -108,6 +120,39 @@ fn once_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> {
         }
     }
     Ok(cards)
+}
+
+/// The "for this task" grants `who`'s launch is handed: every one of its conversation still inside its 24 hours, each
+/// time (nothing is used up). The live checks are those of every grant (`consume` ran them: a guest token, may use the
+/// agent); a room run, whose basis is several people, also needs each of them named on the card and still allowed.
+async fn task_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> {
+    let cards = hub.store.card_access_task(&who.session, now_ms())?;
+    let mut out = Vec::new();
+    for c in cards {
+        if c.agent != who.agent {
+            continue;
+        }
+        if who.members.is_empty() {
+            if c.person != who.person {
+                continue;
+            }
+        } else {
+            let input: Value = serde_json::from_str(&c.input).unwrap_or(Value::Null);
+            let named: Vec<&str> = input["for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !who.members.iter().all(|m| named.contains(&m.as_str())) {
+                continue;
+            }
+            let mut all = true;
+            for m in &who.members {
+                all &= crate::api::roles::may_use_checked(m, &who.agent).await == Some(true);
+            }
+            if !all {
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    Ok(out)
 }
 
 fn refused(why: impl Into<String>) -> Value {
@@ -249,8 +294,17 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
         answerable_by,
         in_grants: false,
         tool: TOOL.to_owned(),
-        input: json!({"kind": req["kind"], "target": target.shown(), "reason": reason, "write": req["write"]})
-            .to_string(),
+        input: {
+            let mut input =
+                json!({"kind": req["kind"], "target": target.shown(), "reason": reason, "write": req["write"]});
+            // A room run is for its whole basis: a task yes covers exactly the people the owner was asked about.
+            if !who.members.is_empty() {
+                let mut people = who.members.clone();
+                people.sort();
+                input["for"] = people.into();
+            }
+            input.to_string()
+        },
         resource: key,
         shown: format!("{}\n\nWhy: {reason}", target.shown()),
         deadline: now.saturating_add(cfg.expiry_ms),
@@ -276,20 +330,42 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
     )})
 }
 
-/// What the approver sees on an escape card. `name`: whose run asked.
-pub fn entry_view(card: &Card, name: &str) -> (String, String, Value) {
+/// What the approver sees on an escape card. `name`: whose run asked. `task`: the conversation's title, when the host has one.
+pub fn entry_view(card: &Card, name: &str, task: Option<&str>) -> (String, String, Value) {
     let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
-    let title = format!("Let {} {}", card.agent, input["target"].as_str().unwrap_or_default());
+    let folder = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_owned(), |f| f.to_string_lossy().into_owned());
+    let asks = match parts(&card.resource) {
+        Some(("domain", d)) => format!("to reach {d}"),
+        Some(("write", p)) => format!("to change your {}", folder(p)),
+        Some((_, p)) => format!("for your {}", folder(p)),
+        None => format!("for {}", input["target"].as_str().unwrap_or_default()),
+    };
+    let for_whom = match task {
+        Some(t) => format!("{name}'s {t}"),
+        None => name.to_owned(),
+    };
+    let title = format!("{} asks {asks} for {for_whom}", card.agent);
     let detail = format!(
-        "{}\n\nOnce: the next time {} runs in this conversation. Always: every run of {} for this person, until you take it away.",
-        card.shown, card.agent, card.agent
+        "{}\n\nFor this task: every run of this conversation for 24 hours, unless you end it sooner. Always: every run of {} for this person, until you take it away.",
+        card.shown, card.agent
     );
     let options = json!([
-        {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+        {"optionId": TASK, "name": "For this task", "kind": "allow_once"},
         {"optionId": "always", "name": format!("Always for {name}"), "kind": "allow_always"},
-        {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+        {"optionId": "deny", "name": "Not now", "kind": "reject_once"},
     ]);
     (title, detail, options)
+}
+
+/// The conversation's title for an escape card, when it is a thread of an app chat that has a named topic.
+pub fn task_title(hub: &Hub, card: &Card) -> Option<String> {
+    let mut it = card.session.splitn(3, ':');
+    let (Some("acp"), Some(chat), Some(thread)) = (it.next(), it.next(), it.next()) else { return None };
+    if thread.is_empty() {
+        return None;
+    }
+    let topic = hub.store.topic(&hub.store.thread_topic(chat, thread)?)?;
+    (topic.title_src != "fallback" && !topic.title.trim().is_empty()).then(|| topic.title.trim().to_owned())
 }
 
 /// Splits a card's resource key into (mode, target).
@@ -308,6 +384,20 @@ pub fn answered(hub: &Arc<Hub>, card: &Card, allow: bool, option_id: Option<&str
     // A yes that arrived while the asking process was still up was spent as a live one; nobody is waiting for it.
     if card.state == CardState::Used && hub.store.card_undelivered(&card.id).unwrap_or(false) {
         tracing::debug!(card = card.id, "access yes returned to its session");
+    }
+    if option_id == Some(TASK) {
+        // Recorded before the resume is offered, so the activation it wakes already finds the grant.
+        let until = card.answered_at.unwrap_or_else(now_ms).saturating_add(TASK_MS);
+        match hub.store.card_task(&card.id, until) {
+            Ok(true) => {
+                if let Some(fresh) = hub.store.card(&card.id) {
+                    super::follow_up(hub, &fresh);
+                }
+            }
+            Ok(false) => tracing::debug!(card = card.id, "a task yes arrived after its card closed"),
+            Err(error) => tracing::warn!(error = format!("{error:#}"), card = card.id, "couldn't record a task grant"),
+        }
+        return;
     }
     if option_id != Some("always") {
         super::follow_up(hub, card);
@@ -406,6 +496,16 @@ pub async fn consume(hub: &Arc<Hub>, who: &RunIdentity) -> Value {
             }
         }
         Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't take the once grants"),
+    }
+    match task_grants(hub, who).await {
+        Ok(cards) => {
+            for c in cards {
+                if let Some((mode, target)) = parts(&c.resource) {
+                    take(mode, target);
+                }
+            }
+        }
+        Err(error) => tracing::warn!(error = format!("{error:#}"), "couldn't read the task grants"),
     }
     let always = crate::api::roles::resolve(&who.person, &who.agent).await.map(|v| v["access"].clone());
     if let Some(a) = always {
