@@ -316,7 +316,7 @@ async fn request_card(
         Some(a) => Some(autoallow::extras(&who.agent, &a.reason, Some(&a.checked), &a.claude_session)),
         None => edge_extras(hub, who, &card).await,
     };
-    let Some(card) = show(hub, who, &card, extra) else {
+    let Some(card) = show(hub, who, &card, extra, None) else {
         return deny("Approvals aren't available right now, so no card could be shown.");
     };
     let label = approver_label(hub, &card).await;
@@ -391,7 +391,13 @@ pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Op
 }
 
 /// Makes the card live and puts its Permission entry where the approver sees it (a repeat reuses the entry it has).
-fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extra>) -> Option<Card> {
+fn show(
+    hub: &Arc<Hub>,
+    who: &RunIdentity,
+    card: &Card,
+    extra: Option<edge::Extra>,
+    waiting_line: Option<String>,
+) -> Option<Card> {
     if let Some(entry_id) = &card.entry_id
         && let Some(mut e) = hub.store.entry(entry_id)
     {
@@ -466,6 +472,10 @@ fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extr
     }
     if let Some(chain) = chain_of(card) {
         data["chain"] = chain.into();
+    }
+    // What the asker's app says while the owner hasn't answered (it can't answer, so it shows no buttons).
+    if let Some(line) = waiting_line {
+        data["waitingLine"] = line.into();
     }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();

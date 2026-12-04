@@ -226,6 +226,22 @@ extension AccountStore {
         store.historyComplete.insert(id)
     }
 
+    /// An invitee's run asking past its folders (host `cards/access.rs` entry_view): the owner's card with the host's
+    /// option names (`task-owner`), or the same card as the asker sees it, with "Waiting on Kai" in place of the buttons
+    /// (`task-invitee`).
+    static func escapeCard(asked: Bool) -> [String: Any] {
+        var data: [String: Any] = [
+            "title": "video asks for your Music folder for Ben's reel", "toolKind": "other", "status": "pending", "approver": "owner",
+            "agent": "video", "person": "ben", "personName": "Ben", "canAnswer": !asked,
+            "detail": "read /Users/kai/Music\n\nFor this task: every run of this conversation for 24 hours, unless you end it sooner. Always: every run of video for this person, until you take it away.",
+            "options": [["optionId": "task", "name": "For this task", "kind": "allow_once"],
+                        ["optionId": "always", "name": "Always for Ben", "kind": "allow_always"],
+                        ["optionId": "deny", "name": "Not now", "kind": "reject_once"]],
+        ]
+        if asked { data["waitingLine"] = "Waiting on Kai \u{00B7} Music folder" }
+        return data
+    }
+
     /// Ada's question waits on every screen, so her row badge shows; the `board` demo adds the rest of the Board.
     @MainActor
     static func seedBoard(_ store: BotStore, now: Int64) {
@@ -398,7 +414,9 @@ extension AccountStore {
                                                             "diffs": [["path": "kith-sessions.py", "added": 6, "removed": 2, "isNew": false, "startLine": 1, "patch": "+skip"]]]),
                 entry("tool", root: open.id, ago: 5, data: ["toolKind": "execute", "title": "swift test", "status": "completed", "output": "42 tests passed"]),
                 reply(open, ago: 3, DemoScreens.name == "mermaid" ? mermaidReply : "One fix in two files. Want me to run the host tests too?"),
-                entry("permission", root: open.id, ago: 2, data: [
+                DemoScreens.name == "task-owner" || DemoScreens.name == "task-invitee"
+                    ? entry("permission", root: open.id, ago: 2, data: Self.escapeCard(asked: DemoScreens.name == "task-invitee"))
+                    : entry("permission", root: open.id, ago: 2, data: [
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
                     "options": DemoScreens.name?.hasPrefix("chatbugs") == true
                         ? [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],

@@ -207,6 +207,25 @@ private func card(_ id: String, chat: String, status: String = "pending", approv
     #expect(Set(twins.map(\.title)).count == twins.count)
 }
 
+@MainActor @Test func anEscapeCardShowsTheHostsOptionNamesAndTheAskerWaitsOnTheFolder() {
+    var entry = card("e1", chat: "c")
+    entry.data.options = [
+        PermissionOption(optionId: "task", name: "For this task", kind: "allow_once"),
+        PermissionOption(optionId: "always", name: "Always for Ben", kind: "allow_always"),
+        PermissionOption(optionId: "deny", name: "Not now", kind: "reject_once"),
+    ]
+    #expect(GuestPrompt.titled(entry.data.options ?? [], edge: nil).map(\.title) == ["For this task", "Always for Ben", "Not now"])
+    #expect(PermissionCard(entry: entry, hostName: "Mac", respond: { _ in }).cardModel.options.map(\.title) == ["For this task", "Always for Ben", "Not now"])
+    // A card without that option keeps the kind's word.
+    #expect(GuestPrompt.titled([PermissionOption(optionId: "allow", name: "Yes", kind: "allow_once")], edge: nil).map(\.title) == ["Allow"])
+    // The asker's line is the host's.
+    entry.data.canAnswer = false
+    entry.data.waitingLine = "Waiting on Kai \u{00B7} Music folder"
+    #expect(GuestPrompt.waitingText(for: entry, activity: nil, isOwner: false) == "Waiting on Kai \u{00B7} Music folder")
+    entry.data.waitingLine = nil
+    #expect(GuestPrompt.waitingText(for: entry, activity: nil, isOwner: false) == "Waiting for the owner")
+}
+
 @Test func theInviteesChatShowsWaitingTextInPlaceOfButtons() {
     let waiting = card("p1", chat: "c")
     #expect(GuestPrompt.waitingText(for: waiting, activity: "Waiting for Kai", isOwner: false) == "Waiting for Kai")

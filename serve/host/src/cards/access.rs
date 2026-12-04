@@ -356,10 +356,11 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
         }
     };
     let extra = super::edge_extras(hub, who, &card).await;
-    let Some(card) = super::show(hub, who, &card, extra) else {
-        return refused("Approvals aren't available right now.");
-    };
     let label = super::approver_label(hub, &card).await;
+    let waiting = (card.approver == "owner").then(|| waiting_line(&label, &card.resource));
+    if super::show(hub, who, &card, extra, waiting).is_none() {
+        return refused("Approvals aren't available right now.");
+    }
     json!({"ok": true, "carded": true, "message": format!(
         "Asked {label} to allow: {}. The answer applies the next time you run, not during this turn. Don't retry it or try \
          another way around. End your turn now and tell the user the request is waiting for approval.",
@@ -370,7 +371,7 @@ pub async fn request(hub: &Arc<Hub>, who: &RunIdentity, req: &Value) -> Value {
 /// What the approver sees on an escape card. `name`: whose run asked. `task`: the conversation's title, when the host has one.
 pub fn entry_view(card: &Card, name: &str, task: Option<&str>) -> (String, String, Value) {
     let input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
-    let folder = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_owned(), |f| f.to_string_lossy().into_owned());
+    let folder = folder_name;
     let asks = match parts(&card.resource) {
         Some(("domain", d)) => format!("to reach {d}"),
         Some(("write", p)) => format!("to change your {}", folder(p)),
@@ -392,6 +393,20 @@ pub fn entry_view(card: &Card, name: &str, task: Option<&str>) -> (String, Strin
         {"optionId": "deny", "name": "Not now", "kind": "reject_once"},
     ]);
     (title, detail, options)
+}
+
+/// The last component of a path, or the path itself when it has none.
+fn folder_name(p: &str) -> String {
+    Path::new(p).file_name().map_or_else(|| p.to_owned(), |f| f.to_string_lossy().into_owned())
+}
+
+/// What the asking person's app shows while `owner` has not answered an escape card: "Waiting on Kai · Music folder"
+/// for a path, today's "Waiting for Kai" for a domain.
+pub fn waiting_line(owner: &str, resource: &str) -> String {
+    match parts(resource) {
+        Some((mode, p)) if mode != "domain" => format!("Waiting on {owner} \u{b7} {} folder", folder_name(p)),
+        _ => format!("Waiting for {owner}"),
+    }
 }
 
 /// The conversation's title for an escape card, when it is a thread of an app chat that has a named topic.
