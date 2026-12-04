@@ -138,3 +138,104 @@ describe("claim an invite by the account's verified email", () => {
     expect(keys).toEqual([`invite-claim|${ben.userId}`]);
   });
 });
+
+const acceptBy = (u: { token: string }, inviteId: string, body: Json = { byAddress: true }) =>
+  call("POST", `/v1/invites/${inviteId}/accept`, { token: u.token, body });
+const DEAD = { status: 403, body: expect.objectContaining({ error: expect.objectContaining({ code: "forbidden", message: "This invite link isn't valid" }) }) };
+const memberCount = async (inviteId: string) =>
+  (await env.DB.prepare("SELECT count(*) AS n FROM memberships WHERE invite_id = ?").bind(inviteId).first<Json>()).n;
+
+describe("accept an invite by the account's verified email", () => {
+  it("seats the account with the same membership and contact as the link path", async () => {
+    const { host, owner, inviteId, token } = await ownerWithInvite({ addr: "ben@example.com" });
+    const ben = await newUser("Ben", [addr("Ben@Example.com")]);
+    const r = await acceptBy(ben, inviteId);
+    expect(r.status).toBe(200);
+    expect(r.body.computerId).toBe(host.cid);
+    const m = await env.DB.prepare("SELECT computer_id, user_id, invite_id, revoked_at FROM memberships WHERE membership_id = ?").bind(r.body.membershipId).first<Json>();
+    expect(m).toEqual({ computer_id: host.cid, user_id: ben.userId, invite_id: inviteId, revoked_at: null });
+    const [lo, hi] = [owner.userId, ben.userId].sort();
+    const ct = await env.DB.prepare("SELECT inviter_user_id, live FROM contacts WHERE user_lo = ? AND user_hi = ?").bind(lo, hi).first<Json>();
+    expect(ct).toEqual({ inviter_user_id: owner.userId, live: 1 });
+    // The same account repeating gets the same membership, by address or by the link's token.
+    expect((await acceptBy(ben, inviteId)).body).toEqual(r.body);
+    const viaToken = await call("POST", `/v1/invites/${inviteId}/accept`, { token: ben.token, body: { token } });
+    expect(viaToken.body).toEqual(r.body);
+  });
+
+  it("refuses an unverified, a different or no address, and an invite with none, all as a wrong proof", async () => {
+    const { inviteId } = await ownerWithInvite({ addr: "ben@example.com" });
+    expect(await acceptBy(await newUser("U", [addr("ben@example.com", "unverified")]), inviteId)).toEqual(DEAD);
+    expect(await acceptBy(await newUser("E", [addr("eve@example.com")]), inviteId)).toEqual(DEAD);
+    expect(await acceptBy(await newUser("N"), inviteId)).toEqual(DEAD);
+    const plain = await ownerWithInvite();
+    expect(await acceptBy(await newUser("B", [addr("ben@example.com")]), plain.inviteId)).toEqual(DEAD);
+    expect(await memberCount(inviteId)).toBe(0);
+  });
+
+  it("answers a Clerk outage as an error, not as a wrong proof", async () => {
+    const { inviteId } = await ownerWithInvite({ addr: "ben@example.com" });
+    const ben = await newUser("Ben", [addr("ben@example.com")]);
+    clerk.set(ben.userId, 500);
+    expect((await acceptBy(ben, inviteId)).status).toBe(500);
+  });
+
+  it("takes exactly one of token and byAddress", async () => {
+    const { inviteId, token } = await ownerWithInvite({ addr: "ben@example.com" });
+    const ben = await newUser("Ben", [addr("ben@example.com")]);
+    for (const body of [{}, { byAddress: true, token }, { byAddress: "yes" }, { byAddress: false }]) {
+      expect((await acceptBy(ben, inviteId, body as Json)).status).toBe(400);
+    }
+    expect((await acceptBy(ben, "inv_unknown")).status).toBe(404);
+  });
+
+  it("refuses a used, cancelled or expired invite like the token path does", async () => {
+    const used = await ownerWithInvite({ addr: "ben@example.com" });
+    await env.DB.prepare("UPDATE invites SET accepted_by = ?, accepted_at = 1 WHERE invite_id = ?").bind(used.owner.userId, used.inviteId).run();
+    expect((await acceptBy(await newUser("A", [addr("ben@example.com")]), used.inviteId)).body.error.code).toBe("conflict");
+    const gone = await ownerWithInvite({ addr: "ben@example.com" });
+    await call("POST", `/v1/host/invites/${gone.inviteId}/revoke`, { key: gone.host.sign });
+    expect((await acceptBy(await newUser("B", [addr("ben@example.com")]), gone.inviteId)).body.error.code).toBe("inviteRevoked");
+    const old = await ownerWithInvite({ addr: "ben@example.com" });
+    await env.DB.prepare("UPDATE invites SET expires_at = 1 WHERE invite_id = ?").bind(old.inviteId).run();
+    expect((await acceptBy(await newUser("C", [addr("ben@example.com")]), old.inviteId)).body.error.code).toBe("inviteExpired");
+  });
+
+  it("two accounts with the address race: one wins, the other is told it was used", async () => {
+    const { inviteId } = await ownerWithInvite({ addr: "ben@example.com" });
+    const a = await newUser("A", [addr("ben@example.com")]);
+    const b = await newUser("B", [addr("ben@example.com")]);
+    const [ra, rb] = await Promise.all([acceptBy(a, inviteId), acceptBy(b, inviteId)]);
+    expect([ra.status, rb.status].sort()).toEqual([200, 409]);
+    expect(await memberCount(inviteId)).toBe(1);
+  });
+
+  it("checks the address inside the UPDATE: an address that changes between the read and the write seats nobody", async () => {
+    const { inviteId } = await ownerWithInvite({ addr: "ben@example.com" });
+    const ben = await newUser("Ben", [addr("ben@example.com")]);
+    // The Clerk read is the last step before the UPDATE, so changing the row there lands exactly in the window.
+    const inner = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const res = await inner(input, init);
+      await env.DB.prepare("UPDATE invites SET addr_hash = ? WHERE invite_id = ?").bind(addrHash("other@example.com"), inviteId).run();
+      return res;
+    });
+    const r = await acceptBy(ben, inviteId);
+    expect(r.status).not.toBe(200);
+    expect(await memberCount(inviteId)).toBe(0);
+    expect((await env.DB.prepare("SELECT accepted_by FROM invites WHERE invite_id = ?").bind(inviteId).first<Json>()).accepted_by).toBeNull();
+  });
+
+  it("the claim skips a computer where the account already has a live membership", async () => {
+    const { inviteId } = await ownerWithInvite({ addr: "member@skip.example" });
+    const ben = await newUser("Ben", [addr("member@skip.example")]);
+    expect((await claim(ben)).status).toBe(200);
+    expect((await acceptBy(ben, inviteId)).status).toBe(200);
+    // A second invite to the same address on that computer: already a member, nothing to offer.
+    const row = await env.DB.prepare("SELECT computer_id FROM invites WHERE invite_id = ?").bind(inviteId).first<Json>();
+    await env.DB.prepare("INSERT INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, addr_hash) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind("inv_second", row.computer_id, "00", Date.now() + 3600_000, Date.now(), addrHash("member@skip.example"))
+      .run();
+    expect(await claim(ben)).toEqual(NONE);
+  });
+});

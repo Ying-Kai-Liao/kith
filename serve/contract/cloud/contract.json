@@ -372,7 +372,10 @@
     "PcAck": { "fields": { "msgIds": "[string]" } },
     "ContactEpoch": { "doc": "Body of an end or an undo: the epoch the caller saw.", "fields": { "epoch": "int" } },
     "ContactChanged": { "fields": { "status": "ContactChange", "epoch": "int", "live": "bool", "pgen": "int?" } },
-    "AcceptInvite": { "doc": "token is h1 (the invite link's proof), never the token itself.", "fields": { "token": "string" } },
+    "AcceptInvite": {
+      "doc": "Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.",
+      "fields": { "token": "string?", "byAddress": "bool?" }
+    },
     "InviteAccepted": { "fields": { "computerId": "string", "membershipId": "string?" } },
     "InviteClaimed": {
       "doc": "Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.",
