@@ -1,11 +1,14 @@
 #!/bin/bash
 # Boots one iPhone simulator, installs the Dev debug build and screenshots every launch mode in light and dark.
 # CI only (.github/workflows/screens.yml); run from the repo root after the build.
-# Usage: apps/ios/tools/screens.sh <derived-data-dir> <out-dir>
+# Usage: apps/ios/tools/screens.sh <derived-data-dir> <out-dir> [shard] [shards]
+# A mode is shot when its index in `modes` % shards == shard (default 0 of 1: every mode).
 set -euo pipefail
 
 dd="${1:?derived data dir}"
 out="${2:?output dir}"
+shard="${3:-0}"
+shards="${4:-1}"
 mkdir -p "$out"
 
 app=$(find "$dd/Build/Products" -maxdepth 2 -name '*.app' -path '*DevDebug-iphonesimulator*' | head -n 1)
@@ -115,9 +118,15 @@ modes=(
   "pairing-error|-kithDemoScreens pairing-error"
 )
 
+mine=0
+for i in "${!modes[@]}"; do [ $((i % shards)) -eq "$shard" ] && mine=$((mine + 1)); done
+echo "shard $shard of $shards: $mine of ${#modes[@]} modes"
+
 for appearance in light dark; do
   xcrun simctl ui "$udid" appearance "$appearance"
-  for mode in "${modes[@]}"; do
+  for i in "${!modes[@]}"; do
+    [ $((i % shards)) -eq "$shard" ] || continue
+    mode="${modes[$i]}"
     name="${mode%%|*}"
     args="${mode#*|}"
     xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
