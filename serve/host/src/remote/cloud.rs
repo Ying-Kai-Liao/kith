@@ -38,7 +38,8 @@ pub fn approval(store: &Store) -> Approval {
 
 /// When this host sent its recent SAS nonces (kv, JSON array of ms).
 const SAS_NONCES: &str = "sas_nonces";
-/// The same for members' requests whose code is compared (Code mode), kept apart so they can't use up the owner's.
+/// The same for members' requests (a hostile cloud can't make unproven devices without limit), kept apart so they can't
+/// use up the owner's.
 const MEMBER_SAS_NONCES: &str = "member_sas_nonces";
 /// Every host nonce is one guess at the phone's code for whoever controls the cloud, revealed
 /// or not: at most this many per hour keeps a 6-digit SAS out of reach of a search.
@@ -571,10 +572,18 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         // Never approved here: a computer gets in only by a yes typed on this one (`decidePeerRequest`).
         super::peers::sync(hub, base, state.peer_requests).await;
         let auto = approval(&hub.store) == Approval::Auto;
-        // In Code mode every device waits for the owner to compare its code, a member's too: the invite named a person,
-        // not a device, and only the code tells that person's device from one the cloud swapped in.
-        let ready: Vec<String> =
-            hub.cloud.requests.locked().iter().filter(|r| auto && r.code.is_some()).map(|r| r.id.clone()).collect();
+        // In Code mode the owner's own devices wait for them to compare the code. An invited person's device never does
+        // (guest onboarding D2): it is approved here at once, as unproven, and an unproven device can call only
+        // `proveInvite`, which wants the invite's token or a Clerk-signed address proof and otherwise waits for the owner's
+        // card. A cloud that swapped in a device of its own gets a device that reaches nothing.
+        let ready: Vec<String> = hub
+            .cloud
+            .requests
+            .locked()
+            .iter()
+            .filter(|r| (auto || r.person.is_some()) && r.code.is_some())
+            .map(|r| r.id.clone())
+            .collect();
         // The SAS exchange still runs (the device's commit must match); only the user's comparison is skipped.
         let deadline = tokio::time::Instant::now() + CORE_DENY_BUDGET;
         for id in ready {
@@ -728,7 +737,8 @@ async fn sync_requests(hub: &Hub, base: &str, list: Vec<HostAccessRequest>, owne
         changed |= mine.len() != before;
         let mut budget = nonce_budget(&hub.store, SAS_NONCES);
         let mut member_budget = nonce_budget(&hub.store, MEMBER_SAS_NONCES);
-        // In Auto mode nobody compares a member's code, so their requests aren't rationed.
+        // In Auto mode nobody compares a member's code, so their requests aren't rationed. In Code mode nobody does either
+        // (they are approved at once, unproven), and the budget bounds the devices a cloud can make up.
         let compared = approval(&hub.store) == Approval::Code;
         for s in &list {
             let (Ok(dk), Ok(commit)) = (crypto::unb64_n::<32>(&s.device_key), crypto::unb64_n::<32>(&s.commit)) else {
@@ -1925,7 +1935,7 @@ mod tests {
         ignore = "guest path parked: Windows applies no guest or bot-guest sync (Kai 2026-11-27, guests not on Windows yet); returns when the guest packages W22b/W24b land"
     )]
     #[tokio::test]
-    async fn in_code_mode_a_members_device_waits_for_the_code_too() {
+    async fn in_code_mode_a_members_device_is_approved_without_a_code_but_stays_unproven() {
         let hub = temp_hub();
         let fake = Arc::new(FakeCloud::default());
         let base = fake_cloud(fake.clone()).await;
@@ -1951,22 +1961,18 @@ mod tests {
         let denied =
             fake.posts.lock().unwrap().iter().any(|(p, b)| p.ends_with("req_bad/decision") && b["decision"] == "deny");
         assert!(denied, "a member's reveal that doesn't match its commit is refused");
-        assert!(hub.store.device(&b64(&dk)).is_none(), "not approved without the owner checking the code");
-        let list = hub.cloud.requests_json();
-        assert_eq!(list.len(), 1);
-        let nh_m: [u8; 32] = crypto::unb64_n(&nh_m).unwrap();
-        assert_eq!(list[0]["code"], crypto::sas_code(crypto::Labels::Kith, &hub.identity.sign_pub(), &dk, &nd, &nh_m));
-        assert_eq!(list[0]["personId"], "sam");
-        // Another pull leaves it waiting for the owner.
-        pull(&hub, &base).await.unwrap();
-        assert!(hub.store.device(&b64(&dk)).is_none());
-        assert!(!fake.posts.lock().unwrap().iter().any(|(p, _)| p.ends_with("req_m/decision")));
-
-        decide(&hub, "req_m", true).await.unwrap();
-        let d = hub.store.device(&b64(&dk)).unwrap();
+        // The owner's code is for the owner's own devices: an invited person's is approved on its reveal, and is unproven
+        // (it can call only `proveInvite`), so the cloud can't seat anyone by listing a device.
+        let d = hub.store.device(&b64(&dk)).expect("a member's device is approved without the owner");
         assert_eq!((d.source, d.person_id.as_deref()), (DeviceSource::Account, Some("sam")));
         assert_eq!(d.scopes, [Scope::Control], "a member's device never carries the screen");
-        assert!(hub.store.device_proven(&b64(&dk)), "the owner's approval stands in for the invite token");
+        assert!(
+            !hub.store.device_proven(&b64(&dk)),
+            "only the invite's token, a proved address or the owner's yes proves it"
+        );
+        assert!(hub.store.device(&b64(&bad_dk)).is_none());
+        assert_eq!(hub.cloud.requests_json(), Vec::<Value>::new());
+        let _ = (nh_m, nd);
     }
 
     #[cfg_attr(

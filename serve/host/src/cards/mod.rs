@@ -16,6 +16,7 @@ pub mod autoallow;
 pub mod edge;
 pub mod history;
 pub mod intent;
+pub mod invite_wait;
 pub mod resource;
 pub mod resume;
 pub mod room_secret;
@@ -910,6 +911,7 @@ pub fn start(hub: &Arc<Hub>) {
             tick.tick().await;
             let Some(hub) = weak.upgrade() else { return };
             sweep(&hub);
+            invite_wait::sweep(&hub);
             room_secret::sweep(&hub).await;
             crate::access::rederive(&hub).await;
             // An owner token handed out over the API ends with its process or its time.

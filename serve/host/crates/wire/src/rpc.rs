@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79";
+pub const CONTRACT_SHA256: &str = "d4731c0213e7b19ce3206475e7dce64deeee6fc2caa87d626cfcdfa1dae99beb";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1056,10 +1056,13 @@ pub struct CallAccepted {
     pub bot_id: String,
 }
 
+/// The answer to `proveInvite`. `waiting` is true (with `proven` false) while the device has signed in but the owner has not yet let the person in: ask again later.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Proven {
     pub proven: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<bool>,
 }
 
 /// A bot guest's invite: the link (web and kith://), and share, the text to paste into the bot.
@@ -2459,7 +2462,10 @@ pub struct ResolveCitationParams {
 #[serde(rename_all = "camelCase")]
 pub struct ProveInviteParams {
     pub invite_id: String,
-    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
 }
 
 /// What `botStatus` takes.
@@ -2952,7 +2958,7 @@ pub mod method {
     pub const SET_BOT_LIMITS: &str = "setBotLimits";
     /// A kith://thread/<id>#entry=<seq> link: the thread when it is theirs, else a stable not_shared.
     pub const RESOLVE_CITATION: &str = "resolveCitation";
-    /// All an invited person's unproven device may call: showing the invite's token.
+    /// All an invited person's unproven device may call: showing the invite's token (`token`) or a sign-in (`idToken`, a Clerk JWT of the template `kith-host-proof`, which the host verifies itself). A sign-in the host can't match to the address the invite was made for leaves the device waiting and asks the owner (`proven` false, `waiting` true); ask again later.
     pub const PROVE_INVITE: &str = "proveInvite";
     /// A bot's own state, owner and agents; also while it waits to be allowed.
     pub const BOT_STATUS: &str = "botStatus";
@@ -3134,7 +3140,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "LinkCode", fields: &[("code", "string"), ("expiresAt", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ScheduleMessages", fields: &[("on", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "CallAccepted", fields: &[("botId", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Proven", fields: &[("proven", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "Proven", fields: &[("proven", "bool"), ("waiting", "bool?")], may_omit: &["waiting"] },
         crate::check::TypeSchema { name: "BotInviteCreated", fields: &[("botId", "string"), ("inviteId", "string"), ("expiresAt", "int"), ("link", "string"), ("kithLink", "string"), ("share", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "Revoked", fields: &[("revoked", "bool"), ("coreUpdated", "bool?"), ("authUpdated", "bool?")], may_omit: &["coreUpdated", "authUpdated"] },
         crate::check::TypeSchema { name: "BotLimits", fields: &[("ratePerHour", "int"), ("concurrent", "int"), ("turnTimeoutS", "int?"), ("wakeProfile", "string?")], may_omit: &["turnTimeoutS", "wakeProfile"] },
@@ -3262,7 +3268,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "MyBotsParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "SetBotLimitsParams", fields: &[("botId", "string"), ("ratePerHour", "int?"), ("concurrent", "int?"), ("turnTimeoutS", "int?"), ("wakeProfile", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ResolveCitationParams", fields: &[("citation", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "ProveInviteParams", fields: &[("inviteId", "string"), ("token", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ProveInviteParams", fields: &[("inviteId", "string"), ("token", "string?"), ("idToken", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "BotStatusParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "ProveBotInviteParams", fields: &[("inviteId", "string"), ("token", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "BotAskParams", fields: &[("agent", "string?"), ("text", "string"), ("conversation", "string?"), ("ref", "string?"), ("room", "string?"), ("gen", "int?"), ("speaker", "string?"), ("clientNonce", "string"), ("noQueue", "bool?")], may_omit: &[] },

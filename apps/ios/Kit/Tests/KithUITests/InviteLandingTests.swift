@@ -13,11 +13,6 @@ private func bot(_ json: String) throws -> Bot { try JSONDecoder().decode(Bot.se
     #expect(!InviteJoin.shouldStart(signedIn: true, started: true))
 }
 
-@Test func theWaitBoxShowsTheCodeInTheOwnersName() {
-    #expect(InviteJoin.waitCodeLabel(owner: "Kai") == "If Kai asks, your code is")
-    #expect(InviteJoin.waitCodeDigits("482913") == "482 913")
-}
-
 @Test func theInviteSaysWhereTheChatsLive() {
     #expect(InviteJoin.trustLine(owner: "Kai") == "Your chats with these agents are kept on Kai's Mac. Only join if you know Kai.")
 }

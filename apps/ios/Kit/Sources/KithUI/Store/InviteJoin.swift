@@ -4,6 +4,8 @@ import Foundation
 /// The invitee's side of an invite link, as steps the app can show.
 public enum InviteJoinStep: Equatable, Sendable {
     case signingIn, joining, asking, connecting, proving, done
+    /// Signed in on the computer, and the owner hasn't let the person in yet; the join asks again by itself until they do.
+    case waitingOnOwner
     /// Paused until the computer is reachable; finishes by itself when it is.
     case waiting
     case failed
@@ -25,6 +27,9 @@ public struct InviteJoinState: Equatable, Sendable {
     public var isFinished: Bool { step == .done || step == .failed }
 }
 
+/// Where a computer's store gets a sign-in to prove an invite with (see `InviteJoinDeps.proofToken`).
+public typealias ProofTokenSource = @MainActor @Sendable () async -> String?
+
 /// What the join needs from the app; faked in tests.
 @MainActor
 public protocol InviteJoinDeps {
@@ -37,26 +42,23 @@ public protocol InviteJoinDeps {
     func keep(_ invite: StoredInvite, for computer: ComputerID) throws
     /// Asks the computer for access (`POST /v1/computers/<c>/access-requests`); asking twice is harmless.
     /// False while the computer is offline: it is asked again when it is back. The request's six digits are in
-    /// `AccountStore.pendingAccess` until it is answered: the join shows them (`InviteJoin.codeLine`) while it waits.
+    /// `AccountStore.pendingAccess` until it is answered (an invited person's device is approved by the computer itself).
     func requestAccess(_ computer: ComputerID) async throws -> Bool
     /// The connection to that computer once access is granted (it waits for the answer), or nil while it is offline.
     func connect(_ computer: ComputerID) async throws -> (any InviteHost)?
+    /// A JWT of the Clerk template `kith-host-proof` for the signed-in account, which the computer checks itself. Nil
+    /// when there is none (no such template yet, or signed out): the join then shows the link's token, as it always did.
+    func proofToken() async -> String?
+    /// The wait before ask number `attempt` (1, 2, ...) while the owner hasn't answered.
+    func pause(attempt: Int) async throws
+}
+
+public extension InviteJoinDeps {
+    func proofToken() async -> String? { nil }
+    func pause(attempt: Int) async throws { try await Task.sleep(for: InviteJoin.backoff(attempt)) }
 }
 
 public enum InviteJoin {
-    /// The words for a waiting device's six digits, the same as on desktop: in Code mode the computer's owner
-    /// compares them before letting the device in, a member's too.
-    public static func codeLine(_ code: String) -> String {
-        "Your code: \(code.prefix(3)) \(code.suffix(3)). The computer's owner may ask for these digits."
-    }
-
-    /// The invitee's wait box shows this until the host proves the address by itself and the owner no longer compares digits.
-    /// TODO(D2): a later package (the host's address proof) removes this line.
-    public static func waitCodeLabel(owner: String) -> String { "If \(owner) asks, your code is" }
-
-    /// The six digits as two groups, shown on a line of their own under the label.
-    public static func waitCodeDigits(_ code: String) -> String { "\(code.prefix(3)) \(code.suffix(3))" }
-
     /// Under the invite's rows: where the person's chats live, and the one reason to stop.
     public static func trustLine(owner: String) -> String {
         "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
@@ -132,9 +134,24 @@ public enum InviteJoin {
 
         report(InviteJoinState(.proving, computerId: computer))
         do {
-            // The first call to the computer; until it succeeds, it refuses everything else.
-            try await host.proveInvite(inviteId: link.inviteId, token: link.token)
+            // The first call to the computer; until it succeeds, it refuses everything else. The link's token always goes
+            // (the computer checks it first, and a link holder is let in at once); a sign-in the computer can check goes
+            // beside it, or alone when there is no token: the computer then lets the person in when it proves the
+            // address, and asks its owner when it can't.
+            var idToken = await deps.proofToken()
+            var answer = try await host.proveInvite(inviteId: link.inviteId, token: link.token, idToken: idToken)
+            var attempt = 0
+            while answer == .waiting {
+                attempt += 1
+                report(InviteJoinState(.waitingOnOwner, computerId: computer))
+                try await deps.pause(attempt: attempt)
+                // Asked again with a fresh token (they last a minute); "already shown" below is the owner's yes.
+                idToken = await deps.proofToken()
+                guard let idToken else { return failed("Sign in again to reach your account.", computer) }
+                answer = try await host.proveInvite(inviteId: link.inviteId, token: link.token, idToken: idToken)
+            }
         } catch {
+            if error is CancellationError { return end(InviteJoinState(.waitingOnOwner, computerId: computer)) }
             if InviteProof.isAlreadyProven(error) { return end(InviteJoinState(.done, computerId: computer)) }
             if let e = error as? HostError, e.isTransient {
                 return end(InviteJoinState(.waiting, computerId: computer, message: "Lost the connection. This finishes by itself when it is back."))

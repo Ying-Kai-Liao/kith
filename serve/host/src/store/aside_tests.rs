@@ -261,7 +261,7 @@ fn the_backfill_marks_old_rows_once_and_leaves_person_chats_and_rooms_alone() {
     };
     rewind();
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+    assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
     let first = marked(&db);
     assert_eq!(first, ["bm", "ct", "in-mgr", "lbl", "lbl2", "lbl3", "lbl4", "mgr", "rt"]);
     drop(s);

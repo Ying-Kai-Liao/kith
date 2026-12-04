@@ -76,6 +76,10 @@ private struct AppInviteDeps: InviteJoinDeps {
     func connect(_ computer: ComputerID) async throws -> (any InviteHost)? {
         try await app.accounts.connection(to: computer)
     }
+
+    func proofToken() async -> String? {
+        await app.account.hostProofToken()
+    }
 }
 
 /// The invite sheet: the invite itself, then the join once the person has signed in (signing in is the accept), then the chat.
@@ -118,15 +122,11 @@ struct InviteJoinView: View {
                 Spinner().padding(.top, 32)
                 Text(owner == "the owner" ? "You're in" : "\(owner) let you in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
                 Text("Opening Kith…").font(.subheadline).foregroundStyle(Palette.secondary)
-            case .waiting:
-                InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
+            case .waiting, .waitingOnOwner:
+                InviteWaitView(owner: owner, items: model.preview.preview?.items ?? [])
             default:
-                if let code {
-                    InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
-                } else {
-                    Spinner().padding(.top, 32)
-                    Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
-                }
+                Spinner().padding(.top, 32)
+                Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
             }
             Spacer()
         }
@@ -156,18 +156,12 @@ struct InviteJoinView: View {
         app.landedFromInvite(owner: owner, agent: model.preview.preview?.items.first?.name ?? "An agent")
         dismiss()
     }
-
-    /// This device's six digits while its request is pending (the step is `asking`, then `connecting` while it waits).
-    private var code: String? {
-        guard state.step == .asking || state.step == .connecting || state.step == .waiting else { return nil }
-        return state.computerId.flatMap { accounts.pendingAccess[$0]?.code }
-    }
 }
 
-/// Waiting for the owner's yes. The code line stays until the host proves the address by itself.
+/// Waiting for the owner's yes: the computer couldn't prove the sign-in is the address the invite was sent to, so it asked
+/// its owner. No digits to compare: an invited person's device never gets a code.
 struct InviteWaitView: View {
     let owner: String
-    let code: String?
     var items: [InvitePreviewItem] = []
 
     var body: some View {
@@ -181,12 +175,6 @@ struct InviteWaitView: View {
                     Text("Waiting on \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("\(owner) gets a card with your name and sign-in to let you in.")
                         .font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-                    if let code {
-                        // TODO(D2): remove this code once the host's address proof ships; the owner then stops comparing digits.
-                        Text(InviteJoin.waitCodeLabel(owner: owner)).font(.footnote).foregroundStyle(Palette.tertiary).padding(.top, 6)
-                        Text(InviteJoin.waitCodeDigits(code))
-                            .font(.system(size: 22, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
-                    }
                 }
                 Spacer(minLength: 0)
             }

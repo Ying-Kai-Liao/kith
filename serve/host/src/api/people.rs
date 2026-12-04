@@ -73,7 +73,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "removeGrant" => remove_grant(str_arg(&b, "kind")?, str_arg(&b, "key")?).await?,
         "audit" => json!({"audit": hub.store.audit_list(b["since"].as_i64().unwrap_or(0), b["personId"].as_str())?}),
         "startChat" => start_chat(hub, caller, &b).await?,
-        "proveInvite" => prove_invite(hub, caller, &b).await?,
+        "proveInvite" => super::invite_proof::prove_invite(hub, caller, &b).await?,
         _ => return Ok(ControlFlow::Continue(b)),
     }))
 }
@@ -933,6 +933,8 @@ pub(crate) async fn cut_off(hub: &Hub, person: &str) {
         Err(e) => tracing::warn!(error = format!("{e:#}"), person, "couldn't set aside a revoked person's devices"),
     }
     hub.auth_changed();
+    // A card that asked the owner to let them in is withdrawn; an undo brings their devices back unproven, with no card.
+    crate::cards::invite_wait::withdraw_person(hub, person);
     super::botguests::enforce(hub, person).await;
     stop_runs(hub, person, false).await;
     // Every room turn whose basis holds them ends (rooms with people, rule 12); the room persons those turns run as are
@@ -1063,44 +1065,6 @@ async fn remove_grant(kind: &str, key: &str) -> Result<Value> {
         bail!("kith-auth still lists it; it wasn't removed");
     }
     Ok(json!({"removed": entry}))
-}
-
-/// Wrong tries a device may make at `proveInvite` per window.
-const PROOF_TRIES: usize = 5;
-const PROOF_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-static PROOF_ATTEMPTS: std::sync::Mutex<BTreeMap<String, Vec<std::time::Instant>>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
-/// `proveInvite {inviteId, token}`: a new device of an invited account shows the invite token from its link, which the
-/// cloud never saw (it only knows sha256 of sha256 of it). Until it does, the device can call nothing else, so a cloud
-/// that made up a membership can bind and approve devices but still can't reach any chat.
-async fn prove_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value> {
-    let Principal::Unproven(person) = principal(&hub.store, caller) else {
-        bail!("This device has already shown its invite.");
-    };
-    let key = caller.device_key().to_owned();
-    {
-        let mut tries = PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mine = tries.entry(key.clone()).or_default();
-        mine.retain(|t| t.elapsed() < PROOF_WINDOW);
-        if mine.len() >= PROOF_TRIES {
-            return Err(NotAllowed("Too many tries. Wait a few minutes.".into()).into());
-        }
-        mine.push(std::time::Instant::now());
-    }
-    let (id, token) = (str_arg(b, "inviteId")?, str_arg(b, "token")?);
-    let joined = hub.store.memberships()?.into_iter().any(|m| m.person_id == person && m.invite_id == id);
-    let stored = hub.store.invite(id).filter(|i| i.person_id == person);
-    let given = crypto::sha256(&[hex(&crypto::sha256(&[token.as_bytes()])).as_bytes()]);
-    let ok = joined && stored.is_some_and(|i| crypto::ct_eq(&crypto::sha256(&[i.token_hash.as_bytes()]), &given));
-    if !ok {
-        return Err(NotAllowed("That isn't this invite's token.".into()).into());
-    }
-    hub.store.set_device_proven(&key)?;
-    PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
-    // The rooms the invite names: a failure there is logged and retried at the next prove or start, never the prove's.
-    invite_rooms::reconcile(hub.clone()).await;
-    Ok(json!({"proven": true}))
 }
 
 /// `startChat`: an invited person's own chat with an agent granted to them (one per agent), made from the owner's bot
