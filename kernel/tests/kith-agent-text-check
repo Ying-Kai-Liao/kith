@@ -8,6 +8,7 @@
 #   3. every backticked repo path in CLAUDE.md and the skills exists
 #   4. every docs/*.md a source file cites exists, and a cited "section N" / "§N" is a heading of that doc
 #   5. every relative markdown link in a tracked .md file resolves
+#   6. every .claude/skills/<name> a tracked file names (code comment, CI filter, model) exists
 #
 #   kernel/tests/kith-agent-text-check              under a second; exits 1 naming each problem
 #   kernel/tests/kith-agent-text-check --selftest   breaks a copy of the tree one rule at a time and expects each to fail
@@ -34,17 +35,23 @@ for f in subprocess.run(["git", "-C", src, "ls-files", "-z"], capture_output=Tru
     if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q -- "$4"; then echo "ok   $1"
     else echo "FAIL $1 was not caught (exit $code)"; printf '%s\n' "$out" | tail -3; fails=1; fi
   }
-  if ! AGENT_TEXT_ROOT="$T/tree" "$0" >/dev/null 2>&1; then echo "FAIL the unbroken copy does not pass"; fails=1; fi
-  skill=$(cd "$ROOT" && ls .claude/skills/*/SKILL.md 2>/dev/null | head -1)
+  skill=$(cd "$T/tree" && ls .claude/skills/*/SKILL.md 2>/dev/null | head -1)
+  if [ -z "$skill" ]; then   # no skills in the repo: plant a valid one in the copy, so the skill rules stay tested
+    skill=.claude/skills/selftest/SKILL.md; mkdir -p "$T/tree/.claude/skills/selftest"
+    printf -- '---\nname: selftest\ndescription: a planted skill\n---\nBody.\n' > "$T/tree/$skill"
+    (cd "$T/tree" && git add -A >/dev/null 2>&1)
+  fi
   if [ -n "$skill" ]; then
     expect "a skill over 8 KB fails" "$skill" "s += 'x' * 9000" "over 8 KB"
     expect "a dated heading in a skill fails" "$skill" "s += '\n## Re-sync 2026-11-06\n'" "dated heading"
     expect "a commit sha in a skill fails" "$skill" "s += '\nSync commit: 5664661d92d536d250bab8231655ddf9f0379948\n'" "commit sha"
     expect "a missing backticked path in a skill fails" "$skill" "s += '\nSee \`core/holder/src/no_such.rs\`.\n'" "no_such.rs"
   fi
+  if ! AGENT_TEXT_ROOT="$T/tree" "$0" >/dev/null 2>&1; then echo "FAIL the unbroken copy does not pass"; fails=1; fi
   expect "a citation of a missing doc fails" "core/holder/src/lib.rs" "s = '// docs/plans/no-such-plan.md\n' + s" "no-such-plan.md"
   expect "a citation of a missing section fails" "core/holder/src/lib.rs" "s = '// docs/plans/runtime-design.md section 99\n' + s" "section 99"
   expect "a broken markdown link fails" "docs/ci.md" "s += '\n[x](no-such-file.md)\n'" "no-such-file.md"
+  expect "a citation of a missing skill fails" "core/holder/src/lib.rs" "s = '// .claude/skills/no-such-skill\n' + s" "no-such-skill"
   exit "$fails"
 fi
 
@@ -128,7 +135,18 @@ for f in tracked:
             p = os.path.normpath(os.path.join(os.path.dirname(f), t))
             if not exists(p): bad(f'{f}:{i}: link to {t} does not resolve')
 
+# 6. skills named anywhere
+skill_ref = re.compile(r'\.claude/skills/([A-Za-z0-9_-]+)')
+skip = ('.claude/skills/', 'kernel/tests/kith-agent-text-check', 'kernel/tests/fixtures/')
+for f in tracked:
+    if f.startswith(skip): continue
+    try: lines = open(f, encoding='utf-8').read().splitlines()
+    except (UnicodeDecodeError, OSError, IsADirectoryError): continue
+    for i, line in enumerate(lines, 1):
+        for m in skill_ref.finditer(line):
+            if not exists('.claude/skills/' + m.group(1)): bad(f'{f}:{i}: names .claude/skills/{m.group(1)}, which does not exist')
+
 for m in fails: print('FAIL ' + m)
-if not fails: print('ok   skills small and current, CLAUDE.md short, every cited path, doc, section and link exists')
+if not fails: print('ok   skills small and current, CLAUDE.md short, every cited path, doc, section, link and skill exists')
 sys.exit(1 if fails else 0)
 EOF
