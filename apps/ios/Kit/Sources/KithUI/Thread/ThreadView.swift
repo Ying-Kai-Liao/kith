@@ -623,6 +623,13 @@ extension ThreadView {
                     .onAppear { showEarlier() }
             })
         }
+        if !moreOnComputer, let welcome = model.myRooms[botId]?.welcome ?? bot?.welcome {
+            rows.append(ConversationRow("welcome") {
+                WelcomeCard(welcome: welcome, isRoom: model.myRooms[botId] != nil) { item in
+                    if model.bots[item.id] != nil { model.selection = item.id }
+                }
+            })
+        }
         if !moreOnComputer, let bot, model.myRooms[botId] != nil {
             rows.append(ConversationRow("member-start") { MemberStartLines(room: bot.name, owner: MemberRoomLogic.ownerName(model.myRooms[botId])) })
             rows.append(ConversationRow("member-top") { MemberGroupTopNote(room: botId) })

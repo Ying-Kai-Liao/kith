@@ -81,6 +81,8 @@ public struct Bot: Codable, Identifiable, Hashable, Sendable {
     /// Set only on the chat a bot from outside (Grok…) has with an agent: the apps tag it and show it read-only.
     /// Nil on every other row and from an older host.
     public var botGuest: BotGuestInfo?
+    /// For an invited person's chat with a shared agent: who shared it and the starters. Nil for the owner and an older host.
+    public var welcome: HostContract.Welcome?
 
     public var isGroup: Bool { kind == "group" }
     /// A native row the host refuses to run. Never a room: rooms have no kith agent either.
@@ -631,5 +633,6 @@ extension Bot {
         rowShowsSummary = try c.decodeIfPresent(Bool.self, forKey: .rowShowsSummary) ?? false
         lastAt = try c.decodeIfPresent(Int64.self, forKey: .lastAt) ?? createdAt
         botGuest = try? c.decodeIfPresent(BotGuestInfo.self, forKey: .botGuest)
+        welcome = try? c.decodeIfPresent(HostContract.Welcome.self, forKey: .welcome)
     }
 }

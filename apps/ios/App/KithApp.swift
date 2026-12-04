@@ -263,6 +263,10 @@ private struct DebugHooks: ViewModifier {
                         try? await Task.sleep(for: .seconds(1))
                         roomScreen = screen
                     }
+                case "invitee-welcome-group", "invitee-welcome-agent":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
+                    }
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
