@@ -31,6 +31,7 @@ import Testing
 @Test func levelLinesFollowTheDesign() {
     #expect(WelcomeLogic.tag(.ask) == "Can ask")
     #expect(WelcomeLogic.meaning(.ask, owner: "Kai") == "Answers questions, changes nothing")
-    #expect(WelcomeLogic.meaning(.work, owner: "Kai") == "Makes things for you here, on Kai's Mac")
-    #expect(WelcomeLogic.asksOwner(owner: "Kai") == "Asking it to make something asks Kai.")
+    #expect(WelcomeLogic.meaning(.work, owner: "Kai") == "Makes things for you, on Kai's Mac")
+    #expect(WelcomeLogic.body(.ask, owner: "Kai") == "Answers questions here and changes nothing. Asking it to make something asks Kai.")
+    #expect(WelcomeLogic.body(.work, owner: "Kai") == "It runs on Kai's Mac; Kai is asked first for anything new.")
 }

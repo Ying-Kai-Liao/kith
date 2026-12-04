@@ -11,22 +11,33 @@ struct NotificationsPrePromptView: View {
     let notNow: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Kith taps you only when it's your turn")
-                .font(.title2.weight(.semibold)).foregroundStyle(Palette.text)
-            VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 20) {
+            VStack(spacing: 14) {
+                Image(systemName: "bell").font(.system(size: 22)).foregroundStyle(Palette.ink)
+                    .frame(width: 56, height: 56).background(Palette.panel, in: Circle())
+                Text("Kith taps you only when it's your turn")
+                    .font(.title2.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
+            }
+            VStack(spacing: 0) {
                 row(yes: true, "A question for you", "\(agent) needs your pick, or an OK")
+                Divider()
                 row(yes: true, "\(owner) writes to you", "In your chat with \(owner), or your name in a group")
+                Divider()
                 row(yes: false, "Never for progress", "Finished work waits in your Feed")
             }
+            .padding(.horizontal, 14)
+            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
             Spacer(minLength: 0)
-            VStack(spacing: 10) {
-                Button("Turn on", action: turnOn).buttonStyle(.primary)
-                Button("Not now", action: notNow).buttonStyle(.secondary)
+            VStack(spacing: 14) {
+                Button { turnOn() } label: { Text("Turn on").frame(maxWidth: .infinity, minHeight: 28) }.buttonStyle(.primary)
+                Button(action: notNow) {
+                    Text("Not now").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.secondary)
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.background)
     }
 
@@ -34,13 +45,15 @@ struct NotificationsPrePromptView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: yes ? "checkmark" : "xmark")
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(yes ? Palette.added : Palette.secondary)
+                .foregroundStyle(yes ? Palette.ink : Palette.secondary)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text)
                 Text(detail).font(.subheadline).foregroundStyle(Palette.secondary)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 10)
     }
 }
 
@@ -72,7 +85,7 @@ private struct NotificationsPrePrompt: ViewModifier {
                     show = false
                     Task { _ = await PushRegistrar.shared.requestAuthorization() }
                 }, notNow: { show = false })
-                .presentationDetents([.medium])
+                .presentationDetents([.large])
             }
     }
 }
