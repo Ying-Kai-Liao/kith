@@ -1,0 +1,7 @@
+{
+  "type": "InvitePreviewAnswer",
+  "body": {
+    "state": "live",
+    "preview": { "nonce": "AAECAwQFBgcICQoL", "ct": "q83vEjRWeJC6zt8SAjRWeJA=" }
+  }
+}
