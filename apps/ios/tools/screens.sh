@@ -111,6 +111,7 @@ modes=(
   "demo-room-info|-kithDemoScreens room-info"
   "demo-call|-kithDemoScreens call"
   "demo-incoming-call|-kithDemoScreens incoming-call"
+  "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"
   "pairing-install|-kithDemoScreens pairing-install"
