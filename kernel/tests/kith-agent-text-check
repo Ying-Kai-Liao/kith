@@ -16,7 +16,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 if [ "${1:-}" = "--selftest" ]; then
-  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-agent-text.XXXXXX")
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-agent-text.XXXXXX") || exit 1
   trap 'rm -rf "$T"' EXIT
   fails=0
   # One copy of the tracked tree (python: BSD xargs -I caps a line at 255 bytes); each case breaks one file and restores it.

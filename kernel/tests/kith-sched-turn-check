@@ -15,7 +15,7 @@ set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 KB=${KITH_BIN:-${KITH_DIFFTEST_BIN:-}}
 [[ -n $KB && -x $KB ]] || { echo "skip: needs KITH_BIN (a built kith)"; exit 0; }
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sched-turn-check.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sched-turn-check.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_STATE=$T/state CLAUDE_CONFIG_DIR=$T/claude KITH_CORE=rust
 export KITH_SERVE_DIR=$T/serve KITH_SERVE_PORT=1

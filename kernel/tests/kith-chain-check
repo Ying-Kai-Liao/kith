@@ -7,7 +7,7 @@
 #   kernel/tests/kith-chain-check
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-chain.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-chain.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_STATE=$T/state KITH_AGENT=house LOG=$T/log
 unset KITH_CHAIN_NOW HQ_HOME HQ_STATE

@@ -631,6 +631,8 @@ jobs:
               Footguns check|kernel/tests/kith-footguns-check
               CI names check (every kernel/tests/kith-*-check is run here or exempt with a reason)|kernel/tests/kith-ci-names-check
               CI names self-test (a check dropped from ci.yml fails it)|kernel/tests/kith-ci-names-check --selftest
+              Test tmp check (every mktemp in kernel/tests stops the script when it fails, so its trap never deletes the checkout)|kernel/tests/kith-test-tmp-check
+              Test tmp self-test (an unguarded mktemp fails it)|kernel/tests/kith-test-tmp-check --selftest
               Model pass keys (each model run.sh reads only its key's inputs; every model job saves a pass)|kernel/tests/kith-model-keys-check
               Model pass keys self-test (a run.sh reading outside its key fails it)|kernel/tests/kith-model-keys-check --selftest
               Install drain check|kernel/tests/kith-install-drain-check
