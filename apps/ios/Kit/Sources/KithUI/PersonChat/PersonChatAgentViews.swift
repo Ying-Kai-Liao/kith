@@ -6,15 +6,18 @@ public struct PersonChatAgentFace: View {
     let agent: String
     var name = ""
     var size: CGFloat = 28
+    /// A group has no crew portrait: it gets the plain avatar.
+    var isGroup = false
 
-    public init(agent: String, name: String = "", size: CGFloat = 28) {
+    public init(agent: String, name: String = "", size: CGFloat = 28, isGroup: Bool = false) {
         self.agent = agent
         self.name = name
         self.size = size
+        self.isGroup = isGroup
     }
 
     public var body: some View {
-        BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: name, isGroup: false), id: agent, size: size, showsBadge: false)
+        BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: name, isGroup: isGroup), id: agent, size: size, showsBadge: false)
     }
 }
 

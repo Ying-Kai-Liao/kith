@@ -136,11 +136,11 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { inviteeJoinScreen != nil }, set: { if !$0 { inviteeJoinScreen = nil } })) {
             if inviteeJoinScreen == "invitee-wait" {
-                InviteWaitView(owner: "Kai", code: "482913").padding(24).frame(maxHeight: .infinity, alignment: .top)
+                InviteWaitView(owner: "Kai", code: "482913", items: DemoScreens.inviteeDemoItems).padding(24).frame(maxHeight: .infinity, alignment: .top)
                     .background(Palette.background)
                     .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
             } else {
-                InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, join: {})
+                InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
                     .environment(app.account)
                     .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
             }
