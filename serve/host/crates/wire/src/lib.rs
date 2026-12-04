@@ -1,4 +1,4 @@
-//! Wire cryptography shared by the host and the guest client (docs/reference/remote-relay.md), and the types generated
+//! Wire cryptography shared by the host and the guest client, and the types generated
 //! from serve/contract/: the cloud HTTP API (`cloud`, from cloud/contract.json), the host RPC (`rpc`, from
 //! host/contract.json) and what the kernel prints for the host (`kernel`, from kernel/contract.json), with `check` for
 //! a value against a contract's types.

@@ -23,7 +23,7 @@ test = false
 doctest = false
 bench = false
 
-# The memory crate builds here and is mirrored to its own repository (docs/design/bot-memory.md#packaging).
+# The memory crate builds here and is mirrored to its own repository.
 [workspace]
 members = ["crates/memory", "crates/tts", "crates/wire", "crates/guest", "../../core/kernel", "../../core/procstart","../../core/winsys","../../core/acp", "../../core/holder", "../../core/stub","../../core/api", "../../core/attach", "../../core/blocks", "tests/support/fakemodel", "tests/support/winprobe/boxprobe"]
 

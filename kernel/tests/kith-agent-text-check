@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# kith-agent-text-check — the text agents load stays small, current and pointing at things that exist. Rules here
+# replace prose that used to say "keep this in sync":
+#   1. each .claude/skills/<name>/SKILL.md: frontmatter name = folder, description <= 400 characters (every session
+#      in this repo carries every description), file <= 8 KB, no 40-hex commit (a model's SYNC lives only in its
+#      drift.sh), no file:line reference, no dated heading (history belongs in git)
+#   2. CLAUDE.md at the root (if any): <= 40 lines
+#   3. every backticked repo path in CLAUDE.md and the skills exists
+#   4. every docs/*.md a source file cites exists, and a cited "section N" / "§N" is a heading of that doc
+#   5. every relative markdown link in a tracked .md file resolves
+#
+#   kernel/tests/kith-agent-text-check              under a second; exits 1 naming each problem
+#   kernel/tests/kith-agent-text-check --selftest   breaks a copy of the tree one rule at a time and expects each to fail
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+
+if [ "${1:-}" = "--selftest" ]; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-agent-text.XXXXXX")
+  trap 'rm -rf "$T"' EXIT
+  fails=0
+  expect() {   # name, file to break (relative), python that edits text s, pattern the failure must name
+    rm -rf "$T/tree"; mkdir -p "$T/tree"
+    (cd "$ROOT" && git ls-files -z | xargs -0 -I{} sh -c 'mkdir -p "$1/$(dirname "{}")"; cp -p "{}" "$1/{}" 2>/dev/null' _ "$T/tree")
+    (cd "$T/tree" && git init -q && git add -A >/dev/null 2>&1)
+    python3 -I -c "import sys; p=sys.argv[1]; s=open(p).read(); $3; open(p,'w').write(s)" "$T/tree/$2"
+    (cd "$T/tree" && git add -A >/dev/null 2>&1)
+    out=$(AGENT_TEXT_ROOT="$T/tree" "$0" 2>&1); code=$?
+    if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q -- "$4"; then echo "ok   $1"
+    else echo "FAIL $1 was not caught (exit $code)"; printf '%s\n' "$out" | tail -3; fails=1; fi
+  }
+  skill=$(cd "$ROOT" && ls .claude/skills/*/SKILL.md 2>/dev/null | head -1)
+  if [ -n "$skill" ]; then
+    expect "a skill over 8 KB fails" "$skill" "s += 'x' * 9000" "over 8 KB"
+    expect "a dated heading in a skill fails" "$skill" "s += '\n## Re-sync 2026-11-06\n'" "dated heading"
+    expect "a commit sha in a skill fails" "$skill" "s += '\nSync commit: 5664661d92d536d250bab8231655ddf9f0379948\n'" "commit sha"
+    expect "a missing backticked path in a skill fails" "$skill" "s += '\nSee \`core/holder/src/no_such.rs\`.\n'" "no_such.rs"
+  fi
+  expect "a citation of a missing doc fails" "core/holder/src/lib.rs" "s = '// docs/plans/no-such-plan.md\n' + s" "no-such-plan.md"
+  expect "a citation of a missing section fails" "core/holder/src/lib.rs" "s = '// docs/plans/runtime-design.md section 99\n' + s" "section 99"
+  expect "a broken markdown link fails" "docs/ci.md" "s += '\n[x](no-such-file.md)\n'" "no-such-file.md"
+  exit "$fails"
+fi
+
+python3 -I - "${AGENT_TEXT_ROOT:-$ROOT}" <<'EOF'
+import glob, os, re, subprocess, sys
+root = sys.argv[1]
+os.chdir(root)
+tracked = [t for t in subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout.split('\n') if t]
+ts = set(tracked)
+dirs = set()
+for t in tracked:
+    p = t
+    while '/' in p:
+        p = p.rsplit('/', 1)[0]
+        dirs.add(p)
+tops = {t.split('/')[0] for t in tracked if '/' in t}
+fails = []
+def bad(msg): fails.append(msg)
+def exists(p): return p in ts or p in dirs or os.path.exists(p)
+
+# 1. skills
+for f in sorted(glob.glob('.claude/skills/*/SKILL.md')):
+    s = open(f, encoding='utf-8', errors='replace').read()
+    name = f.split('/')[2]
+    m = re.match(r'---\n(.*?)\n---\n', s, re.S)
+    if not m:
+        bad(f'{f}: no frontmatter'); continue
+    fm = m.group(1)
+    nm = re.search(r'^name:\s*(\S+)', fm, re.M)
+    if not nm or nm.group(1) != name: bad(f'{f}: frontmatter name is not {name}')
+    dm = re.search(r'^description:\s*(.*)$', fm, re.M)
+    if not dm: bad(f'{f}: no description')
+    elif len(dm.group(1)) > 400: bad(f'{f}: description is {len(dm.group(1))} characters, over 400 (it is in every session)')
+    if len(s.encode()) > 8192: bad(f'{f}: {len(s.encode())} bytes, over 8 KB')
+    for i, line in enumerate(s.splitlines(), 1):
+        if re.search(r'(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])', line): bad(f'{f}:{i}: commit sha (keep SYNC in drift.sh only)')
+        if re.search(r'\b[\w/.-]+\.(rs|py|sh|swift|ts|tla):\d+', line): bad(f'{f}:{i}: file:line reference (name the function instead)')
+        if line.startswith('#') and re.search(r'20\d\d-\d\d-\d\d', line): bad(f'{f}:{i}: dated heading (history belongs in git)')
+
+# 2. root CLAUDE.md
+if os.path.exists('CLAUDE.md'):
+    n = len(open('CLAUDE.md').read().splitlines())
+    if n > 40: bad(f'CLAUDE.md: {n} lines, over 40')
+
+# 3. backticked paths in CLAUDE.md and skills
+for f in (['CLAUDE.md'] if os.path.exists('CLAUDE.md') else []) + sorted(glob.glob('.claude/skills/*/SKILL.md')):
+    for i, line in enumerate(open(f, encoding='utf-8', errors='replace'), 1):
+        for p in re.findall(r'`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+/?)`', line):
+            p = re.sub(r'[:#].*$', '', p).rstrip('/')
+            if p.split('/')[0] in tops and not exists(p): bad(f'{f}:{i}: `{p}` does not exist')
+
+# 4. code -> doc citations
+heads = {}
+def headings(doc):
+    if doc not in heads:
+        heads[doc] = [l for l in open(doc, encoding='utf-8', errors='replace') if l.startswith('#')]
+    return heads[doc]
+src = [t for t in tracked if re.search(r'\.(rs|py|sh|swift|ts|tsx|js|mjs|yml|yaml|toml|tla)$', t)
+       or t.startswith(('kernel/bin/', 'kernel/tests/', 'scripts/'))]
+cite = re.compile(r'(?<![\w./-])((?:[\w.-]+/)*docs/[A-Za-z0-9_./-]+\.md)(?:,?\s*(?:section|§)\s*(\d+[0-9a-z.]*))?')
+for f in src:
+    if f == 'kernel/tests/kith-agent-text-check': continue
+    try: lines = open(f, encoding='utf-8', errors='replace').read().splitlines()
+    except (OSError, IsADirectoryError): continue
+    for i, line in enumerate(lines, 1):
+        for m in cite.finditer(line):
+            doc = m.group(1)
+            if doc.startswith('agents/'): continue
+            if doc.startswith('../'): doc = os.path.normpath(os.path.join(os.path.dirname(f), doc))
+            if doc not in ts: bad(f'{f}:{i}: cites {m.group(1)}, which does not exist'); continue
+            sec = (m.group(2) or '').rstrip('.')
+            if sec and not any(re.match(r'#+\s*(?:§\s*)?' + re.escape(sec) + r'(?:[.\s:)]|$)', h) for h in headings(doc)):
+                bad(f'{f}:{i}: cites {doc} section {sec}, which has no such heading')
+
+# 5. markdown links
+for f in tracked:
+    if not f.endswith('.md') or f == 'THIRD_PARTY_NOTICES.md': continue
+    for i, line in enumerate(open(f, encoding='utf-8', errors='replace'), 1):
+        for t in re.findall(r'\]\(([^)#\s]+)(?:#[^)]*)?\)', line):
+            if re.match(r'[a-z]+:', t) or t.startswith('/'): continue
+            p = os.path.normpath(os.path.join(os.path.dirname(f), t))
+            if not exists(p): bad(f'{f}:{i}: link to {t} does not resolve')
+
+for m in fails: print('FAIL ' + m)
+if not fails: print('ok   skills small and current, CLAUDE.md short, every cited path, doc, section and link exists')
+sys.exit(1 if fails else 0)
+EOF
