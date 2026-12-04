@@ -16,7 +16,7 @@ pub const MAX_STARTER_LEN: usize = 60;
 /// How many starters a room shows (the first across its agents).
 const ROOM_STARTERS: usize = 2;
 /// The longest one-line description a welcome row carries, in characters.
-const MAX_LINE: usize = 140;
+pub(crate) const MAX_LINE: usize = 140;
 
 /// What a person has of an agent: the member preset works for them, anything else (the guest preset) they can ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +116,7 @@ fn finish(owner: Option<&str>, items: &[Value], starters: &[String]) -> Value {
 }
 
 /// The first non-empty line of a description, cut to [`MAX_LINE`] characters.
-fn one_line(description: &str) -> String {
+pub(crate) fn one_line(description: &str) -> String {
     let line = description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
     line.chars().take(MAX_LINE).collect()
 }
