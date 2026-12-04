@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CI="$ROOT/.github/workflows/ci.yml"
 
 if [ "${1:-}" = "--selftest" ]; then
-  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-coverage.XXXXXX")
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-coverage.XXXXXX") || exit 1
   trap 'rm -rf "$T"' EXIT
   fails=0
   grep -v "'core/holder/src/holder.rs'" "$CI" > "$T/ci.yml"
