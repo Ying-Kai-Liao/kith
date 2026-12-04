@@ -53,3 +53,21 @@ private func bot(_ json: String) throws -> Bot { try JSONDecoder().decode(Bot.se
     #expect(InvitePreviewModel.target(for: items, in: [try bot(#"{"id":"z","name":"Other"}"#)]) == nil)
     #expect(InvitePreviewModel.target(for: [], in: [byName]) == nil)
 }
+
+private struct Problem: InvitePreviewProvider {
+    let problem: InvitePreviewProblem
+    func preview(for link: InviteLink) async throws -> InvitePreview { throw problem }
+}
+
+@MainActor
+@Test func aProblemIsShownAndOnlyANetworkOneIsRetried() async {
+    let expired = InvitePreviewModel(link: link, provider: Problem(problem: .expired))
+    await expired.load()
+    #expect(expired.phase == .problem(.expired))
+
+    let offline = InvitePreviewModel(link: link, provider: Problem(problem: .network))
+    await offline.load()
+    #expect(offline.phase == .problem(.network))
+    await offline.load()
+    #expect(offline.phase == .problem(.network))
+}

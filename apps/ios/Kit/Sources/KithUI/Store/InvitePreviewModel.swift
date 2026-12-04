@@ -12,6 +12,9 @@ public final class InvitePreviewModel {
         case loaded(InvitePreview)
         /// The provider failed: a generic line, same Accept.
         case generic
+        /// The invite can't be used (expired, used, cancelled, invalid), or the cloud couldn't be reached
+        /// (`.network`, which `load()` tries again).
+        case problem(InvitePreviewProblem)
     }
 
     public let link: InviteLink
@@ -19,7 +22,7 @@ public final class InvitePreviewModel {
     @ObservationIgnored private let provider: any InvitePreviewProvider
     @ObservationIgnored private var loading = false
 
-    public init(link: InviteLink, provider: any InvitePreviewProvider = MockInvitePreviewProvider()) {
+    public init(link: InviteLink, provider: any InvitePreviewProvider = CloudInvitePreviewProvider(baseURL: nil)) {
         self.link = link
         self.provider = provider
     }
@@ -32,10 +35,16 @@ public final class InvitePreviewModel {
 
     /// Loads once; asking again while it runs or after it finished does nothing.
     public func load() async {
-        guard phase == .loading, !loading else { return }
+        guard phase == .loading || phase == .problem(.network), !loading else { return }
         loading = true
         defer { loading = false }
-        do { phase = .loaded(try await provider.preview(for: link)) } catch { phase = .generic }
+        do {
+            phase = .loaded(try await provider.preview(for: link))
+        } catch let problem as InvitePreviewProblem {
+            phase = .problem(problem)
+        } catch {
+            phase = .generic
+        }
     }
 
     /// The bot the done step opens: one whose id or name matches the first preview item that has a match in `bots`.
