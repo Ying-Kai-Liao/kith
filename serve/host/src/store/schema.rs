@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 26;
+const SCHEMA: i64 = 27;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -50,6 +50,7 @@ const SCHEMA: i64 = 26;
 /// (`thread_topics`), a PR topic's stops (`topic_prs`), and the topic an entry belongs to (`entries.topic_id`, NULL is
 /// not in Work).
 /// 26: the topic of each person-chat message an agent run is part of (`pc_topic_msgs`).
+/// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -107,8 +108,7 @@ fn migrate(c: &Connection) -> Result<()> {
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
 
-/// The topic each person-chat message that an agent's run is part of belongs to (member Work): the owner's message that
-/// @'d the agent and the agent's reply, per contact and contact epoch. The sealed chat itself has no topic column.
+/// The address each invite is for (an email or a phone), in its own table keyed by invite.
 fn migrate_27(c: &Connection) -> Result<()> {
     c.execute_batch(
         "BEGIN;
@@ -779,5 +779,30 @@ mod tests {
             let s = Store::open(&db).unwrap();
             assert!(s.topic(&job).is_some(), "reopening keeps the new tables");
         }
+    }
+
+    #[test]
+    fn schema_twenty_seven_adds_invite_addresses_to_a_v26_database() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let s = Store::open(&db).unwrap();
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        drop(s);
+        let c = Connection::open(&db).unwrap();
+        let tables: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'invite_addresses'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1, "a store at 26 gets the invite_addresses table when it reopens");
     }
 }
