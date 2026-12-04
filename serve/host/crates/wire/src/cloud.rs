@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87";
+pub const CONTRACT_SHA256: &str = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1053,11 +1053,14 @@ pub struct ContactChanged {
     pub pgen: Option<i64>,
 }
 
-/// token is h1 (the invite link's proof), never the token itself.
+/// Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptInvite {
-    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_address: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]

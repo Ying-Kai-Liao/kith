@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87'
+export const CONTRACT_SHA256 = '8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -570,9 +570,10 @@ export interface ContactChanged {
   pgen?: number | null
 }
 
-/** token is h1 (the invite link's proof), never the token itself. */
+/** Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400. */
 export interface AcceptInvite {
-  token: string
+  token?: string | null
+  byAddress?: boolean | null
 }
 
 export interface InviteAccepted {
@@ -1057,7 +1058,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcAck: { fields: { msgIds: '[string]' } },
     ContactEpoch: { fields: { epoch: 'int' } },
     ContactChanged: { fields: { status: 'ContactChange', epoch: 'int', live: 'bool', pgen: 'int?' } },
-    AcceptInvite: { fields: { token: 'string' } },
+    AcceptInvite: { fields: { token: 'string?', byAddress: 'bool?' } },
     InviteAccepted: { fields: { computerId: 'string', membershipId: 'string?' } },
     InviteClaimed: { fields: { computerId: 'string', inviteId: 'string', ownerName: 'string?' } },
     AcceptBotInvite: { fields: { token: 'string', name: 'string', provider: 'string?' } },

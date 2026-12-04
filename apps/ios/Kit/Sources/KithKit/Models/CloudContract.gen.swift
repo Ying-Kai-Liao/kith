@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "158e1507be11146d1c8cc28c31b8f4802d87eebc73bdc667730dfb47a6915e87"
+    public static let sha256 = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -1106,12 +1106,14 @@ public struct ContactChanged: Codable, Hashable, Sendable {
     }
 }
 
-/// token is h1 (the invite link's proof), never the token itself.
+/// Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.
 public struct AcceptInvite: Codable, Hashable, Sendable {
-    public var token: String
+    public var token: String?
+    public var byAddress: Bool?
 
-    public init(token: String) {
+    public init(token: String? = nil, byAddress: Bool? = nil) {
         self.token = token
+        self.byAddress = byAddress
     }
 }
 
