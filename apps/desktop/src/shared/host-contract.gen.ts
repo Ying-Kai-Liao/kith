@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79'
+export const CONTRACT_SHA256 = 'd4731c0213e7b19ce3206475e7dce64deeee6fc2caa87d626cfcdfa1dae99beb'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -449,8 +449,10 @@ export interface CallAccepted {
   botId: string
 }
 
+/** The answer to `proveInvite`. `waiting` is true (with `proven` false) while the device has signed in but the owner has not yet let the person in: ask again later. */
 export interface Proven {
   proven: boolean
+  waiting?: boolean | null
 }
 
 /** A bot guest's invite: the link (web and kith://), and share, the text to paste into the bot. */
@@ -1449,7 +1451,8 @@ export interface ResolveCitationParams {
 /** What `proveInvite` takes. */
 export interface ProveInviteParams {
   inviteId: string
-  token: string
+  token?: string | null
+  idToken?: string | null
 }
 
 /** What `botStatus` takes. */
@@ -2338,7 +2341,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     LinkCode: { fields: { code: 'string', expiresAt: 'int' } },
     ScheduleMessages: { fields: { on: 'bool' } },
     CallAccepted: { fields: { botId: 'string' } },
-    Proven: { fields: { proven: 'bool' } },
+    Proven: { fields: { proven: 'bool', waiting: 'bool?' }, mayOmit: ['waiting'] },
     BotInviteCreated: { fields: { botId: 'string', inviteId: 'string', expiresAt: 'int', link: 'string', kithLink: 'string', share: 'string' } },
     Revoked: { fields: { revoked: 'bool', coreUpdated: 'bool?', authUpdated: 'bool?' }, mayOmit: ['coreUpdated', 'authUpdated'] },
     BotLimits: { fields: { ratePerHour: 'int', concurrent: 'int', turnTimeoutS: 'int?', wakeProfile: 'string?' }, mayOmit: ['turnTimeoutS', 'wakeProfile'] },
@@ -2466,7 +2469,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     MyBotsParams: { fields: {} },
     SetBotLimitsParams: { fields: { botId: 'string', ratePerHour: 'int?', concurrent: 'int?', turnTimeoutS: 'int?', wakeProfile: 'string?' } },
     ResolveCitationParams: { fields: { citation: 'string' } },
-    ProveInviteParams: { fields: { inviteId: 'string', token: 'string' } },
+    ProveInviteParams: { fields: { inviteId: 'string', token: 'string?', idToken: 'string?' } },
     BotStatusParams: { fields: {} },
     ProveBotInviteParams: { fields: { inviteId: 'string', token: 'string' } },
     BotAskParams: { fields: { agent: 'string?', text: 'string', conversation: 'string?', ref: 'string?', room: 'string?', gen: 'int?', speaker: 'string?', clientNonce: 'string', noQueue: 'bool?' } },

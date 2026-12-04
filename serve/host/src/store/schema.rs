@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 27;
+const SCHEMA: i64 = 28;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -101,12 +101,37 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_24(c)?;
     migrate_25(c)?;
     migrate_26(c)?;
-    migrate_27(c)
+    migrate_27(c)?;
+    migrate_28(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 28: the devices of invited people that signed in and wait for the owner's yes (`invite_waits`, guest onboarding D2).
+fn migrate_28(c: &Connection) -> Result<()> {
+    // When a membership first had a device that proved (NULL: none yet). "Not now" on a waiting device asks it: a seated
+    // membership loses only that device, a never-seated one is the first-time invitee's and goes whole. Members from before
+    // this have a proven device already, so they are seated from the day they joined.
+    add_column(c, "memberships", "seated_at", "INTEGER")?;
+    add_column(c, "suspended_memberships", "seated_at", "INTEGER")?;
+    c.execute_batch(
+        "UPDATE memberships SET seated_at = created_at WHERE seated_at IS NULL
+           AND person_id IN (SELECT person_id FROM devices WHERE proven = 1);
+         UPDATE suspended_memberships SET seated_at = created_at WHERE seated_at IS NULL
+           AND person_id IN (SELECT person_id FROM suspended_devices WHERE proven = 1);",
+    )?;
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS invite_waits(
+            device_key TEXT PRIMARY KEY, person_id TEXT NOT NULL, invite_id TEXT NOT NULL, user_id TEXT NOT NULL,
+            email TEXT, provider TEXT, created_at INTEGER NOT NULL);
+         INSERT INTO kv(k, v) VALUES('schema', '28') ON CONFLICT(k) DO UPDATE SET v = '28';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// The address each invite is for (an email or a phone), in its own table keyed by invite.
 fn migrate_27(c: &Connection) -> Result<()> {
@@ -640,7 +665,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -661,7 +686,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -684,7 +709,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -704,7 +729,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -723,6 +748,8 @@ mod tests {
             let c = Connection::open(&db).unwrap();
             c.execute_batch(
                 "DROP TABLE pc_contacts; DROP TABLE pc_messages; DROP TABLE pc_read;
+                 ALTER TABLE memberships DROP COLUMN seated_at;
+                 ALTER TABLE suspended_memberships DROP COLUMN seated_at;
                  ALTER TABLE memberships DROP COLUMN contact_epoch;
                  ALTER TABLE suspended_memberships DROP COLUMN contact_epoch;
                  INSERT INTO memberships VALUES('m1', 'user_a', 'sam', 'i1', 1);
@@ -731,13 +758,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -772,7 +799,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
@@ -804,5 +831,55 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tables, 1, "a store at 26 gets the invite_addresses table when it reopens");
+    }
+
+    #[test]
+    fn schema_twenty_eight_seats_the_memberships_of_people_who_already_have_a_proven_device() {
+        use crate::store::{Device, DeviceSource, Membership, Scope};
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let s = Store::open(&db).unwrap();
+            let member = |id: &str, person: &str, invite: &str| Membership {
+                membership_id: id.into(),
+                user_id: format!("user_{id}"),
+                person_id: person.into(),
+                invite_id: invite.into(),
+                created_at: 7,
+            };
+            // sam: two memberships and one proven device; ben: a membership and a device that never proved.
+            for m in [member("m1", "sam", "i1"), member("m2", "sam", "i2"), member("m3", "ben", "i3")] {
+                s.add_membership(&m).unwrap();
+            }
+            for (key, person, proven) in [("d1", "sam", true), ("d2", "ben", false)] {
+                s.put_device(&Device {
+                    key: key.into(),
+                    name: "Phone".into(),
+                    platform: "ios".into(),
+                    source: DeviceSource::Account,
+                    grant_id: None,
+                    scopes: vec![Scope::Control],
+                    lease_until: None,
+                    created_at: 1,
+                    last_seen_at: None,
+                    person_id: Some(person.into()),
+                })
+                .unwrap();
+                if proven {
+                    s.set_device_proven(key).unwrap();
+                }
+            }
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch("UPDATE memberships SET seated_at = NULL; UPDATE kv SET v = '27' WHERE k = 'schema';")
+                .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        // A device doesn't name its membership, so the backfill can't tell sam's two apart: both are seated. That is the safe
+        // side (a "Not now" then removes only a device); ben never had a device that proved and stays unseated.
+        assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
+        assert!(!s.membership_seated("ben", "i3"));
     }
 }

@@ -372,7 +372,11 @@
     },
     "ScheduleMessages": { "fields": { "on": "bool" } },
     "CallAccepted": { "doc": "The chat the accepted call belongs to.", "fields": { "botId": "string" } },
-    "Proven": { "fields": { "proven": "bool" } },
+    "Proven": {
+      "doc": "The answer to `proveInvite`. `waiting` is true (with `proven` false) while the device has signed in but the owner has not yet let the person in: ask again later.",
+      "fields": { "proven": "bool", "waiting": "bool?" },
+      "mayOmit": ["waiting"]
+    },
 
     "BotInviteCreated": {
       "doc": "A bot guest's invite: the link (web and kith://), and share, the text to paste into the bot.",
@@ -1145,9 +1149,9 @@
       "result": "Citation"
     },
     "proveInvite": {
-      "doc": "All an invited person's unproven device may call: showing the invite's token.",
+      "doc": "All an invited person's unproven device may call: showing the invite's token (`token`) or a sign-in (`idToken`, a Clerk JWT of the template `kith-host-proof`, which the host verifies itself). A sign-in the host can't match to the address the invite was made for leaves the device waiting and asks the owner (`proven` false, `waiting` true); ask again later.",
       "who": ["unproven"],
-      "params": { "inviteId": "string", "token": "string" },
+      "params": { "inviteId": "string", "token": "string?", "idToken": "string?" },
       "result": "Proven"
     },
     "botStatus": {

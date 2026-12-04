@@ -492,6 +492,18 @@ impl Store {
         logged("pending_room_invites", found).unwrap_or_default()
     }
 
+    /// The cards that ask the owner to let in a person whose device signed in with another address (`data.inviteWait`,
+    /// `cards::invite_wait`), oldest first.
+    pub fn pending_invite_waits(&self) -> Vec<Entry> {
+        let c = self.db.locked();
+        let rows = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE kind = 'permission' AND json_extract(data, '$.inviteWait') IS NOT NULL
+               AND json_extract(data, '$.status') = 'pending' ORDER BY seq"
+        ));
+        let found = rows.and_then(|mut st| st.query_map([], row_entry)?.collect::<rusqlite::Result<_>>());
+        logged("pending_invite_waits", found).unwrap_or_default()
+    }
+
     /// Cards still waiting for the user to sign in to agent `backend`, oldest first.
     // ponytail: scans notices without an index; sign-ins are rare, add one if it shows up in profiles.
     pub fn pending_sign_ins(&self, backend: &str) -> Result<Vec<Entry>> {

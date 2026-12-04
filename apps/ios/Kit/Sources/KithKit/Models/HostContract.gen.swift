@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79"
+    public static let sha256 = "d4731c0213e7b19ce3206475e7dce64deeee6fc2caa87d626cfcdfa1dae99beb"
 }
 
 extension HostContract {
@@ -929,11 +929,14 @@ extension HostContract {
         }
     }
 
+    /// The answer to `proveInvite`. `waiting` is true (with `proven` false) while the device has signed in but the owner has not yet let the person in: ask again later.
     public struct Proven: Codable, Hashable, Sendable {
         public var proven: Bool
+        public var waiting: Bool?
 
-        public init(proven: Bool) {
+        public init(proven: Bool, waiting: Bool? = nil) {
             self.proven = proven
+            self.waiting = waiting
         }
     }
 
@@ -2806,11 +2809,13 @@ extension HostContract {
     /// What `proveInvite` takes.
     public struct ProveInviteParams: Codable, Hashable, Sendable {
         public var inviteId: String
-        public var token: String
+        public var token: String?
+        public var idToken: String?
 
-        public init(inviteId: String, token: String) {
+        public init(inviteId: String, token: String? = nil, idToken: String? = nil) {
             self.inviteId = inviteId
             self.token = token
+            self.idToken = idToken
         }
     }
 

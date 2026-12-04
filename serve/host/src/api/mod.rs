@@ -50,6 +50,7 @@ mod host;
 mod http;
 pub(crate) mod invite_address;
 pub(crate) mod invite_preview;
+mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
 mod kith_info;
@@ -59,6 +60,7 @@ pub(crate) mod kith_tools;
 pub mod local;
 mod marketplace;
 pub(crate) mod native_export;
+pub(crate) mod proof_jwt;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]
@@ -76,6 +78,8 @@ mod contact_tests;
 #[cfg(test)]
 mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
+#[cfg(test)]
+mod invite_proof_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;

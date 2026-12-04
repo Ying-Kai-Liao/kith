@@ -139,6 +139,8 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
 /// left, every device goes and the account is unbound; with another still active, its handle is kept (pointed at it) and
 /// the gone account's devices fall with their grants. Their agents' memberships and memory stay.
 pub async fn end_access(hub: &Hub, bin: Option<&Path>, person: &str) -> Result<()> {
+    // Cards whose waiting no longer stands close; one for another live membership's device stays.
+    crate::cards::invite_wait::sweep(hub);
     let remaining: Vec<Membership> = hub.store.memberships()?.into_iter().filter(|m| m.person_id == person).collect();
     let Some(still) = remaining.first() else {
         for d in hub.store.devices_of(person)? {
@@ -433,6 +435,15 @@ async fn revoked_here(bin: &Path, person: &str) -> bool {
 
 fn pending(store: &Store) -> Vec<String> {
     store.kv_get(PENDING_REVOKES).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+/// Queues a membership that ended here for the cloud to hear (`retry_revokes` sends it, now or on a later pull).
+pub(crate) fn queue_revoke(store: &Store, membership_id: &str) {
+    update_pending(store, |ids| {
+        if !ids.iter().any(|i| i == membership_id) {
+            ids.push(membership_id.to_owned());
+        }
+    });
 }
 
 /// Changes the queue in one step: it is read again here, so a membership queued while a retry was awaiting the cloud

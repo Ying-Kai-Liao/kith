@@ -72,6 +72,9 @@ public final class BotStore {
     public internal(set) var client: HostClient?
     /// Set on a computer this account joined by invite: shows the invite token on every connection that hasn't yet.
     @ObservationIgnored public var inviteTokens: (any InviteTokenStore)?
+    /// A sign-in the computer can check (a JWT of the Clerk template `kith-host-proof`), asked on every proof; nil or a nil
+    /// answer shows the invite token instead.
+    @ObservationIgnored public var proofToken: ProofTokenSource?
     /// Agents ringing the person right now (see `IncomingCalls`).
     public internal(set) var incomingCalls: [IncomingCall] = []
     /// Accepted calls already told to greet, so the agent speaks first only once.
