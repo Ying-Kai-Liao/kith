@@ -6,7 +6,7 @@
 # Core design: the Rust kernel crate (A0)
 
 Status: **reviewed by the architect agent, awaiting the user's call on Q1 and Q2** (2026-11-03). Part of [one-bot-model.md](one-bot-model.md), track A. Built on the survey
-[cli-host-gap-map.md](cli-host-gap-map.md). This is a design, not code: it fixes names, boundaries, order and the
+cli-host-gap-map.md (finished and removed; in git history). This is a design, not code: it fixes names, boundaries, order and the
 decisions the user still has to make. A1 starts from section 2.
 
 ## 1. What the core is, in one paragraph
