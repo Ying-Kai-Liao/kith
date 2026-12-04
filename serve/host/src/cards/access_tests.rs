@@ -589,7 +589,7 @@ async fn a_task_yes_is_handed_to_every_activation_until_24_hours_and_a_revoke_en
     r.owner_bot("house");
     let _sam = joined(&r, "guest").await;
     let docs = place(&r, "docs");
-    let who = sam("1:1:house:sam", "r1");
+    let who = sam("1:1:house:sam", "task-r1");
     request(&r.hub, &who, &ask_for(&docs)).await;
     let card = open_cards(&r).pop().unwrap();
     reply(&r, &card, "task");
@@ -599,27 +599,27 @@ async fn a_task_yes_is_handed_to_every_activation_until_24_hours_and_a_revoke_en
     assert!(granted.answered_parked, "the session is still owed its resume");
 
     // Every activation gets it again; a once grant would have been used up by the first.
-    for run in ["a", "b", "c"] {
+    for run in ["task-a", "task-b", "task-c"] {
         assert_eq!(consume(&r.hub, &sam("1:1:house:sam", run)).await["grants"]["read"], json!([docs]), "{run}");
     }
     assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved, "never consumed");
     // A reserving app activation holds nothing of it back from the next one either.
-    let turn = access::Reservation::open("t-1", Vec::new());
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "t-1")).await["grants"]["read"], json!([docs]));
+    let turn = access::Reservation::open("task-t-1", Vec::new());
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-t-1")).await["grants"]["read"], json!([docs]));
     assert!(turn.commit(&r.hub.store).is_empty(), "a task yes is not a once grant the session carries");
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "t-2")).await["grants"]["read"], json!([docs]));
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-t-2")).await["grants"]["read"], json!([docs]));
     // Only its own conversation, and a second ask for the same place sees the live yes and asks nobody.
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam-other", "o")).await["grants"]["read"], json!([]));
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam-other", "task-o")).await["grants"]["read"], json!([]));
     let again = request(&r.hub, &who, &ask_for(&docs)).await;
     assert!(again["message"].as_str().unwrap().contains("already approved"), "{again}");
     assert_eq!(open_cards(&r), Vec::<Card>::new());
 
     // A revoke stops it (the card is kept), an undo inside the window brings it back.
     dispatch(&r.hub, &Caller::Local, "revokePerson", json!({"personId": "sam"})).await.unwrap();
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "revoked")).await["ok"], false);
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-revoked")).await["ok"], false);
     assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved);
     dispatch(&r.hub, &Caller::Local, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "undone")).await["grants"]["read"], json!([docs]));
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-undone")).await["grants"]["read"], json!([docs]));
 
     // After the 24 hours it is no grant and the sweep closes it.
     let past = granted.deadline + 1;
@@ -635,7 +635,7 @@ async fn a_not_now_grants_nothing_and_a_secret_is_refused_before_any_card() {
     r.owner_bot("house");
     let _sam = joined(&r, "guest").await;
     let (a, b) = (place(&r, "a"), place(&r, "b"));
-    let who = sam("1:1:house:sam", "r1");
+    let who = sam("1:1:house:sam", "task-r1");
     request(&r.hub, &who, &ask_for(&a)).await;
     let card = open_cards(&r).pop().unwrap();
     reply(&r, &card, "deny");
@@ -651,7 +651,7 @@ async fn a_not_now_grants_nothing_and_a_secret_is_refused_before_any_card() {
     reply(&r, &card, "task");
     std::fs::remove_dir_all(&b).unwrap();
     std::os::unix::fs::symlink(resource::roots().kith[0].join("secrets"), &b).unwrap();
-    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "moved")).await["grants"]["read"], json!([]));
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-moved")).await["grants"]["read"], json!([]));
 }
 
 /// A room run is for its whole basis: the yes counts only for the people named on the card.
@@ -661,13 +661,33 @@ async fn a_task_yes_in_a_room_needs_every_person_of_the_run() {
     r.owner_bot("house");
     let _sam = joined(&r, "guest").await;
     let docs = place(&r, "docs");
-    let asked = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "r1") };
+    let asked = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-r1") };
     request(&r.hub, &asked, &ask_for(&docs)).await;
     let card = open_cards(&r).pop().unwrap();
     assert_eq!(serde_json::from_str::<Value>(&card.input).unwrap()["for"], json!(["sam"]));
     reply(&r, &card, "task");
-    let same = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "n1") };
+    let same = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-n1") };
     assert_eq!(consume(&r.hub, &same).await["grants"]["read"], json!([docs]));
-    let wider = RunIdentity { members: vec!["ann".into(), "sam".into()], ..sam("1:1:house:sam", "n2") };
+    let wider = RunIdentity { members: vec!["ann".into(), "sam".into()], ..sam("1:1:house:sam", "task-n2") };
     assert_eq!(consume(&r.hub, &wider).await["grants"]["read"], json!([]), "ann was not asked about");
+}
+
+/// A revoke that is undone keeps a task grant (nothing is handed out while it lasts); a removal closes it for good.
+#[tokio::test]
+async fn a_removal_closes_a_task_yes_that_a_paused_revoke_kept() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    request(&r.hub, &sam("1:1:house:sam", "task-r1"), &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    dispatch(&r.hub, &Caller::Local, "revokePerson", json!({"personId": "sam"})).await.unwrap();
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved, "paused, not closed");
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-paused")).await["ok"], false);
+    // What a removed person's sync does: forget what the revoke kept, then withdraw what they held.
+    r.hub.store.forget_suspended("sam").unwrap();
+    withdraw_person(&r.hub, "sam", None);
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Withdrawn);
+    assert_eq!(r.hub.store.card_access_task("1:1:house:sam", now_ms()).unwrap(), Vec::<Card>::new());
 }

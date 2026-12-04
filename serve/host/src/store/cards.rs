@@ -660,11 +660,23 @@ impl Store {
 
     /// `person`'s open and unused-approved cards end (A7); `agent` narrows it to one agent they lost. Returns them.
     pub fn cards_withdraw_person(&self, person: &str, agent: Option<&str>) -> Result<Vec<Card>> {
+        self.withdraw_person_cards(person, agent, false)
+    }
+
+    /// [`Self::cards_withdraw_person`] for a revoke that can be undone: a task grant (a standing yes of 24 hours) stays,
+    /// since it is only handed out while the person may use the agent, so an undo inside the window brings it back.
+    pub fn cards_withdraw_person_keeping_tasks(&self, person: &str, agent: Option<&str>) -> Result<Vec<Card>> {
+        self.withdraw_person_cards(person, agent, true)
+    }
+
+    fn withdraw_person_cards(&self, person: &str, agent: Option<&str>, keep_tasks: bool) -> Result<Vec<Card>> {
         ensure!(!person.is_empty(), "the owner's cards are never withdrawn");
         let c = self.db.locked();
-        // A task grant (a standing yes of 24 hours) is not withdrawn: it is only handed out while the person may use the
-        // agent, so a revoke stops it and an undo inside the window brings it back.
-        let states = "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))";
+        let states = if keep_tasks {
+            "(state IN ('pending','live','parked') OR (state = 'approved' AND scope != 'task'))"
+        } else {
+            "state IN ('pending','live','parked','approved')"
+        };
         match agent {
             Some(a) => move_where(
                 &c,

@@ -773,7 +773,14 @@ pub fn withdraw_entry(hub: &Hub, entry_id: &str) {
 /// The person's access ended (A7): their open cards and unused grants are withdrawn, and a waiting call is told so.
 /// `agent` narrows it to one agent they lost.
 pub fn withdraw_person(hub: &Hub, person: &str, agent: Option<&str>) {
-    let gone = match hub.store.cards_withdraw_person(person, agent) {
+    // A revoke that can still be undone keeps the person's task grants (handing them out is refused meanwhile); a
+    // removal, or an agent they lost, ends them for good.
+    let revoked = agent.is_none() && hub.store.is_suspended(person);
+    let gone = match if revoked {
+        hub.store.cards_withdraw_person_keeping_tasks(person, agent)
+    } else {
+        hub.store.cards_withdraw_person(person, agent)
+    } {
         Ok(gone) => gone,
         Err(error) => {
             tracing::warn!(error = format!("{error:#}"), person, "couldn't withdraw cards");
