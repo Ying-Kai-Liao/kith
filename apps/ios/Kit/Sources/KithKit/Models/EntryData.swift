@@ -45,6 +45,9 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var approver: String?
     /// permission: whether this account may answer it, from who the card names. Sent per viewer; nil from older hosts.
     public var canAnswer: Bool?
+    /// permission, an escape card the owner hasn't answered: what the asking person's app says meanwhile
+    /// ("Waiting on Kai · Music folder"). Nil from an older host and on every other card.
+    public var waitingLine: String?
     /// permission, in an invited person's chat: whose run asked, and which agent.
     /// permission: the id of the person whose run it is. notice (`personJoined`, `personLeft`): who joined or left (an object on the wire).
     public var person: EntryPerson?

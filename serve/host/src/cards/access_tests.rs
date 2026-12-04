@@ -730,3 +730,14 @@ async fn a_task_yes_does_not_carry_over_to_a_re_added_person() {
     assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-s3")).await["grants"]["read"], json!([]));
     assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved);
 }
+
+#[test]
+fn the_asker_waits_on_the_owner_and_the_folder() {
+    assert_eq!(access::waiting_line("Kai", "access:read:/Users/kai/Music"), "Waiting on Kai \u{b7} Music folder");
+    assert_eq!(
+        access::waiting_line("Kai", "access:write:/Users/kai/Music/reels"),
+        "Waiting on Kai \u{b7} reels folder"
+    );
+    assert_eq!(access::waiting_line("Kai", "access:domain:api.github.com"), "Waiting for Kai");
+    assert_eq!(access::waiting_line("Kai", "other"), "Waiting for Kai");
+}

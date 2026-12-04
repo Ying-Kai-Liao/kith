@@ -89,7 +89,7 @@ enum AskQueue {
         }
         let kind = entry.data.options?.first { $0.optionId == option }?.kind
         let lead = switch kind {
-        case "allow_once": "Allowed once"
+        case "allow_once": option == GuestPrompt.taskOption ? "For this task" : "Allowed once"
         case "allow_always": "Always allowed"
         case "reject_once": "Denied"
         case "reject_always": "Never allowed"

@@ -57,6 +57,12 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
         return (entry.data.options ?? []).sorted { (rank[$0.kind] ?? 9) < (rank[$1.kind] ?? 9) }
     }
 
+    /// The option id of an escape card's "For this task" (host `cards/access.rs` TASK).
+    public static let taskOption = "task"
+
+    /// Whether these options are an escape card's: the one that offers "For this task".
+    public static func isEscape(_ options: [PermissionOption]) -> Bool { options.contains { $0.optionId == taskOption } }
+
     public static func label(_ option: PermissionOption) -> String {
         switch option.kind {
         case "allow_once": "Allow"
@@ -77,6 +83,8 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
     /// twice, or the exit-plan card's several) go by the host's own names; options that would still read the same
     /// (older cards stored two identical allow_always) keep only the first, since the second does the same.
     public static func titled(_ options: [PermissionOption], edge: PermissionEdge?) -> [(option: PermissionOption, title: String)] {
+        // An escape card's names are the host's words ("For this task", "Always for Ben", "Not now"), never "Allow".
+        if isEscape(options) { return options.map { ($0, $0.name.isEmpty ? label($0) : $0.name) } }
         let base = options.map { label($0, edge: edge) }
         var seen = Set<String>()
         var out: [(option: PermissionOption, title: String)] = []
@@ -112,6 +120,7 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
         } else {
             guard !isOwner, entry.data.approver == "owner" else { return nil }
         }
+        if let line = entry.data.waitingLine, !line.isEmpty { return line }
         if let activity, activity.hasPrefix("Waiting for ") { return activity }
         return "Waiting for the owner"
     }
