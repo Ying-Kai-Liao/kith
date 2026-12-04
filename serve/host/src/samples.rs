@@ -122,16 +122,16 @@ fn cards(chat: &str) -> Vec<(EntryKind, Value)> {
 
     // A guest's run asking past its sandbox (`cards::access::entry_view`).
     let escape = json!({
-        "title": format!("Let {AGENT} connect to api.github.com"), "toolKind": "other", "command": null,
+        "title": format!("{AGENT} asks to reach api.github.com for Sam's pull request check"), "toolKind": "other", "command": null,
         "detail": format!(
-            "connect to api.github.com\n\nWhy: Check the open pull requests Sam asked about.\n\nOnce: the next time \
-             {AGENT} runs in this conversation. Always: every run of {AGENT} for this person, until you take it away."
+            "connect to api.github.com\n\nWhy: Check the open pull requests Sam asked about.\n\nFor this task: every run of this \
+             conversation for 24 hours, unless you end it sooner. Always: every run of {AGENT} for this person, until you take it away."
         ),
         "diffs": [], "cwd": null,
         "options": [
-            {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
-            {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
-            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+            {"optionId": "task", "name": "For this task", "kind": "allow_once"},
+            {"optionId": "always", "name": "Always for Sam", "kind": "allow_always"},
+            {"optionId": "deny", "name": "Not now", "kind": "reject_once"},
         ],
         "status": "pending", "selected": null, "approver": "owner", "agent": AGENT, "source": "run",
         "person": "sample-person", "personName": "Sam",
