@@ -35,11 +35,11 @@ public struct MemberWorkView: View {
         let sections = sections
         let loading = stores.contains { $0.memberWork.phase == .idle || $0.memberWork.phase == .loading } && sections.allSatisfy { $0.rows.isEmpty }
         if stores.isEmpty {
-            note("Nothing here yet", "Topics from your chats show up here.")
+            note("Nothing here yet", "Topics you\u{2019}re part of show up here.")
         } else if loading {
             WorkPageScroll { WorkSkeleton() }
         } else if sections.allSatisfy({ $0.rows.isEmpty && !$0.unreachable }) {
-            note("Nothing here yet", "Topics from your chats with \(sections.map(\.owner).joined(separator: " and ")) show up here.")
+            note("Nothing here yet", "Topics you\u{2019}re part of show up here.")
                 .refreshable { await load() }
         } else {
             list(sections)
@@ -83,7 +83,7 @@ struct MemberWorkSectionsView: View {
                 } content: {
                     if section.unreachable {
                         Text("Couldn\u{2019}t reach \(section.owner)\u{2019}s computer.")
-                            .font(.subheadline).foregroundStyle(Palette.secondary).padding(.horizontal, 12)
+                            .font(.subheadline).foregroundStyle(Palette.secondary).padding(.horizontal, 4)
                     } else {
                         WorkItemGrid {
                             ForEach(section.rows) { row in
@@ -119,12 +119,7 @@ struct MemberWorkRowView: View {
                     Text(row.topic.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                     HStack(spacing: 6) {
                         if row.yourCall { Circle().fill(Palette.danger).frame(width: 7, height: 7) }
-                        HStack(spacing: 0) {
-                            Text(row.parts.lead).lineLimit(1).layoutPriority(1)
-                            // The topic's line gives way first; the lead and the ": your call" tail stay whole.
-                            if !row.parts.middle.isEmpty { Text(row.parts.middle).lineLimit(1).truncationMode(row.parts.tail.isEmpty ? .tail : .middle) }
-                            Text(row.parts.tail).lineLimit(1).layoutPriority(2)
-                        }
+                        lineView
                     }
                     .font(.subheadline).foregroundStyle(Palette.secondary)
                 }
@@ -140,6 +135,20 @@ struct MemberWorkRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(row.topic.title), \(row.line), \(time)"))
         .accessibilityHint(row.topic.open.kind == "chat" ? "Opens your chat" : "Opens the group")
+    }
+
+    /// A whole phrase or nothing: the topic's line shows in full, else a tight your-call row reads "<source> · Your call".
+    /// Only the plain rows, which have no tail to keep, cut the end of the line.
+    @ViewBuilder private var lineView: some View {
+        let p = row.parts
+        if row.yourCall, !p.middle.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                Text(p.text).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                Text(p.lead + "Your call").lineLimit(1)
+            }
+        } else {
+            Text(p.text).lineLimit(1).truncationMode(.tail)
+        }
     }
 
     /// The agent's chat picture when she has the agent, else the crew picture its name gives.

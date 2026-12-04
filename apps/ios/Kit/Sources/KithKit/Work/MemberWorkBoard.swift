@@ -12,7 +12,7 @@ public struct MemberWorkRow: Identifiable, Hashable, Sendable {
     public var id: String
     public var computerId: ComputerID
     public var topic: HostContract.MemberWorkTopic
-    /// "Your chat with Kai", or the room's name.
+    /// "Your chat", or the room's name.
     public var source: String
     /// The agent whose face shows: the last the host names (it lists them in the order they spoke).
     public var agent: String?
@@ -60,10 +60,10 @@ public enum MemberWorkBoard {
     }
 
     public static func sourceName(_ open: HostContract.MemberWorkOpen, owner: String, roomNames: [String: String]) -> String {
-        open.kind == "chat" ? "Your chat with \(owner)" : (roomNames[open.id] ?? "A group")
+        open.kind == "chat" ? "Your chat" : (roomNames[open.id] ?? "A group")
     }
 
-    /// The line under the title in three parts, so a view can cut the middle and never the end: "<source> · " leads,
+    /// The line under the title in three parts, so a view can drop the middle for a short form and never cut a word: "<source> · " leads,
     /// then the topic's last shown line (empty when the owner has the call), then ": your call" or "Waiting on <owner>".
     public static func lineParts(_ topic: HostContract.MemberWorkTopic, source: String, owner: String) -> MemberWorkLine {
         var text = topic.line.trimmingCharacters(in: .whitespacesAndNewlines)
