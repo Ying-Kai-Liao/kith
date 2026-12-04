@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'bd9836a5fb368ed12c33dbfe0693beb7caf033d8c7e42fadbb80c7746bfccea9'
+export const CONTRACT_SHA256 = 'b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1563,6 +1563,7 @@ export interface CreateInviteParams {
   personId?: string | null
   rooms?: string[] | null
   address?: string | null
+  note?: string | null
 }
 
 /** What `addRoomPerson` takes. */
@@ -2482,7 +2483,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PeerThreadParams: { fields: { key: 'string', epoch: 'string', after: 'int?' } },
     PeerStopParams: { fields: { key: 'string', epoch: 'string' } },
     PeerToParams: { fields: { key: 'string', epoch: 'string', text: 'string' } },
-    CreateInviteParams: { fields: { agents: '{string}', name: 'string?', personId: 'string?', rooms: '[string]?', address: 'string?' } },
+    CreateInviteParams: { fields: { agents: '{string}', name: 'string?', personId: 'string?', rooms: '[string]?', address: 'string?', note: 'string?' } },
     AddRoomPersonParams: { fields: { room: 'string', person: 'string' } },
     RemoveRoomPersonParams: { fields: { room: 'string', person: 'string' } },
     RoomPeopleParams: { fields: { room: 'string' } },

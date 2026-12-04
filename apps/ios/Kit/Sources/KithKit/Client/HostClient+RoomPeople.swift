@@ -55,9 +55,9 @@ public extension HostClient {
     }
 
     /// `createInvite` that also adds the person to these group rooms once they accept, and binds the invite to an email or phone.
-    func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String], address: String? = nil) async throws -> CreatedInvite {
-        struct Body: Encodable { var name: String?; var personId: String?; var agents: [String: InviteRole]; var rooms: [String]?; var address: String? }
-        return try await call("createInvite", Body(name: name, personId: personId, agents: agents, rooms: rooms.isEmpty ? nil : rooms, address: address), timeout: 60)
+    func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String], address: String? = nil, note: String? = nil) async throws -> CreatedInvite {
+        struct Body: Encodable { var name: String?; var personId: String?; var agents: [String: InviteRole]; var rooms: [String]?; var address: String?; var note: String? }
+        return try await call("createInvite", Body(name: name, personId: personId, agents: agents, rooms: rooms.isEmpty ? nil : rooms, address: address, note: note), timeout: 60)
     }
 }
 
