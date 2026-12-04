@@ -57,6 +57,8 @@ modes=(
   "demo-invitee-group-asked|-kithDemoScreens invitee-group-asked"
   "demo-invitee-welcome-group|-kithDemoScreens invitee-welcome-group"
   "demo-invitee-welcome-agent|-kithDemoScreens invitee-welcome-agent"
+  "demo-invitee-invite|-kithDemoScreens invitee-invite"
+  "demo-invitee-wait|-kithDemoScreens invitee-wait"
   "demo-room-invite|-kithDemoScreens room-invite"
   "demo-asks-key|-kithDemoScreens asks-key"
   "demo-asks-chat|-kithDemoScreens asks-chat"
