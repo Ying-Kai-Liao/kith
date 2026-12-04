@@ -16,7 +16,11 @@
 //!   still an invitee who may use the agent (the same live checks as once), so a revoke stops it and an undo inside the
 //!   window brings it back. In a room it is handed out only when every person of the run's basis was named on the card
 //!   (`input.for`) and still may use the agent. A warm session sees it end by itself: each turn's launch asks again, and
-//!   a profile without it loads afresh.
+//!   a profile without it loads afresh. It is handed out only inside the stay it was given in (`input.stay`, the
+//!   people record's `created_at` of each person it is for: kept by a revoke and an undo, changed by a removal and a
+//!   re-add of the same id), and never while the host holds the person suspended, whatever the authority says (a revoke
+//!   kith-auth refused is a host-only cut). In a room it is withdrawn for good when a member is revoked: room person ids
+//!   are never suspended, so the keep-for-undo rule of a person's own cards does not reach it.
 //! - **always**: a kith-auth write (`kith-auth access`, under the auth.json lock, refused for secrets, rule W and for
 //!   anyone but a member). `consumeAccess` then reads it back from kith-auth every time, so a revoke ends it (A7).
 //!
@@ -122,6 +126,34 @@ fn once_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> {
     Ok(cards)
 }
 
+/// The people a card was asked for besides its asker: a room run's basis.
+fn people_of_card(input: &Value) -> Vec<String> {
+    input["for"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// The stay of each person a card is for: when the host made their people record. A revoke and an undo keep it; a
+/// removal and a re-add of the same id makes a new one, so an old yes does not carry over to the new stay.
+fn stay_of(store: &Store, asker: &str, basis: &[String]) -> Value {
+    let mut stays = serde_json::Map::new();
+    for id in std::iter::once(asker).chain(basis.iter().map(String::as_str)) {
+        stays.insert(id.to_owned(), store.person(id).map_or(Value::Null, |p| p.created_at.into()));
+    }
+    Value::Object(stays)
+}
+
+/// Whether the host holds `who`, or anyone their run is for, suspended under any id they have held (a revoke the
+/// authority refused is still a cut here, so the host refuses before the authority is asked).
+async fn held_suspended(hub: &Hub, who: &RunIdentity) -> bool {
+    let Ok(suspended) = hub.store.suspended_people() else { return true };
+    for id in std::iter::once(&who.person).chain(&who.members) {
+        let held = crate::remote::core_revokes::held_under(id).await;
+        if held.iter().any(|h| suspended.contains(h)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The "for this task" grants `who`'s launch is handed: every one of its conversation still inside its 24 hours, each
 /// time (nothing is used up). The live checks are those of every grant (`consume` ran them: a guest token, may use the
 /// agent); a room run, whose basis is several people, also needs each of them named on the card and still allowed.
@@ -130,6 +162,11 @@ async fn task_grants(hub: &Hub, who: &RunIdentity) -> anyhow::Result<Vec<Card>> 
     let mut out = Vec::new();
     for c in cards {
         if c.agent != who.agent {
+            continue;
+        }
+        // Only inside the stay it was given in.
+        let input: Value = serde_json::from_str(&c.input).unwrap_or(Value::Null);
+        if input["stay"] != stay_of(&hub.store, &c.person, &people_of_card(&input)) {
             continue;
         }
         if who.members.is_empty() {
@@ -388,7 +425,9 @@ pub fn answered(hub: &Arc<Hub>, card: &Card, allow: bool, option_id: Option<&str
     if option_id == Some(TASK) {
         // Recorded before the resume is offered, so the activation it wakes already finds the grant.
         let until = card.answered_at.unwrap_or_else(now_ms).saturating_add(TASK_MS);
-        match hub.store.card_task(&card.id, until) {
+        let mut input: Value = serde_json::from_str(&card.input).unwrap_or(Value::Null);
+        input["stay"] = stay_of(&hub.store, &card.person, &people_of_card(&input));
+        match hub.store.card_task(&card.id, until, &input.to_string()) {
             Ok(true) => {
                 if let Some(fresh) = hub.store.card(&card.id) {
                     super::follow_up(hub, &fresh);
@@ -467,6 +506,9 @@ async fn write_always(card: &Card, by: Option<&str>) -> Result<(), String> {
 /// or a person who no longer may use the agent (A7).
 pub async fn consume(hub: &Arc<Hub>, who: &RunIdentity) -> Value {
     if who.scope != TokenScope::Guest || who.person.is_empty() {
+        return refused("not authorized");
+    }
+    if held_suspended(hub, who).await {
         return refused("not authorized");
     }
     if crate::api::roles::may_use_checked(&who.person, &who.agent).await != Some(true) {

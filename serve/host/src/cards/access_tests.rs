@@ -691,3 +691,42 @@ async fn a_removal_closes_a_task_yes_that_a_paused_revoke_kept() {
     assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Withdrawn);
     assert_eq!(r.hub.store.card_access_task("1:1:house:sam", now_ms()).unwrap(), Vec::<Card>::new());
 }
+
+/// The host holds a person suspended while the authority still says live (a revoke kith-auth refused, so only the host
+/// cut): nothing is handed out, a task yes included, and an undo gives it back.
+#[tokio::test]
+async fn nothing_is_handed_out_while_the_host_holds_the_person_suspended() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    request(&r.hub, &sam("1:1:house:sam", "task-h1"), &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h2")).await["grants"]["read"], json!([docs]));
+    r.hub.store.suspend_person("sam").unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h3")).await["ok"], false);
+    let room = RunIdentity { members: vec!["sam".into()], ..sam("1:1:house:sam", "task-h4") };
+    assert_eq!(consume(&r.hub, &room).await["ok"], false, "a person of a room run counts too");
+    r.hub.store.restore_person("sam").unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-h5")).await["grants"]["read"], json!([docs]));
+}
+
+/// A removal and a re-add of the same id is a new stay: the old yes is not handed to it.
+#[tokio::test]
+async fn a_task_yes_does_not_carry_over_to_a_re_added_person() {
+    let r = Rig::new().await;
+    r.owner_bot("house");
+    let _sam = joined(&r, "guest").await;
+    let docs = place(&r, "docs");
+    request(&r.hub, &sam("1:1:house:sam", "task-s1"), &ask_for(&docs)).await;
+    let card = open_cards(&r).pop().unwrap();
+    reply(&r, &card, "task");
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-s2")).await["grants"]["read"], json!([docs]));
+    // Removed while not suspended, so nothing withdrew the card; then the same id comes back.
+    r.hub.store.delete_person("sam").unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    r.hub.store.put_person("sam", "Sam").unwrap();
+    assert_eq!(consume(&r.hub, &sam("1:1:house:sam", "task-s3")).await["grants"]["read"], json!([]));
+    assert_eq!(r.hub.store.card(&card.id).unwrap().state, CardState::Approved);
+}

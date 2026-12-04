@@ -578,12 +578,13 @@ impl Store {
     /// An access card's yes was "for this task": it stays approved as a standing grant until `until`, and still owes its
     /// session the resume. A yes spent for a live asker that did not hear it comes back to approved too. False when the
     /// card is not an unused yes any more (closed, withdrawn).
-    pub fn card_task(&self, id: &str, until: i64) -> Result<bool> {
+    /// `input` is the card's input with the stay it was given in (`access::stay_of`).
+    pub fn card_task(&self, id: &str, until: i64, input: &str) -> Result<bool> {
         Ok(self.db.locked().execute(
-            "UPDATE cards SET scope = 'task', deadline = ?2, state = 'approved', answered_parked = 1
+            "UPDATE cards SET scope = 'task', deadline = ?2, input = ?3, state = 'approved', answered_parked = 1
               WHERE id = ?1 AND allowed = 1 AND tool = 'request_access'
                 AND (state = 'approved' OR (state = 'used' AND used_by_ask = 0))",
-            params![id, until],
+            params![id, until, input],
         )? == 1)
     }
 
