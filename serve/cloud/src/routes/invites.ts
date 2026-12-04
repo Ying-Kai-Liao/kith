@@ -1,7 +1,7 @@
 // Invites and memberships. The Mac (Sig(host)) posts an invite it made, an account accepts it, and the cloud
 // records "account X is a member of computer Y". The host decides what that means; the cloud can only remove access.
 
-import { randomId, sha256, utf8 } from "../auth";
+import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
 import { ApiError, audit, body, host, notify, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
 import { contactBetween, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
@@ -18,6 +18,8 @@ interface InviteRow {
   expires_at: number;
   accepted_by: string | null;
   revoked_at: number | null;
+  preview_nonce: string | null;
+  preview_ct: string | null;
 }
 
 interface MembershipRow {
@@ -25,6 +27,27 @@ interface MembershipRow {
   computer_id: string;
   user_id: string;
   revoked_at: number | null;
+}
+
+/** A sealed preview's ciphertext (with its tag) may be this long decoded; the contract's InviteSealed says so. */
+const MAX_PREVIEW_BYTES = 4096;
+const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Decoded length of a padded standard base64 string, or null when it isn't one. */
+function b64Len(v: unknown): number | null {
+  if (typeof v !== "string" || v.length % 4 !== 0 || !B64.test(v)) return null;
+  return (v.length / 4) * 3 - (v.endsWith("==") ? 2 : v.endsWith("=") ? 1 : 0);
+}
+
+/** The optional sealed preview of a create: both parts base64, a 12-byte nonce, a ciphertext of 16..4096 bytes. */
+function sealedOf(b: Record<string, unknown>): { nonce: string; ct: string } | null {
+  if (b.preview === undefined || b.preview === null) return null;
+  const p = b.preview as Record<string, unknown>;
+  if (typeof p !== "object" || Array.isArray(p)) throw new ApiError("badRequest", "Invalid preview");
+  const ctLen = b64Len(p.ct);
+  if (ctLen !== null && ctLen > MAX_PREVIEW_BYTES) throw new ApiError("tooLarge", "The preview is limited to 4 KB");
+  if (b64Len(p.nonce) !== 12 || ctLen === null || ctLen < 16) throw new ApiError("badRequest", "Invalid preview");
+  return { nonce: p.nonce as string, ct: p.ct as string };
 }
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -40,21 +63,44 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
   if (!Number.isSafeInteger(expiresAt) || (expiresAt as number) <= c.now || (expiresAt as number) > c.now + MAX_INVITE_TTL_MS) {
     throw new ApiError("badRequest", "Invalid expiresAt");
   }
+  const sealed = sealedOf(b);
   // Invitees join an account's computer; an unclaimed one has no account to invite them into.
   if (!comp.owner_user_id) throw new ApiError("forbidden", "Sign in on the computer to invite people");
   const inserted = await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct) VALUES (?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now)
+    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null)
     .run();
   if (inserted.meta.changes === 0) {
-    // Re-posting the same invite is a no-op; the same id with another hash or computer is a clash.
+    // Re-posting the same invite is a no-op, its preview too (the first write wins); the same id with another hash or computer is a clash.
     const row = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
     if (!row || row.computer_id !== comp.id || row.token_hash !== tokenHash) throw new ApiError("conflict", "inviteId is taken");
     return { ok: true };
   }
   await audit(c.env, `computer:${comp.id}`, "invite.create", inviteId, "ok", c.now).run();
   return { ok: true };
+}
+
+/**
+ * `GET /v1/invites/:computerId/:inviteId/preview`: what the /i/ page and the app show before sign-in. Unauthenticated, so
+ * it answers the state and the sealed preview and nothing else (no person, hash or email); only the token's holder can
+ * open the preview. Limited per IP like the other public routes (HOOK_LIMITER's budget, its own key).
+ */
+export async function invitePreview(c: Ctx, [computerId, inviteId]: string[]): Promise<Responses["invitePreview"]> {
+  if (c.env.HOOK_LIMITER) {
+    const ip = c.req.headers.get("CF-Connecting-IP") ?? "unknown";
+    if (!(await c.env.HOOK_LIMITER.limit({ key: `invite-preview|${ip}` })).success) throw new ApiError("rateLimited");
+  }
+  if (!COMPUTER_ID.test(computerId!) || !INVITE_ID.test(inviteId!)) throw new ApiError("notFound");
+  const row = await c.env.DB.prepare(
+    "SELECT expires_at, accepted_by, revoked_at, preview_nonce, preview_ct FROM invites WHERE invite_id = ? AND computer_id = ?",
+  )
+    .bind(inviteId, computerId)
+    .first<InviteRow>();
+  if (!row) throw new ApiError("notFound");
+  const state = row.accepted_by ? "used" : row.revoked_at ? "cancelled" : row.expires_at <= c.now ? "expired" : "live";
+  const preview = row.preview_nonce && row.preview_ct ? { nonce: row.preview_nonce, ct: row.preview_ct } : null;
+  return { state, preview };
 }
 
 export async function hostRevokeInvite(c: Ctx, [inviteId]: string[]): Promise<Responses["hostRevokeInvite"]> {
