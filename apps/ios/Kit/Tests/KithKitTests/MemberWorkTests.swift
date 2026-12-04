@@ -73,6 +73,8 @@ struct MemberWorkTests {
     @Test func footerNamesTheOwner() {
         #expect(MemberWorkBoard.footer(owners: ["Kai"]) == "Only topics you\u{2019}re part of. Everything else stays Kai\u{2019}s.")
         #expect(MemberWorkBoard.footer(owners: ["Mia"]).contains("Everything else stays Mia\u{2019}s"))
+        #expect(MemberWorkBoard.footer(owners: ["Jonas"]).hasSuffix("stays Jonas\u{2019}s."))
+        #expect(MemberWorkBoard.footer(owners: ["Kai", "Mia"]) == "Only topics you\u{2019}re part of. Everything else stays with its owner.")
     }
 
     // MARK: the store
