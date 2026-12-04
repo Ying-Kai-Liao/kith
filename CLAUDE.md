@@ -13,5 +13,4 @@ What no check decides:
   CI re-runs a model on covered changes; it cannot tell you the model now describes something else.
 - Access is default-deny. A person, bot or guest gets nothing they were not granted. A new API method, run tool or
   socket verb is owner-only unless the PR says why a member or bot needs it.
-- When a rule matters, write the test or check, not a paragraph. Skills hold only judgment a check cannot make; history
-  goes in commit messages.
+- When a rule matters, write the test or check, not a paragraph. History goes in commit messages.
