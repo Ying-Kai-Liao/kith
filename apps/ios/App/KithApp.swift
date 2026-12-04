@@ -50,6 +50,7 @@ struct KithApp: App {
                         .environment(app.account)
                         .tint(Palette.accent)
                 }
+                .notificationsPrePrompt(ready: app.invitePrompt != nil, owner: app.invitePrompt?.owner ?? "", agent: app.invitePrompt?.agent ?? "")
                 .onChange(of: app.account.userID, initial: true) { _, userID in
                     app.switchAccount(to: userID)
                 }
@@ -95,6 +96,8 @@ private struct DebugHooks: ViewModifier {
     @State private var shareScreen: String?
     /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
     @State private var inviteScreen: String?
+    /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
+    @State private var inviteeJoinScreen: String?
     /// The bot guest demo shots (`bots-people`, `bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
@@ -130,6 +133,17 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
             NavigationStack { YouView() }
                 .environment(app).environment(app.accounts).environment(app.account)
+        }
+        .kithSheet(isPresented: Binding(get: { inviteeJoinScreen != nil }, set: { if !$0 { inviteeJoinScreen = nil } })) {
+            if inviteeJoinScreen == "invitee-wait" {
+                InviteWaitView(owner: "Kai", code: "482913").padding(24).frame(maxHeight: .infinity, alignment: .top)
+                    .background(Palette.background)
+                    .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
+            } else {
+                InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, join: {})
+                    .environment(app.account)
+                    .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
+            }
         }
         .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
             if let screen = inviteScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
@@ -248,6 +262,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
+                case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused": personScreen = screen
                 case "person-agents-owner", "person-agents-invitee":
@@ -327,6 +342,21 @@ final class AppStore {
     }
     /// An invite link being joined, shown as a sheet.
     private(set) var inviteJoin: InviteJoinModel?
+    /// Set once the invitee has landed in their chat: the notifications pre-prompt shows then, once.
+    private(set) var invitePrompt: InvitePrompt?
+
+    struct InvitePrompt: Equatable {
+        var owner: String
+        var agent: String
+    }
+
+    /// The invite sheet has opened the person's chat. The prompt waits for the sheet to finish closing.
+    func landedFromInvite(owner: String, agent: String) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            invitePrompt = InvitePrompt(owner: owner, agent: agent)
+        }
+    }
 
     private init() {
         let session = AccountSession()
