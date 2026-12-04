@@ -99,6 +99,7 @@ extension AccountStore {
                     post("m2", "coder", "PDF export is on demo", "HR → Reports → Download PDF.", minutes: 40)].compactMap { $0 },
             asks: [decode(feedAsk) as Entry?].compactMap { $0 })
         if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
+        if DemoScreens.isInviteeWelcome { seedInviteeWelcome(store) }
         store.connection = .online
         store.caughtUp = true
     }
