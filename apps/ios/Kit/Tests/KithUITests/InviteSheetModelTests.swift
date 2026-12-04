@@ -58,6 +58,16 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
         #expect(m.request == InviteRequest(name: "Sam", personId: nil, agents: ["helper": .guest], rooms: []))
     }
 
+    @Test func theToFieldIsSentAsAnAddressOnlyWhenFilled() async {
+        let m = await model(prefill: .agent("helper"))
+        m.name = "Sam"
+        #expect(m.request.address == nil)
+        m.address = "   "
+        #expect(m.request.address == nil)
+        m.address = " Sam@Example.com "
+        #expect(m.request.address == "Sam@Example.com")
+    }
+
     @Test func aPresetRoomTicksItAndSwitchesItsAgentsOnAsCanAsk() async {
         let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
         m.name = "Jo"

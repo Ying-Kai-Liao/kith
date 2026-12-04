@@ -76,6 +76,13 @@ public struct InviteSheet: View {
                             .textInputAutocapitalization(.words)
                             .submitLabel(.done)
                     }
+                    if !model.joined {
+                        TextField("Email or phone (optional)", text: $model.address)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                    }
                 }
             }
             CardSection("Share agents", footer: model.offered.isEmpty ? "No agents on this computer yet." : nil) {

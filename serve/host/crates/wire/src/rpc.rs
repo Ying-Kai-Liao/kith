@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "dd71058a71cd3a2a8813bdd9791de116c78c7add36ee72415b253ccf51b15c0b";
+pub const CONTRACT_SHA256: &str = "bd9836a5fb368ed12c33dbfe0693beb7caf033d8c7e42fadbb80c7746bfccea9";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2624,6 +2624,8 @@ pub struct CreateInviteParams {
     pub person_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rooms: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 /// What `addRoomPerson` takes.
@@ -2982,7 +2984,7 @@ pub mod method {
     pub const PEER_STOP: &str = "peerStop";
     /// Mac link: a `--to` follow-up to the ask the paired computer sent under `key`, as a turn of its session. The same words are one message.
     pub const PEER_TO: &str = "peerTo";
-    /// Makes an invite for a new person (`name`) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
+    /// Makes an invite for a new person (`name`) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
     pub const CREATE_INVITE: &str = "createInvite";
     /// Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).
     pub const ADD_ROOM_PERSON: &str = "addRoomPerson";
@@ -3275,7 +3277,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PeerThreadParams", fields: &[("key", "string"), ("epoch", "string"), ("after", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "PeerStopParams", fields: &[("key", "string"), ("epoch", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PeerToParams", fields: &[("key", "string"), ("epoch", "string"), ("text", "string")], may_omit: &[] },
-        crate::check::TypeSchema { name: "CreateInviteParams", fields: &[("agents", "{string}"), ("name", "string?"), ("personId", "string?"), ("rooms", "[string]?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "CreateInviteParams", fields: &[("agents", "{string}"), ("name", "string?"), ("personId", "string?"), ("rooms", "[string]?"), ("address", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "AddRoomPersonParams", fields: &[("room", "string"), ("person", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RemoveRoomPersonParams", fields: &[("room", "string"), ("person", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomPeopleParams", fields: &[("room", "string")], may_omit: &[] },
