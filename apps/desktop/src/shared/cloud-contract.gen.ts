@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522'
+export const CONTRACT_SHA256 = '731d572162115449531903daee69890155d54b2caf0b2017807e02f0ee5a22fb'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -399,12 +399,13 @@ export interface Decided {
   grantId?: string | null
 }
 
-/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. */
+/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it. */
 export interface CreateInvite {
   inviteId: string
   tokenHash: string
   expiresAt: number
   preview?: InviteSealed | null
+  addrHash?: string | null
 }
 
 /** An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link. */
@@ -1023,7 +1024,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostNonce: { fields: { nonce: 'string' } },
     HostDecision: { fields: { decision: 'Decision' } },
     Decided: { fields: { status: 'AccessState', grantId: 'string?' }, mayOmit: ['grantId'] },
-    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?' } },
+    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?', addrHash: 'string?' } },
     InviteSealed: { fields: { nonce: 'string', ct: 'string' } },
     InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]' } },
     InvitePreviewLine: { fields: { kind: 'InvitePreviewKind', name: 'string', level: 'InvitePreviewLevel?', line: 'string' } },

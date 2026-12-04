@@ -524,3 +524,32 @@ describe("invite preview", () => {
     expect((await peek(host, short.inviteId)).body.state).toBe("expired");
   });
 });
+
+describe("invite address hash", () => {
+  // The same vector as the Mac's test (serve/host/src/api/invite_address.rs): sha256("kith-invite-addr|ben@example.com").
+  const VECTOR = "0008ced2ecd13885fefab39b7ef1850756999b952f912e5910754b026cc8cf51";
+  const post = (host: TestHost, inviteId: string, extra: Json) =>
+    call("POST", "/v1/host/invites", { key: host.sign, body: { inviteId, tokenHash: hex(sha256(ref.enc.encode(inviteId))), expiresAt: Date.now() + 3600_000, ...extra } });
+  const stored = async (inviteId: string) =>
+    (await env.DB.prepare("SELECT addr_hash FROM invites WHERE invite_id = ?").bind(inviteId).first<{ addr_hash: string | null }>())!.addr_hash;
+
+  it("the vector is what sha256 of the prefix and the address makes", () => {
+    expect(hex(sha256(ref.enc.encode("kith-invite-addr|ben@example.com")))).toBe(VECTOR);
+  });
+
+  it("stores addrHash, keeps the first write, and an invite without one has none", async () => {
+    const { host } = await setup();
+    expect((await post(host, "inv_addr", { addrHash: VECTOR })).status).toBe(200);
+    expect(await stored("inv_addr")).toBe(VECTOR);
+    expect((await post(host, "inv_addr", { addrHash: "f".repeat(64) })).status).toBe(200);
+    expect(await stored("inv_addr")).toBe(VECTOR);
+    expect((await post(host, "inv_plain", {})).status).toBe(200);
+    expect(await stored("inv_plain")).toBeNull();
+  });
+
+  it("refuses an addrHash that is not a hash (so a plain address never lands here)", async () => {
+    const { host } = await setup();
+    expect((await post(host, "inv_bad", { addrHash: "ben@example.com" })).status).toBe(400);
+    expect((await post(host, "inv_bad2", { addrHash: 5 })).status).toBe(400);
+  });
+});

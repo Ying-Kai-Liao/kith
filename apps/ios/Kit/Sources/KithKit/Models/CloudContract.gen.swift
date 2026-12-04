@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522"
+    public static let sha256 = "731d572162115449531903daee69890155d54b2caf0b2017807e02f0ee5a22fb"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -782,18 +782,20 @@ public struct Decided: Codable, Hashable, Sendable {
     }
 }
 
-/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
 public struct CreateInvite: Codable, Hashable, Sendable {
     public var inviteId: String
     public var tokenHash: String
     public var expiresAt: Int64
     public var preview: InviteSealed?
+    public var addrHash: String?
 
-    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil) {
+    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil, addrHash: String? = nil) {
         self.inviteId = inviteId
         self.tokenHash = tokenHash
         self.expiresAt = expiresAt
         self.preview = preview
+        self.addrHash = addrHash
     }
 }
 
