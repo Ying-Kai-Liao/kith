@@ -154,6 +154,18 @@
 .market-row.openable:hover {
   background: color-mix(in srgb, var(--bubble-agent) 60%, transparent);
 }
+/* A description line is one line cut to a phrase in JS (FittedSubtitle); never an ellipsis. */
+.market-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.market-subtitle.has-text {
+  margin-top: 2px;
+}
+.market-row-subtitle {
+  margin-top: 2px;
+}
 .market-row-icon {
   width: 46px;
   height: 46px;
