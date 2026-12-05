@@ -623,11 +623,20 @@ extension ThreadView {
                     .onAppear { showEarlier() }
             })
         }
+        if !moreOnComputer, let welcome = model.myRooms[botId]?.welcome ?? bot?.welcome {
+            rows.append(ConversationRow("welcome") {
+                WelcomeCard(welcome: welcome, isRoom: model.myRooms[botId] != nil) { item in
+                    if model.bots[item.id] != nil { model.selection = item.id }
+                }
+            })
+        }
+        // The welcome card says who shared what, so it replaces the older intros and the "shared with you" note.
+        let welcomed = (model.myRooms[botId]?.welcome ?? bot?.welcome) != nil
         if !moreOnComputer, let bot, model.myRooms[botId] != nil {
             rows.append(ConversationRow("member-start") { MemberStartLines(room: bot.name, owner: MemberRoomLogic.ownerName(model.myRooms[botId])) })
-            rows.append(ConversationRow("member-top") { MemberGroupTopNote(room: botId) })
+            if !welcomed { rows.append(ConversationRow("member-top") { MemberGroupTopNote(room: botId) }) }
         }
-        if items.isEmpty, let bot {
+        if items.isEmpty, let bot, !welcomed {
             rows.append(ConversationRow("intro") {
                 if bot.isGroup { GroupIntroCard(group: bot).padding(.top, 40) } else { IntroCard(bot: bot).padding(.top, 40) }
             })

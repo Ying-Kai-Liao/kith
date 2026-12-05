@@ -2,8 +2,9 @@
 // records "account X is a member of computer Y". The host decides what that means; the cloud can only remove access.
 
 import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
-import { ApiError, audit, body, host, notify, revokeMembership, str, user, type Ctx } from "./common";
+import { ApiError, audit, body, host, notify, optStr, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
+import { verifiedEmails } from "../profile";
 import { contactBetween, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
 
 /** The host makes 24 h invites; a longer ask is a bug or a hostile host, not clock skew. */
@@ -20,6 +21,7 @@ interface InviteRow {
   revoked_at: number | null;
   preview_nonce: string | null;
   preview_ct: string | null;
+  addr_hash: string | null;
 }
 
 interface MembershipRow {
@@ -64,15 +66,18 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
     throw new ApiError("badRequest", "Invalid expiresAt");
   }
   const sealed = sealedOf(b);
+  // The hash of the address the invite was sent to (never the address); absent for an invite made without one.
+  const addrHash = b.addrHash ?? null;
+  if (addrHash !== null && (typeof addrHash !== "string" || !HEX64.test(addrHash))) throw new ApiError("badRequest", "Invalid addrHash");
   // Invitees join an account's computer; an unclaimed one has no account to invite them into.
   if (!comp.owner_user_id) throw new ApiError("forbidden", "Sign in on the computer to invite people");
   const inserted = await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct, addr_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null)
+    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, addrHash)
     .run();
   if (inserted.meta.changes === 0) {
-    // Re-posting the same invite is a no-op, its preview too (the first write wins); the same id with another hash or computer is a clash.
+    // Re-posting the same invite is a no-op, its preview and addrHash too (the first write wins); the same id with another hash or computer is a clash.
     const row = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
     if (!row || row.computer_id !== comp.id || row.token_hash !== tokenHash) throw new ApiError("conflict", "inviteId is taken");
     return { ok: true };
@@ -261,13 +266,32 @@ export async function revokedOf(c: Ctx, ownerUserId: string | null): Promise<str
   return rows.results.map((r) => r.user_id);
 }
 
-/** The account joins the computer whose Mac made this invite. Single use; the same account may repeat it. */
+/**
+ * The account joins the computer whose Mac made this invite. Single use; the same account may repeat it. The proof is
+ * the link's token, or `byAddress: true`: one of the account's Clerk-verified emails (read again here, never the
+ * claim's answer or anything the client sends) hashes to the invite's addr_hash.
+ */
 export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Responses["acceptInvite"]> {
   const u = await user(c);
-  const token = str(body(c), "token", 200);
+  const b = body(c);
+  if (b.byAddress !== undefined && typeof b.byAddress !== "boolean") throw new ApiError("badRequest", "Invalid byAddress");
+  const byAddress = b.byAddress === true;
+  const token = optStr(b, "token", 200);
+  if (byAddress === (token !== null)) throw new ApiError("badRequest", "Give either token or byAddress");
   const inv = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
   if (!inv) throw new ApiError("notFound", "This invite doesn't exist");
-  if (hex(await sha256(utf8(token))) !== inv.token_hash) throw new ApiError("forbidden", "This invite link isn't valid");
+  // Hashes of the verified addresses, only for a first accept by address: the same account repeating keeps working
+  // after its address changed, as a token holder's repeat does.
+  let hashes: string[] = [];
+  if (token !== null) {
+    if (hex(await sha256(utf8(token))) !== inv.token_hash) throw new ApiError("forbidden", "This invite link isn't valid");
+  } else if (inv.accepted_by !== u.userId) {
+    const emails = await verifiedEmails(c.env, u.userId);
+    if (emails === null) throw new ApiError("internal", "Couldn't check your email address, try again");
+    hashes = [...new Set(await Promise.all(emails.slice(0, 10).map(addrHashOf)))];
+    // Same answer as a wrong link token: nothing tells an unmatched address from a wrong proof.
+    if (!inv.addr_hash || !hashes.includes(inv.addr_hash)) throw new ApiError("forbidden", "This invite link isn't valid");
+  }
   const comp = await c.env.DB.prepare("SELECT owner_user_id FROM computers WHERE id = ?")
     .bind(inv.computer_id)
     .first<{ owner_user_id: string | null }>();
@@ -300,13 +324,16 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
 
   const membershipId = randomId("mem_");
   // One winner when two accounts race: only the UPDATE that still sees accepted_by NULL goes on to insert.
+  // By address the match sits in the same statement, so a check made before the UPDATE can't be what lets it through.
+  // (A repeat by the accepting account returned above, so hashes is never empty here for byAddress.)
+  const addrClause = byAddress ? ` AND addr_hash IN (${hashes.map((_, i) => `?${i + 4}`).join(",")})` : "";
   const [won] = await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE invites SET accepted_by = ?1, accepted_at = ?2
        WHERE invite_id = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND expires_at > ?2
          AND NOT EXISTS(SELECT 1 FROM revocations r JOIN computers c ON c.owner_user_id = r.owner_user_id
-                        WHERE c.id = invites.computer_id AND r.user_id = ?1)`,
-    ).bind(u.userId, c.now, inviteId),
+                        WHERE c.id = invites.computer_id AND r.user_id = ?1)${addrClause}`,
+    ).bind(u.userId, c.now, inviteId, ...hashes),
     c.env.DB.prepare(
       `INSERT INTO memberships(membership_id, computer_id, user_id, invite_id, created_at)
        SELECT ?1, computer_id, ?2, invite_id, ?3 FROM invites WHERE invite_id = ?4 AND accepted_by = ?2 AND accepted_at = ?3
@@ -341,4 +368,41 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
   await audit(c.env, u.userId, "invite.accept", inviteId!, "ok", c.now).run();
   await notify(c.env, inv.computer_id);
   return { computerId: inv.computer_id, membershipId: saved?.membership_id ?? membershipId };
+}
+
+/** The address hash a host stores: hex sha256("kith-invite-addr|" + the address trimmed and lowercased). */
+async function addrHashOf(address: string): Promise<string> {
+  return hex(await sha256(utf8(`kith-invite-addr|${address.trim().toLowerCase()}`)));
+}
+
+/**
+ * `POST /v1/invites/claim`: a fresh install with no link asks which invite was sent to the signed-in account's verified
+ * email. The addresses come from Clerk, never from the client. Read-only: it seats nobody and marks nothing used (a
+ * claim that set accepted_by without a membership would lock the account out of acceptInvite's repeat path); the app
+ * continues with acceptInvite `{byAddress: true}` (which reads the addresses again) / proveInvite. A computer where
+ * the account already has a live membership is skipped, so the claim never offers a join that would only conflict. Every miss (none, expired, used, cancelled) is the same 404, and a hit
+ * carries only the ids and the owner's name. Limited per account (HOOK_LIMITER's budget, its own key).
+ */
+export async function claimInviteByEmail(c: Ctx): Promise<Responses["claimInviteByEmail"]> {
+  const u = await user(c);
+  if (c.env.HOOK_LIMITER && !(await c.env.HOOK_LIMITER.limit({ key: `invite-claim|${u.userId}` })).success) throw new ApiError("rateLimited");
+  const none = () => new ApiError("notFound", "No invite for this address");
+  const emails = await verifiedEmails(c.env, u.userId);
+  if (emails === null) throw new ApiError("internal", "Couldn't check your email address, try again");
+  if (emails.length === 0) throw none();
+  const hashes = [...new Set(await Promise.all(emails.slice(0, 10).map(addrHashOf)))];
+  const row = await c.env.DB.prepare(
+    `SELECT i.invite_id, i.computer_id, a.name AS owner_name
+     FROM invites i JOIN computers k ON k.id = i.computer_id LEFT JOIN accounts a ON a.user_id = k.owner_user_id
+     WHERE i.addr_hash IN (${hashes.map(() => "?").join(",")})
+       AND i.accepted_by IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
+       AND k.owner_user_id IS NOT NULL AND k.owner_user_id != ?
+       AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.computer_id = i.computer_id AND m.user_id = ? AND m.revoked_at IS NULL)
+       AND NOT EXISTS(SELECT 1 FROM revocations r WHERE r.owner_user_id = k.owner_user_id AND r.user_id = ?)
+     ORDER BY i.created_at DESC LIMIT 1`,
+  )
+    .bind(...hashes, c.now, u.userId, u.userId, u.userId)
+    .first<{ invite_id: string; computer_id: string; owner_name: string | null }>();
+  if (!row) throw none();
+  return { computerId: row.computer_id, inviteId: row.invite_id, ...(row.owner_name ? { ownerName: row.owner_name } : {}) };
 }

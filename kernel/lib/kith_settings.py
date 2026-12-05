@@ -62,7 +62,12 @@ unattended Mac may do is decided per Mac. Without the file, or for a key it leav
   reads_others      capabilities.yaml `reads_others: false` marks an agent that works on the owner's own files only; its owner
                     runs may use bypassPermissions. Without it (or true) the agent reads other people's text and its
                     owner runs are held to auto (kith_settings.py cap MODE CAPS_FILE prints the mode that applies),
-                    and a codex run in its sandbox gets no network (only a reads_others: false agent's owner run does)
+                    and a codex run in its sandbox gets no network (only a reads_others: false agent's owner run does,
+                    or one whose capabilities.yaml says `network: open`)
+  network           capabilities.yaml `network: open`: the owner's runs of the agent get network inside the engine's
+                    sandbox even when it reads other people's text, at the owner's word (a page it reads could make it
+                    send what it holds to a URL). Missing, unreadable or any other value: only a reads_others: false
+                    agent's owner run has network (kith_settings.py network-open CAPS_FILE prints 1 or 0)
 
   kith_settings.py accounts [AGENT]  the set that applies (the agent's own, else the global one), one id per line
   kith_settings.py account_policy    fill or spread
@@ -127,6 +132,16 @@ def reads_others(caps_file):
     except OSError:
         return True
     return not re.search(r'^reads_others: *false\b', text, re.M)
+
+
+def network_open(caps_file):
+    """Does the agent's capabilities.yaml say `network: open`? Then its owner runs get network in the engine's sandbox even
+    when it reads other people's text: the owner took that risk. Missing, unreadable or any other value: no."""
+    try:
+        text = open(caps_file).read()
+    except (OSError, ValueError):
+        return False
+    return bool(re.search(r'^network: *open\b', text, re.M))
 
 
 def cap_mode(mode, caps_file):
@@ -596,6 +611,9 @@ if __name__ == '__main__':
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == 'reads-others':
         print(1 if reads_others(sys.argv[2]) else 0)
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == 'network-open':
+        print(1 if network_open(sys.argv[2]) else 0)
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == 'limit':
         amount, at = limit(sys.argv[2])

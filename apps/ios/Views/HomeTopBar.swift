@@ -229,9 +229,30 @@ struct HomeWorkStack: View {
     @Binding var tab: HomeTab
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
 
     private var ownedStores: [BotStore] {
         accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// Computers she joined by an invite: their `memberWork` is her Work there.
+    private var memberStores: [BotStore] {
+        accounts.computers.filter { accounts.role(for: $0.id) == .member }.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// The owner of a joined computer, as the shared agents' rows name them.
+    private func ownerName(_ store: BotStore) -> String {
+        let inviter = chats?.ready == true ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
+        return InviteeCrew.owner(roomOwner: store.myRooms.values.compactMap(\.ownerName).first, inviter: inviter, computerName: store.hostName)
+    }
+
+    /// A row opens its source: the room, or her person chat with the owner.
+    private func openMemberWork(_ store: BotStore, _ source: HostContract.MemberWorkOpen) {
+        if source.kind == "room" {
+            app.openBot(BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: source.id))
+        } else if let contact = chats?.contacts.first(where: { $0.role == .invitee }) {
+            accounts.selection = PersonChatRoute.ref(contact.contactId)
+        }
     }
 
     private static var isDemo: Bool {
@@ -253,8 +274,10 @@ struct HomeWorkStack: View {
                     #if DEBUG
                     WorkDemoScreen()
                     #endif
+                } else if ownedStores.isEmpty, !memberStores.isEmpty {
+                    MemberWorkView(stores: memberStores, owner: ownerName, onOpen: openMemberWork)
                 } else {
-                    WorkView(stores: ownedStores) { computer, chat in
+                    WorkView(stores: ownedStores, joined: memberStores.isEmpty ? nil : JoinedWork(stores: memberStores, owner: ownerName, onOpen: openMemberWork)) { computer, chat in
                         app.openBot(BotReference(accountId: accounts.accountId, computerId: computer, botId: chat))
                     }
                 }

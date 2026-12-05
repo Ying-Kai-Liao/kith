@@ -6,7 +6,7 @@
 //! and learns of memberships back through `remote::members`.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
-use super::{roles, str_arg};
+use super::{invite_address, invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::chat::{invite_rooms, room_people};
@@ -222,12 +222,16 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     let agents = roles_of(&b["agents"])?;
     let rooms = invite_rooms_of(hub, &b["rooms"])?;
+    // Refused before anything is made, so junk leaves nothing to undo.
+    let address = invite_address::parse(b["address"].as_str())?;
+    // Refused here, before anything is made; `make_invite` reads it again from `b`.
+    invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
     account::person_of(&bin, &Principal::Owner).await?;
     let _w = AUTH_WRITES.lock().await;
 
     let mut undo = Undo::default();
-    let outcome = make_invite(hub, &bin, b, &agents, &rooms, &mut undo).await;
+    let outcome = make_invite(hub, &bin, b, &agents, &rooms, address.as_ref(), &mut undo).await;
     if outcome.is_err() {
         undo.run(hub, &bin).await;
     }
@@ -240,6 +244,7 @@ async fn make_invite(
     b: &Value,
     agents: &BTreeMap<String, String>,
     rooms: &[String],
+    address: Option<&invite_address::Address>,
     undo: &mut Undo,
 ) -> Result<Value> {
     // An owner-supplied id obeys kith-auth's rule: no leading dash, nothing that could pass for a flag.
@@ -323,11 +328,19 @@ async fn make_invite(
     hub.store.put_invite(&invite)?;
     undo.invite = Some(invite_id.clone());
     hub.store.put_invite_rooms(&invite_id, rooms)?;
+    if let Some(a) = address {
+        hub.store.put_invite_address(&invite_id, a.kind.as_str(), &a.value)?;
+    }
+    // Sealed with the token, so only the link opens it; one that can't be made leaves the invite with the generic text.
+    let note = invite_preview::parse_note(b["note"].as_str())?;
+    let content = invite_preview::build(hub, agents, rooms, note.as_deref(), invite.expires_at).await;
+    let preview = invite_preview::seal(&token, &invite_id, &hub.identity.computer_id(), &content);
     let body = CreateInvite {
         invite_id: invite_id.clone(),
         token_hash: hex(&crypto::sha256(&[proof.as_bytes()])),
         expires_at: invite.expires_at,
-        preview: None,
+        preview,
+        addr_hash: address.map(invite_address::hash),
     };
     if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &body).await {
         return Err(e.context("The Kith cloud didn't take the invite, so none was made"));

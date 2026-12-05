@@ -15,7 +15,7 @@ Local voice (kith-tts) uses Phonon, Gradium's on-device text to speech: the ptts
 model and voices (https://huggingface.co/gradium/phonon-31m-en and /gradium/phonon-voices, Apache-2.0,
 Copyright Gradium). The model files are downloaded on first use and are not part of this repository.
 
-Kith includes 714 third-party packages and vendored files under the licenses below.
+Kith includes 720 third-party packages and vendored files under the licenses below.
 
 ## 0BSD
 
@@ -2976,8 +2976,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   https://github.com/RustCrypto/traits
   Copyright (c) 2019-2026 The RustCrypto Project Developers
   Copyright (c) 2019 MobileCoin, LLC
+- aes-gcm 0.11.1 (cargo)
+  https://github.com/RustCrypto/AEADs
+  Copyright (c) 2019-2026 The RustCrypto Project Developers
 - aes 0.8.4 (cargo)
   https://github.com/RustCrypto/block-ciphers
+  Copyright (c) 2018 Artyom Pavlov
+- aes 0.9.2 (cargo)
+  https://github.com/RustCrypto/block-ciphers
+  Copyright (c) 2018-2024 The RustCrypto Project Developers
   Copyright (c) 2018 Artyom Pavlov
 - ahash 0.8.12 (cargo)
   https://github.com/tkaitchuck/ahash
@@ -3185,6 +3192,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - core-foundation 0.9.4 (cargo)
   https://github.com/servo/core-foundation-rs
   Copyright (c) 2012-2013 Mozilla Foundation
+- cpubits 0.1.1 (cargo)
+  https://github.com/RustCrypto/utils
+  Copyright (c) 2023-2026 The RustCrypto Project Developers
 - cpufeatures 0.2.17 (cargo)
   https://github.com/RustCrypto/utils
   Copyright (c) 2020-2025 The RustCrypto Project Developers
@@ -3221,6 +3231,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - crypto-common 0.2.2 (cargo)
   https://github.com/RustCrypto/traits
   Copyright (c) 2021-2026 RustCrypto Developers
+- ctr 0.10.1 (cargo)
+  https://github.com/RustCrypto/block-modes
+  Copyright (c) 2018-2022 RustCrypto Developers
+  Copyright (c) 2018 Artyom Pavlov
 - ctutils 0.4.2 (cargo)
   https://github.com/RustCrypto/utils
   Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -3447,6 +3461,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   https://github.com/rust-random/getrandom
   Copyright (c) 2018-2026 The rust-random Project Developers
   Copyright (c) 2014 The Rust Project Developers
+- ghash 0.6.0 (cargo)
+  https://github.com/RustCrypto/universal-hashes
+  Copyright (c) 2019-2026 The RustCrypto Project Developers
 - half 2.7.1 (cargo)
   https://github.com/VoidStarKat/half-rs
   Copyright Kathryn Long <squeeself@gmail.com>
@@ -3777,6 +3794,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - poly1305 0.9.1 (cargo)
   https://github.com/RustCrypto/universal-hashes
   Copyright (c) 2015-2026 The RustCrypto Project Developers
+- polyval 0.7.3 (cargo)
+  https://github.com/RustCrypto/universal-hashes
+  Copyright (c) 2019-2026 The RustCrypto Project Developers
 - portable-atomic 1.15.0 (cargo)
   https://github.com/taiki-e/portable-atomic
 - portable-pty 0.9.0 (cargo)

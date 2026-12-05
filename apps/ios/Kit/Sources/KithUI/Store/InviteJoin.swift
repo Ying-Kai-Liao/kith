@@ -50,6 +50,21 @@ public enum InviteJoin {
         "Your code: \(code.prefix(3)) \(code.suffix(3)). The computer's owner may ask for these digits."
     }
 
+    /// The invitee's wait box shows this until the host proves the address by itself and the owner no longer compares digits.
+    /// TODO(D2): a later package (the host's address proof) removes this line.
+    public static func waitCodeLabel(owner: String) -> String { "If \(owner) asks, your code is" }
+
+    /// The six digits as two groups, shown on a line of their own under the label.
+    public static func waitCodeDigits(_ code: String) -> String { "\(code.prefix(3)) \(code.suffix(3))" }
+
+    /// Under the invite's rows: where the person's chats live, and the one reason to stop.
+    public static func trustLine(owner: String) -> String {
+        "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
+    }
+
+    /// Whether the join may start: signing in IS the accept, so it starts the moment the account is signed in, once.
+    public static func shouldStart(signedIn: Bool, started: Bool) -> Bool { signedIn && !started }
+
     static func words(_ error: Error, fallback: String) -> String {
         let text = error.localizedDescription
         return text.isEmpty ? fallback : text
@@ -97,22 +112,22 @@ public enum InviteJoin {
         report(InviteJoinState(.asking, computerId: computer))
         do {
             guard try await deps.requestAccess(computer) else {
-                return end(InviteJoinState(.waiting, computerId: computer, message: "The computer is offline. This finishes when it is back online."))
+                return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
             }
         } catch {
             if (error as? CloudError).map({ $0.isTransient || $0.status == 0 }) ?? (error is URLError) {
                 return end(InviteJoinState(.waiting, computerId: computer, message: "Couldn't reach the Kith cloud. This finishes when you open Kith again."))
             }
-            return failed(words(error, fallback: "Couldn't ask the computer for access."), computer)
+            return failed(words(error, fallback: "Couldn't ask for access."), computer)
         }
 
         report(InviteJoinState(.connecting, computerId: computer))
         let host: (any InviteHost)?
         do { host = try await deps.connect(computer) } catch {
-            return failed(words(error, fallback: "Couldn't connect to the computer."), computer)
+            return failed(words(error, fallback: "Couldn't connect."), computer)
         }
         guard let host else {
-            return end(InviteJoinState(.waiting, computerId: computer, message: "The computer isn't reachable. This finishes when it is back online."))
+            return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
         }
 
         report(InviteJoinState(.proving, computerId: computer))
@@ -122,10 +137,29 @@ public enum InviteJoin {
         } catch {
             if InviteProof.isAlreadyProven(error) { return end(InviteJoinState(.done, computerId: computer)) }
             if let e = error as? HostError, e.isTransient {
-                return end(InviteJoinState(.waiting, computerId: computer, message: "Lost the connection to the computer. This finishes when it is back."))
+                return end(InviteJoinState(.waiting, computerId: computer, message: "Lost the connection. This finishes by itself when it is back."))
             }
-            return failed(words(error, fallback: "The computer didn't accept this invite."), computer)
+            return failed(words(error, fallback: "This invite wasn't accepted. Ask for a new one."), computer)
         }
         return end(InviteJoinState(.done, computerId: computer))
+    }
+}
+
+/// Where the invitee lands once the join is done: the room the invite seated them in, else the first agent shared with them.
+public enum InviteLanding {
+    /// The id of the chat to open, or nil while nothing is known yet (the rooms and agents arrive after the join).
+    public static func botId(items: [InvitePreviewItem], rooms: [HostContract.MyRoom], bots: [Bot], granted: [GrantedAgent]) -> String? {
+        let rooms = rooms.sorted { $0.id < $1.id }
+        for item in items where item.kind == .room {
+            if let room = rooms.first(where: { $0.id == item.id })
+                ?? rooms.first(where: { $0.name.caseInsensitiveCompare(item.name) == .orderedSame }) { return room.id }
+        }
+        if let room = rooms.first { return room.id }
+        let agents = bots.filter { $0.kind == "agent" }.sorted { $0.name < $1.name }
+        if let bot = InvitePreviewModel.target(for: items.filter { $0.kind == .agent }, in: agents) { return bot.id }
+        for agent in granted {
+            if let bot = agents.first(where: { $0.hqAgent == agent.agent || $0.id == agent.agent }) { return bot.id }
+        }
+        return agents.first?.id
     }
 }

@@ -151,7 +151,7 @@ struct PermissionCard: View {
             if let said = d.outcome, !said.isEmpty { return said }
             let chosen = d.options?.first { $0.optionId == d.selected }
             return switch chosen?.kind {
-            case "allow_once": "Allowed once"
+            case "allow_once": chosen?.optionId == GuestPrompt.taskOption ? "Allowed for this task" : "Allowed once"
             case "allow_always": "Always allowed"
             case "reject_once": "Denied"
             case "reject_always": "Never allowed"

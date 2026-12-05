@@ -323,7 +323,7 @@ fn given(id: &str) -> Value {
 #[test]
 fn the_owners_turn_keeps_their_level_under_keep() {
     // alone with someone who lacks the agent: the owner's level shaped as a room's, never the owner's own answer
-    let g = room_grant_in("scout", &[lacking("jas", false)], "").unwrap();
+    let g = room_grant_in("scout", &[lacking("jas", false)], None).unwrap();
     assert_eq!(g.mode, "acceptEdits");
     assert!(g.trusted && g.env.is_empty() && g.jobs.is_empty() && g.doors.is_empty());
     assert!(g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty());
@@ -337,7 +337,7 @@ fn the_owners_turn_keeps_their_level_under_keep() {
         &[],
         &["a.com"],
     );
-    let g = room_grant_in("scout", &[lacking("jas", false), sam.clone()], "").unwrap();
+    let g = room_grant_in("scout", &[lacking("jas", false), sam.clone()], None).unwrap();
     let alone = room_grant("scout", &[sam]).unwrap();
     assert_eq!(
         (g.mode.as_str(), &g.deny, &g.read),
@@ -359,20 +359,20 @@ fn the_owners_turn_drops_to_theirs_under_drop() {
         &["/p/w"],
         &["a.com"],
     );
-    let g = room_grant_in("scout", &[lacking("jas", true), sam], "").unwrap();
+    let g = room_grant_in("scout", &[lacking("jas", true), sam], None).unwrap();
     assert_eq!(g.mode, "default");
     assert!(!g.trusted);
     assert!(
         g.read.is_empty() && g.write.is_empty() && g.helpers.is_empty() && g.domains.is_empty()
     );
     assert!(g.jobs.is_empty() && g.doors.is_empty() && g.env.is_empty());
-    let g = room_grant_in("scout", &[lacking("jas", true)], "").unwrap();
+    let g = room_grant_in("scout", &[lacking("jas", true)], None).unwrap();
     assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
 }
 
 #[test]
 fn her_own_turn_needs_the_grant_and_is_narrowed_with_it() {
-    let err = room_grant_in("scout", &[lacking("jas", false)], "jas").unwrap_err();
+    let err = room_grant_in("scout", &[lacking("jas", false)], Some(0)).unwrap_err();
     assert!(
         err.to_string()
             .contains("not given this agent in this room"),
@@ -380,17 +380,91 @@ fn her_own_turn_needs_the_grant_and_is_narrowed_with_it() {
     );
     // even when someone else who has the agent is seated
     let sam = guest("sam", "acceptEdits", &[], &[], &[], &[], &[]);
-    assert!(room_grant_in("scout", &[sam.clone(), lacking("jas", true)], "jas").is_err());
+    assert!(room_grant_in("scout", &[sam.clone(), lacking("jas", true)], Some(1)).is_err());
     // with the grant: allowed, as the reader, together with the others
-    let g = room_grant_in("scout", &[sam.clone(), given("jas")], "jas").unwrap();
+    let g = room_grant_in("scout", &[sam.clone(), given("jas")], Some(1)).unwrap();
     assert_eq!((g.mode.as_str(), g.trusted), ("default", false));
     assert!(g.jobs.is_empty() && g.doors.is_empty() && g.read.is_empty());
     // a turn another person started narrows by her reader answer too, whatever the setting
-    let g = room_grant_in("scout", &[sam, lacking("jas", false)], "sam").unwrap();
+    let g = room_grant_in("scout", &[sam, lacking("jas", false)], Some(0)).unwrap();
     assert_eq!(g.mode, "default");
     // a granted person alone: the reader
-    let g = room_grant_in("scout", &[given("jas")], "").unwrap();
+    let g = room_grant_in("scout", &[given("jas")], None).unwrap();
     assert_eq!(g.mode, "default");
+    // an author past the basis is nobody seated: refused, never read as the owner
+    assert!(room_grant_in("scout", &[given("jas")], Some(1)).is_err());
+}
+
+/// A home whose auth.json has the owner and `jasmine`, renamed from `jas`, in room `g` with `scout`, which is not hers;
+/// `grant` is her grant in the room (kept under her first id), if any.
+#[cfg(unix)]
+struct Renamed(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Renamed {
+    fn new(name: &str, grant: Option<Value>) -> Renamed {
+        let dir = std::env::temp_dir().join(format!("kith-room-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let role = dir.join("agents/scout/role");
+        std::fs::create_dir_all(&role).unwrap();
+        std::fs::write(role.join("agent.md"), "---\nname: scout\n---\n").unwrap();
+        let mut auth = json!({
+            "people": {"kai": {"owner": true, "name": "Kai"}, "jasmine": {"name": "Jasmine", "was": ["jas"]}},
+            "members": {}, "profiles": {}, "grants": {}, "env": {}, "presets": {}, "invites": {}, "retired": {},
+            "once": {},
+        });
+        if let Some(g) = grant {
+            auth["room_grants"] = json!({"scout": {"g": {"jas": g}}});
+        }
+        std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
+        Renamed(dir)
+    }
+
+    fn ctx(&self) -> secrets::Ctx {
+        secrets::Ctx {
+            auth: self.0.join("auth.json"),
+            agents: self.0.join("agents"),
+            kernel: self.0.join("kernel"),
+            person: None,
+            now_ms: 1_800_000_000_000.0,
+            sandbox: secrets::Sandbox::Fixed(false),
+            serve: secrets::ServeDir::Fixed(self.0.join("serve")),
+            packages: secrets::Packages::Disk,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Renamed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// The real kith-auth resolve behind `Renamed` does not run on the windows runner.
+#[cfg(unix)]
+#[test]
+fn her_own_turn_is_found_by_the_id_she_is_seated_under_after_a_rename() {
+    // The host seats her and names the author by her first id; `resolve` answers with her current one. Her own turn
+    // without the grant is refused, never read as another person's seat (which would run as the reader, with no cap).
+    let home = Renamed::new("ungranted", None);
+    let err = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "jas").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("not given this agent in this room"),
+        "{err}"
+    );
+    // given the agent in the room: her turn runs as the reader, held to the limit given with the grant
+    let home = Renamed::new("granted", Some(json!({"budget": "5"})));
+    let a = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "jas").unwrap();
+    assert_eq!(
+        (a["mode"].as_str(), a["trusted"].as_bool()),
+        (Some("default"), Some(false))
+    );
+    assert_eq!(
+        (a["budget"].as_str(), a["budget_agent"].as_str()),
+        (Some("5"), Some("scout"))
+    );
 }
 
 #[test]
@@ -398,7 +472,7 @@ fn revoked_held_and_unreadable_people_still_refuse_the_room() {
     let mut revoked = lacking("jas", false);
     revoked.as_object_mut().unwrap().remove("room"); // resolve --room leaves a revoked person's refusal as it is
     revoked["why"] = json!("jas's access was removed");
-    for author in ["", "jas", "sam"] {
+    for author in [None, Some(0)] {
         assert!(room_grant_in("scout", &[revoked.clone()], author).is_err());
         let mut held = lacking("jas", false);
         held["held"] = json!(true);

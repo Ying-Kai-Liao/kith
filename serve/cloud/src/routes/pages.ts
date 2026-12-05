@@ -6,21 +6,81 @@ import type { Ctx } from "../api";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Where "Get Kith" goes. TODO(main): set the real TestFlight public link now, the App Store page later. */
-export const GET_KITH_URL = "https://testflight.apple.com/join/TODO";
+export const GET_KITH_URL = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/kith-macos.dmg";
+
+/** Opens the sealed preview (contract InviteSealed): HKDF-SHA256 of the token (salt = inviteId) into an AES-256-GCM key,
+ *  AAD "<computerId>/<inviteId>". Its own constant so the tests can run exactly the text the page runs. */
+export const DECRYPT_SRC = `function decrypt(t,c,i,p){
+var e=new TextEncoder(),s=crypto.subtle;
+var b=function(x){return Uint8Array.from(atob(x),function(y){return y.charCodeAt(0);});};
+return Promise.resolve().then(function(){return s.importKey("raw",e.encode(t),"HKDF",false,["deriveKey"]);}).then(function(k){
+return s.deriveKey({name:"HKDF",hash:"SHA-256",salt:e.encode(i),info:e.encode("kith invite preview v1")},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+}).then(function(k){
+return s.decrypt({name:"AES-GCM",iv:b(p.nonce),additionalData:e.encode(c+"/"+i)},k,b(p.ct));
+}).then(function(x){return JSON.parse(new TextDecoder().decode(x));});
+}`;
 
 /** Static, so one CSP hash covers it; the ids and store URL reach it as data attributes, never interpolated into code.
  *  It never leaves the page by itself: kith:// opens only from the "Open in Kith" tap, because Safari shows an error
- *  for it when the app is not installed. The token stays in the fragment: no request, cookie or log has it. */
+ *  for it when the app is not installed. The token stays in the fragment: no request, cookie or log has it. The one
+ *  request it makes (the preview) carries the two ids only; the owner's words reach the page by textContent alone. */
 export const INVITE_SCRIPT = `(function(){
+${DECRYPT_SRC}
 var d=document.body.dataset;
+var $=function(id){return document.getElementById(id);};
 var t=new URLSearchParams(location.hash.slice(1)).get("t");
-if(!t||!/^[A-Za-z0-9_-]{8,512}$/.test(t)){document.getElementById("bad").hidden=false;return;}
-document.getElementById("open").href="kith://invite?c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);
-document.getElementById("get").onclick=function(){
+if(!t||!/^[A-Za-z0-9_-]{8,512}$/.test(t)){$("bad").hidden=false;return;}
+$("open").href="kith://invite?c="+encodeURIComponent(d.c)+"&i="+encodeURIComponent(d.i)+"&t="+encodeURIComponent(t);
+$("get").onclick=function(){
 var go=function(){location.href=d.store;};
 try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
 };
-document.getElementById("ok").hidden=false;
+$("ok").hidden=false;
+var stop=function(id,text){
+if(text)$(id).textContent=text;
+$("ok").hidden=true;$("intro").hidden=true;$("fine").hidden=true;$(id).hidden=false;
+};
+var el=function(tag,cls,text){
+var n=document.createElement(tag);
+n.className=cls;
+n.textContent=text;
+return n;
+};
+var tags={ask:"Can ask",work:"Can work"};
+var fill=function(v){
+var owner=v.ownerName;
+if(typeof owner!=="string"||!owner||!Array.isArray(v.items))throw new Error("shape");
+var list=document.createDocumentFragment();
+v.items.forEach(function(it){
+if(typeof it.name!=="string"||typeof it.line!=="string")throw new Error("shape");
+var row=el("li","item","");
+var top=el("div","top","");
+top.appendChild(el("span","name",it.name));
+top.appendChild(el("span","tag",it.kind==="group"?"Group":tags[it.level]||""));
+row.appendChild(top);
+row.appendChild(el("p","line",it.line));
+list.appendChild(row);
+});
+if(typeof v.note==="string"&&v.note)$("lead").appendChild(el("p","quote",v.note));
+$("title").textContent=owner+" invited you";
+$("intro").hidden=true;
+$("items").appendChild(list);
+$("trust").textContent="Your chats with these agents are kept on "+owner+"'s Mac. Only join if you know "+owner+".";
+$("trust").hidden=false;
+$("fine").hidden=true;
+};
+fetch("/v1/invites/"+encodeURIComponent(d.c)+"/"+encodeURIComponent(d.i)+"/preview",{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"}).then(function(r){
+if(r.status===404){stop("bad");return null;}
+return r.ok?r.json():null;
+}).then(function(a){
+if(!a)return;
+if(a.state==="expired"||a.state==="used"||a.state==="cancelled"){
+stop("gone",{expired:"This invite has expired. Ask for a new one.",used:"This invite was already used. Ask for a new one.",cancelled:"This invite was cancelled. Ask for a new one."}[a.state]);
+return;
+}
+if(!a.preview)return;
+return decrypt(t,d.c,d.i,a.preview).then(fill,function(){stop("bad");});
+}).catch(function(){});
 })();`;
 
 const escapeHtml = (s: string) =>
@@ -51,6 +111,15 @@ a,button{display:inline-flex;align-items:center;justify-content:center;min-heigh
 a.alt{background:none;color:var(--soft);min-height:40px;margin-top:0;font-weight:500}
 .quiet{font-size:14px;color:var(--muted)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.lead{display:flex;flex-direction:column;align-items:center;gap:12px}
+.quote{background:var(--line);color:var(--fg);border-radius:18px;padding:10px 16px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+.items{list-style:none;margin:0;padding:0;width:100%;display:flex;flex-direction:column;gap:12px;text-align:left}
+.item{border:1px solid var(--line);border-radius:16px;padding:12px 16px}
+.item .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.item .name{font-weight:600;overflow-wrap:anywhere}
+.item .tag{font-size:13px;color:var(--muted);white-space:nowrap}
+.item .line{font-size:14px;color:var(--muted);margin-top:2px}
+#trust{font-size:14px;color:var(--muted)}
 .fine{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px;margin-top:8px}
 `;
 
@@ -69,16 +138,19 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
 <meta name="robots" content="noindex"><title>Open in Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}</style></head>
 <body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
-<h1>You're invited to Kith</h1>
-<p>Someone invited you to talk to an agent of theirs. An agent is a helper that runs on their Mac, and Kith is the app where you talk to it.</p>
+<h1 id="title">You're invited to Kith</h1>
+<div class="lead" id="lead"><p id="intro">Someone invited you to talk to an agent of theirs. An agent is a helper that runs on their Mac, and Kith is the app where you talk to it.</p></div>
+<ul id="items" class="items"></ul>
+<p id="trust" hidden></p>
 <div id="ok" hidden>
 <button id="get" type="button">Get Kith</button>
 <p class="quiet">Then tap the link in Messages again</p>
 <a id="open" class="alt">Open in Kith</a>
 </div>
 <p id="bad" hidden>This invite link is incomplete. Ask for a new one.</p>
+<p id="gone" hidden></p>
 <noscript><p>Open this link in a browser with JavaScript on.</p></noscript>
-<p class="fine">The link works for 24 hours and for one person. Keep it to yourself until you have used it.</p>
+<p id="fine" class="fine">The link works for 24 hours and for one person. Keep it to yourself until you have used it.</p>
 </main><script>${INVITE_SCRIPT}</script></body></html>`;
   return new Response(html, {
     headers: {
@@ -86,7 +158,7 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; script-src '${hash}'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; script-src '${hash}'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     },
   });
 }

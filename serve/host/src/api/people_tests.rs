@@ -101,3 +101,65 @@ async fn a_bot_folded_by_an_agent_rename_is_never_the_chat_of_its_agent() {
     assert_ne!(made["id"], "a-folded-sam");
     assert_ne!(made["id"], "s-live");
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_invite_address_is_kept_on_the_mac_and_the_cloud_gets_only_its_hash() {
+    let r = Rig::new().await;
+    let agents = json!({"house": "member"});
+    let e = call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "not an address"}))
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("email address or a phone number"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().is_empty(), "a refused address makes nothing");
+
+    let made = call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "  Ben@Example.COM "}))
+        .await
+        .unwrap();
+    let id = made["inviteId"].as_str().unwrap();
+    assert_eq!(r.hub.store.invite_address(id), Some(("email".into(), "ben@example.com".into())));
+    let posts = r.fake.posts.lock().unwrap().clone();
+    let (_, body) = posts.iter().find(|(p, _)| p.contains("invites")).unwrap();
+    assert_eq!(body["addrHash"], "0008ced2ecd13885fefab39b7ef1850756999b952f912e5910754b026cc8cf51");
+    assert!(!body.to_string().contains("example.com"), "the plain address never leaves: {body}");
+
+    let phone =
+        call(&r, "createInvite", json!({"name": "Cy", "agents": agents, "address": "+61 412 345 678"})).await.unwrap();
+    assert_eq!(
+        r.hub.store.invite_address(phone["inviteId"].as_str().unwrap()),
+        Some(("phone".into(), "+61412345678".into()))
+    );
+
+    let old = call(&r, "createInvite", json!({"name": "Di", "agents": agents})).await.unwrap();
+    assert_eq!(r.hub.store.invite_address(old["inviteId"].as_str().unwrap()), None);
+    let posts = r.fake.posts.lock().unwrap().clone();
+    assert!(posts.last().unwrap().1.get("addrHash").is_none(), "no address, no hash");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_invite_posts_a_preview_only_its_link_opens_and_the_note_stays_out_of_the_clear() {
+    let r = Rig::new().await;
+    let agents = json!({"house": "member"});
+    let e = call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "note": "a\nb"})).await.unwrap_err();
+    assert!(format!("{e:#}").contains("control characters"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().is_empty(), "a refused note makes nothing");
+
+    let made =
+        call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "note": "  Come and see  "})).await.unwrap();
+    let id = made["inviteId"].as_str().unwrap();
+    let token = made["appLink"].as_str().unwrap().rsplit("&t=").next().unwrap();
+    let posts = r.fake.posts.lock().unwrap().clone();
+    let (_, body) = posts.iter().find(|(p, _)| p.contains("invites")).unwrap();
+    assert!(!body.to_string().contains("Come and see"), "no plaintext note in the post: {body}");
+    let sealed: kith_wire::cloud::InviteSealed = serde_json::from_value(body["preview"].clone()).unwrap();
+    let cid = r.hub.identity.computer_id();
+    assert!(super::invite_preview::open("wrong", id, &cid, &sealed).is_none());
+    let plain = super::invite_preview::open(token, id, &cid, &sealed).expect("the link's token opens it");
+    let got: kith_wire::cloud::InvitePreviewContent = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(got.v, 1);
+    assert_eq!(got.note.as_deref(), Some("Come and see"));
+    assert_eq!(got.expires_at, made["expiresAt"].as_i64().unwrap());
+    let text = String::from_utf8(plain).unwrap();
+    assert!(!text.contains("\"ben\"") && !text.contains(id), "no person id or invite id inside: {text}");
+}

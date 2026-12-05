@@ -668,9 +668,10 @@ enum KernelCmd {
         args: Vec<String>,
     },
     /// kith's own settings, the command line of `kernel/lib/kith_settings.py`: `KEY [AGENT]`, `call_model`, `accounts`, `pin`,
-    /// `limit AGENT`, `delegation.chain_cost_cap_usd`, `cap MODE CAPS_FILE`, `reads-others CAPS_FILE` and the writes `set permission_mode|
-    /// call_model|at_limit [AGENT] VALUE`, `set limit AGENT N|none`, `set delegation.chain_cost_cap_usd N|none|default`. Prints what
-    /// `kith_settings.py` prints, with its exit codes. Not routed from `kith` yet.
+    /// `limit AGENT`, `delegation.chain_cost_cap_usd`, `cap MODE CAPS_FILE`, `reads-others CAPS_FILE`, `network-open CAPS_FILE`
+    /// and the writes `set permission_mode|call_model|at_limit [AGENT] VALUE`, `set limit AGENT N|none`,
+    /// `set delegation.chain_cost_cap_usd N|none|default`. Prints what `kith_settings.py` prints, with its exit codes. Not
+    /// routed from `kith` yet.
     // -h/--help belong to kith_settings.py's own usage text, so clap must not answer them.
     #[command(disable_help_flag = true)]
     Settings {

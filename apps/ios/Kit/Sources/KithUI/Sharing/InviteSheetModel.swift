@@ -30,6 +30,10 @@ public struct InviteRequest: Equatable, Sendable {
     public var rooms: [String]
     /// Host projects, the second kind of room the old Sharing flow offered; applied as access, never in the invite.
     public var projects: [String] = []
+    /// The email or phone the invite is meant for; the computer checks it and keeps it. Nil when left empty.
+    public var address: String?
+    /// A line or two the invitee sees before they accept; sealed in the link's preview. Nil when left empty.
+    public var note: String?
 }
 
 /// The invite sheet's state: who, which agents at which level, which group rooms. The view draws it; `request` is
@@ -59,6 +63,11 @@ public final class InviteSheetModel {
     /// Host projects switched on (the old Sharing flow's "Rooms").
     public var projectsTicked: [String] = []
     public var name = ""
+    /// The "To" field: an email or a phone, optional.
+    public var address = ""
+    /// The optional note shown to the invitee in the invite preview.
+    public var note = ""
+    public static let noteLimit = 280
     /// Nil is a new person.
     public var personId: String?
     public private(set) var created: CreatedInvite?
@@ -103,6 +112,14 @@ public final class InviteSheetModel {
     /// The host projects the sheet can offer.
     public var projects: [String] { people.projects.map(\.id) }
 
+    public var typedAddress: String? {
+        let t = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty || joined ? nil : t
+    }
+    public var typedNote: String? {
+        let t = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.noteLimit))
+        return t.isEmpty || joined ? nil : t
+    }
     public var typedName: String { name.trimmingCharacters(in: .whitespaces) }
     public var who: String { personId.flatMap { people.person($0)?.name } ?? typedName }
 
@@ -136,7 +153,7 @@ public final class InviteSheetModel {
 
     /// What Create sends: a name for a new person, an id for an existing one, never both.
     public var request: InviteRequest {
-        InviteRequest(name: personId == nil ? typedName : nil, personId: personId, agents: roles, rooms: followed, projects: projectsTicked)
+        InviteRequest(name: personId == nil ? typedName : nil, personId: personId, agents: roles, rooms: followed, projects: projectsTicked, address: typedAddress, note: typedNote)
     }
 
     /// The first tap wins: a second while the call runs, or after it made the invite, does nothing.
@@ -147,7 +164,7 @@ public final class InviteSheetModel {
             await addDirectly(asked, to: person)
             return
         }
-        guard let made = await people.createInvite(name: asked.name, personId: asked.personId, agents: asked.agents, rooms: asked.rooms) else { return }
+        guard let made = await people.createInvite(name: asked.name, personId: asked.personId, agents: asked.agents, rooms: asked.rooms, address: asked.address, note: asked.note) else { return }
         created = made
         createdRooms = asked.rooms.compactMap { id in rooms.first { $0.id == id }?.name }
         // Projects are access, not part of the invite, so they follow it. The invite stays (its link is good); a failure

@@ -34,6 +34,12 @@ extension BotStore {
     /// Reads the mirror off the main actor: decoding a few MB of chats there held the first frames of a launch. The
     /// connection waits for it (`cacheReady`) before it asks for events, so it still resumes from the cached rev.
     func loadCache() {
+        // A demo launch never reads the real cache: the read races the demo's seed and the previous demo's saved
+        // thread landed over it. Nothing to wait for, so it is in at once.
+        if DemoScreens.active {
+            cacheLoaded = true
+            return
+        }
         let url = cacheURL
         cacheLoad = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { Self.read(url) }.value
@@ -87,7 +93,7 @@ extension BotStore {
     }
 
     func scheduleSave() {
-        guard !retired, cacheLoaded else { return }
+        guard !retired, cacheLoaded, !DemoScreens.active else { return }
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(for: .seconds(2))
@@ -104,7 +110,7 @@ extension BotStore {
     /// Writes now, on this thread (leaving for the background, where the app may be suspended next).
     public func saveCache() {
         // Before the file is read the mirror is empty: writing it would replace the cache with nothing.
-        guard !retired, cacheLoaded, let cache = snapshot() else { return }
+        guard !retired, cacheLoaded, !DemoScreens.active, let cache = snapshot() else { return }
         let url = cacheURL
         // After any write already queued, so it is not overwritten by an older one.
         Self.writer.sync { Self.write(cache, to: url) }

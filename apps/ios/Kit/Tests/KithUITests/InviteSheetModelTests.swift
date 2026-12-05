@@ -58,6 +58,28 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
         #expect(m.request == InviteRequest(name: "Sam", personId: nil, agents: ["helper": .guest], rooms: []))
     }
 
+    @Test func theNoteIsSentOnlyWhenFilledAndCappedAtTheLimit() async {
+        let m = await model(prefill: .agent("helper"))
+        m.name = "Sam"
+        #expect(m.request.note == nil)
+        m.note = "  \n "
+        #expect(m.request.note == nil)
+        m.note = " Welcome aboard "
+        #expect(m.request.note == "Welcome aboard")
+        m.note = String(repeating: "a", count: 400)
+        #expect(m.request.note?.count == InviteSheetModel.noteLimit)
+    }
+
+    @Test func theToFieldIsSentAsAnAddressOnlyWhenFilled() async {
+        let m = await model(prefill: .agent("helper"))
+        m.name = "Sam"
+        #expect(m.request.address == nil)
+        m.address = "   "
+        #expect(m.request.address == nil)
+        m.address = " Sam@Example.com "
+        #expect(m.request.address == "Sam@Example.com")
+    }
+
     @Test func aPresetRoomTicksItAndSwitchesItsAgentsOnAsCanAsk() async {
         let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
         m.name = "Jo"

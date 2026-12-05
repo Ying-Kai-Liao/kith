@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 26;
+const SCHEMA: i64 = 27;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -50,6 +50,7 @@ const SCHEMA: i64 = 26;
 /// (`thread_topics`), a PR topic's stops (`topic_prs`), and the topic an entry belongs to (`entries.topic_id`, NULL is
 /// not in Work).
 /// 26: the topic of each person-chat message an agent run is part of (`pc_topic_msgs`).
+/// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -99,15 +100,26 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_23(c)?;
     migrate_24(c)?;
     migrate_25(c)?;
-    migrate_26(c)
+    migrate_26(c)?;
+    migrate_27(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
 
-/// The topic each person-chat message that an agent's run is part of belongs to (member Work): the owner's message that
-/// @'d the agent and the agent's reply, per contact and contact epoch. The sealed chat itself has no topic column.
+/// The address each invite is for (an email or a phone), in its own table keyed by invite.
+fn migrate_27(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS invite_addresses(
+            invite_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('email', 'phone')), address TEXT NOT NULL);
+         INSERT INTO kv(k, v) VALUES('schema', '27') ON CONFLICT(k) DO UPDATE SET v = '27';
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
 fn migrate_26(c: &Connection) -> Result<()> {
     c.execute_batch(
         "BEGIN;
@@ -628,7 +640,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -649,7 +661,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -672,7 +684,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -692,7 +704,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -719,13 +731,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -760,12 +772,37 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("26"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
             let s = Store::open(&db).unwrap();
             assert!(s.topic(&job).is_some(), "reopening keeps the new tables");
         }
+    }
+
+    #[test]
+    fn schema_twenty_seven_adds_invite_addresses_to_a_v26_database() {
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let s = Store::open(&db).unwrap();
+            drop(s);
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        drop(s);
+        let c = Connection::open(&db).unwrap();
+        let tables: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'invite_addresses'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1, "a store at 26 gets the invite_addresses table when it reopens");
     }
 }

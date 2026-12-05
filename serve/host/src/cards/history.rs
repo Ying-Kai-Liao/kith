@@ -5,7 +5,7 @@
 //! when, which agent, what kind of action, how it ended and which button: never the tool's input, the resource, a token
 //! or who answered. serve.db stays secret: nothing here reads it as a file.
 
-use super::{Hub, autoallow, edge, session, tool_kind};
+use super::{Hub, access, autoallow, edge, session, tool_kind};
 use crate::runauth::RunIdentity;
 use serde_json::{Value, json};
 
@@ -21,6 +21,7 @@ fn button(answer: Option<&str>) -> Value {
     match answer {
         None => Value::Null,
         Some("allow") => "Allow once".into(),
+        Some(access::TASK) => "For this task".into(),
         Some("deny") => "Deny".into(),
         Some("cancel") => "Cancelled".into(),
         Some(session::SESSION) => "This session".into(),

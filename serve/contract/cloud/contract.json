@@ -285,8 +285,8 @@
       "mayOmit": ["grantId"]
     },
     "CreateInvite": {
-      "doc": "preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.",
-      "fields": { "inviteId": "string", "tokenHash": "string", "expiresAt": "int", "preview": "InviteSealed?" }
+      "doc": "preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of \"kith-invite-addr|\" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.",
+      "fields": { "inviteId": "string", "tokenHash": "string", "expiresAt": "int", "preview": "InviteSealed?", "addrHash": "string?" }
     },
     "InviteSealed": {
       "doc": "An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = \"kith invite preview v1\") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = \"<computerId>/<inviteId>\" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.",
@@ -372,8 +372,15 @@
     "PcAck": { "fields": { "msgIds": "[string]" } },
     "ContactEpoch": { "doc": "Body of an end or an undo: the epoch the caller saw.", "fields": { "epoch": "int" } },
     "ContactChanged": { "fields": { "status": "ContactChange", "epoch": "int", "live": "bool", "pgen": "int?" } },
-    "AcceptInvite": { "doc": "token is h1 (the invite link's proof), never the token itself.", "fields": { "token": "string" } },
+    "AcceptInvite": {
+      "doc": "Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.",
+      "fields": { "token": "string?", "byAddress": "bool?" }
+    },
     "InviteAccepted": { "fields": { "computerId": "string", "membershipId": "string?" } },
+    "InviteClaimed": {
+      "doc": "Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.",
+      "fields": { "computerId": "string", "inviteId": "string", "ownerName": "string?" }
+    },
     "AcceptBotInvite": { "fields": { "token": "string", "name": "string", "provider": "string?" } },
     "BotInviteAccepted": { "fields": { "computerId": "string", "botDeviceId": "string" } }
   },
@@ -476,6 +483,10 @@
 
     "acceptInvite": {
       "method": "POST", "path": "v1/invites/{inviteId}/accept", "auth": "user", "request": "AcceptInvite", "response": "InviteAccepted"
+    },
+    "claimInviteByEmail": {
+      "doc": "Signed in, no body, rate-limited per account: finds the live invite sent to one of the account's verified email addresses (taken from Clerk, never from the client). Read-only: it seats nobody and marks nothing used; accepting stays acceptInvite / proveInvite. No match: 404 notFound.",
+      "method": "POST", "path": "v1/invites/claim", "auth": "user", "response": "InviteClaimed"
     },
     "invitePreview": {
       "doc": "Unauthenticated, rate-limited by IP: what the /i/ page and the app show before sign-in. Unknown invite: 404.",

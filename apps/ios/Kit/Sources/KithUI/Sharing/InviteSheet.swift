@@ -76,6 +76,18 @@ public struct InviteSheet: View {
                             .textInputAutocapitalization(.words)
                             .submitLabel(.done)
                     }
+                    if !model.joined {
+                        TextField("Email or phone (optional)", text: $model.address)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                        TextField("Note (optional)", text: $model.note, axis: .vertical)
+                            .lineLimit(1...4)
+                            .onChange(of: model.note) { _, new in
+                                if new.count > InviteSheetModel.noteLimit { model.note = String(new.prefix(InviteSheetModel.noteLimit)) }
+                            }
+                    }
                 }
             }
             CardSection("Share agents", footer: model.offered.isEmpty ? "No agents on this computer yet." : nil) {

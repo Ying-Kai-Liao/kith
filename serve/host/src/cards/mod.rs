@@ -316,7 +316,7 @@ async fn request_card(
         Some(a) => Some(autoallow::extras(&who.agent, &a.reason, Some(&a.checked), &a.claude_session)),
         None => edge_extras(hub, who, &card).await,
     };
-    let Some(card) = show(hub, who, &card, extra) else {
+    let Some(card) = show(hub, who, &card, extra, None) else {
         return deny("Approvals aren't available right now, so no card could be shown.");
     };
     let label = approver_label(hub, &card).await;
@@ -391,7 +391,13 @@ pub(super) async fn edge_extras(hub: &Hub, who: &RunIdentity, card: &Card) -> Op
 }
 
 /// Makes the card live and puts its Permission entry where the approver sees it (a repeat reuses the entry it has).
-fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extra>) -> Option<Card> {
+fn show(
+    hub: &Arc<Hub>,
+    who: &RunIdentity,
+    card: &Card,
+    extra: Option<edge::Extra>,
+    waiting_line: Option<String>,
+) -> Option<Card> {
     if let Some(entry_id) = &card.entry_id
         && let Some(mut e) = hub.store.entry(entry_id)
     {
@@ -410,7 +416,7 @@ fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extr
     let (title, kind) = (title_of(&card.tool, titled), tool_kind(&card.tool));
     let (title, mut detail, mut options) = if escape {
         let name = hub.store.person(&card.person).map(|p| p.name).filter(|n| !n.is_empty());
-        access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()))
+        access::entry_view(card, &name.unwrap_or_else(|| card.person.clone()), access::task_title(hub, card).as_deref())
     } else {
         let (yes, no) = match &extra {
             Some((_, _, kept)) if kept["kind"] == "auto" => ("Allow once".into(), "Deny"),
@@ -466,6 +472,10 @@ fn show(hub: &Arc<Hub>, who: &RunIdentity, card: &Card, extra: Option<edge::Extr
     }
     if let Some(chain) = chain_of(card) {
         data["chain"] = chain.into();
+    }
+    // What the asker's app says while the owner hasn't answered (it can't answer, so it shows no buttons).
+    if let Some(line) = waiting_line {
+        data["waitingLine"] = line.into();
     }
     if !who.person.is_empty() {
         data["person"] = who.person.as_str().into();
@@ -773,7 +783,14 @@ pub fn withdraw_entry(hub: &Hub, entry_id: &str) {
 /// The person's access ended (A7): their open cards and unused grants are withdrawn, and a waiting call is told so.
 /// `agent` narrows it to one agent they lost.
 pub fn withdraw_person(hub: &Hub, person: &str, agent: Option<&str>) {
-    let gone = match hub.store.cards_withdraw_person(person, agent) {
+    // A revoke that can still be undone keeps the person's task grants (handing them out is refused meanwhile); a
+    // removal, or an agent they lost, ends them for good.
+    let revoked = agent.is_none() && hub.store.is_suspended(person);
+    let gone = match if revoked {
+        hub.store.cards_withdraw_person_keeping_tasks(person, agent)
+    } else {
+        hub.store.cards_withdraw_person(person, agent)
+    } {
         Ok(gone) => gone,
         Err(error) => {
             tracing::warn!(error = format!("{error:#}"), person, "couldn't withdraw cards");

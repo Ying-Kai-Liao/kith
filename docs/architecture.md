@@ -142,7 +142,17 @@ bypassPermissions`), is kept. Not a mode an entry point set, one another run's `
 agent, nor the agent's `defaultMode`. The same bit decides the network of a codex run in its sandbox: the launcher gives the
 engine `KITH_RUN_NETWORK=1` only for the owner's run of an agent that says `reads_others: false` (unset or unreadable: 0),
 because codex's allow-list can't hold a reader to Claude's OWNER_WEB limits, so a reader's sandboxed codex run has none (a
-command that needs it asks the person to approve it outside the sandbox). A bypass run has no sandbox and is unchanged.
+command that needs it asks the person to approve it outside the sandbox), or of one whose `capabilities.yaml` says
+`network: open`: the owner's word that the agent may use the network although a page it reads could make it send what it
+holds to a URL (Kai, 2026-12-01, for personal); it still caps bypass. A codex one-shot (ACP) with the bit starts codex
+through `kernel/lib/codex-network`, a workspace permission profile with network, since codex-acp's workspace-write mode
+turns network off on every turn; the wrapper adds the profile only when `CODEX_CONFIG` turns the proxy on. A codex
+terminal session with the bit gets the same profile as `-c` flags (`core/kernel/src/engines/tui.rs`), its folders
+writable in the profile, since a profile ignores `writable_roots`. Both use codex's managed proxy (https for tools that
+honour the proxy variables), never plain `network.enabled` or `sandbox_workspace_write.network_access`, which codex
+0.169 and 0.172 build as "any Unix socket": a command in the run must not reach `<machine>/core/owner.sock`, and does
+not (`kernel/tests/kith-codex-network-live`, real codex and codex-acp with a fake model, rerun when either version
+moves). A bypass run has no sandbox and is unchanged.
 
 **Auto mode and "Always allow"** (`bin/kith-allow`, `lib/kith_allowed.py`, `bin/kith-permit denied|once`, `serve/host/src/cards/autoallow.rs`).
 In auto mode Claude Code's classifier stands in for the prompt, so a call it blocks is only a refusal. For an owner run in

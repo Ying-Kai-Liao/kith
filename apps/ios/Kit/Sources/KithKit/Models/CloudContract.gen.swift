@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522"
+    public static let sha256 = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -782,18 +782,20 @@ public struct Decided: Codable, Hashable, Sendable {
     }
 }
 
-/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
 public struct CreateInvite: Codable, Hashable, Sendable {
     public var inviteId: String
     public var tokenHash: String
     public var expiresAt: Int64
     public var preview: InviteSealed?
+    public var addrHash: String?
 
-    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil) {
+    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil, addrHash: String? = nil) {
         self.inviteId = inviteId
         self.tokenHash = tokenHash
         self.expiresAt = expiresAt
         self.preview = preview
+        self.addrHash = addrHash
     }
 }
 
@@ -1104,12 +1106,14 @@ public struct ContactChanged: Codable, Hashable, Sendable {
     }
 }
 
-/// token is h1 (the invite link's proof), never the token itself.
+/// Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.
 public struct AcceptInvite: Codable, Hashable, Sendable {
-    public var token: String
+    public var token: String?
+    public var byAddress: Bool?
 
-    public init(token: String) {
+    public init(token: String? = nil, byAddress: Bool? = nil) {
         self.token = token
+        self.byAddress = byAddress
     }
 }
 
@@ -1120,6 +1124,19 @@ public struct InviteAccepted: Codable, Hashable, Sendable {
     public init(computerId: String, membershipId: String? = nil) {
         self.computerId = computerId
         self.membershipId = membershipId
+    }
+}
+
+/// Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.
+public struct InviteClaimed: Codable, Hashable, Sendable {
+    public var computerId: String
+    public var inviteId: String
+    public var ownerName: String?
+
+    public init(computerId: String, inviteId: String, ownerName: String? = nil) {
+        self.computerId = computerId
+        self.inviteId = inviteId
+        self.ownerName = ownerName
     }
 }
 
@@ -1197,6 +1214,7 @@ public enum CloudPath {
     public static let hostPcAck = "v1/host/pc/ack"
     public static func hostSendPersonChat(_ contactId: String) -> String { "v1/host/contacts/\(contactId)/messages" }
     public static func acceptInvite(_ inviteId: String) -> String { "v1/invites/\(inviteId)/accept" }
+    public static let claimInviteByEmail = "v1/invites/claim"
     public static func invitePreview(_ computerId: String, _ inviteId: String) -> String { "v1/invites/\(computerId)/\(inviteId)/preview" }
     public static let hostCreateBotInvite = "v1/host/bot-invites"
     public static func hostRevokeBotInvite(_ inviteId: String) -> String { "v1/host/bot-invites/\(inviteId)/revoke" }
@@ -1360,6 +1378,7 @@ extension CloudContract {
         case "ContactChanged": _ = try d.decode(ContactChanged.self, from: data)
         case "AcceptInvite": _ = try d.decode(AcceptInvite.self, from: data)
         case "InviteAccepted": _ = try d.decode(InviteAccepted.self, from: data)
+        case "InviteClaimed": _ = try d.decode(InviteClaimed.self, from: data)
         case "AcceptBotInvite": _ = try d.decode(AcceptBotInvite.self, from: data)
         case "BotInviteAccepted": _ = try d.decode(BotInviteAccepted.self, from: data)
         default: return false

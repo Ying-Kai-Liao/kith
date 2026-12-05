@@ -28,6 +28,7 @@ bench = false
 members = ["crates/memory", "crates/tts", "crates/wire", "crates/guest", "../../core/kernel", "../../core/procstart","../../core/winsys","../../core/acp", "../../core/holder", "../../core/stub","../../core/api", "../../core/attach", "../../core/blocks", "tests/support/fakemodel", "tests/support/winprobe/boxprobe"]
 
 [dependencies]
+aes-gcm = "0.11.1"
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"

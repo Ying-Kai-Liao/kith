@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522";
+pub const CONTRACT_SHA256: &str = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -814,7 +814,7 @@ pub struct Decided {
     pub grant_id: Option<String>,
 }
 
-/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins.
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInvite {
@@ -823,6 +823,8 @@ pub struct CreateInvite {
     pub expires_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<InviteSealed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addr_hash: Option<String>,
 }
 
 /// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
@@ -1051,11 +1053,14 @@ pub struct ContactChanged {
     pub pgen: Option<i64>,
 }
 
-/// token is h1 (the invite link's proof), never the token itself.
+/// Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptInvite {
-    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_address: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -1064,6 +1069,16 @@ pub struct InviteAccepted {
     pub computer_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub membership_id: Option<String>,
+}
+
+/// Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteClaimed {
+    pub computer_id: String,
+    pub invite_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -1186,6 +1201,7 @@ pub mod path {
     pub fn accept_invite(invite_id: &str) -> String {
         format!("/v1/invites/{invite_id}/accept")
     }
+    pub const CLAIM_INVITE_BY_EMAIL: &str = "/v1/invites/claim";
     pub fn invite_preview(computer_id: &str, invite_id: &str) -> String {
         format!("/v1/invites/{computer_id}/{invite_id}/preview")
     }
@@ -1412,6 +1428,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "ContactChanged" => serde_json::from_value::<ContactChanged>(value).map(drop),
         "AcceptInvite" => serde_json::from_value::<AcceptInvite>(value).map(drop),
         "InviteAccepted" => serde_json::from_value::<InviteAccepted>(value).map(drop),
+        "InviteClaimed" => serde_json::from_value::<InviteClaimed>(value).map(drop),
         "AcceptBotInvite" => serde_json::from_value::<AcceptBotInvite>(value).map(drop),
         "BotInviteAccepted" => serde_json::from_value::<BotInviteAccepted>(value).map(drop),
         _ => return None,

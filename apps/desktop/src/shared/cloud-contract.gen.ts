@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '61a3b97d730103ce894a00a0087acdb3ba35991b2409c0a8a69e8190a17b0522'
+export const CONTRACT_SHA256 = '8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -399,12 +399,13 @@ export interface Decided {
   grantId?: string | null
 }
 
-/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. */
+/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it. */
 export interface CreateInvite {
   inviteId: string
   tokenHash: string
   expiresAt: number
   preview?: InviteSealed | null
+  addrHash?: string | null
 }
 
 /** An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link. */
@@ -569,14 +570,22 @@ export interface ContactChanged {
   pgen?: number | null
 }
 
-/** token is h1 (the invite link's proof), never the token itself. */
+/** Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400. */
 export interface AcceptInvite {
-  token: string
+  token?: string | null
+  byAddress?: boolean | null
 }
 
 export interface InviteAccepted {
   computerId: string
   membershipId?: string | null
+}
+
+/** Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart. */
+export interface InviteClaimed {
+  computerId: string
+  inviteId: string
+  ownerName?: string | null
 }
 
 export interface AcceptBotInvite {
@@ -657,6 +666,7 @@ export interface Types {
   ContactChanged: ContactChanged
   AcceptInvite: AcceptInvite
   InviteAccepted: InviteAccepted
+  InviteClaimed: InviteClaimed
   AcceptBotInvite: AcceptBotInvite
   BotInviteAccepted: BotInviteAccepted
 }
@@ -732,6 +742,7 @@ export const ROUTES = {
   hostPcAck: { method: 'POST', path: 'v1/host/pc/ack', pattern: /^\/v1\/host\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
   hostSendPersonChat: { method: 'POST', path: 'v1/host/contacts/{contactId}/messages', pattern: /^\/v1\/host\/contacts\/([A-Za-z0-9_-]{1,64})\/messages$/, kind: 'json', request: 'PcSend', response: 'PcSent' },
   acceptInvite: { method: 'POST', path: 'v1/invites/{inviteId}/accept', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/accept$/, kind: 'json', request: 'AcceptInvite', response: 'InviteAccepted' },
+  claimInviteByEmail: { method: 'POST', path: 'v1/invites/claim', pattern: /^\/v1\/invites\/claim$/, kind: 'json', response: 'InviteClaimed' },
   invitePreview: { method: 'GET', path: 'v1/invites/{computerId}/{inviteId}/preview', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})\/preview$/, kind: 'json', response: 'InvitePreviewAnswer' },
   hostCreateBotInvite: { method: 'POST', path: 'v1/host/bot-invites', pattern: /^\/v1\/host\/bot-invites$/, kind: 'json', request: 'CreateInvite', response: 'OkAnswer' },
   hostRevokeBotInvite: { method: 'POST', path: 'v1/host/bot-invites/{inviteId}/revoke', pattern: /^\/v1\/host\/bot-invites\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
@@ -805,6 +816,7 @@ export interface Responses {
   hostPcAck: OkAnswer
   hostSendPersonChat: PcSent
   acceptInvite: InviteAccepted
+  claimInviteByEmail: InviteClaimed
   invitePreview: InvitePreviewAnswer
   hostCreateBotInvite: OkAnswer
   hostRevokeBotInvite: OkAnswer
@@ -895,6 +907,7 @@ export const paths = {
   hostPcAck: () => `v1/host/pc/ack`,
   hostSendPersonChat: (contactId: string) => `v1/host/contacts/${contactId}/messages`,
   acceptInvite: (inviteId: string) => `v1/invites/${inviteId}/accept`,
+  claimInviteByEmail: () => `v1/invites/claim`,
   invitePreview: (computerId: string, inviteId: string) => `v1/invites/${computerId}/${inviteId}/preview`,
   hostCreateBotInvite: () => `v1/host/bot-invites`,
   hostRevokeBotInvite: (inviteId: string) => `v1/host/bot-invites/${inviteId}/revoke`,
@@ -1023,7 +1036,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostNonce: { fields: { nonce: 'string' } },
     HostDecision: { fields: { decision: 'Decision' } },
     Decided: { fields: { status: 'AccessState', grantId: 'string?' }, mayOmit: ['grantId'] },
-    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?' } },
+    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?', addrHash: 'string?' } },
     InviteSealed: { fields: { nonce: 'string', ct: 'string' } },
     InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]' } },
     InvitePreviewLine: { fields: { kind: 'InvitePreviewKind', name: 'string', level: 'InvitePreviewLevel?', line: 'string' } },
@@ -1045,8 +1058,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcAck: { fields: { msgIds: '[string]' } },
     ContactEpoch: { fields: { epoch: 'int' } },
     ContactChanged: { fields: { status: 'ContactChange', epoch: 'int', live: 'bool', pgen: 'int?' } },
-    AcceptInvite: { fields: { token: 'string' } },
+    AcceptInvite: { fields: { token: 'string?', byAddress: 'bool?' } },
     InviteAccepted: { fields: { computerId: 'string', membershipId: 'string?' } },
+    InviteClaimed: { fields: { computerId: 'string', inviteId: 'string', ownerName: 'string?' } },
     AcceptBotInvite: { fields: { token: 'string', name: 'string', provider: 'string?' } },
     BotInviteAccepted: { fields: { computerId: 'string', botDeviceId: 'string' } },
   },

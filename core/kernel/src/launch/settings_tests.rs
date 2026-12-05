@@ -525,6 +525,36 @@ fn the_output_carries_the_reads_others_reading_the_cap_used() {
 }
 
 #[test]
+fn the_output_carries_network_open_and_it_leaves_the_reader_cap_alone() {
+    let t = Tree::new();
+    // no capabilities.yaml: no word on network
+    assert!(!t.settings(&Member::owner(), "").unwrap().network_open);
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: true\nnetwork: open  # the owner's word\n",
+    );
+    let out = t.settings(&Member::owner(), "bypassPermissions").unwrap();
+    assert!(out.network_open && out.reads_others);
+    assert_eq!(
+        out.permission_mode.as_deref(),
+        Some("auto"),
+        "still held to auto"
+    );
+    for other in [
+        "network: opened\n",
+        "network: closed\n",
+        "  network: open\n",
+        "networks: open\n",
+    ] {
+        t.put("kith/agents/echo/role/capabilities.yaml", other);
+        assert!(
+            !t.settings(&Member::owner(), "").unwrap().network_open,
+            "{other:?}"
+        );
+    }
+}
+
+#[test]
 fn owner_bypass_at_the_terminal_typed_or_this_macs_wins_over_the_reader_cap_and_nothing_else_does()
 {
     let t = Tree::new();

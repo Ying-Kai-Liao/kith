@@ -85,6 +85,7 @@ extension BotStore {
             turn: 0, data: data, createdAt: Int64(Date.now.timeIntervalSince1970 * 1000), updatedAt: 0
         )
         upsert(local)
+        WelcomeLogic.markSent(botId)
         storage.lastComputerId = computer.id
         if let bot = bots[botId] { onSent?(bot, .sending) }
         if let start { outgoingStarts[nonce] = start }

@@ -1,0 +1,8 @@
+{
+  "type": "InviteClaimed",
+  "body": {
+    "computerId": "cmp_7f3a9c",
+    "inviteId": "inv_5kq2",
+    "ownerName": "Kai"
+  }
+}

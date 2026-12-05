@@ -9,7 +9,7 @@ import SwiftUI
 final class InviteJoinModel: Identifiable {
     let link: InviteLink
     private(set) var state: InviteJoinState
-    /// The first step: what the invite is for. The join itself runs only after the person accepts.
+    /// The invite itself. The join runs only after the person signed in: signing in is the accept.
     let preview: InvitePreviewModel
     private(set) var accepted = false
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -17,14 +17,14 @@ final class InviteJoinModel: Identifiable {
 
     nonisolated var id: String { link.inviteId }
 
-    init(link: InviteLink, app: AppStore, previews: any InvitePreviewProvider = MockInvitePreviewProvider()) {
+    init(link: InviteLink, app: AppStore, previews: (any InvitePreviewProvider)? = nil) {
         self.link = link
         self.app = app
-        preview = InvitePreviewModel(link: link, provider: previews)
+        preview = InvitePreviewModel(link: link, provider: previews ?? CloudInvitePreviewProvider(baseURL: app.account.cloudURL))
         state = InviteJoinState(.joining, computerId: link.computerId)
     }
 
-    /// "Accept and sign in": from here the join runs. Tapping twice does nothing more.
+    /// Signing in (or "Join", when already signed in) is the accept: from here the join runs. Doing it twice does nothing more.
     func accept() {
         accepted = true
         start()
@@ -78,140 +78,124 @@ private struct AppInviteDeps: InviteJoinDeps {
     }
 }
 
-/// Joining a computer by invite: each step as it happens, then what the person is on that computer.
+/// The invite sheet: the invite itself, then the join once the person has signed in (signing in is the accept), then the chat.
 struct InviteJoinView: View {
     let model: InviteJoinModel
     @Environment(AccountStore.self) private var accounts
+    @Environment(AccountSession.self) private var account
+    @Environment(AppStore.self) private var app
     @Environment(\.dismissModal) private var dismiss
 
     private var state: InviteJoinState { model.state }
-    private var name: String {
-        state.computerId.flatMap { id in
-            accounts.store(for: id)?.hostName ?? accounts.cloudComputers.first { $0.computerId == id }?.name
-        } ?? "the computer"
+    /// The owner's name, never the computer's.
+    private var owner: String {
+        model.preview.preview.map { $0.inviterName }.flatMap { $0.isEmpty ? nil : $0 } ?? "the owner"
     }
 
     var body: some View {
-        if model.accepted {
-            progressBody
-        } else {
-            InvitePreviewView(model: model.preview, accept: { model.accept() }, dismiss: { dismiss() })
-                .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
+        Group {
+            if model.accepted {
+                progressBody
+            } else {
+                InvitePreviewView(model: model.preview, signedIn: account.isSignedIn, join: { model.accept() })
+            }
+        }
+        .onChange(of: account.isSignedIn) { _, signedIn in
+            if case .problem = model.preview.phase { return }
+            if InviteJoin.shouldStart(signedIn: signedIn, started: model.accepted) { model.accept() }
         }
     }
 
     private var progressBody: some View {
         VStack(spacing: 24) {
-            Image(systemName: icon)
-                .font(.system(size: 44))
-                .foregroundStyle(state.step == .failed ? Palette.danger : state.step == .done ? Palette.added : Palette.secondary)
-                .padding(.top, 32)
-            Text(title).font(.title3.weight(.semibold)).foregroundStyle(Palette.text).multilineTextAlignment(.center)
-
             switch state.step {
-            case .signingIn:
-                Text("Sign in with the account you want to use with this computer.")
-                    .font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-                SignInButtons()
-            case .joining, .asking, .connecting, .proving:
-                HStack(spacing: 8) {
-                    Spinner()
-                    Text(progress).foregroundStyle(Palette.secondary)
-                }
-                .font(.subheadline)
-                if let code {
-                    Text(InviteJoin.codeLine(code))
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(Palette.text).multilineTextAlignment(.center)
-                }
-            case .waiting:
-                Text(state.message ?? "").font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-                Text("You can close this. Kith finishes joining by itself when the computer is reachable.")
-                    .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
             case .failed:
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 44)).foregroundStyle(Palette.danger).padding(.top, 32)
+                Text("Couldn't join").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
                 Text(state.message ?? "Couldn't join.").font(.subheadline).foregroundStyle(Palette.danger).multilineTextAlignment(.center)
                 Button("Try again") { model.start() }.buttonStyle(.secondary)
             case .done:
-                if let id = state.computerId {
-                    if let items = model.preview.preview?.items, !items.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(items) { InvitePreviewRow(item: $0) }
-                        }
-                    } else {
-                        Text("You can use the agents they picked for you.")
-                            .font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-                    }
-                    Text(roleLine(id)).font(.footnote).foregroundStyle(Palette.tertiary)
-                }
-                if let first = model.preview.preview?.items.first {
-                    Button("Open \(first.name)") { openFirst() }.buttonStyle(.primary)
+                Spinner().padding(.top, 32)
+                Text(owner == "the owner" ? "You're in" : "\(owner) let you in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
+                Text("Opening Kith…").font(.subheadline).foregroundStyle(Palette.secondary)
+            case .waiting:
+                InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
+            default:
+                if let code {
+                    InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
                 } else {
-                    Button("Done") { dismiss() }.buttonStyle(.primary)
+                    Spinner().padding(.top, 32)
+                    Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
                 }
-            }
-            if state.step != .done {
-                Text("This works on this iPhone only. To use another device, open the link there too.")
-                    .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
-            } else {
-                Text("To use another device, open the link there too.")
-                    .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
             }
             Spacer()
         }
         .padding(24)
         .frame(maxWidth: .infinity)
         .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Join a computer") }
         .task { model.start() }
-        .notificationsPrePrompt(ready: state.step == .done, owner: name,
-                                agent: model.preview.preview?.items.first?.name ?? "An agent")
+        .task(id: state.step) { if state.step == .done { await land() } }
     }
 
-    /// Opens the first thing they were invited to when the computer has a bot that matches it; else the bot list.
-    private func openFirst() {
-        if let id = state.computerId, let store = accounts.store(for: id),
-           let items = model.preview.preview?.items,
-           let bot = InvitePreviewModel.target(for: items, in: Array(store.bots.values)) {
-            accounts.selection = BotReference(accountId: accounts.accountId, computerId: id, botId: bot.id)
+    /// Opens the room the invite seated the person in, else the first agent shared with them, and asks about
+    /// notifications there. The room and agents arrive just after the join, so this waits a few seconds for them.
+    private func land() async {
+        guard let id = state.computerId else { dismiss(); return }
+        var target: String?
+        for _ in 0..<14 {
+            if let store = accounts.store(for: id),
+               let found = InviteLanding.botId(items: model.preview.preview?.items ?? [], rooms: Array(store.myRooms.values),
+                                               bots: Array(store.bots.values), granted: store.hello?.grantedAgents ?? []) {
+                target = found
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
         }
+        if let target { accounts.selection = BotReference(accountId: accounts.accountId, computerId: id, botId: target) }
+        app.landedFromInvite(owner: owner, agent: model.preview.preview?.items.first?.name ?? "An agent")
         dismiss()
     }
 
     /// This device's six digits while its request is pending (the step is `asking`, then `connecting` while it waits).
     private var code: String? {
-        guard state.step == .asking || state.step == .connecting else { return nil }
+        guard state.step == .asking || state.step == .connecting || state.step == .waiting else { return nil }
         return state.computerId.flatMap { accounts.pendingAccess[$0]?.code }
     }
+}
 
-    private func roleLine(_ id: ComputerID) -> String {
-        accounts.role(for: id) == .member ? "\(name), member" : name
-    }
+/// Waiting for the owner's yes. The code line stays until the host proves the address by itself.
+struct InviteWaitView: View {
+    let owner: String
+    let code: String?
+    var items: [InvitePreviewItem] = []
 
-    private var icon: String {
-        switch state.step {
-        case .failed: "exclamationmark.triangle"
-        case .done: "checkmark.circle.fill"
-        case .waiting: "clock"
-        default: "person.badge.plus"
-        }
-    }
-
-    private var title: String {
-        switch state.step {
-        case .signingIn: "Sign in to join"
-        case .failed: "Couldn't join"
-        case .done: "You joined \(name)"
-        case .waiting: "Almost there"
-        default: "Joining \(name)"
-        }
-    }
-
-    private var progress: String {
-        switch state.step {
-        case .joining: "Using your invite…"
-        case .asking: "Asking \(name) for access…"
-        case .connecting where code != nil: "Asking \(name) for access…"
-        case .connecting: "Connecting to \(name)…"
-        default: "Checking your invite with \(name)…"
+    var body: some View {
+        VStack(spacing: 20) {
+            InviteHero(items: items, scale: 0.8)
+            Text("Almost in").font(.title2.weight(.semibold)).foregroundStyle(Palette.text)
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.secondary)
+                    .frame(width: 34, height: 34).background(Palette.panel, in: Circle())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Waiting on \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("\(owner) gets a card with your name and sign-in to let you in.")
+                        .font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let code {
+                        // TODO(D2): remove this code once the host's address proof ships; the owner then stops comparing digits.
+                        Text(InviteJoin.waitCodeLabel(owner: owner)).font(.footnote).foregroundStyle(Palette.tertiary).padding(.top, 6)
+                        Text(InviteJoin.waitCodeDigits(code))
+                            .font(.system(size: 22, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
+            Text("You can close this. Kith opens by itself when \(owner) says yes.")
+                .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
         }
     }
 }

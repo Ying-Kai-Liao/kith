@@ -48,6 +48,8 @@ mod folders;
 mod guard_props;
 mod host;
 mod http;
+pub(crate) mod invite_address;
+pub(crate) mod invite_preview;
 #[cfg(test)]
 mod invite_rooms_tests;
 mod kith_info;

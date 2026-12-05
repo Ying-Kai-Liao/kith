@@ -86,6 +86,8 @@ public final class BotStore {
     @ObservationIgnored var roomPageSize = RoomStore.pageSize
     /// The owner's Work (see `WorkStore`), loaded when its screen appears. Never persisted.
     @ObservationIgnored public private(set) lazy var work = WorkStore(host: { [weak self] in self?.client })
+    /// An invited person's Work on this computer (`memberWork`), loaded when her Work appears. Never persisted.
+    @ObservationIgnored public private(set) lazy var memberWork = MemberWorkStore(host: { [weak self] in self?.client })
     @ObservationIgnored public private(set) lazy var feedComposer = FeedComposer(
         host: { [weak self] in self?.client }, chats: { [weak self] in self.map { Array($0.bots.values) } ?? [] },
         startChat: { [weak self] agent in

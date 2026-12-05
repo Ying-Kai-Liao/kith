@@ -63,6 +63,8 @@ async fn forget_removed(hub: &Hub, bin: &Path) {
         if let Err(e) = hub.store.forget_suspended(gone) {
             tracing::warn!(error = format!("{e:#}"), person = gone, "couldn't forget what a removed person kept");
         }
+        // Their task grants, kept for an undo, go with them.
+        crate::cards::withdraw_person(hub, gone, None);
     }
 }
 
@@ -152,6 +154,7 @@ pub async fn end_access(hub: &Hub, bin: Option<&Path>, person: &str) -> Result<(
         // A removal (not a revoke) is final: what a revoke would have kept goes, and so does everything of theirs that is
         // still running or owed (R5).
         hub.store.forget_suspended(person)?;
+        crate::cards::withdraw_person(hub, person, None);
         crate::api::people::sweep_asks(hub, &[person.to_owned()]).await;
         crate::api::botguests::sweep_claims(hub, vec![person.to_owned()], false).await;
         // Their bot guests lose their owner with the last membership.

@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use kith_acp::{Outcome, RunSpec, Usage};
 use kith_kernel::engines;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
@@ -239,6 +240,51 @@ fn run_network(v: Option<&str>) -> bool {
     v == Some("1")
 }
 
+/// The codex mode with network: a workspace profile that `kernel/lib/codex-network` adds when codex-acp starts codex.
+/// The profile reaches the network through codex's managed proxy, which codex-acp's own session config would switch off,
+/// so `with_network` also puts the feature in `CODEX_CONFIG` (merged into the session config, after the adapter's own
+/// `features`): plain `network.enabled` is "any Unix socket" to codex 0.172's sandbox, `<machine>/core/owner.sock` included.
+const CODEX_NETWORK_MODE: &str = "permission-profile:kith-network";
+
+/// A one-shot's session modes and added environment when the launcher gave it network. codex-acp 2.x's workspace-write
+/// mode sends networkAccess false with every turn, so a codex run without `approve` starts codex through
+/// `<kernel>/lib/codex-network` (`CODEX_PATH`) and asks for its profile's mode first; `modes` stay behind it, for an adapter
+/// that does not list it. No wrapper in `kernel`: `modes` alone, said on stderr. `config` is the `CODEX_CONFIG` already in
+/// this process's environment (a JSON object, else ignored), which the proxy feature is added to.
+fn with_network(
+    engine: &str,
+    approve: bool,
+    network: bool,
+    kernel: Option<&Path>,
+    modes: Vec<String>,
+    config: Option<&str>,
+) -> (Vec<String>, Vec<(String, String)>) {
+    if !network || approve || engine != "codex" {
+        return (modes, Vec::new());
+    }
+    let Some(wrapper) = kernel.map(|k| k.join("lib/codex-network")).filter(|w| w.is_file()) else {
+        eprintln!("kith: no lib/codex-network in this kernel, so this codex run has no network");
+        return (modes, Vec::new());
+    };
+    let modes = std::iter::once(CODEX_NETWORK_MODE.to_owned()).chain(modes).collect();
+    let mut config =
+        config.and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(Value::is_object).unwrap_or(json!({}));
+    config["features"] = match config.get("features").cloned() {
+        Some(Value::Object(mut f)) => {
+            f.insert("network_proxy".to_owned(), json!(true));
+            Value::Object(f)
+        }
+        _ => json!({ "network_proxy": true }),
+    };
+    (
+        modes,
+        vec![
+            ("CODEX_PATH".to_owned(), wrapper.to_string_lossy().into_owned()),
+            ("CODEX_CONFIG".to_owned(), config.to_string()),
+        ],
+    )
+}
+
 /// The engine's own terminal session: its CLI with the run's flags, in place of this process where the system allows.
 fn interactive(engine: &str, bypass: bool) -> Result<i32> {
     let prompt_file = std::env::var("KITH_RUN_PROMPT").context("KITH_RUN_PROMPT is not set (bin/kith sets it)")?;
@@ -327,14 +373,22 @@ pub async fn run(a: Args) -> Result<i32> {
         }
     };
     let cwd = std::env::current_dir()?.to_string_lossy().into_owned();
+    let (session_modes, env) = with_network(
+        engine.id,
+        approve,
+        run_network(std::env::var("KITH_RUN_NETWORK").ok().as_deref()),
+        crate::kernel::current_kernel().as_deref(),
+        runonce::modes(engine, approve),
+        std::env::var("CODEX_CONFIG").ok().as_deref(),
+    );
     let spec = RunSpec {
         command,
         cwd,
         // The first folder is the one the run starts in.
         dirs: dirs.into_iter().skip(1).collect(),
-        env: Vec::new(),
+        env,
         model: Some(model.clone()).filter(|m| !m.is_empty()),
-        modes: runonce::modes(engine, approve),
+        modes: session_modes,
         mcp_servers: kith_acp::mcp_servers(&json!({ "mcpServers": mcp })),
         // A resumed session already holds the instructions: the note goes alone.
         task: task.clone(),
