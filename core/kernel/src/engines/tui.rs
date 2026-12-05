@@ -2,7 +2,7 @@
 //! run's prompt, folders, MCP servers, model and bypass flags. ACP has no TUI, so this is argv and env only, pure and
 //! golden-tested (design 2026-11-21-harness-oneshots, section 3.3). One-shots do not come here: they run over ACP.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
 
 /// What bin/kith hands a run (`KITH_RUN_*`, `KITH_MODEL`, `KITH_EFFORT`, the permission mode).
@@ -16,7 +16,8 @@ pub struct RunInputs {
     pub model: String,
     pub effort: String,
     pub bypass: bool,
-    /// Network inside the sandbox (`KITH_RUN_NETWORK=1`): the launcher gave it to an owner's run of an agent that reads no one else's text.
+    /// Network inside the sandbox (`KITH_RUN_NETWORK=1`): the launcher gave it to an owner's run of an agent that reads no
+    /// one else's text, or whose capabilities.yaml says `network: open`.
     pub network: bool,
     /// The engine's own skills and plugins stay on (`KITH_RUN_GLOBAL_SKILLS=1`).
     pub global_skills: bool,
@@ -83,16 +84,30 @@ fn codex(run: &RunInputs) -> Tui {
             toml(&Value::String(effort_of(&run.effort).to_owned()))
         ));
     }
-    if !run.bypass {
+    if !run.bypass && run.network {
+        // The profile kernel/lib/codex-network gives a one-shot, through codex's managed proxy: plain
+        // `sandbox_workspace_write.network_access` lets a command connect to any Unix socket, `<machine>/core/owner.sock`
+        // included (codex 0.169 and 0.172). A profile ignores `writable_roots`, so the folders are its own.
+        let write: Map<String, Value> = run
+            .dirs
+            .iter()
+            .map(|d| (d.clone(), Value::from("write")))
+            .collect();
+        let profile = json!({
+            "extends": ":workspace",
+            "filesystem": write,
+            "network": { "enabled": true, "domains": { "*": "allow" } },
+        });
+        cfg.push(format!("permissions.kith-network={}", toml(&profile)));
+        cfg.push("default_permissions=\"kith-network\"".to_owned());
+        cfg.push("features.network_proxy=true".to_owned());
+    } else if !run.bypass {
         cfg.push("sandbox_mode=\"workspace-write\"".to_owned());
         let roots = Value::Array(run.dirs.iter().cloned().map(Value::String).collect());
         cfg.push(format!(
             "sandbox_workspace_write.writable_roots={}",
             toml(&roots)
         ));
-        if run.network {
-            cfg.push("sandbox_workspace_write.network_access=true".to_owned());
-        }
     }
     for (name, s) in &run.mcp {
         let mut entry = Map::new();

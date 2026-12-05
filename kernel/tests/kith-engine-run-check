@@ -139,6 +139,14 @@ network_rows() {   # network_rows LABEL KITH_PROGRAM LAUNCHER
   check "${P}capped: a reader agent chosen as bypass on this Mac, launched nested, runs as auto with network 0" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '0 $L auto' ]"
   caps 'reads_others: false'
   check "${P}control: the same nested run of a reads_others false agent keeps bypass, network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L bypassPermissions' ]"
+  # `network: open` is the owner's word for a reader: network 1, and bypass stays capped.
+  caps 'reads_others: true' "network: open  # the owner's word"
+  check "${P}capped: a reader with network: open, chosen as bypass, launched nested, runs as auto with network 1" "[ \"\$(net_seen '$K' env KITH_CHAIN_CHILD=1 KITH_AGENT=boss)\" = '1 $L auto' ]"
+  rm -f "$KITH_STATE/settings.json"
+  check "${P}owner, reads_others true, network: open: network 1" "[ \"\$(net_seen '$K' env -u KITH_RUN_NETWORK)\" = '1 $L none' ]"
+  check "${P}guest, network: open: no engine starts" "[ -z \"\$(net_seen '$K' env KITH_PERSON=guest KITH_RUN_NETWORK=1)\" ] && grep -q 'need Claude Code' '$T/err'"
+  caps 'reads_others: true' 'network: opened'
+  check "${P}owner, reads_others true, network: opened (not the word): network 0" "[ \"\$(net_seen '$K' env KITH_RUN_NETWORK=1)\" = '0 $L none' ]"
   rm -f "$A/capabilities.yaml" "$KITH_STATE/settings.json"
 }
 network_rows "launch-exec on: " "$KITH" launch-exec
@@ -165,6 +173,50 @@ term_rows() {   # term_rows LABEL KITH_PROGRAM
 }
 term_rows "launch-exec on: " "$KITH"
 term_rows "launch-exec off: " "$T/off/kernel/bin/kith"
+
+# A codex one-shot the launcher gave network starts codex-acp with CODEX_PATH at its kernel's lib/codex-network (which adds a
+# workspace profile with network) and asks for that profile's mode first; without network: workspace-write, no CODEX_PATH.
+# The fake stands in for codex-acp (KITH_RUN_ONCE_ACP_COMMAND) and lists both modes.
+printf '#!/bin/sh\nenv > "%s/engine-env"\nexec python3 "%s/fakes/fake-acp-agent"\n' "$T" "$T" > "$T/bin/codex-acp-fake"
+chmod +x "$T/bin/codex-acp-fake"
+printf -- '---\nname: echo\ndescription: test agent, codex\nharness: codex\n---\nYou echo.\n' > "$A/agent.md"
+git -C "$A" commit -qam codex
+set_mode() { python3 -c 'import json,sys
+for l in open(sys.argv[1]):
+    m = json.loads(l)
+    if m["method"] == "session/set_mode": print(m["params"]["modeId"])' "$T/acp.log"; }
+codex_run() {   # codex_run KITH_PROGRAM: a one-shot with the fake codex-acp, its kernel as KITH_KERNEL
+  rm -f "$T/engine-env" "$T/acp.log"
+  FAKE_ACP_MODES=workspace-write,permission-profile:kith-network FAKE_ACP_LOG=$T/acp.log \
+    KITH_RUN_ONCE_ACP_COMMAND=$T/bin/codex-acp-fake KITH_KERNEL=$(dirname "$(dirname "$1")") KITH_OUTPUT=json \
+    "$1" echo -- hi >"$T/out" 2>"$T/err"
+}
+codex_rows() {   # codex_rows LABEL KITH_PROGRAM
+  local P=$1 K=$2 W
+  W=$(dirname "$(dirname "$K")")/lib/codex-network
+  caps 'reads_others: true' 'network: open'
+  codex_run "$K"
+  check "${P}codex one-shot, network: open: codex through lib/codex-network with the managed proxy on, in mode permission-profile:kith-network" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"network_proxy\":true}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-network ] && [ \"\$(field is_error)\" = false ]"
+  caps 'reads_others: true'
+  codex_run "$K"
+  check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
+  rm -f "$A/capabilities.yaml"
+}
+codex_rows "launch-exec on: " "$KITH"
+codex_rows "launch-exec off: " "$OFFKITH"
+
+# The wrapper's profile must give network through codex's managed proxy and open no Unix socket: plain network.enabled is
+# "any Unix socket" in codex 0.172, which would let a command in the run connect to <machine>/core/owner.sock (decided
+# 2026-12-01). A stub codex on PATH shows the arguments the wrapper adds; the proxy feature comes in CODEX_CONFIG.
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$T/bin/codex"
+chmod +x "$T/bin/codex"
+W=$(dirname "$(dirname "$KITH")")/lib/codex-network
+CODEX_CONFIG='{"features":{"network_proxy":true}}' PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
+check "codex-network: app-server args kept, the profile is the default" "[ \"\$(head -1 '$T/wrapper-args')\" = app-server ] && grep -qx 'default_permissions=\"kith-network\"' '$T/wrapper-args'"
+check "codex-network: profile has network with domains (the proxy), and no Unix socket allowance" "grep -q 'permissions.kith-network=.*network={enabled=true, domains=' '$T/wrapper-args' && ! grep -qi 'unix_socket' '$T/wrapper-args'"
+# Without the proxy feature in CODEX_CONFIG the profile would be plain network, every Unix socket: codex starts unchanged.
+CODEX_CONFIG='{"features":{}}' PATH="$T/bin:$PATH" sh "$W" app-server > "$T/wrapper-args"
+check "codex-network: no network_proxy in CODEX_CONFIG, no profile" "[ \"\$(cat '$T/wrapper-args')\" = app-server ]"
 
 # pi has no ACP path: engine-run exits 78 before it starts anything, and that is the final answer (no native run).
 printf -- '---\nname: echo\ndescription: test agent, pi\nharness: pi\n---\nYou echo.\n' > "$A/agent.md"

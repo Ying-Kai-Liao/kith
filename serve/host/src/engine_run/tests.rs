@@ -168,6 +168,48 @@ fn only_a_network_flag_of_1_gives_the_sandbox_network() {
 }
 
 #[test]
+fn a_codex_one_shot_with_network_starts_codex_through_the_wrapper_and_asks_for_its_mode_first() {
+    let kernel = std::env::temp_dir().join(format!("kith-engine-run-network-{}", std::process::id()));
+    std::fs::create_dir_all(kernel.join("lib")).unwrap();
+    std::fs::write(kernel.join("lib/codex-network"), "#!/bin/sh\n").unwrap();
+    let k = Some(kernel.as_path());
+    let workspace = || vec!["workspace-write".to_owned(), "auto".to_owned()];
+    let (modes, env) = with_network("codex", false, true, k, workspace(), None);
+    assert_eq!(modes, ["permission-profile:kith-network", "workspace-write", "auto"]);
+    // The wrapper, and the managed proxy switched on in the session config: plain network is "any Unix socket" to codex.
+    assert_eq!(
+        env,
+        [
+            ("CODEX_PATH".to_owned(), kernel.join("lib/codex-network").to_string_lossy().into_owned()),
+            ("CODEX_CONFIG".to_owned(), r#"{"features":{"network_proxy":true}}"#.to_owned()),
+        ]
+    );
+    // A CODEX_CONFIG already in the environment keeps its keys; one that is not an object does not stop the proxy.
+    let config = |existing| {
+        let (_, env) = with_network("codex", false, true, k, workspace(), existing);
+        serde_json::from_str::<Value>(&env.iter().find(|(k, _)| k == "CODEX_CONFIG").unwrap().1).unwrap()
+    };
+    assert_eq!(
+        config(Some(r#"{"features":{"x":false},"model":"m"}"#)),
+        json!({"features": {"x": false, "network_proxy": true}, "model": "m"})
+    );
+    assert_eq!(config(Some(r#"{"features":false}"#)), json!({"features": {"network_proxy": true}}));
+    assert_eq!(config(Some("[1]")), json!({"features": {"network_proxy": true}}));
+    assert_eq!(config(Some("not json")), json!({"features": {"network_proxy": true}}));
+    // No network, bypass (full access already has it), another engine, or no wrapper: the modes as they were, no env.
+    for (engine, approve, network, k) in
+        [("codex", false, false, k), ("codex", true, true, k), ("hermes", false, true, k), ("codex", false, true, None)]
+    {
+        assert_eq!(
+            with_network(engine, approve, network, k, workspace(), Some("{}")),
+            (workspace(), Vec::new()),
+            "{engine} {approve} {network}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&kernel);
+}
+
+#[test]
 fn a_run_that_may_only_continue_refuses_what_it_cannot_resume_and_a_hand_run_starts_a_new_session() {
     // KITH_RESUME_ONLY: a claimed turn on that session (a wake).
     assert_eq!(

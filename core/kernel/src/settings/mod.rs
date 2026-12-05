@@ -1,5 +1,5 @@
 //! `kith kernel settings ...`: the command line of `kernel/lib/kith_settings.py` in Rust. The reads (`KEY`, `KEY AGENT`,
-//! `call_model`, `accounts`, `pin`, `limit`, `delegation.chain_cost_cap_usd`, `cap`, `reads-others`) and the writes
+//! `call_model`, `accounts`, `pin`, `limit`, `delegation.chain_cost_cap_usd`, `cap`, `reads-others`, `network-open`) and the writes
 //! (`set permission_mode|call_model|at_limit`, `set limit`, `set delegation.chain_cost_cap_usd`, with `--json` for the
 //! per-agent ones) print what the Python prints and exit with its codes; the difftest golden `settings.json` holds its
 //! answers. `kith_settings.py` stays the one the launch calls until `settings` is in `lib/core-switched.txt`.
@@ -502,27 +502,33 @@ fn set_json(
     Out::line(&pyjson::dumps(&said))
 }
 
-fn reads_others(caps_file: &str) -> bool {
-    let Ok(bytes) = std::fs::read(caps_file) else {
-        return true;
-    };
-    // `^reads_others: *false\b` with re.M
-    // A file that is not UTF-8 makes Python crash; here it takes the conservative answer (a reader), so it can never
-    // be what lets `reads_others: false` be found.
-    let Ok(text) = String::from_utf8(bytes) else {
-        return true;
-    };
-    !text.split('\n').any(|line| {
-        line.strip_prefix("reads_others:")
+/// Does a line of capabilities.yaml say `key: value` (Python's `^key: *value\b` with re.M)? `None` when the file can't
+/// be read or is not UTF-8 (Python crashes on that): each caller takes its conservative answer.
+fn caps_says(caps_file: &str, key: &str, value: &str) -> Option<bool> {
+    let text = String::from_utf8(std::fs::read(caps_file).ok()?).ok()?;
+    Some(text.split('\n').any(|line| {
+        line.strip_prefix(key)
+            .and_then(|r| r.strip_prefix(':'))
             .map(|r| r.trim_start_matches(' '))
-            .and_then(|r| r.strip_prefix("false"))
+            .and_then(|r| r.strip_prefix(value))
             .is_some_and(|rest| {
                 !rest
                     .chars()
                     .next()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
-    })
+    }))
+}
+
+/// A reader unless capabilities.yaml says `reads_others: false`; unreadable or not UTF-8 is a reader, so it can never be
+/// what lets `reads_others: false` be found.
+fn reads_others(caps_file: &str) -> bool {
+    caps_says(caps_file, "reads_others", "false").is_none_or(|said| !said)
+}
+
+/// capabilities.yaml says `network: open`; unreadable or not UTF-8 says nothing.
+fn network_open(caps_file: &str) -> bool {
+    caps_says(caps_file, "network", "open").unwrap_or(false)
 }
 
 /// `cap_mode`: bypass only for an agent that works on the owner's own files; a reader agent is held to auto.
@@ -651,6 +657,7 @@ pub fn run(ctx: &Ctx<'_>, env: Env, args: &[String]) -> Out {
         }
         ["cap", mode, caps_file] => Out::line(&cap_mode(mode, caps_file)),
         ["reads-others", caps_file] => Out::line(if reads_others(caps_file) { "1" } else { "0" }),
+        ["network-open", caps_file] => Out::line(if network_open(caps_file) { "1" } else { "0" }),
         ["limit", agent] => {
             let s = read(ctx);
             let at = agent_of(&s, agent);
