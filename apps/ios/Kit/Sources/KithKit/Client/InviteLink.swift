@@ -57,6 +57,14 @@ public struct InviteLink: Hashable, Sendable, CustomStringConvertible, CustomDeb
         url.scheme?.lowercased() == "https" && (url.path == "/i" || url.path.hasPrefix("/i/"))
     }
 
+    /// A pasted invite: trimmed text that is an `https://kithbot.app/i/...` link, or nil for anything else.
+    /// Stricter than opening a link from outside, since the clipboard can hold any URL.
+    public static func pasted(_ text: String) -> URL? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              isPageLink(url), url.host()?.lowercased() == "kithbot.app" else { return nil }
+        return url
+    }
+
     /// h1: lowercase hex of sha256 of the token's UTF-8 bytes. The cloud only ever sees this.
     public static func proof(of token: String) -> String {
         RelayCrypto.sha256(Data(token.utf8)).map { String(format: "%02x", $0) }.joined()

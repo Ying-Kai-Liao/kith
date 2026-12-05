@@ -9,6 +9,11 @@ struct WelcomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 = nothing yet … 3 = everything shown. Each beat enters in turn.
     @State private var beat = 0
+    @Environment(AppStore.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+    /// The clipboard probably holds a link. Found without reading it, so no paste prompt appears unasked.
+    @State private var clipboardHasLink = false
+    @State private var notAnInvite = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -19,6 +24,7 @@ struct WelcomeView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background { SkyBackground(.home) }
+        .task(id: scenePhase) { if scenePhase == .active { await checkClipboard() } }
         .task {
             if reduceMotion { beat = 3; return }
             for next in 1...3 {
@@ -58,6 +64,18 @@ struct WelcomeView: View {
                 .buttonStyle(.ink)
                 // Signed in, the computers on the account show up without scanning a code.
                 if account.isConfigured { SignInButtons() }
+                if clipboardHasLink {
+                    Button(action: pasteInvite) {
+                        Text("Paste your invite").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if notAnInvite {
+                    Text("That isn't a Kith invite link").font(.footnote).foregroundStyle(Palette.danger)
+                }
+                Text("Or tap the link in Messages again")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.secondary)
                 if let message = account.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(Palette.danger)
                         .transition(.opacity)
@@ -67,6 +85,25 @@ struct WelcomeView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 12)
+    }
+}
+
+extension WelcomeView {
+    /// Asks the pasteboard what it holds without reading it.
+    fileprivate func checkClipboard() async {
+        let link: PartialKeyPath<UIPasteboard.DetectedValues> = \.probableWebURL
+        let found = try? await UIPasteboard.general.detectedPatterns(for: [link])
+        clipboardHasLink = found?.contains(link) ?? false
+    }
+
+    /// The one place the clipboard is read, and only on this tap.
+    fileprivate func pasteInvite() {
+        if let url = InviteLink.pasted(UIPasteboard.general.string ?? "") {
+            notAnInvite = false
+            app.open(url)
+        } else {
+            notAnInvite = true
+        }
     }
 }
 

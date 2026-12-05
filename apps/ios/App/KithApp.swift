@@ -62,6 +62,10 @@ struct KithApp: App {
                     }
                 }
                 .onOpenURL { url in app.open(url) }
+                // Universal links (https://kithbot.app/i/...) may arrive as a web activity rather than through onOpenURL.
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { app.open(url) }
+                }
                 .onChange(of: onboardingCompleted) { _, done in if done { Analytics.shared.capture(.onboardingCompleted) } }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {
