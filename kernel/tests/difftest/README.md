@@ -220,7 +220,7 @@ difference of the port: the Python raised, the core does not.
 ### Settings (M5-4)
 
 `golden/settings.json` (also in `corpus/`) freezes the command line of `kernel/lib/kith_settings.py`: the reads (`KEY`, `KEY AGENT`,
-`call_model`, `accounts`, `pin`, `limit AGENT`, `delegation.chain_cost_cap_usd`, `cap`, `reads-others`) against no file, an empty or
+`call_model`, `accounts`, `pin`, `limit AGENT`, `delegation.chain_cost_cap_usd`, `cap`, `reads-others`, `network-open`) against no file, an empty or
 malformed one, old-format keys, retired modes, explicit `[]` accounts and invalid values, and the writes (`set permission_mode|call_model|at_limit`,
 `set limit`, `set delegation.chain_cost_cap_usd`, with and without `--json`, on files that can and cannot be used). A case's last
 snapshot is the settings file itself, so every write is compared as parsed JSON, not byte for byte (keys in file order are not compared; the unit test `write_bytes_are_pythons` holds the exact bytes, and the

@@ -5,7 +5,7 @@
 \* the room grants `room_grants {agent: {room: {person}}}` (one agent, one room here, so a set of people), the agent's
 \* group setting `agent_groups` (keep, the default, or drop), revoke and undo, a rename, and who sits in the room.
 \*
-\* The code it stands for (at cc432094c):
+\* The code it stands for (at cc432094c, with seat's own-turn match fixed in the PR after #1439):
 \*   Answer   access/rules/room.rs resolve_room: resolve first (a revoked, held, bot or unknown person keeps its refusal
 \*            before any grant row is read); not on the agent + a grant -> allowed as the reader; not on the agent, no
 \*            grant -> refused, with room.reader and room.drop for the launch.
@@ -22,7 +22,8 @@
 \* Held::first, which a rename never moves); `resolve` answers with the CURRENT id (canonical). The model gives each
 \* person one stay id (their name) and a flag `renamed`: after a rename the answer's `person` is no longer the stay id.
 \* `Match` is how `seat` decides "this is her own turn": the design matches the person (any id they went by); the code
-\* compares the answer's `person` with the author string as handed in.
+\* marks the basis entry whose string is the author (her stay id), as the launch's in-basis check compares them. Mode
+\* "answerid" is the code before that fix: the answer's `person` compared with the author string.
 \*
 \* Grant levels, abstracted to the fields the properties read: shape ("room" = a room-shaped answer, "own" = the owner's
 \* own answer with their memory and keys), rank (0 default, 1 acceptEdits, 2 the owner's own), trusted, env (a key
@@ -31,8 +32,8 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS People,
           Renames,   \* whether a rename may happen (FALSE: the ids never differ)
-          Mode       \* "design" | "code" | "grantfirst" | "revokedeletes" | "nograntcheck" | "keepowner"
-                     \* | "dropignored" | "keepdoors"
+          Mode       \* "design" | "code" | "answerid" | "grantfirst" | "revokedeletes" | "nograntcheck"
+                     \* | "keepowner" | "dropignored" | "keepdoors"
 
 Owner == "owner"
 Authors == {Owner} \cup People
@@ -68,8 +69,8 @@ Answer(p, Gr) ==
 \* Whether author a is p, as seat decides it. The author string is p's stay id; the answer names p's current id.
 Match(p, a) ==
   CASE Mode = "nograntcheck" -> FALSE
-    [] Mode = "design"       -> a = p
-    [] OTHER                 -> a = p /\ ~renamed[p]   \* the code: answer.person == KITH_ROOM_AUTHOR
+    [] Mode = "answerid"     -> a = p /\ ~renamed[p]   \* before the fix: answer.person == KITH_ROOM_AUTHOR
+    [] OTHER                 -> a = p   \* the code: the basis entry (her stay id) == KITH_ROOM_AUTHOR
 
 DropOn == drop /\ Mode # "dropignored"
 

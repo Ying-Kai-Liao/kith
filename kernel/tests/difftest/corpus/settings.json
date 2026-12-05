@@ -4194,6 +4194,116 @@
   ]
  },
  {
+  "name": "settings-network-open",
+  "command": "settings",
+  "needs": "rust",
+  "program": {
+   "old": [
+    "python3",
+    "{KERNEL}/lib/kith_settings.py"
+   ],
+   "new": [
+    "{BIN}",
+    "kernel",
+    "settings",
+    "--kernel",
+    "{KERNEL}"
+   ]
+  },
+  "env": {
+   "KITH_STATE": "{HOME}/.kith",
+   "KITH_AUTH": "{HOME}/auth.json",
+   "TZ": "UTC",
+   "KITH_ASK_ID": null,
+   "KITH_AGENT": null,
+   "CLAUDE_CODE_SESSION_ID": null
+  },
+  "setup": [
+   {
+    "write": "home/net-open.yaml",
+    "text": "network: open\n"
+   },
+   {
+    "write": "home/net-open-reader.yaml",
+    "text": "reads_others: true\nnetwork: open # owner\n"
+   },
+   {
+    "write": "home/net-opened.yaml",
+    "text": "network: opened\n"
+   },
+   {
+    "write": "home/net-closed.yaml",
+    "text": "network: closed\n"
+   },
+   {
+    "write": "home/net-indented.yaml",
+    "text": "  network: open\n"
+   },
+   {
+    "write": "home/net-plural.yaml",
+    "text": "networks: open\n"
+   },
+   {
+    "write": "home/net-none.yaml",
+    "text": "name: x\n"
+   },
+   {
+    "write": "home/net-spaces.yaml",
+    "text": "network:   open\n"
+   },
+   {
+    "write": "home/net-underscore.yaml",
+    "text": "network: open_\n"
+   }
+  ],
+  "run": [
+   [
+    "network-open",
+    "{HOME}/net-open.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-open-reader.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-opened.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-closed.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-indented.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-plural.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-none.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-spaces.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-underscore.yaml"
+   ],
+   [
+    "network-open",
+    "{HOME}/net-missing.yaml"
+   ]
+  ],
+  "normalize": [],
+  "ignore": [
+   "/\\.claude/"
+  ]
+ },
+ {
   "name": "settings-usage",
   "command": "settings",
   "needs": "rust",

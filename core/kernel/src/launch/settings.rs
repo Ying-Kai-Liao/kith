@@ -197,6 +197,9 @@ pub struct Output {
     pub disable_slash_commands: bool,
     /// capabilities.yaml's `reads_others` (true when missing or unreadable): the one reading the bypass cap and the engine's network use.
     pub reads_others: bool,
+    /// capabilities.yaml says `network: open` (false when missing or unreadable): the owner's runs get the engine's network
+    /// even when `reads_others`.
+    pub network_open: bool,
     /// The working folder the run starts in (a guest's is never wider than they may read).
     pub cwd: String,
     /// Lines `kith` would write to stderr on the way.
@@ -503,6 +506,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         macs = true;
     }
     let reads_others = machine::reads_others(&i.pkg.join("capabilities.yaml"));
+    let network_open = machine::network_open(&i.pkg.join("capabilities.yaml"));
     let owners_word = i.typed_bypass || (i.owner_via_terminal && macs);
     if owner && perm == "bypassPermissions" && reads_others && !owners_word {
         perm = "auto".to_owned();
@@ -789,6 +793,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             add_dirs: dirs,
             disable_slash_commands,
             reads_others,
+            network_open,
             cwd,
             warnings,
         });
@@ -1107,6 +1112,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         add_dirs: dirs,
         disable_slash_commands,
         reads_others,
+        network_open,
         cwd,
         warnings,
     })

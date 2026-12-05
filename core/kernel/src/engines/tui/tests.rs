@@ -151,9 +151,19 @@ fn codex_bypass_with_every_kind_of_server_and_global_skills() {
 
 #[test]
 fn codex_sandbox_gets_network_only_when_the_launcher_said_so() {
+    // Network comes through the proxy profile, with the run's folders writable in it: never `network_access`, which lets
+    // a command connect to any Unix socket (owner.sock too), and never `sandbox_mode`/`writable_roots`, which a profile
+    // ignores.
     let owner_run = RunInputs {
         network: true,
-        ..run(&["/private/tmp"], &json!({}), "", "", false, false)
+        ..run(
+            &["/private/tmp", "/private/var"],
+            &json!({}),
+            "",
+            "",
+            false,
+            false,
+        )
     };
     let owner = tui_argv("codex", &owner_run).unwrap();
     assert_eq!(
@@ -163,18 +173,27 @@ fn codex_sandbox_gets_network_only_when_the_launcher_said_so() {
             "-c",
             DEV,
             "-c",
-            "sandbox_mode=\"workspace-write\"",
+            "permissions.kith-network={\"extends\" = \":workspace\", \"filesystem\" = {\"/private/tmp\" = \"write\", \
+             \"/private/var\" = \"write\"}, \"network\" = {\"enabled\" = true, \"domains\" = {\"*\" = \"allow\"}}}",
             "-c",
-            "sandbox_workspace_write.writable_roots=[\"/private/tmp\"]",
+            "default_permissions=\"kith-network\"",
             "-c",
-            "sandbox_workspace_write.network_access=true",
+            "features.network_proxy=true",
             "--disable",
             "plugins",
             "--disable",
             "apps",
             "--add-dir",
             "/private/tmp",
+            "--add-dir",
+            "/private/var",
         ])
+    );
+    assert!(
+        !owner
+            .argv
+            .iter()
+            .any(|a| a.contains("network_access") || a.starts_with("sandbox_"))
     );
     // A run without the flag has no network key, and neither does a bypass run, which has no sandbox at all.
     let guest = tui_argv(
@@ -182,17 +201,21 @@ fn codex_sandbox_gets_network_only_when_the_launcher_said_so() {
         &run(&["/private/tmp"], &json!({}), "", "", false, false),
     )
     .unwrap();
-    assert!(!guest.argv.iter().any(|a| a.contains("network_access")));
+    assert!(
+        !guest
+            .argv
+            .iter()
+            .any(|a| a.contains("network") || a.contains("permissions"))
+    );
     let owner_bypass = RunInputs {
         network: true,
         ..run(&["/private/tmp"], &json!({}), "", "", true, false)
     };
     let bypass = tui_argv("codex", &owner_bypass).unwrap();
     assert!(
-        !bypass
-            .argv
-            .iter()
-            .any(|a| a.contains("network_access") || a.starts_with("sandbox_"))
+        !bypass.argv.iter().any(|a| a.contains("network")
+            || a.contains("permissions")
+            || a.starts_with("sandbox_"))
     );
 }
 
