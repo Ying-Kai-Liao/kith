@@ -6,7 +6,7 @@ import type { Ctx } from "../api";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Where "Get Kith" goes. TODO(main): set the real TestFlight public link now, the App Store page later. */
-export const GET_KITH_URL = "https://testflight.apple.com/join/TODO";
+export const GET_KITH_URL = "https://github.com/Ying-Kai-Liao/kith/releases/latest/download/kith-macos.dmg";
 
 /** Opens the sealed preview (contract InviteSealed): HKDF-SHA256 of the token (salt = inviteId) into an AES-256-GCM key,
  *  AAD "<computerId>/<inviteId>". Its own constant so the tests can run exactly the text the page runs. */
