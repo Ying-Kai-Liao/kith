@@ -438,6 +438,8 @@ impl Drop for Renamed {
     }
 }
 
+// The real kith-auth resolve behind `Renamed` does not run on the windows runner.
+#[cfg(unix)]
 #[test]
 fn her_own_turn_is_found_by_the_id_she_is_seated_under_after_a_rename() {
     // The host seats her and names the author by her first id; `resolve` answers with her current one. Her own turn
