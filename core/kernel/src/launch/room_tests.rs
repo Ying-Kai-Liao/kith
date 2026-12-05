@@ -397,8 +397,10 @@ fn her_own_turn_needs_the_grant_and_is_narrowed_with_it() {
 
 /// A home whose auth.json has the owner and `jasmine`, renamed from `jas`, in room `g` with `scout`, which is not hers;
 /// `grant` is her grant in the room (kept under her first id), if any.
+#[cfg(unix)]
 struct Renamed(std::path::PathBuf);
 
+#[cfg(unix)]
 impl Renamed {
     fn new(name: &str, grant: Option<Value>) -> Renamed {
         let dir = std::env::temp_dir().join(format!("kith-room-{name}-{}", std::process::id()));
@@ -432,6 +434,7 @@ impl Renamed {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Renamed {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
