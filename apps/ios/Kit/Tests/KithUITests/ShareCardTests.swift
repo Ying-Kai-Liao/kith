@@ -58,7 +58,9 @@ private final class Mac: PersonChatHost, @unchecked Sendable {
     var up = false
     /// Answers every share with this refusal.
     var refuse: Error?
+    var unrevoked: [String] = []
     var calls: [(agents: [HostContract.ShareAgentItem], requestId: String)] = []
+    func unrevokePerson(userId: String) async throws { unrevoked.append(userId) }
     func send(contactId: String, text: String, msgId: String) async throws {}
     func agents(contactId: String) async throws -> [HostContract.PersonChatAgent] { [] }
     func setLevel(contactId: String, agent: String, level: String) async throws -> [HostContract.PersonChatAgent] { [] }
@@ -339,4 +341,39 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(await store.addBack(agents, with: "ct_1", host: macHost))
     #expect(macHost.calls.map(\.requestId) == [id, id])
     #expect(store.outbox("ct_1").isEmpty)
+    // The contact was live, so the Mac lifted its own row, and the cloud's undo wasn't needed.
+    #expect(macHost.unrevoked == [other])
+}
+
+@Test @MainActor func addBackOfAnEndedContactUsesTheCloudUndoNotTheMac() async {
+    var ended = contact(ownerSide: true)
+    ended.live = false
+    ended.endedBy = .me
+    ended.mayUndo = true
+    let cloud = Cloud(contacts: [ended])
+    let store = PersonChatStore(cloud: cloud, sealer: Sealer(userId: owner), disk: Disk(), pause: { _ in })
+    store.newRequestId = { "reqE_xxxxxxxxxxxxxxxxxxxxxxxx" }
+    await store.loadContacts()
+    let macHost = Mac()
+    macHost.up = true
+    // The undo brings the contact back live in the cloud's next answer.
+    var back = ended
+    back.live = true
+    back.epoch = 2
+    cloud.contacts = [back]
+    #expect(await store.addBack([.init(agent: "designer", name: "Designer", level: .ask)], with: "ct_1", host: macHost))
+    #expect(macHost.unrevoked.isEmpty)
+    #expect(macHost.calls.count == 1)
+}
+
+@Test @MainActor func aSecondRefusalAfterAddBackKeepsTheRowAndDoesNotLoop() async {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let macHost = Mac()
+    macHost.refuse = HostError.http(400, "You removed Ben. Undo to share again.")
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    await store.share(agents, with: "ct_1", host: macHost)
+    #expect(await store.addBack(agents, with: "ct_1", host: macHost))
+    #expect(store.outbox("ct_1").first?.removedByYou == true)
+    #expect(macHost.calls.count == 2)
 }

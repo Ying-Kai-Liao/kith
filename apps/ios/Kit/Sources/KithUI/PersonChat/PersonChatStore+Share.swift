@@ -159,7 +159,15 @@ extension PersonChatStore {
     @discardableResult
     public func addBack(_ agents: [ShareOutboxRow.Agent], with contactId: String, host: (any PersonChatHost)? = nil) async -> Bool {
         if let contact = contact(contactId), !contact.live {
+            // Ended: the cloud's undo.
             guard await undo(contactId) else { return false }
+        } else if outbox(contactId).contains(where: \.removedByYou) {
+            // Live, but the Mac's own removal still stands (a co-remove, or the other side added again): the Mac lifts it.
+            var found = host
+            if found == nil { found = await shareHost?(contactId) }
+            if found == nil { found = await hostFor?(contactId) }
+            guard let found, let userId = contact(contactId)?.other.userId else { return false }
+            do { try await found.unrevokePerson(userId: userId) } catch { return false }
         }
         mutate(contactId) { st in
             st.outbox = st.outbox?.map { var r = $0; r.refusal = nil; return r }
