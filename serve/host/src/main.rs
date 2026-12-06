@@ -56,6 +56,7 @@ mod service;
 mod shell;
 #[cfg(unix)]
 mod steps_cmd;
+mod steps;
 mod store;
 mod supervise;
 mod terminal;
