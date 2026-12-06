@@ -103,7 +103,7 @@ async fn access_requests_reach_the_owners_devices_only_and_a_phone_only_members(
             })
             .unwrap();
     }
-    f.hub.store.set_device_proven("sam-phone").unwrap();
+    f.hub.store.set_device_proven("sam-phone", None).unwrap();
     let device = |key: &str| Caller::Device { key: key.into(), scopes: vec![Scope::Control] };
     let streams = [Caller::Local, device("owner-phone"), device("sam-phone")]
         .map(|caller| events_stream(&f.hub, i64::MAX, None, &caller).unwrap());

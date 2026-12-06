@@ -80,7 +80,7 @@ impl World {
                 person_id: None,
             })
             .unwrap();
-        r.hub.store.set_device_proven("bot-key").unwrap();
+        r.hub.store.set_device_proven("bot-key", None).unwrap();
         let cfg = json!({"id": "", "kind": "group", "name": "Crew", "members": [house]});
         let room = r.hub.create_bot(serde_json::from_value(cfg).unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
         Self {

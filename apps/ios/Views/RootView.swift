@@ -487,7 +487,8 @@ struct AccessBanners: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // A member's device shows its code too: in Code mode the computer's owner compares it before letting it in.
+            // The code to compare on the computer. A first-time invitee's device is let in by itself (the token proves it), but
+            // a member's new device has no token: the owner compares its code, so it shows too.
             ForEach(Array(accounts.pendingAccess.values).sorted { $0.requestId < $1.requestId }) { ticket in
                 let name = accounts.cloudComputers.first { $0.computerId == ticket.computerId }?.name ?? "Your computer"
                 let member = accounts.role(for: ticket.computerId) == .member

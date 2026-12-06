@@ -36,9 +36,16 @@ pub fn approval(store: &Store) -> Approval {
     if store.kv_get(APPROVAL).as_deref() == Some("auto") { Approval::Auto } else { Approval::Code }
 }
 
+/// Whether the account that made `r` already has a seated membership: a device of theirs is then proven by the owner's
+/// compare, not by a token.
+fn account_seated(hub: &Hub, r: &Request) -> bool {
+    r.user_id.as_deref().is_some_and(|u| hub.store.account_seated(u))
+}
+
 /// When this host sent its recent SAS nonces (kv, JSON array of ms).
 const SAS_NONCES: &str = "sas_nonces";
-/// The same for members' requests whose code is compared (Code mode), kept apart so they can't use up the owner's.
+/// The same for members' requests (a hostile cloud can't make unproven devices without limit), kept apart so they can't
+/// use up the owner's.
 const MEMBER_SAS_NONCES: &str = "member_sas_nonces";
 /// Every host nonce is one guess at the phone's code for whoever controls the cloud, revealed
 /// or not: at most this many per hour keeps a 6-digit SAS out of reach of a search.
@@ -192,6 +199,8 @@ struct Request {
     code: Option<String>,
     /// The invited person that account is on this computer; None is the owner.
     person: Option<String>,
+    /// The cloud account that asked: the membership of this account, and only it, is seated by the owner's yes.
+    user_id: Option<String>,
     created_at: i64,
     expires_at: i64,
 }
@@ -571,10 +580,19 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         // Never approved here: a computer gets in only by a yes typed on this one (`decidePeerRequest`).
         super::peers::sync(hub, base, state.peer_requests).await;
         let auto = approval(&hub.store) == Approval::Auto;
-        // In Code mode every device waits for the owner to compare its code, a member's too: the invite named a person,
-        // not a device, and only the code tells that person's device from one the cloud swapped in.
-        let ready: Vec<String> =
-            hub.cloud.requests.locked().iter().filter(|r| auto && r.code.is_some()).map(|r| r.id.clone()).collect();
+        // In Code mode the owner's own devices wait for them to compare the code, and so does a member's new device once
+        // the account has been seated (a new phone or browser has no token left to show: only the owner's compare proves
+        // it, as on main). A first-timer's device (the account is not seated yet) is approved here at once, as unproven
+        // (guest onboarding D2-lite): it can call only `proveInvite`, which wants the invite's token, and the owner is
+        // told "joined" afterwards, not asked. A cloud that swapped in a device of its own gets a device that reaches nothing.
+        let ready: Vec<String> = hub
+            .cloud
+            .requests
+            .locked()
+            .iter()
+            .filter(|r| (auto || (r.person.is_some() && !account_seated(hub, r))) && r.code.is_some())
+            .map(|r| r.id.clone())
+            .collect();
         // The SAS exchange still runs (the device's commit must match); only the user's comparison is skipped.
         let deadline = tokio::time::Instant::now() + CORE_DENY_BUDGET;
         for id in ready {
@@ -728,7 +746,8 @@ async fn sync_requests(hub: &Hub, base: &str, list: Vec<HostAccessRequest>, owne
         changed |= mine.len() != before;
         let mut budget = nonce_budget(&hub.store, SAS_NONCES);
         let mut member_budget = nonce_budget(&hub.store, MEMBER_SAS_NONCES);
-        // In Auto mode nobody compares a member's code, so their requests aren't rationed.
+        // In Auto mode nobody compares a member's code, so their requests aren't rationed. In Code mode nobody does either
+        // (they are approved at once, unproven), and the budget bounds the devices a cloud can make up.
         let compared = approval(&hub.store) == Approval::Code;
         for s in &list {
             let (Ok(dk), Ok(commit)) = (crypto::unb64_n::<32>(&s.device_key), crypto::unb64_n::<32>(&s.commit)) else {
@@ -769,6 +788,7 @@ async fn sync_requests(hub: &Hub, base: &str, list: Vec<HostAccessRequest>, owne
                         platform: s.platform.clone(),
                         email: s.email.clone(),
                         person: requester(hub, owner_uid, s.user_id.as_deref()).unwrap_or_default(),
+                        user_id: s.user_id.clone(),
                         commit,
                         host_nonce: crypto::random(),
                         code: None,
@@ -1231,21 +1251,24 @@ async fn decide_in_core_until(
             _ => None,
         })
         .collect();
-    hub.store.put_device(&Device {
-        key: key.to_owned(),
-        name: device["name"].as_str().unwrap_or_default().chars().take(100).collect(),
-        platform: device["platform"].as_str().unwrap_or_default().to_owned(),
-        source: DeviceSource::Account,
-        grant_id: Some(grant.to_owned()),
-        scopes,
-        lease_until: Some(now_ms() + LEASE_MS),
-        created_at: now_ms(),
-        last_seen_at: None,
-        person_id: person.clone(),
-    })?;
+    hub.store.put_device_for(
+        &Device {
+            key: key.to_owned(),
+            name: device["name"].as_str().unwrap_or_default().chars().take(100).collect(),
+            platform: device["platform"].as_str().unwrap_or_default().to_owned(),
+            source: DeviceSource::Account,
+            grant_id: Some(grant.to_owned()),
+            scopes,
+            lease_until: Some(now_ms() + LEASE_MS),
+            created_at: now_ms(),
+            last_seen_at: None,
+            person_id: person.clone(),
+        },
+        held.user_id.as_deref(),
+    )?;
     // The owner approved this device on the Mac after comparing its code (see `settle`).
     if by_owner && person.is_some() {
-        hub.store.set_device_proven(key)?;
+        hub.store.set_device_proven(key, held.user_id.as_deref())?;
     }
     tracing::info!(grant_id = grant, "account device approved (by the core)");
     hub.auth_changed();
@@ -1315,23 +1338,26 @@ async fn settle_here(hub: &Hub, id: &str, approve: bool, by_owner: bool) -> Resu
         .filter(|g| g.starts_with("grt_"))
         .ok_or_else(|| anyhow!("the cloud gave no grant"))?;
     let member = by_owner && r.person.is_some();
-    hub.store.put_device(&Device {
-        key: b64(&r.device_key),
-        name: r.device_name.chars().take(100).collect(),
-        platform: r.platform,
-        source: DeviceSource::Account,
-        grant_id: Some(grant.to_owned()),
-        // A member never shares this computer's screen, so their device isn't granted it.
-        scopes: if r.person.is_some() { vec![Scope::Control] } else { vec![Scope::Control, Scope::Screen] },
-        lease_until: Some(now_ms() + LEASE_MS),
-        created_at: now_ms(),
-        last_seen_at: None,
-        person_id: r.person,
-    })?;
+    hub.store.put_device_for(
+        &Device {
+            key: b64(&r.device_key),
+            name: r.device_name.chars().take(100).collect(),
+            platform: r.platform,
+            source: DeviceSource::Account,
+            grant_id: Some(grant.to_owned()),
+            // A member never shares this computer's screen, so their device isn't granted it.
+            scopes: if r.person.is_some() { vec![Scope::Control] } else { vec![Scope::Control, Scope::Screen] },
+            lease_until: Some(now_ms() + LEASE_MS),
+            created_at: now_ms(),
+            last_seen_at: None,
+            person_id: r.person,
+        },
+        r.user_id.as_deref(),
+    )?;
     // The owner approved this device on the Mac after comparing its code, which the cloud can't fake: that is as strong
     // as the invite token, and a member's new browser (after a sign-out, in another tab) has no token left to show.
     if member {
-        hub.store.set_device_proven(&b64(&r.device_key))?;
+        hub.store.set_device_proven(&b64(&r.device_key), r.user_id.as_deref())?;
     }
     tracing::info!(grant_id = grant, "account device approved");
     hub.auth_changed();
@@ -1578,6 +1604,7 @@ mod tests {
             host_nonce: [0; 32],
             code: Some("123456".into()),
             person: person.map(str::to_owned),
+            user_id: None,
             created_at: now_ms(),
             expires_at: now_ms() + HOUR_MS,
         };
@@ -1627,6 +1654,7 @@ mod tests {
                     host_nonce: [0; 32],
                     code: code_shown.then(|| "123456".into()),
                     person: member_request.then(|| "sam".into()),
+                    user_id: None,
                     created_at: now_ms(),
                     expires_at: now_ms() + HOUR_MS,
                 });
@@ -1875,6 +1903,7 @@ mod tests {
                         host_nonce: [0; 32],
                         code: (f["code"] == true).then(|| "123456".to_owned()),
                         person: f["person"].as_str().map(str::to_owned),
+                        user_id: None,
                         created_at: i64::try_from(n).unwrap(),
                         expires_at: i64::MAX,
                     });
@@ -1925,7 +1954,7 @@ mod tests {
         ignore = "guest path parked: Windows applies no guest or bot-guest sync (Kai 2026-11-27, guests not on Windows yet); returns when the guest packages W22b/W24b land"
     )]
     #[tokio::test]
-    async fn in_code_mode_a_members_device_waits_for_the_code_too() {
+    async fn in_code_mode_a_members_device_is_approved_without_a_code_but_stays_unproven() {
         let hub = temp_hub();
         let fake = Arc::new(FakeCloud::default());
         let base = fake_cloud(fake.clone()).await;
@@ -1951,22 +1980,62 @@ mod tests {
         let denied =
             fake.posts.lock().unwrap().iter().any(|(p, b)| p.ends_with("req_bad/decision") && b["decision"] == "deny");
         assert!(denied, "a member's reveal that doesn't match its commit is refused");
-        assert!(hub.store.device(&b64(&dk)).is_none(), "not approved without the owner checking the code");
-        let list = hub.cloud.requests_json();
-        assert_eq!(list.len(), 1);
-        let nh_m: [u8; 32] = crypto::unb64_n(&nh_m).unwrap();
-        assert_eq!(list[0]["code"], crypto::sas_code(crypto::Labels::Kith, &hub.identity.sign_pub(), &dk, &nd, &nh_m));
-        assert_eq!(list[0]["personId"], "sam");
-        // Another pull leaves it waiting for the owner.
-        pull(&hub, &base).await.unwrap();
-        assert!(hub.store.device(&b64(&dk)).is_none());
-        assert!(!fake.posts.lock().unwrap().iter().any(|(p, _)| p.ends_with("req_m/decision")));
-
-        decide(&hub, "req_m", true).await.unwrap();
-        let d = hub.store.device(&b64(&dk)).unwrap();
+        // The owner's code is for the owner's own devices: an invited person's is approved on its reveal, and is unproven
+        // (it can call only `proveInvite`), so the cloud can't seat anyone by listing a device.
+        let d = hub.store.device(&b64(&dk)).expect("a member's device is approved without the owner");
         assert_eq!((d.source, d.person_id.as_deref()), (DeviceSource::Account, Some("sam")));
         assert_eq!(d.scopes, [Scope::Control], "a member's device never carries the screen");
-        assert!(hub.store.device_proven(&b64(&dk)), "the owner's approval stands in for the invite token");
+        assert!(!hub.store.device_proven(&b64(&dk)), "only the invite's token or the owner's yes proves it");
+        assert!(hub.store.device(&b64(&bad_dk)).is_none());
+        assert_eq!(hub.cloud.requests_json(), Vec::<Value>::new());
+        let _ = (nh_m, nd);
+    }
+
+    #[cfg_attr(
+        windows,
+        ignore = "guest path parked: Windows applies no guest or bot-guest sync (Kai 2026-11-27, guests not on Windows yet); returns when the guest packages W22b/W24b land"
+    )]
+    #[tokio::test]
+    async fn in_code_mode_a_seated_members_new_device_waits_for_the_owners_code_and_is_proven_by_it() {
+        let hub = temp_hub();
+        let fake = Arc::new(FakeCloud::default());
+        let base = fake_cloud(fake.clone()).await;
+        hub.store.kv_set("test_cloud_url", &base).unwrap();
+        add_member(&hub);
+        assert_eq!(approval(&hub.store), Approval::Code);
+        let state = |r: Value| json!({"owner": {"userId": "user_o"}, "grants": [], "requests": [r]});
+        // A first device: the account is not seated yet, so it is approved unproven; its token then seats the account.
+        let (dk1, nd1): ([u8; 32], [u8; 32]) = (crypto::random(), crypto::random());
+        *fake.state.lock().unwrap() = state(member_request("req_1", dk1, nd1, None, None));
+        pull(&hub, &base).await.unwrap();
+        let nh1 = fake.posts.lock().unwrap().iter().find(|(p, _)| p.contains("req_1")).unwrap().1["nonce"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        *fake.state.lock().unwrap() = state(member_request("req_1", dk1, nd1, Some(&nh1), Some(nd1)));
+        pull(&hub, &base).await.unwrap();
+        assert!(hub.store.device(&b64(&dk1)).is_some() && !hub.store.device_proven(&b64(&dk1)));
+        assert_eq!(hub.store.device_account(&b64(&dk1)).as_deref(), Some("user_m"), "the device keeps its account");
+        hub.store.set_device_proven(&b64(&dk1), Some("user_m")).unwrap();
+        assert!(hub.store.account_seated("user_m"));
+        // A new phone of the same account has no token: it waits for the owner's code, as on main.
+        let (dk2, nd2): ([u8; 32], [u8; 32]) = (crypto::random(), crypto::random());
+        *fake.state.lock().unwrap() = state(member_request("req_2", dk2, nd2, None, None));
+        pull(&hub, &base).await.unwrap();
+        let nh2 = fake.posts.lock().unwrap().iter().find(|(p, _)| p.contains("req_2")).unwrap().1["nonce"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        *fake.state.lock().unwrap() = state(member_request("req_2", dk2, nd2, Some(&nh2), Some(nd2)));
+        pull(&hub, &base).await.unwrap();
+        assert!(hub.store.device(&b64(&dk2)).is_none(), "waits for the owner");
+        let list = hub.cloud.requests_json();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["personId"], "sam");
+        assert!(list[0]["code"].is_string(), "listed with its code");
+        decide(&hub, "req_2", true).await.unwrap();
+        assert!(hub.store.device(&b64(&dk2)).is_some());
+        assert!(hub.store.device_proven(&b64(&dk2)), "the owner's compare proves it");
     }
 
     #[cfg_attr(
@@ -2249,6 +2318,7 @@ mod tests {
             host_nonce: [0; 32],
             code: Some("123456".into()),
             person: person.map(str::to_owned),
+            user_id: None,
             created_at: now_ms() + n,
             expires_at: now_ms() + HOUR_MS,
         }

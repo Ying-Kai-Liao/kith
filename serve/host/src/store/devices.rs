@@ -97,6 +97,12 @@ impl Store {
 
     /// Adds (or, for a key paired again, refreshes) an authorized device.
     pub fn put_device(&self, d: &Device) -> Result<()> {
+        self.put_device_for(d, None)
+    }
+
+    /// `put_device` for an account device: `account` (the cloud account whose request it was approved for) is written in
+    /// the same transaction, so a device is never there without it.
+    pub fn put_device_for(&self, d: &Device, account: Option<&str>) -> Result<()> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         let before: Option<Option<String>> =
@@ -107,10 +113,10 @@ impl Store {
             tx.execute("DELETE FROM activity_tickets WHERE device_key = ?1", [&d.key])?;
         }
         tx.execute(
-            "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id, account)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(key) DO UPDATE SET name = ?2, platform = ?3, source = ?4, grant_id = ?5,
-               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0",
+               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0, account = ?10",
             params![
                 d.key,
                 d.name,
@@ -120,7 +126,8 @@ impl Store {
                 serde_json::to_string(&d.scopes)?,
                 d.lease_until,
                 d.created_at,
-                d.person_id
+                d.person_id,
+                account
             ],
         )?;
         tx.commit()?;
@@ -135,9 +142,89 @@ impl Store {
         logged("device proven", row.optional()).flatten().is_some_and(|p| p != 0)
     }
 
-    pub fn set_device_proven(&self, key: &str) -> Result<()> {
-        self.db.locked().execute("UPDATE devices SET proven = 1 WHERE key = ?1", [key])?;
+    /// Marks a device proven. `user`: the account whose request this device came from; the membership of that account (and
+    /// no other membership of the person) is seated from now on (`memberships.seated_at`). None for a device that has no
+    /// account of an invite (a bot guest's).
+    pub fn set_device_proven(&self, key: &str, user: Option<&str>) -> Result<()> {
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        tx.execute("UPDATE devices SET proven = 1 WHERE key = ?1", [key])?;
+        if let Some(user) = user {
+            tx.execute(
+                "UPDATE memberships SET seated_at = COALESCE(seated_at, ?3)
+                 WHERE user_id = ?2 AND person_id = (SELECT person_id FROM devices WHERE key = ?1)",
+                params![key, user, now_ms()],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Whether this cloud account's membership was ever seated (`memberships.seated_at`).
+    pub fn account_seated(&self, user: &str) -> bool {
+        let c = self.db.locked();
+        let found = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memberships WHERE user_id = ?1 AND seated_at IS NOT NULL)",
+            [user],
+            |r| r.get::<_, bool>(0),
+        );
+        logged("account_seated", found).unwrap_or(false)
+    }
+
+    /// The cloud account a device was approved for, when the cloud said.
+    #[cfg(test)]
+    pub fn device_account(&self, key: &str) -> Option<String> {
+        let c = self.db.locked();
+        logged("device_account", c.query_row("SELECT account FROM devices WHERE key = ?1", [key], |r| r.get(0)))
+            .flatten()
+    }
+
+    /// Test helper: records the account of a device without going through `put_device_for`.
+    #[cfg(test)]
+    pub fn set_device_account(&self, key: &str, user: Option<&str>) -> Result<()> {
+        self.db.locked().execute("UPDATE devices SET account = ?2 WHERE key = ?1", params![key, user])?;
+        Ok(())
+    }
+
+    /// Seats an unproven device that showed the invite's token: re-checks that the device, the membership of `user` for
+    /// `invite` (and that the device was approved for that account, when the cloud said which) and the invite (not revoked) still stand, in the same step as the write, so a revoke (which sets the
+    /// person's devices aside in its own transaction) is before it, and this finds nothing, or after it, and takes the
+    /// result. False, and nothing written, when any of it no longer holds.
+    pub fn seat_device(&self, key: &str, person: &str, invite: &str, user: &str) -> Result<bool> {
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        let standing: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE key = ?1 AND person_id = ?2 AND proven = 0
+                    AND (account IS NULL OR account = ?4))
+                AND EXISTS(SELECT 1 FROM memberships WHERE person_id = ?2 AND invite_id = ?3 AND user_id = ?4)
+                AND EXISTS(SELECT 1 FROM invites WHERE invite_id = ?3 AND person_id = ?2 AND revoked_at IS NULL)",
+            params![key, person, invite, user],
+            |r| r.get(0),
+        )?;
+        if !standing {
+            return Ok(false);
+        }
+        tx.execute("UPDATE devices SET proven = 1 WHERE key = ?1", [key])?;
+        tx.execute(
+            "UPDATE memberships SET seated_at = COALESCE(seated_at, ?4) WHERE person_id = ?1 AND invite_id = ?2 AND user_id = ?3",
+            params![person, invite, user, now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Whether the membership of `person` for `invite` was ever seated (`memberships.seated_at`): durable, so a member's
+    /// device that is paired again (unproven for a moment) doesn't make them a first-time invitee.
+    /// Only the tests read it today; package D (the "joined" line, bound invites) is its first caller, and drops the cfg.
+    #[cfg(test)]
+    pub fn membership_seated(&self, person: &str, invite: &str) -> bool {
+        let c = self.db.locked();
+        let found = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memberships WHERE person_id = ?1 AND invite_id = ?2 AND seated_at IS NOT NULL)",
+            params![person, invite],
+            |r| r.get::<_, bool>(0),
+        );
+        logged("membership_seated", found).unwrap_or(false)
     }
 
     /// Removes a device with its push and Live Activity tickets; false when it wasn't there.
@@ -338,13 +425,83 @@ mod tests {
         };
         s.put_device(&d).unwrap();
         assert!(!s.device_proven("dk"), "unproven when added");
-        s.set_device_proven("dk").unwrap();
+        s.set_device_proven("dk", None).unwrap();
         assert!(s.device_proven("dk"));
         s.add_push_ticket("t", "dk", None, None, "Phone").unwrap();
         s.add_activity_ticket("a", "b1", "dk").unwrap();
         s.put_device(&Device { person_id: None, ..d }).unwrap();
         assert!(s.push_tickets().is_empty() && s.activity_tickets("b1").is_empty());
         assert!(!s.device_proven("dk"));
+    }
+
+    #[test]
+    fn a_proven_device_seats_only_the_membership_of_the_account_that_asked() {
+        use crate::store::Membership;
+        let s = temp_store();
+        let member = |id: &str, user: &str, person: &str| Membership {
+            membership_id: id.into(),
+            user_id: user.into(),
+            person_id: person.into(),
+            invite_id: format!("i_{id}"),
+            created_at: 5,
+        };
+        // sam has two accounts (two memberships); ben has one.
+        for m in [member("m1", "user_a", "sam"), member("m2", "user_b", "sam"), member("m3", "user_c", "ben")] {
+            s.add_membership(&m).unwrap();
+        }
+        let phone = |key: &str, person: &str| Device {
+            key: key.into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+            source: DeviceSource::Account,
+            grant_id: None,
+            scopes: vec![Scope::Control],
+            lease_until: None,
+            created_at: 1,
+            last_seen_at: None,
+            person_id: Some(person.into()),
+        };
+        s.put_device(&phone("d1", "sam")).unwrap();
+        s.put_device(&phone("d2", "ben")).unwrap();
+        s.set_device_proven("d1", Some("user_a")).unwrap();
+        assert!(s.membership_seated("sam", "i_m1"));
+        assert!(!s.membership_seated("sam", "i_m2"), "the person's other account is not seated by this one");
+        assert!(!s.membership_seated("ben", "i_m3"));
+        // A device with no account to name proves itself and seats nobody.
+        s.set_device_proven("d2", None).unwrap();
+        assert!(s.device_proven("d2") && !s.membership_seated("ben", "i_m3"));
+        // An account that isn't the person's seats nothing of theirs.
+        s.set_device_proven("d2", Some("user_a")).unwrap();
+        assert!(!s.membership_seated("ben", "i_m3"));
+    }
+
+    #[test]
+    fn a_devices_account_is_written_with_it_and_survives_a_revoke_and_its_undo() {
+        let s = temp_store();
+        let d = Device {
+            key: "d1".into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+            source: DeviceSource::Account,
+            grant_id: None,
+            scopes: vec![Scope::Control],
+            lease_until: None,
+            created_at: 1,
+            last_seen_at: None,
+            person_id: Some("sam".into()),
+        };
+        s.put_device_for(&d, Some("user_a")).unwrap();
+        assert_eq!(s.device_account("d1").as_deref(), Some("user_a"));
+        s.suspend_person("sam").unwrap();
+        assert!(s.device("d1").is_none());
+        s.restore_person("sam").unwrap();
+        assert_eq!(
+            s.device_account("d1").as_deref(),
+            Some("user_a"),
+            "the undo gives the device back with its account"
+        );
+        s.put_device(&d).unwrap();
+        assert_eq!(s.device_account("d1"), None, "a device put again without an account has none");
     }
 
     #[test]

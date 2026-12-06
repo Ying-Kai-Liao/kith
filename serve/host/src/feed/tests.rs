@@ -107,7 +107,7 @@ async fn the_owners_catch_up_has_posts_and_a_members_does_not() {
             })
             .unwrap();
     }
-    f.hub.store.set_device_proven("sam-phone").unwrap();
+    f.hub.store.set_device_proven("sam-phone", None).unwrap();
     let device = |key: &str| Caller::Device { key: key.into(), scopes: vec![Scope::Control] };
     let posts = |events: &[Value]| events.iter().filter(|e| e["type"] == "post").count();
     let local = f.types(&Caller::Local, 0).await;
