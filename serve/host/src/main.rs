@@ -54,6 +54,7 @@ mod samples;
 mod screen;
 mod service;
 mod shell;
+mod steps;
 mod store;
 mod supervise;
 mod terminal;
