@@ -152,7 +152,7 @@ struct ChatRow: View {
                 if let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
                     GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
                 }
-            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
+            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }, agentName: entry.data.agent.flatMap { model.bots[$0]?.name }) {
                 // A question that waits on a person in the room, or a hold that waits on the owner.
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {

@@ -159,3 +159,18 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
     let none = MemberGroupLogic.agents(room: room, granted: nil)
     #expect(none.allSatisfy { !$0.isMine })
 }
+
+@Test func aNoteNamesTheAgentByItsDisplayNameNotTheIdTheHostSends() {
+    let shown = HostContract.MyRoom(
+        id: "demo", name: "5 Dec demo", agents: ["coder", "video"],
+        agentList: [HostContract.MyRoomAgent(id: "b-coder", name: "Coder"), HostContract.MyRoomAgent(id: "b-video", name: "Video")],
+        ownerName: "Kai", stay: 1)
+    let list = MemberGroupLogic.agents(room: shown, granted: nil)
+    #expect(MemberGroupLogic.note(for: pointer(agent: "coder", seq: 2), entries: [], agents: list, owner: "Kai")?.lead == "Coder asked Kai")
+    #expect(MemberGroupLogic.note(for: pointer(agent: "video", seq: 3, state: "closed"), entries: [], agents: list, owner: "Kai")?.lead.hasPrefix("Video") == true)
+    // An agent the room does not list keeps the host's own word.
+    #expect(MemberGroupLogic.note(for: pointer(agent: "ghost", seq: 4), entries: [], agents: list, owner: "Kai")?.lead == "ghost asked Kai")
+    #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: list) == "Kai, you, Coder, Video")
+    // The owner's side resolves the same way when the app knows the bot.
+    #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "remy", seq: 5, waitingOn: "jasmine"), person: "Jasmine", agentName: "Remy")?.lead == "Remy asked Jasmine \u{00B7} Jasmine decides")
+}

@@ -78,7 +78,7 @@ public enum MemberGroupLogic {
 
     // MARK: header and top note
 
-    /// "Kai, you, coder, video": the room's people as the host lists them (the owner first, "you" for her own entry), then its
+    /// "Kai, you, Coder, Video": the room's people as the host lists them (the owner first, "you" for her own entry), then its
     /// agents. A host before `members` lists none: the owner and her.
     public static func subtitle(owner: String, agents: [GroupAgent], members: [HostContract.MyRoomMember]? = nil) -> String {
         let people = members.flatMap { $0.isEmpty ? nil : $0.map { $0.you ? "you" : $0.name } } ?? [owner, "you"]
@@ -140,7 +140,9 @@ public enum MemberGroupLogic {
         guard isPointer(pointer) else { return nil }
         // A proposal to let someone in reads on its own (`RoomInviteLogic.note`, which knows which are hers).
         if pointer.data.kind == RoomInviteLogic.toolKind { return nil }
-        let name = pointer.data.agent ?? "An agent"
+        let raw = pointer.data.agent ?? "An agent"
+        // The room's display name for the agent ("Video"), never the id the host sends.
+        let name = agent(named: raw, in: agents)?.name ?? raw
         let who = clean(pointer.data.ownerName) ?? owner
         let on = pointer.data.waitingOn ?? "owner"
         if pointer.data.state == "closed" {
@@ -152,7 +154,7 @@ public enum MemberGroupLogic {
             if pointer.data.card != nil { return nil }
             return GroupNote(kind: .someoneElse, lead: "\(name) asked someone in the room", waiting: "waiting on them")
         }
-        if isHold(pointer, entries: entries, agents: agents, name: name) {
+        if isHold(pointer, entries: entries, agents: agents, name: raw) {
             return GroupNote(kind: .hold, lead: "\(name) isn't shared with you, so \(who) is asked once before it answers you here", waiting: "waiting on \(who)")
         }
         return GroupNote(kind: .ownerAsk, lead: "\(name) asked \(who)", waiting: "waiting on \(who)")
@@ -190,9 +192,10 @@ public enum MemberGroupLogic {
     /// The note under an owner's group room for a pointer that waits on a person ("video asked Jasmine · Jasmine decides") or a
     /// hold ("waiting on you"). `person` is the name of whoever it waits on, nil while the room's people are not known. Nil for
     /// every other pointer: the owner's own asks keep their card (`WaitingPointer`).
-    public static func ownerNote(for pointer: Entry, person: String?) -> GroupNote? {
+    /// `agentName`: the agent as the crew shows it, when the pointer's own `agent` is an id.
+    public static func ownerNote(for pointer: Entry, person: String?, agentName: String? = nil) -> GroupNote? {
         guard isPointer(pointer), pointer.data.kind != RoomInviteLogic.toolKind else { return nil }
-        let name = pointer.data.agent ?? "An agent"
+        let name = agentName ?? pointer.data.agent ?? "An agent"
         let on = pointer.data.waitingOn ?? "owner"
         let closed = pointer.data.state == "closed"
         if on != "owner" {

@@ -58,7 +58,7 @@ struct MemberPointerRow: View {
         } else if let note = MemberGroupLogic.note(for: entry, entries: model.chat(room), agents: agents, owner: model.groupOwner(room)) {
             GroupNoteLine(lead: note.lead, emphasis: note.waiting) {
                 if note.kind == .ownerAsk || note.kind == .answered, let agent = MemberGroupLogic.agent(named: entry.data.agent, in: agents) {
-                    PersonChatAgentFace(agent: agent.id, name: agent.name, size: 16)
+                    PersonChatAgentFace(agent: agent.id, name: agent.name, size: 16, color: model.bots[agent.id]?.avatarColor ?? "")
                 }
             }
         }
@@ -74,10 +74,10 @@ struct MemberAskCard: View {
     var body: some View {
         let answered = model.roomAsksClosed.contains(ask.id)
         let question = FeedAskCards.question(for: ask, bot: nil, bots: [:])
-        // The agent as the room names it (lowercase), not the card's title-cased one.
-        let agent = ask.data.agent ?? question?.agent ?? "The agent"
+        let inRoom = MemberGroupLogic.agent(named: ask.data.agent, in: model.groupAgents(ask.botId))
+        let agent = inRoom?.name ?? question?.agent ?? ask.data.agent ?? "The agent"
         HStack(alignment: .top, spacing: 10) {
-            PersonChatAgentFace(agent: MemberGroupLogic.agent(named: ask.data.agent, in: model.groupAgents(ask.botId))?.id ?? agent, name: agent, size: 30)
+            PersonChatAgentFace(agent: inRoom?.id ?? agent, name: agent, size: 30, color: model.bots[inRoom?.id ?? ""]?.avatarColor ?? "")
             VStack(alignment: .leading, spacing: 3) {
                 Text(question?.title ?? "").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -111,7 +111,7 @@ struct MemberAgentLabel: View {
         let agent = model.groupAgents(room).first { $0.id == agentId }
         let owner = model.groupOwner(room)
         HStack(spacing: 8) {
-            PersonChatAgentFace(agent: agentId ?? "", name: agent?.name ?? model.authorName(agentId), size: 24)
+            PersonChatAgentFace(agent: agentId ?? "", name: agent?.name ?? model.authorName(agentId), size: 24, color: model.bots[agentId ?? ""]?.avatarColor ?? "")
             if let agent, !agent.isMine {
                 Button { sheet = agent } label: {
                     (Text(agent.name).foregroundColor(Palette.ink) + Text(" \u{00B7} \(InviteeCrew.possessive(owner))").foregroundColor(Palette.muted))
