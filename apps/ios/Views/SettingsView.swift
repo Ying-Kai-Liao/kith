@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage(CrewOrderMode.storageKey) private var crewOrder = CrewOrderMode.automatic.rawValue
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var widgets = false
+    @State private var showDisplay = false
     @State private var showAccount = false
     /// The computer whose page a problem card opens, and the one whose Voice chat page is pushed (computer IDs).
     @State private var computerPage: ComputerID?
@@ -84,6 +85,14 @@ struct SettingsView: View {
 
             NotificationsSection()
 
+            // Text size and appearance live on the Display page now.
+            CardSection {
+                Button { showDisplay = true } label: {
+                    LinkRow { Label("Display", systemImage: "circle.lefthalf.filled") }
+                }
+                .buttonStyle(.plain)
+            }
+
             CardSection("Privacy", footer: "Which features you use, never your messages, code or files. Helps us spot bugs sooner and make Kith better for you.") {
                 HStack(spacing: 4) {
                     Text("Share usage analytics").lineLimit(1).layoutPriority(1)
@@ -143,6 +152,7 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(isPresented: $widgets) { WidgetsAndActivitiesView() }
+        .navigationDestination(isPresented: $showDisplay) { DisplayPage() }
         .navigationDestination(isPresented: $showAccount) { AccountSwitcherView(pushed: true) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
         .navigationDestination(item: $voicePage) { id in
@@ -175,8 +185,8 @@ struct SettingsView: View {
 
 }
 
-/// The Notifications page (You › Notifications): push, the system permission, text size and appearance. Settings
-/// shows the same section, so both places stay in step.
+/// The Notifications page (You › Notifications): push and the system permission. Settings shows the same section,
+/// so both places stay in step. Text size and appearance moved to the Display page.
 struct NotificationsSettingsView: View {
     var body: some View {
         CardForm {
@@ -189,19 +199,13 @@ struct NotificationsSettingsView: View {
 struct NotificationsSection: View {
     @State private var notificationsAllowed: Bool?
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
-    @AppStorage(TextSizePreference.key) private var textSize = TextSizePreference.system.rawValue
-    @AppStorage(AppearancePreference.key) private var appearance = AppearancePreference.system.rawValue
 
     var body: some View {
-        CardSection("Notifications, display", footer: "Get a result summary, a request for input, or a failure notice. Default text size and appearance follow iOS Settings; Small, Large and Extra large replace it inside Kith.") {
+        CardSection("Notifications", footer: "Get a result summary, a request for input, or a failure notice.") {
             Toggle("Push notifications", isOn: $notificationsEnabled)
                 .toggleStyle(.kithGreen)
                 .onChange(of: notificationsEnabled) { PushRegistrar.shared.resync() }
             notificationsRow
-            MenuRow("Text size", systemImage: "textformat.size", selection: $textSize,
-                    options: TextSizePreference.allCases.map { ($0.rawValue, $0.label) })
-            MenuRow("Appearance", systemImage: "circle.lefthalf.filled", selection: $appearance,
-                    options: AppearancePreference.allCases.map { ($0.rawValue, $0.label) })
         }
         .task { notificationsAllowed = await PushRegistrar.shared.isAllowed() }
     }
