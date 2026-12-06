@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Observation
 
 /// The owner's Feed: posts newest first, the stories ring above it, and the actions on a card (like, hide, reply).
@@ -62,6 +63,7 @@ public final class FeedStore {
             if posts.isEmpty { phase = .offline("Not connected to your computer.") }
             return
         }
+        retryFailedShots()
         if posts.isEmpty { phase = .loading }
         do {
             let page = try await host.feed(before: nil, limit: pageSize)
@@ -318,6 +320,48 @@ public final class FeedStore {
     public func shot(for post: HostContract.Post, file: SharedFile) async -> Data? {
         guard let entry = post.source.entry, let host = host() else { return nil }
         return await host.shotBytes(entryId: entry, file: file)
+    }
+
+    /// What a page card's picture is doing. A picture that can't be read is `.failed`, and the card shows its plain
+    /// title card instead of a grey box.
+    public enum ShotState: Equatable, Sendable {
+        case loading
+        case loaded(Data)
+        case failed
+    }
+
+    /// Shot reads by the file's sha256 (a new version has a new one). A read that failed stays failed until the next
+    /// refresh (`load`), so scrolling a card on and off screen asks the computer once, not on every appear.
+    public private(set) var shots: [String: ShotState] = [:]
+    /// Bumped by a refresh: a card's `.task` keys on it to try a failed picture once more.
+    public private(set) var shotRetry = 0
+    @ObservationIgnored private var shotReads: Set<String> = []
+
+    public func shotState(_ file: SharedFile) -> ShotState { shots[file.sha256] ?? .loading }
+
+    /// Reads a page's picture once per sha256: a result (either way) is kept, and a read in flight is not started twice.
+    public func loadShot(for post: HostContract.Post, file: SharedFile) async {
+        let key = file.sha256
+        if let state = shots[key], state != .loading { return }
+        guard shotReads.insert(key).inserted else { return }
+        defer { shotReads.remove(key) }
+        if let data = await shot(for: post, file: file), Self.isImage(data) {
+            shots[key] = .loaded(data)
+        } else {
+            shots[key] = .failed
+        }
+    }
+
+    /// Bytes an image decoder accepts: an error page served in place of a picture must not become a grey box.
+    static func isImage(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).map { CGImageSourceGetCount($0) > 0 } ?? false
+    }
+
+    /// A refresh gives failed pictures another go; loaded ones stay.
+    func retryFailedShots() {
+        guard shots.values.contains(.failed) else { return }
+        shots = shots.filter { $0.value != .failed }
+        shotRetry += 1
     }
 
     /// A page's html, read the same way as a shot: through the post's source entry, cached under caches.

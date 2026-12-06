@@ -41,6 +41,8 @@ mod error_tests;
 mod events;
 mod feed;
 pub(crate) mod files;
+#[cfg(test)]
+mod files_tests;
 mod folders;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]

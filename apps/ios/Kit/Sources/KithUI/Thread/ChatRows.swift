@@ -149,6 +149,9 @@ struct ChatRow: View {
                 MemberPointerRow(entry: entry).padding(.top, 8)
             } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry) {
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
+                // A question that waits on a person in the room, or a hold that waits on the owner.
+                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
                 WaitingPointer(entry: entry, agent: agent).padding(.top, 8)
             } else {

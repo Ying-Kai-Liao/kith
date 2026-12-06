@@ -90,8 +90,6 @@ struct AccountSwitcherView: View {
                 }
             }
 
-            AccountShareSlot()
-
             if signedIn {
                 Button { confirmSignOut = true } label: {
                     Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)

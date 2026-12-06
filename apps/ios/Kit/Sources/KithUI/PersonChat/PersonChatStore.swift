@@ -20,6 +20,16 @@ public protocol PersonChatSealer: Sendable {
     var hasBoxKey: Bool { get }
     func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend
     func open(_ item: PcInboxItem, directory: ContactDirectory?) throws -> PersonChatBody
+    /// A message whose system slot carries a sharing event. The default can't seal one.
+    func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+              share: HostContract.ShareSystemEvent) throws -> PcSend
+}
+
+extension PersonChatSealer {
+    public func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+                     share: HostContract.ShareSystemEvent) throws -> PcSend {
+        throw PersonChatCodec.Failure.badBody
+    }
 }
 
 extension PersonChatCodec: PersonChatSealer {}
@@ -39,6 +49,8 @@ public final class PersonChatStore {
     private(set) var snapshot: PersonChatSnapshot
     /// The last person-chat error for the screen's footnote.
     public var error: String?
+    /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
+    public var focus: String?
 
     let cloud: any PersonChatCloud
     let sealer: any PersonChatSealer
@@ -211,13 +223,15 @@ public final class PersonChatStore {
         let directory = contact(item.contactId)?.directory ?? state(item.contactId).directory
         let mine = item.senderUserId == sealer.userId
         if let body = try? sealer.open(item, directory: directory) {
-            if let i = state(item.contactId).items.firstIndex(where: { $0.id == item.msgId }) {
+            let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
+            if seen.kind == .contactAdded && mine {
+                // This account's own line about adding someone, back from the queue: the adder sees no "added you".
+            } else if let i = state(item.contactId).items.firstIndex(where: { $0.id == item.msgId }) {
                 // This phone's own message coming back from the queue: the cloud has it.
                 mutate(item.contactId) { $0.items[i].delivery = mine ? .sent : $0.items[i].delivery }
             } else {
-                let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
                 // An agent's reply is sealed by the owner, so it reaches the owner's other phone as "mine" with nothing to retry.
-                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: body.text, at: item.createdAt,
+                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: seen.via ?? body.text, at: item.createdAt,
                                    epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
                                    author: seen.author, join: seen.join))
             }
