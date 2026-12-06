@@ -155,7 +155,7 @@ impl Store {
     /// Takes an invite that is still open for good; false when it was used, revoked or expired meanwhile.
     pub fn use_invite(&self, id: &str, now: i64) -> Result<bool> {
         let n = self.db.locked().execute(
-            "UPDATE invites SET used_at = ?2 WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2",
+            "UPDATE invites SET used_at = ?2, token = NULL WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2",
             params![id, now],
         )?;
         Ok(n > 0)
@@ -164,7 +164,7 @@ impl Store {
     /// Revokes an invite that was not used yet; false when there was nothing to revoke (a repeat is fine).
     pub fn revoke_invite(&self, id: &str) -> Result<bool> {
         let n = self.db.locked().execute(
-            "UPDATE invites SET revoked_at = ?2 WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL",
+            "UPDATE invites SET revoked_at = ?2, token = NULL WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL",
             params![id, now_ms()],
         )?;
         Ok(n > 0)
