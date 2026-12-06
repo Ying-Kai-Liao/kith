@@ -42,6 +42,7 @@ modes=(
   "components-dock|-kithComponentGallery -kithGallerySection dock"
   "demo-crew|-kithDemoScreens crew"
   "demo-you|-kithDemoScreens you"
+  "demo-you-scrolled|-kithDemoScreens you-scrolled"
   "demo-invitee-you|-kithDemoScreens invitee-you"
   "demo-invitee-you-sharer|-kithDemoScreens invitee-you-sharer"
   "demo-page-kit|-kithDemoScreens page-kit"
