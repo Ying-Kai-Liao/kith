@@ -73,3 +73,16 @@ pub(crate) async fn forget_whole(hub: &Hub, bin: &Path, person: &str) -> Result<
     hub.auth_changed();
     Ok(())
 }
+
+/// Forgets every person of an earlier start of their account's contact (C2). The caller holds `AUTH_WRITES`: the pull
+/// takes it for this, and `shareAgent` runs it again under its own hold, because the base can move between the pull's
+/// write of the contacts and the share's lock (model B7). A failure is the caller's to handle: the person stays.
+pub(crate) async fn forget_stale_held(hub: &Hub, bin: &Path) -> Result<()> {
+    for person in hub.store.people_below_base()? {
+        tracing::info!(person, "a fresh start of the contact: the person of the earlier start is forgotten whole");
+        forget_whole(hub, bin, &person)
+            .await
+            .with_context(|| format!("couldn't forget {person}, a lend of an earlier start"))?;
+    }
+    Ok(())
+}

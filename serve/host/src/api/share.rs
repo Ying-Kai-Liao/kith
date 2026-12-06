@@ -257,6 +257,9 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
         .map_err(|e| user_error(format!("This computer couldn't check your contact with the Kith cloud: {e:#}")))?;
     let bin = auth_bin().await?;
     let _w = AUTH_WRITES.lock().await;
+    // The base may have moved since the pull wrote the contacts: whoever is of an earlier start goes first, so a grant
+    // never lands on them (model B7).
+    crate::remote::forget::forget_stale_held(hub, &bin).await?;
     let contact = hub.store.contact_of_user(user).filter(|c| c.live).ok_or_else(|| {
         user_error("That person isn't in your people (any more), so nothing was shared. Add them first.".into())
     })?;
@@ -271,7 +274,9 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     if let Some(p) = &known
         && members::auth_person(&bin, p).await?.is_some_and(|a| a.revoked_at.is_some())
     {
-        return Err(removed_by_owner(&name));
+        // Revoked here, but the cloud lists no row of the owner's and the contact is live: this Mac lags (the person's
+        // own end, or an undo it has not pulled). Not the owner's removal, so not that wording.
+        return Err(user_error("Try again in a moment: this computer is catching up with the Kith cloud.".into()));
     }
     // The person: the one bound to the account, else a pending one for it, else a new one.
     let person = match (bound_person, pending) {

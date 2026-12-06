@@ -122,6 +122,8 @@ fn migrate_29(c: &Connection) -> Result<()> {
         add_column(c, table, "made_base", "INTEGER")?;
         add_column(c, table, "token", "TEXT")?;
     }
+    // Who ended a contact (`owner`, `other`, `system`): an undo is the owner's only for what the owner ended.
+    add_column(c, "pc_contacts", "ender", "TEXT")?;
     c.execute_batch("INSERT INTO kv(k, v) VALUES('schema', '29') ON CONFLICT(k) DO UPDATE SET v = '29';")?;
     Ok(())
 }

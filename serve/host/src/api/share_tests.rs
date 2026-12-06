@@ -485,3 +485,49 @@ async fn a_co_remove_stays_revoked_when_the_other_side_undoes_and_a_fresh_re_add
     let e = call(&r, "shareAgent", share_args("req-7", house_ask())).await.unwrap_err();
     assert!(format!("{e:#}").contains("Undo to share again"), "{e:#}");
 }
+
+/// A contact as the cloud really lists an end: `ended_by` and `ender` are different things (a Mac's Remove is
+/// `computer:<id>` by the owner; either side's app Remove is `owner:<uid>`, and `ender` says whose it was).
+fn ended(r: &Rig, phone: &Phone, ended_by: &str, ender: &str, mine: bool) {
+    let mut s = state(r, phone, false, 1, &[]);
+    s["contacts"][0]["endedBy"] = json!(ended_by);
+    s["contacts"][0]["ender"] = json!(ender);
+    s["contacts"][0]["mine"] = json!(mine);
+    put_contacts(r, &s);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_undo_names_the_ended_epoch_only_for_what_the_owner_ended() {
+    use kith_wire::cloud::PersonRevokeMode;
+    let (r, phone) = with_sam().await;
+    // A Mac's Remove: endedBy is computer:<id>, the ender is the owner. The owner's undo names the epoch.
+    ended(&r, &phone, "computer:cmp_x", "owner", true);
+    let req = super::people::contact_request(&r.hub, SAM, false, PersonRevokeMode::Pause);
+    assert_eq!((req.mode, req.epoch), (Some(PersonRevokeMode::Remove), Some(1)));
+    // The other side's app Remove reads owner:<uid> too, but the ender is the other: a plain request.
+    ended(&r, &phone, "owner:user_sam", "other", false);
+    let req = super::people::contact_request(&r.hub, SAM, false, PersonRevokeMode::Pause);
+    assert_eq!((req.mode, req.epoch), (None, None));
+    // The owner can still remove a contact the other side ended (either side ends it).
+    let req = super::people::contact_request(&r.hub, SAM, true, PersonRevokeMode::Remove);
+    assert_eq!((req.mode, req.epoch), (Some(PersonRevokeMode::Remove), Some(1)));
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_share_forgets_the_earlier_start_under_its_own_lock_before_it_picks_a_person() {
+    let (r, phone) = with_sam().await;
+    let old = share(&r, "req-1", house_ask()).await["personId"].as_str().unwrap().to_owned();
+    // The base moved after the pull wrote the contacts and before the share took the lock: nothing forgot the person yet.
+    put_contacts(&r, &state(&r, &phone, true, 2, &[]));
+    assert_eq!(r.hub.store.people_below_base().unwrap(), std::slice::from_ref(&old));
+    {
+        let _w = crate::api::people::AUTH_WRITES.lock().await;
+        forget::forget_stale_held(&r.hub, &r.bin).await.unwrap();
+    }
+    assert!(r.hub.store.person(&old).is_none() && members::auth_person(&r.bin, &old).await.unwrap().is_none());
+    // And a share after it is a new person of the new start.
+    let again = share(&r, "req-2", house_ask()).await;
+    assert_ne!(again["personId"], old.as_str());
+}
