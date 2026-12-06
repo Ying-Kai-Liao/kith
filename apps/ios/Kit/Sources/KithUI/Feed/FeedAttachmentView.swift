@@ -62,7 +62,7 @@ struct FeedAttachmentView: View {
         let card = VStack(spacing: 0) {
             if let shot, feed.shotState(shot) != .failed {
                 FeedShotImage(post: post, shot: shot, feed: feed)
-                Rectangle().fill(Palette.line).frame(height: 0.5)
+                Rectangle().fill(Palette.line).frame(height: 1)
                 caption.padding(.top, 8).padding(.horizontal, 10).padding(.bottom, 9)
             } else {
                 flat
@@ -83,7 +83,7 @@ struct FeedAttachmentView: View {
 
     /// No picture yet (or none will come): a tile and the same caption.
     private var flat: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: "doc.text").font(.system(size: 18)).foregroundStyle(Palette.muted)
                 .frame(width: 34, height: 40)
                 .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -94,8 +94,8 @@ struct FeedAttachmentView: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(post.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-            Text("Page").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+            // The post's headline already sits above the card; the attachment carries no title of its own.
+            Text("Page").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(Palette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
