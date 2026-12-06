@@ -118,6 +118,7 @@ fn migrate_28(c: &Connection, version: i64) -> Result<()> {
     add_column(c, "suspended_memberships", "seated_at", "INTEGER")?;
     // The cloud account a device was approved for (NULL: not said), so only that account's token seats it.
     add_column(c, "devices", "account", "TEXT")?;
+    add_column(c, "suspended_devices", "account", "TEXT")?;
     // Only when this store is below 28: the steps run again on a store that is already there, and a membership added
     // since (not seated until a device shows its token) must stay unseated.
     if version < 28 {

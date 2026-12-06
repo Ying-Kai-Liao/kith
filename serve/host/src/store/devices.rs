@@ -97,6 +97,12 @@ impl Store {
 
     /// Adds (or, for a key paired again, refreshes) an authorized device.
     pub fn put_device(&self, d: &Device) -> Result<()> {
+        self.put_device_for(d, None)
+    }
+
+    /// `put_device` for an account device: `account` (the cloud account whose request it was approved for) is written in
+    /// the same transaction, so a device is never there without it.
+    pub fn put_device_for(&self, d: &Device, account: Option<&str>) -> Result<()> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         let before: Option<Option<String>> =
@@ -107,10 +113,10 @@ impl Store {
             tx.execute("DELETE FROM activity_tickets WHERE device_key = ?1", [&d.key])?;
         }
         tx.execute(
-            "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id, account)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(key) DO UPDATE SET name = ?2, platform = ?3, source = ?4, grant_id = ?5,
-               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0, account = NULL",
+               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0, account = ?10",
             params![
                 d.key,
                 d.name,
@@ -120,7 +126,8 @@ impl Store {
                 serde_json::to_string(&d.scopes)?,
                 d.lease_until,
                 d.created_at,
-                d.person_id
+                d.person_id,
+                account
             ],
         )?;
         tx.commit()?;
@@ -172,7 +179,8 @@ impl Store {
             .flatten()
     }
 
-    /// Records the cloud account whose request this device was approved for (`put_device` clears it, so it is set after).
+    /// Test helper: records the account of a device without going through `put_device_for`.
+    #[cfg(test)]
     pub fn set_device_account(&self, key: &str, user: Option<&str>) -> Result<()> {
         self.db.locked().execute("UPDATE devices SET account = ?2 WHERE key = ?1", params![key, user])?;
         Ok(())
@@ -465,6 +473,35 @@ mod tests {
         // An account that isn't the person's seats nothing of theirs.
         s.set_device_proven("d2", Some("user_a")).unwrap();
         assert!(!s.membership_seated("ben", "i_m3"));
+    }
+
+    #[test]
+    fn a_devices_account_is_written_with_it_and_survives_a_revoke_and_its_undo() {
+        let s = temp_store();
+        let d = Device {
+            key: "d1".into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+            source: DeviceSource::Account,
+            grant_id: None,
+            scopes: vec![Scope::Control],
+            lease_until: None,
+            created_at: 1,
+            last_seen_at: None,
+            person_id: Some("sam".into()),
+        };
+        s.put_device_for(&d, Some("user_a")).unwrap();
+        assert_eq!(s.device_account("d1").as_deref(), Some("user_a"));
+        s.suspend_person("sam").unwrap();
+        assert!(s.device("d1").is_none());
+        s.restore_person("sam").unwrap();
+        assert_eq!(
+            s.device_account("d1").as_deref(),
+            Some("user_a"),
+            "the undo gives the device back with its account"
+        );
+        s.put_device(&d).unwrap();
+        assert_eq!(s.device_account("d1"), None, "a device put again without an account has none");
     }
 
     #[test]

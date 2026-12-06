@@ -1251,19 +1251,21 @@ async fn decide_in_core_until(
             _ => None,
         })
         .collect();
-    hub.store.put_device(&Device {
-        key: key.to_owned(),
-        name: device["name"].as_str().unwrap_or_default().chars().take(100).collect(),
-        platform: device["platform"].as_str().unwrap_or_default().to_owned(),
-        source: DeviceSource::Account,
-        grant_id: Some(grant.to_owned()),
-        scopes,
-        lease_until: Some(now_ms() + LEASE_MS),
-        created_at: now_ms(),
-        last_seen_at: None,
-        person_id: person.clone(),
-    })?;
-    hub.store.set_device_account(key, held.user_id.as_deref())?;
+    hub.store.put_device_for(
+        &Device {
+            key: key.to_owned(),
+            name: device["name"].as_str().unwrap_or_default().chars().take(100).collect(),
+            platform: device["platform"].as_str().unwrap_or_default().to_owned(),
+            source: DeviceSource::Account,
+            grant_id: Some(grant.to_owned()),
+            scopes,
+            lease_until: Some(now_ms() + LEASE_MS),
+            created_at: now_ms(),
+            last_seen_at: None,
+            person_id: person.clone(),
+        },
+        held.user_id.as_deref(),
+    )?;
     // The owner approved this device on the Mac after comparing its code (see `settle`).
     if by_owner && person.is_some() {
         hub.store.set_device_proven(key, held.user_id.as_deref())?;
@@ -1336,20 +1338,22 @@ async fn settle_here(hub: &Hub, id: &str, approve: bool, by_owner: bool) -> Resu
         .filter(|g| g.starts_with("grt_"))
         .ok_or_else(|| anyhow!("the cloud gave no grant"))?;
     let member = by_owner && r.person.is_some();
-    hub.store.put_device(&Device {
-        key: b64(&r.device_key),
-        name: r.device_name.chars().take(100).collect(),
-        platform: r.platform,
-        source: DeviceSource::Account,
-        grant_id: Some(grant.to_owned()),
-        // A member never shares this computer's screen, so their device isn't granted it.
-        scopes: if r.person.is_some() { vec![Scope::Control] } else { vec![Scope::Control, Scope::Screen] },
-        lease_until: Some(now_ms() + LEASE_MS),
-        created_at: now_ms(),
-        last_seen_at: None,
-        person_id: r.person,
-    })?;
-    hub.store.set_device_account(&b64(&r.device_key), r.user_id.as_deref())?;
+    hub.store.put_device_for(
+        &Device {
+            key: b64(&r.device_key),
+            name: r.device_name.chars().take(100).collect(),
+            platform: r.platform,
+            source: DeviceSource::Account,
+            grant_id: Some(grant.to_owned()),
+            // A member never shares this computer's screen, so their device isn't granted it.
+            scopes: if r.person.is_some() { vec![Scope::Control] } else { vec![Scope::Control, Scope::Screen] },
+            lease_until: Some(now_ms() + LEASE_MS),
+            created_at: now_ms(),
+            last_seen_at: None,
+            person_id: r.person,
+        },
+        r.user_id.as_deref(),
+    )?;
     // The owner approved this device on the Mac after comparing its code, which the cloud can't fake: that is as strong
     // as the invite token, and a member's new browser (after a sign-out, in another tab) has no token left to show.
     if member {
