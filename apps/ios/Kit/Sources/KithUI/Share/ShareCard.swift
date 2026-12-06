@@ -53,12 +53,17 @@ public struct ShareCard: Codable, Equatable, Sendable {
 /// one of the owner's computers did (never a phone: a phone can't tell the other account what the Mac shared). Opening a
 /// card is the other account's own say-so.
 public enum ShareCardTrust {
+    /// `knownComputerId` is the computer the chat's card already names, for the events that don't carry one themselves.
     public static func believes(_ event: HostContract.ShareSystemEvent, sender: String, senderKey: String, directory: ContactDirectory?,
-                                otherUserId: String?) -> Bool {
+                                otherUserId: String?, knownComputerId: String? = nil) -> Bool {
         guard event.ofUser == sender, let card = event.card, card.hasPrefix("sc_") else { return false }
         switch event.event {
         case .agentShared, .shareChanged, .shareStopped:
-            return directory?.computers.contains { $0.userId == sender && $0.signKey == senderKey } == true
+            // The computer that sealed it must be the one the card names: another computer of the same account can't speak for it.
+            guard let named = event.event == .agentShared ? event.computerId : (event.computerId ?? knownComputerId) else {
+                return event.event != .agentShared && directory?.computers.contains { $0.userId == sender && $0.signKey == senderKey } == true
+            }
+            return directory?.computers.contains { $0.userId == sender && $0.signKey == senderKey && $0.computerId == named } == true
         case .shareOpened:
             return otherUserId != nil && sender == otherUserId
         case .shareReopen, .contactAdded, .unknown:
@@ -90,16 +95,21 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     public var userId: String
     public var agents: [Agent]
     public var at: Int64
+    /// The Mac refused: "removed" while this account's own removal of the person stands. The row waits for Add back.
+    public var refusal: String?
 
     public var id: String { requestId }
 
-    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64) {
+    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64, refusal: String? = nil) {
+        self.refusal = refusal
         self.requestId = requestId
         self.contactId = contactId
         self.userId = userId
         self.agents = agents
         self.at = at
     }
+
+    public var removedByYou: Bool { refusal == "removed" }
 
     /// What goes to the host.
     public var items: [HostContract.ShareAgentItem] { agents.map { HostContract.ShareAgentItem(agent: $0.agent, level: $0.level) } }

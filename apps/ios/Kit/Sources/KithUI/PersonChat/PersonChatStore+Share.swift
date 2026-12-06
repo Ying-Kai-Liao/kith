@@ -43,7 +43,8 @@ extension PersonChatStore {
             return true
         }
         guard ShareCardTrust.believes(event, sender: item.senderUserId, senderKey: item.senderKey, directory: directory,
-                                      otherUserId: contact(id)?.other.userId) else { return false }
+                                      otherUserId: contact(id)?.other.userId,
+                                      knownComputerId: self.card(card, in: id)?.computerId) else { return false }
         let at = item.createdAt
         switch event.event {
         case .agentShared:
@@ -143,8 +144,32 @@ extension PersonChatStore {
     /// The Mac is reachable again (or the app came back): every waiting share is sent, with the id it already has.
     public func flushShareOutbox() async {
         for (_, state) in snapshot.contacts {
-            for row in state.outbox ?? [] { await send(row, host: nil) }
+            for row in state.outbox ?? [] where !row.removedByYou { await send(row, host: nil) }
         }
+    }
+
+    /// The Mac's refusal while this account's own removal of the person stands (package D). Matched by words until the code is fixed.
+    static func isRemovedRefusal(_ error: Error) -> Bool {
+        guard case let HostError.http(_, message) = error else { return false }
+        let text = message.lowercased()
+        return text.contains("you removed") || text.contains("contactremoved") || text.contains("person_removed")
+    }
+
+    /// Add back after a removal, then the same share again with the same request id. The card follows from the Mac.
+    @discardableResult
+    public func addBack(_ agents: [ShareOutboxRow.Agent], with contactId: String, host: (any PersonChatHost)? = nil) async -> Bool {
+        if let contact = contact(contactId), !contact.live {
+            guard await undo(contactId) else { return false }
+        }
+        mutate(contactId) { st in
+            st.outbox = st.outbox?.map { var r = $0; r.refusal = nil; return r }
+        }
+        persist()
+        if agents.isEmpty {
+            for row in outbox(contactId) { await send(row, host: host) }
+            return true
+        }
+        return await share(agents, with: contactId, host: host)
     }
 
     private func send(_ row: ShareOutboxRow, host given: (any PersonChatHost)?) async {
@@ -169,6 +194,12 @@ extension PersonChatStore {
             return
         } catch let error as HostError where error.isTransient {
             return
+        } catch where Self.isRemovedRefusal(error) {
+            // Never a red error and never a card: the row stays, and its card says why.
+            mutate(row.contactId) { st in
+                if let i = st.outbox?.firstIndex(where: { $0.requestId == row.requestId }) { st.outbox?[i].refusal = "removed" }
+            }
+            persist()
         } catch {
             clear(row)
             persist()

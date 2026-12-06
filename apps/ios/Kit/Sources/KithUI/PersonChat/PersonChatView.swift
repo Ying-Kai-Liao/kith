@@ -149,7 +149,9 @@ public struct PersonChatView: View {
                             .id(item.id)
                     }
                     ForEach(store.outbox(contactId)) { row in
-                        ShareOutboxCardView(row: row, sending: store.isSendingShare(row.requestId)).padding(.top, 10).id(row.id)
+                        ShareOutboxCardView(row: row, sending: store.isSendingShare(row.requestId), name: name, addBack: {
+                            Task { _ = await store.addBack([], with: contactId) }
+                        }).padding(.top, 10).id(row.id)
                     }
                     Color.clear.frame(height: 8).id("end")
                 }

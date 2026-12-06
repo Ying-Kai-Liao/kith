@@ -43,6 +43,7 @@ public struct ShareWithPersonSheet: View {
     let host: (any PersonChatHost)?
     @State private var picked: Set<String>
     @State private var level: HostContract.ShareLevel = .ask
+    @State private var working = false
     @Environment(\.dismissModal) private var dismiss
 
     public init(store: PersonChatStore, contactId: String, agents: [PersonChatAgentChoice], preselect: String? = nil,
@@ -60,6 +61,13 @@ public struct ShareWithPersonSheet: View {
     private var signedIn: String? {
         guard !store.hasShared(contactId) else { return nil }
         return ShareWords.signedIn(email: store.contact(contactId)?.other.email)
+    }
+
+    /// This account removed the person (the cloud says so, or the Mac refused a share for that reason): the sheet stays open
+    /// and offers Add back, which sends the same share again.
+    private var removed: Bool {
+        let contact = store.contact(contactId)
+        return (contact?.live == false && contact?.endedBy == .me) || store.outbox(contactId).contains { $0.removedByYou }
     }
 
     private var chosen: [PersonChatAgentChoice] { agents.filter { picked.contains($0.agent) } }
@@ -91,11 +99,22 @@ public struct ShareWithPersonSheet: View {
         }
         .background(Palette.background)
         .overlay(alignment: .bottom) {
-            Button(action: share) {
-                Text(buttonTitle).frame(maxWidth: .infinity, minHeight: 28)
+            VStack(spacing: 8) {
+                if removed {
+                    Text("You removed \(name).").kithText(.body).foregroundStyle(Palette.secondary)
+                    Button(action: addBack) {
+                        Text("Add \(name) back").frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(.primary)
+                    .disabled(working)
+                } else {
+                    Button(action: share) {
+                        Text(buttonTitle).frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(.primary)
+                    .disabled(chosen.isEmpty || working)
+                }
             }
-            .buttonStyle(.primary)
-            .disabled(chosen.isEmpty)
             .padding(.horizontal, KithSpacing.gutter).padding(.bottom, 12).padding(.top, 8)
             .background(Palette.background.opacity(0.94))
         }
@@ -123,12 +142,30 @@ public struct ShareWithPersonSheet: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Queues the share and closes: the card, and any wait, show in the chat.
+    private var rows: [ShareOutboxRow.Agent] { chosen.map { ShareOutboxRow.Agent(agent: $0.agent, name: $0.name, level: level) } }
+
+    /// Queues the share and closes: the card, and any wait, show in the chat. Stays open when the Mac says the person was removed.
     private func share() {
-        let rows = chosen.map { ShareOutboxRow.Agent(agent: $0.agent, name: $0.name, level: level) }
-        guard !rows.isEmpty else { return }
+        let rows = rows
+        guard !rows.isEmpty, !working else { return }
         let id = contactId
-        Task { _ = await store.share(rows, with: id, host: host) }
-        dismiss()
+        working = true
+        Task {
+            _ = await store.share(rows, with: id, host: host)
+            working = false
+            if !removed { dismiss() }
+        }
+    }
+
+    private func addBack() {
+        let rows = rows
+        let id = contactId
+        guard !working else { return }
+        working = true
+        Task {
+            let done = await store.addBack(rows, with: id, host: host)
+            working = false
+            if done, !removed { dismiss() }
+        }
     }
 }
