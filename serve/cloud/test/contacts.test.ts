@@ -336,14 +336,16 @@ describe("ending a contact (owner route)", () => {
     const r = await end(kai, contactId, 1);
     expect(r).toMatchObject({ status: 200, body: { status: "ok", epoch: 1, live: false } });
 
-    expect(await contactRow(contactId)).toMatchObject({ live: 0, ended_by: `owner:${kai.userId}`, made_rev: 1, pgen: 1 });
+    expect(await contactRow(contactId)).toMatchObject({ live: 0, ended_by: `owner:${kai.userId}`, ender_user_id: kai.userId, made_rev: 3, pgen: 1 });
+    // Both directions: Jasmine's own revocation of Kai is what keeps either side's invites out (C-R).
+    expect(await count("SELECT COUNT(*) AS n FROM revocations WHERE owner_user_id = ? AND user_id = ?", jas.userId, kai.userId)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM revocations WHERE owner_user_id = ? AND user_id = ?", kai.userId, jas.userId)).toBe(1);
     const state = (await call("GET", "/v1/host/state", { key: host.sign })).body;
     expect(state.revoked).toEqual([jas.userId]);
     expect(state.memberships).toEqual([]);
     expect(state.grants).toEqual([]);
     expect(state.contacts).toEqual([
-      { userId: jas.userId, contactId, epoch: 1, base: 1, live: false, pgen: 1, endedBy: `owner:${kai.userId}`, mine: true, directory: null },
+      { userId: jas.userId, contactId, epoch: 1, base: 1, live: false, pgen: 1, endedBy: `owner:${kai.userId}`, ender: "owner", mine: true, directory: null },
     ]);
     // Her queue is gone; his own copies (the remover's) stay to collect.
     expect(await rowsFor(jas.userId, contactId)).toBe(0);
@@ -355,8 +357,9 @@ describe("ending a contact (owner route)", () => {
     expect(hers).toMatchObject({ live: false, endedBy: "them" });
     expect(hers.directory).toBeUndefined();
     expect((await listContacts(kai)).body.contacts[0].endedBy).toBe("me");
-    // The invite route still refuses her (the re-add guard).
-    expect((await accept(jas, await invite(host))).status).toBe(410);
+    // The invite route still refuses her, now with its own word: the pair's contact is ended.
+    const again = await accept(jas, await invite(host));
+    expect(again).toMatchObject({ status: 409, body: { error: { code: "contactEnded" } } });
   });
 
   it("tells the computer's owner who invited whom, and gives a live contact its directory", async () => {
@@ -369,11 +372,13 @@ describe("ending a contact (owner route)", () => {
     expect((await call("GET", "/v1/host/state", { key: host.sign })).body.contacts[0]).toMatchObject({ contactId, mine: false });
   });
 
-  it("only the inviter may end it, and a repeat says alreadyEnded", async () => {
+  it("either side may end it, a stranger may not, and a repeat says alreadyEnded", async () => {
     const { kai, jas, contactId } = await pair();
-    expect((await end(jas, contactId, 1)).status).toBe(403);
+    const stranger = await newUser("stranger");
+    expect((await end(stranger, contactId, 1)).status).toBe(404);
     expect((await end(kai, contactId, 1)).body.status).toBe("ok");
     expect((await end(kai, contactId, 1)).body).toMatchObject({ status: "alreadyEnded", epoch: 1, live: false });
+    expect((await end(jas, contactId, 1)).body).toMatchObject({ status: "alreadyEnded", epoch: 1, live: false });
     expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'contact.end' AND target = ?", jas.userId)).toBe(1);
     expect((await end(kai, "ct_nopenopenopenopenopenop", 1)).status).toBe(404);
   });
@@ -509,7 +514,7 @@ describe("a host's person revoke: pause keeps the chat, remove ends it", () => {
     expect((await unrevoke(host, jas.userId, { mode: "pause" })).status).toBe(400);
     expect(await contactRow(contactId)).toMatchObject({ live: 1, pgen: 0 });
     expect((await revoke(host, jas.userId, { mode: "remove", epoch: 1 })).body).toEqual({ ok: true, status: "ok", epoch: 1, live: false, pgen: 1 });
-    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: 1, ended_by: `computer:${host.cid}` });
+    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: 3, ended_by: `computer:${host.cid}` });
     expect((await revoke(host, jas.userId, { mode: "remove", epoch: 1 })).body.status).toBe("alreadyEnded");
     expect((await unrevoke(host, jas.userId, { mode: "remove", epoch: 1 })).body).toMatchObject({ ok: true, status: "ok", epoch: 2, live: true });
     expect(await count("SELECT COUNT(*) AS n FROM revocations WHERE user_id = ?", jas.userId)).toBe(0);
@@ -523,7 +528,8 @@ describe("a host's person revoke: pause keeps the chat, remove ends it", () => {
     const { kai, jas, host, contactId } = await pair();
     await revoke(host, jas.userId); // paused, pgen 1
     expect((await end(kai, contactId, 1)).body.status).toBe("ok");
-    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: 0, pgen: 1 });
+    // Kai's row was the pause's; the remove made only Jasmine's (the bit of revocations(jas, kai)).
+    expect(await contactRow(contactId)).toMatchObject({ live: 0, made_rev: jas.userId < kai.userId ? 1 : 2, pgen: 1 });
     expect((await undo(kai, contactId, 1)).body).toMatchObject({ status: "ok", epoch: 2, live: true });
     expect(await contactRow(contactId)).toMatchObject({ live: 1, epoch: 2, pgen: 1, made_rev: 0 });
     const st = await stateOf(host);
@@ -540,7 +546,7 @@ describe("a host's person revoke: pause keeps the chat, remove ends it", () => {
     expect((await revoke(host, jas.userId)).body).toEqual({ ok: false, status: "removed", epoch: 1, live: false, pgen: 1 });
     expect((await unrevoke(host, jas.userId, { mode: "pause", pgen: 1 })).body).toMatchObject({ ok: false, status: "removed" });
     expect(await count("SELECT COUNT(*) AS n FROM revocations WHERE user_id = ?", jas.userId)).toBe(1);
-    expect((await accept(jas, await invite(host))).status).toBe(410);
+    expect((await accept(jas, await invite(host))).status).toBe(409);
     expect(contactId).toBeTruthy();
   });
 
