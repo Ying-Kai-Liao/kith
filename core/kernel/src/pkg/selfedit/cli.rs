@@ -125,6 +125,14 @@ fn agent_of(env: &Env, a: &Args) -> Res<String> {
             "{own}'s run changes only {own}'s own package, not {named}'s"
         )),
         (Some(own), _) => Ok(own.to_owned()),
+        // a run with no KITH_AGENT is still a run: naming any agent waits for edits_agents
+        (None, Some(_))
+            if ["KITH_ASK_TOKEN", "KITH_ASK_ID"]
+                .iter()
+                .any(|k| env.get(k).is_some()) =>
+        {
+            Err("this run has no agent of its own, so it can't name one with --agent".to_owned())
+        }
         (None, Some(named)) => Ok(named.to_owned()),
         (None, None) => Err("which agent? this is no agent's run: give --agent NAME".to_owned()),
     }
@@ -145,7 +153,15 @@ fn run_id(env: &Env) -> String {
 
 /// Where this run's copy of the role lives: under the agent's own files (never in a repo, and a run may edit there).
 fn copy_dir(role: &Role, env: &Env) -> PathBuf {
-    let slug: String = run_id(env)
+    role.life
+        .join("files")
+        .join(".self-edit")
+        .join(run_slug(env))
+}
+
+/// The run's id as a file name.
+fn run_slug(env: &Env) -> String {
+    run_id(env)
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || "._-".contains(c) {
@@ -154,8 +170,15 @@ fn copy_dir(role: &Role, env: &Env) -> PathBuf {
                 '_'
             }
         })
-        .collect();
-    role.life.join("files").join(".self-edit").join(slug)
+        .collect()
+}
+
+/// Where a Code card's whole diff is written when the card can't hold it.
+fn card_diff_file(role: &Role, env: &Env) -> PathBuf {
+    role.life
+        .join("files")
+        .join("self-edits")
+        .join(format!("card-{}.diff", run_slug(env)))
 }
 
 fn read_marker(dir: &Path) -> Res<(String, String)> {
@@ -264,7 +287,7 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let (class, paths) = super::class_of_edit(&role, &changes)?;
     if class == Class::Reach {
         return Err(format!(
-            "changing {} changes what {agent} can reach (settings, capabilities, MCP, services, dot files, agent.md's frontmatter, links): kith self doesn't apply that. Ask the owner, or builder.",
+            "changing {} changes what {agent} can reach (settings, capabilities, MCP, services, dot files, agent.md's frontmatter or a --- line the launch could read as its end, links): kith self doesn't apply that. Ask the owner, or builder.",
             paths.join(", ")
         ));
     }
@@ -272,7 +295,15 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let diff = role.diff(&base, &tree)?;
     let run = run_id(env);
     if class == Class::Code {
-        card(env, &role, why, &paths, &diff)?;
+        let text = card_text(
+            &role,
+            why,
+            &base,
+            &tree,
+            &changes,
+            &card_diff_file(&role, env),
+        )?;
+        card(env, &text)?;
     }
     let applied = super::apply(
         ctx,
@@ -340,24 +371,104 @@ fn git_subject(role: &Role, commit: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A Code edit waits for the owner's yes on a card that shows the diff; anything but a yes leaves it unapplied.
-fn card(env: &Env, role: &Role, why: &str, paths: &[String], diff: &str) -> Res<()> {
-    let mut text = format!(
-        "{} wants to change its own code: {why}\n\nFiles: {}\n\n",
-        role.agent,
-        paths.join(", ")
-    );
-    let room = CARD_TEXT.saturating_sub(text.len());
-    if diff.len() > room {
-        let mut cut = room.saturating_sub(80);
-        while !diff.is_char_boundary(cut) {
+/// A Code card's text: every path with its class, then the code paths' diff, then the rest of the diff, cut to fit. A cut
+/// says so, and the whole diff is written to `whole` for the owner to read.
+pub(super) fn card_text(
+    role: &Role,
+    why: &str,
+    base: &str,
+    tree: &str,
+    changes: &[Change],
+    whole: &Path,
+) -> Res<String> {
+    let mut code = vec![];
+    let mut other = vec![];
+    for c in changes {
+        match super::class_of(role, c)? {
+            Class::Code | Class::Reach => code.push(c.path.as_str()),
+            k => other.push((c.path.as_str(), k)),
+        }
+    }
+    let rest: Vec<&str> = other.iter().map(|(p, _)| *p).collect();
+    let fit = |d: &str, n: usize| {
+        let mut cut = n.min(d.len());
+        while !d.is_char_boundary(cut) {
             cut -= 1;
         }
-        text.push_str(&diff[..cut]);
-        text.push_str(&format!("\n… ({} more bytes of diff)", diff.len() - cut));
-    } else {
-        text.push_str(diff);
+        cut
+    };
+    let code_diff = role.diff_of(base, tree, Some(&code))?;
+    let rest_diff = role.diff_of(base, tree, Some(&rest))?;
+    let why_cut = fit(why, CARD_TEXT / 8);
+    let mut text = format!(
+        "{} wants to change its own code: {}{}\n\nCode: {}\n",
+        role.agent,
+        &why[..why_cut],
+        if why_cut < why.len() { "…" } else { "" },
+        listed(&code, CARD_TEXT / 4)
+    );
+    if !other.is_empty() {
+        let words: Vec<String> = other
+            .iter()
+            .map(|(p, k)| format!("{p} ({})", k.word()))
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        text.push_str(&format!("Also: {}\n", listed(&words, CARD_TEXT / 8)));
     }
+    text.push('\n');
+    let room = CARD_TEXT.saturating_sub(text.len() + 400);
+    let left = |d: &str, n: usize| d.len().saturating_sub(n);
+    let cut = fit(&code_diff, room);
+    text.push_str(&code_diff[..cut]);
+    let note = if cut < code_diff.len() {
+        format!(
+            "\n… the code diff is cut here: {} more bytes of it, and {} bytes of the other files' diff, are not shown.",
+            left(&code_diff, cut),
+            rest_diff.len()
+        )
+    } else {
+        let n = fit(&rest_diff, room - cut);
+        text.push_str(&rest_diff[..n]);
+        if n < rest_diff.len() {
+            format!(
+                "\n… the whole code diff is above; {} more bytes of the other files' diff are not shown.",
+                left(&rest_diff, n)
+            )
+        } else {
+            String::new()
+        }
+    };
+    if !note.is_empty() {
+        text.push_str(&note);
+        let full = format!("{code_diff}{rest_diff}");
+        let wrote = whole
+            .parent()
+            .is_some_and(|d| fs::create_dir_all(d).is_ok())
+            && fs::write(whole, full).is_ok();
+        if wrote {
+            text.push_str(&format!(" The whole diff: {}", whole.display()));
+        }
+    }
+    Ok(text)
+}
+
+/// `paths` joined, the ones past `cap` bytes counted instead.
+fn listed(paths: &[&str], cap: usize) -> String {
+    let mut out = String::new();
+    for (i, p) in paths.iter().enumerate() {
+        if !out.is_empty() && out.len() + p.len() > cap {
+            return format!("{out}, and {} more", paths.len() - i);
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(p);
+    }
+    out
+}
+
+/// A Code edit waits for the owner's yes on a card that shows the diff; anything but a yes leaves it unapplied.
+fn card(env: &Env, text: &str) -> Res<()> {
     let mut body = Map::new();
     body.insert("tool".to_owned(), json!("kith self apply"));
     body.insert("input".to_owned(), json!({"command": text}));

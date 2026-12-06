@@ -464,12 +464,29 @@ impl Role {
 
     /// The diff from `old` (a commit) to `new` (a commit or a tree), paths relative to the package.
     pub fn diff(&self, old: &str, new: &str) -> Res<String> {
+        self.diff_of(old, new, None)
+    }
+
+    /// [`Role::diff`] of only `paths` (package-relative).
+    pub fn diff_of(&self, old: &str, new: &str, paths: Option<&[&str]>) -> Res<String> {
+        if paths.is_some_and(<[&str]>::is_empty) {
+            return Ok(String::new());
+        }
         let relative = format!("--relative={}", self.prefix);
         let mut args = vec!["diff", "--no-ext-diff", "--no-color", "--no-renames"];
         if !self.prefix.is_empty() {
             args.push(&relative);
         }
         args.extend([old, new]);
+        let specs: Vec<String> = paths
+            .unwrap_or_default()
+            .iter()
+            .map(|p| format!(":(top,literal){}", self.full(p)))
+            .collect();
+        if paths.is_some() {
+            args.push("--");
+            args.extend(as_strs(&specs));
+        }
         git_at(&self.top, None, &args)
     }
 
@@ -720,8 +737,10 @@ pub fn class_of(role: &Role, c: &Change) -> Res<Class> {
         let (Some(a), Some(b)) = (text(from)?, text(to)?) else {
             return Ok(Class::Reach);
         };
-        let front = |t: &str| super::text::split(t).map(|(f, _)| f.to_owned());
-        if front(&a) != front(&b) || from.mode != to.mode {
+        let (Some(fa), Some(fb)) = (launch_front(&a), launch_front(&b)) else {
+            return Ok(Class::Reach);
+        };
+        if fa != fb || from.mode != to.mode {
             return Ok(Class::Reach);
         }
         return Ok(Class::Instructions);
@@ -734,6 +753,22 @@ pub fn class_of(role: &Role, c: &Change) -> Res<Class> {
     } else {
         Class::Code
     })
+}
+
+/// `agent.md`'s frontmatter lines as every reader of it at launch sees them (none when there is none), or `None` when they
+/// could disagree on where it starts or ends. The readers: `launch/assemble.rs` `field()` and `launch/prompt.rs` `body()`
+/// (first line exactly `---`, up to the next line exactly `---`, else to the end), `launch/facets.rs` `split_frontmatter`
+/// (lines that trim to `---`, the end within 60 lines) and `pkg/text.rs` `split` (up to the first line that starts with
+/// `---`). They agree when no line before the end starts with `---` or trims to it without being exactly `---`, and the
+/// end exists.
+fn launch_front(text: &str) -> Option<Vec<&str>> {
+    let fence = |l: &str| l.starts_with("---") || l.trim() == "---";
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines[0] != "---" {
+        return (!fence(lines[0])).then(Vec::new);
+    }
+    let end = lines.iter().skip(1).position(|l| fence(l))? + 1;
+    (lines[end] == "---").then(|| lines[1..end].to_vec())
 }
 
 /// The class of a whole edit: its most-reaching path, and the paths of that class.
