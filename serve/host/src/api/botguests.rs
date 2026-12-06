@@ -947,7 +947,7 @@ async fn prove(hub: &Arc<Hub>, caller: &Caller, bot: &BotGuest, b: &Value) -> Re
     if !hub.store.use_bot_invite(id, now_ms())? {
         return Err(NotAllowed("That invite was already used.".into()).into());
     }
-    hub.store.set_device_proven(&key)?;
+    hub.store.set_device_proven(&key, None)?;
     PROVE_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
     // A bot already allowed (a re-keyed one) stays allowed; the computer owner's own bots and the bots of a person
     // they trust are in at once; the rest wait for the owner's answer.

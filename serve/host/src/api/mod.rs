@@ -50,6 +50,7 @@ mod host;
 mod http;
 pub(crate) mod invite_address;
 pub(crate) mod invite_preview;
+mod invite_proof;
 #[cfg(test)]
 mod invite_rooms_tests;
 mod kith_info;
@@ -76,6 +77,8 @@ mod contact_tests;
 #[cfg(test)]
 mod peers_tests;
 // Unix-only like `contact_tests`, whose rig it shares.
+#[cfg(test)]
+mod invite_proof_tests;
 pub(crate) mod people;
 #[cfg(test)]
 mod people_tests;

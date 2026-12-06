@@ -534,11 +534,12 @@ async fn memberships_bind_only_to_our_open_invites_and_leave_with_the_cloud() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_pull_binds_the_member_and_their_device_waits_for_the_owner_to_compare_its_code() {
+async fn a_pull_binds_the_member_and_their_device_is_approved_without_a_code_and_proven_by_the_token() {
     let r = Rig::new().await;
     let made =
         call(&r, &Caller::Local, "createInvite", json!({"name": "Sam", "agents": {"house": "member"}})).await.unwrap();
     let invite = made["inviteId"].as_str().unwrap().to_owned();
+    let token = made["link"].as_str().unwrap().rsplit("t=").next().unwrap().to_owned();
     let base = cloud::url(&r.hub.store).unwrap();
     let (dk, nd): ([u8; 32], [u8; 32]) = (crypto::random(), crypto::random());
     let stranger_dk: [u8; 32] = crypto::random();
@@ -565,18 +566,21 @@ async fn a_pull_binds_the_member_and_their_device_waits_for_the_owner_to_compare
             .to_owned();
     assert_eq!(r.hub.cloud.requests_json()[0]["personId"], "sam");
 
-    // Approval mode stays "code": the matching reveal alone doesn't let the member's device in, the owner's compare does.
+    // Approval mode stays "code" for the owner's own devices; an invited person's is approved on the matching reveal alone
+    // (D2-lite), but unproven: it reaches nothing until it shows the invite's token.
     assert_eq!(cloud::approval(&r.hub.store), cloud::Approval::Code);
     r.set_cloud_state(json!({"owner": {"userId": "user_owner"}, "memberships": memberships, "grants": [],
         "requests": [request("req_sam", "user_sam", Some(nonce), Some(nd))]}));
     cloud::pull(&r.hub, &base).await.unwrap();
-    assert!(r.hub.store.device(&b64(&dk)).is_none(), "waits for the owner");
-    cloud::decide(&r.hub, "req_sam", true).await.unwrap();
-    let device = r.hub.store.device(&b64(&dk)).expect("approved");
+    let device = r.hub.store.device(&b64(&dk)).expect("approved without the owner comparing a code");
     assert_eq!((device.person_id.as_deref(), device.grant_id.as_deref()), (Some("sam"), Some("grt_new")));
     let caller = Caller::Device { key: device.key.clone(), scopes: device.scopes.clone() };
-    // The owner compared its code on this Mac: that stands in for the invite token, which a new browser no longer has.
-    assert_eq!(principal(&r.hub.store, &caller), Principal::Member("sam".into()), "the owner's approval proves it");
+    assert_eq!(principal(&r.hub.store, &caller), Principal::Unproven("sam".into()), "not a member until the token");
+    let wrong = call(&r, &caller, "proveInvite", json!({"inviteId": invite, "token": "nope"})).await.unwrap_err();
+    assert!(!format!("{wrong:#}").contains("already shown"));
+    assert_eq!(principal(&r.hub.store, &caller), Principal::Unproven("sam".into()));
+    call(&r, &caller, "proveInvite", json!({"inviteId": invite, "token": token})).await.unwrap();
+    assert_eq!(principal(&r.hub.store, &caller), Principal::Member("sam".into()), "the invite's token proves it");
     let again = call(&r, &caller, "proveInvite", json!({"inviteId": invite, "token": "nope"})).await.unwrap_err();
     assert!(format!("{again:#}").contains("already shown its invite"));
     call(&r, &caller, "hello", json!({})).await.unwrap();

@@ -390,3 +390,7 @@ private final class FakePeopleHost: PeopleHost, @unchecked Sendable {
     await store.restore("sam")
     #expect(host.restored == ["sam"] && store.removed == nil && store.error == nil)
 }
+
+@Test func aSeatedMembersWaitingDeviceShowsItsCodeForTheOwnerToCompare() {
+    #expect(InviteJoin.codeLine("123456") == "Your code: 123 456. The computer's owner may ask for these digits.")
+}
