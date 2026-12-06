@@ -9,7 +9,7 @@
 use crate::runonce;
 use anyhow::{Context as _, Result, anyhow, bail};
 use kith_acp::{Outcome, RunSpec, Usage};
-use kith_kernel::engines;
+use kith_kernel::engines::{self, CodexBox};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -285,6 +285,41 @@ fn with_network(
     )
 }
 
+/// The session modes and added environment of a run (see [`with_network`]).
+type BoxedRun = (Vec<String>, Vec<(String, String)>);
+
+/// A reader's or step agent's owner run on codex (`KITH_RUN_BOX`): the same wrapper as the network profile, with a profile
+/// of the run's own, so the role, `~/.kith`, the kernel, the store and other agents stay read-only under the folders the run
+/// writes and the files that hold secrets are unreadable. `writes` are the run's folders (the first is where it starts).
+/// Only the profile's mode is asked for: an adapter that does not list it ends the run before its task, never one in a
+/// plain workspace-write mode. A kernel without the wrapper is an error, for the same reason.
+fn with_codex_box(
+    boxed: &CodexBox,
+    writes: &[String],
+    network: bool,
+    kernel: Option<&Path>,
+    config: Option<&str>,
+) -> Result<BoxedRun, String> {
+    let Some(wrapper) = kernel.map(|k| k.join("lib/codex-network")).filter(|w| w.is_file()) else {
+        return Err(
+            "no lib/codex-network in this kernel, so this codex run can't be held to its own folders; not started"
+                .to_owned(),
+        );
+    };
+    let name = CodexBox::profile_name(network);
+    let mut env = vec![
+        ("CODEX_PATH".to_owned(), wrapper.to_string_lossy().into_owned()),
+        (CodexBox::PROFILE_NAME_ENV.to_owned(), name.to_owned()),
+        (CodexBox::PROFILE_ENV.to_owned(), engines::toml_value(&boxed.profile(writes, network))),
+    ];
+    if network {
+        // The proxy feature has to come in CODEX_CONFIG, as for the network profile (see `with_network`).
+        let (_, net) = with_network("codex", false, true, kernel, Vec::new(), config);
+        env.extend(net.into_iter().filter(|(k, _)| k == "CODEX_CONFIG"));
+    }
+    Ok((vec![format!("permission-profile:{name}")], env))
+}
+
 /// The engine's own terminal session: its CLI with the run's flags, in place of this process where the system allows.
 fn interactive(engine: &str, bypass: bool) -> Result<i32> {
     let prompt_file = std::env::var("KITH_RUN_PROMPT").context("KITH_RUN_PROMPT is not set (bin/kith sets it)")?;
@@ -296,6 +331,7 @@ fn interactive(engine: &str, bypass: bool) -> Result<i32> {
         effort: std::env::var("KITH_EFFORT").unwrap_or_default(),
         bypass,
         network: run_network(std::env::var("KITH_RUN_NETWORK").ok().as_deref()),
+        codex_box: std::env::var(CodexBox::ENV).ok().and_then(|b| CodexBox::from_env(&b)),
         global_skills: std::env::var("KITH_RUN_GLOBAL_SKILLS").is_ok_and(|v| v == "1"),
     };
     let Some(tui) = engines::tui_argv(engine, &inputs) else {
@@ -373,14 +409,27 @@ pub async fn run(a: Args) -> Result<i32> {
         }
     };
     let cwd = std::env::current_dir()?.to_string_lossy().into_owned();
-    let (session_modes, env) = with_network(
-        engine.id,
-        approve,
-        run_network(std::env::var("KITH_RUN_NETWORK").ok().as_deref()),
-        crate::kernel::current_kernel().as_deref(),
-        runonce::modes(engine, approve),
-        std::env::var("CODEX_CONFIG").ok().as_deref(),
-    );
+    let network = run_network(std::env::var("KITH_RUN_NETWORK").ok().as_deref());
+    let config = std::env::var("CODEX_CONFIG").ok();
+    let kernel = crate::kernel::current_kernel();
+    let boxed = std::env::var(CodexBox::ENV).ok().and_then(|b| CodexBox::from_env(&b));
+    let (session_modes, env) = match boxed.filter(|_| engine.id == "codex" && !approve) {
+        Some(boxed) => match with_codex_box(&boxed, &dirs, network, kernel.as_deref(), config.as_deref()) {
+            Ok(x) => x,
+            Err(why) => {
+                show(&Done::of(&a.engine, Err(anyhow!(why)), None), &a.engine, a.json);
+                return Ok(1);
+            }
+        },
+        None => with_network(
+            engine.id,
+            approve,
+            network,
+            kernel.as_deref(),
+            runonce::modes(engine, approve),
+            config.as_deref(),
+        ),
+    };
     let spec = RunSpec {
         command,
         cwd,
