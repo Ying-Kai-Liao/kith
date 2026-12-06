@@ -278,7 +278,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {

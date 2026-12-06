@@ -23,6 +23,10 @@ struct YourDevicesSection: View {
     /// Whether the account is signed in; local pairing shows only Macs.
     let signedIn: Bool
     @Binding var counts: ComputerCounts
+    /// The Macs section's title: "Macs" on the Computers page, "Computers" on You.
+    var title = "Macs"
+    /// You shows only the Macs; the Computers page also lists the phones and browsers.
+    var showsPhones = true
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismissModal) private var dismissModal
@@ -42,7 +46,7 @@ struct YourDevicesSection: View {
     var body: some View {
         let selection = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers)
         VStack(alignment: .leading, spacing: 28) {
-            PageSection("Macs") {
+            PageSection(title) {
                 PageGrid {
                     ForEach(accounts.computers) { computer in
                         if let store = accounts.store(for: computer.id) {
@@ -69,7 +73,7 @@ struct YourDevicesSection: View {
                     }
                 }
             }
-            if signedIn, !devices.isEmpty {
+            if showsPhones, signedIn, !devices.isEmpty {
                 PageSection("Phones and browsers") {
                     PageGrid {
                         ForEach(devices, id: \.deviceId) { device in
@@ -79,7 +83,7 @@ struct YourDevicesSection: View {
                 }
             }
         }
-        .task(id: signedIn) { await loadDevices() }
+        .task(id: signedIn) { if showsPhones { await loadDevices() } }
         .onChange(of: macCount, initial: true) { _, _ in counts = ComputerCounts(macs: macCount, phones: signedIn ? devices.count : 0) }
         .onChange(of: devices.count) { _, n in counts = ComputerCounts(macs: macCount, phones: signedIn ? n : 0) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
