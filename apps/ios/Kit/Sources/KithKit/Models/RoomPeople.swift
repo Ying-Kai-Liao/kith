@@ -220,6 +220,12 @@ public enum RoomPeopleLogic {
         !entries.contains { $0.data.notice == "personJoined" && $0.seq < entry.seq }
     }
 
+    /// "Jasmine, you, coder, video": the people in the owner's room, the owner as "you", then the agents (`agents` is their
+    /// names already joined; empty when the room has none).
+    public static func ownerSubtitle(people: [String], agents: String) -> String {
+        (people + ["you"] + (agents.isEmpty ? [] : [agents])).joined(separator: ", ")
+    }
+
     /// The waiting notice PR C writes ("<agent> is waiting for the owner to answer a card."): the agent's name, else nil.
     public static func waitingAgent(_ entry: Entry) -> String? {
         guard entry.kind == "notice", let text = entry.data.text else { return nil }

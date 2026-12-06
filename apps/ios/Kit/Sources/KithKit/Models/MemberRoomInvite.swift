@@ -77,11 +77,12 @@ public enum RoomInviteLogic {
     /// "You asked Kai to let Ben in · waiting on Kai", for the one who asked (`mine`: the names she proposed in this room); the
     /// others in the room read "Jasmine asked Kai to let Ben in". Closed: "Kai answered · invite for Ben" (the host's line in the
     /// room says what the answer was).
-    public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = []) -> GroupNote? {
+    public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = [], me: String? = nil) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
         let invitee = pointer.data.invitee ?? "someone"
         let who = pointer.data.ownerName.flatMap { $0.isEmpty ? nil : $0 } ?? owner
-        let own = mine.contains(key(invitee))
+        // `mine` is what she proposed in this launch; her own name in the room (`members`' `you`) tells hers across launches.
+        let own = mine.contains(key(invitee)) || (me != nil && pointer.data.proposer == me)
         if pointer.data.state == "closed" {
             // The host's own line ("Kai let Ben in." / "Kai said not now to inviting Ben.") says what the answer was: then the
             // pointer has nothing to add. Without one, only what the data says (not whether it was yes or no).
