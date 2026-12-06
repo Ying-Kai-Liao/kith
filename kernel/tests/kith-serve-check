@@ -12,7 +12,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "$(dirname "${TMPDIR:-/tmp}/x")/kith-serve-check.XXXXXX") || exit 1
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-serve-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home
 mkdir -p "$HOME" "$T/repo/kernel/bin" "$T/repo/serve/host/src" "$T/stubs" "$T/target/dev-app"
