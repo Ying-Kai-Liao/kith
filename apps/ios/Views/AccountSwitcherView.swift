@@ -36,12 +36,26 @@ struct AccountSwitcherView: View {
     /// The `computers` demo shows the signed-in page without a real session.
     private var signedIn: Bool {
         #if DEBUG
-        if DemoScreens.name == "computers" { return true }
+        if DemoScreens.isComputers { return true }
         #endif
         return account.isSignedIn
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page.task {
+                #if DEBUG
+                // The scrolled shot shows Account, Switch account and Sign out, below the first screen.
+                if DemoScreens.name == "computers-bottom" {
+                    try? await Task.sleep(for: .seconds(1))
+                    proxy.scrollTo("signOut", anchor: .bottom)
+                }
+                #endif
+            }
+        }
+    }
+
+    private var page: some View {
         PageScroll {
             IdentityHeader(name: "Computers") {
                 TileIcon(systemName: "display").frame(width: 32, height: 32)
@@ -86,6 +100,7 @@ struct AccountSwitcherView: View {
                 }
                 .buttonStyle(PageRowPressStyle())
                 .disabled(account.isBusy)
+                .id("signOut")
             }
 
             if let message = account.errorMessage { PageErrorLine(message) }
@@ -122,7 +137,7 @@ struct AccountSwitcherView: View {
     /// "Signed in with Apple", from the account's sign-in provider; "Signed in" when it has none.
     private var signInTitle: String {
         #if DEBUG
-        if DemoScreens.name == "computers" { return "Signed in with Apple" }
+        if DemoScreens.isComputers { return "Signed in with Apple" }
         #endif
         return account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
     }

@@ -47,7 +47,9 @@ public enum DemoScreens {
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "computers" }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || isComputers }
+    /// The Computers page demo and its scrolled variant.
+    public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }

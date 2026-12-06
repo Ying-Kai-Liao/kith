@@ -132,7 +132,7 @@ struct YourDevicesSection: View {
     /// The account's devices without the revoked ones; a failing read leaves the section out rather than showing an error.
     private func loadDevices() async {
         #if DEBUG
-        if DemoScreens.name == "computers" { devices = Self.demoDevices; return }
+        if DemoScreens.isComputers { devices = Self.demoDevices; return }
         #endif
         guard signedIn, let cloud = app.cloud else { devices = []; return }
         if let list = try? await cloud.devices() { devices = list.filter { $0.revoked != true } }
@@ -153,7 +153,7 @@ struct YourDevicesSection: View {
     private func deviceLine(_ device: CloudDevice) -> String {
         var mine = (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
         #if DEBUG
-        if DemoScreens.name == "computers" { mine = device.deviceId == "d1" }
+        if DemoScreens.isComputers { mine = device.deviceId == "d1" }
         #endif
         if mine { return "This iPhone · Now" }
         return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? "Signed in"
@@ -283,7 +283,7 @@ struct ComputerRow: View {
     @Environment(AccountStore.self) private var accounts
 
     var body: some View {
-        PageRow(title: store.hostName, subtitle: subtitle, trailing: open == nil ? .none : .chevron, warning: problem, open: open) {
+        PageRow(title: store.hostName, subtitle: subtitle, trailing: open == nil ? .none : .chevron, warning: isWarning, open: open) {
             TileIcon(systemName: "display")
         }
         .contextActions { menu?() ?? [] }
@@ -291,6 +291,13 @@ struct ComputerRow: View {
 
     private var problem: Bool {
         ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil) != nil
+    }
+
+    /// Offline is not a fault, so it stays grey; only a Mac that cannot be reached or signed in is a warning.
+    private var isWarning: Bool {
+        guard let kind = ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil)?.kind else { return false }
+        if case .offline = kind { return false }
+        return true
     }
 
     /// "Online · 6 agents", or why the Mac is out of reach; a member says so, and a hidden Mac says it too.
