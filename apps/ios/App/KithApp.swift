@@ -117,6 +117,8 @@ private struct DebugHooks: ViewModifier {
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
     @State private var personScreen: String?
+    /// The share sheet over Ben's chat (`people-share-sheet`).
+    @State private var peopleShareSheet = false
     /// The You page demo shots (`you`, `usage`, `routines`): YouView opens the page itself.
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
@@ -172,9 +174,18 @@ private struct DebugHooks: ViewModifier {
                             created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
             }
         }
+        .kithSheet(isPresented: $peopleShareSheet) {
+            if let chats = app.personChats {
+                ShareWithPersonSheet(store: chats, contactId: DemoScreens.peopleShareContactId, agents: chats.shareable)
+            }
+        }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                if screen == "people-share-person" {
+                    DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
+                } else {
+                    DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                }
             }
         }
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
@@ -286,7 +297,13 @@ private struct DebugHooks: ViewModifier {
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
-                case "person", "person-paused": personScreen = screen
+                case "person", "person-paused", "people-share-person": personScreen = screen
+                case "people-share-sheet", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
+                    app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
+                    if screen == "people-share-sheet" {
+                        try? await Task.sleep(for: .seconds(1))
+                        peopleShareSheet = true
+                    }
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
@@ -407,6 +424,7 @@ final class AppStore {
             (accounts, cloud) = (AccountStore.demo(storage: storage), nil)
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
+            if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
             return
         }
         #endif

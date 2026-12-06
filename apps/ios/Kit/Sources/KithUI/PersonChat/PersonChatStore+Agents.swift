@@ -7,6 +7,15 @@ public protocol PersonChatHost: Sendable {
     func agents(contactId: String) async throws -> [HostContract.PersonChatAgent]
     func setLevel(contactId: String, agent: String, level: String) async throws -> [HostContract.PersonChatAgent]
     func remove(contactId: String, agent: String) async throws -> [HostContract.PersonChatAgent]
+    /// Shares agents with a person: the Mac makes the card and sends it. The same `requestId` is the same card.
+    func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult
+}
+
+extension PersonChatHost {
+    /// A host that can't share (an older one, or a test fake that doesn't care).
+    public func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult {
+        throw HostError.http(404, "Update Kith on your Mac to share agents.")
+    }
 }
 
 extension HostClient: PersonChatHost {
@@ -24,6 +33,10 @@ extension HostClient: PersonChatHost {
 
     public func remove(contactId: String, agent: String) async throws -> [HostContract.PersonChatAgent] {
         try await personChatAgentRemove(contactId: contactId, agent: agent)
+    }
+
+    public func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult {
+        try await call(.shareAgent, HostContract.ShareAgentParams(userId: userId, agents: agents, requestId: requestId), timeout: 60)
     }
 }
 

@@ -71,6 +71,15 @@ public final class PersonChatStore {
     /// What the computer last said about the agents of each chat: agent id to its row.
     public internal(set) var agents: [String: [String: HostContract.PersonChatAgent]] = [:]
     var levelCalls: Set<String> = []
+    /// A new id for a share: its `requestId` makes every retry the same share. Tests fix it.
+    var newRequestId: @Sendable () -> String = { UUID().uuidString }
+    /// Shares being sent now, by request id, so a double tap or a reconnect doesn't send one twice at once.
+    var shareSending: Set<String> = []
+    /// Finds the computer that can share into a contact's chat, for sends that don't come from its own screen (the outbox
+    /// retry). Nil result: no computer reachable now.
+    public var shareHost: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
+    /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.
+    public var shareable: [PersonChatAgentChoice] = []
 
     public init(cloud: any PersonChatCloud, sealer: any PersonChatSealer, disk: any PersonChatDisk,
                 now: @escaping @Sendable () -> Date = { .now },
@@ -145,6 +154,7 @@ public final class PersonChatStore {
         await loadContacts()
         await collect()
         await resendWaiting()
+        await flushShareOutbox()
     }
 
     public func loadContacts() async {
@@ -223,6 +233,8 @@ public final class PersonChatStore {
         let directory = contact(item.contactId)?.directory ?? state(item.contactId).directory
         let mine = item.senderUserId == sealer.userId
         if let body = try? sealer.open(item, directory: directory) {
+            // A sharing event is a card line when it is believed; otherwise its text shows like any message.
+            if let event = body.share, ShareCardTrust.isCardEvent(event.event), noteShare(event, item: item, mine: mine, directory: directory) { return }
             let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
             if seen.kind == .contactAdded && mine {
                 // This account's own line about adding someone, back from the queue: the adder sees no "added you".
