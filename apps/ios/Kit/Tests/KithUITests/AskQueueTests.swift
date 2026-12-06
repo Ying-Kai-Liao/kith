@@ -79,3 +79,12 @@ private func computer(_ id: String = "mac", asks: [Entry], isOwner: Bool = true)
     #expect(AskQueue.outcome(cards[0], option: nil) == AskQueue.closedElsewhere)
     #expect(AskQueue.outcome(cards[1], option: "saved") == "Saved \u{00B7} Cloudflare key")
 }
+
+@Test func anEscapeCardFoldsToTheHostsShortBarTitle() throws {
+    let escape = ask("e", at: 2000) { $0.title = "video asks for your Music folder for Ben's reel"; $0.barTitle = "Music folder for Ben" }
+    let cards = AskQueue.cards(computers: [try computer(asks: [escape])])
+    #expect(AskQueue.subtitle(cards) == "Music folder for Ben")
+    // An older host sends none: the title it has.
+    let older = AskQueue.cards(computers: [try computer(asks: [ask("o", at: 2000) { $0.title = "ls -la" }])])
+    #expect(AskQueue.subtitle(older) == "ls -la")
+}

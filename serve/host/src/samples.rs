@@ -124,8 +124,8 @@ fn cards(chat: &str) -> Vec<(EntryKind, Value)> {
     let escape = json!({
         "title": format!("{AGENT} asks to reach api.github.com for Sam's pull request check"), "toolKind": "other", "command": null,
         "detail": format!(
-            "connect to api.github.com\n\nWhy: Check the open pull requests Sam asked about.\n\nFor this task: every run of this \
-             conversation for 24 hours, unless you end it sooner. Always: every run of {AGENT} for this person, until you take it away."
+            "connect to api.github.com\n\nWhy: Check the open pull requests Sam asked about.\n\nFor this task: {AGENT} can reach \
+             api.github.com for Sam's pull request check, up to 24 hours. Always for Sam: whenever Sam asks {AGENT}, until you take it away."
         ),
         "diffs": [], "cwd": null,
         "options": [
@@ -134,7 +134,7 @@ fn cards(chat: &str) -> Vec<(EntryKind, Value)> {
             {"optionId": "deny", "name": "Not now", "kind": "reject_once"},
         ],
         "status": "pending", "selected": null, "approver": "owner", "agent": AGENT, "source": "run",
-        "person": "sample-person", "personName": "Sam",
+        "barTitle": "api.github.com for Sam", "person": "sample-person", "personName": "Sam",
     });
     // The Claude adapter's exit-plan request in an owner run, as `agent::bot::updates` passes it through.
     let plan = json!({
