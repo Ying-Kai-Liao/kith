@@ -697,12 +697,16 @@ fn sync_verb(ctx: &Ctx, env: &Env, rest: &[&str]) -> Out {
     }
 }
 
-/// The agents a sync names. A run (`KITH_AGENT`) syncs only its own role, as every other verb does; the host's tick and
-/// `kith-pkg` (the package tool, which runs this without `KITH_AGENT`) and a terminal name any, or `--all`.
+/// The agents a sync names. A run (`KITH_AGENT`) syncs only its own role, as every other verb does, or, for an agent
+/// whose committed capabilities.yaml declares `edits_agents` (builder, the same rule as `--agent` on apply), the one it
+/// names; the host's tick and `kith-pkg` (the package tool, which runs this without `KITH_AGENT`) and a terminal name
+/// any, or `--all`.
 fn sync_agents(ctx: &Ctx, env: &Env, a: &Args) -> Res<Vec<String>> {
     let named = a.get("agent");
     if let Some(own) = env.get("KITH_AGENT") {
-        if a.on("all") || named.is_some_and(|n| n != own) {
+        let may_name =
+            named.is_none_or(|n| n == own || Role::open(ctx, own).is_ok_and(|r| r.edits_agents()));
+        if a.on("all") || !may_name {
             return Err(format!(
                 "{own}'s run syncs only {own}'s own role, not {}",
                 if a.on("all") {
@@ -712,7 +716,7 @@ fn sync_agents(ctx: &Ctx, env: &Env, a: &Args) -> Res<Vec<String>> {
                 }
             ));
         }
-        return Ok(vec![own.to_owned()]);
+        return Ok(vec![named.unwrap_or(own).to_owned()]);
     }
     match (a.on("all"), named) {
         (true, _) => Ok(crate::pkg::installed(ctx).into_keys().collect()),

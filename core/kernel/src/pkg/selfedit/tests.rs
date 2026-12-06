@@ -1398,7 +1398,7 @@ fn the_tick_skips_a_role_whose_lock_is_held_and_by_hand_says_the_card_is_open() 
     // the tick's rows carry the card, opened and paused alike: the host builds its owner item from them
     for outcome in ["carded", "paused"] {
         let out = self_cmd(&ctx, &Env::with(&[]), &["sync", "--all", "--json"]);
-        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["agents"][0]["outcome"], outcome);
         let card = &v["agents"][0]["card"];
         assert_eq!(card["paths"], serde_json::json!(["notes.txt"]));
@@ -1562,4 +1562,34 @@ fn sync_from_takes_only_a_remote_the_role_has_and_a_run_syncs_only_its_own_role(
     let out = self_cmd(&ctx, &run, &["sync", "--agent", "echo", "--json"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
+}
+
+#[test]
+fn a_run_declaring_edits_agents_syncs_the_agent_it_names_and_any_other_run_is_refused() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    add_agent(&ctx, "builder", "edits_agents: true\n");
+    add_agent(&ctx, "plain", "reads_others: false\n");
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    // an agent that doesn't declare it is held to its own role, as the other verbs are
+    let out = self_cmd(
+        &ctx,
+        &run_of("plain", "ask-p"),
+        &["sync", "--agent", "echo", "--json"],
+    );
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("syncs only plain's own role"),
+        "{}",
+        out.stderr
+    );
+    assert_ne!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
+    // builder's run syncs echo's role, but never all of them
+    let builder = run_of("builder", "ask-b");
+    let out = self_cmd(&ctx, &builder, &["sync", "--agent", "echo", "--json"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
+    let out = self_cmd(&ctx, &builder, &["sync", "--all"]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("all of them"), "{}", out.stderr);
 }
