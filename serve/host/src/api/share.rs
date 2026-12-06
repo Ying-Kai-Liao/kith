@@ -223,6 +223,11 @@ fn removed_by_owner(name: &str) -> anyhow::Error {
     user_error(format!("You removed {name}. Undo to share again."))
 }
 
+/// Test hook: runs after the forget, where a background pull could move the contact.
+#[cfg(test)]
+#[allow(clippy::type_complexity, reason = "a test hook")]
+pub(super) static AFTER_FORGET: std::sync::Mutex<Option<Box<dyn Fn(&Hub) + Send>>> = std::sync::Mutex::new(None);
+
 /// `shareAgent {userId, agents: [{agent, level}], requestId, name?}` -> `{personId, card, sent}`.
 pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let (user, request_id) = (str_arg(b, "userId")?, str_arg(b, "requestId")?);
@@ -257,12 +262,21 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
         .map_err(|e| user_error(format!("This computer couldn't check your contact with the Kith cloud: {e:#}")))?;
     let bin = auth_bin().await?;
     let _w = AUTH_WRITES.lock().await;
-    // The base may have moved since the pull wrote the contacts: whoever is of an earlier start goes first, so a grant
-    // never lands on them (model B7).
+    // The contact as it stands now: the whole share happens in the start seen here. The base may have moved since the
+    // pull wrote the contacts (a background pull takes no lock), so whoever is of an earlier start goes first, so a grant
+    // never lands on them (model B7); if it moves again meanwhile the share is refused, not made in another start.
+    let seen = hub.store.contact_of_user(user).filter(|c| c.live);
     crate::remote::forget::forget_stale_held(hub, &bin).await?;
-    let contact = hub.store.contact_of_user(user).filter(|c| c.live).ok_or_else(|| {
+    #[cfg(test)]
+    if let Some(hook) = AFTER_FORGET.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+        hook(hub);
+    }
+    let contact = seen.ok_or_else(|| {
         user_error("That person isn't in your people (any more), so nothing was shared. Add them first.".into())
     })?;
+    if hub.store.contact_of_user(user).is_none_or(|c| !c.live || c.base != contact.base) {
+        return Err(user_error("Try again in a moment: this computer is catching up with the Kith cloud.".into()));
+    }
     // The owner's own revocation row stands: sharing is refused, and lifting it is its own act (`unrevokePerson`).
     let bound_person = hub.store.membership_of_user(user).map(|m| m.person_id);
     let pending = hub.store.person_for_user(user);

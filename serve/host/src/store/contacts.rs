@@ -123,6 +123,9 @@ impl Store {
         Some(found)
     }
 
+    /// (A `live = false` answer is taken as the owner's end even when it is an `alreadyEnded` the other side made: harmless,
+    /// the cloud refuses that undo, and the next pull writes the real ender.)
+    ///
     /// What the cloud said a change left the contact as (its answer to a pause, resume, remove or undo), so the next
     /// request of this Mac names the generation it now stands at without waiting for a pull. A later pull overwrites it.
     pub fn note_contact_answer(&self, user_id: &str, epoch: Option<i64>, live: Option<bool>, pgen: Option<i64>) {

@@ -531,3 +531,21 @@ async fn a_share_forgets_the_earlier_start_under_its_own_lock_before_it_picks_a_
     let again = share(&r, "req-2", house_ask()).await;
     assert_ne!(again["personId"], old.as_str());
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_base_that_moves_after_the_forget_refuses_the_share_instead_of_losing_it() {
+    let (r, phone) = with_sam().await;
+    let moved = state(&r, &phone, true, 2, &[]);
+    *super::share::AFTER_FORGET.lock().unwrap() = Some(Box::new(move |hub| {
+        hub.store
+            .put_contacts(
+                &serde_json::from_value::<Vec<kith_wire::cloud::HostContact>>(moved["contacts"].clone()).unwrap(),
+            )
+            .unwrap();
+    }));
+    let e = call(&r, "shareAgent", share_args("req-1", house_ask())).await.unwrap_err();
+    *super::share::AFTER_FORGET.lock().unwrap() = None;
+    assert!(format!("{e:#}").contains("Try again in a moment"), "{e:#}");
+    assert!(r.hub.store.people().unwrap().is_empty() && sends(&r) == 0, "nothing was granted or sent");
+}
