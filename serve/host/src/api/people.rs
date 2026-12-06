@@ -341,6 +341,8 @@ async fn make_invite(
         expires_at: invite.expires_at,
         preview,
         addr_hash: address.map(invite_address::hash),
+        for_user: None,
+        made_base: None,
     };
     if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &body).await {
         return Err(e.context("The Kith cloud didn't take the invite, so none was made"));

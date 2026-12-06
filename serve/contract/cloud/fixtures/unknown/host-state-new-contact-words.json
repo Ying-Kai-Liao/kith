@@ -1,0 +1,28 @@
+{
+  "type": "HostState",
+  "body": {
+    "grants": [],
+    "requests": [],
+    "contacts": [
+      {
+        "userId": "user_3def",
+        "contactId": "ct_CCCCCCCCCCCCCCCCCCCCCC",
+        "epoch": 2,
+        "base": 2,
+        "live": false,
+        "endedBy": "owner:user_2abc",
+        "ender": "robot",
+        "mine": true
+      }
+    ],
+    "memberships": [
+      {
+        "membershipId": "mem_1",
+        "userId": "user_3def",
+        "inviteId": "inv_1",
+        "email": null,
+        "name": "Sam"
+      }
+    ]
+  }
+}

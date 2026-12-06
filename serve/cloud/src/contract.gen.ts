@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889'
+export const CONTRACT_SHA256 = '563666930deb7a1a31f0dc7544391ce9c9ce53f5fb29d01b4aab0545c2308a0b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -53,6 +53,24 @@ export const ContactEndedByValues = ['me', 'them', 'system'] as const
 export type ContactEndedBy = (typeof ContactEndedByValues)[number]
 /** How a consumer reads a ContactEndedBy word: one this version doesn't know is 'system'. */
 export const decodeContactEndedBy = (raw: unknown): ContactEndedBy => known(ContactEndedByValues, raw, 'system')
+
+/** How a contact was made: invite (an /i/ invite accepted), scan (the adder scanned the code's QR) or link (the adder opened the code's link). A Contact row from before codes has no via: read it as invite. One this version doesn't know reads as invite, the one that implies nothing new. */
+export const ContactViaValues = ['invite', 'scan', 'link'] as const
+export type ContactVia = (typeof ContactViaValues)[number]
+/** How a consumer reads a ContactVia word: one this version doesn't know is 'invite'. */
+export const decodeContactVia = (raw: unknown): ContactVia => known(ContactViaValues, raw, 'invite')
+
+/** What the adder says of how they got the code, in the add body: scan (in person: adds both sides at once) or link (the adder confirmed a pasted or opened link). It only picks the words of the other side's notice; the cloud can't tell them apart. One this version doesn't know reads as link (the one that asks first). */
+export const ContactAddViaValues = ['scan', 'link'] as const
+export type ContactAddVia = (typeof ContactAddViaValues)[number]
+/** How a consumer reads a ContactAddVia word: one this version doesn't know is 'link'. */
+export const decodeContactAddVia = (raw: unknown): ContactAddVia => known(ContactAddViaValues, raw, 'link')
+
+/** On a computer's HostContact: who ended the pair's contact, as the computer's owner sees it: owner (the owner's own account), other (the other account) or system (an account was deleted). Null while live. Undo is the owner's only when the ender is owner. A value this version doesn't know reads as other, so an app never offers an Undo the owner can't do. */
+export const ContactEnderValues = ['owner', 'other', 'system'] as const
+export type ContactEnder = (typeof ContactEnderValues)[number]
+/** How a consumer reads a ContactEnder word: one this version doesn't know is 'other'. */
+export const decodeContactEnder = (raw: unknown): ContactEnder => known(ContactEnderValues, raw, 'other')
 
 /** What a host's person revoke does to the person's contact: pause cuts the agents lent and keeps the chat, remove ends the contact too. A missing or unknown mode is pause (the least change). */
 export const PersonRevokeModeValues = ['pause', 'remove'] as const
@@ -289,6 +307,7 @@ export interface Membership {
   userId: string
   inviteId: string
   email?: string | null
+  name?: string | null
 }
 
 /** An active bot device of this computer. */
@@ -314,7 +333,7 @@ export interface HostState {
   contacts?: HostContact[] | null
 }
 
-/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it. */
+/** The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner made the contact (invited or added the other account) and absent from a cloud that predates it: a host then takes it as true; it stays for old hosts, which only end a contact they made. ender says who ended it (null while live; absent from a cloud that predates codes, a host then reads it from endedBy). base is the contact's fresh start: a re-live after an end raises it, and a person made at an older base is forgotten whole. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it. */
 export interface HostContact {
   userId: string
   contactId: string
@@ -323,6 +342,7 @@ export interface HostContact {
   live: boolean
   pgen?: number | null
   endedBy?: string | null
+  ender?: ContactEnder | null
   mine?: boolean | null
   directory?: ContactDirectory | null
 }
@@ -399,13 +419,15 @@ export interface Decided {
   grantId?: string | null
 }
 
-/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it. */
+/** preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. forUser (optional) binds the invite to one account, madeBase (optional) to that pair's contact base when it was made: acceptInvite then refuses another account (inviteBound), an ended contact (contactEnded) and a contact whose base has moved on (inviteStale). An invite with neither is a bearer invite, as before. Bound invites may last longer than unbound ones (the cloud's cap). Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it. */
 export interface CreateInvite {
   inviteId: string
   tokenHash: string
   expiresAt: number
   preview?: InviteSealed | null
   addrHash?: string | null
+  forUser?: string | null
+  madeBase?: number | null
 }
 
 /** An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link. */
@@ -499,6 +521,28 @@ export interface Contact {
   endedBy?: ContactEndedBy | null
   endedAt?: number | null
   directory?: ContactDirectory | null
+  via?: ContactVia | null
+  enderUserId?: string | null
+  mayUndo?: boolean | null
+}
+
+/** The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing). */
+export interface MyCode {
+  code: string
+  link: string
+}
+
+/** Who a code belongs to, for the adder's confirm card: name and id only, never an email. */
+export interface CodeOwner {
+  userId: string
+  name?: string | null
+}
+
+/** Adds the code's owner as a contact. via is the adder's say-so (scan or link). epoch is only for re-adding a pair the caller ended: it names the ended epoch the caller saw, so a late copy of an older add changes nothing; without it (or naming an older one) an ended pair stays ended. Pair none: a live contact is made (epoch 1, base 1, the adder is who made it). Pair live: nothing changes, the contact is returned. An ended pair the caller did not end, an unknown, reset or own code: one 404 notFound, so removal sticks and the answer is no oracle. A re-live is a fresh start (epoch+1, base = the new epoch) that grants nothing back. */
+export interface AddContact {
+  code: string
+  via: ContactAddVia
+  epoch?: number | null
 }
 
 export interface ContactList {
@@ -654,6 +698,9 @@ export interface Types {
   DirectoryComputer: DirectoryComputer
   ContactDirectory: ContactDirectory
   Contact: Contact
+  MyCode: MyCode
+  CodeOwner: CodeOwner
+  AddContact: AddContact
   ContactList: ContactList
   PcRecipient: PcRecipient
   PcSend: PcSend
@@ -732,6 +779,10 @@ export const ROUTES = {
   hostRevokeMembership: { method: 'POST', path: 'v1/host/memberships/{membershipId}/revoke', pattern: /^\/v1\/host\/memberships\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
   hostRevokePerson: { method: 'POST', path: 'v1/host/people/revoke', pattern: /^\/v1\/host\/people\/revoke$/, kind: 'json', request: 'PersonRevoke', response: 'PersonRevoked' },
   hostUnrevokePerson: { method: 'POST', path: 'v1/host/people/unrevoke', pattern: /^\/v1\/host\/people\/unrevoke$/, kind: 'json', request: 'PersonRevoke', response: 'PersonRevoked' },
+  getMyCode: { method: 'GET', path: 'v1/me/code', pattern: /^\/v1\/me\/code$/, kind: 'json', response: 'MyCode' },
+  resetMyCode: { method: 'POST', path: 'v1/me/code/reset', pattern: /^\/v1\/me\/code\/reset$/, kind: 'json', response: 'MyCode' },
+  lookupCode: { method: 'GET', path: 'v1/codes/{code}', pattern: /^\/v1\/codes\/([A-Za-z0-9_-]{1,64})$/, kind: 'json', response: 'CodeOwner' },
+  addContact: { method: 'POST', path: 'v1/contacts/add', pattern: /^\/v1\/contacts\/add$/, kind: 'json', request: 'AddContact', response: 'Contact' },
   listContacts: { method: 'GET', path: 'v1/contacts', pattern: /^\/v1\/contacts$/, kind: 'json', response: 'ContactList' },
   sendPersonChat: { method: 'POST', path: 'v1/contacts/{contactId}/messages', pattern: /^\/v1\/contacts\/([A-Za-z0-9_-]{1,64})\/messages$/, kind: 'json', request: 'PcSend', response: 'PcSent' },
   pcInbox: { method: 'GET', path: 'v1/pc/inbox', pattern: /^\/v1\/pc\/inbox$/, kind: 'json', response: 'PcInbox' },
@@ -806,6 +857,10 @@ export interface Responses {
   hostRevokeMembership: OkAnswer
   hostRevokePerson: PersonRevoked
   hostUnrevokePerson: PersonRevoked
+  getMyCode: MyCode
+  resetMyCode: MyCode
+  lookupCode: CodeOwner
+  addContact: Contact
   listContacts: ContactList
   sendPersonChat: PcSent
   pcInbox: PcInbox
@@ -844,6 +899,7 @@ export interface Requests {
   hostCreateInvite: CreateInvite
   hostRevokePerson: PersonRevoke
   hostUnrevokePerson: PersonRevoke
+  addContact: AddContact
   sendPersonChat: PcSend
   pcAck: PcAck
   endContact: ContactEpoch
@@ -897,6 +953,10 @@ export const paths = {
   hostRevokeMembership: (membershipId: string) => `v1/host/memberships/${membershipId}/revoke`,
   hostRevokePerson: () => `v1/host/people/revoke`,
   hostUnrevokePerson: () => `v1/host/people/unrevoke`,
+  getMyCode: () => `v1/me/code`,
+  resetMyCode: () => `v1/me/code/reset`,
+  lookupCode: (code: string) => `v1/codes/${code}`,
+  addContact: () => `v1/contacts/add`,
   listContacts: () => `v1/contacts`,
   sendPersonChat: (contactId: string) => `v1/contacts/${contactId}/messages`,
   pcInbox: () => `v1/pc/inbox`,
@@ -930,7 +990,7 @@ export const paths = {
   securityPage: () => `security`,
 }
 
-/** The code in an error answer, {error:{code,message},requestId}, and its HTTP status. unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only. */
+/** The code in an error answer, {error:{code,message},requestId}, and its HTTP status. acceptInvite of an invite made for one account (CreateInvite.forUser) answers inviteBound for another account, inviteStale when the pair's contact base moved on since the invite was made, and contactEnded while the pair's contact is ended (whoever ended it). unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only. */
 export const ERROR_STATUS = {
   badRequest: 400,
   badDeliveryId: 400,
@@ -948,6 +1008,9 @@ export const ERROR_STATUS = {
   removed: 409,
   tooMany: 409,
   inviteUsed: 409,
+  inviteBound: 403,
+  inviteStale: 410,
+  contactEnded: 409,
   paused: 409,
   claimExpired: 410,
   requestExpired: 410,
@@ -986,6 +1049,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcSendStatus: { values: PcSendStatusValues, unknown: 'unknown' },
     ContactRole: { values: ContactRoleValues, unknown: 'invitee' },
     ContactEndedBy: { values: ContactEndedByValues, unknown: 'system' },
+    ContactVia: { values: ContactViaValues, unknown: 'invite' },
+    ContactAddVia: { values: ContactAddViaValues, unknown: 'link' },
+    ContactEnder: { values: ContactEnderValues, unknown: 'other' },
     PersonRevokeMode: { values: PersonRevokeModeValues, unknown: 'pause' },
     InviteState: { values: InviteStateValues, unknown: 'unknown' },
     InvitePreviewKind: { values: InvitePreviewKindValues, unknown: 'unknown' },
@@ -1021,10 +1087,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Owner: { fields: { userId: 'string', email: 'string?' } },
     HostGrant: { fields: { grantId: 'string', deviceKey: 'string', deviceName: 'string?', platform: 'string?', scopes: '[string]?', userId: 'string?' } },
     HostAccessRequest: { fields: { requestId: 'string', userId: 'string?', deviceKey: 'string', deviceName: 'string', platform: 'string', email: 'string?', commit: 'string', hostNonce: 'string?', deviceNonce: 'string?', createdAt: 'int', expiresAt: 'int' }, mayOmit: ['hostNonce', 'deviceNonce'] },
-    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?' } },
+    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' } },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
     HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
-    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', mine: 'bool?', directory: 'ContactDirectory?' } },
+    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' } },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
     CreatePeerRequest: { fields: { computerId: 'string', deviceKey: 'string', commit: 'string' } },
@@ -1036,7 +1102,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     HostNonce: { fields: { nonce: 'string' } },
     HostDecision: { fields: { decision: 'Decision' } },
     Decided: { fields: { status: 'AccessState', grantId: 'string?' }, mayOmit: ['grantId'] },
-    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?', addrHash: 'string?' } },
+    CreateInvite: { fields: { inviteId: 'string', tokenHash: 'string', expiresAt: 'int', preview: 'InviteSealed?', addrHash: 'string?', forUser: 'string?', madeBase: 'int?' } },
     InviteSealed: { fields: { nonce: 'string', ct: 'string' } },
     InvitePreviewContent: { fields: { v: 'int', ownerName: 'string', computerName: 'string', note: 'string?', expiresAt: 'int', items: '[InvitePreviewLine]' } },
     InvitePreviewLine: { fields: { kind: 'InvitePreviewKind', name: 'string', level: 'InvitePreviewLevel?', line: 'string' } },
@@ -1047,7 +1113,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DirectoryDevice: { fields: { userId: 'string', key: 'string', boxKey: 'string', boxSig: 'string', platform: 'string', name: 'string', addedAt: 'int' } },
     DirectoryComputer: { fields: { userId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string' } },
     ContactDirectory: { fields: { devices: '[DirectoryDevice]', computers: '[DirectoryComputer]' } },
-    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?' }, mayOmit: ['directory'] },
+    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory'] },
+    MyCode: { fields: { code: 'string', link: 'string' } },
+    CodeOwner: { fields: { userId: 'string', name: 'string?' } },
+    AddContact: { fields: { code: 'string', via: 'ContactAddVia', epoch: 'int?' } },
     ContactList: { fields: { contacts: '[Contact]' } },
     PcRecipient: { fields: { key: 'string', epk: 'string', wrap: 'string' } },
     PcSend: { fields: { msgId: 'string', epoch: 'int', ct: 'string', sig: 'string', recipients: '[PcRecipient]' } },

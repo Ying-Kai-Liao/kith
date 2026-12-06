@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79";
+pub const CONTRACT_SHA256: &str = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -121,6 +121,61 @@ impl Permission {
             Self::Plan => "plan",
             Self::Auto => "auto",
             Self::BypassPermissions => "bypassPermissions",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What a share gives: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ShareLevel {
+    #[serde(rename = "work")]
+    Work,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "ask", other)]
+    Ask,
+}
+
+impl ShareLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Work => "work",
+        }
+    }
+}
+
+/// The event of a person-chat system line about sharing (ShareSystemEvent), in the sealed body's system slot next to agentJoined. agentShared (the owner's Mac shares agents with the other account), shareOpened (the other side opened it), shareChanged (levels changed), shareStopped (sharing stopped), shareReopen (the other side asks the Mac to send agentShared again), contactAdded (the other account added this one by code). An app that reads one it doesn't know shows the message's text and nothing else.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ShareEvent {
+    #[serde(rename = "agentShared")]
+    AgentShared,
+    #[serde(rename = "shareOpened")]
+    ShareOpened,
+    #[serde(rename = "shareChanged")]
+    ShareChanged,
+    #[serde(rename = "shareStopped")]
+    ShareStopped,
+    #[serde(rename = "shareReopen")]
+    ShareReopen,
+    #[serde(rename = "contactAdded")]
+    ContactAdded,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl ShareEvent {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AgentShared => "agentShared",
+            Self::ShareOpened => "shareOpened",
+            Self::ShareChanged => "shareChanged",
+            Self::ShareStopped => "shareStopped",
+            Self::ShareReopen => "shareReopen",
+            Self::ContactAdded => "contactAdded",
             Self::Unknown => "unknown",
         }
     }
@@ -1989,6 +2044,56 @@ pub struct PersonChatSystem {
     pub of_user: String,
 }
 
+/// One agent of a share card. line is the agent package's own one-line description (as the invite preview carries); never folders, paths or other people.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareEventAgent {
+    pub agent: String,
+    pub name: String,
+    pub level: ShareLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+}
+
+/// The sealed body's `system` object of a sharing line (design 2026-12-06-people-share 4.1, 4.2, 2.3); the body's `text` is the fallback for an app that doesn't know the event. PersonChatSystem above is the agentJoined shape; these events ride the same slot and are told apart by `event`. A flat union: ofUser is believed only when it is the sealing sender's account. agentShared (from the owner's Mac, sender computer:<computerId>): card (sc_ and 22 characters of sha256(requestId)), agents, computerId; inviteId, token and expiresAt only while the person has no live binding on that Mac (null otherwise: a share to someone already in carries a grant and the card only). shareChanged and shareStopped (from the Mac): card, agents. shareOpened (from the other account's app, after startChat): card. shareReopen (from the other account's app, a device with no token or an expired invite): card; the Mac re-sends agentShared for the same card only while the contact is live in its view, the person's grants stand, the requester is the invite's account and its base is current, at most once a minute. contactAdded (from the adder's app, ofUser the adder): via only, the adder's say-so (scan, link) that picks the words; no card. Fields an event does not use are absent.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareSystemEvent {
+    pub event: ShareEvent,
+    pub of_user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<ShareEventAgent>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+/// One agent of a share and the level it is shared at.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareAgentItem {
+    pub agent: String,
+    pub level: ShareLevel,
+}
+
+/// What a share did: the person that holds it, the card id (sc_ and 22 characters of sha256(requestId): the same for a retry), and whether the card is already in the chat (false when it waits, e.g. the cloud is unreachable; a retry with the same requestId sends it once).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareAgentResult {
+    pub person_id: String,
+    pub card: String,
+    pub sent: bool,
+}
+
 /// An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2088,7 +2193,7 @@ pub struct PersonDevice {
     pub connected: bool,
 }
 
-/// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
+/// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedPerson {
@@ -2874,6 +2979,15 @@ pub struct PersonChatReadParams {
     pub through: i64,
 }
 
+/// What `shareAgent` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareAgentParams {
+    pub user_id: String,
+    pub agents: Vec<ShareAgentItem>,
+    pub request_id: String,
+}
+
 /// What `people` takes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct PeopleParams {}
@@ -2986,7 +3100,7 @@ pub mod method {
     pub const PEER_STOP: &str = "peerStop";
     /// Mac link: a `--to` follow-up to the ask the paired computer sent under `key`, as a turn of its session. The same words are one message.
     pub const PEER_TO: &str = "peerTo";
-    /// Makes an invite for a new person (`name`) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
+    /// Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
     pub const CREATE_INVITE: &str = "createInvite";
     /// Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).
     pub const ADD_ROOM_PERSON: &str = "addRoomPerson";
@@ -3052,12 +3166,14 @@ pub mod method {
     pub const PERSON_CHAT_AGENT_REMOVE: &str = "personChatAgentRemove";
     /// Marks the chat read through a message's sentAt. It only moves forward.
     pub const PERSON_CHAT_READ: &str = "personChatRead";
+    /// Shares agents with a contact: grants each at its level (ask or work), gives the person's chat the card (agentShared, ShareSystemEvent) and, while the person has no live binding on this computer, makes or reuses an invite bound to the contact's account and current fresh start, whose token travels only in the sealed card. Needs a live contact (a contact grants nothing by itself). The person is the one bound to userId, else a pending one for that account, else a new one named from the contact. requestId makes every retry the same share, card and message (a duplicate is not an error). Owner only: it grants this computer's agents and makes invites, which is the owner's alone, so it is on no member, bot or unproven list and an invited person's device is refused.
+    pub const SHARE_AGENT: &str = "shareAgent";
     /// The invited people on this computer with what each holds, their devices and, since person chats, where their chat contact stands (`contact`: live, epoch, pgen, paused, removed). revokePerson takes a mode, `pause` (the default: the agents are cut, the chat stays) or `remove` (the contact ends too); unrevokePerson resumes a paused person or undoes a removal, whichever `contact` says.
     pub const PEOPLE: &str = "people";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::PEOPLE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE];
@@ -3081,6 +3197,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "BotKind", values: &["agent", "group"], unknown: "agent" },
         crate::check::EnumSchema { name: "BotStatus", values: &["idle", "working", "needsInput", "error"], unknown: "idle" },
         crate::check::EnumSchema { name: "Permission", values: &["default", "acceptEdits", "plan", "auto", "bypassPermissions"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "ShareLevel", values: &["ask", "work"], unknown: "ask" },
+        crate::check::EnumSchema { name: "ShareEvent", values: &["agentShared", "shareOpened", "shareChanged", "shareStopped", "shareReopen", "contactAdded"], unknown: "unknown" },
         crate::check::EnumSchema { name: "AgentShared", values: &["none", "ask", "work"], unknown: "none" },
         crate::check::EnumSchema { name: "WelcomeKind", values: &["agent", "group"], unknown: "agent" },
         crate::check::EnumSchema { name: "WelcomeLevel", values: &["ask", "work"], unknown: "ask" },
@@ -3214,6 +3332,10 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?")], may_omit: &["author", "system"] },
         crate::check::TypeSchema { name: "PersonChatAuthor", fields: &[("agent", "string"), ("name", "string"), ("ofUser", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatSystem", fields: &[("event", "string"), ("agent", "string"), ("name", "string"), ("by", "string"), ("level", "string"), ("ofUser", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ShareEventAgent", fields: &[("agent", "string"), ("name", "string"), ("level", "ShareLevel"), ("line", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ShareSystemEvent", fields: &[("event", "ShareEvent"), ("ofUser", "string"), ("card", "string?"), ("agents", "[ShareEventAgent]?"), ("computerId", "string?"), ("inviteId", "string?"), ("token", "string?"), ("expiresAt", "int?"), ("via", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ShareAgentItem", fields: &[("agent", "string"), ("level", "ShareLevel")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ShareAgentResult", fields: &[("personId", "string"), ("card", "string"), ("sent", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatAgent", fields: &[("agent", "string"), ("name", "string"), ("level", "string"), ("joinedAt", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatAgents", fields: &[("agents", "[PersonChatAgent]")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("addedAt", "int")], may_omit: &[] },
@@ -3312,6 +3434,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatAgentLevelParams", fields: &[("contactId", "string"), ("agent", "string"), ("level", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatAgentRemoveParams", fields: &[("contactId", "string"), ("agent", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatReadParams", fields: &[("contactId", "string"), ("through", "int")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ShareAgentParams", fields: &[("userId", "string"), ("agents", "[ShareAgentItem]"), ("requestId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PeopleParams", fields: &[], may_omit: &[] },
     ],
     unions: &[
@@ -3403,6 +3526,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "personChatAgentLevel", who: &["owner"], params: "PersonChatAgentLevelParams", result: "PersonChatAgents" },
         crate::check::MethodSchema { name: "personChatAgentRemove", who: &["owner"], params: "PersonChatAgentRemoveParams", result: "PersonChatAgents" },
         crate::check::MethodSchema { name: "personChatRead", who: &["owner"], params: "PersonChatReadParams", result: "PersonChatReadThrough" },
+        crate::check::MethodSchema { name: "shareAgent", who: &["owner"], params: "ShareAgentParams", result: "ShareAgentResult" },
         crate::check::MethodSchema { name: "people", who: &["owner"], params: "PeopleParams", result: "ListedPeople" },
     ],
     imports: &[("blocks", &crate::blocks::SCHEMA)],
@@ -3523,6 +3647,10 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PersonChatMessage" => serde_json::from_value::<PersonChatMessage>(value).map(drop),
         "PersonChatAuthor" => serde_json::from_value::<PersonChatAuthor>(value).map(drop),
         "PersonChatSystem" => serde_json::from_value::<PersonChatSystem>(value).map(drop),
+        "ShareEventAgent" => serde_json::from_value::<ShareEventAgent>(value).map(drop),
+        "ShareSystemEvent" => serde_json::from_value::<ShareSystemEvent>(value).map(drop),
+        "ShareAgentItem" => serde_json::from_value::<ShareAgentItem>(value).map(drop),
+        "ShareAgentResult" => serde_json::from_value::<ShareAgentResult>(value).map(drop),
         "PersonChatAgent" => serde_json::from_value::<PersonChatAgent>(value).map(drop),
         "PersonChatAgents" => serde_json::from_value::<PersonChatAgents>(value).map(drop),
         "PersonChatDevice" => serde_json::from_value::<PersonChatDevice>(value).map(drop),
@@ -3621,6 +3749,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PersonChatAgentLevelParams" => serde_json::from_value::<PersonChatAgentLevelParams>(value).map(drop),
         "PersonChatAgentRemoveParams" => serde_json::from_value::<PersonChatAgentRemoveParams>(value).map(drop),
         "PersonChatReadParams" => serde_json::from_value::<PersonChatReadParams>(value).map(drop),
+        "ShareAgentParams" => serde_json::from_value::<ShareAgentParams>(value).map(drop),
         "PeopleParams" => serde_json::from_value::<PeopleParams>(value).map(drop),
         _ => return None,
     })
