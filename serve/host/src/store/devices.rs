@@ -110,7 +110,7 @@ impl Store {
             "INSERT INTO devices(key, name, platform, source, grant_id, scopes, lease_until, created_at, person_id)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(key) DO UPDATE SET name = ?2, platform = ?3, source = ?4, grant_id = ?5,
-               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0",
+               scopes = ?6, lease_until = ?7, person_id = ?9, proven = 0, account = NULL",
             params![
                 d.key,
                 d.name,
@@ -153,15 +153,41 @@ impl Store {
         Ok(())
     }
 
+    /// Whether this cloud account's membership was ever seated (`memberships.seated_at`).
+    pub fn account_seated(&self, user: &str) -> bool {
+        let c = self.db.locked();
+        let found = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memberships WHERE user_id = ?1 AND seated_at IS NOT NULL)",
+            [user],
+            |r| r.get::<_, bool>(0),
+        );
+        logged("account_seated", found).unwrap_or(false)
+    }
+
+    /// The cloud account a device was approved for, when the cloud said.
+    #[cfg(test)]
+    pub fn device_account(&self, key: &str) -> Option<String> {
+        let c = self.db.locked();
+        logged("device_account", c.query_row("SELECT account FROM devices WHERE key = ?1", [key], |r| r.get(0)))
+            .flatten()
+    }
+
+    /// Records the cloud account whose request this device was approved for (`put_device` clears it, so it is set after).
+    pub fn set_device_account(&self, key: &str, user: Option<&str>) -> Result<()> {
+        self.db.locked().execute("UPDATE devices SET account = ?2 WHERE key = ?1", params![key, user])?;
+        Ok(())
+    }
+
     /// Seats an unproven device that showed the invite's token: re-checks that the device, the membership of `user` for
-    /// `invite` and the invite (not revoked) still stand, in the same step as the write, so a revoke (which sets the
+    /// `invite` (and that the device was approved for that account, when the cloud said which) and the invite (not revoked) still stand, in the same step as the write, so a revoke (which sets the
     /// person's devices aside in its own transaction) is before it, and this finds nothing, or after it, and takes the
     /// result. False, and nothing written, when any of it no longer holds.
     pub fn seat_device(&self, key: &str, person: &str, invite: &str, user: &str) -> Result<bool> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         let standing: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM devices WHERE key = ?1 AND person_id = ?2 AND proven = 0)
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE key = ?1 AND person_id = ?2 AND proven = 0
+                    AND (account IS NULL OR account = ?4))
                 AND EXISTS(SELECT 1 FROM memberships WHERE person_id = ?2 AND invite_id = ?3 AND user_id = ?4)
                 AND EXISTS(SELECT 1 FROM invites WHERE invite_id = ?3 AND person_id = ?2 AND revoked_at IS NULL)",
             params![key, person, invite, user],

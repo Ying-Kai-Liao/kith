@@ -144,3 +144,17 @@ async fn a_pull_that_sees_the_membership_cut_leaves_cut_devices_cut_and_only_a_r
     members::apply(&b.r.hub, Some(&b.r.bin), &[], Some("user_owner")).await.unwrap();
     assert!(b.r.hub.store.device("ben-phone").is_none());
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_device_approved_for_another_account_is_not_seated_by_this_invites_token() {
+    let b = ben().await;
+    let phone = b.phone("ben-phone");
+    b.r.hub.store.set_device_account("ben-phone", Some("user_other")).unwrap();
+    let e = b.prove(&phone, &b.token).await.unwrap_err();
+    assert!(e.is::<NotAllowed>(), "{e:#}");
+    assert!(!b.proven("ben-phone") && !b.seated());
+    b.r.hub.store.set_device_account("ben-phone", Some("user_ben")).unwrap();
+    assert_eq!(b.prove(&phone, &b.token).await.unwrap(), json!({"proven": true}));
+    assert!(b.seated());
+}

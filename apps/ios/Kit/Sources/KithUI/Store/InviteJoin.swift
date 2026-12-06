@@ -44,6 +44,12 @@ public protocol InviteJoinDeps {
 }
 
 public enum InviteJoin {
+    /// The words for a waiting device's six digits: a member whose account is already seated on another device has no
+    /// token to show on this one, so the computer's owner compares them before letting it in.
+    public static func codeLine(_ code: String) -> String {
+        "Your code: \(code.prefix(3)) \(code.suffix(3)). The computer's owner may ask for these digits."
+    }
+
     /// Under the invite's rows: where the person's chats live, and the one reason to stop.
     public static func trustLine(owner: String) -> String {
         "Your chats with these agents are kept on \(owner)'s Mac. Only join if you know \(owner)."
@@ -99,7 +105,7 @@ public enum InviteJoin {
         report(InviteJoinState(.asking, computerId: computer))
         do {
             guard try await deps.requestAccess(computer) else {
-                return end(InviteJoinState(.waiting, computerId: computer, message: "The computer is offline. This finishes by itself when it is back."))
+                return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
             }
         } catch {
             if (error as? CloudError).map({ $0.isTransient || $0.status == 0 }) ?? (error is URLError) {
@@ -114,7 +120,7 @@ public enum InviteJoin {
             return failed(words(error, fallback: "Couldn't connect."), computer)
         }
         guard let host else {
-            return end(InviteJoinState(.waiting, computerId: computer, message: "The computer is offline. This finishes by itself when it is back."))
+            return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
         }
 
         report(InviteJoinState(.proving, computerId: computer))

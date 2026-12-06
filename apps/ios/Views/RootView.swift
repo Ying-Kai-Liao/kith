@@ -487,8 +487,8 @@ struct AccessBanners: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // The owner's own devices show the code to compare on the computer. An invited person's never does: the computer
-            // lets it in by itself.
+            // The code to compare on the computer. A first-time invitee's device is let in by itself (the token proves it), but
+            // a member's new device has no token: the owner compares its code, so it shows too.
             ForEach(Array(accounts.pendingAccess.values).sorted { $0.requestId < $1.requestId }) { ticket in
                 let name = accounts.cloudComputers.first { $0.computerId == ticket.computerId }?.name ?? "Your computer"
                 let member = accounts.role(for: ticket.computerId) == .member
@@ -497,10 +497,8 @@ struct AccessBanners: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(member ? "Asking \(name) for access" : "Approve on \(name)")
                             .font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
-                        if !member {
-                            Text("Code \(ticket.code.prefix(3)) \(ticket.code.suffix(3))")
-                                .font(.footnote.monospacedDigit()).foregroundStyle(Palette.secondary)
-                        }
+                        Text(member ? InviteJoin.codeLine(ticket.code) : "Code \(ticket.code.prefix(3)) \(ticket.code.suffix(3))")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(Palette.secondary)
                     }
                     Spacer(minLength: 8)
                     IconButton("Cancel request", systemImage: "xmark") {

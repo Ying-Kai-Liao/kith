@@ -102,7 +102,7 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_25(c)?;
     migrate_26(c)?;
     migrate_27(c)?;
-    migrate_28(c)
+    migrate_28(c, version)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
@@ -110,19 +110,25 @@ const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.per
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
 
 /// 28: when a membership was first seated (guest onboarding D2-lite): the account showed the invite's token on a device.
-fn migrate_28(c: &Connection) -> Result<()> {
+fn migrate_28(c: &Connection, version: i64) -> Result<()> {
     // NULL: not yet. Every membership that exists now was accepted with its token before this (a device could not call
     // anything else until it showed it), so each is seated from the day it joined: no device join, because a member whose
     // devices were all removed, or who is mid re-pair, is still a member, and a person with two memberships has both.
     add_column(c, "memberships", "seated_at", "INTEGER")?;
     add_column(c, "suspended_memberships", "seated_at", "INTEGER")?;
-    c.execute_batch(
-        "BEGIN;
-         UPDATE memberships SET seated_at = created_at WHERE seated_at IS NULL;
-         UPDATE suspended_memberships SET seated_at = created_at WHERE seated_at IS NULL;
-         INSERT INTO kv(k, v) VALUES('schema', '28') ON CONFLICT(k) DO UPDATE SET v = '28';
-         COMMIT;",
-    )?;
+    // The cloud account a device was approved for (NULL: not said), so only that account's token seats it.
+    add_column(c, "devices", "account", "TEXT")?;
+    // Only when this store is below 28: the steps run again on a store that is already there, and a membership added
+    // since (not seated until a device shows its token) must stay unseated.
+    if version < 28 {
+        c.execute_batch(
+            "BEGIN;
+             UPDATE memberships SET seated_at = created_at WHERE seated_at IS NULL;
+             UPDATE suspended_memberships SET seated_at = created_at WHERE seated_at IS NULL;
+             COMMIT;",
+        )?;
+    }
+    c.execute_batch("INSERT INTO kv(k, v) VALUES('schema', '28') ON CONFLICT(k) DO UPDATE SET v = '28';")?;
     Ok(())
 }
 
@@ -647,7 +653,7 @@ mod tests {
             // Back to a version-4 database: no person column, no people tables.
             c.execute_batch(
                 "DROP TABLE invites; DROP TABLE people; DROP TABLE memberships; DROP TABLE audit;
-                 ALTER TABLE devices DROP COLUMN proven; ALTER TABLE devices DROP COLUMN person_id;
+                 ALTER TABLE devices DROP COLUMN account; ALTER TABLE devices DROP COLUMN proven; ALTER TABLE devices DROP COLUMN person_id;
                  ALTER TABLE cards DROP COLUMN reply_to; ALTER TABLE cards DROP COLUMN asked_by;
                  ALTER TABLE cards DROP COLUMN answerable_by; ALTER TABLE cards DROP COLUMN in_grants;
                  ALTER TABLE cards DROP COLUMN applied_at;
@@ -872,5 +878,26 @@ mod tests {
         assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
         assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
+    }
+
+    #[test]
+    fn schema_twenty_eight_leaves_a_membership_added_at_28_unseated_after_a_reopen() {
+        use crate::store::Membership;
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let s = Store::open(&db).unwrap();
+        s.add_membership(&Membership {
+            membership_id: "m1".into(),
+            user_id: "user_m1".into(),
+            person_id: "sam".into(),
+            invite_id: "i1".into(),
+            created_at: 7,
+        })
+        .unwrap();
+        drop(s);
+        // A host restart opens the store again: the membership no device has proven stays unseated.
+        let s = Store::open(&db).unwrap();
+        assert!(!s.membership_seated("sam", "i1"));
     }
 }
