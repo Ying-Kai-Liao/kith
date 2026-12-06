@@ -77,6 +77,11 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         // `kernel ask`: `kith ask` as a client of the core's ask rows (the ledger). A token of its own, not a wider `asks`: `kith-ask`
         // forwards here only on a program that lists it and a Mac whose `asks` module is switched.
         "ask-ledger",
+        // An owner's codex run of a reader or step-declaring agent runs in a box (`KITH_RUN_BOX`): its role, `~/.kith`, the kernel,
+        // the store and other agents are read-only and the files that hold secrets unreadable. Launch, engine-run (one-shot
+        // and terminal) and `lib/codex-network` agree on it; the host starts its warm codex sessions in the box only on a
+        // program that lists it.
+        "codex-box-v2",
         "cost",
         "cost-ledger",
         "delegation",
@@ -180,7 +185,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }

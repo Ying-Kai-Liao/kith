@@ -11,7 +11,7 @@ use crate::cards::access::Reservation;
 use crate::hub::Hub;
 use crate::store::{EntryKind, Lane};
 use anyhow::{Result, anyhow, bail};
-use kith_kernel::engines::{self, Reach};
+use kith_kernel::engines::{self, CodexBox, Reach};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -77,6 +77,24 @@ fn codex_mode(permission: &str, listed: Option<&Vec<Value>>) -> Option<&'static 
 fn start_refusal(launch: &hq::Launch) -> Option<String> {
     let engine = launch.other_engine().filter(|e| engines::refuses_unbypassed(e))?;
     (launch.permission_mode != Some(hq::PermissionMode::BypassPermissions)).then(|| engines::refusal(engine))
+}
+
+/// The environment that starts a codex adapter in a box: the wrapper as codex, and the profile it adds (no network: a
+/// warm session never had any). A kernel without the wrapper can't hold the session to its folders, so there is none.
+fn codex_box_env(
+    boxed: &CodexBox,
+    writes: &[String],
+    kernel: Option<&std::path::Path>,
+) -> Result<Vec<(String, String)>> {
+    let wrapper = kernel
+        .map(|k| k.join("lib/codex-network"))
+        .filter(|w| w.is_file())
+        .ok_or_else(|| anyhow!("no lib/codex-network in this kernel, so this agent's codex session can't be held to its own folders; not started"))?;
+    Ok(vec![
+        ("CODEX_PATH".to_owned(), wrapper.to_string_lossy().into_owned()),
+        (CodexBox::PROFILE_NAME_ENV.to_owned(), CodexBox::profile_name(false).to_owned()),
+        (CodexBox::PROFILE_ENV.to_owned(), engines::toml_value(&boxed.profile(writes, false))),
+    ])
 }
 
 /// The environment of the agent process. The keys the host holds for Claude are the default login's and win over
@@ -361,6 +379,24 @@ impl Actor {
         }
     }
 
+    /// A box session (see [`hq::Launch::codex_box`]) runs in the profile's mode and in no other: an adapter that doesn't
+    /// list it, or a failed switch, ends the start, so the session never runs in a plain workspace-write mode that would
+    /// let it write its role.
+    pub(super) async fn set_codex_box_mode(&mut self, sid: &str, res: &Value) -> Result<()> {
+        let mode = format!("permission-profile:{}", CodexBox::profile_name(false));
+        if res["modes"]["currentModeId"] == mode.as_str() {
+            return Ok(());
+        }
+        let offered =
+            res["modes"]["availableModes"].as_array().is_some_and(|ms| ms.iter().any(|m| m["id"] == mode.as_str()));
+        if !offered {
+            bail!(
+                "the codex adapter doesn't offer {mode}, so this agent's session was not started (it would not be held to its own folders)"
+            );
+        }
+        self.session_request("session/set_mode", json!({"sessionId": sid, "modeId": mode})).await.map(drop)
+    }
+
     /// A bypass session on an engine that refuses runs without bypass (Hermes) asks for the mode that asks for nothing,
     /// as the one-shots do. Left as it is when the adapter doesn't offer it.
     pub(super) async fn set_unbypassed_engine_mode(&mut self, engine: &str, sid: &str, res: &Value) {
@@ -558,7 +594,8 @@ impl Actor {
                 Ok(mut launch) => {
                     // What lets `kith-call` ring this chat's person, and nobody else (see `calls::key`).
                     launch.env.extend(crate::calls::env_for(&self.hub, &self.cfg.id));
-                    if target.explicit {
+                    // A box run's folder is the kernel's: it moves a folder outside the agent's own and its projects (`~`) in.
+                    if target.explicit && launch.codex_box().is_none() {
                         launch.cwd.clone_from(&target.cwd);
                     }
                     // Not for an invited person: send_file copies any path the Mac user can read, and the kernel
@@ -686,6 +723,14 @@ impl Actor {
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());
             }
+            // A reader's or step agent's codex runs in a profile of its own (the role read-only under the folders it
+            // writes, secret files unreadable). The profile is the process's, so a role that
+            // changes it gets it when the process starts again.
+            if let Some(boxed) = launch.codex_box() {
+                let mut writes = vec![launch.cwd(&self.cfg).to_owned()];
+                writes.extend(launch.real_add_dirs());
+                env.extend(codex_box_env(&boxed, &writes, crate::kernel::current_kernel().as_deref())?);
+            }
             let candidates = match std::env::var(hq::ACP_COMMAND_ENV) {
                 Ok(command) if !command.is_empty() => vec![command],
                 _ => {
@@ -761,7 +806,9 @@ impl Actor {
                             let holds = reservation.take().map(|r| r.commit(&self.hub.store)).unwrap_or_default();
                             conn.profiles.insert(sid.clone(), Profile { digest: digest.clone(), holds });
                         }
-                        if launch.other_engine().is_none() {
+                        if launch.codex_box().is_some() {
+                            self.set_codex_box_mode(&sid, &res).await?;
+                        } else if launch.other_engine().is_none() {
                             self.set_claude_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str))
                                 .await;
                         } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
@@ -807,7 +854,9 @@ impl Actor {
             hq::tag_session(&self.hub.store, &sid, launch.account_id.as_deref());
         }
         self.hq_set_session(slot, &sid);
-        if launch.is_codex() {
+        if launch.codex_box().is_some() {
+            self.set_codex_box_mode(&sid, &res).await?;
+        } else if launch.is_codex() {
             self.set_codex_mode(&sid, &res, launch.permission_mode.map(hq::PermissionMode::as_str)).await;
         } else if let Some(engine) = launch.other_engine().filter(|e| engines::refuses_unbypassed(e)) {
             self.set_unbypassed_engine_mode(engine, &sid, &res).await;
