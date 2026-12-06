@@ -126,6 +126,7 @@ modes=(
   "pairing-install|-kithDemoScreens pairing-install"
   "pairing-success|-kithDemoScreens pairing-success"
   "pairing-error|-kithDemoScreens pairing-error"
+  "demo-computers-bottom|-kithDemoScreens computers-bottom"
 )
 
 mine=0

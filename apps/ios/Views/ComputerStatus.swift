@@ -9,7 +9,7 @@ extension BotStore {
         case .online where mismatch != nil: "Needs update"
         case .online: "Online"
         case .connecting: "Connecting…"
-        case let .computerOffline(lastSeen): lastSeen.map { "Offline · seen \(RelativeTime.day($0))" } ?? "Offline"
+        case let .computerOffline(lastSeen): lastSeen.map { "Offline · seen \(RelativeTime.day($0).lowercasedYesterday)" } ?? "Offline"
         case .offline: "Can't reach"
         case let .unauthorized(message): message
         case .unpaired: "Not paired"
@@ -194,4 +194,9 @@ struct ComputerPage: View {
         }
         .page(store.hostName, pushed: true)
     }
+}
+
+private extension String {
+    /// "Yesterday" starts a sentence only when it is alone; mid-line it reads "seen yesterday".
+    var lowercasedYesterday: String { self == String(localized: "Yesterday") ? lowercased() : self }
 }
