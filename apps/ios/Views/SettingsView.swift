@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage(CrewOrderMode.storageKey) private var crewOrder = CrewOrderMode.automatic.rawValue
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var widgets = false
+    @State private var showDisplay = false
     @State private var showAccount = false
     /// The computer whose page a problem card opens, and the one whose Voice chat page is pushed (computer IDs).
     @State private var computerPage: ComputerID?
@@ -84,6 +85,14 @@ struct SettingsView: View {
 
             NotificationsSection()
 
+            // Text size and appearance live on the Display page now.
+            CardSection {
+                Button { showDisplay = true } label: {
+                    LinkRow { Label("Display", systemImage: "circle.lefthalf.filled") }
+                }
+                .buttonStyle(.plain)
+            }
+
             CardSection("Privacy", footer: "Which features you use, never your messages, code or files. Helps us spot bugs sooner and make Kith better for you.") {
                 HStack(spacing: 4) {
                     Text("Share usage analytics").lineLimit(1).layoutPriority(1)
@@ -143,6 +152,7 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(isPresented: $widgets) { WidgetsAndActivitiesView() }
+        .navigationDestination(isPresented: $showDisplay) { DisplayPage() }
         .navigationDestination(isPresented: $showAccount) { AccountSwitcherView(pushed: true) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
         .navigationDestination(item: $voicePage) { id in
