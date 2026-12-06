@@ -7,6 +7,15 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub async fn read(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
+    let result = read_file(hub, body).await;
+    if let Err(e) = &result {
+        // The reason only, never a file's contents: a refused picture used to leave no trace in host.log.
+        tracing::warn!(method = "readFile", reason = %e, "file read refused");
+    }
+    result
+}
+
+async fn read_file(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
     let entry = hub.store.entry(str_arg(body, "entryId")?).ok_or_else(|| anyhow!("unknown file message"))?;
     ensure!(entry.kind == crate::store::EntryKind::Agent.as_str() && entry.data["final"] == true, "not a file message");
     // A run's outbox item (a routine's report, an app send) has no author: it is the agent's own message in this chat.
@@ -16,11 +25,15 @@ pub async fn read(hub: &Arc<Hub>, body: &Value) -> Result<Value> {
     ensure!(entry.bot_id == bot, "not a bot chat file");
     ensure!(hub.store.bot(bot)?.is_some_and(|row| !row.deleted), "unknown bot");
     let id = str_arg(body, "fileId")?;
-    let meta = entry.data["files"]
-        .as_array()
-        .and_then(|files| files.iter().find(|meta| meta["id"] == id))
-        .ok_or_else(|| anyhow!("file does not belong to this message"))?;
-    let meta: SharedFile = serde_json::from_value(meta.clone())?;
+    // A page post's picture is kept in the post, not in the message's list (it would show as a download card).
+    let meta = match entry.data["files"].as_array().and_then(|files| files.iter().find(|meta| meta["id"] == id)) {
+        Some(meta) => meta.clone(),
+        None => hub
+            .store
+            .page_post_shot(&entry.bot_id, &entry.id, id)?
+            .ok_or_else(|| anyhow!("file does not belong to this message"))?,
+    };
+    let meta: SharedFile = serde_json::from_value(meta)?;
     let offset = body["offset"].as_u64().ok_or_else(|| anyhow!("offset must be a nonnegative integer"))?;
     let root = files::root(bot);
     let size = meta.size;
