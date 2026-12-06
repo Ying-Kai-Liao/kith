@@ -60,7 +60,7 @@ struct FeedAttachmentView: View {
     @ViewBuilder
     private func page(file: SharedFile?, shot: SharedFile?) -> some View {
         let card = VStack(spacing: 0) {
-            if let shot {
+            if let shot, feed.shotState(shot) != .failed {
                 FeedShotImage(post: post, shot: shot, feed: feed)
                 Rectangle().fill(Palette.line).frame(height: 0.5)
                 caption.padding(.top, 8).padding(.horizontal, 10).padding(.bottom, 9)
@@ -120,23 +120,22 @@ struct FeedAttachmentView: View {
     }
 }
 
-/// A page's picture, read through its source entry once it is on screen: 720:420, top-aligned. Until it comes
-/// (or if it never does) the frame holds its place.
+/// A page's picture, read through its source entry once it is on screen: 720:420, top-aligned. The frame holds its
+/// place while it loads; a picture that can't be read (or isn't an image) hands the card back its plain title card.
 private struct FeedShotImage: View {
     let post: HostContract.Post
     let shot: SharedFile
     let feed: FeedStore
-    @State private var image: UIImage?
 
     var body: some View {
         Palette.panel
             .aspectRatio(720.0 / 420.0, contentMode: .fit)
             .overlay(alignment: .top) {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                if case let .loaded(data) = feed.shotState(shot), let image = UIImage(data: data) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
             }
             .clipped()
-            .task(id: shot.id) {
-                if let data = await feed.shot(for: post, file: shot) { image = UIImage(data: data) }
-            }
+            .task(id: "\(shot.sha256)-\(feed.shotRetry)") { await feed.loadShot(for: post, file: shot) }
     }
 }
