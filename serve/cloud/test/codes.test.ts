@@ -422,12 +422,35 @@ describe("either side removes; only the ender undoes", () => {
     expect(await liveMemberships(jas)).toBe(0); // his pause stands
   });
 
+  it("a remove by the side that did not end it is kept: the ender's undo or fresh re-add doesn't undo it", async () => {
+    for (const how of ["undo", "relive"]) {
+      const { kai, jas, code, contactId, kaiMac } = await lent();
+      expect((await end(jas, contactId, 1)).body.status).toBe("ok");
+      // Kai removes it too (before it, a pre-0016 end left his side with neither row nor cuts); his Mac counts it as done.
+      await env.DB.prepare("UPDATE memberships SET revoked_at = NULL WHERE user_id = ?").bind(jas.userId).run(); // lent back, as an old end would have left it
+      const r = await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "remove", epoch: 1 } });
+      expect(r.body).toMatchObject({ ok: true, status: "alreadyEnded", live: false });
+      expect(await liveMemberships(jas)).toBe(0); // his side cut again, stamped now
+      expect(await row(contactId)).toMatchObject({ ender_user_id: jas.userId, made_rev: jas.userId < kai.userId ? 1 : 2 }); // only her own bit left
+      // Repeat: nothing more changes.
+      await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "remove", epoch: 1 } });
+      if (how === "undo") expect((await undo(jas, contactId, 1)).body.status).toBe("ok");
+      else expect((await add(jas, code, { epoch: 1 })).body.epoch).toBe(2);
+      expect(await revocations(kai, jas)).toBe(1); // Kai's direction stays revoked ...
+      expect(await liveMemberships(jas)).toBe(0); // ... and cut
+      expect(await activeGrants(jas)).toBe(0);
+      expect(await revocations(jas, kai)).toBe(0); // hers went with her undo or re-add
+      expect((await call("GET", "/v1/host/state", { key: kaiMac.sign })).body.revoked).toEqual([jas.userId]);
+    }
+  });
+
   it("two ends at once: one wins, the other is told it already ended", async () => {
     const { kai, jas, contactId } = await lent();
     const rs = await Promise.all([end(kai, contactId, 1), end(jas, contactId, 1)]);
     expect(rs.map((r) => r.body.status).sort()).toEqual(["alreadyEnded", "ok"]);
     expect([await revocations(kai, jas), await revocations(jas, kai)]).toEqual([1, 1]);
-    expect(await row(contactId)).toMatchObject({ live: 0, made_rev: 3 });
+    // The loser's own remove is kept (its bit left made_rev), so only the winner's direction is the ender's to undo.
+    expect([1, 2]).toContain((await row(contactId))!.made_rev);
   });
 });
 
