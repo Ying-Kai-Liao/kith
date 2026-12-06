@@ -675,13 +675,37 @@ def connectors():
         ok('no grant names a service whose file is gone')
 
 
+def steps():
+    """Service steps a role runs outside its box (`kith kernel steps`): lists the ones whose last result was not ok."""
+    binary = kith_bin()
+    if not binary:
+        return
+    try:
+        r = run(binary, 'kernel', 'steps', 'status', timeout=10)
+        rows = json.loads(r.stdout)['steps'] if r.returncode == 0 else None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        rows = None
+    if rows is None:
+        return   # an older kernel has no steps verb: nothing to say
+    if not rows:
+        return
+    section('service steps')
+    failing = [x for x in rows if isinstance(x, dict) and x.get('outcome') not in ('ok', 'busy', 'recent')]
+    for x in failing:
+        # the tail is already redacted by the verb; one line of it is enough here
+        tail = ' '.join(str(x.get('tail') or '').split())[-120:]
+        warn(f"{x.get('agent')}: step {x.get('service')} {x.get('outcome')}" + (f': {tail}' if tail else ''))
+    if not failing:
+        ok(f'{len(rows)} step(s), the last run of each ok')
+
+
 def main(argv):
     if '-h' in argv or '--help' in argv:
         print(__doc__.strip())
         return
     global JSON
     JSON = '--json' in argv
-    for check in (folders, kith_version, migration, tools, repos_and_agents, services, people, plugin, jobs, serve, connectors, core):
+    for check in (folders, kith_version, migration, tools, repos_and_agents, services, people, plugin, jobs, serve, connectors, core, steps):
         try:
             check()
         except Exception as e:   # one broken check never hides the others
