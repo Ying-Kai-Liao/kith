@@ -148,7 +148,6 @@ jobs:
               - 'scripts/ci/**'
               - 'scripts/install.sh'
               - '.github/kith-protected-paths'
-              - '.claude/skills/**'
               - '.github/workflows/ci.yml'
               # kith-model-keys-check reads the model keys and each model's run.sh, smoke.txt and checks.tsv.
               - 'verification/model-keys.*'
