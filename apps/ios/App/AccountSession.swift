@@ -56,6 +56,12 @@ final class AccountSession {
         return url
     }
 
+    /// How the active account signs in ("Apple", "Google", "GitHub"); nil for an email code or an unknown provider.
+    var signInProvider: String? {
+        guard let provider = clerk?.user?.externalAccounts.first?.provider.lowercased() else { return nil }
+        return ["apple": "Apple", "google": "Google", "github": "GitHub"][provider]
+    }
+
     /// Each external account's own picture (Google, GitHub) that can become the profile image.
     var providerImages: [ProfileImageSource] {
         ProfileImageSource.sources(from: (clerk?.user?.externalAccounts ?? []).map { ($0.provider, $0.imageUrl) })
