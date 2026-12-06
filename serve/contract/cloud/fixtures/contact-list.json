@@ -36,7 +36,10 @@
             }
           ]
         },
-        "paused": false
+        "paused": false,
+        "via": "invite",
+        "enderUserId": null,
+        "mayUndo": false
       },
       {
         "contactId": "ct_BBBBBBBBBBBBBBBBBBBBBB",
@@ -51,7 +54,10 @@
         "live": false,
         "endedBy": "them",
         "endedAt": 1793000100000,
-        "paused": false
+        "paused": false,
+        "via": "invite",
+        "enderUserId": "user_4ghi",
+        "mayUndo": false
       }
     ]
   }

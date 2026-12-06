@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "563666930deb7a1a31f0dc7544391ce9c9ce53f5fb29d01b4aab0545c2308a0b"
+    public static let sha256 = "7fb4845c981f99047e54a58a76973c863db43ce070feb14d2cd64df6f1d10d4c"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.

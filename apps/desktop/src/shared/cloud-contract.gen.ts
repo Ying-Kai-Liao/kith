@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '563666930deb7a1a31f0dc7544391ce9c9ce53f5fb29d01b4aab0545c2308a0b'
+export const CONTRACT_SHA256 = '7fb4845c981f99047e54a58a76973c863db43ce070feb14d2cd64df6f1d10d4c'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1087,10 +1087,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Owner: { fields: { userId: 'string', email: 'string?' } },
     HostGrant: { fields: { grantId: 'string', deviceKey: 'string', deviceName: 'string?', platform: 'string?', scopes: '[string]?', userId: 'string?' } },
     HostAccessRequest: { fields: { requestId: 'string', userId: 'string?', deviceKey: 'string', deviceName: 'string', platform: 'string', email: 'string?', commit: 'string', hostNonce: 'string?', deviceNonce: 'string?', createdAt: 'int', expiresAt: 'int' }, mayOmit: ['hostNonce', 'deviceNonce'] },
-    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' } },
+    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' }, mayOmit: ['name'] },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
     HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
-    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' } },
+    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' }, mayOmit: ['ender'] },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
     CreatePeerRequest: { fields: { computerId: 'string', deviceKey: 'string', commit: 'string' } },
@@ -1113,7 +1113,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DirectoryDevice: { fields: { userId: 'string', key: 'string', boxKey: 'string', boxSig: 'string', platform: 'string', name: 'string', addedAt: 'int' } },
     DirectoryComputer: { fields: { userId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string' } },
     ContactDirectory: { fields: { devices: '[DirectoryDevice]', computers: '[DirectoryComputer]' } },
-    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory'] },
+    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory', 'via', 'enderUserId', 'mayUndo'] },
     MyCode: { fields: { code: 'string', link: 'string' } },
     CodeOwner: { fields: { userId: 'string', name: 'string?' } },
     AddContact: { fields: { code: 'string', via: 'ContactAddVia', epoch: 'int?' } },

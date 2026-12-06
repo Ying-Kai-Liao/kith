@@ -11,6 +11,7 @@
     "epoch": 1,
     "base": 1,
     "live": true,
+    "paused": false,
     "endedBy": null,
     "endedAt": null,
     "via": "scan",
