@@ -144,7 +144,7 @@ private struct InviteSignIn: View {
                         if account.isBusy { Spinner(size: 18) }
                     }
                     .font(.headline)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .buttonStyle(.primary)
                 .disabled(account.isBusy)
