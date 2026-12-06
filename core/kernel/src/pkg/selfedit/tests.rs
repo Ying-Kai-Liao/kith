@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::permit::Env;
+use serde_json::Value;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
@@ -840,6 +841,91 @@ fn any_other_agent_naming_another_is_refused_and_a_flag_nobody_committed_grants_
     assert!(!ctx.agents.join("wip/files").exists());
 }
 
+/// A stand-in for the host's owner socket: answers every request `{"ok": true}` and keeps the requests it saw.
+fn fake_host(dir: &Path) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let path = dir.join("ask.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut line = String::new();
+            if BufReader::new(&conn).read_line(&mut line).is_ok() {
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    log.lock().unwrap().push(v);
+                }
+                let _ = conn.write_all(b"{\"ok\": true}\n");
+            }
+        }
+    });
+    (path.to_string_lossy().into_owned(), seen)
+}
+
+fn feed_file(seen: &std::sync::Mutex<Vec<Value>>) -> PathBuf {
+    let seen = seen.lock().unwrap();
+    let post = seen
+        .iter()
+        .find(|v| v["method"] == "feedPost")
+        .expect("a feedPost request");
+    PathBuf::from(post["file"].as_str().expect("the post carries a file"))
+}
+
+#[test]
+fn the_feed_post_of_an_edit_by_another_agent_carries_a_file_from_the_posting_agents_own_folder() {
+    let (t, ctx) = setup();
+    add_agent(&ctx, "builder", "edits_agents: true\n");
+    let (sock, seen) = fake_host(&t.0);
+    let env = Env::with(&[
+        ("KITH_AGENT", "builder"),
+        ("KITH_ASK_ID", "ask-f1"),
+        ("KITH_ASK_TOKEN", "tok"),
+        ("KITH_ASK_SOCKET", &sock),
+    ]);
+    let out = self_cmd(&ctx, &env, &["begin", "--agent", "echo"]);
+    let copy = PathBuf::from(out.stdout.lines().next().unwrap());
+    put(&copy, "tools/t.sh", "echo builder\n");
+    let out = self_cmd(
+        &ctx,
+        &env,
+        &["apply", "--agent", "echo", "--why", "a better tool"],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!out.stdout.contains("no Feed post"), "{}", out.stdout);
+    let commit = git(&role_dir(&ctx), &["rev-parse", "HEAD"]);
+    let file = feed_file(&seen);
+    // the host copies a post's file only from the posting agent's folder: builder's, named for the target
+    assert_eq!(
+        file,
+        ctx.agents.join(format!(
+            "builder/files/self-edits/echo-{}.diff",
+            &commit[..10]
+        ))
+    );
+    assert!(fs::read_to_string(&file).unwrap().contains("+echo builder"));
+    assert!(!ctx.agents.join("echo/files/self-edits").exists());
+
+    // an agent's own edit keeps it in its own folder, named for the commit
+    let env = Env::with(&[
+        ("KITH_AGENT", "echo"),
+        ("KITH_ASK_ID", "ask-f2"),
+        ("KITH_ASK_TOKEN", "tok"),
+        ("KITH_ASK_SOCKET", &sock),
+    ]);
+    seen.lock().unwrap().clear();
+    let out = self_cmd(&ctx, &env, &["begin"]);
+    let copy = PathBuf::from(out.stdout.lines().next().unwrap());
+    put(&copy, "README.md", "Be brief.\n");
+    let out = self_cmd(&ctx, &env, &["apply", "--why", "be brief"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let commit = git(&role_dir(&ctx), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        feed_file(&seen),
+        ctx.agents
+            .join(format!("echo/files/self-edits/{}.diff", &commit[..10]))
+    );
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Sync across Macs: origin is a bare repo, the other Mac a clone of it.
 
@@ -1181,7 +1267,7 @@ fn the_tick_skips_a_role_whose_lock_is_held_and_by_hand_says_the_card_is_open() 
     let held = lock(&role.life, LOCK_WAIT).unwrap();
     let out = self_cmd(&ctx, &Env::with(&[]), &["sync", "--all", "--json"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    let v: Value = serde_json::from_str(&out.stdout).unwrap();
     assert_eq!(v["agents"][0]["outcome"], "busy");
     drop(held);
     other_commits(&other, "notes.txt", "other notes\n");

@@ -381,6 +381,7 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     )?;
     let _ = fs::remove_dir_all(&dir);
     said.push_str(&report(
+        ctx,
         env,
         &role,
         by.as_deref(),
@@ -437,6 +438,7 @@ fn undo(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     )
     .map_err(|e| format!("undo of {} refused: {e}", short(&full)))?;
     said.push_str(&report(
+        ctx,
         env,
         &role,
         by.as_deref(),
@@ -579,6 +581,7 @@ fn card(env: &Env, text: &str) -> Res<()> {
 /// What the run is told, after the Feed post (sent once the lock is released; a post that fails changes nothing).
 #[allow(clippy::too_many_arguments)]
 fn report(
+    ctx: &Ctx,
     env: &Env,
     role: &Role,
     by: Option<&str>,
@@ -590,7 +593,7 @@ fn report(
     did: &str,
 ) -> String {
     let c = short(&applied.commit);
-    let posted = feed_post(env, role, by, why, class, changes, applied, diff);
+    let posted = feed_post(ctx, env, role, by, why, class, changes, applied, diff);
     let mut out = format!(
         "{did} {} ({}) in {}'s package{} as {c}: {}\nUndo: kith self undo {c}{}\n",
         if changes.len() == 1 {
@@ -775,9 +778,23 @@ fn sync_one(ctx: &Ctx, a: &Args, agent: &str, tick: bool) -> Value {
     row
 }
 
+/// Where an edit's diff is written for its Feed post: the host copies a post's file only from the posting agent's own
+/// folder, so an agent editing another's package (`by`) keeps it under its own, named for the target.
+fn feed_diff_file(ctx: &Ctx, role: &Role, by: Option<&str>, commit: &str) -> PathBuf {
+    let (life, name) = match by {
+        None => (role.life.clone(), format!("{commit}.diff")),
+        Some(by) => (
+            crate::pkg::life(ctx, by),
+            format!("{}-{commit}.diff", role.agent),
+        ),
+    };
+    life.join("files").join("self-edits").join(name)
+}
+
 /// The kernel's Feed post for an applied edit: the why, the diff as its file, and the Undo.
 #[allow(clippy::too_many_arguments)]
 fn feed_post(
+    ctx: &Ctx,
     env: &Env,
     role: &Role,
     by: Option<&str>,
@@ -791,8 +808,8 @@ fn feed_post(
         return String::new();
     }
     let c = short(&applied.commit);
-    let dir = role.life.join("files").join("self-edits");
-    let file = dir.join(format!("{c}.diff"));
+    let file = feed_diff_file(ctx, role, by, c);
+    let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let wrote = fs::create_dir_all(&dir)
         .and_then(|()| fs::write(&file, diff))
         .is_ok();
