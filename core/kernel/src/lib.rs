@@ -49,6 +49,9 @@ pub mod secrets;
 #[path = "secrets_win.rs"]
 pub mod secrets;
 pub mod settings;
+// `kernel steps`: the role-declared programs that run with a service's secret outside any sandbox. Parsing and the package
+// check are portable (pkg's problems() reads them); the runner is Unix only (fork, process groups, flock).
+pub mod steps;
 // On Windows (W12-4) the claims, the registry and their locks (LockFileEx through `fs2`; liveness through procstart). `run`, the
 // wrapper that forks claude and passes signals on, stays Unix only: it is the terminal launch (W12-5, W12-6), and
 // `threads::RUN_NOT_ON_WINDOWS` is what a caller says until then.
@@ -114,6 +117,8 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         // this program as the server's command only when it lists the token, else `bin/kith-auth exec` (P1-15).
         "secrets-exec",
         "settings",
+        // `kernel steps run|status`: a role's declared steps, run by the host's timer and (later) the broker.
+        "steps",
         "threads",
         // `kernel threads run AGENT -- CMD...`: the wrapper an interactive `kith AGENT` ends in (`kith-sessions run`); the router
         // uses it only on a program that lists it, else the Python `run` stays.
@@ -180,7 +185,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","steps","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }
