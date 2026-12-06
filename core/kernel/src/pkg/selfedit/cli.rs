@@ -9,7 +9,9 @@
 //! ```
 //!
 //! Only the owner's runs (and the owner's terminal) may: a person's run, or any run inside a guest's sandbox, is refused.
-//! The agent is the run's own (`KITH_AGENT`); `--agent` names it from a terminal that is no agent's run.
+//! The agent is the run's own (`KITH_AGENT`); `--agent` names it from a terminal that is no agent's run, or, in an agent's
+//! run, another agent's package when the run's agent declares `edits_agents: true` (builder): Instructions and Code apply
+//! at once for it, Reach is refused as for everyone, and the commit and the Feed post name both agents.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,16 +144,35 @@ impl Args<'_> {
     }
 }
 
+/// Who the verb works on: the agent whose package changes, and, for a builder-style run, the agent that makes the change.
+struct Target {
+    agent: String,
+    /// The calling agent when it is not the one being changed (`--agent`, only for an `edits_agents` agent).
+    by: Option<String>,
+}
+
 /// The agent the verb works on: the run's own. A terminal that is no agent's run names one with `--agent`; a run naming
-/// another agent is refused (`edits_agents` comes later).
-fn agent_of(env: &Env, a: &Args) -> Res<String> {
+/// another agent is refused unless its own committed capabilities.yaml declares `edits_agents: true` (builder).
+fn agent_of(ctx: &Ctx, env: &Env, a: &Args) -> Res<Target> {
     let own = env.get("KITH_AGENT");
     match (own, a.get("agent")) {
-        (Some(own), Some(named)) if named != own => Err(format!(
-            "{own}'s run changes only {own}'s own package, not {named}'s"
-        )),
-        (Some(own), _) => Ok(own.to_owned()),
-        // a run with no KITH_AGENT is still a run: naming any agent waits for edits_agents
+        (Some(own), Some(named)) if named != own => {
+            if Role::open(ctx, own).is_ok_and(|r| r.edits_agents()) {
+                Ok(Target {
+                    agent: named.to_owned(),
+                    by: Some(own.to_owned()),
+                })
+            } else {
+                Err(format!(
+                    "{own}'s run changes only {own}'s own package, not {named}'s (--agent is for an agent whose capabilities.yaml declares edits_agents)"
+                ))
+            }
+        }
+        (Some(own), _) => Ok(Target {
+            agent: own.to_owned(),
+            by: None,
+        }),
+        // a run with no KITH_AGENT is still a run: it names no agent of its own, so it can't name another
         (None, Some(_))
             if ["KITH_ASK_TOKEN", "KITH_ASK_ID"]
                 .iter()
@@ -159,7 +180,10 @@ fn agent_of(env: &Env, a: &Args) -> Res<String> {
         {
             Err("this run has no agent of its own, so it can't name one with --agent".to_owned())
         }
-        (None, Some(named)) => Ok(named.to_owned()),
+        (None, Some(named)) => Ok(Target {
+            agent: named.to_owned(),
+            by: None,
+        }),
         (None, None) => Err("which agent? this is no agent's run: give --agent NAME".to_owned()),
     }
 }
@@ -177,12 +201,20 @@ fn run_id(env: &Env) -> String {
     .to_owned()
 }
 
-/// Where this run's copy of the role lives: under the agent's own files (never in a repo, and a run may edit there).
-fn copy_dir(role: &Role, env: &Env) -> PathBuf {
-    role.life
-        .join("files")
-        .join(".self-edit")
-        .join(run_slug(env))
+/// Where this run's copy of the role lives: under the run's own agent's files (never in a repo, and a run may edit
+/// there). An agent editing another's package keeps the copy in its own folder, named for the target.
+fn copy_dir(ctx: &Ctx, role: &Role, by: Option<&str>, env: &Env) -> PathBuf {
+    match by {
+        None => role
+            .life
+            .join("files")
+            .join(".self-edit")
+            .join(run_slug(env)),
+        Some(by) => crate::pkg::life(ctx, by)
+            .join("files")
+            .join(".self-edit")
+            .join(format!("{}-{}", role.agent, run_slug(env))),
+    }
 }
 
 /// The run's id as a file name.
@@ -249,11 +281,11 @@ fn short(commit: &str) -> &str {
 
 fn begin(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let a = parse(rest, &["agent"], &[])?;
-    let agent = agent_of(env, &a)?;
+    let Target { agent, by } = agent_of(ctx, env, &a)?;
     let role = Role::open(ctx, &agent)?;
     let mut said = recover_first(&role)?;
     let base = role.head()?;
-    let dir = copy_dir(&role, env);
+    let dir = copy_dir(ctx, &role, by.as_deref(), env);
     if dir.exists() {
         if !dir.join(MARKER).exists() {
             return Err(format!(
@@ -273,10 +305,19 @@ fn begin(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     Ok(said)
 }
 
-fn message(role: &Role, why: &str, run: &str, class: Class, undoes: Option<&str>) -> String {
+fn message(
+    role: &Role,
+    why: &str,
+    run: &str,
+    class: Class,
+    undoes: Option<&str>,
+    by: Option<&str>,
+) -> String {
     let first = why.lines().next().unwrap_or_default().trim();
+    let by_line = by.map_or_else(String::new, |b| format!("Kith-Edited-By: {b}\n"));
+    let who = by.map_or_else(String::new, |b| format!(" (edited by {b})"));
     let mut m = format!(
-        "{}: {first}\n\n{}\n\nKith-Self-Edit: {}\nKith-Run: {run}\nKith-Class: {}\n",
+        "{}: {first}{who}\n\n{}\n\nKith-Self-Edit: {}\n{by_line}Kith-Run: {run}\nKith-Class: {}\n",
         role.agent,
         why.trim(),
         role.agent,
@@ -293,12 +334,12 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let why = a.get("why").map(str::trim).filter(|w| !w.is_empty()).ok_or(
         "say what the edit does and why: --why \"...\" (it goes in the commit and the Feed post)",
     )?;
-    let agent = agent_of(env, &a)?;
+    let Target { agent, by } = agent_of(ctx, env, &a)?;
     let role = Role::open(ctx, &agent)?;
     let mut said = recover_first(&role)?;
     let dir = a
         .get("from")
-        .map_or_else(|| copy_dir(&role, env), PathBuf::from);
+        .map_or_else(|| copy_dir(ctx, &role, by.as_deref(), env), PathBuf::from);
     let (copy_agent, base) = read_marker(&dir)?;
     if copy_agent != agent {
         return Err(format!(
@@ -320,7 +361,8 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let tree = role.tree_with(&base, &changes)?;
     let diff = role.diff(&base, &tree)?;
     let run = run_id(env);
-    if class == Class::Code {
+    // an agent editing another's package (builder) has always written there with no ask: Code applies at once for it
+    if class == Class::Code && by.is_none() {
         let text = card_text(
             &role,
             why,
@@ -335,11 +377,19 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
         ctx,
         &role,
         &changes,
-        &message(&role, why, &run, class, None),
+        &message(&role, why, &run, class, None, by.as_deref()),
     )?;
     let _ = fs::remove_dir_all(&dir);
     said.push_str(&report(
-        env, &role, why, class, &changes, &applied, &diff, "Applied",
+        env,
+        &role,
+        by.as_deref(),
+        why,
+        class,
+        &changes,
+        &applied,
+        &diff,
+        "Applied",
     ));
     sync_after(env, &role);
     Ok(said)
@@ -350,7 +400,7 @@ fn undo(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     let [commit] = a.words[..] else {
         return Err(format!("undo takes one commit\n{USAGE}"));
     };
-    let agent = agent_of(env, &a)?;
+    let Target { agent, by } = agent_of(ctx, env, &a)?;
     let role = Role::open(ctx, &agent)?;
     let mut said = recover_first(&role)?;
     let (full, changes) = super::changes_to_undo(&role, commit)?;
@@ -383,11 +433,19 @@ fn undo(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
         ctx,
         &role,
         &changes,
-        &message(&role, &why, &run, class, Some(&full)),
+        &message(&role, &why, &run, class, Some(&full), by.as_deref()),
     )
     .map_err(|e| format!("undo of {} refused: {e}", short(&full)))?;
     said.push_str(&report(
-        env, &role, &why, class, &changes, &applied, &diff, "Undid",
+        env,
+        &role,
+        by.as_deref(),
+        &why,
+        class,
+        &changes,
+        &applied,
+        &diff,
+        "Undid",
     ));
     sync_after(env, &role);
     Ok(said)
@@ -523,6 +581,7 @@ fn card(env: &Env, text: &str) -> Res<()> {
 fn report(
     env: &Env,
     role: &Role,
+    by: Option<&str>,
     why: &str,
     class: Class,
     changes: &[Change],
@@ -531,9 +590,9 @@ fn report(
     did: &str,
 ) -> String {
     let c = short(&applied.commit);
-    let posted = feed_post(env, role, why, class, changes, applied, diff);
+    let posted = feed_post(env, role, by, why, class, changes, applied, diff);
     let mut out = format!(
-        "{did} {} ({}) in {}'s package as {c}: {}\nUndo: kith self undo {c}\n",
+        "{did} {} ({}) in {}'s package{} as {c}: {}\nUndo: kith self undo {c}{}\n",
         if changes.len() == 1 {
             changes[0].path.clone()
         } else {
@@ -541,7 +600,9 @@ fn report(
         },
         class.word(),
         role.agent,
-        why.lines().next().unwrap_or_default()
+        by.map_or_else(String::new, |b| format!(" (by {b})")),
+        why.lines().next().unwrap_or_default(),
+        by.map_or_else(String::new, |_| format!(" --agent {}", role.agent)),
     );
     if !applied.note.is_empty() {
         out.push_str(&format!("{}\n", applied.note));
@@ -715,9 +776,11 @@ fn sync_one(ctx: &Ctx, a: &Args, agent: &str, tick: bool) -> Value {
 }
 
 /// The kernel's Feed post for an applied edit: the why, the diff as its file, and the Undo.
+#[allow(clippy::too_many_arguments)]
 fn feed_post(
     env: &Env,
     role: &Role,
+    by: Option<&str>,
     why: &str,
     class: Class,
     changes: &[Change],
@@ -733,10 +796,13 @@ fn feed_post(
     let wrote = fs::create_dir_all(&dir)
         .and_then(|()| fs::write(&file, diff))
         .is_ok();
-    let title = match class {
-        Class::Learned => format!("{} learned something", role.agent),
-        Class::Instructions => format!("{} changed its instructions", role.agent),
-        Class::Code | Class::Reach => format!("{} changed its code", role.agent),
+    let title = match (by, class) {
+        (Some(by), Class::Learned) => format!("{by} added to what {} learned", role.agent),
+        (Some(by), Class::Instructions) => format!("{by} changed {}'s instructions", role.agent),
+        (Some(by), Class::Code | Class::Reach) => format!("{by} changed {}'s code", role.agent),
+        (None, Class::Learned) => format!("{} learned something", role.agent),
+        (None, Class::Instructions) => format!("{} changed its instructions", role.agent),
+        (None, Class::Code | Class::Reach) => format!("{} changed its code", role.agent),
     };
     let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
     let mut body = Map::new();
@@ -750,8 +816,9 @@ fn feed_post(
     body.insert(
         "line".to_owned(),
         json!(format!(
-            "{} · Undo: kith self undo {c}{paused}",
-            why.lines().next().unwrap_or_default().trim()
+            "{} · Undo: kith self undo {c}{}{paused}",
+            why.lines().next().unwrap_or_default().trim(),
+            by.map_or_else(String::new, |_| format!(" --agent {}", role.agent)),
         )),
     );
     body.insert(

@@ -716,6 +716,131 @@ fn only_the_owners_runs_and_only_for_their_own_agent() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// `--agent`: an agent whose committed capabilities.yaml declares `edits_agents: true` (builder) changes another's package.
+
+/// A second installed agent, `name`, with a role of its own whose capabilities.yaml is `capabilities`.
+fn add_agent(ctx: &Ctx, name: &str, capabilities: &str) -> PathBuf {
+    let role = ctx.agents.join(name).join("role");
+    put(
+        &role,
+        "agent.md",
+        &format!("---\nname: {name}\ndescription: test agent\n---\nYou are {name}.\n"),
+    );
+    put(&role, "capabilities.yaml", capabilities);
+    git(&role, &["init", "-q", "-b", "main"]);
+    git(&role, &["config", "user.name", "Test"]);
+    git(&role, &["config", "user.email", "test@example.com"]);
+    git(&role, &["add", "-A"]);
+    git(&role, &["commit", "-q", "-m", "start"]);
+    role
+}
+
+fn run_of(agent: &str, run: &str) -> Env {
+    Env::with(&[("KITH_AGENT", agent), ("KITH_ASK_ID", run)])
+}
+
+#[test]
+fn an_agent_declaring_edits_agents_changes_another_agents_package_and_both_are_named() {
+    let (_t, ctx) = setup();
+    let echo = role_dir(&ctx);
+    add_agent(
+        &ctx,
+        "builder",
+        "reads_others: false\nedits_agents: true   # builds the other agents\n",
+    );
+    let env = run_of("builder", "ask-b1");
+    let out = self_cmd(&ctx, &env, &["begin", "--agent", "echo"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let copy = PathBuf::from(out.stdout.lines().next().unwrap());
+    // the copy lives with the run's own agent, named for the target
+    assert!(
+        copy.starts_with(ctx.agents.join("builder/files/.self-edit")),
+        "{}",
+        copy.display()
+    );
+    assert!(copy.to_string_lossy().contains("echo-ask-b1"));
+    put(&copy, "tools/t.sh", "echo builder\n");
+    put(
+        &copy,
+        "skills/k/SKILL.md",
+        "---\nname: k\ndescription: a skill\n---\nDo k better.\n",
+    );
+    // Code applies at once for it: no card, no owner's yes
+    let out = self_cmd(
+        &ctx,
+        &env,
+        &["apply", "--agent", "echo", "--why", "a better tool"],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("echo's package (by builder)"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(read(&echo, "tools/t.sh"), "echo builder\n");
+    let body = git(&echo, &["log", "-1", "--format=%B"]);
+    assert!(
+        body.starts_with("echo: a better tool (edited by builder)"),
+        "{body}"
+    );
+    assert!(body.contains("Kith-Self-Edit: echo"), "{body}");
+    assert!(body.contains("Kith-Edited-By: builder"), "{body}");
+    assert_eq!(git(&echo, &["status", "--porcelain"]), "");
+    // builder's own package is untouched
+    assert_eq!(commits(&ctx.agents.join("builder/role")), 1);
+    // undo takes it back, by the same agent naming the same target
+    let applied = git(&echo, &["rev-parse", "HEAD"]);
+    let out = self_cmd(&ctx, &env, &["undo", &applied[..10], "--agent", "echo"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(&echo, "tools/t.sh"), "echo one\n");
+}
+
+#[test]
+fn reach_is_refused_even_for_an_agent_declaring_edits_agents() {
+    let (_t, ctx) = setup();
+    let echo = role_dir(&ctx);
+    add_agent(&ctx, "builder", "edits_agents: true\n");
+    let env = run_of("builder", "ask-b2");
+    let out = self_cmd(&ctx, &env, &["begin", "--agent", "echo"]);
+    let copy = PathBuf::from(out.stdout.lines().next().unwrap());
+    put(&copy, "settings.json", "{\"permissions\": {}}\n");
+    put(&copy, "capabilities.yaml", "edits_agents: true\n");
+    let out = self_cmd(
+        &ctx,
+        &env,
+        &["apply", "--agent", "echo", "--why", "more reach"],
+    );
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("can reach"), "{}", out.stderr);
+    assert_eq!(commits(&echo), 1);
+}
+
+#[test]
+fn any_other_agent_naming_another_is_refused_and_a_flag_nobody_committed_grants_nothing() {
+    let (_t, ctx) = setup();
+    let echo = role_dir(&ctx);
+    // no declaration, a false one, an indented one, a word in a comment
+    for (name, caps) in [
+        ("plain", "reads_others: false\n"),
+        ("falsy", "edits_agents: false\n"),
+        ("nested", "state:\n  edits_agents: true\n"),
+        ("comment", "# edits_agents: true\n"),
+    ] {
+        add_agent(&ctx, name, caps);
+        let out = self_cmd(&ctx, &run_of(name, "ask-x"), &["begin", "--agent", "echo"]);
+        assert_eq!(out.code, 1, "{name}");
+        assert!(out.stderr.contains("only"), "{name}: {}", out.stderr);
+    }
+    // the line in the working tree but never committed
+    let wip = add_agent(&ctx, "wip", "reads_others: false\n");
+    put(&wip, "capabilities.yaml", "edits_agents: true\n");
+    let out = self_cmd(&ctx, &run_of("wip", "ask-y"), &["begin", "--agent", "echo"]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(commits(&echo), 1);
+    assert!(!ctx.agents.join("wip/files").exists());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Sync across Macs: origin is a bare repo, the other Mac a clone of it.
 
 use super::sync::{Synced, commit_dirty_locked, open_card, pull_locked, sync_locked};

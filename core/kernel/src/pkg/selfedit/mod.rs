@@ -230,6 +230,14 @@ fn left_out(path: &str) -> bool {
         || parts.any(|p| SKIP.contains(&p))
 }
 
+/// A top-level `edits_agents: true` line (a comment after it is fine; an indented or quoted one is not a declaration).
+fn declares_edits_agents(capabilities: &str) -> bool {
+    capabilities.lines().any(|l| {
+        l.strip_prefix("edits_agents:")
+            .is_some_and(|v| v.split('#').next().unwrap_or_default().trim() == "true")
+    })
+}
+
 impl Role {
     /// The role of an installed agent that has a history of its own (on a branch, SHA-1 ids).
     pub fn open(ctx: &Ctx, agent: &str) -> Res<Role> {
@@ -282,6 +290,16 @@ impl Role {
                 .trim()
                 .to_owned(),
         )
+    }
+
+    /// Does this agent's committed `capabilities.yaml` declare `edits_agents: true` (builder)? Read from HEAD, so a
+    /// working-tree edit nobody committed grants nothing; the file is Reach, so no apply can add the line.
+    pub fn edits_agents(&self) -> bool {
+        let Ok(head) = self.head() else {
+            return false;
+        };
+        let spec = format!("{head}:{}", self.full("capabilities.yaml"));
+        git_at(&self.top, None, &["show", &spec]).is_ok_and(|t| declares_edits_agents(&t))
     }
 
     /// `commit:prefix`, the package's tree in a commit.
