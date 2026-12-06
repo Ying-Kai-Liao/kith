@@ -50,6 +50,17 @@ struct KithApp: App {
                         .environment(app.account)
                         .tint(Palette.accent)
                 }
+                .kithSheet(item: Binding(get: { app.addPeople }, set: { if $0 == nil { app.closeAddPeople() } })) { model in
+                    // Above RootView like the invite join: a link or a scan can open it from anywhere.
+                    AddPeopleSheet(model: model)
+                        .environment(app)
+                        .environment(app.accounts)
+                        .tint(Palette.accent)
+                }
+                .kithOverlay(isPresented: Binding(get: { app.linkAdd != nil }, set: { if !$0 { app.closeLinkAdd() } })) { close in
+                    // A contact link asks first, on its own over whatever screen was up.
+                    if let model = app.linkAdd { AddPeopleLinkCard(model: model, close: close) }
+                }
                 .notificationsPrePrompt(ready: app.invitePrompt != nil, owner: app.invitePrompt?.owner ?? "", agent: app.invitePrompt?.agent ?? "")
                 .onChange(of: app.account.userID, initial: true) { _, userID in
                     app.switchAccount(to: userID)
@@ -198,6 +209,7 @@ private struct DebugHooks: ViewModifier {
             if ProcessInfo.processInfo.arguments.contains("-kithTokenGallery") { KithTokenGallery() }
             if ProcessInfo.processInfo.arguments.contains("-kithComponentGallery") { KithComponentGallery() }
             if DemoScreens.name == "page-kit" { PageKitGallery() }
+            if DemoScreens.name == "people-menu" { DemoComposeMenu() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
             if DemoScreens.name == "notif-preprompt" {
@@ -277,6 +289,13 @@ private struct DebugHooks: ViewModifier {
                 case "person", "person-paused": personScreen = screen
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
+                case "people-scan": app.openAddPeople(tab: .scan)
+                case "people-code": app.openAddPeople(tab: .code)
+                case "people-confirm":
+                    // A link asks first, on its own over the home screen.
+                    app.openLinkAdd(code: DemoPeopleCloud.benCode)
+                case "people-added-line", "people-added-chat":
+                    app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
@@ -352,6 +371,12 @@ final class AppStore {
     }
     /// An invite link being joined, shown as a sheet.
     private(set) var inviteJoin: InviteJoinModel?
+    /// The Add people sheet (the pencil menu, My code on You, a contact link or scan), shown above everything.
+    private(set) var addPeople: AddPeopleModel?
+    /// An opened contact link, asking before it adds: its own card over the current screen, not the Add people sheet.
+    private(set) var linkAdd: AddPeopleModel?
+    /// A contact code opened while signed out: it waits for sign-in, as an invite link does.
+    private var pendingContactCode: String?
     /// Set once the invitee has landed in their chat: the notifications pre-prompt shows then, once.
     private(set) var invitePrompt: InvitePrompt?
 
@@ -381,6 +406,7 @@ final class AppStore {
         if DemoScreens.active {
             (accounts, cloud) = (AccountStore.demo(storage: storage), nil)
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
+            if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             return
         }
         #endif
@@ -413,10 +439,14 @@ final class AppStore {
         showUsage = false
         marketplace = nil
         guestPrompt = nil
+        addPeople = nil
+        linkAdd = nil
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
         personChats = Self.makePersonChats(storage, cloud: cloud)
         BotsWidgetFeed.reset()
         WidgetCenter.shared.reloadAllTimelines()
+        // A contact link opened before sign-in is added now, to the account that just signed in.
+        if let code = pendingContactCode, userID != nil { openContact(code: code) }
     }
 
     /// Signing out forgets this account on this iPhone: its device keys, computers and caches (spec §3.2).
@@ -474,6 +504,16 @@ final class AppStore {
             Task { await account.handle(url) }
             return
         }
+        if ContactLink.isPageLink(url) {
+            // `/p/<code>` on kithbot.app is a contact code; another host's is not ours.
+            guard url.host()?.lowercased() == "kithbot.app" else { return }
+            guard let code = ContactLink.code(in: url, scheme: AppEnvironment.current.urlScheme) else {
+                accounts.lastError = "That link isn't valid. Ask for a new one."
+                return
+            }
+            openContact(code: code)
+            return
+        }
         if InviteLink.isPageLink(url) {
             // Only `/i/...` paths are ours; any other https link stays ignored.
             guard let invite = InviteLink(url, scheme: AppEnvironment.current.urlScheme) else {
@@ -491,6 +531,13 @@ final class AppStore {
                 return
             }
             joinInvite(invite)
+        case "contact":
+            // The /p/ page's Open in Kith button.
+            guard let code = ContactLink.code(in: url, scheme: scheme) else {
+                accounts.lastError = "That link isn't valid. Ask for a new one."
+                return
+            }
+            openContact(code: code)
         case "pair":
             // Scanned with the Camera app: pair right away.
             let accounts = accounts
@@ -560,6 +607,58 @@ final class AppStore {
         inviteJoin?.cancel()
         let model = InviteJoinModel(link: link, app: self)
         inviteJoin = model
+    }
+
+    /// The cloud Add people talks to: the signed-in account's, or the demo's in a demo shot.
+    private var addPeopleCloud: (any PeopleCodesCloud)? {
+        #if DEBUG
+        if DemoScreens.active { return DemoPeopleCloud() }
+        #endif
+        return cloud
+    }
+
+    var canAddPeople: Bool { addPeopleCloud != nil }
+
+    /// Opens the Add people sheet on a tab (or switches the open one to it).
+    func openAddPeople(tab: AddPeopleModel.Tab = .scan) {
+        if let addPeople {
+            addPeople.tab = tab
+            return
+        }
+        addPeople = makeAddPeople(tab: tab)
+    }
+
+    private func makeAddPeople(tab: AddPeopleModel.Tab) -> AddPeopleModel? {
+        guard let people = addPeopleCloud else { return nil }
+        var name = account.displayName
+        #if DEBUG
+        if DemoScreens.active { name = DemoPeopleCloud.myName }
+        #endif
+        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab) { [weak self] contactId in
+            self?.accounts.selection = PersonChatRoute.ref(contactId)
+        }
+    }
+
+    func closeAddPeople() { addPeople = nil }
+
+    func closeLinkAdd() { linkAdd = nil }
+
+    /// A contact link: the confirm card over the current screen. Cancel adds nothing.
+    func openLinkAdd(code: String) {
+        guard let model = makeAddPeople(tab: .code) else { return }
+        addPeople = nil
+        linkAdd = model
+        Task { await model.open(code: code, via: .link) }
+    }
+
+    /// A code from a link: the confirm card asks before adding. Signed out, it waits for sign-in.
+    private func openContact(code: String) {
+        guard account.isSignedIn, addPeopleCloud != nil else {
+            pendingContactCode = code
+            return
+        }
+        pendingContactCode = nil
+        openLinkAdd(code: code)
     }
 
     /// Closing the sheet keeps a waiting join going on its own: the token is kept, and connecting proves it.

@@ -172,6 +172,19 @@ public struct PersonChatView: View {
             joinLine(item)
         case .unreadable:
             systemLine("A message couldn't be read")
+        case .addedByMe:
+            VStack(spacing: 4) {
+                systemLine("You added \(name) · \(Date.now.timeIntervalSince1970 * 1000 - Double(item.at) < 3_600_000 ? "now" : PersonChatTime.dayLabel(for: item.at))")
+                // Nothing said yet: the one next thing, on the person's page where agents are shared.
+                if !items.contains(where: \.isMessage), contact?.live == true {
+                    Button(action: openPage) {
+                        Text("Share an agent with \(name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 14).frame(height: 36).overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        case .contactAdded: systemLine("\(name) added you · \(item.text == "scan" ? "From your code" : "From your link")")
         case .removedByMe: systemLine("You removed \(name)")
         case .removedByThem: systemLine("\(name) removed you")
         case .addedBackByMe: systemLine("You added \(name) back")
