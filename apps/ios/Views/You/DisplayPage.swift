@@ -9,13 +9,17 @@ struct DisplayPage: View {
     @AppStorage(TextSizePreference.key) private var textSize = TextSizePreference.system.rawValue
     @AppStorage(CrewOrderMode.storageKey) private var crewOrder = CrewOrderMode.automatic.rawValue
 
-    var body: some View {
-        // Reply cards are the computer owner's switch; a person invited to one has no computer of their own to set it on.
-        var owner = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.first
+    /// Reply cards are the computer owner's switch; a person invited to one has no computer of their own to set it on.
+    private var owner: BotStore? {
+        let owned = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.first
         #if DEBUG
         // The demo has no host to ask, so its shot gets the first computer to show the section.
-        if DemoScreens.name == "you-display" { owner = owner ?? accounts.computers.compactMap { accounts.store(for: $0.id) }.first }
+        if DemoScreens.name == "you-display" { return owned ?? accounts.computers.compactMap { accounts.store(for: $0.id) }.first }
         #endif
+        return owned
+    }
+
+    var body: some View {
         PageScroll {
             PageSection("Look") {
                 SettingMenuRow("Appearance", icon: "circle.lefthalf.filled", selection: $appearance,
