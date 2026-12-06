@@ -6,6 +6,8 @@ import UIKit
 /// permission, the placeholder and the corner marks are the Scan tab's.
 struct QRScannerView: UIViewRepresentable {
     let active: Bool
+    /// The torch, as the flash button asks for it. Ignored on a device without one.
+    var torch = false
     let onCode: @MainActor (String) -> Void
 
     func makeUIView(context: Context) -> PreviewView {
@@ -17,10 +19,15 @@ struct QRScannerView: UIViewRepresentable {
 
     func updateUIView(_ view: PreviewView, context: Context) {
         context.coordinator.onCode = onCode
+        // A found code pauses the camera; the torch goes with it.
+        context.coordinator.setTorch(torch && active)
         context.coordinator.setRunning(active)
     }
 
-    static func dismantleUIView(_ view: PreviewView, coordinator: Coordinator) { coordinator.setRunning(false) }
+    static func dismantleUIView(_ view: PreviewView, coordinator: Coordinator) {
+        coordinator.setTorch(false)
+        coordinator.setRunning(false)
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -47,6 +54,15 @@ struct QRScannerView: UIViewRepresentable {
                 output.setMetadataObjectsDelegate(self, queue: .main)
                 output.metadataObjectTypes = [.qr]
                 configured = true
+            }
+        }
+
+        func setTorch(_ on: Bool) {
+            queue.async {
+                guard let device = AVCaptureDevice.default(for: .video), device.hasTorch, device.isTorchAvailable,
+                      (device.torchMode == .on) != on, (try? device.lockForConfiguration()) != nil else { return }
+                device.torchMode = on ? .on : .off
+                device.unlockForConfiguration()
             }
         }
 
@@ -77,6 +93,9 @@ enum CameraAccess {
         default: return .denied
         }
     }
+
+    /// Whether this phone has a torch (not the iPad or the simulator): the flash button is drawn only then.
+    static var hasTorch: Bool { AVCaptureDevice.default(for: .video)?.hasTorch == true }
 
     static func request() async -> CameraAccess {
         await AVCaptureDevice.requestAccess(for: .video) ? .allowed : .denied

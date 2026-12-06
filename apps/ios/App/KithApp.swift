@@ -61,6 +61,12 @@ struct KithApp: App {
                     // A contact link asks first, on its own over whatever screen was up.
                     if let model = app.linkAdd { AddPeopleLinkCard(model: model, close: close) }
                 }
+                .overlay {
+                    // The sheet carries its own copy, above it; this one is for every other screen.
+                    if app.addPeople == nil {
+                        PeopleAddedBanner(chats: app.personChats) { app.accounts.selection = PersonChatRoute.ref($0) }
+                    }
+                }
                 .notificationsPrePrompt(ready: app.invitePrompt != nil, owner: app.invitePrompt?.owner ?? "", agent: app.invitePrompt?.agent ?? "")
                 .onChange(of: app.account.userID, initial: true) { _, userID in
                     app.switchAccount(to: userID)
@@ -290,7 +296,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
-                case "people-code": app.openAddPeople(tab: .code)
+                case "people-code", "people-added-banner": app.openAddPeople(tab: .code)
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)

@@ -6,6 +6,7 @@ import UIKit
 struct AddPeopleScan: View {
     @Bindable var model: AddPeopleModel
     @State private var access = CameraAccess.current
+    @State private var torch = false
     @Environment(\.openURL) private var openURL
 
     private var demo: Bool {
@@ -35,11 +36,12 @@ struct AddPeopleScan: View {
     @ViewBuilder private var viewfinder: some View {
         ZStack {
             if access == .allowed && !demo {
-                QRScannerView(active: model.phase == .idle) { text in Task { await model.scanned(text) } }
+                QRScannerView(active: model.phase == .idle, torch: torch) { text in Task { await model.scanned(text) } }
             } else {
                 placeholder
             }
             Corners()
+            if showsFlash { flashButton }
             VStack {
                 Spacer()
                 hint
@@ -48,6 +50,27 @@ struct AddPeopleScan: View {
         }
         .frame(maxHeight: .infinity)
         .background(Color(white: 0.11))
+    }
+
+    /// Only with a live camera on a phone that has a torch: not denied, not the simulator, not a demo placeholder
+    /// (the shot draws it anyway so the board's button is on screen).
+    private var showsFlash: Bool { demo ? true : access == .allowed && CameraAccess.hasTorch }
+
+    private var flashButton: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button { torch.toggle() } label: {
+                    Image(systemName: "bolt.fill").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(torch ? Color.yellow : .white)
+                        .frame(width: 36, height: 36).background(.black.opacity(0.35), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(torch ? "Turn the flash off" : "Turn the flash on"))
+            }
+            Spacer()
+        }
+        .padding(14)
     }
 
     @ViewBuilder private var hint: some View {

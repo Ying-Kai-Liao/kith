@@ -129,6 +129,7 @@ modes=(
   "demo-people-code|-kithDemoScreens people-code"
   "demo-people-confirm|-kithDemoScreens people-confirm"
   "demo-people-added-chat|-kithDemoScreens people-added-chat"
+  "demo-people-added-banner|-kithDemoScreens people-added-banner"
   "demo-people-added-line|-kithDemoScreens people-added-line"
   "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"

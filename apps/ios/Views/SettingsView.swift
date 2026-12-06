@@ -63,7 +63,7 @@ struct SettingsView: View {
                 BotsSection(stores: memberStores)
             }
 
-            AccountShareSlot()
+            AccountShareSlot(style: .labelled)
 
             if !online.isEmpty {
                 CardSection("Voice chat", footer: "Apple speech on this iPhone, or OpenAI and Gemini on your own API key, kept on the computer.") {

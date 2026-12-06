@@ -52,6 +52,16 @@ public final class PersonChatStore {
     /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
     public var focus: String?
 
+    /// Someone just added this account by code ("Ben added you · You can message each other now"): shown once, as a
+    /// banner, then cleared by Message, a timeout or the next one. Only a believed contactAdded line sets it.
+    public var addedBanner: AddedBanner?
+
+    public struct AddedBanner: Equatable, Sendable {
+        public var contactId: String
+        public var name: String
+        public init(contactId: String, name: String) { self.contactId = contactId; self.name = name }
+    }
+
     let cloud: any PersonChatCloud
     let sealer: any PersonChatSealer
     let disk: any PersonChatDisk
@@ -231,9 +241,13 @@ public final class PersonChatStore {
                 mutate(item.contactId) { $0.items[i].delivery = mine ? .sent : $0.items[i].delivery }
             } else {
                 // An agent's reply is sealed by the owner, so it reaches the owner's other phone as "mine" with nothing to retry.
-                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: seen.via ?? body.text, at: item.createdAt,
-                                   epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
-                                   author: seen.author, join: seen.join))
+                let fresh = add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: seen.via ?? body.text, at: item.createdAt,
+                                               epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
+                                               author: seen.author, join: seen.join))
+                // A row from before the phone was away is history, not news; a repeat is not fresh.
+                if fresh, seen.kind == .contactAdded, now().timeIntervalSince1970 * 1000 - Double(item.createdAt) < 10 * 60_000 {
+                    addedBanner = AddedBanner(contactId: item.contactId, name: contact(item.contactId).map { PersonChatNames.display($0) } ?? PersonChatNames.placeholder)
+                }
             }
         } else {
             add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: .unreadable, at: item.createdAt, epoch: item.epoch))
