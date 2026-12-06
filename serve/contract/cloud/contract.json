@@ -216,8 +216,7 @@
     },
     "Membership": {
       "doc": "An invited account's active membership of this computer.",
-      "fields": { "membershipId": "string", "userId": "string", "inviteId": "string", "email": "string?", "name": "string?" },
-      "mayOmit": ["name"]
+      "fields": { "membershipId": "string", "userId": "string", "inviteId": "string", "email": "string?", "name": "string?" }
     },
     "BotDevice": {
       "doc": "An active bot device of this computer.",
@@ -257,8 +256,7 @@
         "ender": "ContactEnder?",
         "mine": "bool?",
         "directory": "ContactDirectory?"
-      },
-      "mayOmit": ["ender"]
+      }
     },
     "PeerComputer": {
       "doc": "Another computer of this computer's account, which it may ask to pair with (Mac link).",
@@ -357,7 +355,7 @@
         "enderUserId": "string?",
         "mayUndo": "bool?"
       },
-      "mayOmit": ["directory", "via", "enderUserId", "mayUndo"]
+      "mayOmit": ["directory"]
     },
     "MyCode": {
       "doc": "The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing).",
@@ -559,6 +557,10 @@
     "invitePage": {
       "doc": "The open-in-Kith page behind https://kithbot.app/i/<computer>/<invite>#t=<token>.",
       "method": "GET", "path": "i/{computerId}/{inviteId}", "auth": "none", "kind": "page"
+    },
+    "contactPage": {
+      "doc": "The add-by-code page behind https://kithbot.app/p/<code>: the code owner's name and face (never an email), Get Kith (copies the link first) and Open in Kith. Limited per IP.",
+      "method": "GET", "path": "p/{code}", "auth": "none", "kind": "page"
     },
     "homePage": {
       "doc": "The home page at https://kithbot.app/. Its images and fonts are static assets (/img/*, /fonts/*), not routes.",

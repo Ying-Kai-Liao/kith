@@ -43,7 +43,8 @@
         "membershipId": "mem_1q2w",
         "userId": "user_3def",
         "inviteId": "inv_3e4r",
-        "email": null
+        "email": null,
+        "name": "Sam"
       }
     ],
     "botDevices": [

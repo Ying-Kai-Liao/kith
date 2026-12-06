@@ -7,8 +7,10 @@ import type { Responses } from "../contract.gen";
 import { verifiedEmails } from "../profile";
 import { contactBetween, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
 
-/** The host makes 24 h invites; a longer ask is a bug or a hostile host, not clock skew. */
-const MAX_INVITE_TTL_MS = 48 * 3600_000;
+/** The host makes 7-day invites (an /i/ link); a longer ask is a bug or a hostile host, not clock skew. */
+const MAX_INVITE_TTL_MS = 7 * 86_400_000;
+/** An invite bound to one account (a share to a contact) lives as long as the share can wait for its person to open it. */
+const MAX_BOUND_INVITE_TTL_MS = 30 * 86_400_000;
 const HEX64 = /^[0-9a-f]{64}$/;
 const INVITE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -22,6 +24,8 @@ interface InviteRow {
   preview_nonce: string | null;
   preview_ct: string | null;
   addr_hash: string | null;
+  for_user: string | null;
+  made_base: number | null;
 }
 
 interface MembershipRow {
@@ -62,7 +66,14 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
   const expiresAt = b.expiresAt;
   if (!INVITE_ID.test(inviteId)) throw new ApiError("badRequest", "Invalid inviteId");
   if (!HEX64.test(tokenHash)) throw new ApiError("badRequest", "Invalid tokenHash");
-  if (!Number.isSafeInteger(expiresAt) || (expiresAt as number) <= c.now || (expiresAt as number) > c.now + MAX_INVITE_TTL_MS) {
+  // A bound invite names the account and the pair's fresh start it was made for; one without the other could not be checked.
+  const forUser = b.forUser ?? null;
+  const madeBase = b.madeBase ?? null;
+  if (forUser !== null && (typeof forUser !== "string" || !forUser || forUser.length > 64)) throw new ApiError("badRequest", "Invalid forUser");
+  if (madeBase !== null && (!Number.isSafeInteger(madeBase) || (madeBase as number) < 1)) throw new ApiError("badRequest", "Invalid madeBase");
+  if ((forUser === null) !== (madeBase === null)) throw new ApiError("badRequest", "forUser and madeBase go together");
+  const cap = forUser === null ? MAX_INVITE_TTL_MS : MAX_BOUND_INVITE_TTL_MS;
+  if (!Number.isSafeInteger(expiresAt) || (expiresAt as number) <= c.now || (expiresAt as number) > c.now + cap) {
     throw new ApiError("badRequest", "Invalid expiresAt");
   }
   const sealed = sealedOf(b);
@@ -72,9 +83,9 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
   // Invitees join an account's computer; an unclaimed one has no account to invite them into.
   if (!comp.owner_user_id) throw new ApiError("forbidden", "Sign in on the computer to invite people");
   const inserted = await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct, addr_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct, addr_hash, for_user, made_base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, addrHash)
+    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, addrHash, forUser, madeBase)
     .run();
   if (inserted.meta.changes === 0) {
     // Re-posting the same invite is a no-op, its preview and addrHash too (the first write wins); the same id with another hash or computer is a clash.
@@ -189,8 +200,10 @@ const personRevoked = (o: ContactOutcome | null): Responses["hostRevokePerson"] 
 export async function hostRevokePerson(c: Ctx): Promise<Responses["hostRevokePerson"]> {
   const { owner, userId, computerId, epoch, pgen, mode } = await revokeTarget(c);
   const contact = await contactBetween(c.env, owner, userId);
+  // A remove ends the pair's contact whichever side made it (the owner's own end: the other side's Mac is told too).
+  if (contact && mode === "remove") return personRevoked(await endContact(c, contact, epoch!, `computer:${computerId}`, owner));
+  // A pause is only for a contact the owner made (a host from before codes sends no mode: it never ends one).
   const mine = contact && contact.inviter_user_id === owner ? contact : null;
-  if (mine && mode === "remove") return personRevoked(await endContact(c, mine, epoch!, `computer:${computerId}`));
   // No mode (a host from before 4a) is a pause that ignores the generation; it can never end a contact.
   if (mine) return personRevoked(await pauseContact(c, mine, mode === null ? null : pgen, `computer:${computerId}`));
   // The row first: an accept that races this either lands before (and its membership is cut below) or sees the row.
@@ -212,15 +225,18 @@ export async function hostRevokePerson(c: Ctx): Promise<Responses["hostRevokePer
 export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevokePerson"]> {
   const { owner, userId, computerId, epoch, pgen, mode } = await revokeTarget(c);
   const contact = await contactBetween(c.env, owner, userId);
-  if (contact && contact.inviter_user_id === owner) {
-    const actor = `computer:${computerId}`;
+  const actor = `computer:${computerId}`;
+  // An ended contact comes back only for the account that ended it: the other side's Mac may not undo it, and its
+  // revocation rows (both directions, C-R) are never deleted by the raw path below.
+  if (contact && !contact.live && contact.ender_user_id !== null && contact.ender_user_id !== owner) throw new ApiError("forbidden", "Only the person who removed this contact can bring it back");
+  if (contact && mode === "remove") return personRevoked(await undoContact(c, contact, epoch!, actor, owner));
+  if (contact && (contact.inviter_user_id === owner || !contact.live)) {
     // What is being undone is said by the request, never guessed from the contact's state or from which fields are there:
     // a second copy of an undo that finds the contact live must not run as a resume (§2.4).
-    if (mode === "remove") return personRevoked(await undoContact(c, contact, epoch!, actor));
     if (mode === "pause") return personRevoked(await resumeContact(c, contact, pgen!, actor));
     // A host from before 4a: the epoch ended now, or when live an ungated resume. It reads only the HTTP status, so a
     // refusal is an error, never a 200 with ok:false (it would run its local undo anyway).
-    const out = contact.live ? await resumeContact(c, contact, null, actor) : await undoContact(c, contact, contact.epoch, actor);
+    const out = contact.live ? await resumeContact(c, contact, null, actor) : await undoContact(c, contact, contact.epoch, actor, owner);
     if (out.status === "staleEpoch" || out.status === "stalePause" || out.status === "removed") throw new ApiError(out.status);
     return personRevoked(out);
   }
@@ -297,6 +313,12 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
     .first<{ owner_user_id: string | null }>();
   if (!comp?.owner_user_id) throw new ApiError("inviteRevoked", "This invite is no longer valid");
   if (comp.owner_user_id === u.userId) throw new ApiError("forbidden", "This is your own computer");
+  // A bound invite is for one account (a forwarded card or a stolen token seats nobody else), in one fresh start of the pair.
+  if (inv.for_user && inv.for_user !== u.userId) throw new ApiError("inviteBound", "This invite was made for someone else");
+  const pair = await contactBetween(c.env, comp.owner_user_id, u.userId);
+  // Any invite is refused while the pair's contact is ended, whoever ended it: removal sticks (undo, or a fresh add by the ender).
+  if (pair && !pair.live) throw new ApiError("contactEnded", "This contact was removed");
+  if (inv.for_user && (!pair || pair.base !== inv.made_base)) throw new ApiError("inviteStale", "This invite is out of date, ask for a new one");
   const revoked = await c.env.DB.prepare("SELECT 1 FROM revocations WHERE owner_user_id = ? AND user_id = ?")
     .bind(comp.owner_user_id, u.userId)
     .first();
@@ -332,7 +354,11 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
       `UPDATE invites SET accepted_by = ?1, accepted_at = ?2
        WHERE invite_id = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND expires_at > ?2
          AND NOT EXISTS(SELECT 1 FROM revocations r JOIN computers c ON c.owner_user_id = r.owner_user_id
-                        WHERE c.id = invites.computer_id AND r.user_id = ?1)${addrClause}`,
+                        WHERE c.id = invites.computer_id AND r.user_id = ?1)
+         AND NOT EXISTS(SELECT 1 FROM contacts k JOIN computers c ON c.id = invites.computer_id
+                        WHERE k.user_lo = min(c.owner_user_id, ?1) AND k.user_hi = max(c.owner_user_id, ?1) AND k.live = 0)
+         AND (for_user IS NULL OR (for_user = ?1 AND EXISTS(SELECT 1 FROM contacts k JOIN computers c ON c.id = invites.computer_id
+                        WHERE k.user_lo = min(c.owner_user_id, ?1) AND k.user_hi = max(c.owner_user_id, ?1) AND k.live = 1 AND k.base = invites.made_base)))${addrClause}`,
     ).bind(u.userId, c.now, inviteId, ...hashes),
     c.env.DB.prepare(
       `INSERT INTO memberships(membership_id, computer_id, user_id, invite_id, created_at)
@@ -342,8 +368,8 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
     // The pair's contact (person chats): made on the first accept, left as it is on any later one. An ended one can't
     // reach here: its revocation row stops the accept above (invariant C-R).
     c.env.DB.prepare(
-      `INSERT INTO contacts(contact_id, user_lo, user_hi, inviter_user_id, epoch, base, live, created_at, updated_at)
-       SELECT ?1, min(c.owner_user_id, i.accepted_by), max(c.owner_user_id, i.accepted_by), c.owner_user_id, 1, 1, 1, ?2, ?2
+      `INSERT INTO contacts(contact_id, user_lo, user_hi, inviter_user_id, epoch, base, live, made_via, created_at, updated_at)
+       SELECT ?1, min(c.owner_user_id, i.accepted_by), max(c.owner_user_id, i.accepted_by), c.owner_user_id, 1, 1, 1, 'invite', ?2, ?2
        FROM invites i JOIN computers c ON c.id = i.computer_id
        WHERE i.invite_id = ?3 AND i.accepted_by = ?4 AND i.accepted_at = ?2 AND c.owner_user_id IS NOT NULL
        ON CONFLICT(user_lo, user_hi) DO NOTHING`,
@@ -352,6 +378,10 @@ export async function acceptInvite(c: Ctx, [inviteId]: string[]): Promise<Respon
   if (won!.meta.changes === 0) {
     const latest = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
     if (latest?.revoked_at) throw new ApiError("inviteRevoked", "This invite was cancelled");
+    // The pair moved since the checks above: ended, or (for a bound invite) a fresh start.
+    const now = await contactBetween(c.env, comp.owner_user_id, u.userId);
+    if (now && !now.live) throw new ApiError("contactEnded", "This contact was removed");
+    if (latest?.for_user && (!now || now.base !== latest.made_base)) throw new ApiError("inviteStale", "This invite is out of date, ask for a new one");
     const cut = await c.env.DB.prepare("SELECT 1 FROM revocations WHERE owner_user_id = ? AND user_id = ?")
       .bind(comp.owner_user_id, u.userId)
       .first();

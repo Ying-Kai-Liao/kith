@@ -127,6 +127,8 @@ const handlers: Handlers = {
   routineHook: api.routineHook,
   // The open-in-Kith page behind https://kithbot.app/i/<computer>/<invite>#t=<token>.
   invitePage: pages.invitePage,
+  // The add-by-code page behind https://kithbot.app/p/<code>.
+  contactPage: pages.contactPage,
   // The home page at https://kithbot.app/; its images and fonts are static assets (wrangler.toml [assets]).
   homePage: landing.landingPage,
   // The desktop download page and its one-click kithbot.app links (302 to the latest GitHub release).

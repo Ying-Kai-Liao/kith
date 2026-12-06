@@ -143,13 +143,13 @@ describe("GET /i/:cid/:iid", () => {
 });
 
 describe("apple-app-site-association", () => {
-  it("is JSON at the well-known path with no redirect, covering /i/* for prod and dev", async () => {
+  it("is JSON at the well-known path with no redirect, covering /i/* and /p/* for prod and dev", async () => {
     const res = await env.ASSETS.fetch(`${ORIGIN}/.well-known/apple-app-site-association`, { redirect: "manual" });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
     const j = (await res.json()) as { applinks: { details: { appIDs: string[]; components: { "/": string }[] }[] } };
     const d = j.applinks.details[0]!;
     expect(d.appIDs).toEqual(["T6DWQUSF55.com.yingkailiao.kith.ios", "T6DWQUSF55.com.yingkailiao.kith.ios.dev"]);
-    expect(d.components.map((c) => c["/"])).toEqual(["/i/*"]);
+    expect(d.components.map((c) => c["/"])).toEqual(["/i/*", "/p/*"]);
   });
 });

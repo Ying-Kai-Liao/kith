@@ -89,7 +89,7 @@ describe("host invites", () => {
     expect((await post({ ...ok, tokenHash: "nothex" })).status).toBe(400);
     expect((await post({ ...ok, inviteId: "bad id!" })).status).toBe(400);
     expect((await post({ ...ok, expiresAt: Date.now() - 1 })).status).toBe(400);
-    expect((await post({ ...ok, expiresAt: Date.now() + 30 * 86_400_000 })).status).toBe(400);
+    expect((await post({ ...ok, expiresAt: Date.now() + 8 * 86_400_000 })).status).toBe(400);
     expect((await post({ ...ok, expiresAt: "soon" })).status).toBe(400);
     const loose = await newHost();
     expect((await call("POST", "/v1/host/invites", { key: loose.sign, body: ok })).status).toBe(403);
@@ -124,7 +124,7 @@ describe("accepting an invite", () => {
     const again = await accept(friend, inviteId, token);
     expect(again.body).toEqual(first.body);
     expect((await state(host)).memberships).toEqual([
-      { membershipId: first.body.membershipId, userId: friend.userId, inviteId, email: `${friend.userId}@example.com` },
+      { membershipId: first.body.membershipId, userId: friend.userId, inviteId, email: `${friend.userId}@example.com`, name: null },
     ]);
     const audits = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'invite.accept' AND target = ?").bind(inviteId).first<{ n: number }>();
     expect(audits?.n).toBe(1);
