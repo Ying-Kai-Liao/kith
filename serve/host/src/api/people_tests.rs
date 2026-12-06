@@ -6,6 +6,7 @@ use super::devices::Caller;
 use super::dispatch;
 use super::rig::Rig;
 use crate::remote::members::{self, Listed};
+use crate::store::now_ms;
 use serde_json::{Value, json};
 
 async fn call(r: &Rig, method: &str, b: Value) -> anyhow::Result<Value> {
@@ -43,7 +44,7 @@ async fn revoking_a_person_whose_agent_folder_is_gone_still_removes_their_device
     assert_eq!(out["revoked"], true);
     assert!(r.hub.store.devices_of("sam").unwrap().is_empty());
     assert_eq!(r.hub.store.memberships().unwrap(), []);
-    assert!(r.hub.store.invites().unwrap().iter().all(|i| !i.open(crate::store::now_ms())));
+    assert!(r.hub.store.invites().unwrap().iter().all(|i| !i.open(now_ms())));
     assert!(!r.allowed("sam", "money"), "revoked in kith-auth, rows or not");
     // Twice is fine.
     assert_eq!(call(&r, "revokePerson", json!({"personId": "sam"})).await.unwrap()["revoked"], true);
@@ -104,36 +105,24 @@ async fn a_bot_folded_by_an_agent_rename_is_never_the_chat_of_its_agent() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn an_invite_address_is_kept_on_the_mac_and_the_cloud_gets_only_its_hash() {
+async fn an_address_sent_to_create_invite_is_ignored_and_a_nameless_invite_makes_a_guest() {
     let r = Rig::new().await;
     let agents = json!({"house": "member"});
-    let e = call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "not an address"}))
-        .await
-        .unwrap_err();
-    assert!(format!("{e:#}").contains("email address or a phone number"), "{e:#}");
-    assert!(r.hub.store.invites().unwrap().is_empty(), "a refused address makes nothing");
-
-    let made = call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "  Ben@Example.COM "}))
-        .await
-        .unwrap();
+    // An address, even a bad one, is ignored: nothing is kept and the cloud gets no hash.
+    let made =
+        call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "not an address"})).await.unwrap();
     let id = made["inviteId"].as_str().unwrap();
-    assert_eq!(r.hub.store.invite_address(id), Some(("email".into(), "ben@example.com".into())));
+    assert_eq!(r.hub.store.invite_address(id), None);
     let posts = r.fake.posts.lock().unwrap().clone();
     let (_, body) = posts.iter().find(|(p, _)| p.contains("invites")).unwrap();
-    assert_eq!(body["addrHash"], "0008ced2ecd13885fefab39b7ef1850756999b952f912e5910754b026cc8cf51");
-    assert!(!body.to_string().contains("example.com"), "the plain address never leaves: {body}");
-
-    let phone =
-        call(&r, "createInvite", json!({"name": "Cy", "agents": agents, "address": "+61 412 345 678"})).await.unwrap();
-    assert_eq!(
-        r.hub.store.invite_address(phone["inviteId"].as_str().unwrap()),
-        Some(("phone".into(), "+61412345678".into()))
-    );
-
-    let old = call(&r, "createInvite", json!({"name": "Di", "agents": agents})).await.unwrap();
-    assert_eq!(r.hub.store.invite_address(old["inviteId"].as_str().unwrap()), None);
-    let posts = r.fake.posts.lock().unwrap().clone();
-    assert!(posts.last().unwrap().1.get("addrHash").is_none(), "no address, no hash");
+    assert!(body.get("addrHash").is_none(), "no address, no hash: {body}");
+    assert!(r.hub.store.invite(id).unwrap().expires_at - now_ms() > 6 * 24 * 3600 * 1000, "an invite lasts 7 days");
+    // No name: the person is guest-<6 hex>, named when the membership lands.
+    let nameless = call(&r, "createInvite", json!({"agents": agents})).await.unwrap();
+    let person = nameless["personId"].as_str().unwrap();
+    assert!(person.starts_with("guest-") && person.len() == "guest-".len() + 6, "{person}");
+    assert_eq!(r.hub.store.person(person).unwrap().name, person);
+    assert!(r.hub.store.invite_bound(nameless["inviteId"].as_str().unwrap()).for_user.is_none(), "still a bearer link");
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]

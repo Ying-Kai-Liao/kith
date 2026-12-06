@@ -197,7 +197,14 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM devices WHERE key = ?1 AND person_id = ?2 AND proven = 0
                     AND (account IS NULL OR account = ?4))
                 AND EXISTS(SELECT 1 FROM memberships WHERE person_id = ?2 AND invite_id = ?3 AND user_id = ?4)
-                AND EXISTS(SELECT 1 FROM invites WHERE invite_id = ?3 AND person_id = ?2 AND revoked_at IS NULL)",
+                AND EXISTS(SELECT 1 FROM invites i WHERE i.invite_id = ?3 AND i.person_id = ?2 AND i.revoked_at IS NULL
+                    -- C1: an invite made for one account seats that account only, while its contact is live and still in
+                    -- the start the invite was made in. Checked here, in the transaction the seat is written in.
+                    AND (i.for_user IS NULL OR (i.for_user = ?4 AND EXISTS(
+                        SELECT 1 FROM pc_contacts c WHERE c.user_id = ?4 AND c.live = 1 AND c.base = i.made_base))))
+                -- a person set aside under this id proves nothing, whatever the check outside said
+                AND NOT EXISTS(SELECT 1 FROM suspended_devices WHERE person_id = ?2)
+                AND NOT EXISTS(SELECT 1 FROM suspended_memberships WHERE person_id = ?2)",
             params![key, person, invite, user],
             |r| r.get(0),
         )?;

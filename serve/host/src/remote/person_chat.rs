@@ -206,6 +206,7 @@ pub async fn collect(hub: &Arc<Hub>) -> Result<usize> {
         }
         for m in batch.iter().filter(|m| fresh.contains(&m.msg_id)) {
             announce(hub, &m.contact_id, &m.msg_id);
+            route_share(hub, m).await;
         }
         fresh_total += fresh.len();
         match inbox.next {
@@ -214,6 +215,32 @@ pub async fn collect(hub: &Arc<Hub>) -> Result<usize> {
         }
     }
     Ok(fresh_total)
+}
+
+/// What the other account's app says about a share card, in the sealed body's `system` slot (people share 4.2). Only a
+/// line of the account that sealed it counts. `shareReopen` asks this Mac to send the card again (the share handler
+/// checks every condition); `shareOpened` needs no action here. A failure is logged, never the collect's.
+async fn route_share(hub: &Arc<Hub>, m: &PcMessage) {
+    if m.state != PC_OK {
+        return;
+    }
+    let Ok(body) = serde_json::from_str::<Value>(&m.plaintext) else { return };
+    let system = &body["system"];
+    if system["ofUser"].as_str() != Some(m.sender_user_id.as_str())
+        || owner_uid(hub).as_deref() == Some(&m.sender_user_id)
+    {
+        return;
+    }
+    let Some(card) = system["card"].as_str() else { return };
+    match system["event"].as_str() {
+        Some("shareReopen") => {
+            if let Err(e) = crate::api::share::reopen(hub, &m.contact_id, &m.sender_user_id, card).await {
+                tracing::warn!(error = format!("{e:#}"), "couldn't answer a share reopen");
+            }
+        }
+        Some("shareOpened") => tracing::debug!(card, "a share card was opened"),
+        _ => {}
+    }
 }
 
 /// Tells the owner's apps a message is in the history. `roles::route` sends an event of an unknown type to the owner
