@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { ShareSystemEvent } from './host-contract.gen.ts'
 import {
   believed, cardStopped, cardUsable, foldShares, ownerCardLine, readContactLink, readShareEvent, receiverCardLine, removedRefusal, signedInLine,
-  type ShareLine,
+  type Sealer, type ShareLine,
 } from './people-share.ts'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
@@ -29,8 +29,8 @@ const shared = (over: Partial<ShareSystemEvent> = {}): ShareSystemEvent => ({
   event: 'agentShared', ofUser: KAI, card: 'sc_1', computerId: 'mac-1', inviteId: 'inv_1', token: 'tok', expiresAt: 9_999,
   agents: [{ agent: 'designer', name: 'Designer', level: 'ask', line: 'Layouts' }], ...over,
 })
-const fromMac = (userId = KAI, computerId = 'mac-1') => ({ userId, computerId })
-const fromPhone = (userId: string) => ({ userId, computerId: null })
+const fromMac = (userId = KAI, computerId = 'mac-1'): Sealer => ({ userId, computerId })
+const fromPhone = (userId: string): Sealer => ({ userId, computerId: null })
 
 test('contactAdded is believed only when ofUser is the sealing account', () => {
   const ev: ShareSystemEvent = { event: 'contactAdded', ofUser: BEN, via: 'link' }

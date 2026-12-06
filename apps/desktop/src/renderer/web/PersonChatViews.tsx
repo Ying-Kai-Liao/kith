@@ -3,7 +3,9 @@ import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Overlay'
 import { useModel } from '../lib/observable'
+import { levelMeaning, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
 import type { PersonChat } from './person-chat.ts'
+import type { ShareOpener } from './share-open.ts'
 import {
   COUNTER_FROM, ENCRYPTED_LINE, NO_BOX_LINE, OLDER_LINE, STORAGE_LINE, canSend, composerMode, counterText, deleteChatMessage,
   nameOf, rowTime, threadEntries, type Caption,
@@ -84,7 +86,45 @@ function CaptionLine({ caption, onRetry }: { caption: Caption; onRetry: () => vo
   )
 }
 
-export function PersonChatView({ chat, contactId }: { chat: PersonChat; contactId: string }) {
+/** One share in the chat: the owner's line and who opened it, or the receiver's card with Open. Words from the designer's board. */
+export function ShareCardView({ card, mine, name, opener, now }: { card: ShareCard; mine: boolean; name: string; opener: ShareOpener | null; now: number }) {
+  useModel(opener)
+  const stopped = cardStopped(card)
+  const state = opener?.state(card.card) ?? { kind: 'idle' as const }
+  if (mine) {
+    return (
+      <div className="web-share-card mine" data-card={card.card} data-screen="share-card-owner">
+        <p className="web-share-title">{ownerCardLine(card)}</p>
+        {card.openedAt !== null && !stopped ? <p className="web-fine">{openedLine(name, rowTime(card.openedAt, now))}</p> : null}
+      </div>
+    )
+  }
+  return (
+    <div className={`web-share-card ${stopped ? 'stopped' : ''}`} data-card={card.card} data-screen="share-card-receiver">
+      <div className="web-share-head">
+        <Face name={name} size={32} />
+        <p className="web-share-title">{receiverCardLine(name, card)}</p>
+      </div>
+      {card.agents.map((a) => (
+        <div key={a.agent} className="web-share-agent">
+          <span className="web-share-agent-name">{a.name}</span>
+          {a.line ? <span className="web-fine">{a.line}</span> : null}
+          {a.stopped ? null : <span className="web-fine">{levelMeaning(a.level)}</span>}
+          {a.stopped ? null : <span className="web-share-level">{levelName(a.level)}</span>}
+        </div>
+      ))}
+      {stopped ? null : (
+        <div className="web-share-actions">
+          <Button onClick={() => void opener?.open(card, name)} disabled={!opener || state.kind === 'opening'}>{state.kind === 'opening' ? 'Opening…' : 'Open'}</Button>
+          {state.kind === 'asking' ? <span className="web-fine" role="status">{askingLine(name)}</span> : null}
+          {state.kind === 'failed' ? <span className="web-error" role="alert">{state.text}</span> : null}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function PersonChatView({ chat, contactId, opener = null }: { chat: PersonChat; contactId: string; opener?: ShareOpener | null }) {
   useModel(chat)
   const c = chat.contact(contactId)
   const [draft, setDraft] = useState(() => chat.draft(contactId))
@@ -109,7 +149,7 @@ export function PersonChatView({ chat, contactId }: { chat: PersonChat; contactI
   if (!c) return null
   const name = nameOf(c)
   const mode = composerMode(c)
-  const entries = threadEntries(items, c, Date.now())
+  const entries = threadEntries(items, c, Date.now(), chat.me)
   const empty = !entries.some((e) => e.kind === 'message')
 
   const submit = () => {
@@ -143,6 +183,8 @@ export function PersonChatView({ chat, contactId }: { chat: PersonChat; contactI
             <p key={e.key} className="web-pc-day">{e.label}</p>
           ) : e.kind === 'system' ? (
             <p key={e.key} className="web-pc-system">{e.text}</p>
+          ) : e.kind === 'card' ? (
+            <ShareCardView key={e.key} card={e.card} mine={e.mine} name={name} opener={opener} now={Date.now()} />
           ) : (
             <div key={e.key} className={`web-pc-row ${e.message.mine ? 'mine' : 'theirs'} ${e.tight ? 'tight' : ''}`}>
               <div className="web-pc-line">

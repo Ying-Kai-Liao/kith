@@ -1,0 +1,129 @@
+/* Add people, Share with <name>, and Share <agent> (the designer's people-share board, Mac). */
+.people-body {
+  padding: 4px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.people-card {
+  position: relative;
+  align-self: center;
+  width: 100%;
+  max-width: 300px;
+  padding: 40px 18px 18px;
+  margin-top: 22px;
+  border-radius: 22px;
+  background: var(--background);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.people-card-face {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--background);
+  line-height: 0;
+}
+.people-qr {
+  position: relative;
+  display: inline-block;
+  background: #fff;
+  border-radius: 10px;
+  padding: 0;
+  line-height: 0;
+}
+.people-qr img {
+  border-radius: 10px;
+}
+.people-qr-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px;
+  border-radius: 50%;
+  background: #fff;
+  line-height: 0;
+}
+.people-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.people-link-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.people-line {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.people-faces {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+}
+.people-face {
+  flex: none;
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.people-face[aria-pressed='true'] {
+  background: var(--fill-secondary, rgba(128, 128, 128, 0.16));
+}
+.people-face-name {
+  max-width: 72px;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.people-face-note {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.people-someone {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--secondary);
+  color: var(--secondary);
+}
+.people-level {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.people-note {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill-secondary, rgba(128, 128, 128, 0.12));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.people-note > span {
+  flex: 1;
+}

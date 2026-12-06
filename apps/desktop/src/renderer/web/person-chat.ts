@@ -64,6 +64,11 @@ export class PersonChat extends Observable {
   private now = () => (this.d.now ?? Date.now)()
   private sleep = (ms: number) => (this.d.sleep ?? ((n: number) => new Promise<void>((r) => setTimeout(r, n))))(ms)
 
+  /** The signed-in account this chat is read as; null before the first sync. */
+  get me(): string | null {
+    return this.user
+  }
+
   /** Whether the section shows at all: the cloud answered and this browser can hold a box key (or has contacts to explain). */
   get visible(): boolean {
     return this.listed && this.contacts.length > 0

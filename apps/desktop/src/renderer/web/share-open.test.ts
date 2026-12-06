@@ -27,7 +27,7 @@ function rig(over: Partial<OpenDeps> = {}) {
 
 test('Open on a card of a computer this device is not on joins with the card\'s invite, starts the chat, then tells the owner once', async () => {
   let member = false
-  const { opener, log } = rig({ isMember: () => member, join: async (l) => ((member = true), { ok: true }) })
+  const { opener, log } = rig({ isMember: () => member, join: async () => ((member = true), { ok: true }) })
   await opener.open(card(), 'Kai')
   await opener.open(card(), 'Kai')
   // The second press is a member now: it opens the chat again and says nothing more to the owner.
