@@ -383,9 +383,16 @@ pub fn entry_view(card: &Card, name: &str, task: Option<&str>) -> (String, Strin
         None => name.to_owned(),
     };
     let title = format!("{} asks {asks} for {for_whom}", card.agent);
+    let (verb, place) = match parts(&card.resource) {
+        Some(("domain", d)) => ("reach", d.to_owned()),
+        Some(("write", p)) => ("change", folder(p)),
+        Some((_, p)) => ("read", folder(p)),
+        None => ("use", input["target"].as_str().unwrap_or_default().to_owned()),
+    };
     let detail = format!(
-        "{}\n\nFor this task: every run of this conversation for 24 hours, unless you end it sooner. Always: every run of {} for this person, until you take it away.",
-        card.shown, card.agent
+        "{}\n\nFor this task: {agent} can {verb} {place} for {for_whom}, up to 24 hours. Always for {name}: whenever {name} asks {agent}, until you take it away.",
+        card.shown,
+        agent = card.agent
     );
     let options = json!([
         {"optionId": TASK, "name": "For this task", "kind": "allow_once"},
@@ -395,17 +402,27 @@ pub fn entry_view(card: &Card, name: &str, task: Option<&str>) -> (String, Strin
     (title, detail, options)
 }
 
+/// The short subject of an escape card in the owner's approval bar: "Music folder for Ben" (the full title is cut off
+/// before the person's name there).
+pub fn bar_title(card: &Card, name: &str) -> String {
+    match parts(&card.resource) {
+        Some(("domain", d)) => format!("{d} for {name}"),
+        Some((_, p)) => format!("{} folder for {name}", folder_name(p)),
+        None => format!("Access for {name}"),
+    }
+}
+
 /// The last component of a path, or the path itself when it has none.
 fn folder_name(p: &str) -> String {
     Path::new(p).file_name().map_or_else(|| p.to_owned(), |f| f.to_string_lossy().into_owned())
 }
 
 /// What the asking person's app shows while `owner` has not answered an escape card: "Waiting on Kai · Music folder"
-/// for a path, today's "Waiting for Kai" for a domain.
+/// for a path, "Waiting on Kai" for a domain.
 pub fn waiting_line(owner: &str, resource: &str) -> String {
     match parts(resource) {
         Some((mode, p)) if mode != "domain" => format!("Waiting on {owner} \u{b7} {} folder", folder_name(p)),
-        _ => format!("Waiting for {owner}"),
+        _ => format!("Waiting on {owner}"),
     }
 }
 
