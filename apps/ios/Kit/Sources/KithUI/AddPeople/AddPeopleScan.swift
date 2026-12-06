@@ -64,7 +64,7 @@ struct AddPeopleScan: View {
         } else if case .line(let text) = model.phase {
             pill(text)
         } else {
-            pill("Point at their Kith code")
+            pill("Point at a Kith code")
         }
     }
 

@@ -10,7 +10,7 @@ extension DemoScreens {
 }
 
 extension DemoScreens {
-    public static var isPeopleAdded: Bool { name == "people-added-line" }
+    public static var isPeopleAdded: Bool { name == "people-added-line" || name == "people-added-chat" }
     public static let peopleAddedContactId = "ben"
 }
 
@@ -45,7 +45,10 @@ extension DemoScreens {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
         var state = PersonChatState()
-        state.items = [
+        // people-added-chat is the adder's side: Kai just added Ben, nothing said yet.
+        state.items = name == "people-added-chat" ? [
+            PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "link", at: now - 5_000, epoch: 1),
+        ] : [
             PersonChatItem(id: "m1", contactId: id, kind: .contactAdded, text: "link", at: now - 120_000, epoch: 1),
             PersonChatItem(id: "m2", contactId: id, kind: .theirs, text: "Hey Kai, it's Ben. Saved your code from the link.", at: now - 60_000, epoch: 1),
         ]

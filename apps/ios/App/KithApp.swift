@@ -57,6 +57,10 @@ struct KithApp: App {
                         .environment(app.accounts)
                         .tint(Palette.accent)
                 }
+                .kithOverlay(isPresented: Binding(get: { app.linkAdd != nil }, set: { if !$0 { app.closeLinkAdd() } })) { close in
+                    // A contact link asks first, on its own over whatever screen was up.
+                    if let model = app.linkAdd { AddPeopleLinkCard(model: model, close: close) }
+                }
                 .notificationsPrePrompt(ready: app.invitePrompt != nil, owner: app.invitePrompt?.owner ?? "", agent: app.invitePrompt?.agent ?? "")
                 .onChange(of: app.account.userID, initial: true) { _, userID in
                     app.switchAccount(to: userID)
@@ -279,12 +283,10 @@ private struct DebugHooks: ViewModifier {
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
                 case "people-code": app.openAddPeople(tab: .code)
-                case "people-found", "people-confirm":
-                    // A scan adds at once and shows the found card; a link asks first.
-                    app.openAddPeople(tab: screen == "people-found" ? .scan : .code)
-                    try? await Task.sleep(for: .seconds(1))
-                    await app.addPeople?.open(code: DemoPeopleCloud.benCode, via: screen == "people-found" ? .scan : .link)
-                case "people-added-line":
+                case "people-confirm":
+                    // A link asks first, on its own over the home screen.
+                    app.openLinkAdd(code: DemoPeopleCloud.benCode)
+                case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you": youScreen = screen
@@ -363,6 +365,8 @@ final class AppStore {
     private(set) var inviteJoin: InviteJoinModel?
     /// The Add people sheet (the pencil menu, My code on You, a contact link or scan), shown above everything.
     private(set) var addPeople: AddPeopleModel?
+    /// An opened contact link, asking before it adds: its own card over the current screen, not the Add people sheet.
+    private(set) var linkAdd: AddPeopleModel?
     /// A contact code opened while signed out: it waits for sign-in, as an invite link does.
     private var pendingContactCode: String?
     /// Set once the invitee has landed in their chat: the notifications pre-prompt shows then, once.
@@ -428,6 +432,7 @@ final class AppStore {
         marketplace = nil
         guestPrompt = nil
         addPeople = nil
+        linkAdd = nil
         (accounts, cloud) = Self.makeAccounts(storage, session: account)
         personChats = Self.makePersonChats(storage, cloud: cloud)
         BotsWidgetFeed.reset()
@@ -608,17 +613,35 @@ final class AppStore {
 
     /// Opens the Add people sheet on a tab (or switches the open one to it).
     func openAddPeople(tab: AddPeopleModel.Tab = .scan) {
-        guard let people = addPeopleCloud else { return }
         if let addPeople {
             addPeople.tab = tab
             return
         }
-        addPeople = AddPeopleModel(cloud: people, myUserId: account.userID, myName: account.displayName, chats: personChats, tab: tab) { [weak self] contactId in
+        addPeople = makeAddPeople(tab: tab)
+    }
+
+    private func makeAddPeople(tab: AddPeopleModel.Tab) -> AddPeopleModel? {
+        guard let people = addPeopleCloud else { return nil }
+        var name = account.displayName
+        #if DEBUG
+        if DemoScreens.active { name = DemoPeopleCloud.myName }
+        #endif
+        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab) { [weak self] contactId in
             self?.accounts.selection = PersonChatRoute.ref(contactId)
         }
     }
 
     func closeAddPeople() { addPeople = nil }
+
+    func closeLinkAdd() { linkAdd = nil }
+
+    /// A contact link: the confirm card over the current screen. Cancel adds nothing.
+    func openLinkAdd(code: String) {
+        guard let model = makeAddPeople(tab: .code) else { return }
+        addPeople = nil
+        linkAdd = model
+        Task { await model.open(code: code, via: .link) }
+    }
 
     /// A code from a link: the confirm card asks before adding. Signed out, it waits for sign-in.
     private func openContact(code: String) {
@@ -627,9 +650,7 @@ final class AppStore {
             return
         }
         pendingContactCode = nil
-        openAddPeople(tab: .code)
-        let model = addPeople
-        Task { await model?.open(code: code, via: .link) }
+        openLinkAdd(code: code)
     }
 
     /// Closing the sheet keeps a waiting join going on its own: the token is kept, and connecting proves it.

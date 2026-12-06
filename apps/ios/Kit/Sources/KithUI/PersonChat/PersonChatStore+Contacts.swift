@@ -2,6 +2,12 @@ import KithKit
 import Foundation
 
 extension PersonChatStore {
+    /// The first line of the chat with someone this account just added: "You added <name>". Local only, once per epoch.
+    public func noteAddedByMe(_ contact: Contact, via: ContactAddVia) {
+        add(PersonChatItem(id: "added-\(contact.epoch)", contactId: contact.contactId, kind: .addedByMe, text: via.rawValue, at: nowMs, epoch: contact.epoch))
+        persist()
+    }
+
     /// After this account added `contact` by code: one sealed message whose system slot says `contactAdded` (and how), so
     /// the other side's chat reads "<name> added you · From your link". Best effort and one try per directory change: the
     /// add itself stands whether or not this reaches the other side. The cloud queues it like any person-chat message, so it

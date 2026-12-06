@@ -14,6 +14,8 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
         /// The other account added this one by code. `text` is how: "scan" or "link". Only on the adder's own say-so
         /// (`ofUser` is the sealing sender), and only on the receiving side: the adder's other phones show nothing.
         case contactAdded
+        /// This account added the person by code (a local line, "You added <name>"; `text` is "scan" or "link").
+        case addedByMe
     }
 
     /// The agent that wrote a message: set only when the sealed body says so and its `ofUser` is the sealing sender.

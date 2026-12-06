@@ -5,6 +5,8 @@ import Foundation
 /// The `people-*` demos (`-kithDemoScreens people-scan`, `people-code`, `people-confirm`, `people-found`): a cloud that
 /// knows Kai's own code and Ben's, so the sheet runs without an account.
 public struct DemoPeopleCloud: PeopleCodesCloud {
+    /// Kai's name on the My code card in the shots.
+    public static let myName = "Kai"
     public static let myCodeValue = "KaiDemoCode00000000001"
     public static let benCode = "BenDemoCode00000000002"
 

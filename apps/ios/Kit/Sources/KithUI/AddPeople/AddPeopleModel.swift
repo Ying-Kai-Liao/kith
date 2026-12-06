@@ -160,8 +160,9 @@ public final class AddPeopleModel: Identifiable {
             let wasLive = chats?.contacts.contains { $0.other.userId == person.userId && $0.live } ?? false
             let contact = try await cloud.addContact(code: code, via: via)
             addedVia = via
-            phase = .added(person, contactId: contact.contactId)
             await chats?.loadContacts()
+            if !wasLive { chats?.noteAddedByMe(contact, via: via) }
+            phase = .added(person, contactId: contact.contactId)
             if !wasLive { await chats?.announceAdded(contact, via: via, myName: myName) }
         } catch {
             phase = .line(Self.line(for: error))

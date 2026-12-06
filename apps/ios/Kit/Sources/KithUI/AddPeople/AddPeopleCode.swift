@@ -6,6 +6,7 @@ import SwiftUI
 struct AddPeopleCode: View {
     @Bindable var model: AddPeopleModel
     @State private var confirmingReset = false
+    @Environment(\.colorScheme) private var scheme
 
     private var face: some View { SkyPatch(id: model.myUserId ?? "me", size: 64, isYou: true) }
 
@@ -19,7 +20,8 @@ struct AddPeopleCode: View {
             }
             .padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 44)
             .frame(maxWidth: .infinity)
-            .background(Palette.background, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            // Raised off the sheet in both appearances: white on the light sheet, the panel surface on the dark one.
+            .background(scheme == .dark ? Palette.panel : Palette.background, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay(alignment: .top) { face.offset(y: -32) }
             .shadow(color: .black.opacity(0.1), radius: 15, y: 6)
             actions
