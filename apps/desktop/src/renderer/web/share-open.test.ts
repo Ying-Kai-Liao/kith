@@ -90,3 +90,10 @@ test('contactAdded reads "<name> added you · From your code or link", and only 
   assert.equal(lie.some((e) => e.kind === 'system' && e.text.includes('added you')), false)
   assert.ok(lie.some((e) => e.kind === 'message'))
 })
+
+test('a chat that did not open tells the owner nothing', async () => {
+  const { opener, log } = rig({ isMember: () => true, startChat: async () => false })
+  await opener.open(card(), 'Kai')
+  assert.equal(opener.state('sc_1').kind, 'failed')
+  assert.deepEqual(log, [])
+})

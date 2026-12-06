@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { scanLine } from '@shared/people-share'
-import { Button, DropdownMenu, SegmentedChoice } from '../../components/Controls'
+import { DropdownMenu, SegmentedChoice } from '../../components/Controls'
+import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
-import { HStack, Spacer, VStack } from '../../components/Stack'
+import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useModel } from '../../lib/observable'
 import { account, useAccount } from '../../store/account'
@@ -11,6 +12,7 @@ import { AddPeopleModel, displayName, type AddPeopleDeps } from '../../store/add
 import type { BotStore } from '../../store/bot-store'
 import { appAddPeopleDeps } from '../../store/people-cloud'
 import { SharePanel } from './SharePanel'
+import { InkButton, TextButton } from './Ink'
 import { QrImage } from './QrImage'
 import './people.css'
 
@@ -25,8 +27,8 @@ export function AddPeopleSheet({ open, onClose, store, deps }: { open: boolean; 
   )
 }
 
-export function AddPeopleBody({ store, deps, onDone, initialTab = 'code', pasted }: { store: BotStore | null; deps?: AddPeopleDeps; onDone: () => void; initialTab?: Tab; /** A link that arrived (a deep link, the demo): looked up at once, like a paste. */ pasted?: string }) {
-  const model = useMemo(() => new AddPeopleModel(deps ?? appAddPeopleDeps()), [deps])
+export function AddPeopleBody({ store, deps, onDone, initialTab = 'code', pasted, model: given }: { store: BotStore | null; deps?: AddPeopleDeps; onDone: () => void; initialTab?: Tab; /** A model already driven (the dev gallery). */ model?: AddPeopleModel; /** A link that arrived (a deep link, the demo): looked up at once, like a paste. */ pasted?: string }) {
+  const model = useMemo(() => given ?? new AddPeopleModel(deps ?? appAddPeopleDeps()), [deps, given])
   useModel(model)
   const acct = useAccount()
   const [tab, setTab] = useState<Tab>(initialTab)
@@ -73,7 +75,7 @@ function MyCode({ model }: { model: AddPeopleModel }) {
             <QrImage value={mine.link} label="Your code" face={<SkyPatch id={id} you size={36} />} />
           </span>
         ) : model.mineFailed ? (
-          <Button kind="secondary" onClick={() => void model.loadMine()}>Couldn't load your code. Try again</Button>
+          <TextButton onClick={() => void model.loadMine()}>Couldn't load your code. Try again</TextButton>
         ) : (
           <div className="people-qr" style={{ width: 196, height: 196 }} />
         )}
@@ -83,9 +85,10 @@ function MyCode({ model }: { model: AddPeopleModel }) {
         <CopyLink link={mine?.link ?? null} />
         <DropdownMenu
           title="More"
+          className="people-more"
           items={() => [{ title: 'Reset my code', icon: 'arrow.counterclockwise', destructive: true, action: () => setConfirming(true) }]}
         >
-          <span aria-hidden>…</span>
+          <Icon name="ellipsis" size={16} />
         </DropdownMenu>
       </HStack>
       {model.resetFailed ? <Text size="footnote" tone="danger">Couldn't reset. Check your connection and try again.</Text> : null}
@@ -102,7 +105,7 @@ function MyCode({ model }: { model: AddPeopleModel }) {
 
 function CopyLink({ link }: { link: string | null }) {
   const [copied, setCopied] = useState(false)
-  return <Button onClick={() => { if (link) { window.kith.app.copy(link); setCopied(true) } }} disabled={!link}>{copied ? 'Copied' : 'Copy link'}</Button>
+  return <InkButton onClick={() => { if (link) { window.kith.app.copy(link); setCopied(true) } }} disabled={!link}>{copied ? 'Copied' : 'Copy link'}</InkButton>
 }
 
 function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel; signedIn: boolean; onShare?: (userId: string, name: string) => void; onDone: () => void }) {
@@ -111,15 +114,13 @@ function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel
   if (phase.kind === 'confirm') {
     const name = displayName(phase.person)
     return (
-      <VStack gap={14} align="center">
+      <VStack gap={10} align="center">
         <div className="people-card">
           <span className="people-card-face"><SkyPatch id={phase.person.userId} size={44} /></span>
           <Text weight="semibold">{name}</Text>
         </div>
-        <HStack gap={8}>
-          <Button kind="secondary" onClick={() => model.dismiss()}>Cancel</Button>
-          <Button onClick={() => void model.confirm()}>{`Add ${name}`}</Button>
-        </HStack>
+        <InkButton onClick={() => void model.confirm()}>{`Add ${name}`}</InkButton>
+        <TextButton onClick={() => model.dismiss()}>Cancel</TextButton>
       </VStack>
     )
   }
@@ -128,8 +129,8 @@ function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel
     return (
       <VStack gap={14} align="center">
         <Text weight="semibold">{`You added ${name}`}</Text>
-        {onShare ? <Button kind="secondary" onClick={() => onShare(phase.person.userId, name)}>{`Share an agent with ${name}`}</Button> : null}
-        <Button onClick={onDone}>Done</Button>
+        {onShare ? <InkButton onClick={() => onShare(phase.person.userId, name)}>{`Share an agent with ${name}`}</InkButton> : null}
+        <TextButton onClick={onDone}>Done</TextButton>
       </VStack>
     )
   }
@@ -155,10 +156,7 @@ function PasteLink({ model, signedIn, onShare, onDone }: { model: AddPeopleModel
         onKeyDown={(e) => e.key === 'Enter' && text.trim() && void model.paste(text)}
       />
       {phase.kind === 'waiting' ? <Text size="callout" tone="secondary" role="status">Sign in to add this person. Your link is kept until you do.</Text> : null}
-      <HStack>
-        <Spacer />
-        <Button onClick={() => void model.paste(text)} disabled={!text.trim() || working}>{working ? 'Looking…' : 'Continue'}</Button>
-      </HStack>
+      <InkButton onClick={() => void model.paste(text)} disabled={!text.trim() || working}>{working ? 'Looking…' : 'Add'}</InkButton>
       {!signedIn && phase.kind !== 'waiting' ? <Text size="footnote" tone="secondary">Sign in to Kith to add people.</Text> : null}
     </VStack>
   )

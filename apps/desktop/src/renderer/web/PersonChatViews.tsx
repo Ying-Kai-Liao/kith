@@ -3,7 +3,8 @@ import { Button } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Overlay'
 import { useModel } from '../lib/observable'
-import { levelMeaning, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
+import { levelMeaningFor, levelName, openedLine, ownerCardLine, receiverCardLine, askingLine, cardStopped, type ShareCard } from '../../shared/people-share.ts'
+import { AgentFace } from '../views/people/AgentFace'
 import type { PersonChat } from './person-chat.ts'
 import type { ShareOpener } from './share-open.ts'
 import {
@@ -86,36 +87,47 @@ function CaptionLine({ caption, onRetry }: { caption: Caption; onRetry: () => vo
   )
 }
 
-/** One share in the chat: the owner's line and who opened it, or the receiver's card with Open. Words from the designer's board. */
+/** One share in the chat: the owner's solid card with who opened it, or the receiver's card with Open. Words from the designer's board. */
 export function ShareCardView({ card, mine, name, opener, now }: { card: ShareCard; mine: boolean; name: string; opener: ShareOpener | null; now: number }) {
   useModel(opener)
   const stopped = cardStopped(card)
   const state = opener?.state(card.card) ?? { kind: 'idle' as const }
+  const live = card.agents.filter((a) => !a.stopped)
   if (mine) {
     return (
       <div className="web-share-card mine" data-card={card.card} data-screen="share-card-owner">
-        <p className="web-share-title">{ownerCardLine(card)}</p>
+        {card.agents.map((a) => (
+          <div key={a.agent} className="web-share-head">
+            <AgentFace agent={a.agent} size={32} />
+            <p className="web-share-title">{a.name}{a.stopped ? null : <span className="web-share-level">{levelName(a.level)}</span>}</p>
+          </div>
+        ))}
+        <p className="web-fine">{stopped ? ownerCardLine(card) : `Shared with ${name}`}</p>
         {card.openedAt !== null && !stopped ? <p className="web-fine">{openedLine(name, rowTime(card.openedAt, now))}</p> : null}
       </div>
     )
   }
+  const first = live[0] ?? card.agents[0]
   return (
     <div className={`web-share-card ${stopped ? 'stopped' : ''}`} data-card={card.card} data-screen="share-card-receiver">
       <div className="web-share-head">
-        <Face name={name} size={32} />
+        {first ? <AgentFace agent={first.agent} size={36} /> : null}
         <p className="web-share-title">{receiverCardLine(name, card)}</p>
       </div>
-      {card.agents.map((a) => (
+      {live.map((a) => (
         <div key={a.agent} className="web-share-agent">
-          <span className="web-share-agent-name">{a.name}</span>
           {a.line ? <span className="web-fine">{a.line}</span> : null}
-          {a.stopped ? null : <span className="web-fine">{levelMeaning(a.level)}</span>}
-          {a.stopped ? null : <span className="web-share-level">{levelName(a.level)}</span>}
+          <span className="web-share-levelrow">
+            <span className="web-share-level">{levelName(a.level)}</span>
+            <span className="web-fine">{levelMeaningFor(a.level, name)}</span>
+          </span>
         </div>
       ))}
       {stopped ? null : (
         <div className="web-share-actions">
-          <Button onClick={() => void opener?.open(card, name)} disabled={!opener || state.kind === 'opening'}>{state.kind === 'opening' ? 'Opening…' : 'Open'}</Button>
+          <button className="web-share-open" onClick={() => void opener?.open(card, name)} disabled={!opener || state.kind === 'opening'}>
+            {state.kind === 'opening' ? 'Opening…' : `Open ${first?.name ?? ''}`.trim()}
+          </button>
           {state.kind === 'asking' ? <span className="web-fine" role="status">{askingLine(name)}</span> : null}
           {state.kind === 'failed' ? <span className="web-error" role="alert">{state.text}</span> : null}
         </div>

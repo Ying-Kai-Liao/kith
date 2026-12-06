@@ -101,7 +101,7 @@ export type Caption = { kind: 'sending' } | { kind: 'waiting' } | { kind: 'sent'
 export function threadEntries(items: readonly StoredItem[], c: Contact, now: number, me: string | null = null): ThreadEntry[] {
   const messages = items.filter((i): i is StoredMessage => !isSystem(i))
   // Share events fold into one card per share; what is not believed stays an ordinary message with its fallback text.
-  const lines: ShareLine[] = messages.flatMap((m) => (m.share && m.sealer ? [{ msgId: m.msgId, ts: m.ts, sealer: m.sealer, event: m.share, text: m.text }] : []))
+  const lines: ShareLine[] = messages.flatMap((m) => (m.share && m.sealer ? [{ msgId: m.msgId, ts: m.ts, order: m.at, sealer: m.sealer, event: m.share, text: m.text }] : []))
   const { cards, items: shared } = foldShares(lines)
   const newest = messages[messages.length - 1]
   const out: ThreadEntry[] = []

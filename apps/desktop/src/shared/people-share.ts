@@ -134,7 +134,10 @@ export function believed(event: ShareSystemEvent, sender: Sealer, card: CardFact
 // ---- cards ----
 
 export const levelName = (level: ShareLevel) => (level === 'work' ? 'Can work' : 'Can ask')
-export const levelMeaning = (level: ShareLevel) => (level === 'work' ? 'Can work: does the work asked for in your chat.' : 'Can ask: answers, and changes nothing.')
+/** The owner's side: what the level lets <name> do. */
+export const levelMeaning = (level: ShareLevel, name: string) => (level === 'work' ? `Does the work ${name} asks for, on your Mac.` : 'Answers. Asks you before changing anything.')
+/** The receiver's side: what the level lets you do with the owner's agent. */
+export const levelMeaningFor = (level: ShareLevel, owner: string) => (level === 'work' ? `Does the work you ask for, on ${owner}'s Mac.` : `Answers. Asks ${owner} before changing anything.`)
 
 /** One agent of a card, with what the share events since did to it. */
 export interface CardAgent extends ShareEventAgent {
@@ -160,7 +163,10 @@ export interface ShareCard {
 /** A chat message as the fold needs it. `event` is null for a message with no share event. */
 export interface ShareLine {
   msgId: string
+  /** The sender's own clock: what the card shows, never what orders events. */
   ts: number
+  /** When the cloud took the message: the order events are folded in (a sender can't backdate it). Defaults to ts. */
+  order?: number
   sealer: Sealer
   event: ShareSystemEvent | null
   text: string | null
@@ -184,7 +190,8 @@ export type ShareItem =
 export function foldShares(lines: readonly ShareLine[]): { cards: Map<string, ShareCard>; items: Map<string, ShareItem> } {
   const cards = new Map<string, ShareCard>()
   const items = new Map<string, ShareItem>()
-  const sorted = [...lines].sort((a, b) => a.ts - b.ts || (a.msgId < b.msgId ? -1 : 1))
+  const at = (l: ShareLine) => l.order ?? l.ts
+  const sorted = [...lines].sort((a, b) => at(a) - at(b) || (a.msgId < b.msgId ? -1 : 1))
   for (const line of sorted) {
     const ev = line.event
     if (!ev) {
@@ -204,7 +211,12 @@ export function foldShares(lines: readonly ShareLine[]): { cards: Map<string, Sh
       case 'agentShared': {
         const id = ev.card!
         if (known) {
-          // A re-send of the same card: a fresh invite or token, nothing else moves.
+          // A re-send of the same card: a fresh invite or token, nothing else moves. Only the card's own account and
+          // computer may re-send it; anyone else's event for this card id is plain text.
+          if (known.owner !== ev.ofUser || known.computerId !== ev.computerId || known.computerId !== line.sealer.computerId) {
+            items.set(line.msgId, { kind: 'text', msgId: line.msgId })
+            break
+          }
           known.inviteId = ev.inviteId ?? known.inviteId
           known.token = ev.token ?? known.token
           known.expiresAt = ev.expiresAt ?? known.expiresAt

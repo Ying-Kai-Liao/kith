@@ -47,6 +47,12 @@ try {
         const height = await page.evaluate(() => document.getElementById('root')?.firstElementChild?.scrollHeight ?? 900)
         await page.setViewportSize({ width, height: Math.min(Math.max(height, 900), 16000) })
         await page.screenshot({ path: `${out}/desktop-${p.name}-${label}-${scheme}.png` })
+        // The people gallery also gives each scene its own shot (every `data-shot` element).
+        if (p.name === 'people') {
+          for (const el of await page.locator('[data-shot]').all()) {
+            await el.screenshot({ path: `${out}/desktop-people-${await el.getAttribute('data-shot')}-${scheme}.png` })
+          }
+        }
         await ctx.close()
       }
     }

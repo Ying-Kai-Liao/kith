@@ -87,6 +87,20 @@ test('one card per share: a card arriving twice, or late, is the same card', () 
   assert.equal(cards.get('sc_1')?.msgId, first.msgId)
 })
 
+test('a forged re-send of a card by another account or computer is plain text and changes nothing, even backdated', () => {
+  const real = line(shared(), 10)
+  // ts is the sender's say-so; the cloud's order is what folds.
+  const otherAccount = { ...line(shared({ ofUser: BEN, token: 'evil', computerId: 'mac-9' }), 1, fromMac(BEN, 'mac-9')), order: 50 }
+  const otherComputer = { ...line(shared({ token: 'evil2', computerId: 'mac-2' }), 1, fromMac(KAI, 'mac-2')), order: 60 }
+  const stopped = { ...line({ event: 'shareStopped', ofUser: KAI, card: 'sc_1', agents: [{ agent: 'designer', name: 'Designer', level: 'ask' }] }, 5, fromMac()), order: 70 }
+  const { cards, items } = foldShares([{ ...real, order: 10 }, otherAccount, otherComputer, stopped])
+  const c = cards.get('sc_1')!
+  assert.deepEqual([c.owner, c.computerId, c.token], [KAI, 'mac-1', 'tok'])
+  assert.equal(items.get(otherAccount.msgId)?.kind, 'text')
+  assert.equal(items.get(otherComputer.msgId)?.kind, 'text')
+  assert.equal(cardStopped(c), true, 'the owner\'s later shareStopped still lands')
+})
+
 test('shareChanged moves the level and shareStopped stops it; both leave no line of their own', () => {
   const a = line(shared(), 10)
   const changed = line({ event: 'shareChanged', ofUser: KAI, card: 'sc_1', agents: [{ agent: 'designer', name: 'Designer', level: 'work' }] }, 20)

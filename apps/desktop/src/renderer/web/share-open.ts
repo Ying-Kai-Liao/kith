@@ -59,7 +59,8 @@ export class ShareOpener extends Observable {
         const joined = await this.d.join({ computerId: c.computerId, inviteId: c.inviteId!, token: c.token! })
         if (!joined.ok) return this.set(c.card, { kind: 'failed', text: joined.text })
       }
-      await this.d.startChat(c.computerId, agent)
+      // Only a chat that really opened counts as opened: a failed start says so and tells the owner nothing.
+      if (!(await this.d.startChat(c.computerId, agent))) return this.set(c.card, { kind: 'failed', text: "Couldn't open this yet. Try again in a moment." })
       this.set(c.card, { kind: 'idle' })
       if (c.openedAt === null && !this.told.has(c.card)) {
         this.told.add(c.card)

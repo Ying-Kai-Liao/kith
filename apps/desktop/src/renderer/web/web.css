@@ -370,7 +370,6 @@
 }
 .web-share-card.mine {
   align-self: flex-end;
-  border-style: dashed;
 }
 .web-share-card.stopped {
   opacity: 0.6;
@@ -392,8 +391,27 @@
 .web-share-agent-name {
   font-weight: 600;
 }
+.web-share-levelrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.web-share-open {
+  width: 100%;
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--kith-ink, #14161b);
+  color: var(--kith-ground, #fff);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.web-share-open:disabled {
+  opacity: 0.4;
+}
 .web-share-level {
-  align-self: flex-start;
+  margin-left: 6px;
   padding: 1px 7px;
   border-radius: 6px;
   font-size: 11px;
@@ -402,7 +420,8 @@
 }
 .web-share-actions {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 10px;
 }
 .web-pc-empty {

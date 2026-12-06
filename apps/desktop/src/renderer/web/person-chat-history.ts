@@ -31,6 +31,8 @@ export interface StoredMessage {
   state: MessageState
   /** Why a failed message failed: `retry` may be tried again, `removed` never can. */
   failure?: 'retry' | 'removed'
+  /** When the cloud took a message written by someone else: share events fold in this order, never the sender's `ts`. */
+  at?: number
   /** A share event the sealed body carried (agentShared, shareOpened, contactAdded, ...). Whether it is believed is decided when the thread is drawn. */
   share?: ShareSystemEvent
   /** Who sealed it: the account, and the computer when the sender key was `computer:<id>`. Needed to believe `share`. */

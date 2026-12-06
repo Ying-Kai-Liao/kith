@@ -102,7 +102,7 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
     <SheetPage>
       <ModalHeader title={made ? 'Invite ready' : 'Invite someone'} />
       {made ? (
-        <InviteLinkCard invite={made} joins={inviteJoinsLine(chosen?.name ?? (name.trim() || 'They'), followAgents(ticked, rooms, roles).map((id) => rooms.find((r) => r.id === id)?.name ?? id))} />
+        <InviteLinkCard invite={made} joins={inviteJoinsLine(chosen?.name ?? (name.trim() || 'The invited person'), followAgents(ticked, rooms, roles).map((id) => rooms.find((r) => r.id === id)?.name ?? id))} />
       ) : (
         <VStack gap={14} className="settings-invite-body">
           {existing.length > 0 ? (
@@ -115,10 +115,10 @@ export function InviteSheet({ store, personId, room }: { store: BotStore; person
             </VStack>
           ) : null}
           {pick === '' ? (
-            <input className="settings-input" placeholder="Their name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Their name" autoFocus />
+            <input className="settings-input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" autoFocus />
           ) : null}
           <VStack gap={6}>
-            <Text size="caption" tone="secondary">What they can use</Text>
+            <Text size="caption" tone="secondary">Can use</Text>
             <AgentRoles agents={agents} value={roles} onChange={changeRoles} />
           </VStack>
           {rooms.length ? (
@@ -162,7 +162,7 @@ export function InviteLinkCard({ invite, joins }: { invite: CreatedInvite; joins
         <Button kind="secondary" onClick={() => { window.kith.app.copy(invite.link); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Button>
       </HStack>
       <Text size="callout" tone="secondary" className="settings-centered">
-        {inviteLife(invite.expiresAt, Date.now())} Send it to them; they sign in with Google, Apple or GitHub.
+        {inviteLife(invite.expiresAt, Date.now())} Send the link; sign-in is with Google, Apple or GitHub.
       </Text>
       {joins ? <Text size="callout" tone="text" className="settings-centered">{joins}</Text> : null}
     </VStack>

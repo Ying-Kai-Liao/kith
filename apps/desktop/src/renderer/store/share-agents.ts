@@ -106,7 +106,7 @@ export class ShareModel extends Observable {
     this.changed()
     try {
       const mine = (await this.d.contacts()).find((c) => c.other.userId === this.userId)
-      if (!mine) throw new Error("Couldn't find them in your contacts.")
+      if (!mine) throw new Error("Couldn't find this person in your contacts.")
       if (!mine.live) {
         if (!mine.mayUndo) {
           this.phase = { kind: 'removed', canAddBack: false, working: false }

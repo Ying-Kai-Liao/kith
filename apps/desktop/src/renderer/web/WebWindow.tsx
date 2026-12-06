@@ -233,11 +233,12 @@ function MemberApp() {
         inviteJoin.link = link
         await inviteJoin.run()
         const end = inviteJoin.state
-        if (end?.step === 'done' || end?.step === 'waiting') {
+        // Waiting for the computer is not joined: nothing is opened, nothing is told to the owner.
+        if (end?.step === 'done') {
           inviteJoin.dismiss()
           return { ok: true }
         }
-        return { ok: false, text: end?.message ?? "Couldn't join. Try again." }
+        return { ok: false, text: end?.step === 'waiting' ? 'Waiting for the computer. Try again in a moment.' : (end?.message ?? "Couldn't join. Try again.") }
       },
       send: (event, card, text) => personChat.sendEvent(contactId, text, { event, ofUser: personChat.me ?? '', card }),
       now: Date.now,

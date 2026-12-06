@@ -262,7 +262,7 @@ export class PersonChat extends Observable {
       const share = readShareEvent(body.system)
       // Which computer sealed it (the sender key is a computer's sign key, not a device's): the card's trust needs it.
       const sealer = { userId: item.senderUserId, computerId: meta.computers?.[item.senderKey] ?? null }
-      return { ...base, text: body.text, ts: typeof body.ts === 'number' ? body.ts : item.createdAt, state: 'ok', ...(share ? { share, sealer } : {}) }
+      return { ...base, text: body.text, ts: typeof body.ts === 'number' ? body.ts : item.createdAt, state: 'ok', at: item.createdAt, ...(share ? { share, sealer } : {}) }
     } catch {
       return bad
     }
