@@ -472,13 +472,6 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                     crate::chat::room_invite::respond(hub, &e, option_id.as_deref(), by).await?,
                 ));
             }
-            // Someone signed in to an invite with an address the host can't prove: let them in, or not now.
-            if e.data["inviteWait"].is_object() {
-                let by = b["asPerson"].as_str().unwrap_or("owner");
-                return Ok(ControlFlow::Break(
-                    crate::cards::invite_wait::respond(hub, &e, option_id.as_deref(), by).await?,
-                ));
-            }
             // A limit card holds messages, not a process: its answer runs them, raises the limit, or keeps them.
             if e.data["limit"].is_object() {
                 let by = b["asPerson"].as_str().unwrap_or("owner");

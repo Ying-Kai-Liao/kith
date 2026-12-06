@@ -109,24 +109,17 @@ fn migrate(c: &Connection) -> Result<()> {
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
 
-/// 28: the devices of invited people that signed in and wait for the owner's yes (`invite_waits`, guest onboarding D2).
+/// 28: when a membership was first seated (guest onboarding D2-lite): the account showed the invite's token on a device.
 fn migrate_28(c: &Connection) -> Result<()> {
-    // When a membership first had a device that proved (NULL: none yet). "Not now" on a waiting device asks it: a seated
-    // membership loses only that device, a never-seated one is the first-time invitee's and goes whole. Members from before
-    // this have a proven device already, so they are seated from the day they joined.
+    // NULL: not yet. Every membership that exists now was accepted with its token before this (a device could not call
+    // anything else until it showed it), so each is seated from the day it joined: no device join, because a member whose
+    // devices were all removed, or who is mid re-pair, is still a member, and a person with two memberships has both.
     add_column(c, "memberships", "seated_at", "INTEGER")?;
     add_column(c, "suspended_memberships", "seated_at", "INTEGER")?;
     c.execute_batch(
-        "UPDATE memberships SET seated_at = created_at WHERE seated_at IS NULL
-           AND person_id IN (SELECT person_id FROM devices WHERE proven = 1);
-         UPDATE suspended_memberships SET seated_at = created_at WHERE seated_at IS NULL
-           AND person_id IN (SELECT person_id FROM suspended_devices WHERE proven = 1);",
-    )?;
-    c.execute_batch(
         "BEGIN;
-         CREATE TABLE IF NOT EXISTS invite_waits(
-            device_key TEXT PRIMARY KEY, person_id TEXT NOT NULL, invite_id TEXT NOT NULL, user_id TEXT NOT NULL,
-            email TEXT, provider TEXT, created_at INTEGER NOT NULL);
+         UPDATE memberships SET seated_at = created_at WHERE seated_at IS NULL;
+         UPDATE suspended_memberships SET seated_at = created_at WHERE seated_at IS NULL;
          INSERT INTO kv(k, v) VALUES('schema', '28') ON CONFLICT(k) DO UPDATE SET v = '28';
          COMMIT;",
     )?;
@@ -834,8 +827,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_twenty_eight_seats_the_memberships_of_people_who_already_have_a_proven_device() {
-        use crate::store::{Device, DeviceSource, Membership, Scope};
+    fn schema_twenty_eight_seats_every_membership_in_both_tables_and_a_rerun_changes_nothing() {
+        use crate::store::Membership;
         let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("t.db");
@@ -848,38 +841,36 @@ mod tests {
                 invite_id: invite.into(),
                 created_at: 7,
             };
-            // sam: two memberships and one proven device; ben: a membership and a device that never proved.
+            // sam: two memberships; ben: one and no device at all; cy: one that a revoke set aside.
             for m in [member("m1", "sam", "i1"), member("m2", "sam", "i2"), member("m3", "ben", "i3")] {
                 s.add_membership(&m).unwrap();
             }
-            for (key, person, proven) in [("d1", "sam", true), ("d2", "ben", false)] {
-                s.put_device(&Device {
-                    key: key.into(),
-                    name: "Phone".into(),
-                    platform: "ios".into(),
-                    source: DeviceSource::Account,
-                    grant_id: None,
-                    scopes: vec![Scope::Control],
-                    lease_until: None,
-                    created_at: 1,
-                    last_seen_at: None,
-                    person_id: Some(person.into()),
-                })
-                .unwrap();
-                if proven {
-                    s.set_device_proven(key).unwrap();
-                }
-            }
             drop(s);
             let c = Connection::open(&db).unwrap();
-            c.execute_batch("UPDATE memberships SET seated_at = NULL; UPDATE kv SET v = '27' WHERE k = 'schema';")
-                .unwrap();
+            c.execute_batch(
+                "INSERT INTO suspended_memberships(membership_id, user_id, person_id, invite_id, created_at)
+                   VALUES('m4', 'user_m4', 'cy', 'i4', 9);
+                 UPDATE memberships SET seated_at = NULL; UPDATE suspended_memberships SET seated_at = NULL;
+                 UPDATE kv SET v = '27' WHERE k = 'schema';",
+            )
+            .unwrap();
         }
         let s = Store::open(&db).unwrap();
         assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
-        // A device doesn't name its membership, so the backfill can't tell sam's two apart: both are seated. That is the safe
-        // side (a "Not now" then removes only a device); ben never had a device that proved and stays unseated.
         assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
-        assert!(!s.membership_seated("ben", "i3"));
+        assert!(s.membership_seated("ben", "i3"), "a member with no device is still a member");
+        drop(s);
+        let seated = |sql: &str| -> Vec<(String, i64)> {
+            let c = Connection::open(&db).unwrap();
+            let mut st = c.prepare(sql).unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(seated("SELECT membership_id, seated_at FROM suspended_memberships"), [("m4".to_owned(), 9)]);
+        // The step run again (the version set back) keeps what it set: seated_at is the join day, not now.
+        Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
+        assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
     }
 }

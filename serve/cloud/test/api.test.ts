@@ -131,10 +131,6 @@ describe("Clerk", () => {
     expect((await call("GET", "/v1/me")).body.error.code).toBe("unauthenticated");
     expect((await call("GET", "/v1/me", { token: await clerkToken(userId, { iss: "https://evil.example" }) })).status).toBe(401);
     expect((await call("GET", "/v1/me", { token: await clerkToken(userId, { sid: undefined }) })).status).toBe(401);
-    // The Clerk JWT template `kith-host-proof` (the address proof the host checks) has no `sid`, so it is no session here:
-    // Kai's Mac can't replay a person's proof against the cloud.
-    const proof = { sid: undefined, aud: "kith-host-proof", email_verified: true, azp: "https://kithbot.app" };
-    expect((await call("GET", "/v1/me", { token: await clerkToken(userId, proof) })).status).toBe(401);
     expect((await call("GET", "/v1/me", { token: await clerkToken(userId, { exp: Math.floor(Date.now() / 1000) - 60 }) })).status).toBe(401);
     const good = await clerkToken(userId);
     const [h, p, s] = good.split(".");

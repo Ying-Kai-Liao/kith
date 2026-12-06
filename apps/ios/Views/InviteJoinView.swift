@@ -76,10 +76,6 @@ private struct AppInviteDeps: InviteJoinDeps {
     func connect(_ computer: ComputerID) async throws -> (any InviteHost)? {
         try await app.accounts.connection(to: computer)
     }
-
-    func proofToken() async -> String? {
-        await app.account.hostProofToken()
-    }
 }
 
 /// The invite sheet: the invite itself, then the join once the person has signed in (signing in is the accept), then the chat.
@@ -122,7 +118,7 @@ struct InviteJoinView: View {
                 Spinner().padding(.top, 32)
                 Text(owner == "the owner" ? "You're in" : "\(owner) let you in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
                 Text("Opening Kith…").font(.subheadline).foregroundStyle(Palette.secondary)
-            case .waiting, .waitingOnOwner:
+            case .waiting:
                 InviteWaitView(owner: owner, items: model.preview.preview?.items ?? [])
             default:
                 Spinner().padding(.top, 32)
@@ -158,8 +154,8 @@ struct InviteJoinView: View {
     }
 }
 
-/// Waiting for the owner's yes: the computer couldn't prove the sign-in is the address the invite was sent to, so it asked
-/// its owner. No digits to compare: an invited person's device never gets a code.
+/// The computer is letting the person in: an invited person's device is approved by the computer itself, with no code and
+/// no yes to wait for.
 struct InviteWaitView: View {
     let owner: String
     var items: [InvitePreviewItem] = []
@@ -172,8 +168,8 @@ struct InviteWaitView: View {
                 Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.secondary)
                     .frame(width: 34, height: 34).background(Palette.panel, in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Waiting on \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("\(owner) gets a card with your name and sign-in to let you in.")
+                    Text("Joining \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("Your device is being let in. This takes a moment.")
                         .font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -182,7 +178,7 @@ struct InviteWaitView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
-            Text("You can close this. Kith opens by itself when \(owner) says yes.")
+            Text("You can close this. Kith opens by itself when you are in.")
                 .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
         }
     }

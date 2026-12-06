@@ -1,21 +1,8 @@
 import Foundation
 
-/// What the computer answers a proof with: the device is in, or it signed in and the owner has yet to let the person in.
-public enum InviteProofAnswer: Sendable, Equatable {
-    case proven
-    case waiting
-}
-
 /// The one call an invited person's device makes first.
 public protocol InviteHost: Sendable {
-    /// Shows the invite's `token`, or a sign-in (`idToken`, a Clerk JWT of the template `kith-host-proof`).
-    func proveInvite(inviteId: String, token: String?, idToken: String?) async throws -> InviteProofAnswer
-}
-
-/// A device that signed in and waits for the owner's yes (`proveInvite` answered `waiting`): not an error to show, but
-/// the connection can't go on until the owner has answered.
-public struct InviteWaitingOnOwner: Error, Equatable, Sendable {
-    public init() {}
+    func proveInvite(inviteId: String, token: String) async throws
 }
 
 /// Inviting people to a computer (serve/host/src/api/people.rs). The owner-only methods answer an invited
@@ -87,17 +74,9 @@ public extension HostClient {
         return res.bot
     }
 
-    /// Shows the invite to the computer: the token from the link, or a sign-in the computer checks itself. Until it
-    /// succeeds, the computer refuses everything else. An older computer answers only `{proven: true}`.
-    @discardableResult
-    func proveInvite(inviteId: String, token: String? = nil, idToken: String? = nil) async throws -> InviteProofAnswer {
-        var body = ["inviteId": inviteId]
-        if let token { body["token"] = token }
-        if let idToken { body["idToken"] = idToken }
-        // Read loosely: an answer with no `proven` (or any older one) is the device being in.
-        struct Answer: Decodable { var proven: Bool?; var waiting: Bool? }
-        let answer: Answer = try await call(.proveInvite, body)
-        return answer.proven != true && answer.waiting == true ? .waiting : .proven
+    /// Shows the invite token from the link to the computer. Until it succeeds, the computer refuses everything else.
+    func proveInvite(inviteId: String, token: String) async throws {
+        let _: Empty = try await call(.proveInvite, ["inviteId": inviteId, "token": token])
     }
 }
 

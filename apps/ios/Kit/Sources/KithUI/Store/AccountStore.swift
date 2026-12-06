@@ -48,8 +48,6 @@ public final class AccountStore {
 
     private let cloud: CloudClient?
     public let inviteTokens: any InviteTokenStore
-    /// A sign-in an invited person's computer can check itself, handed to each store (see `BotStore.proofToken`).
-    private let proofToken: ProofTokenSource?
     private let computerOrder: ComputerOrderStore
     private let makeStore: @MainActor (Computer) -> BotStore
     /// Persisted in the context (channel route).
@@ -60,17 +58,16 @@ public final class AccountStore {
     /// Asked once per launch: a denied or cancelled request isn't repeated behind the user's back.
     private var asked: Set<ComputerID> = []
 
-    public convenience init(storage: SharedStore.Context, cloud: CloudClient?, proofToken: ProofTokenSource? = nil) {
-        self.init(storage: storage, cloud: cloud, inviteTokens: KeychainInviteStore(context: storage), proofToken: proofToken) { computer in
+    public convenience init(storage: SharedStore.Context, cloud: CloudClient?) {
+        self.init(storage: storage, cloud: cloud, inviteTokens: KeychainInviteStore(context: storage)) { computer in
             BotStore(computer: computer, storage: storage)
         }
     }
 
     init(storage: SharedStore.Context, cloud: CloudClient?, inviteTokens: (any InviteTokenStore)? = nil,
-         proofToken: ProofTokenSource? = nil, makeStore: @escaping @MainActor (Computer) -> BotStore) {
+         makeStore: @escaping @MainActor (Computer) -> BotStore) {
         self.storage = storage
         self.cloud = cloud
-        self.proofToken = proofToken
         self.inviteTokens = inviteTokens ?? KeychainInviteStore(context: storage)
         computerOrder = ComputerOrderStore(storage: storage)
         self.makeStore = makeStore
@@ -442,7 +439,6 @@ public final class AccountStore {
         // Before the store starts: an invited person's first call to the computer shows the token.
         if inviteTokens.stored(for: id) != nil { memberComputers.insert(id) }
         store.inviteTokens = inviteTokens
-        store.proofToken = proofToken
         stores[id] = store
         if isActive { store.setActive(true) }
     }

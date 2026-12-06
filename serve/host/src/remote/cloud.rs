@@ -193,6 +193,8 @@ struct Request {
     code: Option<String>,
     /// The invited person that account is on this computer; None is the owner.
     person: Option<String>,
+    /// The cloud account that asked: the membership of this account, and only it, is seated by the owner's yes.
+    user_id: Option<String>,
     created_at: i64,
     expires_at: i64,
 }
@@ -574,8 +576,8 @@ pub async fn pull(hub: &Hub, base: &str) -> Result<()> {
         let auto = approval(&hub.store) == Approval::Auto;
         // In Code mode the owner's own devices wait for them to compare the code. An invited person's device never does
         // (guest onboarding D2): it is approved here at once, as unproven, and an unproven device can call only
-        // `proveInvite`, which wants the invite's token or a Clerk-signed address proof and otherwise waits for the owner's
-        // card. A cloud that swapped in a device of its own gets a device that reaches nothing.
+        // `proveInvite`, which wants the invite's token (the owner is told "joined" afterwards, not asked). A cloud that swapped in a device of its own gets
+        // a device that reaches nothing.
         let ready: Vec<String> = hub
             .cloud
             .requests
@@ -779,6 +781,7 @@ async fn sync_requests(hub: &Hub, base: &str, list: Vec<HostAccessRequest>, owne
                         platform: s.platform.clone(),
                         email: s.email.clone(),
                         person: requester(hub, owner_uid, s.user_id.as_deref()).unwrap_or_default(),
+                        user_id: s.user_id.clone(),
                         commit,
                         host_nonce: crypto::random(),
                         code: None,
@@ -1255,7 +1258,7 @@ async fn decide_in_core_until(
     })?;
     // The owner approved this device on the Mac after comparing its code (see `settle`).
     if by_owner && person.is_some() {
-        hub.store.set_device_proven(key)?;
+        hub.store.set_device_proven(key, held.user_id.as_deref())?;
     }
     tracing::info!(grant_id = grant, "account device approved (by the core)");
     hub.auth_changed();
@@ -1341,7 +1344,7 @@ async fn settle_here(hub: &Hub, id: &str, approve: bool, by_owner: bool) -> Resu
     // The owner approved this device on the Mac after comparing its code, which the cloud can't fake: that is as strong
     // as the invite token, and a member's new browser (after a sign-out, in another tab) has no token left to show.
     if member {
-        hub.store.set_device_proven(&b64(&r.device_key))?;
+        hub.store.set_device_proven(&b64(&r.device_key), r.user_id.as_deref())?;
     }
     tracing::info!(grant_id = grant, "account device approved");
     hub.auth_changed();
@@ -1588,6 +1591,7 @@ mod tests {
             host_nonce: [0; 32],
             code: Some("123456".into()),
             person: person.map(str::to_owned),
+            user_id: None,
             created_at: now_ms(),
             expires_at: now_ms() + HOUR_MS,
         };
@@ -1637,6 +1641,7 @@ mod tests {
                     host_nonce: [0; 32],
                     code: code_shown.then(|| "123456".into()),
                     person: member_request.then(|| "sam".into()),
+                    user_id: None,
                     created_at: now_ms(),
                     expires_at: now_ms() + HOUR_MS,
                 });
@@ -1968,7 +1973,7 @@ mod tests {
         assert_eq!(d.scopes, [Scope::Control], "a member's device never carries the screen");
         assert!(
             !hub.store.device_proven(&b64(&dk)),
-            "only the invite's token, a proved address or the owner's yes proves it"
+            "only the invite's token or the owner's yes proves it"
         );
         assert!(hub.store.device(&b64(&bad_dk)).is_none());
         assert_eq!(hub.cloud.requests_json(), Vec::<Value>::new());
@@ -2255,6 +2260,7 @@ mod tests {
             host_nonce: [0; 32],
             code: Some("123456".into()),
             person: person.map(str::to_owned),
+            user_id: None,
             created_at: now_ms() + n,
             expires_at: now_ms() + HOUR_MS,
         }

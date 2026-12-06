@@ -935,8 +935,6 @@ pub(crate) async fn cut_off(hub: &Hub, person: &str) {
         Err(e) => tracing::warn!(error = format!("{e:#}"), person, "couldn't set aside a revoked person's devices"),
     }
     hub.auth_changed();
-    // A card that asked the owner to let them in is withdrawn; an undo brings their devices back unproven, with no card.
-    crate::cards::invite_wait::withdraw_person(hub, person);
     super::botguests::enforce(hub, person).await;
     stop_runs(hub, person, false).await;
     // Every room turn whose basis holds them ends (rooms with people, rule 12); the room persons those turns run as are

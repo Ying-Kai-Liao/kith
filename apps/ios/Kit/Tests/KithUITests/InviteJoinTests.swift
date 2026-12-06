@@ -18,8 +18,6 @@ private final class FakeDeps: InviteJoinDeps {
     var keepError: Error?
     var askResult: Result<Bool, Error> = .success(true)
     var connectResult: Result<FakeHost?, Error> = .success(FakeHost())
-    /// The sign-in tokens the computer is shown, one per ask; empty means there is none (the invite's token goes).
-    var proofs: [String] = []
     private(set) var log: [String] = []
     private(set) var acceptedProof: String?
     private(set) var kept: [ComputerID: StoredInvite] = [:]
@@ -51,27 +49,15 @@ private final class FakeDeps: InviteJoinDeps {
         log.append("connect")
         return try connectResult.get()
     }
-
-    func proofToken() async -> String? { proofs.isEmpty ? nil : proofs.removeFirst() }
-
-    func pause(attempt: Int) async throws { log.append("pause\(attempt)") }
 }
 
 private final class FakeHost: InviteHost, @unchecked Sendable {
     var error: Error?
-    /// What the computer answers each ask, in order; the last one repeats. Empty means proven.
-    var answers: [InviteProofAnswer] = []
-    /// After this many asks the computer says the device has already shown its invite (the owner said yes).
-    var yesAfter: Int?
     private(set) var proved: [(String, String)] = []
-    private(set) var asks: [(token: String?, idToken: String?)] = []
 
-    func proveInvite(inviteId: String, token: String?, idToken: String?) async throws -> InviteProofAnswer {
-        proved.append((inviteId, token ?? ""))
-        asks.append((token, idToken))
-        if let yesAfter, asks.count > yesAfter { throw HostError.http(400, "This device has already shown its invite.") }
+    func proveInvite(inviteId: String, token: String) async throws {
+        proved.append((inviteId, token))
         if let error { throw error }
-        return answers.isEmpty ? .proven : answers[min(asks.count, answers.count) - 1]
     }
 }
 
@@ -95,56 +81,6 @@ private func run(_ deps: FakeDeps) async -> (final: InviteJoinState, steps: [Inv
     #expect(deps.acceptedProof != fakeToken)
     #expect(deps.kept["comp_1"] == StoredInvite(inviteId: "inv_1", token: fakeToken))
     #expect(host.proved.map(\.0) == ["inv_1"] && host.proved.map(\.1) == [fakeToken])
-}
-
-@MainActor @Test func theLinksTokenAlwaysGoesAndASignInGoesBesideIt() async {
-    let deps = FakeDeps()
-    deps.proofs = ["jwt-1"]
-    let host = FakeHost()
-    deps.connectResult = .success(host)
-    let (final, steps) = await run(deps)
-    #expect(final.step == .done)
-    #expect(steps == [.joining, .asking, .connecting, .proving, .done])
-    #expect(host.asks.count == 1 && host.asks[0].idToken == "jwt-1" && host.asks[0].token == fakeToken)
-}
-
-@MainActor @Test func withNoSignInTheTokenGoesAlone() async {
-    let deps = FakeDeps()
-    let host = FakeHost()
-    deps.connectResult = .success(host)
-    _ = await run(deps)
-    #expect(host.asks.count == 1 && host.asks[0].idToken == nil && host.asks[0].token == fakeToken)
-}
-
-@Test func theWaitBetweenAsksDoublesFromFourSecondsToAMinute() {
-    #expect((1...7).map { InviteJoin.backoff($0) } == [4, 8, 16, 32, 60, 60, 60].map { Duration.seconds($0) })
-}
-
-@MainActor @Test func aComputerThatAsksItsOwnerLeavesTheJoinWaitingAndAsksAgainUntilTheYes() async {
-    let deps = FakeDeps()
-    deps.proofs = ["jwt-1", "jwt-2", "jwt-3"]
-    let host = FakeHost()
-    host.answers = [.waiting]
-    host.yesAfter = 2
-    deps.connectResult = .success(host)
-    let (final, steps) = await run(deps)
-    // "Already shown its invite" is the owner's yes.
-    #expect(final.step == .done)
-    #expect(steps == [.joining, .asking, .connecting, .proving, .waitingOnOwner, .waitingOnOwner, .done])
-    #expect(host.asks.map(\.idToken) == ["jwt-1", "jwt-2", "jwt-3"])
-    #expect(host.asks.allSatisfy { $0.token == fakeToken })
-    #expect(deps.log.filter { $0.hasPrefix("pause") } == ["pause1", "pause2"])
-}
-
-@MainActor @Test func aSignInThatGoesAwayWhileWaitingFailsInsteadOfFallingBackToTheToken() async {
-    let deps = FakeDeps()
-    deps.proofs = ["jwt-1"]
-    let host = FakeHost()
-    host.answers = [.waiting]
-    deps.connectResult = .success(host)
-    let (final, _) = await run(deps)
-    #expect(final.step == .failed && final.message == "Sign in again to reach your account.")
-    #expect(host.asks.count == 1)
 }
 
 @MainActor @Test func signedOutOpensSignInFirstAndStopsIfItIsCancelled() async {

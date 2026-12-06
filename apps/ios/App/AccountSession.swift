@@ -114,14 +114,6 @@ final class AccountSession {
         return token
     }
 
-    /// A JWT of the Clerk template `kith-host-proof`: what an invited person's device shows a computer to prove who is signed
-    /// in. The computer checks it itself (the Kith cloud refuses it as a session, so it can't be replayed there). Nil when
-    /// signed out or when Clerk has no such template yet; the invite's own token is shown then.
-    func hostProofToken() async -> String? {
-        guard let clerk, isSignedIn else { return nil }
-        return try? await clerk.auth.getToken(.init(template: "kith-host-proof", skipCache: true))
-    }
-
     /// The Kith cloud for `userID`'s context; nil when signed out or the build has no cloud.
     /// Requests stop working once another account becomes active, so one account's calls never carry another's token.
     func cloudClient(for userID: String?, identity: DeviceIdentity?) -> CloudClient? {

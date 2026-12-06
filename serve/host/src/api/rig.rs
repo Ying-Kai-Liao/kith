@@ -92,7 +92,7 @@ impl Rig {
     pub fn device(&self, key: &str, person: Option<&str>) -> Caller {
         let caller = self.unproven_device(key, person);
         if person.is_some() {
-            self.hub.store.set_device_proven(key).unwrap();
+            self.hub.store.set_device_proven(key, None).unwrap();
         }
         caller
     }

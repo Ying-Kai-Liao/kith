@@ -488,7 +488,7 @@ struct AccessBanners: View {
     var body: some View {
         VStack(spacing: 8) {
             // The owner's own devices show the code to compare on the computer. An invited person's never does: the computer
-            // lets it in by itself, or asks its owner (the invite screen says "Waiting on ...").
+            // lets it in by itself.
             ForEach(Array(accounts.pendingAccess.values).sorted { $0.requestId < $1.requestId }) { ticket in
                 let name = accounts.cloudComputers.first { $0.computerId == ticket.computerId }?.name ?? "Your computer"
                 let member = accounts.role(for: ticket.computerId) == .member

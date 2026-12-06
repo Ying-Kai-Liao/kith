@@ -1,25 +1,21 @@
-//! `proveInvite`: how an invited person's new device becomes a member's (guest onboarding D2, model/InviteWait.tla).
+//! `proveInvite`: how an invited person's new device becomes a member's (guest onboarding D2-lite).
 //!
 //! A device that the cloud says belongs to an invited account is approved here without the owner (`remote::cloud`), but
-//! stays *unproven*: it may call only this method. It becomes a member when one of these holds, each re-checked in the
-//! same step as the write ([`crate::store::Store::seat_device`]):
+//! stays *unproven*: it may call only this method. It becomes a member's when it shows **the invite's token** (`token`):
+//! the link, which the cloud never saw (it only knows sha256 of sha256 of it). The check and the write are one step
+//! ([`crate::store::Store::seat_device`]), so a revoke is before it or after it, never between.
 //!
-//! - **the invite's token** (`token`): the link, which the cloud never saw (it only knows sha256 of sha256 of it);
-//! - **an address proof** (`idToken`): a Clerk JWT of the template `kith-host-proof`, verified here ([`super::proof_jwt`]),
-//!   whose `sub` is the account that joined this invite, whose `email` is verified and is the address the invite was made
-//!   for, and only while [`proof_jwt::MATCHED_PROOF`] allows it;
-//! - **the owner's yes** to the card ("Ben used your invite", `cards::invite_wait`) when a signed-in device is not that.
+//! The first account that proves an unbound invite's token is seated at once and the owner is told "joined" afterwards,
+//! not asked first (Kai, 2026-12-06). A bound invite (package D) will add its own check at [`bound_to_other`].
 //!
 //! A person who is set aside (revoked) proves nothing, under any id the host may hold them under.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
 use super::people::hex;
-use super::{invite_address, proof_jwt, str_arg};
-use crate::cards::invite_wait;
+use super::str_arg;
 use crate::chat::invite_rooms;
 use crate::hub::Hub;
 use crate::remote::{core_revokes, crypto};
-use crate::store::{Wait, now_ms};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -41,19 +37,8 @@ fn refused(why: &str) -> anyhow::Error {
     NotAllowed(why.to_owned()).into()
 }
 
-/// Whether an address proof may seat a device by itself. The constant is the answer to the open Clerk question (see
-/// [`proof_jwt::MATCHED_PROOF`]); a test turns it on for the host it builds.
-fn matched_allowed(hub: &Hub) -> bool {
-    #[cfg(test)]
-    if hub.store.kv_get("test_matched_proof").is_some() {
-        return true;
-    }
-    let _ = hub;
-    proof_jwt::MATCHED_PROOF
-}
-
-/// Whether the person is set aside under any id the host may hold them under. A host that can't read the ids says yes:
-/// nothing is proved on a guess.
+/// Whether the person is set aside under any id the host may hold them under (a rename keeps the old id held). A host
+/// that can't read the ids says yes: nothing is proved on a guess.
 async fn suspended_any(hub: &Hub, person: &str) -> bool {
     match core_revokes::held(person).await {
         Ok(h) => h.ids.iter().any(|id| hub.store.is_suspended(id)),
@@ -64,15 +49,13 @@ async fn suspended_any(hub: &Hub, person: &str) -> bool {
     }
 }
 
-/// The address kind and value the invite was made for, when it is an email: a phone never proves anything by itself (a
-/// text can be forwarded or recycled to another person).
-fn email_of(hub: &Hub, invite: &str) -> Option<String> {
-    let (kind, address) = hub.store.invite_address(invite)?;
-    (kind == invite_address::Kind::Email.as_str()).then_some(address)
+/// Hook for bound invites (package D, C1): an invite made for one account refuses another account's device. Invites are
+/// unbound today, so the first account that proves the token is seated.
+fn bound_to_other(_invite: &str, _user: &str) -> bool {
+    false
 }
 
-/// `proveInvite {inviteId, token?, idToken?}` -> `{proven}`, or `{proven: false, waiting: true}` while the owner has
-/// the card.
+/// `proveInvite {inviteId, token}` -> `{proven}`.
 pub(super) async fn prove_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value> {
     let Principal::Unproven(person) = principal(&hub.store, caller) else {
         bail!("This device has already shown its invite.");
@@ -87,13 +70,8 @@ pub(super) async fn prove_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> 
         }
         mine.push(std::time::Instant::now());
     }
-    let id = str_arg(b, "inviteId")?;
-    let token = b["token"].as_str().filter(|t| !t.is_empty());
-    let id_token = b["idToken"].as_str().filter(|t| !t.is_empty());
-    if token.is_none() && id_token.is_none() {
-        bail!("`token` or `idToken` is required");
-    }
-    // F2: a revoked person proves nothing, and opens no card that would outlive their undo.
+    let (id, token) = (str_arg(b, "inviteId")?, str_arg(b, "token")?);
+    // F2: a revoked person proves nothing.
     if suspended_any(hub, &person).await {
         return Err(refused("This person's access is paused."));
     }
@@ -102,54 +80,19 @@ pub(super) async fn prove_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> 
     let (Some(membership), Some(stored)) = (membership, stored) else {
         return Err(refused("That isn't this invite's token."));
     };
-    let seat = |user: &str| -> Result<Value> {
-        // The re-check and the write are one transaction: a revoke is before it (it finds nothing) or after it.
-        if !hub.store.seat_device(&key, &person, id, user, false)? {
-            return Err(refused("This device can't be let in any more."));
-        }
-        PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
-        invite_wait::withdraw_device(hub, &person, &key);
-        Ok(json!({"proven": true}))
-    };
-    if let Some(token) = token {
-        let given = crypto::sha256(&[hex(&crypto::sha256(&[token.as_bytes()])).as_bytes()]);
-        if !crypto::ct_eq(&crypto::sha256(&[stored.token_hash.as_bytes()]), &given) {
-            return Err(refused("That isn't this invite's token."));
-        }
-        let done = seat(&membership.user_id)?;
-        // The rooms the invite names: a failure there is logged and retried at the next prove or start, never the prove's.
-        invite_rooms::reconcile(hub.clone()).await;
-        return Ok(done);
+    let given = crypto::sha256(&[hex(&crypto::sha256(&[token.as_bytes()])).as_bytes()]);
+    if !crypto::ct_eq(&crypto::sha256(&[stored.token_hash.as_bytes()]), &given) {
+        return Err(refused("That isn't this invite's token."));
     }
-    let proof = proof_jwt::check(&hub.store, id_token.unwrap_or_default()).await?;
-    // The account that signed in is the one that joined this invite, or the proof is someone else's.
-    if proof.sub != membership.user_id {
-        return Err(refused("That isn't the account that joined this invite."));
+    if bound_to_other(id, &membership.user_id) {
+        return Err(refused("This invite is for another account."));
     }
-    // A checked token is not a guess: it doesn't count against the tries (the app asks again while it waits).
+    // The re-check and the write are one transaction: a revoke is before it (it finds nothing) or after it.
+    if !hub.store.seat_device(&key, &person, id, &membership.user_id)? {
+        return Err(refused("This device can't be let in any more."));
+    }
     PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
-    let matched = matched_allowed(hub)
-        && proof.email_verified
-        && proof.email.is_some()
-        && proof.email == email_of(hub, id).map(|a| a.trim().to_lowercase());
-    if matched {
-        let done = seat(&membership.user_id)?;
-        invite_rooms::reconcile(hub.clone()).await;
-        return Ok(done);
-    }
-    // Not an address this Mac can prove: the device waits and the owner is asked once for the person.
-    let wait = Wait {
-        device_key: key,
-        person_id: person,
-        invite_id: id.to_owned(),
-        user_id: membership.user_id,
-        email: proof.email,
-        provider: proof.provider,
-        created_at: now_ms(),
-    };
-    if !hub.store.wait_put(&wait)? {
-        return Err(refused("This device can't wait for a yes any more."));
-    }
-    invite_wait::open(hub, &wait).await;
-    Ok(json!({"proven": false, "waiting": true}))
+    // The rooms the invite names: a failure there is logged and retried at the next prove or start, never the prove's.
+    invite_rooms::reconcile(hub.clone()).await;
+    Ok(json!({"proven": true}))
 }

@@ -45,8 +45,6 @@ impl Store {
             )?;
         }
         tx.execute("DELETE FROM devices WHERE person_id = ?1", [person])?;
-        // A waiting device comes back unproven and asks again: nothing it was waiting on survives the revoke.
-        tx.execute("DELETE FROM invite_waits WHERE person_id = ?1", [person])?;
         let memberships = tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO suspended_memberships({MEMBERSHIP_COLS}) SELECT {MEMBERSHIP_COLS} FROM memberships WHERE person_id = ?1"
