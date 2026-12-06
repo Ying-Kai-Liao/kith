@@ -1,0 +1,25 @@
+{
+  "type": "ContactList",
+  "body": {
+    "contacts": [
+      {
+        "contactId": "ct_CCCCCCCCCCCCCCCCCCCCCC",
+        "other": {
+          "userId": "user_3def",
+          "name": "Sam",
+          "email": null
+        },
+        "role": "inviter",
+        "epoch": 1,
+        "base": 1,
+        "live": false,
+        "endedBy": "somebody",
+        "endedAt": 1793000100000,
+        "via": "qr",
+        "enderUserId": "user_3def",
+        "mayUndo": true,
+        "futureField": 1
+      }
+    ]
+  }
+}

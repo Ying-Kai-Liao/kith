@@ -23,6 +23,16 @@
       "unknown": "unknown",
       "names": { "default": "ask" }
     },
+    "ShareLevel": {
+      "doc": "What a share gives: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.",
+      "values": ["ask", "work"],
+      "unknown": "ask"
+    },
+    "ShareEvent": {
+      "doc": "The event of a person-chat system line about sharing (ShareSystemEvent), in the sealed body's system slot next to agentJoined. agentShared (the owner's Mac shares agents with the other account), shareOpened (the other side opened it), shareChanged (levels changed), shareStopped (sharing stopped), shareReopen (the other side asks the Mac to send agentShared again), contactAdded (the other account added this one by code). An app that reads one it doesn't know shows the message's text and nothing else.",
+      "values": ["agentShared", "shareOpened", "shareChanged", "shareStopped", "shareReopen", "contactAdded"],
+      "unknown": "unknown"
+    },
     "AgentShared": {
       "doc": "What an invited person has of an agent they are shown: work (the member preset: it works for them), ask (the guest preset: they can ask it) or none (they meet it in a room but were not given it). One this version doesn't know reads as none, the least.",
       "values": ["none", "ask", "work"],
@@ -849,6 +859,32 @@
       "doc": "Set on a line the host wrote instead of a person: event agentJoined (the first time the owner brought that agent into the chat; agent, name, by owner, level ask or work). text is its words ('architect joined') for an app that does not know the event. Kept only when ofUser is the message's sender.",
       "fields": { "event": "string", "agent": "string", "name": "string", "by": "string", "level": "string", "ofUser": "string" }
     },
+    "ShareEventAgent": {
+      "doc": "One agent of a share card. line is the agent package's own one-line description (as the invite preview carries); never folders, paths or other people.",
+      "fields": { "agent": "string", "name": "string", "level": "ShareLevel", "line": "string?" }
+    },
+    "ShareSystemEvent": {
+      "doc": "The sealed body's `system` object of a sharing line (design 2026-12-06-people-share 4.1, 4.2, 2.3); the body's `text` is the fallback for an app that doesn't know the event. PersonChatSystem above is the agentJoined shape; these events ride the same slot and are told apart by `event`. A flat union: ofUser is believed only when it is the sealing sender's account. agentShared (from the owner's Mac, sender computer:<computerId>): card (sc_ and 22 characters of sha256(requestId)), agents, computerId; inviteId, token and expiresAt only while the person has no live binding on that Mac (null otherwise: a share to someone already in carries a grant and the card only). shareChanged and shareStopped (from the Mac): card, agents. shareOpened (from the other account's app, after startChat): card. shareReopen (from the other account's app, a device with no token or an expired invite): card; the Mac re-sends agentShared for the same card only while the contact is live in its view, the person's grants stand, the requester is the invite's account and its base is current, at most once a minute. contactAdded (from the adder's app, ofUser the adder): via only, the adder's say-so (scan, link) that picks the words; no card. Fields an event does not use are absent.",
+      "fields": {
+        "event": "ShareEvent",
+        "ofUser": "string",
+        "card": "string?",
+        "agents": "[ShareEventAgent]?",
+        "computerId": "string?",
+        "inviteId": "string?",
+        "token": "string?",
+        "expiresAt": "int?",
+        "via": "string?"
+      }
+    },
+    "ShareAgentItem": {
+      "doc": "One agent of a share and the level it is shared at.",
+      "fields": { "agent": "string", "level": "ShareLevel" }
+    },
+    "ShareAgentResult": {
+      "doc": "What a share did: the person that holds it, the card id (sc_ and 22 characters of sha256(requestId): the same for a retry), and whether the card is already in the chat (false when it waits, e.g. the cloud is unreachable; a retry with the same requestId sends it once).",
+      "fields": { "personId": "string", "card": "string", "sent": "bool" }
+    },
     "PersonChatAgent": {
       "doc": "An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner).",
       "fields": { "agent": "string", "name": "string", "level": "string", "joinedAt": "int" }
@@ -884,7 +920,7 @@
       "fields": { "key": "string", "name": "string", "platform": "string", "lastSeenAt": "int?", "connected": "bool" }
     },
     "ListedPerson": {
-      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.",
+      "doc": "One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.",
       "fields": {
         "personId": "string", "name": "string", "agents": "{string}", "everyoneAgents": "{string}",
         "projects": "[string]", "joined": "bool", "userId": "string?", "membershipId": "string?", "openInvites": "int",
@@ -1265,7 +1301,7 @@
       "result": "PeerTold"
     },
     "createInvite": {
-      "doc": "Makes an invite for a new person (`name`) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.",
+      "doc": "Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.",
       "who": ["owner"],
       "params": { "agents": "{string}", "name": "string?", "personId": "string?", "rooms": "[string]?", "address": "string?", "note": "string?" },
       "result": "CreatedInvite"
@@ -1461,6 +1497,12 @@
       "who": ["owner"],
       "params": { "contactId": "string", "through": "int" },
       "result": "PersonChatReadThrough"
+    },
+    "shareAgent": {
+      "doc": "Shares agents with a contact: grants each at its level (ask or work), gives the person's chat the card (agentShared, ShareSystemEvent) and, while the person has no live binding on this computer, makes or reuses an invite bound to the contact's account and current fresh start, whose token travels only in the sealed card. Needs a live contact (a contact grants nothing by itself). The person is the one bound to userId, else a pending one for that account, else a new one named from the contact. requestId makes every retry the same share, card and message (a duplicate is not an error). Owner only: it grants this computer's agents and makes invites, which is the owner's alone, so it is on no member, bot or unproven list and an invited person's device is refused.",
+      "who": ["owner"],
+      "params": { "userId": "string", "agents": "[ShareAgentItem]", "requestId": "string" },
+      "result": "ShareAgentResult"
     },
     "people": {
       "doc": "The invited people on this computer with what each holds, their devices and, since person chats, where their chat contact stands (`contact`: live, epoch, pgen, paused, removed). revokePerson takes a mode, `pause` (the default: the agents are cut, the chat stays) or `remove` (the contact ends too); unrevokePerson resumes a paused person or undoes a removal, whichever `contact` says.",

@@ -1,0 +1,21 @@
+{
+  "type": "Contact",
+  "body": {
+    "contactId": "ct_CCCCCCCCCCCCCCCCCCCCCC",
+    "other": {
+      "userId": "user_3def",
+      "name": "Sam",
+      "email": null
+    },
+    "role": "inviter",
+    "epoch": 1,
+    "base": 1,
+    "live": true,
+    "paused": false,
+    "endedBy": null,
+    "endedAt": null,
+    "via": "scan",
+    "enderUserId": null,
+    "mayUndo": false
+  }
+}

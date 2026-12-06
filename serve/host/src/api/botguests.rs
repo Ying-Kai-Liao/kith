@@ -249,6 +249,8 @@ async fn create_bot_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result
                 expires_at: invite.expires_at,
                 preview: None,
                 addr_hash: None,
+                for_user: None,
+                made_base: None,
             };
             cloud::post(hub, path::HOST_CREATE_BOT_INVITE, &body).await.map(drop)
         }

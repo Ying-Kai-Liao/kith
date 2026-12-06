@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79"
+    public static let sha256 = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1"
 }
 
 extension HostContract {
@@ -58,6 +58,34 @@ extension HostContract {
         case plan
         case auto
         case bypassPermissions
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// What a share gives: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least.
+    public enum ShareLevel: String, Codable, Hashable, Sendable {
+        case ask
+        case work
+
+        /// A value this version doesn't know is `.ask`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .ask
+        }
+    }
+
+    /// The event of a person-chat system line about sharing (ShareSystemEvent), in the sealed body's system slot next to agentJoined. agentShared (the owner's Mac shares agents with the other account), shareOpened (the other side opened it), shareChanged (levels changed), shareStopped (sharing stopped), shareReopen (the other side asks the Mac to send agentShared again), contactAdded (the other account added this one by code). An app that reads one it doesn't know shows the message's text and nothing else.
+    public enum ShareEvent: String, Codable, Hashable, Sendable {
+        case agentShared
+        case shareOpened
+        case shareChanged
+        case shareStopped
+        case shareReopen
+        case contactAdded
         /// A value this version doesn't know.
         case unknown
 
@@ -2195,6 +2223,70 @@ extension HostContract {
         }
     }
 
+    /// One agent of a share card. line is the agent package's own one-line description (as the invite preview carries); never folders, paths or other people.
+    public struct ShareEventAgent: Codable, Hashable, Sendable {
+        public var agent: String
+        public var name: String
+        public var level: ShareLevel
+        public var line: String?
+
+        public init(agent: String, name: String, level: ShareLevel, line: String? = nil) {
+            self.agent = agent
+            self.name = name
+            self.level = level
+            self.line = line
+        }
+    }
+
+    /// The sealed body's `system` object of a sharing line (design 2026-12-06-people-share 4.1, 4.2, 2.3); the body's `text` is the fallback for an app that doesn't know the event. PersonChatSystem above is the agentJoined shape; these events ride the same slot and are told apart by `event`. A flat union: ofUser is believed only when it is the sealing sender's account. agentShared (from the owner's Mac, sender computer:<computerId>): card (sc_ and 22 characters of sha256(requestId)), agents, computerId; inviteId, token and expiresAt only while the person has no live binding on that Mac (null otherwise: a share to someone already in carries a grant and the card only). shareChanged and shareStopped (from the Mac): card, agents. shareOpened (from the other account's app, after startChat): card. shareReopen (from the other account's app, a device with no token or an expired invite): card; the Mac re-sends agentShared for the same card only while the contact is live in its view, the person's grants stand, the requester is the invite's account and its base is current, at most once a minute. contactAdded (from the adder's app, ofUser the adder): via only, the adder's say-so (scan, link) that picks the words; no card. Fields an event does not use are absent.
+    public struct ShareSystemEvent: Codable, Hashable, Sendable {
+        public var event: ShareEvent
+        public var ofUser: String
+        public var card: String?
+        public var agents: [ShareEventAgent]?
+        public var computerId: String?
+        public var inviteId: String?
+        public var token: String?
+        public var expiresAt: Int64?
+        public var via: String?
+
+        public init(event: ShareEvent, ofUser: String, card: String? = nil, agents: [ShareEventAgent]? = nil, computerId: String? = nil, inviteId: String? = nil, token: String? = nil, expiresAt: Int64? = nil, via: String? = nil) {
+            self.event = event
+            self.ofUser = ofUser
+            self.card = card
+            self.agents = agents
+            self.computerId = computerId
+            self.inviteId = inviteId
+            self.token = token
+            self.expiresAt = expiresAt
+            self.via = via
+        }
+    }
+
+    /// One agent of a share and the level it is shared at.
+    public struct ShareAgentItem: Codable, Hashable, Sendable {
+        public var agent: String
+        public var level: ShareLevel
+
+        public init(agent: String, level: ShareLevel) {
+            self.agent = agent
+            self.level = level
+        }
+    }
+
+    /// What a share did: the person that holds it, the card id (sc_ and 22 characters of sha256(requestId): the same for a retry), and whether the card is already in the chat (false when it waits, e.g. the cloud is unreachable; a retry with the same requestId sends it once).
+    public struct ShareAgentResult: Codable, Hashable, Sendable {
+        public var personId: String
+        public var card: String
+        public var sent: Bool
+
+        public init(personId: String, card: String, sent: Bool) {
+            self.personId = personId
+            self.card = card
+            self.sent = sent
+        }
+    }
+
     /// An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner).
     public struct PersonChatAgent: Codable, Hashable, Sendable {
         public var agent: String
@@ -2338,7 +2430,7 @@ extension HostContract {
         }
     }
 
-    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
+    /// One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out.
     public struct ListedPerson: Codable, Hashable, Sendable {
         public var personId: String
         public var name: String
@@ -3345,6 +3437,19 @@ extension HostContract {
         }
     }
 
+    /// What `shareAgent` takes.
+    public struct ShareAgentParams: Codable, Hashable, Sendable {
+        public var userId: String
+        public var agents: [ShareAgentItem]
+        public var requestId: String
+
+        public init(userId: String, agents: [ShareAgentItem], requestId: String) {
+            self.userId = userId
+            self.agents = agents
+            self.requestId = requestId
+        }
+    }
+
     /// What `people` takes.
     public struct PeopleParams: Codable, Hashable, Sendable {
         public init() {
@@ -3439,11 +3544,12 @@ extension HostContract {
         case personChatAgentLevel
         case personChatAgentRemove
         case personChatRead
+        case shareAgent
         case people
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage]
@@ -3576,6 +3682,10 @@ extension HostContract {
         case "PersonChatMessage": _ = try d.decode(PersonChatMessage.self, from: data)
         case "PersonChatAuthor": _ = try d.decode(PersonChatAuthor.self, from: data)
         case "PersonChatSystem": _ = try d.decode(PersonChatSystem.self, from: data)
+        case "ShareEventAgent": _ = try d.decode(ShareEventAgent.self, from: data)
+        case "ShareSystemEvent": _ = try d.decode(ShareSystemEvent.self, from: data)
+        case "ShareAgentItem": _ = try d.decode(ShareAgentItem.self, from: data)
+        case "ShareAgentResult": _ = try d.decode(ShareAgentResult.self, from: data)
         case "PersonChatAgent": _ = try d.decode(PersonChatAgent.self, from: data)
         case "PersonChatAgents": _ = try d.decode(PersonChatAgents.self, from: data)
         case "PersonChatDevice": _ = try d.decode(PersonChatDevice.self, from: data)
@@ -3674,6 +3784,7 @@ extension HostContract {
         case "PersonChatAgentLevelParams": _ = try d.decode(PersonChatAgentLevelParams.self, from: data)
         case "PersonChatAgentRemoveParams": _ = try d.decode(PersonChatAgentRemoveParams.self, from: data)
         case "PersonChatReadParams": _ = try d.decode(PersonChatReadParams.self, from: data)
+        case "ShareAgentParams": _ = try d.decode(ShareAgentParams.self, from: data)
         case "PeopleParams": _ = try d.decode(PeopleParams.self, from: data)
         default: return false
         }
