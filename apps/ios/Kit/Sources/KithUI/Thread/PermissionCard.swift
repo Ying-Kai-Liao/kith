@@ -149,7 +149,7 @@ struct PermissionCard: View {
 
     /// Never for a card this person can't answer: the detail is the owner's to see.
     var hasDetail: Bool {
-        d.canAnswer != false && !(d.command ?? "").isEmpty || !(d.detail ?? "").isEmpty || !(d.diffs ?? []).isEmpty
+        d.canAnswer != false && (!(d.command ?? "").isEmpty || !(d.detail ?? "").isEmpty || !(d.diffs ?? []).isEmpty)
     }
 
     /// Ordered like Grok Bot: Allow once, Always allow, then Deny. The intent-first card goes in the Mac's order.
