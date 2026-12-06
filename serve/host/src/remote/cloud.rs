@@ -1890,6 +1890,7 @@ mod tests {
                         host_nonce: [0; 32],
                         code: (f["code"] == true).then(|| "123456".to_owned()),
                         person: f["person"].as_str().map(str::to_owned),
+                        user_id: None,
                         created_at: i64::try_from(n).unwrap(),
                         expires_at: i64::MAX,
                     });
@@ -1971,10 +1972,7 @@ mod tests {
         let d = hub.store.device(&b64(&dk)).expect("a member's device is approved without the owner");
         assert_eq!((d.source, d.person_id.as_deref()), (DeviceSource::Account, Some("sam")));
         assert_eq!(d.scopes, [Scope::Control], "a member's device never carries the screen");
-        assert!(
-            !hub.store.device_proven(&b64(&dk)),
-            "only the invite's token or the owner's yes proves it"
-        );
+        assert!(!hub.store.device_proven(&b64(&dk)), "only the invite's token or the owner's yes proves it");
         assert!(hub.store.device(&b64(&bad_dk)).is_none());
         assert_eq!(hub.cloud.requests_json(), Vec::<Value>::new());
         let _ = (nh_m, nd);

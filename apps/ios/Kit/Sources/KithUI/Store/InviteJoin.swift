@@ -99,7 +99,7 @@ public enum InviteJoin {
         report(InviteJoinState(.asking, computerId: computer))
         do {
             guard try await deps.requestAccess(computer) else {
-                return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
+                return end(InviteJoinState(.waiting, computerId: computer, message: "The computer is offline. This finishes by itself when it is back."))
             }
         } catch {
             if (error as? CloudError).map({ $0.isTransient || $0.status == 0 }) ?? (error is URLError) {
@@ -114,7 +114,7 @@ public enum InviteJoin {
             return failed(words(error, fallback: "Couldn't connect."), computer)
         }
         guard let host else {
-            return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
+            return end(InviteJoinState(.waiting, computerId: computer, message: "The computer is offline. This finishes by itself when it is back."))
         }
 
         report(InviteJoinState(.proving, computerId: computer))

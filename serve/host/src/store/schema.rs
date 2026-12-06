@@ -813,7 +813,7 @@ mod tests {
             c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("27"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
         drop(s);
         let c = Connection::open(&db).unwrap();
         let tables: i64 = c

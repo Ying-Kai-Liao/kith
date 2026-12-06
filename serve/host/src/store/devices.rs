@@ -181,6 +181,8 @@ impl Store {
 
     /// Whether the membership of `person` for `invite` was ever seated (`memberships.seated_at`): durable, so a member's
     /// device that is paired again (unproven for a moment) doesn't make them a first-time invitee.
+    /// Only the tests read it today; package D (the "joined" line, bound invites) is its first caller, and drops the cfg.
+    #[cfg(test)]
     pub fn membership_seated(&self, person: &str, invite: &str) -> bool {
         let c = self.db.locked();
         let found = c.query_row(
