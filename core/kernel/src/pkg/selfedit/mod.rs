@@ -19,6 +19,7 @@
 mod tests;
 
 pub mod cli;
+pub mod sync;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1064,16 +1065,30 @@ pub fn apply_locked(
         ));
     }
     let tree = role.tree_with(&head, changes)?;
-    let msg_file = scratch_file(&role.life, "msg");
-    fs::write(&msg_file, message).map_err(|e| format!("{}: {e}", msg_file.display()))?;
-    let made = commit_tree(role, &tree, &head, &msg_file);
-    let _ = fs::remove_file(&msg_file);
-    let new = made?;
+    let new = commit_tree(role, &tree, &head, message, None)?;
+    let note = land(
+        role,
+        &head,
+        &new,
+        changes,
+        message.lines().next().unwrap_or_default(),
+    )?;
+    Ok(Applied {
+        commit: new,
+        parent: head,
+        note,
+    })
+}
+
+/// Moves the role from `old` to the commit `new`, which differs from it on exactly `changes`: the journal, the files (each
+/// one only if it still holds `old`'s content), the branch (only if still at `old`), the index. Any miss puts back what was
+/// written and moves nothing. Answers a note when the index was left for the next lock holder.
+fn land(role: &Role, old: &str, new: &str, changes: &[Change], why: &str) -> Res<String> {
     write_journal(
         role,
         &Journal {
-            old: head.clone(),
-            new: new.clone(),
+            old: old.to_owned(),
+            new: new.to_owned(),
             branch: role.branch.clone(),
             changes: changes.to_vec(),
         },
@@ -1082,18 +1097,13 @@ pub fn apply_locked(
         clear_journal(role)?;
         return Err(format!("{e}: nothing was applied"));
     }
-    if !move_ref(
-        role,
-        &new,
-        &head,
-        message.lines().next().unwrap_or_default(),
-    ) {
+    if !move_ref(role, new, old, why) {
         let all: Vec<&Change> = changes.iter().collect();
         put_back(role, &all);
         clear_journal(role)?;
         return Err("the role moved while the edit was applied: nothing was applied".to_owned());
     }
-    let note = match sync_index(role, changes) {
+    Ok(match sync_index(role, changes) {
         Ok(()) => {
             clear_journal(role)?;
             String::new()
@@ -1102,17 +1112,40 @@ pub fn apply_locked(
         Err(e) => {
             format!("the index was not updated yet ({e}); the next kith self run finishes it")
         }
-    };
-    Ok(Applied {
-        commit: new,
-        parent: head,
-        note,
     })
 }
 
-/// A commit of `tree` on `parent`. A repo with no name and address set (a role made by a script) gets the kernel's, so
-/// the edit is not lost to git's identity check; the trailers name the agent and the run either way.
-fn commit_tree(role: &Role, tree: &str, parent: &str, msg_file: &Path) -> Res<String> {
+/// Who wrote a commit, kept when it is replayed: name, address, date (git's raw form).
+pub struct Author {
+    pub name: String,
+    pub email: String,
+    pub date: String,
+}
+
+/// A commit of `tree` on `parent` with `message` (and `author`'s name and date, when replaying one). A repo with no name
+/// and address set (a role made by a script) gets the kernel's, so the edit is not lost to git's identity check; the
+/// trailers name the agent and the run either way.
+fn commit_tree(
+    role: &Role,
+    tree: &str,
+    parent: &str,
+    message: &str,
+    author: Option<&Author>,
+) -> Res<String> {
+    let msg_file = scratch_file(&role.life, "msg");
+    fs::write(&msg_file, message).map_err(|e| format!("{}: {e}", msg_file.display()))?;
+    let made = commit_tree_from(role, tree, parent, &msg_file, author);
+    let _ = fs::remove_file(&msg_file);
+    made
+}
+
+fn commit_tree_from(
+    role: &Role,
+    tree: &str,
+    parent: &str,
+    msg_file: &Path,
+    author: Option<&Author>,
+) -> Res<String> {
     let mut c = git_cmd(&role.top, None);
     c.args(["commit-tree", tree, "-p", parent, "-F"])
         .arg(msg_file);
@@ -1123,6 +1156,11 @@ fn commit_tree(role: &Role, tree: &str, parent: &str, msg_file: &Path) -> Res<St
         for k in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
             c.env(k, "kith-self@localhost");
         }
+    }
+    if let Some(a) = author {
+        c.env("GIT_AUTHOR_NAME", &a.name)
+            .env("GIT_AUTHOR_EMAIL", &a.email)
+            .env("GIT_AUTHOR_DATE", &a.date);
     }
     let ran = run(c, GIT_LIMIT).map_err(|e| format!("git commit-tree: {e}"))?;
     if ran.code != 0 {

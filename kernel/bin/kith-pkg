@@ -823,17 +823,66 @@ def repo_root(home):
     return Path(git(home, 'rev-parse', '--show-toplevel', check=True).stdout.strip())
 
 
+_SELF_BIN = None
+
+
+def self_bin():
+    """The kith program that answers `kernel self sync` (it lists `self-sync`), or ''. Commits and pushes of a package go
+    through it, under the role's lock, so they never meet an agent's `kith self apply` half way; there is no fallback."""
+    global _SELF_BIN
+    if _SELF_BIN is None:
+        from kith_paths import kith_bin
+        b = kith_bin(budget=20)
+        ok = b and '"self-sync"' in subprocess.run([b, 'kernel', 'version'], capture_output=True, text=True,
+                                                   timeout=20).stdout
+        _SELF_BIN = b if ok else ''
+    return _SELF_BIN
+
+
+def self_sync(home, *args):
+    """`kith kernel self sync --agent <agent> <args> --json`: the agent's row ({outcome, text, ...}), or
+    {'outcome': 'error', 'text': ...} when it could not run."""
+    agent = home.parent.name if home.name == 'role' else home.name
+    b = self_bin()
+    if not b:
+        return {'outcome': 'error', 'text': f'{agent}: no kith program here lists self-sync (kith update self)'}
+    try:
+        r = subprocess.run([b, 'kernel', 'self', '--kernel', str(KITH), 'sync', '--agent', agent, *args, '--json'],
+                           capture_output=True, text=True, timeout=300)
+        rows = json.loads(r.stdout or '{}').get('agents') or []
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        return {'outcome': 'error', 'text': f'{agent}: kith self sync: {e}'}
+    return rows[0] if rows else {'outcome': 'error', 'text': f'{agent}: kith self sync: {r.stderr.strip()}'}
+
+
+def mark_own(home):
+    """A role whose origin is Kai's own (on his GitHub account, or not on GitHub at all) syncs across his Macs
+    (`kith.sync=origin`, read by the program); set once, never over a value Kai chose. Another account's origin (an agent
+    installed from someone) is left unmarked: it is updated from, never pushed to."""
+    if git(home, 'config', '--get', 'kith.sync').returncode != 1:
+        return
+    url = git(home, 'remote', 'get-url', 'origin').stdout.strip()
+    if not url:
+        return
+    if re.search(r'github\.com[/:]', url):
+        me = subprocess.run(['gh', 'config', 'get', 'user', '-h', 'github.com'], capture_output=True, text=True).stdout.strip()
+        if not (me and re.search(rf'github\.com[/:]{re.escape(me)}/', url)):
+            return
+    git(home, 'config', 'kith.sync', 'origin')
+
+
 def commit(home, msg):
-    """Commit the package's pending edits (this folder only, for an agent inside a bigger repo). Never fails a run."""
+    """Commit the package's pending edits (this folder only, for an agent inside a bigger repo), under the role's lock and
+    only when they pass the checks. Never fails a run."""
     try:
         if not owned(home):
             return False
-        git(home, 'add', '-A', '--', '.')
-        if git(home, 'diff', '--cached', '--quiet', '--', '.').returncode == 0:
-            return False
-        return git(home, 'commit', '-q', '-m', msg, '--', '.').returncode == 0
+        row = self_sync(home, '--commit-dirty', '--no-sync', '--message', msg)
     except (OSError, subprocess.TimeoutExpired):
         return False
+    if row.get('notCommitted') or row['outcome'] == 'error':
+        print(row.get('text', ''), file=sys.stderr)
+    return bool(row.get('committed'))
 
 
 def parse_link(link):
@@ -1125,11 +1174,12 @@ def cmd_update(agent):
         return {'agent': agent, 'changed': False, 'remote': None, 'note': 'no remote, nothing to update',
                 'head': git(home, 'rev-parse', 'HEAD').stdout.strip() or None}
     before = git(home, 'rev-parse', 'HEAD').stdout.strip()
-    commit(home, f'{agent}: local edits before update')
-    r = git(home, 'pull', '-q', '--ff-only', remote, git(home, 'branch', '--show-current').stdout.strip() or 'HEAD')
-    if r.returncode:
-        die(f'{agent}: could not fast-forward from {remote} (your edits and theirs differ: merge in {repo_root(home)}): '
-            f'{r.stderr.strip()}')
+    if remote == 'origin':
+        mark_own(home)
+    # From origin this is the sync across Macs; from upstream a fast-forward only. Both under the role's lock.
+    row = self_sync(home, '--commit-dirty', '--message', f'{agent}: local edits before update', '--from', remote)
+    if row['outcome'] not in ('same', 'forwarded', 'pushed'):
+        die(row['text'])
     print(f'{agent}: {git(home, "log", "-1", "--format=%h %s").stdout.strip()}')
     head = git(home, 'rev-parse', 'HEAD').stdout.strip()
     return {'agent': agent, 'changed': head != before, 'remote': remote, 'head': head or None,
@@ -1144,15 +1194,17 @@ def cmd_push(agent, info=None):
     if not owned(home):
         info.update(pushed=False, remote=None, note='not in the agents folder')
         return
-    info['committed'] = commit(home, f'{agent}: edits')
     if 'origin' not in git(home, 'remote').stdout.split():
+        info['committed'] = commit(home, f'{agent}: edits')
         print(f'{agent}: no remote (kith-pkg share {agent} puts it on GitHub)')
         info.update(pushed=False, remote=None, note='no remote')
         return
-    r = git(home, 'push', '-q', '-u', 'origin', 'HEAD')
-    print(f'{agent}: ' + ('pushed' if r.returncode == 0 else f'push failed: {r.stderr.strip()}'))
-    info.update(pushed=r.returncode == 0, remote='origin', error=r.stderr.strip() or 'push failed' if r.returncode else None)
-    return r.returncode == 0
+    mark_own(home)
+    row = self_sync(home, '--commit-dirty', '--message', f'{agent}: edits')
+    ok = row['outcome'] in ('pushed', 'same', 'forwarded')
+    print(row['text'])
+    info.update(committed=bool(row.get('committed')), pushed=ok, remote='origin', error=None if ok else row['text'])
+    return ok
 
 
 def cmd_history(agent, n=20):
@@ -1314,6 +1366,7 @@ def cmd_share(agent, public):
                            capture_output=True, text=True)
         if r.returncode:
             die(f'gh repo create {repo}: {r.stderr.strip()}')
+    git(home, 'config', 'kith.sync', 'origin', check=True)   # now Kai's own: it syncs across his Macs
     if not cmd_push(agent):
         die(f'{agent}: created {repo} but the push failed')
     # the topic is how agents are found: kith-pkg search, github.com/topics/kith-agent

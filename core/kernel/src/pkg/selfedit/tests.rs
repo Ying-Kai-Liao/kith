@@ -139,10 +139,7 @@ const MSG: &str =
 fn crash_after(role: &Role, changes: &[Change], files: bool, branch: bool) -> (String, String) {
     let head = role.head().unwrap();
     let tree = role.tree_with(&head, changes).unwrap();
-    let f = scratch_file(&role.life, "msg");
-    fs::write(&f, MSG).unwrap();
-    let new = commit_tree(role, &tree, &head, &f).unwrap();
-    let _ = fs::remove_file(&f);
+    let new = commit_tree(role, &tree, &head, MSG, None).unwrap();
     write_journal(
         role,
         &Journal {
@@ -716,4 +713,361 @@ fn only_the_owners_runs_and_only_for_their_own_agent() {
     let out = self_cmd(&ctx, &run, &["begin", "--agent", "echo"]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("--agent"), "{}", out.stderr);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sync across Macs: origin is a bare repo, the other Mac a clone of it.
+
+use super::sync::{Synced, commit_dirty_locked, open_card, pull_locked, sync_locked};
+
+/// `setup()`'s role, with a bare `origin` marked for sync and pushed, and a clone of it as the other Mac.
+fn shared() -> (Tmp, Ctx, PathBuf, PathBuf) {
+    let (t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let bare = t.0.join("origin.git");
+    git(
+        &t.0,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            &bare.to_string_lossy(),
+        ],
+    );
+    git(&dir, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    git(&dir, &["config", "kith.sync", "origin"]);
+    git(&dir, &["push", "-q", "origin", "main"]);
+    let other = t.0.join("other");
+    git(
+        &t.0,
+        &[
+            "clone",
+            "-q",
+            &bare.to_string_lossy(),
+            &other.to_string_lossy(),
+        ],
+    );
+    git(&other, &["config", "user.name", "Other Mac"]);
+    git(&other, &["config", "user.email", "other@example.com"]);
+    (t, ctx, bare, other)
+}
+
+/// A commit on the other Mac, pushed to origin.
+fn other_commits(other: &Path, path: &str, text: &str) {
+    put(other, path, text);
+    git(other, &["add", "-A"]);
+    git(other, &["commit", "-q", "-m", &format!("other: {path}")]);
+    git(other, &["push", "-q", "origin", "main"]);
+}
+
+/// A commit on this Mac (an apply, or Kai's own).
+fn this_commits(dir: &Path, path: &str, text: Option<&str>, msg: &str) {
+    match text {
+        Some(t) => put(dir, path, t),
+        None => {
+            fs::remove_file(dir.join(path)).unwrap();
+        }
+    }
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", msg]);
+}
+
+fn sync_now(ctx: &Ctx) -> Synced {
+    let role = Role::open(ctx, "echo").unwrap();
+    let lock = lock(&role.life, LOCK_WAIT).unwrap();
+    sync_locked(ctx, &role, &lock).unwrap()
+}
+
+fn origin_head(bare: &Path) -> String {
+    git(bare, &["rev-parse", "main"])
+}
+
+#[test]
+fn sync_leaves_a_role_alone_unless_its_origin_is_marked_as_this_installs_own() {
+    let (_t, ctx, bare, _other) = shared();
+    let dir = role_dir(&ctx);
+    assert_eq!(sync_now(&ctx), Synced::Same);
+    git(&dir, &["config", "--unset", "kith.sync"]);
+    this_commits(&dir, "notes.txt", Some("more\n"), "echo: notes");
+    assert!(matches!(sync_now(&ctx), Synced::NotShared(w) if w.contains("kith.sync")));
+    assert_ne!(origin_head(&bare), git(&dir, &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn sync_pushes_what_origin_lacks_and_fast_forwards_to_what_it_has() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    this_commits(&dir, "notes.txt", Some("from this Mac\n"), "echo: notes");
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { replayed: 0, .. }));
+    assert_eq!(origin_head(&bare), head);
+    git(&other, &["pull", "-q", "--ff-only", "origin", "main"]);
+    other_commits(
+        &other,
+        "skills/k/SKILL.md",
+        "---\nname: k\ndescription: a skill\n---\nDo k there.\n",
+    );
+    assert!(matches!(sync_now(&ctx), Synced::Forwarded(_)));
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
+    assert!(read(&dir, "skills/k/SKILL.md").contains("Do k there."));
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_fast_forward_waits_while_kai_has_uncommitted_changes_on_a_path_origin_changed() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    put(&dir, "tools/t.sh", "echo kai, unsaved\n");
+    let before = git(&dir, &["rev-parse", "HEAD"]);
+    assert!(matches!(sync_now(&ctx), Synced::Held(w) if w.contains("tools/t.sh")));
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    assert_eq!(read(&dir, "tools/t.sh"), "echo kai, unsaved\n");
+    // uncommitted work on a path origin didn't change doesn't hold it
+    put(&dir, "tools/t.sh", "echo one\n");
+    put(&dir, "notes.txt", "Kai is writing\n");
+    assert!(matches!(sync_now(&ctx), Synced::Forwarded(_)));
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
+    assert_eq!(read(&dir, "notes.txt"), "Kai is writing\n");
+}
+
+#[test]
+fn diverged_on_different_paths_replays_this_macs_commits_onto_origin_and_pushes() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    this_commits(
+        &dir,
+        "notes.txt",
+        Some("from this Mac\n"),
+        "echo: notes one",
+    );
+    this_commits(&dir, "README.md", Some("# echo\n"), "echo: readme");
+    put(&dir, "scratch.txt", "Kai's untracked\n");
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { replayed: 2, .. }));
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    assert_eq!(origin_head(&bare), head);
+    assert_eq!(read(&dir, "tools/t.sh"), "echo other\n");
+    assert_eq!(read(&dir, "notes.txt"), "from this Mac\n");
+    assert_eq!(read(&dir, "scratch.txt"), "Kai's untracked\n");
+    // one by one, linear, each with its own author and message
+    assert_eq!(
+        git(&dir, &["log", "-3", "--format=%an|%s"]),
+        "Test|echo: readme\nTest|echo: notes one\nOther Mac|other: tools/t.sh"
+    );
+}
+
+#[test]
+fn a_path_changed_on_both_macs_opens_the_card_and_pushes_nothing() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "notes.txt", "other notes\n");
+    let theirs = origin_head(&bare);
+    this_commits(&dir, "notes.txt", Some("this Mac's notes\n"), "echo: notes");
+    let mine = git(&dir, &["rev-parse", "HEAD"]);
+    let Synced::Carded(card) = sync_now(&ctx) else {
+        panic!("no card")
+    };
+    assert_eq!(card.paths, vec!["notes.txt".to_owned()]);
+    assert_eq!(card.local, vec![mine.clone()]);
+    assert_eq!(origin_head(&bare), theirs);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), mine);
+    // while it is open: sync pauses, an apply still lands here and says so
+    let role = Role::open(&ctx, "echo").unwrap();
+    let c = edit(
+        &role,
+        "skills/k/SKILL.md",
+        Some("---\nname: k\ndescription: a skill\n---\nDo k well.\n"),
+    );
+    let applied = apply(&ctx, &role, &[c], MSG).unwrap();
+    assert!(open_card(&role.life).is_some());
+    assert!(matches!(sync_now(&ctx), Synced::Paused(_)));
+    assert_eq!(origin_head(&bare), theirs);
+    // Kai merges by hand: the card clears, and the push covers every local commit, the one applied while it was open too
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["merge", "-q", "--no-edit", "origin/main"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    put(&dir, "notes.txt", "both notes\n");
+    git(&dir, &["add", "notes.txt"]);
+    git(&dir, &["commit", "-q", "--no-edit"]);
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { .. }));
+    assert!(open_card(&role.life).is_none());
+    let pushed = origin_head(&bare);
+    assert_eq!(pushed, git(&dir, &["rev-parse", "HEAD"]));
+    git(
+        &dir,
+        &["merge-base", "--is-ancestor", &applied.commit, &pushed],
+    );
+}
+
+#[test]
+fn a_card_is_never_cleared_while_the_role_lacks_origin_or_fails_the_checks() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "notes.txt", "other notes\n");
+    this_commits(&dir, "notes.txt", Some("this Mac's notes\n"), "echo: notes");
+    assert!(matches!(sync_now(&ctx), Synced::Carded(_)));
+    let theirs = origin_head(&bare);
+    // Kai takes origin's side, but the result fails the checks: still paused
+    git(
+        &dir,
+        &["merge", "-q", "-X", "theirs", "--no-edit", "origin/main"],
+    );
+    this_commits(&dir, "agent.md", Some("no frontmatter\n"), "oops");
+    assert!(matches!(sync_now(&ctx), Synced::Paused(_)));
+    assert_eq!(origin_head(&bare), theirs);
+    this_commits(&dir, "agent.md", Some(AGENT_MD), "fixed");
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { .. }));
+}
+
+#[test]
+fn a_replayed_commit_that_fails_the_checks_never_reaches_origin_even_when_the_last_one_passes() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    let theirs = origin_head(&bare);
+    this_commits(&dir, "agent.md", None, "echo: no agent.md");
+    this_commits(&dir, "agent.md", Some(AGENT_MD), "echo: agent.md back");
+    let mine = git(&dir, &["rev-parse", "HEAD"]);
+    let Synced::Carded(card) = sync_now(&ctx) else {
+        panic!("no card")
+    };
+    assert!(
+        card.why.contains("fails the package checks"),
+        "{}",
+        card.why
+    );
+    assert_eq!(origin_head(&bare), theirs);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), mine);
+}
+
+#[test]
+fn uncommitted_changes_on_a_path_the_replay_changes_open_the_card() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    let theirs = origin_head(&bare);
+    this_commits(&dir, "notes.txt", Some("mine\n"), "echo: notes");
+    put(&dir, "tools/t.sh", "echo kai, unsaved\n");
+    assert!(
+        matches!(sync_now(&ctx), Synced::Carded(c) if c.paths == vec!["tools/t.sh".to_owned()])
+    );
+    assert_eq!(read(&dir, "tools/t.sh"), "echo kai, unsaved\n");
+    assert_eq!(origin_head(&bare), theirs);
+}
+
+#[test]
+fn a_refused_push_is_left_for_the_next_sync_and_never_forced() {
+    let (_t, ctx, bare, _other) = shared();
+    let dir = role_dir(&ctx);
+    put(&bare, "hooks/pre-receive", "#!/bin/sh\nexit 1\n");
+    Command::new("chmod")
+        .arg("+x")
+        .arg(bare.join("hooks/pre-receive"))
+        .status()
+        .unwrap();
+    let theirs = origin_head(&bare);
+    this_commits(&dir, "notes.txt", Some("mine\n"), "echo: notes");
+    assert!(matches!(sync_now(&ctx), Synced::Rejected { .. }));
+    assert_eq!(origin_head(&bare), theirs);
+}
+
+#[test]
+fn a_crash_in_the_middle_of_a_fast_forward_is_recovered_by_the_next_sync() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    let role = Role::open(&ctx, "echo").unwrap();
+    // an apply that stopped after its files, as a crash leaves it; the sync recovers it first, then decides
+    let c = edit(&role, "notes.txt", Some("agent notes\n"));
+    let (_, new) = crash_after(&role, &[c], true, false);
+    assert!(journal_present(&role.life));
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { replayed: 1, .. }));
+    assert!(!journal_present(&role.life));
+    assert_eq!(read(&dir, "notes.txt"), "agent notes\n");
+    assert_eq!(read(&dir, "tools/t.sh"), "echo other\n");
+    let pushed = origin_head(&bare);
+    assert_eq!(
+        git(&dir, &["log", "-1", "--format=%B", &pushed]),
+        git(&dir, &["log", "-1", "--format=%B", &new])
+    );
+}
+
+#[test]
+fn a_by_hand_update_from_upstream_only_fast_forwards() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    git(&dir, &["remote", "rename", "origin", "upstream"]);
+    other_commits(&other, "tools/t.sh", "echo upstream\n");
+    let role = Role::open(&ctx, "echo").unwrap();
+    let l = lock(&role.life, LOCK_WAIT).unwrap();
+    assert!(matches!(
+        pull_locked(&ctx, &role, &l, "upstream").unwrap(),
+        Synced::Forwarded(_)
+    ));
+    assert_eq!(read(&dir, "tools/t.sh"), "echo upstream\n");
+    other_commits(&other, "tools/t.sh", "echo upstream 2\n");
+    this_commits(&dir, "notes.txt", Some("mine\n"), "echo: notes");
+    assert!(
+        matches!(pull_locked(&ctx, &role, &l, "upstream").unwrap(), Synced::Held(w) if w.contains("merge by hand"))
+    );
+    assert_ne!(origin_head(&bare), git(&dir, &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn commit_dirty_commits_kais_edits_only_when_they_pass_the_checks_and_no_one_is_editing() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let role = Role::open(&ctx, "echo").unwrap();
+    let l = lock(&role.life, LOCK_WAIT).unwrap();
+    fs::remove_file(dir.join("agent.md")).unwrap();
+    let r = commit_dirty_locked(&ctx, &role, &l, "echo: edits").unwrap();
+    assert!(matches!(r, Err(w) if w.contains("checks")));
+    assert_eq!(commits(&dir), 1);
+    put(&dir, "agent.md", AGENT_MD);
+    put(&dir, "notes.txt", "Kai's edit\n");
+    put(&dir, ".editing", "");
+    let r = commit_dirty_locked(&ctx, &role, &l, "echo: edits").unwrap();
+    assert!(matches!(r, Err(w) if w.contains(".editing")));
+    assert_eq!(commits(&dir), 1);
+    fs::remove_file(dir.join(".editing")).unwrap();
+    assert_eq!(
+        commit_dirty_locked(&ctx, &role, &l, "echo: edits").unwrap(),
+        Ok(true)
+    );
+    assert_eq!(commits(&dir), 2);
+    assert_eq!(
+        commit_dirty_locked(&ctx, &role, &l, "echo: edits").unwrap(),
+        Ok(false)
+    );
+}
+
+#[test]
+fn the_tick_skips_a_role_whose_lock_is_held_and_by_hand_says_the_card_is_open() {
+    let (_t, ctx, _bare, other) = shared();
+    let dir = role_dir(&ctx);
+    let role = Role::open(&ctx, "echo").unwrap();
+    let held = lock(&role.life, LOCK_WAIT).unwrap();
+    let out = self_cmd(&ctx, &Env::with(&[]), &["sync", "--all", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(v["agents"][0]["outcome"], "busy");
+    drop(held);
+    other_commits(&other, "notes.txt", "other notes\n");
+    this_commits(&dir, "notes.txt", Some("mine\n"), "echo: notes");
+    let out = self_cmd(
+        &ctx,
+        &Env::with(&[]),
+        &["sync", "--agent", "echo", "--resume"],
+    );
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.contains("sync card"), "{}", out.stdout);
+    let guest = Env::with(&[("KITH_PERSON", "ben")]);
+    assert_eq!(self_cmd(&ctx, &guest, &["sync", "--all"]).code, 1);
 }

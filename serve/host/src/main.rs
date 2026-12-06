@@ -52,6 +52,8 @@ mod runauth;
 mod runonce;
 mod samples;
 mod screen;
+#[cfg(unix)]
+mod self_sync;
 mod service;
 mod shell;
 mod store;

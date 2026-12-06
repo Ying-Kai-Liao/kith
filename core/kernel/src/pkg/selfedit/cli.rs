@@ -5,6 +5,7 @@
 //! kith self apply --why "..." [--from DIR]          applies what the copy changed (Instructions and learned at once, Code on
 //!                                                   the owner's yes, Reach refused)
 //! kith self undo <commit> [--why "..."]             puts back what one applied edit changed (refused if those paths changed since)
+//! kith self sync [--agent NAME | --all]             keeps the role in step with its origin on other Macs (fetch, decide, push)
 //! ```
 //!
 //! Only the owner's runs (and the owner's terminal) may: a person's run, or any run inside a guest's sandbox, is refused.
@@ -16,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use super::sync::{self, Synced};
 use super::{Applied, Change, Class, MARKER, Res, Role};
 use crate::permit::{Env, call_host_ask};
 use crate::pkg::Ctx;
@@ -23,7 +25,8 @@ use crate::pkg::cli::Out;
 
 const USAGE: &str = "usage: kith self begin [--agent NAME]
        kith self apply --why \"what and why\" [--from DIR] [--agent NAME]
-       kith self undo <commit> [--why \"...\"] [--agent NAME]";
+       kith self undo <commit> [--why \"...\"] [--agent NAME]
+       kith self sync [--agent NAME | --all] [--commit-dirty [--message MSG]] [--no-sync] [--from REMOTE] [--resume] [--json]";
 
 /// How long a Code card waits for the owner (kith-permit's own cards wait as long).
 const CARD_WAIT: Duration = Duration::from_secs(660);
@@ -42,6 +45,16 @@ pub fn run(ctx: &Ctx, env: &Env, args: &[String]) -> Out {
         return Out {
             stdout: format!("{USAGE}\n"),
             ..Out::default()
+        };
+    }
+    if verb == "sync" {
+        return match owner_only(env) {
+            Ok(()) => sync_verb(ctx, env, rest),
+            Err(why) => Out {
+                stderr: format!("kith self: {why}\n"),
+                code: 1,
+                ..Out::default()
+            },
         };
     }
     let done = owner_only(env).and_then(|()| match verb {
@@ -73,15 +86,18 @@ fn owner_only(env: &Env) -> Res<()> {
     Ok(())
 }
 
-/// `--flag VALUE` pairs and the bare words.
+/// `--flag VALUE` pairs, `--switch`es and the bare words.
 struct Args<'a> {
     flags: Vec<(&'a str, &'a str)>,
+    switches: Vec<&'a str>,
     words: Vec<&'a str>,
 }
 
-fn parse<'a>(rest: &[&'a str], known: &[&str]) -> Res<Args<'a>> {
+/// `known` take a value; `switches` don't.
+fn parse<'a>(rest: &[&'a str], known: &[&str], switches: &[&'a str]) -> Res<Args<'a>> {
     let mut out = Args {
         flags: vec![],
+        switches: vec![],
         words: vec![],
     };
     let mut it = rest.iter();
@@ -91,6 +107,12 @@ fn parse<'a>(rest: &[&'a str], known: &[&str]) -> Res<Args<'a>> {
                 Some((n, v)) => (n, Some(v)),
                 None => (name, None),
             };
+            if value.is_none()
+                && let Some(&sw) = switches.iter().find(|&&w| w == name)
+            {
+                out.switches.push(sw);
+                continue;
+            }
             if !known.contains(&name) {
                 return Err(format!("unknown option --{name}\n{USAGE}"));
             }
@@ -113,6 +135,10 @@ impl Args<'_> {
             .rev()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| *v)
+    }
+
+    fn on(&self, name: &str) -> bool {
+        self.switches.contains(&name)
     }
 }
 
@@ -222,7 +248,7 @@ fn short(commit: &str) -> &str {
 }
 
 fn begin(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
-    let a = parse(rest, &["agent"])?;
+    let a = parse(rest, &["agent"], &[])?;
     let agent = agent_of(env, &a)?;
     let role = Role::open(ctx, &agent)?;
     let mut said = recover_first(&role)?;
@@ -263,7 +289,7 @@ fn message(role: &Role, why: &str, run: &str, class: Class, undoes: Option<&str>
 }
 
 fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
-    let a = parse(rest, &["why", "from", "agent"])?;
+    let a = parse(rest, &["why", "from", "agent"], &[])?;
     let why = a.get("why").map(str::trim).filter(|w| !w.is_empty()).ok_or(
         "say what the edit does and why: --why \"...\" (it goes in the commit and the Feed post)",
     )?;
@@ -315,11 +341,12 @@ fn apply(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     said.push_str(&report(
         env, &role, why, class, &changes, &applied, &diff, "Applied",
     ));
+    sync_after(env, &role);
     Ok(said)
 }
 
 fn undo(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
-    let a = parse(rest, &["why", "agent"])?;
+    let a = parse(rest, &["why", "agent"], &[])?;
     let [commit] = a.words[..] else {
         return Err(format!("undo takes one commit\n{USAGE}"));
     };
@@ -362,6 +389,7 @@ fn undo(ctx: &Ctx, env: &Env, rest: &[&str]) -> Res<String> {
     said.push_str(&report(
         env, &role, &why, class, &changes, &applied, &diff, "Undid",
     ));
+    sync_after(env, &role);
     Ok(said)
 }
 
@@ -518,8 +546,172 @@ fn report(
     if !applied.note.is_empty() {
         out.push_str(&format!("{}\n", applied.note));
     }
+    if sync::open_card(&role.life).is_some() {
+        out.push_str(&format!("{PAUSED}\n"));
+    }
     out.push_str(&posted);
     out
+}
+
+/// An apply made while sync is paused stays on this Mac; its report and Feed post say so.
+const PAUSED: &str = "on this Mac until the sync card is answered";
+
+/// After an apply, a sync of the role in the background (best effort, its own lock: the apply is done and never waits
+/// for it). Only for a role sync keeps in step; the tick catches up whatever this misses.
+fn sync_after(env: &Env, role: &Role) {
+    if !sync::is_shared(role) {
+        return;
+    }
+    let Some(bin) = env
+        .get("KITH_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| std::env::current_exe().ok())
+    else {
+        return;
+    };
+    let mut c = std::process::Command::new(bin);
+    c.args(["kernel", "self", "sync", "--agent", &role.agent])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let _ = c.spawn();
+}
+
+/// `kith self sync`: for one agent, or every installed one (`--all`, the host's tick: a busy role is left for the next
+/// tick). `--commit-dirty` first commits what the folder holds that HEAD doesn't, when it passes the checks (`kith-pkg
+/// commit|push|update`); `--no-sync` stops there. `--from REMOTE` other than a marked origin only fast-forwards from it.
+/// `--resume` fails while a sync card is still open.
+fn sync_verb(ctx: &Ctx, env: &Env, rest: &[&str]) -> Out {
+    let a = match parse(
+        rest,
+        &["agent", "message", "from"],
+        &["all", "commit-dirty", "no-sync", "resume", "json"],
+    ) {
+        Ok(a) => a,
+        Err(why) => {
+            return Out {
+                stderr: format!("kith self: {why}\n"),
+                code: 1,
+                ..Out::default()
+            };
+        }
+    };
+    let all = a.on("all");
+    let agents: Vec<String> = match (all, a.get("agent").or(env.get("KITH_AGENT"))) {
+        (true, _) => crate::pkg::installed(ctx).into_keys().collect(),
+        (false, Some(one)) => vec![one.to_owned()],
+        (false, None) => {
+            return Out {
+                stderr: format!("kith self: which agent? give --agent NAME or --all\n{USAGE}\n"),
+                code: 1,
+                ..Out::default()
+            };
+        }
+    };
+    let mut rows = vec![];
+    let mut failed = false;
+    for agent in &agents {
+        let row = sync_one(ctx, &a, agent, all);
+        failed |= row["error"].is_string() && !all;
+        if a.on("resume") && row["card"].is_object() {
+            failed = true;
+        }
+        rows.push(row);
+    }
+    let stdout = if a.on("json") {
+        format!("{}\n", json!({"ok": !failed, "agents": rows}))
+    } else {
+        rows.iter()
+            .filter_map(|r| r["text"].as_str())
+            .fold(String::new(), |out, t| out + t + "\n")
+    };
+    Out {
+        stdout,
+        code: i32::from(failed),
+        ..Out::default()
+    }
+}
+
+/// One agent's row: `agent`, `outcome`, `text`, and `committed`, `head`, `card` or `error` when there are.
+fn sync_one(ctx: &Ctx, a: &Args, agent: &str, tick: bool) -> Value {
+    let mut row = json!({"agent": agent});
+    let fail = |mut row: Value, why: String| {
+        row["outcome"] = json!("error");
+        row["text"] = json!(format!("{agent}: {why}"));
+        row["error"] = json!(why);
+        row
+    };
+    let role = match Role::open(ctx, agent) {
+        Ok(r) => r,
+        Err(why) if tick => {
+            row["outcome"] = json!("notShared");
+            row["text"] = json!(format!("{agent}: not synced ({why})"));
+            return row;
+        }
+        Err(why) => return fail(row, why),
+    };
+    let lock = if tick {
+        let Some(l) = super::try_lock(&role.life) else {
+            row["outcome"] = json!("busy");
+            row["text"] = json!(format!("{agent}: busy, the next tick syncs it"));
+            return row;
+        };
+        l
+    } else {
+        match super::lock(&role.life, super::LOCK_WAIT) {
+            Ok(l) => l,
+            Err(why) => return fail(row, why),
+        }
+    };
+    let mut said = vec![];
+    if a.on("commit-dirty") {
+        let message = a
+            .get("message")
+            .map_or_else(|| format!("{agent}: edits"), str::to_owned);
+        match sync::commit_dirty_locked(ctx, &role, &lock, &message) {
+            Ok(Ok(done)) => {
+                row["committed"] = json!(done);
+                if done {
+                    said.push(format!("{agent}: committed"));
+                }
+            }
+            Ok(Err(why)) => {
+                row["committed"] = json!(false);
+                row["notCommitted"] = json!(why);
+                said.push(format!("{agent}: {why}"));
+            }
+            Err(why) => return fail(row, why),
+        }
+    }
+    if a.on("no-sync") {
+        row["outcome"] = json!("committed");
+        row["text"] = json!(said.join("\n"));
+        return row;
+    }
+    let done = match a.get("from") {
+        Some(remote) if remote != "origin" || !sync::is_shared(&role) => {
+            sync::pull_locked(ctx, &role, &lock, remote)
+        }
+        _ => sync::sync_locked(ctx, &role, &lock),
+    };
+    drop(lock);
+    let done = match done {
+        Ok(d) => d,
+        Err(why) => return fail(row, why),
+    };
+    said.push(done.text(agent));
+    row["outcome"] = json!(done.outcome());
+    row["text"] = json!(said.join("\n"));
+    if let Some(card) = done.card() {
+        row["card"] = serde_json::to_value(card).unwrap_or(Value::Null);
+    }
+    if let Synced::Rejected { why, .. } | Synced::Unreachable(why) | Synced::Held(why) = &done {
+        row["why"] = json!(why);
+    }
+    row["head"] = json!(role.head().ok());
+    row
 }
 
 /// The kernel's Feed post for an applied edit: the why, the diff as its file, and the Undo.
@@ -550,10 +742,15 @@ fn feed_post(
     let mut body = Map::new();
     body.insert("kind".to_owned(), json!("self-edit"));
     body.insert("title".to_owned(), json!(title));
+    let paused = if sync::open_card(&role.life).is_some() {
+        format!(" · {PAUSED}")
+    } else {
+        String::new()
+    };
     body.insert(
         "line".to_owned(),
         json!(format!(
-            "{} · Undo: kith self undo {c}",
+            "{} · Undo: kith self undo {c}{paused}",
             why.lines().next().unwrap_or_default().trim()
         )),
     );
