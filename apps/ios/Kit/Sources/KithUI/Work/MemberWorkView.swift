@@ -2,15 +2,15 @@ import KithKit
 import SwiftUI
 
 /// An invited person's Work: one section per owner whose computer she joined, one row per topic she is part of
-/// (`memberWork`). A row opens its source, a room or her chat with the owner; the host sends no line to scroll to yet.
+/// (`memberWork`). A row opens its source, a room or her chat with the owner, scrolled to the newest line she is shown there.
 public struct MemberWorkView: View {
     let stores: [BotStore]
     /// The owner's name as the rest of the app calls them (the person chat's, else the room's, else the computer's).
     let owner: (BotStore) -> String
-    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void
+    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) -> Void
 
     public init(stores: [BotStore], owner: @escaping (BotStore) -> String,
-                onOpen: @escaping (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void) {
+                onOpen: @escaping (_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) -> Void) {
         self.stores = stores
         self.owner = owner
         self.onOpen = onOpen
@@ -65,7 +65,7 @@ public struct MemberWorkView: View {
 struct MemberWorkSectionsView: View {
     let sections: [MemberWorkSection]
     let stores: [BotStore]
-    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void
+    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) -> Void
 
     /// The sections of the joined computers, for both the screen above and the owner's Work.
     static func build(_ stores: [BotStore], owner: (BotStore) -> String) -> [MemberWorkSection] {
@@ -88,7 +88,7 @@ struct MemberWorkSectionsView: View {
                         WorkItemGrid {
                             ForEach(section.rows) { row in
                                 if let store = stores.first(where: { $0.computer.id == row.computerId }) {
-                                    MemberWorkRowView(row: row, store: store) { onOpen(store, row.topic.open) }
+                                    MemberWorkRowView(row: row, store: store) { onOpen(store, row.topic.open, row.topic.lastLineId) }
                                 }
                             }
                         }

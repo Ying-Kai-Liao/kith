@@ -147,6 +147,12 @@ public struct PersonChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: items.last?.id) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .task {
+                // The message a Work row opened this chat on, when it is loaded; any other id leaves the chat at the bottom.
+                guard let id = store.focus else { return }
+                store.focus = nil
+                if items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
+            }
         }
     }
 
