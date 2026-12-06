@@ -39,6 +39,8 @@ public final class PersonChatStore {
     private(set) var snapshot: PersonChatSnapshot
     /// The last person-chat error for the screen's footnote.
     public var error: String?
+    /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
+    public var focus: String?
 
     let cloud: any PersonChatCloud
     let sealer: any PersonChatSealer

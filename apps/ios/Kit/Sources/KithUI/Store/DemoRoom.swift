@@ -121,7 +121,14 @@ extension AccountStore {
                 entry("notice", ago: 3, data: ["text": "Jasmine wants to invite Ben \u{00B7} waiting on Kai", "style": "info", "notice": "roomCardWaiting",
                                                "card": "inv1", "agent": "Ben", "state": "waiting", "waitingOn": "owner", "kind": "roomInvite",
                                                "proposer": "Jasmine", "invitee": "Ben"]),
+                // Jasmine sits in the room: an agent's question waits on her, and her @ of an agent not shared with her waits on Kai.
+                entry("notice", ago: 2, data: ["text": "Ada is waiting for someone in the room to answer a card.", "style": "info", "notice": "roomCardWaiting",
+                                               "card": "q1", "agent": "Ada", "state": "waiting", "waitingOn": "jasmine", "reason": "ask"]),
+                entry("notice", ago: 1, data: ["text": "Remy is waiting for the owner to answer a card.", "style": "info", "notice": "roomCardWaiting",
+                                               "card": "h1", "agent": "Remy", "state": "waiting", "waitingOn": "owner", "reason": "hold"]),
             ]
+            store.roomStays[id] = [HostContract.RoomPerson(person: "jasmine", joinedGen: 1)]
+            store.roomPeopleList = [HostPerson(personId: "jasmine", name: "Jasmine", joined: true)]
         default:
             // room-add and room-info sit over the room as it is.
             list = [
