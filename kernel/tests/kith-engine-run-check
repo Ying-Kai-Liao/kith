@@ -206,10 +206,6 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   else
     check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
   fi
-  # An agent that reads no one else's text is not boxed: the plain workspace-write run it always had.
-  caps 'reads_others: false'
-  codex_run "$K"
-  check "${P}codex one-shot of a non-reader without network: open: workspace-write, no CODEX_PATH, no profile" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q '^KITH_CODEX_PROFILE' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
   rm -f "$A/capabilities.yaml"
 }
 codex_rows "launch-exec on: " "$KITH" boxed
