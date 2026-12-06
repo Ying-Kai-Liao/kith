@@ -63,6 +63,17 @@ public struct GuestPrompt: Identifiable, Hashable, Sendable {
     /// Whether these options are an escape card's: the one that offers "For this task".
     public static func isEscape(_ options: [PermissionOption]) -> Bool { options.contains { $0.optionId == taskOption } }
 
+    /// An escape card's reason line: the host's title ("video asks for your Music folder for Ben's reel") with the
+    /// leading agent id swapped for the agent's display name ("Video asks ..."). A title that doesn't start with the id
+    /// only gets its first letter capitalised.
+    public static func escapeReason(title: String, agentId: String?, agentName: String?) -> String {
+        guard let id = agentId, !id.isEmpty, let name = agentName, !name.isEmpty,
+              title.lowercased().hasPrefix(id.lowercased() + " ") else {
+            return title.prefix(1).uppercased() + title.dropFirst()
+        }
+        return name + title.dropFirst(id.count)
+    }
+
     public static func label(_ option: PermissionOption) -> String {
         switch option.kind {
         case "allow_once": "Allow"

@@ -26,6 +26,8 @@ public struct DecisionCardModel: Equatable, Sendable {
     public var botProvider: String?
     /// Buttons two to a row (Allow | Deny, then This session | Always), so none is left alone on a row.
     public var pairedRows = false
+    /// The detail is a sentence, not a command: body font instead of mono (the escape card's reason).
+    public var detailIsProse = false
 
     public init(heading: String? = nil, question: String, detail: String? = nil, options: [DecisionOption]) {
         self.heading = heading
@@ -120,7 +122,7 @@ public struct DecisionCard: View {
             } else {
                 Text(model.question).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 if let detail = model.detail, !detail.isEmpty {
-                    Text(detail).kithText(.code).foregroundStyle(Palette.muted).lineLimit(4)
+                    Text(detail).kithText(model.detailIsProse ? .secondary : .code).foregroundStyle(Palette.muted).lineLimit(4)
                 }
             }
             if let detailsView { detailsView }
