@@ -199,7 +199,7 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   check "${P}codex one-shot, network: open: codex through lib/codex-network with the managed proxy on, in mode permission-profile:kith-network" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"network_proxy\":true}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-network ] && [ \"\$(field is_error)\" = false ]"
   caps 'reads_others: true'
   codex_run "$K"
-  if [ "$3" = boxed ]; then
+  if [ "${3:-}" = boxed ]; then
     # A reader's owner run is boxed (design 2026-12-07-sandboxed-service-steps, A2): the same wrapper with a profile of its own
     # (role, ~/.kith, kernel, store read-only; secret files unreadable), and only that profile's mode is asked for.
     check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ]"
