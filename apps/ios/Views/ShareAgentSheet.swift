@@ -36,16 +36,26 @@ struct ShareAgentSheet: View {
 
     private func removed(_ contact: Contact) -> Bool { !contact.live }
 
-    private func has(_ contact: Contact) -> Bool {
-        service.store.people.first { $0.userId == contact.other.userId }?.agents[agent] != nil
+    /// The contacts who hold the agent, from the same holders the "Has <agent>" rows list: by account when the Mac knows it,
+    /// else by name.
+    private var holderContacts: Set<String> {
+        Set(holders.compactMap { holder in
+            let host = service.store.people.first { $0.personId == holder.person.id }
+            return contacts.first { contact in
+                if let user = host?.userId, !user.isEmpty { return contact.other.userId == user }
+                return PersonChatNames.display(contact).lowercased() == holder.person.name.lowercased()
+            }?.contactId
+        })
     }
+
+    private func has(_ contact: Contact) -> Bool { holderContacts.contains(contact.contactId) }
 
     private var holders: [(person: SharingPerson, share: Share)] { service.holders(of: agent) }
 
     var body: some View {
         Group {
             if let created {
-                SomeoneNewView(invite: created, agent: agent, name: name, back: { self.created = nil })
+                SomeoneNewView(invite: created, agent: agent, name: name, avatar: store.bots.values.first { $0.hqAgent == agent }?.avatarSource, back: { self.created = nil })
             } else {
                 form
             }
@@ -87,7 +97,7 @@ struct ShareAgentSheet: View {
             if let contact = contacts.first(where: { $0.contactId == picked }) {
                 VStack(spacing: 8) {
                     if removed(contact) {
-                        Text("You removed \(PersonChatNames.display(contact)).").kithText(.body).foregroundStyle(Palette.secondary)
+                        Text("You removed \(PersonChatNames.display(contact))").kithText(.body).foregroundStyle(Palette.secondary)
                     }
                     Button { share(with: contact) } label: {
                         Text(removed(contact) ? "Add \(PersonChatNames.display(contact)) back" : "Share with \(PersonChatNames.display(contact))")
@@ -197,6 +207,7 @@ struct SomeoneNewView: View {
     let invite: CreatedInvite
     let agent: String
     let name: String
+    var avatar: String?
     let back: () -> Void
     @State private var copied = false
 
@@ -215,7 +226,7 @@ struct SomeoneNewView: View {
             }
             HStack(spacing: -10) {
                 SkyPatch(id: "kai", size: 54, isYou: true)
-                PersonChatAgentFace(agent: agent, name: name, size: 66)
+                PersonChatAgentFace(agent: agent, name: name, size: 66, source: avatar)
             }
             Text("Send \(name) to someone new").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
             Text("The link adds you and shares \(name). Works once, for 7 days.").kithText(.secondary).foregroundStyle(Palette.secondary)

@@ -163,7 +163,8 @@ enum ShareAgents {
         var seen = Set<String>()
         return stores.flatMap { $0.bots.values }.compactMap { bot -> PersonChatAgentChoice? in
             guard !bot.isGroup, let agent = bot.hqAgent, !agent.isEmpty, seen.insert(agent).inserted else { return nil }
-            return PersonChatAgentChoice(agent: agent, name: bot.name, line: bot.description.isEmpty ? nil : bot.description)
+            return PersonChatAgentChoice(agent: agent, name: bot.name, line: bot.description.isEmpty ? nil : bot.description,
+                                         avatar: bot.avatarSource)
         }.sorted { $0.name < $1.name }
     }
 

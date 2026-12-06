@@ -132,6 +132,7 @@ modes=(
   "demo-people-added-line|-kithDemoScreens people-added-line"
   "demo-people-share-sheet|-kithDemoScreens people-share-sheet"
   "demo-people-share-removed|-kithDemoScreens people-share-removed"
+  "demo-people-share-outbox-removed|-kithDemoScreens people-share-outbox-removed"
   "demo-people-share-agent|-kithDemoScreens share-sheet"
   "demo-people-share-new|-kithDemoScreens share-link"
   "demo-people-share-owner|-kithDemoScreens people-share-owner"

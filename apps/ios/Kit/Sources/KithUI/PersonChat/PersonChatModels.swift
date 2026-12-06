@@ -103,7 +103,11 @@ public struct PersonChatAgentChoice: Identifiable, Equatable, Hashable, Sendable
     public var name: String
     /// What the agent does, in a few words: the second line of a share sheet row.
     public var line: String?
-    public init(agent: String, name: String, line: String? = nil) { (self.agent, self.name, self.line) = (agent, name, line) }
+    /// The agent's avatar source, so its face is its own and not one made from its name.
+    public var avatar: String?
+    public init(agent: String, name: String, line: String? = nil, avatar: String? = nil) {
+        (self.agent, self.name, self.line, self.avatar) = (agent, name, line, avatar)
+    }
     /// What goes after the @: the name without spaces, which the host takes as a handle.
     public var handle: String { name.split(whereSeparator: \.isWhitespace).joined() }
 }

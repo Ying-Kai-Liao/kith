@@ -101,7 +101,7 @@ public struct ShareWithPersonSheet: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if removed {
-                    Text("You removed \(name).").kithText(.body).foregroundStyle(Palette.secondary)
+                    Text("You removed \(name)").kithText(.body).foregroundStyle(Palette.secondary)
                     Button(action: addBack) {
                         Text("Add \(name) back").frame(maxWidth: .infinity, minHeight: 28)
                     }
@@ -126,7 +126,7 @@ public struct ShareWithPersonSheet: View {
             if on { picked.remove(agent.agent) } else { picked.insert(agent.agent) }
         } label: {
             HStack(spacing: 12) {
-                PersonChatAgentFace(agent: agent.agent, name: agent.name, size: 38)
+                PersonChatAgentFace(agent: agent.agent, name: agent.name, size: 38, source: agent.avatar)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(agent.name).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                     if let line = agent.line, !line.isEmpty { Text(line).kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1) }

@@ -174,7 +174,8 @@ struct PersonPageView: View {
                 let role = person.agents[agent] ?? .guest
                 Button { changing = agent } label: {
                     HStack(spacing: 12) {
-                        PersonChatAgentFace(agent: agent, name: agentName(agent), size: 30)
+                        PersonChatAgentFace(agent: agent, name: agentName(agent), size: 30,
+                                            source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
                         Text(agentName(agent)).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
                         Spacer()
                         Text(ShareLevel(role: role).title).font(.subheadline).foregroundStyle(Palette.secondary)
@@ -231,7 +232,20 @@ private struct PersonLimitRow: View {
     }
 
     var body: some View {
-        PersonAgentLimit(spend: spend, personId: person.personId, name: "\(name) for \(person.name)")
-            .task { await spend.load() }
+        Group {
+            if spend.people != nil {
+                PersonAgentLimit(spend: spend, personId: person.personId, name: name)
+            } else {
+                // Spend didn't load (no host, or an older one): the row is still there, as No limit.
+                HStack {
+                    Text(name).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                    Spacer()
+                    Text("No limit").font(.subheadline).foregroundStyle(Palette.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.tertiary)
+                }
+                .frame(minHeight: 50)
+            }
+        }
+        .task { await spend.load() }
     }
 }

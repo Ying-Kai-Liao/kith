@@ -162,10 +162,10 @@ extension DemoScreens {
                 PersonChatItem(id: "m0", contactId: id, kind: .contactAdded, text: "scan", at: now - 600_000, epoch: 1),
                 PersonChatItem(id: ShareCard.itemId("sc_demo"), contactId: id, kind: .shareCard, at: now - 300_000, epoch: 1, share: card),
             ]
-        case "people-share-outbox":
+        case "people-share-outbox", "people-share-outbox-removed":
             state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: now - 600_000, epoch: 1)]
             state.outbox = [ShareOutboxRow(requestId: "demo", contactId: id, userId: id, agents: [.init(agent: "designer", name: "Designer", level: .ask)],
-                                           at: now - 5_000)]
+                                           at: now - 5_000, refusal: name == "people-share-outbox-removed" ? "removed" : nil)]
         default:
             // The person page reads "Added 6 Dec"; the other shots just added Ben.
             let added = name == "people-share-person" ? Int64(1_796_551_200_000) : now - 5_000
