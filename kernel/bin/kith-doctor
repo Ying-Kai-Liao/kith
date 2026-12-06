@@ -186,6 +186,20 @@ def repos_and_agents():
         notes = []
         if o.get('dirty'):
             notes.append('uncommitted edits')
+        life = P['KITH_AGENTS'] / name if (P['KITH_AGENTS'] / name / 'role').is_dir() else P['KITH_STATE'] / 'agents' / name
+        if (life / '.self.journal').exists() and (life / '.self.stuck').exists():
+            # written by resolve when it could not recover the journal; it runs the last good version until then
+            why = (life / '.self.stuck').read_text(errors='replace').strip()
+            notes.append(f'a kith self apply did not finish: {why}')
+        if (life / '.self.sync-card').exists():
+            # written by `kith self sync` when this Mac's edits and another Mac's changed the same file; it stays until
+            # the role holds origin again (merge by hand, then `kith self sync --agent <name>`)
+            try:
+                why = json.loads((life / '.self.sync-card').read_text()).get('why') or 'a sync card is open'
+            except (OSError, ValueError, AttributeError):
+                why = 'a sync card is open'
+            notes.append(f'sync with its other Macs is paused: {why} (merge by hand so the role holds origin, then '
+                         f'kith self sync --agent {name})')
         try:
             suggested = json.loads((Path(o['dir']) / 'settings.json').read_text()).get('permissions', {}).get('defaultMode')
         except (OSError, ValueError, AttributeError):

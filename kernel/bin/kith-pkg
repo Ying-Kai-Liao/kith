@@ -846,9 +846,11 @@ def self_sync(home, *args):
     b = self_bin()
     if not b:
         return {'outcome': 'error', 'text': f'{agent}: no kith program here lists self-sync (kith update self)'}
+    # the program holds a run (KITH_AGENT) to its own role; kith-pkg is the package tool and names any agent's
+    env = {k: v for k, v in os.environ.items() if k != 'KITH_AGENT'}
     try:
         r = subprocess.run([b, 'kernel', 'self', '--kernel', str(KITH), 'sync', '--agent', agent, *args, '--json'],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=300, env=env)
         rows = json.loads(r.stdout or '{}').get('agents') or []
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
         return {'outcome': 'error', 'text': f'{agent}: kith self sync: {e}'}
@@ -856,19 +858,16 @@ def self_sync(home, *args):
 
 
 def mark_own(home):
-    """A role whose origin is Kai's own (on his GitHub account, or not on GitHub at all) syncs across his Macs
-    (`kith.sync=origin`, read by the program); set once, never over a value Kai chose. Another account's origin (an agent
-    installed from someone) is left unmarked: it is updated from, never pushed to."""
+    """A role whose origin is on Kai's own GitHub account syncs across his Macs (`kith.sync=origin`, read by the program);
+    set once, never over a value Kai chose. Any other origin (another account's, GitLab, a server: an agent installed
+    from someone has its author's repo as origin) stays unmarked, because sync would fast-forward that author's code into
+    the role unreviewed; Kai marks such a role himself (`git config kith.sync origin`). `share` marks the origin it makes."""
     if git(home, 'config', '--get', 'kith.sync').returncode != 1:
         return
     url = git(home, 'remote', 'get-url', 'origin').stdout.strip()
-    if not url:
-        return
-    if re.search(r'github\.com[/:]', url):
-        me = subprocess.run(['gh', 'config', 'get', 'user', '-h', 'github.com'], capture_output=True, text=True).stdout.strip()
-        if not (me and re.search(rf'github\.com[/:]{re.escape(me)}/', url)):
-            return
-    git(home, 'config', 'kith.sync', 'origin')
+    me = subprocess.run(['gh', 'config', 'get', 'user', '-h', 'github.com'], capture_output=True, text=True).stdout.strip()
+    if me and re.match(rf'(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/){re.escape(me)}/', url, re.I):
+        git(home, 'config', 'kith.sync', 'origin')
 
 
 def commit(home, msg):
@@ -1174,8 +1173,6 @@ def cmd_update(agent):
         return {'agent': agent, 'changed': False, 'remote': None, 'note': 'no remote, nothing to update',
                 'head': git(home, 'rev-parse', 'HEAD').stdout.strip() or None}
     before = git(home, 'rev-parse', 'HEAD').stdout.strip()
-    if remote == 'origin':
-        mark_own(home)
     # From origin this is the sync across Macs; from upstream a fast-forward only. Both under the role's lock.
     row = self_sync(home, '--commit-dirty', '--message', f'{agent}: local edits before update', '--from', remote)
     if row['outcome'] not in ('same', 'forwarded', 'pushed'):

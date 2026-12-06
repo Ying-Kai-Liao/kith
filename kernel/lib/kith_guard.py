@@ -357,6 +357,34 @@ class Places:
         globs += ["*/.claude/settings.json", "*/.claude/settings.local.json", "*/.git/hooks/*"]
         return list(dict.fromkeys(trees)), list(dict.fromkeys(files)), globs
 
+    def agent_packages(self):
+        """Every agent's package on disk: <agents>/<name>/role, or <agents>/<name> when agent.md sits at its top."""
+        out = []
+        for a in self.agents:
+            try:
+                names = sorted(os.listdir(a))
+            except OSError:
+                names = []
+            for n in names:
+                d = "%s/%s" % (a, n)
+                if os.path.isdir(d + "/role"):
+                    out.append(d + "/role")
+                elif os.path.isfile(d + "/agent.md"):
+                    out.append(d)
+        return list(dict.fromkeys(out))
+
+    def in_agent_package(self, path):
+        """path is in some agent's package: <agents>/<name>/role/... (one not made yet too), or a package on disk."""
+        low = (lambda s: s.lower()) if _fold() else (lambda s: s)
+        x = low(path)
+        for a in self.agents:
+            rest = x[len(low(a).rstrip("/")) + 1:] if x.startswith(low(a).rstrip("/") + "/") else None
+            if rest is not None:
+                parts = rest.split("/")
+                if parts[0] and len(parts) > 1 and parts[1] == "role":
+                    return True
+        return any(holds(p, path) for p in self.agent_packages())
+
     def is_trust(self, path):
         import fnmatch
         path = _expand(path, self.home)
@@ -367,7 +395,7 @@ class Places:
             for pk in self.package:   # the agent's own learned skills are its to write
                 if holds(pk + "/skills/learned", x):
                     return False
-            if any(holds(t, x) for t in trees) or any(_same(f, x) for f in files):
+            if any(holds(t, x) for t in trees) or self.in_agent_package(x) or any(_same(f, x) for f in files):
                 return True
             if any(fnmatch.fnmatch(x.lower() if _fold() else x, g.lower() if _fold() else g) for g in globs):
                 return True
@@ -890,7 +918,9 @@ def must_ask_rules(places):
                         ask_files.append("Edit(/%s/skills/%s/**)" % (pk, k))
             elif os.path.isdir(os.path.join(pk, n)):
                 ask_files.append("Edit(/%s/%s/**)" % (pk, n))
-    ask_files += ["Edit(/%s/**)" % t for t in trees if t not in places.package] + ["Edit(/%s)" % f for f in files]
+    # every other agent's whole package, its learned skills too (the run's own is the per-folder list above)
+    ask_files += ["Edit(/%s/**)" % pk for pk in places.agent_packages() if pk not in places.package]
+    ask_files +=["Edit(/%s/**)" % t for t in trees if t not in places.package] + ["Edit(/%s)" % f for f in files]
     ask_bash += _bash_rules(TRUST_CMDS, places.kernel)
     # destroy: the disk tools and git's discards; a plain rm is judged by the classifier (soft_deny), and by
     # must_ask where a call is remembered. Only the exact critical paths get a rule: a rule's * spans slashes, so

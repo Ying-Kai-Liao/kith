@@ -9,8 +9,10 @@
 //!   working tree and the index hold the same (Kai isn't mid-edit there); (c) `problems()` passes on HEAD + the edit.
 //! - the commit is built from HEAD's tree plus only the edit's paths (a scratch index; never `git add -A`). A journal
 //!   (`<life>/.self.journal`) is written, then the files (each one only if it still holds HEAD's content), then the
-//!   branch moves with a compare-and-swap, then the index entries of those paths. Any miss puts back what was written.
-//! - recovery, by the next lock holder, finishes or rolls back an apply that crashed (`recover`).
+//!   branch moves with a compare-and-swap, then the index entries of those paths. Any miss puts back what was written;
+//!   a put back that does not finish keeps the journal, marked `back`.
+//! - recovery, by the next lock holder (resolve too, when the lock is free), finishes or rolls back an apply that crashed,
+//!   and only rolls back a `back` journal (`recover`).
 //!
 //! Undo is an edit like any other: it puts back exactly what one applied edit changed, refused if those paths changed since.
 
@@ -192,6 +194,20 @@ fn exec_bit(m: &fs::Metadata) -> bool {
     }
 }
 
+fn write_link(target: &[u8], at: &Path) -> Res<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(target), at)
+            .map_err(|e| format!("{}: {e}", at.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, at);
+        Err("links are not written on this system".to_owned())
+    }
+}
+
 /// What a file on disk holds, as git would see it. A folder where a file should be is a blob of its own kind, so it never
 /// equals any state an edit names.
 pub fn disk_state(p: &Path) -> Res<State> {
@@ -353,6 +369,8 @@ impl Role {
 
     /// Writes `state` at `path` under `root` (a blob's bytes and mode, or no file), through a temporary file and a rename.
     fn put(&self, root: &Path, path: &str, state: &State) -> Res<()> {
+        #[cfg(test)]
+        tests::ON_PUT.with_borrow_mut(|f| f.as_mut().map_or(Ok(()), |f| f(path, state)))?;
         let dest = root.join(path);
         let Some(blob) = state else {
             match fs::remove_file(&dest) {
@@ -380,14 +398,7 @@ impl Role {
         ));
         let _ = fs::remove_file(&tmp);
         if blob.mode == "120000" {
-            #[cfg(unix)]
-            {
-                use std::os::unix::ffi::OsStrExt as _;
-                std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&data), &tmp)
-                    .map_err(|e| format!("{}: {e}", tmp.display()))?;
-            }
-            #[cfg(not(unix))]
-            return Err("links are not written on this system".to_owned());
+            write_link(&data, &tmp)?;
         } else {
             let mut f = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
             f.write_all(&data)
@@ -627,18 +638,45 @@ pub fn changes_in_copy(role: &Role, base: &str, dir: &Path) -> Res<Vec<Change>> 
     Ok(changes)
 }
 
+/// The commit on `head`'s history that sync made by replaying the edit `old` (a full or short id), if there is one.
+fn replayed_as(role: &Role, old: &str, head: &str) -> Res<Option<String>> {
+    if old.len() < 4 || !old.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let pattern = format!("^{REPLAYED}: {old}");
+    let out = git_at(
+        &role.top,
+        None,
+        &["log", "-1", "--format=%H", "-E", "--grep", &pattern, head],
+    )?;
+    Ok(Some(out.trim().to_owned()).filter(|c| !c.is_empty()))
+}
+
+/// The trailer of a commit sync replayed onto origin's: the commit it was before (the id the Feed and the run were told).
+pub const REPLAYED: &str = "Kith-Replayed-From";
+
 /// What one applied edit changed, the other way round: its Undo. Only a commit `kith self` made for this agent, on the
 /// branch's history, with one parent.
 pub fn changes_to_undo(role: &Role, commit: &str) -> Res<(String, Vec<Change>)> {
     let spec = format!("{commit}^{{commit}}");
-    let full = git_at(&role.top, None, &["rev-parse", "--verify", "-q", &spec])
-        .map_err(|_| format!("no commit {commit} in {}'s history", role.agent))?
-        .trim()
-        .to_owned();
+    let known = git_at(&role.top, None, &["rev-parse", "--verify", "-q", &spec])
+        .ok()
+        .map(|c| c.trim().to_owned());
     let head = role.head()?;
-    if !git_ok(&role.top, &["merge-base", "--is-ancestor", &full, &head])? {
+    let on_branch = match &known {
+        Some(c) => git_ok(&role.top, &["merge-base", "--is-ancestor", c, &head])?,
+        None => false,
+    };
+    let full = if on_branch {
+        known.unwrap_or_default()
+    } else if let Some(now) = replayed_as(role, known.as_deref().unwrap_or(commit), &head)? {
+        // sync replayed the edit onto another Mac's commits: it has new ids, and the old one is in its trailer
+        now
+    } else if known.is_some() {
         return Err(format!("{commit} is not on {}", role.branch));
-    }
+    } else {
+        return Err(format!("no commit {commit} in {}'s history", role.agent));
+    };
     let parents = git_at(
         &role.top,
         None,
@@ -827,17 +865,29 @@ pub fn try_lock(life: &Path) -> Option<Lock> {
 }
 
 /// An apply in progress: the commit it makes, the one it was made on, and its paths' two sides.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Journal {
     pub old: String,
     pub new: String,
     pub branch: String,
     pub changes: Vec<Change>,
+    /// The apply was given up and told its run nothing was applied, but its put back did not finish: recovery only puts
+    /// back, never rolls forward.
+    #[serde(default)]
+    pub back: bool,
 }
 
 /// Whether an apply left its journal (it crashed, or is running).
 pub fn journal_present(life: &Path) -> bool {
     life.join(JOURNAL).exists()
+}
+
+/// Why the last resolve could not recover the journal, for `kith doctor`; it goes with the journal.
+pub const STUCK: &str = ".self.stuck";
+
+/// Notes for `kith doctor` that a journal is left because recovery failed with `why`.
+pub fn note_stuck(life: &Path, why: &str) {
+    let _ = fs::write(life.join(STUCK), format!("{why}\n"));
 }
 
 fn sync_dir(dir: &Path) {
@@ -880,16 +930,32 @@ fn clear_journal(role: &Role) -> Res<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", role.journal_path().display())),
     }
+    let _ = fs::remove_file(role.life.join(STUCK));
     sync_dir(&role.life);
     Ok(())
+}
+
+/// Ends an abort: the journal goes once every written path is back; else it stays, marked `back`, for the next lock holder.
+fn end_abort(role: &Role, j: &Journal, left: &[String]) -> Res<()> {
+    if left.is_empty() {
+        return clear_journal(role);
+    }
+    write_journal(
+        role,
+        &Journal {
+            back: true,
+            ..j.clone()
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Apply and recovery.
 
 /// Writes each change whose file still holds `from` (compare, then write); one that already holds `to` is left. A file
-/// that holds anything else stops it: what was written is put back and the path is named.
-fn write_files(role: &Role, changes: &[Change]) -> Res<()> {
+/// that holds anything else stops it: what was written is put back and the path is named, with the paths the put back
+/// could not restore.
+fn write_files(role: &Role, changes: &[Change]) -> Result<(), (String, Vec<String>)> {
     let mut written: Vec<&Change> = vec![];
     for c in changes {
         let now = role.work_state(&c.path);
@@ -900,8 +966,7 @@ fn write_files(role: &Role, changes: &[Change]) -> Res<()> {
             Err(e) => Err(e),
         };
         if let Err(e) = step {
-            put_back(role, &written);
-            return Err(e);
+            return Err((e, put_back(role, &written)));
         }
         written.push(c);
     }
@@ -909,12 +974,20 @@ fn write_files(role: &Role, changes: &[Change]) -> Res<()> {
 }
 
 /// Puts `from` back on every path of `changes` that still holds `to`; a path holding anything else (Kai's) is left alone.
-fn put_back(role: &Role, changes: &[&Change]) {
+/// Returns the paths it could not restore (the write failed, or the file could not be read).
+fn put_back(role: &Role, changes: &[&Change]) -> Vec<String> {
+    let mut left = vec![];
     for c in changes.iter().rev() {
-        if role.work_state(&c.path).is_ok_and(|s| s == c.to) {
-            let _ = role.put(&role.home, &c.path, &c.from);
+        let restored = match role.work_state(&c.path) {
+            Ok(s) if s == c.to => role.put(&role.home, &c.path, &c.from).is_ok(),
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        if !restored {
+            left.push(c.path.clone());
         }
     }
+    left
 }
 
 /// Moves the branch from `old` to `new`, only if it is still at `old`.
@@ -974,12 +1047,39 @@ pub enum Recovered {
     Left(String),
 }
 
+/// Puts the journal's edit back where it is still the agent's alone, and ends the journal when nothing of it is left.
+fn roll_back(role: &Role, j: &Journal, only: &[&Change]) -> Res<Recovered> {
+    let left = put_back(role, only);
+    end_abort(role, j, &left)?;
+    if left.is_empty() {
+        Ok(Recovered::Back(j.new.clone()))
+    } else {
+        Err(format!(
+            "could not put back {} (the next kith self run tries again)",
+            left.join(", ")
+        ))
+    }
+}
+
 /// Design step 6, by the holder of the lock: finish or roll back an apply that crashed.
 pub fn recover(role: &Role, _lock: &Lock) -> Res<Recovered> {
     let Some(j) = read_journal(role)? else {
         return Ok(Recovered::Nothing);
     };
     let head = role.head()?;
+    if j.back {
+        // its run was told nothing was applied: never forward, whatever HEAD is. A path HEAD no longer holds `from` at
+        // was committed since (Kai's, even if it is the agent's value): it stays
+        let paths: Vec<&str> = j.changes.iter().map(|c| c.path.as_str()).collect();
+        let at_head = role.states_at(&head, &paths)?;
+        let ours: Vec<&Change> = j
+            .changes
+            .iter()
+            .filter(|c| at_head.get(&c.path) == Some(&c.from))
+            .collect();
+        return roll_back(role, &j, &ours);
+    }
+    let all: Vec<&Change> = j.changes.iter().collect();
     let out = if head == j.old {
         let mut foreign = false;
         for c in &j.changes {
@@ -989,20 +1089,14 @@ pub fn recover(role: &Role, _lock: &Lock) -> Res<Recovered> {
             }
         }
         if foreign {
-            let all: Vec<&Change> = j.changes.iter().collect();
-            put_back(role, &all);
-            Recovered::Back(j.new.clone())
-        } else {
-            write_files(role, &j.changes)?;
-            if move_ref(role, &j.new, &j.old, "recover an apply") {
-                sync_index(role, &j.changes)?;
-                Recovered::Forward(j.new.clone())
-            } else {
-                let all: Vec<&Change> = j.changes.iter().collect();
-                put_back(role, &all);
-                Recovered::Back(j.new.clone())
-            }
+            return roll_back(role, &j, &all);
         }
+        write_files(role, &j.changes).map_err(|(e, _)| e)?;
+        if !move_ref(role, &j.new, &j.old, "recover an apply") {
+            return roll_back(role, &j, &all);
+        }
+        sync_index(role, &j.changes)?;
+        Recovered::Forward(j.new.clone())
     } else if head == j.new {
         for c in &j.changes {
             if role.work_state(&c.path)? == c.from {
@@ -1084,23 +1178,23 @@ pub fn apply_locked(
 /// one only if it still holds `old`'s content), the branch (only if still at `old`), the index. Any miss puts back what was
 /// written and moves nothing. Answers a note when the index was left for the next lock holder.
 fn land(role: &Role, old: &str, new: &str, changes: &[Change], why: &str) -> Res<String> {
-    write_journal(
-        role,
-        &Journal {
-            old: old.to_owned(),
-            new: new.to_owned(),
-            branch: role.branch.clone(),
-            changes: changes.to_vec(),
-        },
-    )?;
-    if let Err(e) = write_files(role, changes) {
-        clear_journal(role)?;
+    let journal = Journal {
+        old: old.to_owned(),
+        new: new.to_owned(),
+        branch: role.branch.clone(),
+        changes: changes.to_vec(),
+        back: false,
+    };
+    write_journal(role, &journal)?;
+    // an abort whose put back did not finish keeps the journal, marked back: cleared, the agent's value would sit
+    // uncommitted at HEAD and the next resolve's add -A would commit it as Kai's
+    if let Err((e, left)) = write_files(role, changes) {
+        end_abort(role, &journal, &left)?;
         return Err(format!("{e}: nothing was applied"));
     }
     if !move_ref(role, new, old, why) {
         let all: Vec<&Change> = changes.iter().collect();
-        put_back(role, &all);
-        clear_journal(role)?;
+        end_abort(role, &journal, &put_back(role, &all))?;
         return Err("the role moved while the edit was applied: nothing was applied".to_owned());
     }
     Ok(match sync_index(role, changes) {
