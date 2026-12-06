@@ -951,6 +951,9 @@ fn core_form(args: &[&str]) -> Option<(CoreMethod, Value)> {
             p["of"] = (*owner).into();
             (CoreMethod::AddBot, p)
         }
+        // A whole removal (the core's `person_remove`: their lends, bots and rows go, and the id is retired). It is the
+        // forget of a fresh start or a leave (`remote::forget`); an invite's undo uses `--unused` below.
+        ["person", id, "--rm"] => (CoreMethod::RemovePerson, json!({"id": id})),
         ["person", id, "--rm", "--unused"] => (CoreMethod::RemovePerson, json!({"id": id, "unused": true})),
         ["person", id, "--revoke", "--local"] => (CoreMethod::Suspend, json!({"id": id})),
         ["person", id, "--unrevoke", "--local"] => (CoreMethod::Undo, json!({"id": id})),
@@ -1205,6 +1208,7 @@ mod gate_tests {
             (&["bot", "b", "--rm"], CoreMethod::RemoveBot, true),
             (&["bot", "b", "--of", "kai", "name=B"], CoreMethod::AddBot, true),
             (&["person", "p", "--rm", "--unused"], CoreMethod::RemovePerson, true),
+            (&["person", "p", "--rm"], CoreMethod::RemovePerson, true),
             (&["person", "p", "--revoke", "--local"], CoreMethod::Suspend, true),
             (&["person", "p", "--unrevoke", "--local"], CoreMethod::Undo, true),
             (&["person", "p", "--clear-temp"], CoreMethod::ClearTemp, false),

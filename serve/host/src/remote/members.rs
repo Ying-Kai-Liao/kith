@@ -101,6 +101,21 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
             tracing::debug!(membership = m.membership_id, "ignoring a membership this computer didn't invite");
             continue;
         };
+        // C1: an invite made for one account takes that account only, while its contact is live and still in the start
+        // the invite was made in. A mismatch is ignored, as a membership this computer didn't invite is.
+        let bound = hub.store.invite_bound(&invite.invite_id);
+        if let Some(for_user) = &bound.for_user {
+            let in_start =
+                hub.store.contact_of_user(&m.user_id).is_some_and(|c| c.live && bound.made_base == Some(c.base));
+            // An account the owner holds revoked takes nothing either: lifting the row is the owner's, not an accept's.
+            if &m.user_id != for_user || !in_start || stored_revoked(&hub.store).contains(&m.user_id) {
+                tracing::warn!(
+                    membership = m.membership_id,
+                    "ignoring a membership of a bound invite: another account, an ended contact, or an earlier start"
+                );
+                continue;
+            }
+        }
         if hub.store.membership_of_user(&m.user_id).is_some() {
             tracing::warn!(membership = m.membership_id, "this account is already a member under another invite");
             continue;
@@ -126,6 +141,25 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
             created_at: now_ms(),
         })?;
         tracing::info!(person = invite.person_id, "an invited account joined");
+        // The person is of the start of the contact they joined in (a fresh start forgets them whole, C2), and a person
+        // made with no name takes the account's.
+        if let Some(c) = hub.store.contact_of_user(&m.user_id)
+            && let Err(e) = hub.store.set_person_binding(&invite.person_id, &m.user_id, c.base)
+        {
+            tracing::warn!(error = format!("{e:#}"), "couldn't bind a person to its contact's start");
+        }
+        if let Some(name) = m.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+            && hub.store.person(&invite.person_id).is_some_and(|p| p.name == p.person_id)
+            && let Err(e) = hub.store.set_person_name(&invite.person_id, name)
+        {
+            tracing::warn!(error = format!("{e:#}"), "couldn't name a joined person");
+        }
+        if bound.for_user.is_none() {
+            // Someone new: the first account to show the link got in, and the owner learns it here (6.4).
+            if let Some(shared) = hub.shared() {
+                crate::api::share::joined(&shared, &invite.person_id, m, &invite.agents).await;
+            }
+        }
     }
     for gone in known.iter().filter(|k| !listed.iter().any(|m| m.membership_id == k.membership_id)) {
         tracing::info!(person = gone.person_id, "membership gone from the cloud; removing the person's devices");
@@ -390,12 +424,49 @@ pub async fn apply_revoked_and_contacts(
     if let Some(contacts) = contacts {
         hub.store.put_contacts(contacts).context("couldn't keep the cloud's contacts")?;
     }
+    // What the cloud lists as the owner's own revocations, kept so a share can refuse to grant under one (a person a fresh
+    // start forgot has no row here to say it).
+    if let Some(listed) = listed {
+        hub.store
+            .kv_set(CLOUD_REVOKED, &json!(listed).to_string())
+            .context("couldn't keep the cloud's revoked list")?;
+    }
+    // C2: a fresh start of a contact brings nothing of the old one back. Whoever was made or bound before the live
+    // contact's base is forgotten whole BEFORE anyone is un-revoked, or an un-revoke (and `end_access`, which keeps
+    // lends) would bring every old lend back with the next share (model B7).
+    if contacts.is_some() {
+        forget_earlier_starts(hub, bin).await?;
+    }
     let effective = effective_revoked(listed, contacts);
     let mut out = apply_revoked(hub, bin, effective.as_deref()).await?;
     if contacts.is_some() {
         end_below_base(hub, bin, &mut out).await?;
     }
     Ok(out)
+}
+
+/// kv: the accounts the cloud last listed as revoked by the owner.
+const CLOUD_REVOKED: &str = "cloud.revoked";
+
+/// The accounts the cloud last listed as revoked by the owner (a pause, or a remove the other side joined).
+pub fn stored_revoked(store: &Store) -> Vec<String> {
+    store.kv_get(CLOUD_REVOKED).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+/// Forgets every person of an earlier start of their account's contact, in one hold of `AUTH_WRITES` (the same locked
+/// pull step as the un-revoke that follows). A failure fails the pull: this host stays out of sync rather than serve a
+/// lend of an earlier start.
+async fn forget_earlier_starts(hub: &Hub, bin: Option<&Path>) -> Result<()> {
+    let people = hub.store.people_below_base()?;
+    let (Some(bin), false) = (bin, people.is_empty()) else { return Ok(()) };
+    let _w = crate::api::people::AUTH_WRITES.lock().await;
+    for person in people {
+        tracing::info!(person, "a fresh start of the contact: the person of the earlier start is forgotten whole");
+        super::forget::forget_whole(hub, bin, &person)
+            .await
+            .with_context(|| format!("couldn't forget {person}, a lend of an earlier start"))?;
+    }
+    Ok(())
 }
 
 /// A binding made under an epoch before the base of its live contact is a lend of an earlier start: it ends as a gone

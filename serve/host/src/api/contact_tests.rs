@@ -410,12 +410,13 @@ async fn a_contact_the_other_person_ended_never_revokes_them_here() {
 }
 
 #[tokio::test]
-async fn a_remove_of_a_person_who_invited_the_owner_is_sent_with_no_mode() {
+async fn a_remove_of_a_person_who_invited_the_owner_is_sent_as_a_remove_and_its_undo_with_no_mode() {
     let r = Rig::new().await;
     joined(&r).await;
     pull(&r, state(&r, true, &[], Some(vec![theirs(2, 1, true, 4)]))).await.unwrap();
     call(&r, "revokePerson", json!({"personId": "sam", "mode": "remove"})).await.unwrap();
-    assert_eq!(revoke_post(&r), json!({"userId": "user_sam"}), "no mode: the cloud runs it as a pause");
+    // People share: either side ends a contact, so a remove names the epoch whoever made the contact.
+    assert_eq!(revoke_post(&r), json!({"userId": "user_sam", "mode": "remove", "epoch": 2}));
     assert!(!r.allowed("sam", "house"), "her agents are cut all the same");
     call(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
     assert_eq!(unrevoke_post(&r), json!({"userId": "user_sam"}));

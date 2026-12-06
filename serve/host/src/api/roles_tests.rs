@@ -212,6 +212,7 @@ async fn every_router_method_is_denied_to_members_unless_listed() {
         "setPersonAccess",
         "enforcePersonAccess",
         "revokePerson",
+        "shareAgent",
         "audit",
     ] {
         assert!(!roles::member_may(m), "{m} is the owner's");
