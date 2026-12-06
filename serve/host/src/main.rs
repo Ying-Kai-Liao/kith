@@ -644,6 +644,16 @@ enum KernelCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
         args: Vec<String>,
     },
+    /// `kith self begin|apply|undo`: an agent changes its own package through one step (`kith_kernel::pkg::selfedit`).
+    /// `kernel/bin/kith` routes `kith self` here when the program lists the `self-edit` module.
+    #[command(name = "self", disable_help_flag = true)]
+    SelfEdit {
+        /// The kernel folder (default: the one this program finds).
+        #[arg(long)]
+        kernel: Option<std::path::PathBuf>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// `kernel/bin/kith-permit`'s command-line verbs: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR` and
     /// `apply SETTINGS_FILE`; any other line is the stdio MCP server (`approve`, `request_access`, `request_secret`, `report_bug`,
     /// `ask_helper`, `run_door`). Prints what `kith-permit` prints, with its exit codes. Routed from `kith` while `permit` is switched.
@@ -1239,6 +1249,7 @@ fn unix_only_verb(cmd: &KernelCmd) -> Option<&'static str> {
         KernelCmd::ProjectId { .. } => "kernel project-id (retire-python P1)",
         KernelCmd::RoomLedger { .. } => "kernel room-ledger (retire-python P1)",
         KernelCmd::Pkg { .. } => "kernel pkg (retire-python P1)",
+        KernelCmd::SelfEdit { .. } => "kernel self",
         KernelCmd::Launch { .. } => "kernel launch (retire-python P1)",
         KernelCmd::LaunchExec { .. } => "kernel launch-exec (retire-python P1)",
         _ => return None,
@@ -1876,6 +1887,10 @@ async fn main() -> Result<()> {
             if let KernelCmd::Pkg { kernel, args } = cmd {
                 std::process::exit(pkg_cmd::run(kernel, &args));
             }
+            #[cfg(unix)]
+            if let KernelCmd::SelfEdit { kernel, args } = cmd {
+                std::process::exit(pkg_cmd::run_self(kernel, &args));
+            }
             if let KernelCmd::Permit { kernel, args } = cmd {
                 std::process::exit(print_permit(kernel, &args));
             }
@@ -1979,6 +1994,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
                     | KernelCmd::Pkg { .. }
+                    | KernelCmd::SelfEdit { .. }
                     | KernelCmd::Readfence { .. }
                     | KernelCmd::Permit { .. }
                     | KernelCmd::AccountState { .. }

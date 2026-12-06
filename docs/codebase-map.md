@@ -153,6 +153,14 @@ host's chat channels, `KITH_VIA=discord`, `telegram` or `slack`, `KITH_BRIDGE_OU
 → the next run's fingerprint differs → `kith-pkg` checks it → snapshot + commit to `agents/<name>` →
 `kith push <name>` or `kith-state commit` pushes it. Running sessions keep their snapshot.
 
+**An agent changes itself** (`kith self begin` → edit the copy → `kith self apply --why "..."`, owner runs only) →
+`core/kernel/src/pkg/selfedit/` classes the edit (skills/learned and Instructions apply at once, Code waits for the owner's
+card, Reach and any `agent.md` frontmatter change are refused), then under `<life>/.self.lock`: recover a journal left by a crash,
+checks (base unchanged on the edit's paths, tree and index clean there, `problems()` on HEAD + edit), commit built from HEAD
+plus only those paths, journal, files (compare then write), `git update-ref` with the old value, journal cleared → one commit
+naming agent, run and why, and a Feed post with `kith self undo <commit>`. `kith-pkg resolve` never waits on it: lock busy or a
+journal present → the last good version, no commit; its own auto-commit runs under the same lock.
+
 **What was lived changes** (memory, data) → written straight to `agents/<name>/` → `kith-state commit` dumps the
 databases and commits and pushes the agents repo and the state repo.
 
@@ -184,6 +192,7 @@ core daemon and the real `kith-sched` as processes (host-build runs it).
 | What an agent finds loaded at the start of a call | `lib/kith_facets.py` (`load`, `start_files`) |
 | How a run is assembled (flags, prompt, settings, model/effort) | `bin/kith`, and the same in `register.tsx` for subagents |
 | What makes a version valid, snapshots, auto-commit, install/share | `bin/kith-pkg` (`problems()` for checks) |
+| How an agent may change its own package (classes, the apply step, undo) | `core/kernel/src/pkg/selfedit/` (`mod.rs` the step, `cli.rs` the verbs); routed by `bin/kith self` |
 | A new placeholder | `bin/kith` `fill()`, `register.tsx` `fill`, `kith-pkg` `PLACEHOLDERS` |
 | What a run always asks for (or refuses) whatever allows it, and what Always allow may remember | `lib/kith_guard.py` must-ask section (one list for the fill, `kith_allowed` and `kith-pkg` check); `kernel/tests/kith-must-ask-check` |
 | Services, grants, secrets | `kernel/services/`, `kernel/bin/kith-auth` |

@@ -18,6 +18,8 @@ room-ledger	room-ledger
 kind	kinds
 # `kith page`: a client of the core's `page.*` rows, no Python twin: this line lets the router find the program that lists `pages`.
 page	pages
+# `kith self`: an agent changes its own package (begin, apply, undo), no Python twin: this line lets the router find the program that lists `self-edit`.
+self	self-edit
 # `threads` also sends bin/kith's last exec (`kith-sessions run`) to `kernel threads run`, when the program lists `threads-run` too.
 threads	threads-writer
 lifecycle	lifecycle

@@ -8,7 +8,7 @@ use super::git::commit;
 use super::problems::{problems, read};
 use super::py::{Kind, R, exists, is_dir, mtime, now, write_text};
 use super::store::{gc, pointers, running, snapshot, version_dir, write_atomic};
-use super::{Ctx, EDITING_MAX_AGE, agent_home, fingerprint};
+use super::{Ctx, EDITING_MAX_AGE, agent_home, fingerprint, life, selfedit};
 
 /// `(package folder, note)`. The note is set when the run doesn't use the latest edits.
 pub type Resolved = (PathBuf, String);
@@ -34,6 +34,16 @@ pub fn resolve(ctx: &Ctx, agent: &str, err: &mut String) -> R<Resolved> {
         return Ok((
             version_dir(ctx, agent, &last),
             format!("being edited (.editing), running {last}"),
+        ));
+    }
+    // `kith self` changes the package under this lock: never wait on it, and never commit without it (the commit below
+    // is `add -A`, which would take a half-applied edit, or Kai's files, as the agent's)
+    let lock = selfedit::try_lock(&life(ctx, agent));
+    let changing = lock.is_none() || selfedit::journal_present(&life(ctx, agent));
+    if changing && !last.is_empty() && is_dir(&version_dir(ctx, agent, &last)) {
+        return Ok((
+            version_dir(ctx, agent, &last),
+            format!("being changed (kith self), running {last}"),
         ));
     }
     // first run after install, or a changed pin: download what skills.json links
@@ -82,6 +92,9 @@ pub fn resolve(ctx: &Ctx, agent: &str, err: &mut String) -> R<Resolved> {
     write_atomic(&good, &version)?;
     gc(ctx, agent)?;
     // every good version is in the agent's history, to restore later
-    commit(ctx, &home, &format!("{agent} {version}"));
+    if !changing {
+        commit(ctx, &home, &format!("{agent} {version}"));
+    }
+    drop(lock);
     Ok((dest, String::new()))
 }
