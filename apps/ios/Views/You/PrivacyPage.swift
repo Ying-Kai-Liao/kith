@@ -11,16 +11,9 @@ struct PrivacyPage: View {
     var body: some View {
         PageScroll {
             PageSection("Usage") {
-                SettingRow("Share usage analytics", icon: "chart.bar") {
-                    HStack(spacing: 4) {
-                        IconButton("About usage analytics", systemImage: "info.circle") { aboutAnalytics = true }
-                        Toggle(isOn: Binding(get: { analyticsEnabled }, set: { Analytics.shared.setEnabled($0) })) { EmptyView() }
-                            .toggleStyle(.kithGreen)
-                            .labelsHidden()
-                            .accessibilityLabel("Share usage analytics")
-                    }
-                }
-                PageFooter("Which features you use, never your messages, code or files. Helps spot bugs sooner and make Kith better.")
+                SettingToggleRow("Share usage analytics", icon: "chart.bar",
+                                 isOn: Binding(get: { analyticsEnabled }, set: { Analytics.shared.setEnabled($0) }))
+                analyticsFooter
             }
             PageSection("Links") {
                 SettingToggleRow("Show link pictures", icon: "photo", isOn: $showLinkPictures)
@@ -29,5 +22,19 @@ struct PrivacyPage: View {
         }
         .page("Privacy", pushed: true)
         .kithSheet(isPresented: $aboutAnalytics) { AnalyticsSheet() }
+    }
+
+    /// The footer ends with a tappable "What's sent" that opens the same sheet Settings uses.
+    private var analyticsFooter: some View {
+        var text = AttributedString("Which features you use, never your messages, code or files. Helps spot bugs sooner and make Kith better. ")
+        var link = AttributedString("What's sent")
+        link.link = URL(string: "kith://whats-sent")
+        link.underlineStyle = .single
+        text.append(link)
+        return Text(text).font(.footnote).foregroundStyle(Palette.tertiary).padding(.leading, 4)
+            .environment(\.openURL, OpenURLAction { _ in
+                aboutAnalytics = true
+                return .handled
+            })
     }
 }

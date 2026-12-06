@@ -28,13 +28,13 @@ struct SettingRow<Trailing: View>: View {
         HStack(spacing: 14) {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(2)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                 if let subtitle {
                     Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            trailing
+            trailing.fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

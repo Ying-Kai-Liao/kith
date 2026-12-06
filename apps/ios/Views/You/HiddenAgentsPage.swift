@@ -25,7 +25,8 @@ struct HiddenAgentsPage: View {
 
     var body: some View {
         PageScroll {
-            PageSection("Hidden agents") {
+            // No section title: the page's own title already says it.
+            VStack(alignment: .leading, spacing: 12) {
                 if hiddenBots.isEmpty {
                     PageEmptyLine("No hidden agents.")
                 } else {

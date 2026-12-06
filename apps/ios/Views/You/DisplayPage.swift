@@ -11,7 +11,11 @@ struct DisplayPage: View {
 
     var body: some View {
         // Reply cards are the computer owner's switch; a person invited to one has no computer of their own to set it on.
-        let owner = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.first
+        var owner = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.first
+        #if DEBUG
+        // The demo has no host to ask, so its shot gets the first computer to show the section.
+        if DemoScreens.name == "you-display" { owner = owner ?? accounts.computers.compactMap { accounts.store(for: $0.id) }.first }
+        #endif
         PageScroll {
             PageSection("Look") {
                 SettingMenuRow("Appearance", icon: "circle.lefthalf.filled", selection: $appearance,
@@ -54,7 +58,12 @@ private struct ReplyCardsPageSection: View {
             }
         } else {
             Color.clear.frame(height: 0)
-                .task(id: store.computer.id) { on = try? await store.client?.replyCards() }
+                .task(id: store.computer.id) {
+                    #if DEBUG
+                    if DemoScreens.name == "you-display" { on = true; return }
+                    #endif
+                    on = try? await store.client?.replyCards()
+                }
         }
     }
 
