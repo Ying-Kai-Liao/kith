@@ -422,11 +422,11 @@ def snapshot(agent, home, version):
 
 
 def link_same(src, old, target):
-    """Hard-link target to the previous snapshot's copy when the file didn't change (same size and mtime, as rsync
-    decides). Snapshot files are read-only, so sharing one between versions is safe."""
+    """Hard-link target to the previous snapshot's copy when the file didn't change (same size and mtime to the
+    nanosecond, what fingerprint() compares). Snapshot files are read-only, so sharing one between versions is safe."""
     try:
         a, b = src.stat(), old.stat()
-        if a.st_size != b.st_size or int(a.st_mtime) != int(b.st_mtime):
+        if a.st_size != b.st_size or a.st_mtime_ns != b.st_mtime_ns:
             return False
         os.link(old, target)
         return True
