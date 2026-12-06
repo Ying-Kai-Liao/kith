@@ -28,5 +28,9 @@ let package = Package(
         ),
         .testTarget(name: "KithKitTests", dependencies: ["KithKit"], resources: [.copy("Fixtures")]),
         .testTarget(name: "KithUITests", dependencies: ["KithUI", "KithKit"]),
+        // The one suite that starts a real web view. xcodebuild runs a test target in its own process and one after
+        // another, so the web view's startup (it stalls the main actor for a minute or more on a CI simulator) can't
+        // starve the hundreds of main-actor tests in KithUITests, which got the whole run killed.
+        .testTarget(name: "KithWebTests", dependencies: ["KithUI", "KithKit"]),
     ]
 )
