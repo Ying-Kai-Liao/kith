@@ -1,0 +1,21 @@
+{
+  "type": "ContactList",
+  "body": {
+    "contacts": [
+      {
+        "contactId": "ct_CCCCCCCCCCCCCCCCCCCCCC",
+        "other": {
+          "userId": "user_3def",
+          "name": "Sam",
+          "email": null
+        },
+        "role": "inviter",
+        "epoch": 1,
+        "base": 1,
+        "live": true,
+        "endedBy": null,
+        "endedAt": null
+      }
+    ]
+  }
+}
