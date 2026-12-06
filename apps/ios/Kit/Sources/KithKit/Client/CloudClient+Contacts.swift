@@ -31,5 +31,29 @@ extension CloudClient {
         try await request("POST", CloudPath.undoEndContact(contactId), body: ContactEpoch(epoch: epoch), signed: true)
     }
 
+    // MARK: contact codes (people-share 2.2)
+
+    /// This account's code and link; made on the first read and the same until `resetMyCode`.
+    public func myCode() async throws -> MyCode {
+        try await request("GET", CloudPath.getMyCode, signed: true)
+    }
+
+    /// Makes a new code and ends the old one. Contacts already made stay.
+    public func resetMyCode() async throws -> MyCode {
+        try await request("POST", CloudPath.resetMyCode, signed: true)
+    }
+
+    /// Whose code this is. One 404 for a code that is unknown, reset, this account's own, or of a pair that was removed.
+    public func lookupCode(_ code: String) async throws -> CodeOwner {
+        guard ContactLink.isCode(code) else { throw CloudError(status: 404, code: CloudErrorCode.notFound.rawValue) }
+        return try await request("GET", CloudPath.lookupCode(code), signed: true)
+    }
+
+    /// Adds the owner of `code` as a contact (idempotent for a live pair: the same contact comes back). `epoch` is never
+    /// sent from the apps yet: a pair someone removed stays removed (architect 2026-12-06).
+    public func addContact(code: String, via: ContactAddVia) async throws -> Contact {
+        try await request("POST", CloudPath.addContact, body: AddContact(code: code, via: via), signed: true)
+    }
+
     private struct AckAnswer: Decodable {}
 }

@@ -11,6 +11,9 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
         /// The owner brought an agent into the chat (`join` says which and at what level). Only on the sealing sender's own
         /// say-so: see `PersonChatTrust`.
         case agentJoined
+        /// The other account added this one by code. `text` is how: "scan" or "link". Only on the adder's own say-so
+        /// (`ofUser` is the sealing sender), and only on the receiving side: the adder's other phones show nothing.
+        case contactAdded
     }
 
     /// The agent that wrote a message: set only when the sealed body says so and its `ofUser` is the sealing sender.
@@ -73,12 +76,15 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
 public enum PersonChatTrust {
     /// What an opened message becomes: its kind, and the agent or join line it carries when they are trusted.
     public static func resolve(_ body: PersonChatBody, sender: String, mine: Bool)
-        -> (kind: PersonChatItem.Kind, author: PersonChatItem.Agent?, join: PersonChatItem.Join?) {
+        -> (kind: PersonChatItem.Kind, author: PersonChatItem.Agent?, join: PersonChatItem.Join?, via: String?) {
         if let system = body.trustedSystem(sender: sender), system.event == "agentJoined" {
-            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level))
+            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level), nil)
+        }
+        if let share = body.trustedShare(sender: sender), share.event == .contactAdded {
+            return (.contactAdded, nil, nil, share.via == "scan" ? "scan" : "link")
         }
         let author = body.trustedAuthor(sender: sender).map { PersonChatItem.Agent(agent: $0.agent, name: $0.name) }
-        return (mine ? .mine : .theirs, author, nil)
+        return (mine ? .mine : .theirs, author, nil, nil)
     }
 }
 

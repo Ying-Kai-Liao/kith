@@ -172,6 +172,7 @@ public struct PersonChatView: View {
             joinLine(item)
         case .unreadable:
             systemLine("A message couldn't be read")
+        case .contactAdded: systemLine("\(name) added you · \(item.text == "scan" ? "Scanned your code" : "From your link")")
         case .removedByMe: systemLine("You removed \(name)")
         case .removedByThem: systemLine("\(name) removed you")
         case .addedBackByMe: systemLine("You added \(name) back")
