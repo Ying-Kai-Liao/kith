@@ -663,12 +663,11 @@ fn sync_verb(ctx: &Ctx, env: &Env, rest: &[&str]) -> Out {
         }
     };
     let all = a.on("all");
-    let agents: Vec<String> = match (all, a.get("agent").or(env.get("KITH_AGENT"))) {
-        (true, _) => crate::pkg::installed(ctx).into_keys().collect(),
-        (false, Some(one)) => vec![one.to_owned()],
-        (false, None) => {
+    let agents: Vec<String> = match sync_agents(ctx, env, &a) {
+        Ok(agents) => agents,
+        Err(why) => {
             return Out {
-                stderr: format!("kith self: which agent? give --agent NAME or --all\n{USAGE}\n"),
+                stderr: format!("kith self: {why}\n"),
                 code: 1,
                 ..Out::default()
             };
@@ -695,6 +694,30 @@ fn sync_verb(ctx: &Ctx, env: &Env, rest: &[&str]) -> Out {
         stdout,
         code: i32::from(failed),
         ..Out::default()
+    }
+}
+
+/// The agents a sync names. A run (`KITH_AGENT`) syncs only its own role, as every other verb does; the host's tick and
+/// `kith-pkg` (the package tool, which runs this without `KITH_AGENT`) and a terminal name any, or `--all`.
+fn sync_agents(ctx: &Ctx, env: &Env, a: &Args) -> Res<Vec<String>> {
+    let named = a.get("agent");
+    if let Some(own) = env.get("KITH_AGENT") {
+        if a.on("all") || named.is_some_and(|n| n != own) {
+            return Err(format!(
+                "{own}'s run syncs only {own}'s own role, not {}",
+                if a.on("all") {
+                    "all of them"
+                } else {
+                    named.unwrap_or_default()
+                }
+            ));
+        }
+        return Ok(vec![own.to_owned()]);
+    }
+    match (a.on("all"), named) {
+        (true, _) => Ok(crate::pkg::installed(ctx).into_keys().collect()),
+        (false, Some(one)) => Ok(vec![one.to_owned()]),
+        (false, None) => Err(format!("which agent? give --agent NAME or --all\n{USAGE}")),
     }
 }
 

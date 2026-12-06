@@ -13,6 +13,14 @@ use serde_json::Value;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
+type OnPut = Box<dyn FnMut(&str, &State) -> Res<()>>;
+
+thread_local! {
+    /// Called with each path and state `Role::put` is about to write on this thread: a test's failing disk, or Kai
+    /// editing in the middle of an apply.
+    pub static ON_PUT: std::cell::RefCell<Option<OnPut>> = const { std::cell::RefCell::new(None) };
+}
+
 struct Tmp(PathBuf);
 
 impl Drop for Tmp {
@@ -148,6 +156,7 @@ fn crash_after(role: &Role, changes: &[Change], files: bool, branch: bool) -> (S
             new: new.clone(),
             branch: role.branch.clone(),
             changes: changes.to_vec(),
+            back: false,
         },
     )
     .unwrap();
@@ -261,8 +270,9 @@ fn a_file_holding_something_else_stops_the_writes_and_is_never_overwritten() {
     let a = edit(&role, "notes.txt", Some("agent notes\n"));
     let b = edit(&role, "tools/t.sh", Some("echo agent\n"));
     put(&dir, "tools/t.sh", "echo kai\n");
-    let err = write_files(&role, &[a, b]).unwrap_err();
+    let (err, left) = write_files(&role, &[a, b]).unwrap_err();
     assert!(err.contains("tools/t.sh"), "{err}");
+    assert!(left.is_empty(), "{left:?}");
     // the first write went back, the foreign file stayed
     assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
     assert_eq!(read(&dir, "tools/t.sh"), "echo kai\n");
@@ -357,8 +367,117 @@ fn a_journal_left_behind_is_recovered_by_the_next_apply_before_its_checks() {
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
 }
 
+/// An apply that gives up after writing `notes.txt` (Kai edited `tools/t.sh` before its write) and whose put back of
+/// `notes.txt` fails while `ON_PUT` stays set: the run is told nothing was applied, the agent's value is on disk.
+fn abort_with_a_failed_put_back(ctx: &Ctx) -> (Role, String) {
+    let dir = role_dir(ctx);
+    let role = Role::open(ctx, "echo").unwrap();
+    let a = edit(&role, "notes.txt", Some("agent notes\n"));
+    let b = edit(&role, "tools/t.sh", Some("echo agent\n"));
+    let (to, from) = (a.to.clone(), a.from.clone());
+    let kai = dir.clone();
+    ON_PUT.set(Some(Box::new(move |path, state| {
+        if path == "notes.txt" && *state == to {
+            put(&kai, "tools/t.sh", "echo kai\n");
+        }
+        if path == "notes.txt" && *state == from {
+            return Err("disk full".to_owned());
+        }
+        Ok(())
+    })));
+    let old = role.head().unwrap();
+    let err = apply(ctx, &role, &[a, b], MSG).unwrap_err();
+    assert!(err.ends_with("nothing was applied"), "{err}");
+    assert!(read_journal(&role).unwrap().unwrap().back);
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(read(&dir, "notes.txt"), "agent notes\n");
+    (role, old)
+}
+
+#[test]
+fn an_abort_whose_put_back_failed_is_only_ever_rolled_back() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let (role, old) = abort_with_a_failed_put_back(&ctx);
+    ON_PUT.set(None);
+    // Kai takes his edit back: every path now holds old or new, so an unmarked journal would roll forward
+    put(&dir, "tools/t.sh", "echo one\n");
+    let lock = lock(&role.life, LOCK_WAIT).unwrap();
+    assert!(matches!(recover(&role, &lock), Ok(Recovered::Back(_))));
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert!(!journal_present(&role.life));
+}
+
+#[test]
+fn a_path_kai_committed_after_the_abort_stays_his() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let (role, _) = abort_with_a_failed_put_back(&ctx);
+    ON_PUT.set(None);
+    put(&dir, "notes.txt", "Kai's new notes\n");
+    git(&dir, &["commit", "-qm", "Kai's notes", "notes.txt"]);
+    let kais = role.head().unwrap();
+    let lock = lock(&role.life, LOCK_WAIT).unwrap();
+    assert!(matches!(recover(&role, &lock), Ok(Recovered::Back(_))));
+    assert_eq!(role.head().unwrap(), kais);
+    assert_eq!(read(&dir, "notes.txt"), "Kai's new notes\n");
+    assert!(!journal_present(&role.life));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // resolve never waits on the lock, and never commits without it.
+
+#[test]
+fn resolve_with_the_lock_free_recovers_a_crashed_apply_and_runs_the_result() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let mut err = String::new();
+    let (first, _) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    let role = Role::open(&ctx, "echo").unwrap();
+    let a = edit(&role, "notes.txt", Some("agent notes\n"));
+    let (_, new) = crash_after(&role, &[a], true, false);
+    let (got, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(note, "");
+    assert_eq!(err, "");
+    assert_ne!(got, first);
+    assert_eq!(read(&got, "notes.txt"), "agent notes\n");
+    assert_eq!(role.head().unwrap(), new);
+    assert_eq!(commits(&dir), 2);
+    assert!(!journal_present(&role.life));
+}
+
+#[test]
+fn resolve_runs_the_last_good_version_when_recovery_fails_and_says_why() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let mut err = String::new();
+    let (first, _) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    // the put back still fails when resolve recovers
+    let (role, old) = abort_with_a_failed_put_back(&ctx);
+    let (got, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(got, first);
+    assert!(note.contains("being changed (kith self)"), "{note}");
+    assert!(
+        err.contains("echo: a kith self apply did not finish: could not put back notes.txt"),
+        "{err}"
+    );
+    let stuck = read(&role.life, STUCK);
+    assert!(stuck.contains("could not put back notes.txt"), "{stuck}");
+    assert!(journal_present(&role.life));
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(commits(&dir), 1);
+    // the disk works again: the next resolve puts it back and the note goes with the journal
+    ON_PUT.set(None);
+    let mut err = String::new();
+    let (_, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(note, "");
+    assert_eq!(err, "");
+    assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
+    assert!(!journal_present(&role.life));
+    assert!(!role.life.join(STUCK).exists());
+}
 
 #[test]
 fn resolve_runs_the_last_good_version_and_commits_nothing_while_an_edit_is_in_progress() {
@@ -1204,9 +1323,13 @@ fn a_crash_in_the_middle_of_a_fast_forward_is_recovered_by_the_next_sync() {
     assert_eq!(read(&dir, "notes.txt"), "agent notes\n");
     assert_eq!(read(&dir, "tools/t.sh"), "echo other\n");
     let pushed = origin_head(&bare);
-    assert_eq!(
-        git(&dir, &["log", "-1", "--format=%B", &pushed]),
-        git(&dir, &["log", "-1", "--format=%B", &new])
+    // the replay keeps the message and names the commit it was
+    let was = git(&dir, &["log", "-1", "--format=%B", &new]);
+    let now = git(&dir, &["log", "-1", "--format=%B", &pushed]);
+    assert!(now.starts_with(was.trim_end()), "{now}");
+    assert!(
+        now.contains(&format!("\nKith-Replayed-From: {new}")),
+        "{now}"
     );
 }
 
@@ -1272,6 +1395,15 @@ fn the_tick_skips_a_role_whose_lock_is_held_and_by_hand_says_the_card_is_open() 
     drop(held);
     other_commits(&other, "notes.txt", "other notes\n");
     this_commits(&dir, "notes.txt", Some("mine\n"), "echo: notes");
+    // the tick's rows carry the card, opened and paused alike: the host builds its owner item from them
+    for outcome in ["carded", "paused"] {
+        let out = self_cmd(&ctx, &Env::with(&[]), &["sync", "--all", "--json"]);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["agents"][0]["outcome"], outcome);
+        let card = &v["agents"][0]["card"];
+        assert_eq!(card["paths"], serde_json::json!(["notes.txt"]));
+        assert!(card["why"].is_string() && card["origin"].is_string() && card["opened"].is_u64());
+    }
     let out = self_cmd(
         &ctx,
         &Env::with(&[]),
@@ -1281,4 +1413,153 @@ fn the_tick_skips_a_role_whose_lock_is_held_and_by_hand_says_the_card_is_open() 
     assert!(out.stdout.contains("sync card"), "{}", out.stdout);
     let guest = Env::with(&[("KITH_PERSON", "ben")]);
     assert_eq!(self_cmd(&ctx, &guest, &["sync", "--all"]).code, 1);
+}
+
+/// A sync that moves the role to origin's content on `notes.txt` and `tools/t.sh` (a fast-forward, or with `local` a
+/// replay of a commit of this Mac's on another path), where Kai edits `tools/t.sh` in the middle of the write and the put
+/// back of `notes.txt` fails: the role is told nothing moved, origin's value is on disk.
+fn sync_that_aborts_with_a_failed_put_back(local: bool) -> (Tmp, Ctx, Role, String) {
+    let (t, ctx, _bare, other) = shared();
+    let dir = role_dir(&ctx);
+    put(&other, "notes.txt", "origin notes\n");
+    put(&other, "tools/t.sh", "echo origin\n");
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "other: two files"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    if local {
+        this_commits(&dir, "README.md", Some("# echo\n"), "echo: readme");
+    }
+    let role = Role::open(&ctx, "echo").unwrap();
+    let to = edit(&role, "notes.txt", Some("origin notes\n")).to;
+    let from = role.work_state("notes.txt").unwrap();
+    let kai = dir.clone();
+    ON_PUT.set(Some(Box::new(move |path, state| {
+        if path == "notes.txt" && *state == to {
+            put(&kai, "tools/t.sh", "echo kai\n");
+        }
+        if path == "notes.txt" && *state == from {
+            return Err("disk full".to_owned());
+        }
+        Ok(())
+    })));
+    let old = role.head().unwrap();
+    assert!(matches!(sync_now(&ctx), Synced::Held(_)));
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(read(&dir, "notes.txt"), "origin notes\n");
+    (t, ctx, role, old)
+}
+
+#[test]
+fn a_forward_or_replay_whose_put_back_failed_keeps_a_back_journal_and_is_only_ever_rolled_back() {
+    for local in [false, true] {
+        let (_t, ctx, role, old) = sync_that_aborts_with_a_failed_put_back(local);
+        let dir = role_dir(&ctx);
+        // cleared, origin's value would sit uncommitted at HEAD == old and the next resolve's add -A would commit it as Kai's
+        assert!(read_journal(&role).unwrap().unwrap().back, "local {local}");
+        ON_PUT.set(None);
+        // Kai takes his edit back: every path holds old or new, so an unmarked journal would roll forward
+        put(&dir, "tools/t.sh", "echo one\n");
+        let lock = lock(&role.life, LOCK_WAIT).unwrap();
+        assert!(matches!(recover(&role, &lock), Ok(Recovered::Back(_))));
+        drop(lock);
+        assert_eq!(role.head().unwrap(), old);
+        assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
+        assert_eq!(read(&dir, "tools/t.sh"), "echo one\n");
+        assert!(!journal_present(&role.life));
+        // the next sync decides afresh and lands it
+        assert!(matches!(
+            sync_now(&ctx),
+            Synced::Forwarded(_) | Synced::Pushed { .. }
+        ));
+        assert_eq!(read(&dir, "notes.txt"), "origin notes\n");
+    }
+}
+
+#[test]
+fn undo_by_the_id_the_feed_showed_still_works_after_sync_replayed_the_edit() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    let env = Env::with(&[
+        ("KITH_AGENT", "echo"),
+        ("KITH_ASK_ID", "ask-6"),
+        ("KITH_BIN", "/usr/bin/true"),
+    ]);
+    let role = Role::open(&ctx, "echo").unwrap();
+    let c = edit(&role, "skills/learned/x.md", Some("one\n"));
+    let applied = apply(&ctx, &role, &[c], MSG).unwrap();
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    assert!(matches!(sync_now(&ctx), Synced::Pushed { replayed: 1, .. }));
+    let replayed = origin_head(&bare);
+    assert_ne!(replayed, applied.commit);
+    assert!(
+        git(&dir, &["log", "-1", "--format=%B", &replayed])
+            .ends_with(&format!("Kith-Replayed-From: {}", applied.commit))
+    );
+    // the old id (full or short) is not in HEAD's history, yet it is the one the Feed post and the report printed
+    for id in [applied.commit.clone(), applied.commit[..10].to_owned()] {
+        let out = self_cmd(&ctx, &env, &["undo", &id]);
+        assert_eq!(out.code, 0, "{id}: {}", out.stderr);
+        assert!(!dir.join("skills/learned/x.md").exists());
+        assert!(
+            git(&dir, &["log", "-1", "--format=%B"]).contains(&format!("Kith-Undo: {replayed}"))
+        );
+        // back to where it was, for the next id
+        git(&dir, &["reset", "-q", "--hard", &replayed]);
+    }
+    // an id nothing replayed from is still refused
+    let out = self_cmd(&ctx, &env, &["undo", "abcdef0123"]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("no commit abcdef0123"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn sync_from_takes_only_a_remote_the_role_has_and_a_run_syncs_only_its_own_role() {
+    let (_t, ctx, bare, other) = shared();
+    let dir = role_dir(&ctx);
+    other_commits(&other, "tools/t.sh", "echo other\n");
+    let before = git(&dir, &["rev-parse", "HEAD"]);
+    let path = bare.to_string_lossy().into_owned();
+    for from in [
+        "--upload-pack=touch /tmp/kith-self-from-test",
+        path.as_str(),
+        "https://example.com/x.git",
+        "nosuchremote",
+    ] {
+        let out = self_cmd(
+            &ctx,
+            &Env::with(&[]),
+            &[
+                "sync",
+                "--agent",
+                "echo",
+                &format!("--from={from}"),
+                "--json",
+            ],
+        );
+        assert_eq!(out.code, 1, "{from}");
+        assert!(
+            out.stdout.contains("--from takes the name of a remote"),
+            "{}",
+            out.stdout
+        );
+    }
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    // a run is held to its own role, as the other verbs are; the tick and kith-pkg run without KITH_AGENT
+    let run = owner("ask-7");
+    for args in [&["sync", "--agent", "builder"][..], &["sync", "--all"][..]] {
+        let out = self_cmd(&ctx, &run, args);
+        assert_eq!(out.code, 1, "{args:?}");
+        assert!(
+            out.stderr.contains("syncs only echo's own role"),
+            "{}",
+            out.stderr
+        );
+    }
+    let out = self_cmd(&ctx, &run, &["sync", "--agent", "echo", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), origin_head(&bare));
 }

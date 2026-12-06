@@ -38,8 +38,23 @@ pub fn resolve(ctx: &Ctx, agent: &str, err: &mut String) -> R<Resolved> {
     }
     // `kith self` changes the package under this lock: never wait on it, and never commit without it (the commit below
     // is `add -A`, which would take a half-applied edit, or Kai's files, as the agent's)
-    let lock = selfedit::try_lock(&life(ctx, agent));
-    let changing = lock.is_none() || selfedit::journal_present(&life(ctx, agent));
+    let life = life(ctx, agent);
+    let lock = selfedit::try_lock(&life);
+    let mut changing = lock.is_none();
+    if let Some(held) = &lock
+        && selfedit::journal_present(&life)
+    {
+        // an apply did not finish: recover it in this same hold, then go on as usual
+        let recovered =
+            selfedit::Role::open(ctx, agent).and_then(|role| selfedit::recover(&role, held));
+        if let Err(e) = recovered {
+            err.push_str(&format!(
+                "kith: {agent}: a kith self apply did not finish: {e}\n"
+            ));
+            selfedit::note_stuck(&life, &e);
+            changing = true;
+        }
+    }
     if changing && !last.is_empty() && is_dir(&version_dir(ctx, agent, &last)) {
         return Ok((
             version_dir(ctx, agent, &last),

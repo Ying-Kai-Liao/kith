@@ -22,7 +22,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Author, Change, GIT_LIMIT, Lock, Res, Role, commit_tree, git_at, git_cmd, land, recover,
+    Author, Change, GIT_LIMIT, Lock, REPLAYED, Res, Role, commit_tree, git_at, git_cmd, land,
+    recover,
 };
 use crate::pkg::git::run;
 use crate::pkg::{Ctx, EDITING_MAX_AGE};
@@ -201,6 +202,8 @@ fn git_net(role: &Role, args: &[&str]) -> Res<(i32, String, String)> {
             "ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2",
         )
         .env("GCM_INTERACTIVE", "never")
+        // git's messages are matched in English
+        .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null());
     let ran = run(c, NET_LIMIT).map_err(|e| format!("git {}: {e}", args.join(" ")))?;
     Ok((ran.code, ran.stdout, ran.stderr))
@@ -292,6 +295,19 @@ pub fn is_shared(role: &Role) -> bool {
     shared_branch(role).is_ok()
 }
 
+/// A `--from` is a remote the role already has (`git remote`): never a URL, a path or an option git would read as one.
+pub fn check_remote(role: &Role, remote: &str) -> Res<()> {
+    let known = git_at(&role.top, None, &["remote"]).unwrap_or_default();
+    if remote.starts_with('-') || !known.lines().any(|r| r.trim() == remote) {
+        return Err(format!(
+            "--from takes the name of a remote of {}'s role ({}), not {remote:?}",
+            role.agent,
+            known.split_whitespace().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(())
+}
+
 /// Fetches the branch from `remote`: its commit, or `None` when the remote has no such branch yet. The tracking ref
 /// only ever moves forward (no `+`): a remote whose history was rewritten is an error, settled by hand.
 fn fetch(role: &Role, remote: &str, branch: &str) -> Res<Option<String>> {
@@ -304,6 +320,7 @@ fn fetch(role: &Role, remote: &str, branch: &str) -> Res<Option<String>> {
             "-q",
             "--no-tags",
             "--no-write-fetch-head",
+            "--",
             remote,
             &spec,
         ],
@@ -324,7 +341,7 @@ fn fetch(role: &Role, remote: &str, branch: &str) -> Res<Option<String>> {
 /// Pushes `commit` onto origin's branch, fast-forward only (no `+`, no force of any kind).
 fn push(role: &Role, branch: &str, commit: &str) -> Res<Result<(), String>> {
     let spec = format!("{commit}:refs/heads/{branch}");
-    let (code, _, err) = git_net(role, &["push", "-q", "--no-verify", ORIGIN, &spec])?;
+    let (code, _, err) = git_net(role, &["push", "-q", "--no-verify", "--", ORIGIN, &spec])?;
     Ok(if code == 0 {
         Ok(())
     } else {
@@ -391,6 +408,7 @@ pub fn sync_locked(ctx: &Ctx, role: &Role, lock: &Lock) -> Res<Synced> {
 /// A by-hand update from a remote this install doesn't own (`upstream`, a market agent's author): fast-forward only,
 /// with the same checks as sync's; never a push, never a replay.
 pub fn pull_locked(ctx: &Ctx, role: &Role, lock: &Lock, remote: &str) -> Res<Synced> {
+    check_remote(role, remote)?;
     recover(role, lock)?;
     let branch = short_branch(role);
     let theirs = match fetch(role, remote, &branch) {
@@ -528,6 +546,21 @@ fn author_of(role: &Role, commit: &str) -> Res<(Author, String)> {
     Ok((author, next()))
 }
 
+/// `message` with a trailer naming the commit it was replayed from: the id the Feed post and the run told the owner to
+/// undo by (a replay makes new commits; `kith self undo` finds this one by the trailer). Trailers from an earlier replay stay.
+fn replayed_from(message: &str, old: &str) -> String {
+    let body = message.trim_end();
+    let in_trailers = body.rsplit_once("\n\n").is_some_and(|(_, last)| {
+        last.lines().all(|l| {
+            l.split_once(": ").is_some_and(|(k, _)| {
+                !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        })
+    });
+    let gap = if in_trailers { "\n" } else { "\n\n" };
+    format!("{body}{gap}{REPLAYED}: {old}\n")
+}
+
 /// HEAD and origin diverged: replay this Mac's commits onto origin, or open the card.
 fn replay(ctx: &Ctx, role: &Role, branch: &str, head: &str, origin: &str) -> Res<Synced> {
     let base = git_at(&role.top, None, &["merge-base", head, origin])?
@@ -591,6 +624,7 @@ fn replay(ctx: &Ctx, role: &Role, branch: &str, head: &str, origin: &str) -> Res
         }
         let tree = role.tree_with(&prev, &changes)?;
         let (author, message) = author_of(role, commit)?;
+        let message = replayed_from(&message, commit);
         prev = commit_tree(role, &tree, &prev, &message, Some(&author))?;
     }
     let paths = changed(role, head, &prev)?;
