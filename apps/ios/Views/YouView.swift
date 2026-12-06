@@ -22,6 +22,8 @@ struct YouView: View {
     @State private var computerCounts = ComputerCounts()
     @State private var glance = YouSummary()
     @State private var keys: KeysStore?
+    /// The computer `keys` was built for: another owned computer gets its own store.
+    @State private var keysComputer: ComputerID?
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
 
     /// A guest (joined computers by invite only) has no usage, extensions or widgets: those are the owner's.
@@ -34,9 +36,21 @@ struct YouView: View {
     /// invitee who also owns a Mac, where usage and keys are owner-only).
     private var ownedStore: BotStore? { youOwnedStore(app: app, accounts: accounts) }
 
+    /// The stores of the computers other people shared agents on.
+    private var memberStores: [BotStore] {
+        accounts.computers.filter { accounts.role(for: $0.id) == .member }.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// What the page loads for: the owned computer, or for an invitee each sharer's computer and whether it is online, so
+    /// the load runs again when a Mac that was offline comes back.
+    private var loadKey: String {
+        if let owned = ownedStore { return owned.computer.id }
+        return memberStores.map { "\($0.computer.id):\($0.connection == .online)" }.joined(separator: ",")
+    }
+
     /// The computers other people shared agents on, one sharer each.
     private var sharers: [YouSharer] {
-        let members = accounts.computers.filter { accounts.role(for: $0.id) == .member }.compactMap { accounts.store(for: $0.id) }
+        let members = memberStores
         let inviter = members.count == 1 && chats?.ready == true
             ? chats?.contacts.first { $0.role == .invitee }.map { PersonChatNames.display($0) } : nil
         return members.map { store in
@@ -132,13 +146,15 @@ struct YouView: View {
                 .padding(8)
         }
         .hidesSystemNavigationBar()
-        .task(id: ownedStore?.computer.id) { await load() }
+        .task(id: loadKey) { await load() }
         .task(id: account.isSignedIn) { await loadDevices() }
         .navigationDestination(item: $route) { route in destination(route) }
         .kithSheet(isPresented: $pairing) { PairingView(inModal: true) }
-        .kithSheet(isPresented: $showClaudeAccount) { ClaudeAccountSheet(owner: sharers.first?.owner ?? "The owner") }
+        .kithSheet(isPresented: $showClaudeAccount) { ClaudeAccountSheet(owners: sharers.map(\.owner)) }
         .kithSheet(isPresented: $showKeys) {
-            if let store = ownedStore { KeysAndAccountsView(keys: keys ?? KeysStore(store: store), hostName: store.hostName) }
+            if let store = ownedStore {
+                KeysAndAccountsView(keys: keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store), hostName: store.hostName)
+            }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
         .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
@@ -277,12 +293,13 @@ struct YouView: View {
         if DemoScreens.active { await glance.demo(); deviceCount = 3; return }
         #endif
         if inviteeOnly {
-            await glance.loadShared(stores: accounts.computers.filter { accounts.role(for: $0.id) == .member }.compactMap { accounts.store(for: $0.id) })
+            await glance.loadShared(stores: memberStores)
             return
         }
         guard let store = ownedStore else { return }
-        let keys = keys ?? KeysStore(store: store)
+        let keys = keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store)
         self.keys = keys
+        keysComputer = store.computer.id
         async let loadedKeys: Void = keys.load()
         await glance.loadOwned(store: store)
         await loadedKeys
@@ -391,11 +408,14 @@ final class YouSummary {
 
     func loadShared(stores: [BotStore]) async {
         var all: [HostContract.MyUsageAgent] = []
+        var failed = false
         for store in stores {
-            guard let client = store.client else { sharedFailed = true; continue }
-            do { all += try await client.myUsage().agents } catch { sharedFailed = true }
+            guard let client = store.client else { failed = true; continue }
+            do { all += try await client.myUsage().agents } catch { failed = true }
         }
-        shared = all
+        // A sharer's Mac that did not answer leaves a sum that is not theirs to show: none of it is.
+        sharedFailed = failed
+        shared = failed ? nil : all
     }
 
     #if DEBUG
@@ -588,12 +608,22 @@ private struct YouComputerPage<Content: View>: View {
 
 /// An invited person's Claude account is the owner's: read-only, and each agent has a monthly limit the owner set.
 struct ClaudeAccountSheet: View {
-    let owner: String
+    let owners: [String]
+
+    private var names: String {
+        switch owners.count {
+        case 0: return "The owner"
+        case 1: return owners[0]
+        default: return owners.dropLast().joined(separator: ", ") + " and " + owners[owners.count - 1]
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Claude account: \(InviteeCrew.possessive(owner))").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
-            Text("\(owner) pays for the agents \(owner) shared with you. Each agent has a monthly limit set by \(owner).")
+            Text(owners.count == 1 ? "Claude account: \(InviteeCrew.possessive(owners[0]))" : "Claude accounts").font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
+            Text(owners.count <= 1
+                 ? "\(names) pays for the agents \(names) shared with you. Each agent has a monthly limit set by \(names)."
+                 : "\(names) pay for the agents they shared with you. Each agent has a monthly limit set by whoever shared it.")
                 .font(.body).foregroundStyle(Palette.secondary)
             Spacer(minLength: 0)
         }
