@@ -492,7 +492,7 @@ mod tests {
         assert!(moved.contains("audience: owner") && moved.contains("from: bot"), "{moved}");
 
         // The next pass no longer lists it, and does not add to it.
-        assert!(slice_files(&conn, &home.layout, "scout", "bot-ab12").is_empty());
+        assert_eq!(slice_files(&conn, &home.layout, "scout", "bot-ab12").len(), 0);
         let out = apply(&conn, &home.layout, "scout", "bot-ab12", &kept(&[])).unwrap();
         assert!(out.tidy.is_none() && out.dropped[0].contains("no longer the bot's own record"), "{out:?}");
         assert_eq!(home.text(NOTE), moved);

@@ -80,7 +80,7 @@ pub struct Facets {
     pub kind: String,
     pub thread: String,
     /// Made from an outside bot's text (a bot guest's folder, or its own `from: bot`): it never narrows itself to
-    /// owner. Twin of `from_bot` in kith_facets.py and promote.rs.
+    /// owner. Twin of `from_bot` in `kith_facets.py` and `promote.rs`.
     pub from_bot: bool,
 }
 
