@@ -68,7 +68,7 @@ struct YourDevicesSection: View {
                             }
                         }
                     }
-                    PageRow(title: "Add a computer", subtitle: signedIn ? "Scan or paste a link" : "Scan its code", open: { pairing = true }) {
+                    PageRow(title: "Add a computer", subtitle: "Scan its code or paste a link", open: { pairing = true }) {
                         TileIcon(systemName: "plus")
                     }
                 }
@@ -160,7 +160,7 @@ struct YourDevicesSection: View {
         if DemoScreens.isComputers { mine = device.deviceId == "d1" }
         #endif
         if mine { return "This iPhone · Now" }
-        return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? "Signed in"
+        return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)).replacing("Yesterday", with: "yesterday"))" } ?? "Signed in"
     }
 
     private static func icon(_ device: CloudDevice) -> String {
