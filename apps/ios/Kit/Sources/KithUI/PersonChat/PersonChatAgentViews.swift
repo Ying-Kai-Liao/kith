@@ -57,13 +57,13 @@ public struct PersonChatAgentSheet: View {
         CardForm {
             if let level {
                 CardSection("What it can do here") {
-                    levelRow(.ask, "Can ask", "Answers, changes nothing", current: level)
-                    levelRow(.work, "Can work", "Does the work you ask for here", current: level)
+                    levelRow(.ask, "Can ask", "Answers questions. Asks you before changing anything", current: level)
+                    levelRow(.work, "Can work", "Does the work asked for, on your Mac", current: level)
                 }
                 CardSection {
                     Button { confirmShare = true } label: {
-                        SheetRow(icon: "person.badge.plus", title: "Let \(contactName) use it on her own",
-                                 detail: shared == nil ? "It joins her Crew" : "In her Crew already")
+                        SheetRow(icon: "person.badge.plus", title: "Share \(agentName) with \(contactName)",
+                                 detail: shared == nil ? "It joins \(contactName)'s Crew" : "In \(contactName)'s Crew already")
                     }
                     .buttonStyle(.plain)
                     .disabled(shared != nil)
@@ -94,10 +94,10 @@ public struct PersonChatAgentSheet: View {
                 }
             }
         }
-        .kithDialog("Let \(contactName) use \(agentName) on her own?", isPresented: $confirmShare,
-                    message: "\(agentName) joins \(contactName)'s Crew as a \(sharedLevel == .work ? "member who can work" : "guest who can ask"), "
-                        + "and she can use it outside this chat.") {
-            [DialogAction("Let \(contactName) use it") { share() }]
+        .kithDialog("Share \(agentName) with \(contactName)?", isPresented: $confirmShare,
+                    message: "\(agentName) joins \(contactName)'s Crew at \(ShareWords.level(sharedLevel == .work ? .work : .ask)), "
+                        + "so \(contactName) can use it outside this chat.") {
+            [DialogAction("Share") { share() }]
         }
         .kithDialog("Remove \(agentName) from this chat?", isPresented: $confirmRemove,
                     message: "It stops answering here. @ it again to bring it back.") {

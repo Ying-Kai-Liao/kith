@@ -474,9 +474,14 @@ private struct DemoPeopleHost: PeopleHost {
     var paused = false
 
     func people() async throws -> [HostPerson] {
-        [HostPerson(personId: "maya", name: "Maya", agents: ["ada": .guest], joined: true),
-         HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member, "remy": .guest], joined: true, revoked: paused),
-         HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
+        var people = [HostPerson(personId: "maya", name: "Maya", agents: ["ada": .guest], joined: true),
+                      HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member, "remy": .guest], joined: true, revoked: paused),
+                      HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
+        // The people-share shots: Ben is a contact (the chat's `ben`) who has Ada at Can ask and Remy at Can work.
+        if DemoScreens.isPeopleShare || DemoScreens.name == "people-share-person" {
+            people.append(HostPerson(personId: "ben", name: "Ben", agents: ["ada": .guest, "remy": .member], joined: true, userId: "ben"))
+        }
+        return people
     }
     func invites() async throws -> [HostInvite] {
         let soon = Int64((Date().timeIntervalSince1970 + 20 * 3600) * 1000)
