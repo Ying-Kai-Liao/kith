@@ -29,10 +29,12 @@ struct ShareAgentSheet: View {
         _created = State(initialValue: created)
     }
 
-    /// The people the owner added, who can be shared with by a card.
+    /// Everyone the owner has a live contact with, whoever added whom, and the people the owner removed (shown as Removed).
     private var contacts: [Contact] {
-        (chats?.contacts ?? []).filter { $0.live && $0.role == .inviter }.sorted { PersonChatNames.display($0) < PersonChatNames.display($1) }
+        (chats?.contacts ?? []).filter { $0.live || $0.endedBy == .me }.sorted { PersonChatNames.display($0) < PersonChatNames.display($1) }
     }
+
+    private func removed(_ contact: Contact) -> Bool { !contact.live }
 
     private func has(_ contact: Contact) -> Bool {
         service.store.people.first { $0.userId == contact.other.userId }?.agents[agent] != nil
@@ -83,10 +85,16 @@ struct ShareAgentSheet: View {
         }
         .overlay(alignment: .bottom) {
             if let contact = contacts.first(where: { $0.contactId == picked }) {
-                Button { share(with: contact) } label: {
-                    Text("Share with \(PersonChatNames.display(contact))").frame(maxWidth: .infinity, minHeight: 28)
+                VStack(spacing: 8) {
+                    if removed(contact) {
+                        Text("You removed \(PersonChatNames.display(contact)).").kithText(.body).foregroundStyle(Palette.secondary)
+                    }
+                    Button { share(with: contact) } label: {
+                        Text(removed(contact) ? "Add \(PersonChatNames.display(contact)) back" : "Share with \(PersonChatNames.display(contact))")
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(.primary)
                 }
-                .buttonStyle(.primary)
                 .padding(.horizontal, KithSpacing.gutter).padding(.bottom, 12).padding(.top, 8)
                 .background(Palette.background.opacity(0.94))
             }
@@ -98,9 +106,9 @@ struct ShareAgentSheet: View {
             VStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.ink)
                     .frame(width: 52, height: 52).background(Palette.panel, in: Circle())
-                Text("Someone new").kithText(.secondary).foregroundStyle(Palette.ink).lineLimit(1)
+                Text("Someone new").kithText(.secondary).foregroundStyle(Palette.ink).lineLimit(1).fixedSize()
             }
-            .frame(width: 70)
+            .frame(minWidth: 80)
         }
         .buttonStyle(.plain)
         .disabled(making || store.client == nil)
@@ -121,9 +129,13 @@ struct ShareAgentSheet: View {
                         }
                     }
                 Text(who).kithText(.secondary).foregroundStyle(Palette.ink).lineLimit(1)
-                if had { Text("Has it").font(.system(size: 10.5)).foregroundStyle(Palette.muted) }
+                if removed(contact) {
+                    Text("Removed").font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                } else if had {
+                    Text("Has it").font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                }
             }
-            .frame(width: 70)
+            .frame(width: 80)
             .opacity(had && !on ? 0.5 : 1)
         }
         .buttonStyle(.plain)
@@ -138,7 +150,7 @@ struct ShareAgentSheet: View {
                     if index > 0 { Divider() }
                     Button { if !holder.share.everyone { changing = holder.person } } label: {
                         HStack(spacing: 10) {
-                            SkyPatch(id: holder.person.id, size: 30)
+                            PersonFace(name: holder.person.name, id: holder.person.id, size: 30)
                             Text(holder.person.name).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                             Spacer()
                             Text(holder.share.level?.title ?? "").kithText(.secondary).foregroundStyle(Palette.secondary)
@@ -159,8 +171,11 @@ struct ShareAgentSheet: View {
         let rows = [ShareOutboxRow.Agent(agent: agent, name: name, level: level)]
         let id = contact.contactId
         let host = store.client
-        Task { _ = await chats.share(rows, with: id, host: host) }
-        dismiss()
+        Task {
+            // A removed person is added back first; the same share then goes with its own request id.
+            _ = contact.live ? await chats.share(rows, with: id, host: host) : await chats.addBack(rows, with: id, host: host)
+            if !chats.outbox(id).contains(where: \.removedByYou) { dismiss() }
+        }
     }
 
     /// Someone new: one link that adds the owner and shares the agent at Can ask. No name, note, address or rooms.
@@ -177,7 +192,7 @@ struct ShareAgentSheet: View {
     }
 }
 
-/// The link for someone who isn't on Kith yet: a QR of the same string, the link, share and copy.
+/// The link for someone who isn't on Kith yet: a QR of the same string, share and copy.
 struct SomeoneNewView: View {
     let invite: CreatedInvite
     let agent: String
@@ -187,22 +202,27 @@ struct SomeoneNewView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            HStack {
-                Button(action: back) {
-                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
-                        .frame(width: 44, height: 44)
+            ZStack {
+                Text("Someone new").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                HStack {
+                    Button(action: back) {
+                        Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(Text("Back"))
+                    Spacer()
                 }
-                .accessibilityLabel(Text("Back"))
-                Spacer()
             }
-            PersonChatAgentFace(agent: agent, name: name, size: 64)
+            HStack(spacing: -10) {
+                SkyPatch(id: "kai", size: 54, isYou: true)
+                PersonChatAgentFace(agent: agent, name: name, size: 66)
+            }
             Text("Send \(name) to someone new").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
-            Text("They get \(name) and a chat with you. Works once, for 7 days.").kithText(.secondary).foregroundStyle(Palette.secondary)
+            Text("The link adds you and shares \(name). Works once, for 7 days.").kithText(.secondary).foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center)
             QRCodeImage(invite.link).frame(width: 190, height: 190).padding(10)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Text(invite.link).font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.secondary)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            Text("Or scan it here with the phone's Camera").kithText(.secondary).foregroundStyle(Palette.muted)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 ShareLink(item: invite.link) {

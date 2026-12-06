@@ -145,6 +145,7 @@ private struct DebugHooks: ViewModifier {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil)
+                    .personChats(app.personChats)
             }
         }
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
@@ -175,6 +176,7 @@ private struct DebugHooks: ViewModifier {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 if screen == "people-share-person" {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
+                        .personChats(app.personChats)
                 } else {
                     DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
                 }
@@ -290,9 +292,9 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused", "people-share-person": personScreen = screen
-                case "people-share-sheet", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
+                case "people-share-sheet", "people-share-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
-                    if screen == "people-share-sheet" {
+                    if screen == "people-share-sheet" || screen == "people-share-removed" {
                         try? await Task.sleep(for: .seconds(1))
                         peopleShareSheet = true
                     }

@@ -128,18 +128,20 @@ public struct ShareCardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(agent.name).kithText(.body).fontWeight(.semibold).foregroundStyle(stopped ? Palette.muted : Palette.ink)
-                        ShareLevelTag(level: agent.level, faded: stopped)
+                        if !stopped { ShareLevelTag(level: agent.level) }
                     }
                     if stopped {
                         Text("\(ownerName) stopped sharing \(agent.name)").kithText(.secondary).foregroundStyle(Palette.muted)
-                    } else if let line = agent.line, !line.isEmpty {
-                        Text(line).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                     } else {
+                        if let line = agent.line, !line.isEmpty {
+                            Text(line).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                        }
                         Text(ShareWords.levelMeaning(agent.level, owner: ownerName))
                             .kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
+            if !stopped {
             Button { open(agent.agent) } label: {
                 Text(agents.count == 1 ? "Open \(agent.name)" : "Open").kithText(.body).fontWeight(.semibold)
                     .foregroundStyle(stopped ? Palette.muted : Palette.background)
@@ -147,8 +149,8 @@ public struct ShareCardView: View {
                     .background(stopped ? Palette.panel : Palette.ink, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(stopped)
-            .accessibilityLabel(Text(stopped ? "\(agent.name), stopped" : "Open \(agent.name)"))
+            .accessibilityLabel(Text("Open \(agent.name)"))
+            }
         }
     }
 
@@ -165,10 +167,15 @@ public struct ShareCardView: View {
 public struct ShareOutboxCardView: View {
     let row: ShareOutboxRow
     let sending: Bool
+    /// The other person's name and the way to add them back, for a share the Mac refused because this account removed them.
+    var name = ""
+    var addBack: (() -> Void)?
 
-    public init(row: ShareOutboxRow, sending: Bool) {
+    public init(row: ShareOutboxRow, sending: Bool, name: String = "", addBack: (() -> Void)? = nil) {
         self.row = row
         self.sending = sending
+        self.name = name
+        self.addBack = addBack
     }
 
     public var body: some View {
@@ -188,7 +195,19 @@ public struct ShareOutboxCardView: View {
             .background(Palette.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             .frame(maxWidth: 290, alignment: .trailing)
-            Text(sending ? "Sending…" : "Sends when your Mac is on").kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
+            if row.removedByYou {
+                Text("Not sent · You removed \(name)").kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
+                if let addBack {
+                    Button(action: addBack) {
+                        Text("Add \(name) back").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 12).frame(minHeight: 32)
+                            .background(Palette.panel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Text(sending ? "Sending…" : "Sends when your Mac is on").kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)

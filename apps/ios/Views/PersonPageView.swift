@@ -46,7 +46,10 @@ struct PersonPageView: View {
             if let contact, !contact.live {
                 removedCard(contact)
             } else {
-                if let person, !person.agents.isEmpty { canUse(person) }
+                if let person, !person.agents.isEmpty {
+                    canUse(person)
+                    limits(person)
+                }
                 removeSection
             }
         }
@@ -74,7 +77,7 @@ struct PersonPageView: View {
             [DialogAction("Remove", destructive: true) { run { await remove() } }]
         }
         .kithDialog("Add \(displayName) back?", isPresented: bound(.undo),
-                    message: "\(displayName) gets back what they had, and you can message each other again.") {
+                    message: "\(displayName) gets back the same agents, and you can message each other again.") {
             [DialogAction("Add Back") { run { if let contact { _ = await chats?.undo(contact.contactId) }; await people.load() } }]
         }
     }
@@ -131,8 +134,10 @@ struct PersonPageView: View {
     /// "Added 6 Dec", "Added today".
     private func addedLine(_ contact: Contact) -> String? {
         guard let at = chats?.addedAt(contact.contactId) else { return nil }
-        let label = PersonChatTime.dayLabel(for: at)
-        return label == "Today" || label == "Yesterday" ? "Added \(label.lowercased())" : "Added \(label)"
+        let f = DateFormatter()
+        f.locale = PersonChatTime.appLocale
+        f.dateFormat = "d MMM"
+        return "Added \(f.string(from: Date(timeIntervalSince1970: Double(at) / 1000)))"
     }
 
     private func header(contact: Contact?) -> some View {
@@ -183,6 +188,15 @@ struct PersonPageView: View {
         }
     }
 
+    /// One monthly limit per shared agent: the owner's only spend control.
+    private func limits(_ person: HostPerson) -> some View {
+        PageSection("Monthly limit") {
+            ForEach(person.agents.keys.sorted(), id: \.self) { agent in
+                PersonLimitRow(store: store, agent: agent, name: agentName(agent), person: person)
+            }
+        }
+    }
+
     /// Today's `setPersonAccess`: nil stops sharing the agent.
     private func setRole(_ role: InviteRole?, of agent: String) {
         guard let person else { return }
@@ -194,15 +208,30 @@ struct PersonPageView: View {
     private var removeSection: some View {
         // A removal through the cloud doesn't need the Mac; the old host path does.
         let blocked = contact == nil ? disabled : working
-        return CardSection {
-            Button { confirm = .remove } label: {
-                Label("Remove \(displayName)", systemImage: "person.badge.minus")
-                    .foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(blocked)
+        return Button { confirm = .remove } label: {
+            Text("Remove \(displayName)").font(.body.weight(.semibold)).foregroundStyle(Palette.danger)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(blocked)
+    }
+}
+
+/// One agent's monthly limit for this person, in the settings look.
+private struct PersonLimitRow: View {
+    let person: HostPerson
+    @State private var spend: PeopleSpend
+    let name: String
+
+    init(store: BotStore, agent: String, name: String, person: HostPerson) {
+        self.person = person
+        self.name = name
+        _spend = State(initialValue: PeopleSpend(store: store, agent: agent))
+    }
+
+    var body: some View {
+        PersonAgentLimit(spend: spend, personId: person.personId, name: "\(name) for \(person.name)")
+            .task { await spend.load() }
     }
 }

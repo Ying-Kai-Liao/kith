@@ -133,8 +133,15 @@ extension DemoScreens {
         func contact(_ id: String, _ name: String, email: String? = nil) -> Contact {
             Contact(contactId: id, other: ContactPerson(userId: id, name: name, email: email), role: receiver ? .invitee : .inviter, epoch: 1, base: 0, live: true)
         }
-        let contacts = receiver ? [contact(id, "Kai")]
+        var contacts = receiver ? [contact(id, "Kai")]
             : [contact(id, "Ben", email: "ben.r@icloud.com"), contact("jasmine", "Jasmine"), contact("maya", "Maya")]
+        if name == "people-share-removed" {
+            // Kai removed Ben: the sheet says so and offers Add back.
+            contacts[0].live = false
+            contacts[0].endedBy = .me
+            contacts[0].mayUndo = true
+            contacts[0].endedAt = now - 60_000
+        }
         let designer = HostContract.ShareEventAgent(agent: "designer", name: "Designer", level: .ask, line: "Layouts, colours and type")
         var state = PersonChatState()
         state.lastEpoch = 1
@@ -160,7 +167,9 @@ extension DemoScreens {
             state.outbox = [ShareOutboxRow(requestId: "demo", contactId: id, userId: id, agents: [.init(agent: "designer", name: "Designer", level: .ask)],
                                            at: now - 5_000)]
         default:
-            state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: now - 5_000, epoch: 1)]
+            // The person page reads "Added 6 Dec"; the other shots just added Ben.
+            let added = name == "people-share-person" ? Int64(1_796_551_200_000) : now - 5_000
+            state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: added, epoch: 1)]
         }
         var snapshot = PersonChatSnapshot()
         snapshot.contacts[id] = state

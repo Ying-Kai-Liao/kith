@@ -56,6 +56,8 @@ private final class Disk: PersonChatDisk, @unchecked Sendable {
 /// A host that is down until `up`, and answers a share with the card its request id makes.
 private final class Mac: PersonChatHost, @unchecked Sendable {
     var up = false
+    /// Answers every share with this refusal.
+    var refuse: Error?
     var calls: [(agents: [HostContract.ShareAgentItem], requestId: String)] = []
     func send(contactId: String, text: String, msgId: String) async throws {}
     func agents(contactId: String) async throws -> [HostContract.PersonChatAgent] { [] }
@@ -63,6 +65,7 @@ private final class Mac: PersonChatHost, @unchecked Sendable {
     func remove(contactId: String, agent: String) async throws -> [HostContract.PersonChatAgent] { [] }
     func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult {
         calls.append((agents, requestId))
+        if let refuse { throw refuse }
         if !up { throw URLError(.notConnectedToInternet) }
         return HostContract.ShareAgentResult(personId: "p1", card: "sc_" + requestId.prefix(22), sent: true)
     }
@@ -72,7 +75,8 @@ private let owner = "user_kai"
 private let other = "user_ben"
 private let mac = DirectoryComputer(userId: owner, computerId: "cmp_1", signKey: "key_mac", boxKey: "b")
 private let phone = DirectoryDevice(userId: owner, key: "key_phone", boxKey: "b", boxSig: "s", platform: "ios", name: "iPhone", addedAt: 1)
-private let directory = ContactDirectory(devices: [phone], computers: [mac])
+private let mac2 = DirectoryComputer(userId: owner, computerId: "cmp_2", signKey: "key_mac2", boxKey: "b")
+private let directory = ContactDirectory(devices: [phone], computers: [mac, mac2])
 
 /// The chat on the owner's phone (`ownerSide`) or on the other account's.
 private func contact(ownerSide: Bool) -> Contact {
@@ -297,4 +301,42 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(ShareWords.names(["Designer"]) == "Designer")
     #expect(ShareWords.names(["Designer", "Video"]) == "Designer and Video")
     #expect(ShareWords.names(["Designer", "Video", "Coder"]) == "Designer, Video and Coder")
+}
+
+@Test @MainActor func aCardNamingOneComputerSentByAnotherIsOnlyText() async {
+    // The card names cmp_1, but cmp_2 of the same account sealed it.
+    let (store, cloud) = make(ownerSide: false, bodies: ["a": body(.agentShared, agents: [ask], token: "tok")])
+    await store.loadContacts()
+    cloud.inbox = [row("a", from: owner, key: "key_mac2")]
+    await store.collect()
+    #expect(items(store).map(\.kind) == [.theirs])
+    // A later stop from the other computer doesn't stop the card the right one made.
+    let (second, secondCloud) = make(ownerSide: false, bodies: ["a": body(.agentShared, agents: [ask]), "s": body(.shareStopped, agents: [ask])])
+    await second.loadContacts()
+    secondCloud.inbox = [row("a", from: owner, key: "key_mac", at: 1_000), row("s", from: owner, key: "key_mac2", at: 2_000)]
+    await second.collect()
+    #expect(items(second).first?.share?.isStopped("designer") == false)
+}
+
+@Test @MainActor func aRefusalForARemovedPersonKeepsTheRowUntilAddBackAndResendsTheSameId() async {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let macHost = Mac()
+    macHost.refuse = HostError.http(409, "You removed Ben")
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    await store.share(agents, with: "ct_1", host: macHost)
+    #expect(store.outbox("ct_1").first?.removedByYou == true)
+    #expect(store.error == nil)
+    #expect(items(store).isEmpty)
+    // A reconnect doesn't try a refused row again.
+    store.shareHost = { _ in macHost }
+    await store.flushShareOutbox()
+    #expect(macHost.calls.count == 1)
+    // Added back: the same request id goes again, and the row clears.
+    let id = store.outbox("ct_1")[0].requestId
+    macHost.refuse = nil
+    macHost.up = true
+    #expect(await store.addBack(agents, with: "ct_1", host: macHost))
+    #expect(macHost.calls.map(\.requestId) == [id, id])
+    #expect(store.outbox("ct_1").isEmpty)
 }
