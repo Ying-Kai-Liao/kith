@@ -53,3 +53,13 @@ private let options = #""options":[{"optionId":"a","name":"Allow","kind":"allow_
     #expect(ContextLine.fraction(150) == 1)
     #expect(ContextLine.fraction(25) == 0.25)
 }
+
+@Test func anEscapeReasonSwapsTheAgentIdForItsDisplayName() {
+    let title = "video asks for your Music folder for Ben's reel"
+    #expect(GuestPrompt.escapeReason(title: title, agentId: "video", agentName: "Video") == "Video asks for your Music folder for Ben's reel")
+    // No display name or a title that doesn't lead with the id: the title as it came, first letter up.
+    #expect(GuestPrompt.escapeReason(title: title, agentId: "video", agentName: nil) == "Video asks for your Music folder for Ben's reel")
+    #expect(GuestPrompt.escapeReason(title: "ask for music", agentId: "video", agentName: "Video") == "Ask for music")
+    // An id that only starts the first word is not the agent.
+    #expect(GuestPrompt.escapeReason(title: "videos asks", agentId: "video", agentName: "Video") == "Videos asks")
+}
