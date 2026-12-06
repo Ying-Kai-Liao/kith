@@ -575,6 +575,7 @@ fn sync_after(env: &Env, role: &Role) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let _ = c.spawn();
 }

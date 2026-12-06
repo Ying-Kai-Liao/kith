@@ -16,7 +16,8 @@
 //!
 //! Undo is an edit like any other: it puts back exactly what one applied edit changed, refused if those paths changed since.
 
-#[cfg(test)]
+// Unix only, as the `self-edit` and `self-sync` modules are (lib.rs MODULES): Windows does not serve `kith self`.
+#[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod tests;
 
@@ -369,7 +370,7 @@ impl Role {
 
     /// Writes `state` at `path` under `root` (a blob's bytes and mode, or no file), through a temporary file and a rename.
     fn put(&self, root: &Path, path: &str, state: &State) -> Res<()> {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         tests::ON_PUT.with_borrow_mut(|f| f.as_mut().map_or(Ok(()), |f| f(path, state)))?;
         let dest = root.join(path);
         let Some(blob) = state else {
