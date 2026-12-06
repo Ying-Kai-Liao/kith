@@ -43,11 +43,13 @@ public enum DemoScreens {
     public static let botGuestChatId = "personal"
     public static let botGuestRoot = "bg-root"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
-    public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : "coder" }
+    public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : isTask ? "video" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || isComputers }
+    /// The Computers page demo and its scrolled variant.
+    public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
@@ -138,7 +140,7 @@ extension AccountStore {
         accounts.setActive(false)
         if DemoScreens.showsProblems {
             accounts.store(for: air.id)?.connection = .computerOffline(lastSeen: Date().addingTimeInterval(-3 * 3600))
-            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed on the Mac.")
+            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed.")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -177,6 +179,8 @@ extension AccountStore {
             """.utf8)) { store.usage = usage }
         if DemoTopics.seeds(DemoScreens.name) {
             DemoTopics.seed(store, now: now)
+        } else if DemoScreens.isTask {
+            seedTaskChat(store, now: now, asked: false)
         } else {
             seedChat(store, now: now)
         }
@@ -226,22 +230,6 @@ extension AccountStore {
         store.entries[id] = list
         // A real host would say there is nothing earlier; without this the chat shows its "load earlier" spinner for good.
         store.historyComplete.insert(id)
-    }
-
-    /// An invitee's run asking past its folders (host `cards/access.rs` entry_view): the owner's card with the host's
-    /// option names (`task-owner`), or the same card as the asker sees it, with "Waiting on Kai" in place of the buttons
-    /// (`task-invitee`).
-    static func escapeCard(asked: Bool) -> [String: Any] {
-        var data: [String: Any] = [
-            "title": "video asks for your Music folder for Ben's reel", "toolKind": "other", "status": "pending", "approver": "owner",
-            "agent": "video", "person": "ben", "personName": "Ben", "canAnswer": !asked,
-            "detail": "read /Users/kai/Music\n\nFor this task: every run of this conversation for 24 hours, unless you end it sooner. Always: every run of video for this person, until you take it away.",
-            "options": [["optionId": "task", "name": "For this task", "kind": "allow_once"],
-                        ["optionId": "always", "name": "Always for Ben", "kind": "allow_always"],
-                        ["optionId": "deny", "name": "Not now", "kind": "reject_once"]],
-        ]
-        if asked { data["waitingLine"] = "Waiting on Kai \u{00B7} Music folder" }
-        return data
     }
 
     /// Ada's question waits on every screen, so her row badge shows; the `board` demo adds the rest of the Board.
@@ -416,9 +404,7 @@ extension AccountStore {
                                                             "diffs": [["path": "kith-sessions.py", "added": 6, "removed": 2, "isNew": false, "startLine": 1, "patch": "+skip"]]]),
                 entry("tool", root: open.id, ago: 5, data: ["toolKind": "execute", "title": "swift test", "status": "completed", "output": "42 tests passed"]),
                 reply(open, ago: 3, DemoScreens.name == "mermaid" ? mermaidReply : "One fix in two files. Want me to run the host tests too?"),
-                DemoScreens.name == "task-owner" || DemoScreens.name == "task-invitee"
-                    ? entry("permission", root: open.id, ago: 2, data: Self.escapeCard(asked: DemoScreens.name == "task-invitee"))
-                    : entry("permission", root: open.id, ago: 2, data: [
+                entry("permission", root: open.id, ago: 2, data: [
                     "title": "cargo test -p kith-host", "toolKind": "execute", "status": "pending", "cwd": "/Users/kai/kith",
                     "options": DemoScreens.name?.hasPrefix("chatbugs") == true
                         ? [["optionId": "o1", "name": "Allow once", "kind": "allow_once"],

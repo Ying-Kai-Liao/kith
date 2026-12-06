@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889"
+    public static let sha256 = "87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -114,6 +114,41 @@ public enum ContactEndedBy: String, Codable, Hashable, Sendable {
     /// A value this version doesn't know is `.system`.
     public init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .system
+    }
+}
+
+/// How a contact was made: invite (an /i/ invite accepted), scan (the adder scanned the code's QR) or link (the adder opened the code's link). A Contact row from before codes has no via: read it as invite. One this version doesn't know reads as invite, the one that implies nothing new.
+public enum ContactVia: String, Codable, Hashable, Sendable {
+    case invite
+    case scan
+    case link
+
+    /// A value this version doesn't know is `.invite`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .invite
+    }
+}
+
+/// What the adder says of how they got the code, in the add body: scan (in person: adds both sides at once) or link (the adder confirmed a pasted or opened link). It only picks the words of the other side's notice; the cloud can't tell them apart. One this version doesn't know reads as link (the one that asks first).
+public enum ContactAddVia: String, Codable, Hashable, Sendable {
+    case scan
+    case link
+
+    /// A value this version doesn't know is `.link`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .link
+    }
+}
+
+/// On a computer's HostContact: who ended the pair's contact, as the computer's owner sees it: owner (the owner's own account), other (the other account) or system (an account was deleted). Null while live. Undo is the owner's only when the ender is owner. A value this version doesn't know reads as other, so an app never offers an Undo the owner can't do.
+public enum ContactEnder: String, Codable, Hashable, Sendable {
+    case owner
+    case other
+    case system
+
+    /// A value this version doesn't know is `.other`.
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
     }
 }
 
@@ -567,12 +602,14 @@ public struct Membership: Codable, Hashable, Sendable {
     public var userId: String
     public var inviteId: String
     public var email: String?
+    public var name: String?
 
-    public init(membershipId: String, userId: String, inviteId: String, email: String? = nil) {
+    public init(membershipId: String, userId: String, inviteId: String, email: String? = nil, name: String? = nil) {
         self.membershipId = membershipId
         self.userId = userId
         self.inviteId = inviteId
         self.email = email
+        self.name = name
     }
 }
 
@@ -620,7 +657,7 @@ public struct HostState: Codable, Hashable, Sendable {
     }
 }
 
-/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
+/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner made the contact (invited or added the other account) and absent from a cloud that predates it: a host then takes it as true; it stays for old hosts, which only end a contact they made. ender says who ended it (null while live; absent from a cloud that predates codes, a host then reads it from endedBy). base is the contact's fresh start: a re-live after an end raises it, and a person made at an older base is forgotten whole. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
 public struct HostContact: Codable, Hashable, Sendable {
     public var userId: String
     public var contactId: String
@@ -629,10 +666,11 @@ public struct HostContact: Codable, Hashable, Sendable {
     public var live: Bool
     public var pgen: Int64?
     public var endedBy: String?
+    public var ender: ContactEnder?
     public var mine: Bool?
     public var directory: ContactDirectory?
 
-    public init(userId: String, contactId: String, epoch: Int64, base: Int64, live: Bool, pgen: Int64? = nil, endedBy: String? = nil, mine: Bool? = nil, directory: ContactDirectory? = nil) {
+    public init(userId: String, contactId: String, epoch: Int64, base: Int64, live: Bool, pgen: Int64? = nil, endedBy: String? = nil, ender: ContactEnder? = nil, mine: Bool? = nil, directory: ContactDirectory? = nil) {
         self.userId = userId
         self.contactId = contactId
         self.epoch = epoch
@@ -640,6 +678,7 @@ public struct HostContact: Codable, Hashable, Sendable {
         self.live = live
         self.pgen = pgen
         self.endedBy = endedBy
+        self.ender = ender
         self.mine = mine
         self.directory = directory
     }
@@ -782,20 +821,24 @@ public struct Decided: Codable, Hashable, Sendable {
     }
 }
 
-/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. forUser (optional) binds the invite to one account, madeBase (optional) to that pair's contact base when it was made: acceptInvite then refuses another account (inviteBound), an ended contact (contactEnded) and a contact whose base has moved on (inviteStale). An invite with neither is a bearer invite, as before. Bound invites may last longer than unbound ones (the cloud's cap). Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
 public struct CreateInvite: Codable, Hashable, Sendable {
     public var inviteId: String
     public var tokenHash: String
     public var expiresAt: Int64
     public var preview: InviteSealed?
     public var addrHash: String?
+    public var forUser: String?
+    public var madeBase: Int64?
 
-    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil, addrHash: String? = nil) {
+    public init(inviteId: String, tokenHash: String, expiresAt: Int64, preview: InviteSealed? = nil, addrHash: String? = nil, forUser: String? = nil, madeBase: Int64? = nil) {
         self.inviteId = inviteId
         self.tokenHash = tokenHash
         self.expiresAt = expiresAt
         self.preview = preview
         self.addrHash = addrHash
+        self.forUser = forUser
+        self.madeBase = madeBase
     }
 }
 
@@ -959,8 +1002,11 @@ public struct Contact: Codable, Hashable, Sendable {
     public var endedBy: ContactEndedBy?
     public var endedAt: Int64?
     public var directory: ContactDirectory?
+    public var via: ContactVia?
+    public var enderUserId: String?
+    public var mayUndo: Bool?
 
-    public init(contactId: String, other: ContactPerson, role: ContactRole, epoch: Int64, base: Int64, live: Bool, paused: Bool? = nil, endedBy: ContactEndedBy? = nil, endedAt: Int64? = nil, directory: ContactDirectory? = nil) {
+    public init(contactId: String, other: ContactPerson, role: ContactRole, epoch: Int64, base: Int64, live: Bool, paused: Bool? = nil, endedBy: ContactEndedBy? = nil, endedAt: Int64? = nil, directory: ContactDirectory? = nil, via: ContactVia? = nil, enderUserId: String? = nil, mayUndo: Bool? = nil) {
         self.contactId = contactId
         self.other = other
         self.role = role
@@ -971,6 +1017,44 @@ public struct Contact: Codable, Hashable, Sendable {
         self.endedBy = endedBy
         self.endedAt = endedAt
         self.directory = directory
+        self.via = via
+        self.enderUserId = enderUserId
+        self.mayUndo = mayUndo
+    }
+}
+
+/// The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing).
+public struct MyCode: Codable, Hashable, Sendable {
+    public var code: String
+    public var link: String
+
+    public init(code: String, link: String) {
+        self.code = code
+        self.link = link
+    }
+}
+
+/// Who a code belongs to, for the adder's confirm card: name and id only, never an email.
+public struct CodeOwner: Codable, Hashable, Sendable {
+    public var userId: String
+    public var name: String?
+
+    public init(userId: String, name: String? = nil) {
+        self.userId = userId
+        self.name = name
+    }
+}
+
+/// Adds the code's owner as a contact. via is the adder's say-so (scan or link). epoch is only for re-adding a pair the caller ended: it names the ended epoch the caller saw, so a late copy of an older add changes nothing; without it (or naming an older one) an ended pair stays ended. Pair none: a live contact is made (epoch 1, base 1, the adder is who made it). Pair live: nothing changes, the contact is returned. An ended pair the caller did not end, an unknown, reset or own code: one 404 notFound, so removal sticks and the answer is no oracle. A re-live is a fresh start (epoch+1, base = the new epoch) that grants nothing back.
+public struct AddContact: Codable, Hashable, Sendable {
+    public var code: String
+    public var via: ContactAddVia
+    public var epoch: Int64?
+
+    public init(code: String, via: ContactAddVia, epoch: Int64? = nil) {
+        self.code = code
+        self.via = via
+        self.epoch = epoch
     }
 }
 
@@ -1204,6 +1288,10 @@ public enum CloudPath {
     public static func hostRevokeMembership(_ membershipId: String) -> String { "v1/host/memberships/\(membershipId)/revoke" }
     public static let hostRevokePerson = "v1/host/people/revoke"
     public static let hostUnrevokePerson = "v1/host/people/unrevoke"
+    public static let getMyCode = "v1/me/code"
+    public static let resetMyCode = "v1/me/code/reset"
+    public static func lookupCode(_ code: String) -> String { "v1/codes/\(code)" }
+    public static let addContact = "v1/contacts/add"
     public static let listContacts = "v1/contacts"
     public static func sendPersonChat(_ contactId: String) -> String { "v1/contacts/\(contactId)/messages" }
     public static let pcInbox = "v1/pc/inbox"
@@ -1225,6 +1313,7 @@ public enum CloudPath {
     public static let clerkWebhook = "v1/webhooks/clerk"
     public static func routineHook(_ computerId: String, _ hookId: String) -> String { "v1/hooks/\(computerId)/\(hookId)" }
     public static func invitePage(_ computerId: String, _ inviteId: String) -> String { "i/\(computerId)/\(inviteId)" }
+    public static func contactPage(_ code: String) -> String { "p/\(code)" }
     public static let homePage = ""
     public static let downloadPage = "download"
     public static func downloadRedirect(_ key: String) -> String { "download/\(key)" }
@@ -1237,7 +1326,7 @@ public enum CloudPath {
     public static let securityPage = "security"
 }
 
-/// The code in an error answer, {error:{code,message},requestId}, and its HTTP status. unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only.
+/// The code in an error answer, {error:{code,message},requestId}, and its HTTP status. acceptInvite of an invite made for one account (CreateInvite.forUser) answers inviteBound for another account, inviteStale when the pair's contact base moved on since the invite was made, and contactEnded while the pair's contact is ended (whoever ended it). unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only.
 public enum CloudErrorCode: String, Sendable {
     case badRequest
     case badDeliveryId
@@ -1255,6 +1344,9 @@ public enum CloudErrorCode: String, Sendable {
     case removed
     case tooMany
     case inviteUsed
+    case inviteBound
+    case inviteStale
+    case contactEnded
     case paused
     case claimExpired
     case requestExpired
@@ -1291,6 +1383,9 @@ public enum CloudErrorCode: String, Sendable {
         case .removed: 409
         case .tooMany: 409
         case .inviteUsed: 409
+        case .inviteBound: 403
+        case .inviteStale: 410
+        case .contactEnded: 409
         case .paused: 409
         case .claimExpired: 410
         case .requestExpired: 410
@@ -1366,6 +1461,9 @@ extension CloudContract {
         case "DirectoryComputer": _ = try d.decode(DirectoryComputer.self, from: data)
         case "ContactDirectory": _ = try d.decode(ContactDirectory.self, from: data)
         case "Contact": _ = try d.decode(Contact.self, from: data)
+        case "MyCode": _ = try d.decode(MyCode.self, from: data)
+        case "CodeOwner": _ = try d.decode(CodeOwner.self, from: data)
+        case "AddContact": _ = try d.decode(AddContact.self, from: data)
         case "ContactList": _ = try d.decode(ContactList.self, from: data)
         case "PcRecipient": _ = try d.decode(PcRecipient.self, from: data)
         case "PcSend": _ = try d.decode(PcSend.self, from: data)

@@ -150,11 +150,9 @@ private struct DebugHooks: ViewModifier {
             if inviteeJoinScreen == "invitee-wait" {
                 InviteWaitView(owner: "Kai", code: "482913", items: DemoScreens.inviteeDemoItems).padding(24).frame(maxHeight: .infinity, alignment: .top)
                     .background(Palette.background)
-                    .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
             } else {
                 InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
                     .environment(app.account)
-                    .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invitation") }
             }
         }
         .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
@@ -234,14 +232,14 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": app.showSettings = true
-                case "computers", "account", "account-devices": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices": app.showComputers = true
                 case "problem": app.showSettings = true
                 case "widgets":
                     // The page is pushed inside the Settings sheet, so wait for the sheet and its stack to be up.
                     app.showSettings = true
                     try? await Task.sleep(for: .seconds(1.5))
                     app.openWidgets = true
-                case "chat", "asks-chat", "task-owner", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
+                case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
                     }

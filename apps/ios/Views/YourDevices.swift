@@ -2,13 +2,29 @@ import KithKit
 import KithUI
 import SwiftUI
 
-/// Account › Your devices: every computer this iPhone can use or ask for (paired here and in the account,
-/// merged by computer ID), then the way to add one. It owns the computer page, the quick actions' destinations
-/// and the forget, revoke and remove-copy dialogs, so the screen around it only lays it out.
+/// What the Computers page counts under its title.
+struct ComputerCounts: Equatable {
+    var macs = 0
+    var phones = 0
+
+    /// "2 Macs · 3 phones and browsers"; a part with none is left out.
+    var line: String {
+        var parts: [String] = []
+        if macs > 0 { parts.append(macs == 1 ? "1 Mac" : "\(macs) Macs") }
+        if phones > 0 { parts.append(phones == 1 ? "1 phone or browser" : "\(phones) phones and browsers") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Computers › Macs, and Phones and browsers: every computer this iPhone can use or ask for (paired here and in the
+/// account, merged by computer ID), the way to add one, and the devices signed in to the account. It owns the
+/// computer page, the quick actions' destinations and the forget, revoke and remove-copy dialogs.
 struct YourDevicesSection: View {
+    /// Whether the account is signed in; local pairing shows only Macs.
+    let signedIn: Bool
+    @Binding var counts: ComputerCounts
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
-    @Environment(AccountSession.self) private var account
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var pairing = false
@@ -17,47 +33,55 @@ struct YourDevicesSection: View {
     @State private var access: AccessTarget?
     @State private var confirmRemoveCopy: CloudComputer?
     @State private var newChat: VoiceTarget?
+    @State private var coloring: ComputerID?
     /// The computer whose page is pushed (computer ID), and the one whose Voice chat page is.
     @State private var computerPage: ComputerID?
     @State private var voicePage: ComputerID?
+    @State private var devices: [CloudDevice] = []
 
     var body: some View {
         let selection = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers)
-        CardSection("Your devices", footer: account.isSignedIn
-                    ? "Computers in your account need your OK on the computer before this iPhone can use them."
-                    : "Each bot runs on its own computer. Sign in to see the computers in your account.") {
-            ForEach(accounts.computers) { computer in
-                if let store = accounts.store(for: computer.id), accounts.role(for: computer.id) == .member {
-                    let shown = Binding(get: { selection.shown.contains(computer.id) },
-                                        set: { _ in withAnimation(Motion.layout) { hiddenComputers = selection.toggling(computer.id) } })
-                    MemberComputerRow(store: store, shown: shown, newChat: { newChat = VoiceTarget(store: store) }, remove: { confirmForget = computer })
-                } else if let store = accounts.store(for: computer.id) {
-                    ComputerRow(store: store, hidden: !selection.shown.contains(computer.id), open: { computerPage = computer.id },
-                                openScreen: { openScreen(store) },
-                                openMarketplace: { closeSheets { app.marketplace = store.computer.id } },
-                                openVoice: { voicePage = computer.id },
-                                revoke: cloudComputer(computer.id).flatMap { c in c.access == .granted ? { confirmRevoke = c } : nil },
-                                remove: { confirmForget = computer })
+        VStack(alignment: .leading, spacing: 28) {
+            PageSection("Macs") {
+                PageGrid {
+                    ForEach(accounts.computers) { computer in
+                        if let store = accounts.store(for: computer.id) {
+                            ComputerRow(store: store, hidden: !selection.shown.contains(computer.id),
+                                        open: accounts.role(for: computer.id) == .member ? nil : { computerPage = computer.id },
+                                        menu: { menu(store, computer: computer, shown: selection.shown.contains(computer.id)) })
+                        }
+                    }
+                    ForEach(accountOnly) { computer in
+                        if accounts.isOlderCopy(computer) {
+                            PageRow(title: computer.name, subtitle: olderCopyLine(computer), trailing: .pill("Remove", action: {}),
+                                    open: { confirmRemoveCopy = computer }) { TileIcon(systemName: "display").opacity(0.5) }
+                        } else {
+                            let ticket = accounts.pendingAccess[computer.computerId]
+                            PageRow(title: computer.name, subtitle: accountLine(computer, ticket: ticket),
+                                    trailing: ticket != nil ? .pill("Code", action: {}) : computer.access == .granted ? .pill("Revoke", action: {}) : .pill("Ask", action: {}),
+                                    open: { if ticket == nil, computer.access == .granted { confirmRevoke = computer } else { access = AccessTarget(computer: computer) } }) {
+                                TileIcon(systemName: "display").opacity(0.5)
+                            }
+                        }
+                    }
+                    PageRow(title: "Add a computer", subtitle: signedIn ? "Scan or paste a link" : "Scan its code", open: { pairing = true }) {
+                        TileIcon(systemName: "plus")
+                    }
                 }
             }
-            ForEach(accountOnly) { computer in
-                if accounts.isOlderCopy(computer) {
-                    OlderCopyRow(computer: computer) { confirmRemoveCopy = computer }
-                } else {
-                    AccountComputerRow(computer: computer, ticket: accounts.pendingAccess[computer.computerId],
-                                       ask: { access = AccessTarget(computer: computer) },
-                                       revoke: { confirmRevoke = computer })
+            if signedIn, !devices.isEmpty {
+                PageSection("Phones and browsers") {
+                    PageGrid {
+                        ForEach(devices, id: \.deviceId) { device in
+                            PageRow(title: device.name, subtitle: deviceLine(device)) { TileIcon(systemName: Self.icon(device)) }
+                        }
+                    }
                 }
             }
-            Button { pairing = true } label: {
-                Label(account.isSignedIn ? "Add a Mac" : "Scan a Mac's code",
-                      systemImage: account.isSignedIn ? "plus" : "qrcode.viewfinder")
-                    .foregroundStyle(Palette.accent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
+        .task(id: signedIn) { await loadDevices() }
+        .onChange(of: macCount, initial: true) { _, _ in counts = ComputerCounts(macs: macCount, phones: signedIn ? devices.count : 0) }
+        .onChange(of: devices.count) { _, n in counts = ComputerCounts(macs: macCount, phones: signedIn ? n : 0) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
         .navigationDestination(item: $voicePage) { id in
             if let store = accounts.store(for: id) { VoiceChatSettingsView(pushed: true).environment(store) }
@@ -66,6 +90,20 @@ struct YourDevicesSection: View {
         .kithSheet(item: $newChat) { target in NewChatSheet(store: target.store).environment(accounts) }
         .kithSheet(item: $access) { target in
             AccessRequestView(computer: target.computer, pending: accounts.pendingAccess[target.id] != nil)
+        }
+        .kithOverlay(isPresented: Binding(get: { coloring != nil }, set: { if !$0 { coloring = nil } })) { close in
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea().onTapGesture(perform: close)
+                if let id = coloring, let computer = accounts.computers.first(where: { $0.id == id }) {
+                    SwatchPanel(selected: computer.color) { color in
+                        close()
+                        accounts.setColor(id, color)
+                    }
+                    .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+                }
+            }
+            .accessibilityAddTraits(.isModal)
         }
         .kithDialog("Remove the older \(confirmRemoveCopy?.name ?? "computer")?", isPresented: Binding(
             get: { confirmRemoveCopy != nil }, set: { if !$0 { confirmRemoveCopy = nil } }
@@ -86,6 +124,90 @@ struct YourDevicesSection: View {
             [DialogAction("Revoke", destructive: true) {
                 if let c = confirmRevoke { Task { await app.revokeAccess(c.computerId) } }
             }]
+        }
+    }
+
+    private var macCount: Int { accounts.computers.count + accountOnly.count }
+
+    /// The account's devices without the revoked ones; a failing read leaves the section out rather than showing an error.
+    private func loadDevices() async {
+        #if DEBUG
+        if DemoScreens.isComputers { devices = Self.demoDevices; return }
+        #endif
+        guard signedIn, let cloud = app.cloud else { devices = []; return }
+        if let list = try? await cloud.devices() { devices = list.filter { $0.revoked != true } }
+    }
+
+    #if DEBUG
+    private static var demoDevices: [CloudDevice] {
+        // d1 reads "This iPhone · Now"; the others are days back, so light and dark shots match.
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return [
+            CloudDevice(deviceId: "d1", deviceKey: "k1", name: "iPhone", platform: "ios", lastUsedAt: now),
+            CloudDevice(deviceId: "d2", deviceKey: "k2", name: "iPad", platform: "ios", lastUsedAt: now - 86_400_000),
+            CloudDevice(deviceId: "d3", deviceKey: "k3", name: "Safari on Studio Mac", platform: "web", lastUsedAt: now - 3 * 86_400_000),
+        ]
+    }
+    #endif
+
+    private func deviceLine(_ device: CloudDevice) -> String {
+        var mine = (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
+        #if DEBUG
+        if DemoScreens.isComputers { mine = device.deviceId == "d1" }
+        #endif
+        if mine { return "This iPhone · Now" }
+        return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? "Signed in"
+    }
+
+    private static func icon(_ device: CloudDevice) -> String {
+        switch device.platform {
+        case "web": "globe"
+        case "macos": "laptopcomputer"
+        case "windows", "linux": "desktopcomputer"
+        default: "iphone"
+        }
+    }
+
+    /// The long-press actions of a Mac row; its page is the tap.
+    private func menu(_ store: BotStore, computer: Computer, shown: Bool) -> [MenuItem] {
+        let id = computer.id
+        let member = accounts.role(for: id) == .member
+        var items: [MenuItem] = []
+        let toggle = MenuItem(shown ? "Hide from Chat" : "Show in Chat", icon: shown ? "eye.slash" : "eye") {
+            withAnimation(Motion.layout) { hiddenComputers = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers).toggling(id) }
+        }
+        if member {
+            if store.connection == .online { items.append(MenuItem("New chat", icon: "square.and.pencil") { newChat = VoiceTarget(store: store) }) }
+            items.append(toggle)
+        } else {
+            items.append(MenuItem("Colour", icon: "paintpalette") { coloring = id })
+            if store.connection == .online {
+                items.append(MenuItem("Extensions", icon: "square.grid.2x2") { closeSheets { app.marketplace = id } })
+                items.append(MenuItem("Voice chat", icon: "waveform") { voicePage = id })
+                if store.screen != nil { items.append(MenuItem("Show screen", icon: "display") { closeSheets { store.screenRequest = ScreenRequest() } }) }
+            }
+            items.append(toggle)
+            if let cloud = cloudComputer(id), cloud.access == .granted {
+                items.append(MenuItem("Revoke this iPhone's access", icon: "lock.slash", destructive: true, divider: true) { confirmRevoke = cloud })
+            }
+        }
+        items.append(MenuItem("Remove", icon: "trash", destructive: true, divider: true) { confirmForget = computer })
+        return items
+    }
+
+    private func olderCopyLine(_ computer: CloudComputer) -> String {
+        let seen = computer.lastSeenAt.map { " · last seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? ""
+        return "Older copy of this computer\(seen)"
+    }
+
+    private func accountLine(_ computer: CloudComputer, ticket: AccessTicket?) -> String {
+        let online = computer.isOnline ? "Online" : "Offline"
+        if let ticket { return "Waiting for OK on the computer · \(ticket.code)" }
+        return switch computer.access {
+        case .granted: "Approved for an earlier install of Kith. Revoke it, then ask again."
+        case .pending: "\(online) · A request is waiting"
+        // none (also what a word this version doesn't know reads as) or no device: not access.
+        case .noAccess, nil: "\(online) · No access yet"
         }
     }
 
@@ -122,10 +244,6 @@ struct YourDevicesSection: View {
             open()
         }
     }
-
-    private func openScreen(_ store: BotStore) {
-        closeSheets { store.screenRequest = ScreenRequest() }
-    }
 }
 
 /// One computer's page, pushed from a device row or from a problem card's Details.
@@ -153,186 +271,44 @@ struct ComputerPageDestination: View {
     }
 }
 
-/// A computer this account joined by invite: its name and role, a way to start a chat, and nothing of the owner's.
-private struct MemberComputerRow: View {
+
+/// A Mac this iPhone can use, as a page-kit row: name, state on the second line (a problem in the warning colour).
+/// Tap opens `open` (the Mac's page); long-press shows `menu`. Reusable wherever a Mac is listed.
+struct ComputerRow: View {
     let store: BotStore
-    @Binding var shown: Bool
-    let newChat: () -> Void
-    let remove: () -> Void
+    var hidden = false
+    /// Nil for a computer joined by invite: it has no page to open.
+    var open: (() -> Void)?
+    var menu: (() -> [MenuItem])?
     @Environment(AccountStore.self) private var accounts
 
     var body: some View {
-        HStack(spacing: 12) {
-            ComputerTile(store.computer)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(store.hostName) · \(accounts.access(for: store.computer.id).title)")
-                    .font(.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(store.connection == .online ? "Online" : "Not connected")
-                    .font(.subheadline).foregroundStyle(Palette.secondary)
-            }
-            Spacer(minLength: 8)
-            if store.connection == .online { IconButton("New chat", systemImage: "square.and.pencil", action: newChat) }
-            IconButton("Remove", systemImage: "trash", action: remove)
-            ShowInCrewSwitch(name: store.hostName, isOn: $shown)
+        PageRow(title: store.hostName, subtitle: subtitle, trailing: open == nil ? .none : .chevron, warning: isWarning, open: open) {
+            TileIcon(systemName: "display")
         }
+        .contextActions { menu?() ?? [] }
+    }
+
+    private var problem: Bool {
+        ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil) != nil
+    }
+
+    /// Offline is not a fault, so it stays grey; only a Mac that cannot be reached or signed in is a warning.
+    private var isWarning: Bool {
+        guard let kind = ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil)?.kind else { return false }
+        if case .offline = kind { return false }
+        return true
+    }
+
+    /// "Online · 6 agents", or why the Mac is out of reach; a member says so, and a hidden Mac says it too.
+    private var subtitle: String {
+        var line = accounts.statusText(store)
+        if !problem, store.connection == .online {
+            let count = store.roster.count
+            line += " · \(count) agent\(count == 1 ? "" : "s")"
+        }
+        if accounts.role(for: store.computer.id) == .member { line = "\(accounts.access(for: store.computer.id).title) · " + line }
+        if hidden { line += " · Hidden" }
+        return line
     }
 }
-
-/// The switch at the end of a computer's row: whether its rooms show in Crew on this iPhone.
-struct ShowInCrewSwitch: View {
-    let name: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) { EmptyView() }
-            .toggleStyle(.kithGreen)
-            .labelsHidden()
-            .accessibilityLabel("Show \(name) in Chat")
-    }
-}
-
-/// A computer this iPhone can use: tap for its page, long-press for the quick actions. Whether it shows in
-/// Crew is switched on its page; here a hidden one just says so.
-private struct ComputerRow: View {
-    let store: BotStore
-    let hidden: Bool
-    let open: () -> Void
-    let openScreen: () -> Void
-    /// Agents, connectors and skills installed on this computer.
-    let openMarketplace: () -> Void
-    let openVoice: () -> Void
-    /// Set when this iPhone's access to the computer can be revoked.
-    let revoke: (() -> Void)?
-    let remove: () -> Void
-    @Environment(AccountStore.self) private var accounts
-    @State private var coloring = false
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                ComputerTile(store.computer)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.hostName).font(.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    subtitle
-                }
-                Spacer(minLength: 8)
-                if hidden { Text("Hidden").font(.subheadline).foregroundStyle(Palette.secondary) }
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 2)
-        .contextActions {
-            var items = [MenuItem("Colour", icon: "paintpalette") { coloring = true }]
-            if !stale { items.append(MenuItem("Route", detail: routeDetail, icon: "wifi", action: open)) }
-            if store.connection == .online {
-                items.append(MenuItem("Extensions", icon: "square.grid.2x2", action: openMarketplace))
-                items.append(MenuItem("Voice chat", icon: "waveform", action: openVoice))
-                if store.screen != nil { items.append(MenuItem("Show screen", icon: "display", action: openScreen)) }
-                if accounts.role(for: store.computer.id) != .member { items.append(MenuItem("Backups", icon: "archivebox", action: open)) }
-            }
-            if let revoke {
-                items.append(MenuItem("Revoke this iPhone's access", icon: "lock.slash", destructive: true, divider: true, action: revoke))
-            }
-            items.append(MenuItem("Remove", icon: "trash", destructive: true, divider: revoke == nil, action: remove))
-            return items
-        }
-        .kithOverlay(isPresented: $coloring) { close in
-            ZStack {
-                Color.black.opacity(0.35).ignoresSafeArea().onTapGesture(perform: close)
-                SwatchPanel(selected: store.computer.color) { id in
-                    close()
-                    accounts.setColor(store.computer.id, id)
-                }
-                .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
-            }
-            .accessibilityAddTraits(.isModal)
-        }
-    }
-
-    private var stale: Bool { accounts.isStale(store.computer.id) }
-
-    /// "6 agents · Online" and the route in use, or why the computer is out of reach.
-    @ViewBuilder private var subtitle: some View {
-        let count = store.roster.count
-        HStack(spacing: 4) {
-            Text("\(count) agent\(count == 1 ? "" : "s") · \(accounts.statusText(store))")
-            if store.connection == .online { RouteIcon(route: store.hostRoute) }
-        }
-        .font(.subheadline)
-        .foregroundStyle(Palette.secondary)
-        .lineLimit(2)
-    }
-
-    private var routeDetail: String {
-        let now = store.hostRoute == .relay ? "Cloudflare" : "Wi-Fi"
-        return "\(now) now · or Tailscale, Cloudflare"
-    }
-}
-
-/// A computer in the account that this iPhone can't use yet.
-private struct AccountComputerRow: View {
-    let computer: CloudComputer
-    let ticket: AccessTicket?
-    let ask: () -> Void
-    let revoke: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ComputerTile(Computer(id: computer.computerId, name: computer.name, signKey: computer.signKey, device: computer.device))
-                .opacity(0.5)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(computer.name).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                Text(detail).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(2)
-            }
-            Spacer(minLength: 8)
-            if ticket != nil {
-                Button("Code", action: ask).buttonStyle(.secondary)
-            } else if computer.access == .granted {
-                Button("Revoke", role: .destructive, action: revoke).buttonStyle(.secondary)
-            } else {
-                Button("Ask for access", action: ask).buttonStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var detail: String {
-        let online = computer.isOnline ? "Online" : "Offline"
-        if let ticket { return "Waiting for your OK on the computer · \(ticket.code)" }
-        return switch computer.access {
-        case .granted: "Approved for an earlier install of Kith. Revoke it, then ask again."
-        case .pending: "\(online) · A request is waiting"
-        // none (also what a word this version doesn't know reads as) or no device: not access.
-        case .noAccess, nil: "no access yet"
-        }
-    }
-}
-
-/// The same machine under an earlier identity: one tap cleans it out of the account.
-private struct OlderCopyRow: View {
-    let computer: CloudComputer
-    let remove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ComputerTile(Computer(id: computer.computerId, name: computer.name, signKey: computer.signKey, device: computer.device))
-                .opacity(0.35)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(computer.name).font(.body.weight(.semibold)).foregroundStyle(Palette.secondary)
-                Text(detail).font(.subheadline).foregroundStyle(Palette.tertiary).lineLimit(2)
-            }
-            Spacer(minLength: 8)
-            IconButton("Remove from account", systemImage: "trash", action: remove)
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var detail: String {
-        let seen = computer.lastSeenAt.map { " · last seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? ""
-        return "Older copy of this computer\(seen)"
-    }
-}
-

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "8ddd90529ec8b7b8c7733758c86481026b523646096708172ca6667d5140d889";
+pub const CONTRACT_SHA256: &str = "87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9";
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -216,6 +216,72 @@ impl ContactEndedBy {
         match self {
             Self::Me => "me",
             Self::Them => "them",
+            Self::System => "system",
+        }
+    }
+}
+
+/// How a contact was made: invite (an /i/ invite accepted), scan (the adder scanned the code's QR) or link (the adder opened the code's link). A Contact row from before codes has no via: read it as invite. One this version doesn't know reads as invite, the one that implies nothing new.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ContactVia {
+    #[serde(rename = "scan")]
+    Scan,
+    #[serde(rename = "link")]
+    Link,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "invite", other)]
+    Invite,
+}
+
+impl ContactVia {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Invite => "invite",
+            Self::Scan => "scan",
+            Self::Link => "link",
+        }
+    }
+}
+
+/// What the adder says of how they got the code, in the add body: scan (in person: adds both sides at once) or link (the adder confirmed a pasted or opened link). It only picks the words of the other side's notice; the cloud can't tell them apart. One this version doesn't know reads as link (the one that asks first).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ContactAddVia {
+    #[serde(rename = "scan")]
+    Scan,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "link", other)]
+    Link,
+}
+
+impl ContactAddVia {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scan => "scan",
+            Self::Link => "link",
+        }
+    }
+}
+
+/// On a computer's HostContact: who ended the pair's contact, as the computer's owner sees it: owner (the owner's own account), other (the other account) or system (an account was deleted). Null while live. Undo is the owner's only when the ender is owner. A value this version doesn't know reads as other, so an app never offers an Undo the owner can't do.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ContactEnder {
+    #[serde(rename = "owner")]
+    Owner,
+    #[serde(rename = "system")]
+    System,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "other", other)]
+    Other,
+}
+
+impl ContactEnder {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Other => "other",
             Self::System => "system",
         }
     }
@@ -658,6 +724,8 @@ pub struct Membership {
     pub invite_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// An active bot device of this computer.
@@ -695,7 +763,7 @@ pub struct HostState {
     pub contacts: Option<Vec<HostContact>>,
 }
 
-/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner invited the other account (only then does the owner's remove or end of the person mean the owner's own contact) and absent from a cloud that predates it: a host then takes it as true. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
+/// The computer owner's contact with another account (person chats). endedBy is owner:<userId>, computer:<id>, accountDeleted or backfill; null while live. contacts is absent from a cloud that predates them. mine is true when the computer owner made the contact (invited or added the other account) and absent from a cloud that predates it: a host then takes it as true; it stays for old hosts, which only end a contact they made. ender says who ended it (null while live; absent from a cloud that predates codes, a host then reads it from endedBy). base is the contact's fresh start: a re-live after an end raises it, and a person made at an older base is forgotten whole. directory is the contact's recipient directory while it is live, null once ended; a host seals to it and checks a sender against it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HostContact {
@@ -708,6 +776,8 @@ pub struct HostContact {
     pub pgen: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ender: Option<ContactEnder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mine: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -814,7 +884,7 @@ pub struct Decided {
     pub grant_id: Option<String>,
 }
 
-/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
+/// preview is optional: an invite from a Mac before previews has none. A bot invite ignores it. forUser (optional) binds the invite to one account, madeBase (optional) to that pair's contact base when it was made: acceptInvite then refuses another account (inviteBound), an ended contact (contactEnded) and a contact whose base has moved on (inviteStale). An invite with neither is a bearer invite, as before. Bound invites may last longer than unbound ones (the cloud's cap). Re-posting an invite (same id, computer and hash) changes nothing, the preview included: the first write wins. addrHash is optional: lowercase hex sha256 of the UTF-8 bytes of "kith-invite-addr|" followed by the normalised address the invite was sent to (never the address itself); a bot invite ignores it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInvite {
@@ -825,6 +895,10 @@ pub struct CreateInvite {
     pub preview: Option<InviteSealed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addr_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_base: Option<i64>,
 }
 
 /// An invite's preview, encrypted by the Mac so the cloud only stores it. Crypto, exactly: key = HKDF-SHA256(ikm = the invite token's UTF-8 bytes, salt = the inviteId's UTF-8 bytes, info = "kith invite preview v1") to 32 bytes; AES-256-GCM; nonce = 12 random bytes; AAD = "<computerId>/<inviteId>" (UTF-8); plaintext = the UTF-8 JSON of an InvitePreviewContent. Both fields are standard base64 (with padding); ct is the ciphertext followed by the 16-byte GCM tag. The ciphertext may be at most 4096 bytes decoded; the cloud refuses a larger one. The cloud never sees the token (it holds sha256(sha256(token))), so it can't read a preview; the app and the /i/ page decrypt it with the token from the link.
@@ -956,6 +1030,39 @@ pub struct Contact {
     pub ended_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<ContactDirectory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<ContactVia>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ender_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_undo: Option<bool>,
+}
+
+/// The caller's contact code: 22 characters, base64url, one live per account until reset. link is https://kithbot.app/p/<code>; the QR carries the same string. The code is not secret from the cloud, and carries no access (a contact grants nothing).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyCode {
+    pub code: String,
+    pub link: String,
+}
+
+/// Who a code belongs to, for the adder's confirm card: name and id only, never an email.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeOwner {
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Adds the code's owner as a contact. via is the adder's say-so (scan or link). epoch is only for re-adding a pair the caller ended: it names the ended epoch the caller saw, so a late copy of an older add changes nothing; without it (or naming an older one) an ended pair stays ended. Pair none: a live contact is made (epoch 1, base 1, the adder is who made it). Pair live: nothing changes, the contact is returned. An ended pair the caller did not end, an unknown, reset or own code: one 404 notFound, so removal sticks and the answer is no oracle. A re-live is a fresh start (epoch+1, base = the new epoch) that grants nothing back.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AddContact {
+    pub code: String,
+    pub via: ContactAddVia,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -1181,6 +1288,12 @@ pub mod path {
     }
     pub const HOST_REVOKE_PERSON: &str = "/v1/host/people/revoke";
     pub const HOST_UNREVOKE_PERSON: &str = "/v1/host/people/unrevoke";
+    pub const GET_MY_CODE: &str = "/v1/me/code";
+    pub const RESET_MY_CODE: &str = "/v1/me/code/reset";
+    pub fn lookup_code(code: &str) -> String {
+        format!("/v1/codes/{code}")
+    }
+    pub const ADD_CONTACT: &str = "/v1/contacts/add";
     pub const LIST_CONTACTS: &str = "/v1/contacts";
     pub fn send_person_chat(contact_id: &str) -> String {
         format!("/v1/contacts/{contact_id}/messages")
@@ -1226,6 +1339,9 @@ pub mod path {
     pub fn invite_page(computer_id: &str, invite_id: &str) -> String {
         format!("/i/{computer_id}/{invite_id}")
     }
+    pub fn contact_page(code: &str) -> String {
+        format!("/p/{code}")
+    }
     pub const HOME_PAGE: &str = "/";
     pub const DOWNLOAD_PAGE: &str = "/download";
     pub fn download_redirect(key: &str) -> String {
@@ -1240,7 +1356,7 @@ pub mod path {
     pub const SECURITY_PAGE: &str = "/security";
 }
 
-/// The code in an error answer, {error:{code,message},requestId}, and its HTTP status. unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only.
+/// The code in an error answer, {error:{code,message},requestId}, and its HTTP status. acceptInvite of an invite made for one account (CreateInvite.forUser) answers inviteBound for another account, inviteStale when the pair's contact base moved on since the invite was made, and contactEnded while the pair's contact is ended (whoever ended it). unauthorized (a bad hook key), paused (a paused hook), badDeliveryId and full (its queue) come from the computer's relay, on /v1/hooks only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     BadRequest,
@@ -1259,6 +1375,9 @@ pub enum ErrorCode {
     Removed,
     TooMany,
     InviteUsed,
+    InviteBound,
+    InviteStale,
+    ContactEnded,
     Paused,
     ClaimExpired,
     RequestExpired,
@@ -1293,6 +1412,9 @@ impl ErrorCode {
             "removed" => Self::Removed,
             "tooMany" => Self::TooMany,
             "inviteUsed" => Self::InviteUsed,
+            "inviteBound" => Self::InviteBound,
+            "inviteStale" => Self::InviteStale,
+            "contactEnded" => Self::ContactEnded,
             "paused" => Self::Paused,
             "claimExpired" => Self::ClaimExpired,
             "requestExpired" => Self::RequestExpired,
@@ -1326,6 +1448,9 @@ impl ErrorCode {
             Self::Removed => "removed",
             Self::TooMany => "tooMany",
             Self::InviteUsed => "inviteUsed",
+            Self::InviteBound => "inviteBound",
+            Self::InviteStale => "inviteStale",
+            Self::ContactEnded => "contactEnded",
             Self::Paused => "paused",
             Self::ClaimExpired => "claimExpired",
             Self::RequestExpired => "requestExpired",
@@ -1345,10 +1470,10 @@ impl ErrorCode {
         match self {
             Self::BadRequest | Self::BadDeliveryId => Some(400),
             Self::Unauthenticated | Self::BadSignature | Self::Unauthorized => Some(401),
-            Self::Forbidden | Self::AccountDeleted => Some(403),
+            Self::Forbidden | Self::AccountDeleted | Self::InviteBound => Some(403),
             Self::NotFound | Self::UnknownComputer => Some(404),
-            Self::AlreadyClaimed | Self::Conflict | Self::StaleEpoch | Self::StalePause | Self::Removed | Self::TooMany | Self::InviteUsed | Self::Paused => Some(409),
-            Self::ClaimExpired | Self::RequestExpired | Self::InviteExpired | Self::InviteRevoked => Some(410),
+            Self::AlreadyClaimed | Self::Conflict | Self::StaleEpoch | Self::StalePause | Self::Removed | Self::TooMany | Self::InviteUsed | Self::ContactEnded | Self::Paused => Some(409),
+            Self::InviteStale | Self::ClaimExpired | Self::RequestExpired | Self::InviteExpired | Self::InviteRevoked => Some(410),
             Self::TooLarge => Some(413),
             Self::UpgradeRequired => Some(426),
             Self::RateLimited | Self::Full => Some(429),
@@ -1416,6 +1541,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "DirectoryComputer" => serde_json::from_value::<DirectoryComputer>(value).map(drop),
         "ContactDirectory" => serde_json::from_value::<ContactDirectory>(value).map(drop),
         "Contact" => serde_json::from_value::<Contact>(value).map(drop),
+        "MyCode" => serde_json::from_value::<MyCode>(value).map(drop),
+        "CodeOwner" => serde_json::from_value::<CodeOwner>(value).map(drop),
+        "AddContact" => serde_json::from_value::<AddContact>(value).map(drop),
         "ContactList" => serde_json::from_value::<ContactList>(value).map(drop),
         "PcRecipient" => serde_json::from_value::<PcRecipient>(value).map(drop),
         "PcSend" => serde_json::from_value::<PcSend>(value).map(drop),

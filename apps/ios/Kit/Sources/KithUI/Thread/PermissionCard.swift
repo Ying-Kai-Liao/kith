@@ -65,7 +65,21 @@ struct PermissionCard: View {
     /// The intent-first card lays out its buttons as the Mac does: Allow | Deny, then This session | Always allow.
     private var macOrder: Bool { facts != nil && d.edge == nil }
 
+    /// The slim line for a card this person can't answer: the host's `waitingLine`, when that is what `waiting` says.
+    var slimLine: String? {
+        guard pending, d.canAnswer == false, let line = d.waitingLine, !line.isEmpty, waiting == line else { return nil }
+        return line
+    }
+
     var body: some View {
+        if let slimLine {
+            WaitingCapsule(line: slimLine)
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             if pending, waiting == nil, let facts {
                 // The host read the call: what the agent says, what Kith sees, the check, Details, then the buttons.
@@ -133,8 +147,9 @@ struct PermissionCard: View {
         }
     }
 
-    private var hasDetail: Bool {
-        !(d.command ?? "").isEmpty || !(d.detail ?? "").isEmpty || !(d.diffs ?? []).isEmpty
+    /// Never for a card this person can't answer: the detail is the owner's to see.
+    var hasDetail: Bool {
+        d.canAnswer != false && (!(d.command ?? "").isEmpty || !(d.detail ?? "").isEmpty || !(d.diffs ?? []).isEmpty)
     }
 
     /// Ordered like Grok Bot: Allow once, Always allow, then Deny. The intent-first card goes in the Mac's order.
@@ -160,6 +175,36 @@ struct PermissionCard: View {
         case "cancelled": return "Cancelled"
         default: return "Expired — the agent moved on"
         }
+    }
+}
+
+/// What the asker sees while the owner hasn't answered: "Waiting on Kai · Music folder", a dashed capsule with the owner's
+/// face, the part after the dot in semibold (the design board's `.waitl`).
+struct WaitingCapsule: View {
+    let line: String
+
+    private var parts: (owner: String, rest: String?) {
+        let text = line.hasPrefix("Waiting on ") ? String(line.dropFirst("Waiting on ".count)) : line
+        guard let dot = text.range(of: " \u{00B7} ") else { return (text, nil) }
+        return (String(text[..<dot.lowerBound]), String(text[dot.upperBound...]))
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            PersonFace(name: parts.owner, id: "owner", size: 16)
+            if let rest = parts.rest {
+                Text("Waiting on \(parts.owner) \u{00B7} ").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    + Text(rest).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+            } else {
+                Text(line).font(.system(size: 13)).foregroundStyle(Palette.muted)
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 10)
+        .overlay(Capsule().strokeBorder(Palette.faint, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(line)
     }
 }
 

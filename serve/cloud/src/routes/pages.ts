@@ -1,5 +1,6 @@
 // The open-in-Kith page behind https://kithbot.app/i/<computerId>/<inviteId>#t=<token>.
 // The token rides in the URL fragment, which the browser never sends: this route only ever sees the two ids.
+// And the add-by-code page behind https://kithbot.app/p/<code>: the code's owner's name and face, nothing else of theirs.
 
 import type { Ctx } from "../api";
 
@@ -123,11 +124,16 @@ a.alt{background:none;color:var(--soft);min-height:40px;margin-top:0;font-weight
 .fine{font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px;margin-top:8px}
 `;
 
-let scriptHash: Promise<string> | undefined;
-const hashOfScript = () =>
-  (scriptHash ??= crypto.subtle.digest("SHA-256", new TextEncoder().encode(INVITE_SCRIPT)).then(
-    (d) => "sha256-" + btoa(String.fromCharCode(...new Uint8Array(d))),
-  ));
+const scriptHashes = new Map<string, Promise<string>>();
+const hashOf = (src: string) => {
+  let h = scriptHashes.get(src);
+  if (!h) {
+    h = crypto.subtle.digest("SHA-256", new TextEncoder().encode(src)).then((d) => "sha256-" + btoa(String.fromCharCode(...new Uint8Array(d))));
+    scriptHashes.set(src, h);
+  }
+  return h;
+};
+const hashOfScript = () => hashOf(INVITE_SCRIPT);
 
 export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Response> {
   // The route regex already limits these; the check stays so the page never trusts its caller.
@@ -159,6 +165,83 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": `default-src 'none'; script-src '${hash}'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    },
+  });
+}
+
+// ---- /p/<code>: add someone by their code ----
+
+const CODE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Static, so one CSP hash covers it; the code and the store URL reach it as data attributes. Like the invite page it
+ *  opens kith:// only from the "Open in Kith" tap, and "Get Kith" copies this very link first, so the app finds the
+ *  code on the pasteboard after the install (the /i/ handoff). */
+export const CONTACT_SCRIPT = `(function(){
+var d=document.body.dataset;
+var $=function(id){return document.getElementById(id);};
+$("open").href="kith://contact?code="+encodeURIComponent(d.code);
+$("get").onclick=function(){
+var go=function(){location.href=d.store;};
+try{navigator.clipboard.writeText(location.href).then(go,go);}catch(e){go();}
+};
+})();`;
+
+const CONTACT_STYLE = `
+.face{width:84px;height:84px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--line);color:var(--fg);
+  font:800 36px/1 var(--display);margin-bottom:4px}
+`;
+
+/** `GET /p/<code>`: the owner's name and an initial for a face, never an email. An unknown or reset code is the same 404 page. */
+export async function contactPage(c: Ctx, [code]: string[]): Promise<Response> {
+  if (c.env.HOOK_LIMITER) {
+    const ip = c.req.headers.get("CF-Connecting-IP") ?? "unknown";
+    if (!(await c.env.HOOK_LIMITER.limit({ key: `contact-page|${ip}` })).success) return new Response("Too many requests", { status: 429 });
+  }
+  const owner = CODE.test(code ?? "")
+    ? await c.env.DB.prepare(
+        "SELECT a.name FROM contact_codes cc JOIN accounts a ON a.user_id = cc.user_id WHERE cc.code = ? AND a.status = 'active'",
+      )
+        .bind(code)
+        .first<{ name: string | null }>()
+    : null;
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+  };
+  const head = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Add on Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}${CONTACT_STYLE}</style></head>`;
+  if (!owner) {
+    const html = `${head}
+<body><div class="sky" aria-hidden="true"></div><main>
+<div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
+<h1>This link doesn't work</h1>
+<p>It may have been reset. Ask them for a new one.</p>
+</main></body></html>`;
+    return new Response(html, { status: 404, headers: { ...headers, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
+  }
+  const name = owner.name?.trim() || "Someone";
+  const initial = escapeHtml(Array.from(name)[0]!.toUpperCase());
+  const hash = await hashOf(CONTACT_SCRIPT);
+  const html = `${head}
+<body data-code="${escapeHtml(code!)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
+<div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
+<div class="face" aria-hidden="true">${initial}</div>
+<h1>${escapeHtml(name)}</h1>
+<p>wants to be your contact on Kith. Adding someone shares nothing: you choose later what, if anything, to share.</p>
+<div id="ok">
+<button id="get" type="button">Get Kith</button>
+<p class="quiet">Then tap the link again</p>
+<a id="open" class="alt">Open in Kith</a>
+</div>
+<noscript><p>Open this link in a browser with JavaScript on.</p></noscript>
+</main><script>${CONTACT_SCRIPT}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      ...headers,
+      "Content-Security-Policy": `default-src 'none'; script-src '${hash}'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     },
   });
 }

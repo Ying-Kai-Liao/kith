@@ -38,7 +38,7 @@ const MSG_ID = /^pm_[A-Za-z0-9_-]{22}$/;
 export const BOX_SIG_LABEL = "kith/pc-box/v1";
 const SIG_LABEL = "kith/pc/v1";
 
-interface ContactRow {
+export interface ContactRow {
   contact_id: string;
   user_lo: string;
   user_hi: string;
@@ -48,9 +48,14 @@ interface ContactRow {
   live: number;
   ended_by: string | null;
   ended_at: number | null;
+  /** Bit 1: the end inserted revocations(user_lo, user_hi); bit 2: (user_hi, user_lo). Cleared once an undo or re-add used it. */
   made_rev: number;
   pgen: number;
   op: string | null;
+  /** invite | scan | link; null = an invite (a row from before codes). */
+  made_via: string | null;
+  /** Who ended it; null while live and after an account deletion. */
+  ender_user_id: string | null;
 }
 
 const other = (k: ContactRow, me: string) => (k.user_lo === me ? k.user_hi : k.user_lo);
@@ -118,49 +123,62 @@ const directoryKeys = (d: ContactDirectory): Map<string, string> =>
 const endedByView = (k: ContactRow, me: string): "me" | "them" | "system" | null => {
   if (k.live || !k.ended_by) return null;
   if (k.ended_by === "accountDeleted") return "system";
-  // owner:, computer: and backfill all mean the inviter's side ended it.
-  return k.inviter_user_id === me ? "me" : "them";
+  // Rows ended before codes were given an ender by the migration; the inviter is the fallback for one that slipped through.
+  return (k.ender_user_id ?? k.inviter_user_id) === me ? "me" : "them";
 };
 
-export async function listContacts(c: Ctx): Promise<Responses["listContacts"]> {
-  const u = await user(c);
-  await device(c, u.userId);
+/** The accounts of `userId`'s contacts as the contract's Contact (all of them, or just `onlyId`). */
+export async function contactViews(c: Ctx, userId: string, onlyId?: string): Promise<Contact[]> {
   const { results } = await c.env.DB.prepare(
     `SELECT k.*, a.name AS other_name, a.email AS other_email, a.profile_checked_at AS other_checked,
        EXISTS (SELECT 1 FROM revocations r WHERE r.owner_user_id = k.inviter_user_id AND r.user_id = a.user_id) AS has_row
      FROM contacts k
      JOIN accounts a ON a.user_id = CASE WHEN k.user_lo = ?1 THEN k.user_hi ELSE k.user_lo END
-     WHERE k.user_lo = ?1 OR k.user_hi = ?1 ORDER BY k.created_at, k.contact_id`,
+     WHERE (k.user_lo = ?1 OR k.user_hi = ?1) AND (?2 IS NULL OR k.contact_id = ?2) ORDER BY k.created_at, k.contact_id`,
   )
-    .bind(u.userId)
+    .bind(userId, onlyId ?? null)
     .all<ContactRow & { other_name: string | null; other_email: string | null; other_checked: number | null; has_row: number }>();
   // Names the sign-in token never carried: ask Clerk for a few of them now (once each), the rest on later lists.
   const filled = await fillProfiles(
     c.env,
     c.now,
-    results.filter((k) => (k.other_name === null || k.other_email === null) && k.other_checked === null).map((k) => other(k, u.userId)),
+    results.filter((k) => (k.other_name === null || k.other_email === null) && k.other_checked === null).map((k) => other(k, userId)),
   );
   const contacts: Contact[] = [];
   for (const k of results) {
+    // An invite contact shows both sides the other's email, as before. A code contact shows it only to the code's owner
+    // (the side that did not add: he decides on access); the adder sees a name only (designer, 2026-12-06).
+    const showEmail = !k.made_via || k.made_via === "invite" || k.inviter_user_id !== userId;
+    const ender = k.live || k.ended_by === "accountDeleted" ? null : (k.ender_user_id ?? k.inviter_user_id);
     contacts.push({
       contactId: k.contact_id,
       other: {
-        userId: other(k, u.userId),
-        name: k.other_name ?? filled.get(other(k, u.userId))?.name ?? null,
-        email: k.other_email ?? filled.get(other(k, u.userId))?.email ?? null,
+        userId: other(k, userId),
+        name: k.other_name ?? filled.get(other(k, userId))?.name ?? null,
+        email: showEmail ? (k.other_email ?? filled.get(other(k, userId))?.email ?? null) : null,
       },
-      role: k.inviter_user_id === u.userId ? "inviter" : "invitee",
+      role: k.inviter_user_id === userId ? "inviter" : "invitee",
       epoch: k.epoch,
       base: k.base,
       live: k.live === 1,
       // Paused: live, with the owner's revocation row (the agents are cut, the chat is not).
       paused: k.live === 1 && k.has_row === 1,
-      endedBy: endedByView(k, u.userId),
+      endedBy: endedByView(k, userId),
       endedAt: k.ended_at,
+      via: (k.made_via ?? "invite") as Contact["via"],
+      enderUserId: ender,
+      // Only the one who ended it may bring it back (the route says no to anyone else, and to a web device).
+      mayUndo: ender === userId,
       ...(k.live ? { directory: await directoryOf(c.env, k) } : {}),
     });
   }
-  return { contacts };
+  return contacts;
+}
+
+export async function listContacts(c: Ctx): Promise<Responses["listContacts"]> {
+  const u = await user(c);
+  await device(c, u.userId);
+  return { contacts: await contactViews(c, u.userId) };
 }
 
 // ---- send (§2.1) ----
@@ -468,8 +486,17 @@ export async function hostPcAck(c: Ctx): Promise<Responses["hostPcAck"]> {
 
 // ---- end and undo (§2.2, §2.3) ----
 
+/**
+ * Statements of one batch sharing a parameter list `P` (?1, ?2, ...): each binds the ones up to the highest it names, as
+ * D1 takes exactly as many values as a statement has parameters.
+ */
+export const prepared = (c: Ctx, P: unknown[]) => (sql: string) => {
+  const used = Math.max(0, ...[...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1])));
+  return c.env.DB.prepare(sql).bind(...P.slice(0, used));
+};
+
 /** Every computer the account owns, for a change that holds on all of them. */
-async function ownerComputerIds(env: Env, ownerUserId: string): Promise<string[]> {
+export async function ownerComputerIds(env: Env, ownerUserId: string): Promise<string[]> {
   const rows = await env.DB.prepare("SELECT id FROM computers WHERE owner_user_id = ?").bind(ownerUserId).all<{ id: string }>();
   return rows.results.map((r) => r.id);
 }
@@ -518,122 +545,175 @@ async function tellOwnerComputers(c: Ctx, owner: string, them: string, cut: bool
 }
 
 /**
- * Ends a contact at the epoch the caller named, for its inviter (a Remove). One batch writes the end, the revocation row
- * (C-R) and every cut the revoke-person route makes (memberships and grants on the inviter's computers, pending access
- * requests), and drops the other account's queued copies; each statement after the first is guarded on the contact being
- * ended by this very call, so a race lost to another end or to an undo does nothing. The remover's own recipient rows
- * stay: their devices still collect the history. `made_rev` records whether this call made the revocation row (she was
- * not paused), so the undo knows whether to take it away again (§2.6).
+ * Ends a contact at the epoch the caller named, for either side (a Remove): `ender` is the account that does it. One
+ * batch writes the end, the revocation rows in BOTH directions (C-R), every cut the revoke-person route makes on the
+ * computers of each side (memberships and grants, pending access requests), and drops the other account's queued
+ * copies; each statement after the first is guarded on the contact being ended by this very call, so a race lost to
+ * another end or to an undo does nothing. The ender's own recipient rows stay: their devices still collect the history.
+ * `made_rev` records which of the two rows this call made (a person paused before has one already), so the undo knows
+ * which to take away again (§2.6). `pgen` moves only with the inviter's row, the one a pause or resume is about. The cuts are stamped `ended_at`: the undo restores exactly the rows with that stamp.
  */
-export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: string): Promise<ContactOutcome> {
-  const owner = k.inviter_user_id;
-  const them = other(k, owner);
+export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: string, ender: string): Promise<ContactOutcome> {
+  const lo = k.user_lo;
+  const hi = k.user_hi;
+  const them = other(k, ender);
   // The opening UPDATE writes a token of this call; every later statement checks it, so a call that lost a race (even one
   // stamped in the same millisecond, which `Date.now()` can't tell apart) changes nothing.
   const op = randomId("op_");
   const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?7)";
-  const ownersComputers = "(SELECT id FROM computers WHERE owner_user_id = ?4)";
-  const P = [k.contact_id, epoch, c.now, owner, them, endedBy, op];
-  const run = (sql: string, _n?: number) => c.env.DB.prepare(sql).bind(...P);
-  const noRow = "NOT EXISTS (SELECT 1 FROM revocations WHERE owner_user_id = ?4 AND user_id = ?5)";
+  const P = [k.contact_id, epoch, c.now, lo, hi, endedBy, op, ender, them];
+  const run = prepared(c, P);
+  const noLoHi = "NOT EXISTS (SELECT 1 FROM revocations WHERE owner_user_id = ?4 AND user_id = ?5)";
+  const noHiLo = "NOT EXISTS (SELECT 1 FROM revocations WHERE owner_user_id = ?5 AND user_id = ?4)";
+  const computersOf = (u: string) => `(SELECT id FROM computers WHERE owner_user_id = ${u})`;
+  // A person of one side on a computer of the other, and the reverse.
+  const crossing = (userCol: string) =>
+    `((${userCol} = ?5 AND computer_id IN ${computersOf("?4")}) OR (${userCol} = ?4 AND computer_id IN ${computersOf("?5")}))`;
   const [ended] = await c.env.DB.batch([
-    // The revocation row is read here, before this batch's own insert below: made_rev is 1 only when the remove makes it.
+    // The revocation rows are read here, before this batch's own inserts below: a bit is set only when the end makes the row.
     run(
-      `UPDATE contacts SET live = 0, ended_by = ?6, ended_at = ?3, updated_at = ?3, op = ?7,
-         made_rev = CASE WHEN ${noRow} THEN 1 ELSE 0 END, pgen = pgen + CASE WHEN ${noRow} THEN 1 ELSE 0 END
+      `UPDATE contacts SET live = 0, ended_by = ?6, ender_user_id = ?8, ended_at = ?3, updated_at = ?3, op = ?7,
+         made_rev = (CASE WHEN ${noLoHi} THEN 1 ELSE 0 END) + (CASE WHEN ${noHiLo} THEN 2 ELSE 0 END),
+         pgen = pgen + CASE WHEN (inviter_user_id = ?4 AND ${noLoHi}) OR (inviter_user_id = ?5 AND ${noHiLo}) THEN 1 ELSE 0 END
        WHERE contact_id = ?1 AND live = 1 AND epoch = ?2`,
-      6,
     ),
-    run(`INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) SELECT ?4, ?5, ?3 WHERE ${guard}`, 5),
+    run(`INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) SELECT ?4, ?5, ?3 WHERE ${guard}`),
+    run(`INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) SELECT ?5, ?4, ?3 WHERE ${guard}`),
     // Grants first, stamped like the host route's, so the undo SQL finds them under reason `membershipRevoked`.
     run(
       `UPDATE grants SET status = 'revoked', revoked_at = ?3, revoked_reason = 'membershipRevoked'
-       WHERE status = 'active' AND device_id IN (SELECT id FROM devices WHERE owner_user_id = ?5)
-         AND computer_id IN ${ownersComputers} AND ${guard}`,
-      5,
+       WHERE status = 'active' AND ${crossing("(SELECT owner_user_id FROM devices WHERE id = grants.device_id)")} AND ${guard}`,
     ),
-    run(
-      `UPDATE memberships SET revoked_at = ?3 WHERE user_id = ?5 AND revoked_at IS NULL AND computer_id IN ${ownersComputers} AND ${guard}`,
-      5,
-    ),
+    run(`UPDATE memberships SET revoked_at = ?3 WHERE revoked_at IS NULL AND ${crossing("user_id")} AND ${guard}`),
     run(
       `UPDATE access_requests SET status = 'cancelled', decided_at = ?3
-       WHERE user_id = ?5 AND status = 'pending' AND computer_id IN ${ownersComputers} AND ${guard}`,
-      5,
+       WHERE status = 'pending' AND ${crossing("user_id")} AND ${guard}`,
     ),
     run(
-      `DELETE FROM pc_recipients WHERE recipient_user_id = ?5 AND msg_id IN (SELECT msg_id FROM pc_messages WHERE contact_id = ?1) AND ${guard}`,
-      5,
+      `DELETE FROM pc_recipients WHERE recipient_user_id = ?9 AND msg_id IN (SELECT msg_id FROM pc_messages WHERE contact_id = ?1) AND ${guard}`,
     ),
     run(
       `DELETE FROM pc_messages WHERE contact_id = ?1 AND NOT EXISTS (SELECT 1 FROM pc_recipients r WHERE r.msg_id = pc_messages.msg_id) AND ${guard}`,
-      3,
     ),
     run(
-      `INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?6, 'contact.end', ?5, 'ok', ?3 WHERE ${guard}`,
-      6,
+      `INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?6, 'contact.end', ?9, 'ok', ?3 WHERE ${guard}`,
     ),
   ]);
   if (ended!.meta.changes === 1) {
-    await tellOwnerComputers(c, owner, them, true);
+    await tellBothSides(c, lo, hi, true);
     return { status: "ok", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
   }
   const now = await reload(c.env, k.contact_id);
-  if (now.epoch === epoch && !now.live) {
-    // Already over at this epoch: the answer is the same, and the Macs are told again in case the first call's notice was lost.
-    await tellOwnerComputers(c, owner, them, false);
-    return { status: "alreadyEnded", epoch, live: false, pgen: now.pgen };
-  }
+  if (now.epoch === epoch && !now.live) return finishAlreadyEnded(c, now, epoch, ender);
   if (now.epoch !== epoch) return { status: "staleEpoch", epoch: now.epoch, live: now.live === 1, pgen: now.pgen };
   throw new ApiError("conflict");
 }
 
 /**
- * Brings an ended contact back for its inviter at a new epoch (base unchanged). Named: the ended epoch. Only when the
- * remove made the revocation row (`made_rev`) does the undo do what the host's undo does (memberships and grants this
- * contact's revoke cut come back, the row goes); a person who was paused before the remove stays paused (§2.6).
+ * The answer to an end that found the contact already ended at its epoch (`k` as read then). A remove by the side that
+ * did not end it is still its own: without `joinEnd` the ender's undo or fresh re-add would delete this side's row and
+ * give back what this side cut. If that undo or re-add landed after the read, nothing is written and the answer is
+ * staleEpoch, so the caller's Mac pulls and retries rather than counting a remove that did not happen as done.
  */
-export async function undoContact(c: Ctx, k: ContactRow, epoch: number, actor: string): Promise<ContactOutcome> {
-  const owner = k.inviter_user_id;
-  const them = other(k, owner);
-  const revoked = await c.env.DB.prepare("SELECT revoked_at FROM revocations WHERE owner_user_id = ? AND user_id = ?")
-    .bind(owner, them)
-    .first<{ revoked_at: number }>();
+export async function finishAlreadyEnded(c: Ctx, k: ContactRow, epoch: number, caller: string): Promise<ContactOutcome> {
+  if (k.ender_user_id !== null && k.ender_user_id !== caller && !(await joinEnd(c, k, epoch, caller))) {
+    const cur = await reload(c.env, k.contact_id);
+    return { status: "staleEpoch", epoch: cur.epoch, live: cur.live === 1, pgen: cur.pgen };
+  }
+  // The answer is the same as the first call's, and the Macs are told again in case its notice was lost.
+  await tellBothSides(c, k.user_lo, k.user_hi, false);
+  return { status: "alreadyEnded", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
+}
+
+/**
+ * A remove by the side that did not end the contact (it was ended at `epoch` already): one batch, guarded by an op token
+ * that only an ended contact at this epoch takes. The caller's direction bit leaves `made_rev`, so the ender's undo or
+ * fresh re-add no longer deletes the caller's row; the row is made if it is missing (an end from before codes made
+ * only the inviter's), and what the caller's computers still lend the other account is cut, stamped now (never the
+ * ender's `ended_at`, so the ender's undo restores none of it). Repeating it changes nothing more. False when the
+ * contact moved on first (an undo or re-add): nothing was written.
+ */
+async function joinEnd(c: Ctx, k: ContactRow, epoch: number, caller: string): Promise<boolean> {
+  const them = other(k, caller);
+  const bit = caller === k.user_lo ? 1 : 2;
   const op = randomId("op_");
-  const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?8 AND made_rev = 1)";
-  const ownersComputers = "(SELECT id FROM computers WHERE owner_user_id = ?4)";
-  const P = [k.contact_id, epoch, c.now, owner, them, revoked?.revoked_at ?? 0, actor, op];
-  const run = (sql: string, _n?: number) => c.env.DB.prepare(sql).bind(...P);
+  const run = prepared(c, [k.contact_id, epoch, c.now, caller, them, bit, op]);
+  const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?7)";
+  const mine = "(SELECT id FROM computers WHERE owner_user_id = ?4)";
+  const [took] = await c.env.DB.batch([
+    run(
+      `UPDATE contacts SET op = ?7, made_rev = made_rev & (3 - ?6)
+       WHERE contact_id = ?1 AND live = 0 AND epoch = ?2 AND ender_user_id IS NOT NULL AND ender_user_id != ?4`,
+    ),
+    run(`INSERT OR IGNORE INTO revocations(owner_user_id, user_id, revoked_at) SELECT ?4, ?5, ?3 WHERE ${guard}`),
+    run(
+      `UPDATE grants SET status = 'revoked', revoked_at = ?3, revoked_reason = 'membershipRevoked'
+       WHERE status = 'active' AND device_id IN (SELECT id FROM devices WHERE owner_user_id = ?5) AND computer_id IN ${mine} AND ${guard}`,
+    ),
+    run(`UPDATE memberships SET revoked_at = ?3 WHERE user_id = ?5 AND revoked_at IS NULL AND computer_id IN ${mine} AND ${guard}`),
+    run(`UPDATE access_requests SET status = 'cancelled', decided_at = ?3 WHERE user_id = ?5 AND status = 'pending' AND computer_id IN ${mine} AND ${guard}`),
+  ]);
+  if (took!.meta.changes !== 1) return false;
+  await tellOwnerComputers(c, caller, them, true);
+  return true;
+}
+
+/** Every computer of both accounts of a contact is told to pull; with `cut`, the devices a call just cut lose their sockets. */
+export async function tellBothSides(c: Ctx, lo: string, hi: string, cut: boolean): Promise<void> {
+  await tellOwnerComputers(c, lo, hi, cut);
+  await tellOwnerComputers(c, hi, lo, cut);
+}
+
+/**
+ * Brings an ended contact back for the account that ended it, at a new epoch (base unchanged). Named: the ended epoch.
+ * Per direction, only when this end made that revocation row (its `made_rev` bit) does the undo do what the host's undo
+ * does (the memberships and grants this end cut, found by the `ended_at` stamp, come back; the row goes); a person who
+ * was paused before the remove stays paused (§2.6). The stamp is this end's own: an older start's rows (cut at another
+ * stamp, left cut by a fresh re-add) are never touched (model finding F1).
+ */
+export async function undoContact(c: Ctx, k: ContactRow, epoch: number, actor: string, actorUser: string): Promise<ContactOutcome> {
+  const lo = k.user_lo;
+  const hi = k.user_hi;
+  const op = randomId("op_");
+  const P = [k.contact_id, epoch, c.now, lo, hi, k.ended_at ?? 0, actor, op, actorUser];
+  const run = prepared(c, P);
+  const guard = (bit: number) => `EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?8 AND made_rev & ${bit} != 0)`;
+  // One direction: `o` owns the computers, `t` is the person on them (?4/?5 or the reverse).
+  const direction = (o: string, t: string, bit: number) => {
+    const ownersComputers = `(SELECT id FROM computers WHERE owner_user_id = ${o})`;
+    return [
+      // The memberships this end cut (stamped with its own time) are active again; one ended before keeps its end.
+      run(`UPDATE memberships SET revoked_at = NULL WHERE user_id = ${t} AND revoked_at = ?6 AND computer_id IN ${ownersComputers} AND ${guard(bit)}`),
+      // Their devices' grants the same end cut are granted again under new ids: the relay lifts its block on a device
+      // only when the ACL lists it under another grant than the revoked one (§7.3).
+      run(
+        `INSERT INTO grants(id, computer_id, device_id, scopes, status, created_at)
+         SELECT 'grt_' || lower(hex(randomblob(16))), g.computer_id, g.device_id, g.scopes, 'active', ?3
+         FROM grants g JOIN devices d ON d.id = g.device_id
+         WHERE g.status = 'revoked' AND g.revoked_reason = 'membershipRevoked' AND g.revoked_at = ?6
+           AND d.owner_user_id = ${t} AND d.revoked_at IS NULL AND g.computer_id IN ${ownersComputers}
+           AND NOT EXISTS (SELECT 1 FROM grants a WHERE a.computer_id = g.computer_id AND a.device_id = g.device_id AND a.status = 'active')
+           AND ${guard(bit)}
+         GROUP BY g.computer_id, g.device_id`,
+      ),
+      run(`DELETE FROM revocations WHERE owner_user_id = ${o} AND user_id = ${t} AND ${guard(bit)}`),
+    ];
+  };
   const [back] = await c.env.DB.batch([
     run(
-      `UPDATE contacts SET live = 1, epoch = epoch + 1, ended_by = NULL, ended_at = NULL, updated_at = ?3, op = ?8, pgen = pgen + made_rev
-       WHERE contact_id = ?1 AND live = 0 AND epoch = ?2 AND inviter_user_id = ?4 AND COALESCE(ended_by, '') != 'accountDeleted'
-         AND EXISTS (SELECT 1 FROM accounts WHERE user_id = ?5 AND status = 'active')`,
-      8,
+      `UPDATE contacts SET live = 1, epoch = epoch + 1, ended_by = NULL, ender_user_id = NULL, ended_at = NULL, updated_at = ?3, op = ?8,
+         pgen = pgen + CASE WHEN (inviter_user_id = ?4 AND made_rev & 1 != 0) OR (inviter_user_id = ?5 AND made_rev & 2 != 0) THEN 1 ELSE 0 END
+       WHERE contact_id = ?1 AND live = 0 AND epoch = ?2 AND ender_user_id = ?9 AND ended_at = ?6 AND COALESCE(ended_by, '') != 'accountDeleted'
+         AND (SELECT COUNT(*) FROM accounts WHERE user_id IN (?4, ?5) AND status = 'active') = 2`,
     ),
-    // The memberships this revoke cut (stamped with its own time) are active again; one ended before keeps its end.
-    run(
-      `UPDATE memberships SET revoked_at = NULL WHERE user_id = ?5 AND revoked_at = ?6 AND computer_id IN ${ownersComputers} AND ${guard}`,
-      6,
-    ),
-    // Their devices' grants the same revoke cut are granted again under new ids: the relay lifts its block on a device
-    // only when the ACL lists it under another grant than the revoked one (§7.3).
-    run(
-      `INSERT INTO grants(id, computer_id, device_id, scopes, status, created_at)
-       SELECT 'grt_' || lower(hex(randomblob(16))), g.computer_id, g.device_id, g.scopes, 'active', ?3
-       FROM grants g JOIN devices d ON d.id = g.device_id
-       WHERE g.status = 'revoked' AND g.revoked_reason = 'membershipRevoked' AND g.revoked_at = ?6
-         AND d.owner_user_id = ?5 AND d.revoked_at IS NULL AND g.computer_id IN ${ownersComputers}
-         AND NOT EXISTS (SELECT 1 FROM grants a WHERE a.computer_id = g.computer_id AND a.device_id = g.device_id AND a.status = 'active')
-         AND ${guard}
-       GROUP BY g.computer_id, g.device_id`,
-      6,
-    ),
-    run(`DELETE FROM revocations WHERE owner_user_id = ?4 AND user_id = ?5 AND ${guard}`, 5),
-    run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?7, 'contact.undo', ?5, 'ok', ?3 WHERE EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?8)`, 8),
+    ...direction("?4", "?5", 1),
+    ...direction("?5", "?4", 2),
+    run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?7, 'contact.undo', ?9, 'ok', ?3 WHERE EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?8)`),
+    // The bits are spent: a later fresh re-add or end starts from its own.
+    run("UPDATE contacts SET made_rev = 0 WHERE contact_id = ?1 AND op = ?8"),
   ]);
   if (back!.meta.changes === 1) {
-    await tellOwnerComputers(c, owner, them, false);
+    await tellBothSides(c, lo, hi, false);
     return { status: "ok", epoch: epoch + 1, live: true, pgen: (await reload(c.env, k.contact_id)).pgen };
   }
   const now = await reload(c.env, k.contact_id);
@@ -731,10 +811,9 @@ export async function endContactRoute(c: Ctx, [contactId]: string[]): Promise<Re
   const u = await user(c);
   await device(c, u.userId);
   const epoch = epochOf(c);
+  // Either side may end it; loadContact finds only a contact the caller is in.
   const k = await loadContact(c, contactId!, u.userId);
-  // v1: only the one whose invite made the contact may end it.
-  if (k.inviter_user_id !== u.userId) throw new ApiError("forbidden", "Only the person who invited can remove this contact");
-  return endContact(c, k, epoch, `owner:${u.userId}`);
+  return endContact(c, k, epoch, `owner:${u.userId}`, u.userId);
 }
 
 export async function undoEndContactRoute(c: Ctx, [contactId]: string[]): Promise<Responses["undoEndContact"]> {
@@ -745,8 +824,9 @@ export async function undoEndContactRoute(c: Ctx, [contactId]: string[]): Promis
   const platform = await c.env.DB.prepare("SELECT platform FROM devices WHERE id = ?").bind(dev.id).first<{ platform: string }>();
   if (platform?.platform === "web") throw new ApiError("forbidden", "Open Kith on your phone or computer to undo this");
   const k = await loadContact(c, contactId!, u.userId);
-  if (k.inviter_user_id !== u.userId) throw new ApiError("forbidden", "Only the person who invited can bring this contact back");
-  return undoContact(c, k, epoch, `owner:${u.userId}`);
+  // A live contact is left to undoContact: a retry of an undo that stands is told so, whoever asks, and changes nothing.
+  if (!k.live && k.ender_user_id !== u.userId) throw new ApiError("forbidden", "Only the person who removed this contact can bring it back");
+  return undoContact(c, k, epoch, `owner:${u.userId}`, u.userId);
 }
 
 /** The bytes a device's box key is signed over: the label, the account as text, then the RAW 32 key bytes (§1.1). */

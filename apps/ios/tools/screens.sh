@@ -63,6 +63,7 @@ modes=(
   "demo-asks-key|-kithDemoScreens asks-key"
   "demo-asks-chat|-kithDemoScreens asks-chat"
   "demo-task-owner|-kithDemoScreens task-owner"
+  "demo-task-owner-open|-kithDemoScreens task-owner-open"
   "demo-task-invitee|-kithDemoScreens task-invitee"
   "demo-asks-work|-kithDemoScreens asks-work"
   "demo-invitee-work|-kithDemoScreens invitee-work"
@@ -130,6 +131,7 @@ modes=(
   "demo-you-privacy|-kithDemoScreens you-privacy"
   "demo-you-hidden|-kithDemoScreens you-hidden"
   "demo-you-about|-kithDemoScreens you-about"
+  "demo-computers-bottom|-kithDemoScreens computers-bottom"
 )
 
 mine=0

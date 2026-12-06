@@ -19,118 +19,127 @@ struct AccountSwitcherButton: View {
     }
 }
 
-/// Who you're signed in as, the other accounts on this iPhone, and Your devices: every Mac this iPhone can use.
+/// Computers: the Macs this iPhone can use, the phones and browsers signed in to the account, and the account itself.
 struct AccountSwitcherView: View {
-    /// Pushed from the account card in Settings rather than opened as the account sheet.
+    /// Pushed from the You page rather than opened as a sheet.
     var pushed = false
     @Environment(AppStore.self) private var app
     @Environment(AccountSession.self) private var account
     @Environment(AccountStore.self) private var accounts
+    @Environment(\.dismissModal) private var dismissModal
+    @Environment(\.dismiss) private var pop
     @State private var confirmSignOut = false
     @State private var addingAccount = false
-    @State private var changingPhoto = false
+    @State private var switching = false
+    @State private var counts = ComputerCounts()
+
+    /// The `computers` demo shows the signed-in page without a real session.
+    private var signedIn: Bool {
+        #if DEBUG
+        if DemoScreens.isComputers { return true }
+        #endif
+        return account.isSignedIn
+    }
 
     var body: some View {
-        CardForm {
-            profile
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+        ScrollViewReader { proxy in
+            page.task {
+                #if DEBUG
+                // The scrolled shot shows Account, Switch account and Sign out, below the first screen.
+                if DemoScreens.name == "computers-bottom" {
+                    try? await Task.sleep(for: .seconds(1))
+                    proxy.scrollTo("signOut", anchor: .bottom)
+                }
+                #endif
+            }
+        }
+    }
 
-            if account.isSignedIn, account.supportsMultipleAccounts || account.accounts.count > 1 {
-                switcher
-                if addingAccount { SignInButtons().transition(.opacity.combined(with: .move(edge: .top))) }
+    private var page: some View {
+        PageScroll {
+            IdentityHeader(name: "Computers") {
+                TileIcon(systemName: "display").frame(width: 32, height: 32)
+            } context: {
+                PageContextLine(counts.line)
             }
 
-            if account.isSignedIn { AccountShareSlot() }
+            YourDevicesSection(signedIn: signedIn, counts: $counts)
 
-            YourDevicesSection()
-
-            if account.isSignedIn {
-                CardSection {
-                    Button { confirmSignOut = true } label: {
-                        RowLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right", tint: Palette.danger)
+            PageSection("Account") {
+                PageGrid {
+                    if signedIn {
+                        PageRow(title: signInTitle, subtitle: account.email ?? "Private relay address") { TileIcon(systemName: "lock") }
+                        if account.supportsMultipleAccounts || account.accounts.count > 1 || DemoScreens.active {
+                            PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
+                                TileIcon(systemName: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                    } else {
+                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac") { TileIcon(systemName: "lock.open") }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(account.isBusy)
+                }
+                if signedIn, switching {
+                    switcher.padding(.top, 4)
+                    if addingAccount { SignInButtons().transition(.opacity.combined(with: .move(edge: .top))) }
+                } else if !signedIn {
+                    if account.isConfigured {
+                        SignInButtons()
+                    } else {
+                        PageEmptyLine("QR pairing only in this build")
+                    }
                 }
             }
 
-            if let message = account.errorMessage {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.danger)
-                    .transition(.opacity)
+            AccountShareSlot()
+
+            if signedIn {
+                Button { confirmSignOut = true } label: {
+                    Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PageRowPressStyle())
+                .disabled(account.isBusy)
+                .id("signOut")
             }
+
+            if let message = account.errorMessage { PageErrorLine(message) }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader("Account", pushed: pushed) {
-                if account.isBusy {
-                    ThinkingOrb(state: .connecting, size: 20)
-                        .accessibilityHidden(false).accessibilityLabel("Signing in")
-                        .transition(.opacity)
+            if pushed {
+                ScreenHeader { BackButton { pop() } } title: { EmptyView() } trailing: {
+                    if account.isBusy { ThinkingOrb(state: .connecting, size: 20).accessibilityLabel("Signing in") }
                 }
+                .background(Palette.background)
             }
-            .background(Palette.background)
-            .animation(Motion.fade, value: account.isBusy)
         }
+        .overlay(alignment: .topTrailing) {
+            if !pushed {
+                IconButton("Close", systemImage: "xmark") { dismissModal() }
+                    .keyboardShortcut(.cancelAction)
+                    .padding(8)
+            }
+        }
+        .animation(Motion.fade, value: account.isBusy)
         .animation(Motion.layout, value: account.userID)
         .animation(Motion.fade, value: account.errorMessage)
-        .onChange(of: account.userID) { _, _ in withAnimation(Motion.layout) { addingAccount = false } }
+        .onChange(of: account.userID) { _, _ in withAnimation(Motion.layout) { addingAccount = false; switching = false } }
         .hidesSystemNavigationBar()
         .refreshable { await accounts.refreshCloud() }
         .task { await accounts.refreshCloud() }
+        // One dialog even on a double tap: it is a single bool.
         .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
                       message: "This iPhone forgets the account's computers. Your bots stay on them.") {
             [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
         }
     }
 
-    /// The big picture: your face and address when signed in, both login options when not.
-    @ViewBuilder private var profile: some View {
-        if account.isSignedIn {
-            VStack(spacing: 10) {
-                Button { changingPhoto = true } label: {
-                    if let url = account.avatarURL {
-                        AccountAvatar(url: url, email: account.email, size: 76)
-                    } else {
-                        SkyPatch(id: account.userID ?? "you", size: 76, isYou: true)
-                    }
-                }
-                .buttonStyle(PressScale())
-                .accessibilityLabel("Change photo")
-                Text(account.email ?? "")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Button("Change photo") { changingPhoto = true }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Palette.accent)
-            }
-            .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-        } else {
-            VStack(spacing: 10) {
-                SkyPatch(id: "you", size: 76, isYou: true)
-                    .accessibilityHidden(true)
-                Text("Not signed in")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Palette.text)
-                Text("Sign in to keep one crew on every Mac.")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.bottom, 6)
-                if account.isConfigured {
-                    SignInButtons()
-                } else {
-                    Label("QR pairing only in this build", systemImage: "qrcode")
-                        .font(.footnote)
-                        .foregroundStyle(Palette.secondary)
-                }
-            }
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-        }
+    /// "Signed in with Apple", from the account's sign-in provider; "Signed in" when it has none.
+    private var signInTitle: String {
+        #if DEBUG
+        if DemoScreens.isComputers { return "Signed in with Apple" }
+        #endif
+        return account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
     }
 
     /// Every account on this iPhone as a face; tap one to switch, + to add another.
@@ -212,36 +221,6 @@ struct GitHubSignInButton: View {
         .buttonStyle(.secondary)
         .disabled(account.isBusy)
         .animation(Motion.fade, value: account.isBusy)
-    }
-}
-
-/// An icon and a short name, with a chevron when it leads somewhere.
-private struct RowLabel: View {
-    let title: String
-    let systemImage: String
-    var tint: Color = Palette.text
-    var chevron = false
-
-    init(_ title: String, systemImage: String, tint: Color = Palette.text, chevron: Bool = false) {
-        self.title = title
-        self.systemImage = systemImage
-        self.tint = tint
-        self.chevron = chevron
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17))
-                .frame(width: 26)
-            Text(title)
-            Spacer(minLength: 8)
-            if chevron {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-            }
-        }
-        .foregroundStyle(tint)
-        .contentShape(Rectangle())
     }
 }
 

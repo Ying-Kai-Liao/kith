@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'b8515a928bacfc0fb9728c1cfbf1c8667e68e531f80cc0a939d9bcced67a7c79'
+export const CONTRACT_SHA256 = '0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -31,6 +31,18 @@ export const PermissionValues = ['default', 'acceptEdits', 'plan', 'auto', 'bypa
 export type Permission = (typeof PermissionValues)[number]
 /** How a consumer reads a Permission word: one this version doesn't know is 'unknown'. */
 export const decodePermission = (raw: unknown): Permission | 'unknown' => known(PermissionValues, raw, 'unknown')
+
+/** What a share gives: ask (the guest preset: they can ask it) or work (the member preset: it works for them). One this version doesn't know reads as ask, the least. */
+export const ShareLevelValues = ['ask', 'work'] as const
+export type ShareLevel = (typeof ShareLevelValues)[number]
+/** How a consumer reads a ShareLevel word: one this version doesn't know is 'ask'. */
+export const decodeShareLevel = (raw: unknown): ShareLevel => known(ShareLevelValues, raw, 'ask')
+
+/** The event of a person-chat system line about sharing (ShareSystemEvent), in the sealed body's system slot next to agentJoined. agentShared (the owner's Mac shares agents with the other account), shareOpened (the other side opened it), shareChanged (levels changed), shareStopped (sharing stopped), shareReopen (the other side asks the Mac to send agentShared again), contactAdded (the other account added this one by code). An app that reads one it doesn't know shows the message's text and nothing else. */
+export const ShareEventValues = ['agentShared', 'shareOpened', 'shareChanged', 'shareStopped', 'shareReopen', 'contactAdded'] as const
+export type ShareEvent = (typeof ShareEventValues)[number]
+/** How a consumer reads a ShareEvent word: one this version doesn't know is 'unknown'. */
+export const decodeShareEvent = (raw: unknown): ShareEvent | 'unknown' => known(ShareEventValues, raw, 'unknown')
 
 /** What an invited person has of an agent they are shown: work (the member preset: it works for them), ask (the guest preset: they can ask it) or none (they meet it in a room but were not given it). One this version doesn't know reads as none, the least. */
 export const AgentSharedValues = ['none', 'ask', 'work'] as const
@@ -1121,6 +1133,40 @@ export interface PersonChatSystem {
   ofUser: string
 }
 
+/** One agent of a share card. line is the agent package's own one-line description (as the invite preview carries); never folders, paths or other people. */
+export interface ShareEventAgent {
+  agent: string
+  name: string
+  level: ShareLevel
+  line?: string | null
+}
+
+/** The sealed body's `system` object of a sharing line (design 2026-12-06-people-share 4.1, 4.2, 2.3); the body's `text` is the fallback for an app that doesn't know the event. PersonChatSystem above is the agentJoined shape; these events ride the same slot and are told apart by `event`. A flat union: ofUser is believed only when it is the sealing sender's account. agentShared (from the owner's Mac, sender computer:<computerId>): card (sc_ and 22 characters of sha256(requestId)), agents, computerId; inviteId, token and expiresAt only while the person has no live binding on that Mac (null otherwise: a share to someone already in carries a grant and the card only). shareChanged and shareStopped (from the Mac): card, agents. shareOpened (from the other account's app, after startChat): card. shareReopen (from the other account's app, a device with no token or an expired invite): card; the Mac re-sends agentShared for the same card only while the contact is live in its view, the person's grants stand, the requester is the invite's account and its base is current, at most once a minute. contactAdded (from the adder's app, ofUser the adder): via only, the adder's say-so (scan, link) that picks the words; no card. Fields an event does not use are absent. */
+export interface ShareSystemEvent {
+  event: ShareEvent
+  ofUser: string
+  card?: string | null
+  agents?: ShareEventAgent[] | null
+  computerId?: string | null
+  inviteId?: string | null
+  token?: string | null
+  expiresAt?: number | null
+  via?: string | null
+}
+
+/** One agent of a share and the level it is shared at. */
+export interface ShareAgentItem {
+  agent: string
+  level: ShareLevel
+}
+
+/** What a share did: the person that holds it, the card id (sc_ and 22 characters of sha256(requestId): the same for a retry), and whether the card is already in the chat (false when it waits, e.g. the cloud is unreachable; a retry with the same requestId sends it once). */
+export interface ShareAgentResult {
+  personId: string
+  card: string
+  sent: boolean
+}
+
 /** An agent of the owner's in one chat. level is ask (answers, changes nothing) or work (does the work asked for here; its permission asks go to the owner). */
 export interface PersonChatAgent {
   agent: string
@@ -1196,7 +1242,7 @@ export interface PersonDevice {
   connected: boolean
 }
 
-/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside). contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. */
+/** One invited person, as the owner's People page reads them. agents is what they hold by their own row and everyoneAgents the rows for everyone (agent -> member|guest). userId and membershipId are null until an account has joined (and while the person is revoked, as their binding waits aside); userId is also set for a pending person made for a contact's account (a share before the first Open), so an app can join a contact to its person. contact is null for a person with no account or no contact yet; a host from before person chats leaves it out. */
 export interface ListedPerson {
   personId: string
   name: string
@@ -1737,6 +1783,13 @@ export interface PersonChatReadParams {
   through: number
 }
 
+/** What `shareAgent` takes. */
+export interface ShareAgentParams {
+  userId: string
+  agents: ShareAgentItem[]
+  requestId: string
+}
+
 /** What `people` takes. */
 export type PeopleParams = Record<string, never>
 
@@ -1853,6 +1906,10 @@ export interface Types {
   PersonChatMessage: PersonChatMessage
   PersonChatAuthor: PersonChatAuthor
   PersonChatSystem: PersonChatSystem
+  ShareEventAgent: ShareEventAgent
+  ShareSystemEvent: ShareSystemEvent
+  ShareAgentItem: ShareAgentItem
+  ShareAgentResult: ShareAgentResult
   PersonChatAgent: PersonChatAgent
   PersonChatAgents: PersonChatAgents
   PersonChatDevice: PersonChatDevice
@@ -1951,13 +2008,14 @@ export interface Types {
   PersonChatAgentLevelParams: PersonChatAgentLevelParams
   PersonChatAgentRemoveParams: PersonChatAgentRemoveParams
   PersonChatReadParams: PersonChatReadParams
+  ShareAgentParams: ShareAgentParams
   PeopleParams: PeopleParams
 }
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, ShareEvent, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2062,6 +2120,7 @@ export const METHODS = {
   personChatAgentLevel: { who: ['owner'], params: 'PersonChatAgentLevelParams', result: 'PersonChatAgents' },
   personChatAgentRemove: { who: ['owner'], params: 'PersonChatAgentRemoveParams', result: 'PersonChatAgents' },
   personChatRead: { who: ['owner'], params: 'PersonChatReadParams', result: 'PersonChatReadThrough' },
+  shareAgent: { who: ['owner'], params: 'ShareAgentParams', result: 'ShareAgentResult' },
   people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
 } as const
 export type MethodName = keyof typeof METHODS
@@ -2154,6 +2213,7 @@ export interface Params {
   personChatAgentLevel: PersonChatAgentLevelParams
   personChatAgentRemove: PersonChatAgentRemoveParams
   personChatRead: PersonChatReadParams
+  shareAgent: ShareAgentParams
   people: PeopleParams
 }
 
@@ -2245,11 +2305,12 @@ export interface Results {
   personChatAgentLevel: PersonChatAgents
   personChatAgentRemove: PersonChatAgents
   personChatRead: PersonChatReadThrough
+  shareAgent: ShareAgentResult
   people: ListedPeople
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
@@ -2285,6 +2346,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     BotKind: { values: BotKindValues, unknown: 'agent' },
     BotStatus: { values: BotStatusValues, unknown: 'idle' },
     Permission: { values: PermissionValues, unknown: 'unknown' },
+    ShareLevel: { values: ShareLevelValues, unknown: 'ask' },
+    ShareEvent: { values: ShareEventValues, unknown: 'unknown' },
     AgentShared: { values: AgentSharedValues, unknown: 'none' },
     WelcomeKind: { values: WelcomeKindValues, unknown: 'agent' },
     WelcomeLevel: { values: WelcomeLevelValues, unknown: 'ask' },
@@ -2418,6 +2481,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
     PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
     PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
+    ShareEventAgent: { fields: { agent: 'string', name: 'string', level: 'ShareLevel', line: 'string?' } },
+    ShareSystemEvent: { fields: { event: 'ShareEvent', ofUser: 'string', card: 'string?', agents: '[ShareEventAgent]?', computerId: 'string?', inviteId: 'string?', token: 'string?', expiresAt: 'int?', via: 'string?' } },
+    ShareAgentItem: { fields: { agent: 'string', level: 'ShareLevel' } },
+    ShareAgentResult: { fields: { personId: 'string', card: 'string', sent: 'bool' } },
     PersonChatAgent: { fields: { agent: 'string', name: 'string', level: 'string', joinedAt: 'int' } },
     PersonChatAgents: { fields: { agents: '[PersonChatAgent]' } },
     PersonChatDevice: { fields: { key: 'string', name: 'string', platform: 'string', addedAt: 'int' } },
@@ -2516,6 +2583,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatAgentLevelParams: { fields: { contactId: 'string', agent: 'string', level: 'string' } },
     PersonChatAgentRemoveParams: { fields: { contactId: 'string', agent: 'string' } },
     PersonChatReadParams: { fields: { contactId: 'string', through: 'int' } },
+    ShareAgentParams: { fields: { userId: 'string', agents: '[ShareAgentItem]', requestId: 'string' } },
     PeopleParams: { fields: {} },
   },
 }

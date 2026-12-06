@@ -8,6 +8,7 @@ import type { Responses } from "./contract.gen";
 export { ApiError, type Ctx } from "./routes/common";
 export * from "./routes/account";
 export * from "./routes/botguests";
+export * from "./routes/codes";
 export * from "./routes/contacts";
 export * from "./routes/host";
 export * from "./routes/invites";

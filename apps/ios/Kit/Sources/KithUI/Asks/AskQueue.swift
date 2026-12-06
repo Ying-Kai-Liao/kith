@@ -65,6 +65,7 @@ enum AskQueue {
     /// What the ask is about in a few words: the command, the file, the service.
     static func subject(_ card: FeedAskCard) -> String {
         if let secret = card.entry?.data.secret { return secret.service.prefix(1).uppercased() + secret.service.dropFirst() }
+        if let bar = card.entry?.data.barTitle, !bar.isEmpty { return bar }
         if let title = card.entry?.data.title, !title.isEmpty { return title }
         return kind(card).label
     }
