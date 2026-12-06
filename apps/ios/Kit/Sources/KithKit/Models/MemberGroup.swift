@@ -173,8 +173,10 @@ public enum MemberGroupLogic {
     /// that was her. No outcome (an older host) keeps "<agent> · <who> answered".
     static func closedLead(agent: String, who: String, you: Bool, reason: String?, outcome: String?) -> String {
         let by = you ? "you" : who
+        // An agent's own question may offer any choices, so yes / not now would misstate it (designer 12-07): only a hold is an Allow.
+        if reason == "ask", outcome == "allowed" || outcome == "declined" { return "\(agent) \u{00B7} \(by) answered" }
         switch outcome {
-        case "allowed" where reason == "hold" && !you: return "\(agent) \u{00B7} \(who) said yes, it answers here"
+        case "allowed" where reason == "hold": return "\(agent) \u{00B7} \(by) said yes, it answers here"
         case "allowed": return "\(agent) \u{00B7} \(by) said yes"
         case "declined": return "\(agent) \u{00B7} \(by) said not now"
         case "expired": return "\(agent) \u{00B7} no answer in time"
@@ -199,7 +201,7 @@ public enum MemberGroupLogic {
             return GroupNote(kind: .someoneElse, lead: "\(name) asked \(person) \u{00B7} \(person) decides", waiting: "waiting on \(person)")
         }
         guard pointer.data.reason == "hold" else { return nil }
-        if closed { return GroupNote(kind: .answered, lead: closedLead(agent: name, who: "you", you: false, reason: nil, outcome: pointer.data.outcome), waiting: nil) }
+        if closed { return GroupNote(kind: .answered, lead: closedLead(agent: name, who: "you", you: false, reason: "hold", outcome: pointer.data.outcome), waiting: nil) }
         return GroupNote(kind: .hold, lead: "\(name) isn't shared with everyone in this group", waiting: "waiting on you")
     }
 

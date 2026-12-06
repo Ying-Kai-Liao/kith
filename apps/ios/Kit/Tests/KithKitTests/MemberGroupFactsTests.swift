@@ -57,7 +57,7 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 
 @Test func eachOutcomeSaysHowItEndedWithoutNamingAnAnswerToHerThatIsNotHers() {
     #expect(note(pointer(state: "closed", reason: "hold", outcome: "allowed"))?.lead == "coder \u{00B7} Kai said yes, it answers here")
-    #expect(note(pointer(state: "closed", reason: "ask", outcome: "allowed"))?.lead == "coder \u{00B7} Kai said yes")
+    #expect(note(pointer(state: "closed", reason: "ask", outcome: "allowed"))?.lead == "coder \u{00B7} Kai answered")
     #expect(note(pointer(state: "closed", reason: "hold", outcome: "declined"))?.lead == "coder \u{00B7} Kai said not now")
     #expect(note(pointer(state: "closed", outcome: "expired"))?.lead == "coder \u{00B7} no answer in time")
     #expect(note(pointer(state: "closed", outcome: "closed"))?.lead == "coder \u{00B7} closed")
@@ -70,7 +70,7 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 
 @Test func herOwnClosedQuestionIsHerAnswerAndAnotherMembersIsNeutral() {
     // The host sends the card to the one a pointer waits on, so a card marks her own.
-    #expect(note(pointer(agent: "video", on: "jasmine", state: "closed", outcome: "allowed", card: "q1"))?.lead == "video \u{00B7} you said yes")
+    #expect(note(pointer(agent: "video", on: "jasmine", state: "closed", reason: "ask", outcome: "allowed", card: "q1"))?.lead == "video \u{00B7} you answered")
     #expect(note(pointer(agent: "video", on: "sam", state: "closed", outcome: "closed"))?.lead == "video \u{00B7} closed")
 }
 
@@ -144,8 +144,9 @@ private func note(_ p: Entry, entries: [Entry] = []) -> GroupNote? {
 }
 
 @Test func theOwnersClosedPointersSayHowTheyEnded() {
-    #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "video", on: "jasmine", state: "closed", outcome: "allowed"), person: "Jasmine")?.lead == "video \u{00B7} Jasmine said yes")
+    #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "video", on: "jasmine", state: "closed", reason: "ask", outcome: "allowed"), person: "Jasmine")?.lead == "video \u{00B7} Jasmine answered")
     #expect(MemberGroupLogic.ownerNote(for: pointer(state: "closed", reason: "hold", outcome: "declined"), person: nil)?.lead == "coder \u{00B7} you said not now")
+    #expect(MemberGroupLogic.ownerNote(for: pointer(state: "closed", reason: "hold", outcome: "allowed"), person: nil)?.lead == "coder \u{00B7} you said yes, it answers here")
 }
 
 @Test func theOwnersHeaderListsThePeopleThenHimAsYouThenTheAgents() {
