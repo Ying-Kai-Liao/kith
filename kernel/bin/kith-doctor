@@ -186,6 +186,11 @@ def repos_and_agents():
         notes = []
         if o.get('dirty'):
             notes.append('uncommitted edits')
+        life = P['KITH_AGENTS'] / name if (P['KITH_AGENTS'] / name / 'role').is_dir() else P['KITH_STATE'] / 'agents' / name
+        if (life / '.self.journal').exists() and (life / '.self.stuck').exists():
+            # written by resolve when it could not recover the journal; it runs the last good version until then
+            why = (life / '.self.stuck').read_text(errors='replace').strip()
+            notes.append(f'a kith self apply did not finish: {why}')
         try:
             suggested = json.loads((Path(o['dir']) / 'settings.json').read_text()).get('permissions', {}).get('defaultMode')
         except (OSError, ValueError, AttributeError):

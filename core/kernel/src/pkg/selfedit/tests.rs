@@ -12,6 +12,14 @@ use crate::permit::Env;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
+type OnPut = Box<dyn FnMut(&str, &State) -> Res<()>>;
+
+thread_local! {
+    /// Called with each path and state `Role::put` is about to write on this thread: a test's failing disk, or Kai
+    /// editing in the middle of an apply.
+    pub static ON_PUT: std::cell::RefCell<Option<OnPut>> = const { std::cell::RefCell::new(None) };
+}
+
 struct Tmp(PathBuf);
 
 impl Drop for Tmp {
@@ -150,6 +158,7 @@ fn crash_after(role: &Role, changes: &[Change], files: bool, branch: bool) -> (S
             new: new.clone(),
             branch: role.branch.clone(),
             changes: changes.to_vec(),
+            back: false,
         },
     )
     .unwrap();
@@ -263,8 +272,9 @@ fn a_file_holding_something_else_stops_the_writes_and_is_never_overwritten() {
     let a = edit(&role, "notes.txt", Some("agent notes\n"));
     let b = edit(&role, "tools/t.sh", Some("echo agent\n"));
     put(&dir, "tools/t.sh", "echo kai\n");
-    let err = write_files(&role, &[a, b]).unwrap_err();
+    let (err, left) = write_files(&role, &[a, b]).unwrap_err();
     assert!(err.contains("tools/t.sh"), "{err}");
+    assert!(left.is_empty(), "{left:?}");
     // the first write went back, the foreign file stayed
     assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
     assert_eq!(read(&dir, "tools/t.sh"), "echo kai\n");
@@ -359,8 +369,117 @@ fn a_journal_left_behind_is_recovered_by_the_next_apply_before_its_checks() {
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
 }
 
+/// An apply that gives up after writing `notes.txt` (Kai edited `tools/t.sh` before its write) and whose put back of
+/// `notes.txt` fails while `ON_PUT` stays set: the run is told nothing was applied, the agent's value is on disk.
+fn abort_with_a_failed_put_back(ctx: &Ctx) -> (Role, String) {
+    let dir = role_dir(ctx);
+    let role = Role::open(ctx, "echo").unwrap();
+    let a = edit(&role, "notes.txt", Some("agent notes\n"));
+    let b = edit(&role, "tools/t.sh", Some("echo agent\n"));
+    let (to, from) = (a.to.clone(), a.from.clone());
+    let kai = dir.clone();
+    ON_PUT.set(Some(Box::new(move |path, state| {
+        if path == "notes.txt" && *state == to {
+            put(&kai, "tools/t.sh", "echo kai\n");
+        }
+        if path == "notes.txt" && *state == from {
+            return Err("disk full".to_owned());
+        }
+        Ok(())
+    })));
+    let old = role.head().unwrap();
+    let err = apply(ctx, &role, &[a, b], MSG).unwrap_err();
+    assert!(err.ends_with("nothing was applied"), "{err}");
+    assert!(read_journal(&role).unwrap().unwrap().back);
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(read(&dir, "notes.txt"), "agent notes\n");
+    (role, old)
+}
+
+#[test]
+fn an_abort_whose_put_back_failed_is_only_ever_rolled_back() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let (role, old) = abort_with_a_failed_put_back(&ctx);
+    ON_PUT.set(None);
+    // Kai takes his edit back: every path now holds old or new, so an unmarked journal would roll forward
+    put(&dir, "tools/t.sh", "echo one\n");
+    let lock = lock(&role.life, LOCK_WAIT).unwrap();
+    assert!(matches!(recover(&role, &lock), Ok(Recovered::Back(_))));
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert!(!journal_present(&role.life));
+}
+
+#[test]
+fn a_path_kai_committed_after_the_abort_stays_his() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let (role, _) = abort_with_a_failed_put_back(&ctx);
+    ON_PUT.set(None);
+    put(&dir, "notes.txt", "Kai's new notes\n");
+    git(&dir, &["commit", "-qm", "Kai's notes", "notes.txt"]);
+    let kais = role.head().unwrap();
+    let lock = lock(&role.life, LOCK_WAIT).unwrap();
+    assert!(matches!(recover(&role, &lock), Ok(Recovered::Back(_))));
+    assert_eq!(role.head().unwrap(), kais);
+    assert_eq!(read(&dir, "notes.txt"), "Kai's new notes\n");
+    assert!(!journal_present(&role.life));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // resolve never waits on the lock, and never commits without it.
+
+#[test]
+fn resolve_with_the_lock_free_recovers_a_crashed_apply_and_runs_the_result() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let mut err = String::new();
+    let (first, _) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    let role = Role::open(&ctx, "echo").unwrap();
+    let a = edit(&role, "notes.txt", Some("agent notes\n"));
+    let (_, new) = crash_after(&role, &[a], true, false);
+    let (got, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(note, "");
+    assert_eq!(err, "");
+    assert_ne!(got, first);
+    assert_eq!(read(&got, "notes.txt"), "agent notes\n");
+    assert_eq!(role.head().unwrap(), new);
+    assert_eq!(commits(&dir), 2);
+    assert!(!journal_present(&role.life));
+}
+
+#[test]
+fn resolve_runs_the_last_good_version_when_recovery_fails_and_says_why() {
+    let (_t, ctx) = setup();
+    let dir = role_dir(&ctx);
+    let mut err = String::new();
+    let (first, _) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    // the put back still fails when resolve recovers
+    let (role, old) = abort_with_a_failed_put_back(&ctx);
+    let (got, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(got, first);
+    assert!(note.contains("being changed (kith self)"), "{note}");
+    assert!(
+        err.contains("echo: a kith self apply did not finish: could not put back notes.txt"),
+        "{err}"
+    );
+    let stuck = read(&role.life, STUCK);
+    assert!(stuck.contains("could not put back notes.txt"), "{stuck}");
+    assert!(journal_present(&role.life));
+    assert_eq!(role.head().unwrap(), old);
+    assert_eq!(commits(&dir), 1);
+    // the disk works again: the next resolve puts it back and the note goes with the journal
+    ON_PUT.set(None);
+    let mut err = String::new();
+    let (_, note) = super::super::resolve::resolve(&ctx, "echo", &mut err).unwrap();
+    assert_eq!(note, "");
+    assert_eq!(err, "");
+    assert_eq!(read(&dir, "notes.txt"), "Kai's notes\n");
+    assert!(!journal_present(&role.life));
+    assert!(!role.life.join(STUCK).exists());
+}
 
 #[test]
 fn resolve_runs_the_last_good_version_and_commits_nothing_while_an_edit_is_in_progress() {
