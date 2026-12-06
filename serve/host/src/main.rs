@@ -54,9 +54,9 @@ mod samples;
 mod screen;
 mod service;
 mod shell;
+mod steps;
 #[cfg(unix)]
 mod steps_cmd;
-mod steps;
 mod store;
 mod supervise;
 mod terminal;
