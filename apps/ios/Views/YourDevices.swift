@@ -64,7 +64,7 @@ struct YourDevicesSection: View {
                             }
                         }
                     }
-                    PageRow(title: "Add a computer", subtitle: signedIn ? "Scan its code or paste a link" : "Scan its code", open: { pairing = true }) {
+                    PageRow(title: "Add a computer", subtitle: signedIn ? "Scan its code or paste link" : "Scan its code", open: { pairing = true }) {
                         TileIcon(systemName: "plus")
                     }
                 }
@@ -140,6 +140,7 @@ struct YourDevicesSection: View {
 
     #if DEBUG
     private static var demoDevices: [CloudDevice] {
+        // Fixed times: a clock in the shot differs between the light and dark runs.
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         return [
             CloudDevice(deviceId: "d1", deviceKey: "k1", name: "iPhone", platform: "ios", lastUsedAt: now),
@@ -150,7 +151,10 @@ struct YourDevicesSection: View {
     #endif
 
     private func deviceLine(_ device: CloudDevice) -> String {
-        let mine = (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
+        var mine = (try? DeviceIdentity.load(context: accounts.storage))?.publicKey == device.deviceKey
+        #if DEBUG
+        if DemoScreens.name == "computers" { mine = device.deviceId == "d1" }
+        #endif
         if mine { return "This iPhone · Now" }
         return device.lastUsedAt.map { "Seen \(RelativeTime.day(Date(milliseconds: $0)))" } ?? "Signed in"
     }

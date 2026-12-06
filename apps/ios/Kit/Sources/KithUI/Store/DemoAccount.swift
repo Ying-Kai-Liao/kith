@@ -138,7 +138,7 @@ extension AccountStore {
         accounts.setActive(false)
         if DemoScreens.showsProblems {
             accounts.store(for: air.id)?.connection = .computerOffline(lastSeen: Date().addingTimeInterval(-3 * 3600))
-            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed on the Mac.")
+            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed.")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
