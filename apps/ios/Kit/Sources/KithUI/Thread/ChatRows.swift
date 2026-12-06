@@ -147,8 +147,11 @@ struct ChatRow: View {
                 PersonLine(entry: entry).padding(.top, 10)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
                 MemberPointerRow(entry: entry).padding(.top, 8)
-            } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
-                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+            } else if model.isOwner, RoomInviteLogic.isInvitePointer(entry) {
+                // No note while the card beside it waits (the card says it); never the host's own text as a notice.
+                if let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
+                    GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+                }
             } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
                 // A question that waits on a person in the room, or a hold that waits on the owner.
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
