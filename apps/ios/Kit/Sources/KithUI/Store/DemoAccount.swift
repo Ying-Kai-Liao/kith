@@ -148,10 +148,10 @@ extension AccountStore {
         }
         func bot(_ id: String, _ name: String, kind: String = "agent", status: String = "idle", unread: Int = 0,
                  last: String? = nil, minutesAgo: Int64 = 5, members: [String] = [], pinned: Bool = false,
-                 avatar: String = "auto", lanes: [String] = []) -> Bot? {
+                 avatar: String = "auto", lanes: [String] = [], hidden: Bool = false) -> Bot? {
             var json: [String: Any] = [
                 "id": id, "name": name, "kind": kind, "rev": 1, "status": status, "unread": unread,
-                "members": members, "pinned": pinned, "lastAt": now - minutesAgo * 60_000, "avatarSource": avatar,
+                "members": members, "pinned": pinned, "hidden": hidden, "lastAt": now - minutesAgo * 60_000, "avatarSource": avatar,
             ]
             if kind == "agent" { json["hqAgent"] = id }
             if !lanes.isEmpty { json["workingLanes"] = lanes.map { ["chat": id, "thread": $0] } }
@@ -165,6 +165,8 @@ extension AccountStore {
                 lanes: DemoScreens.name == "board" ? ["r1", "r2"] : []),
             bot("nova", "Nova", last: "Left off: run kith doctor next", minutesAgo: 180, avatar: "crew:image"),
             bot("pip", "Pip", unread: 1, last: "Draft is in the shared folder", minutesAgo: 45, avatar: "crew:house"),
+            // Only the `you-hidden` demo has a hidden agent, so the other shots keep their roster.
+            DemoScreens.name == "you-hidden" ? bot("sage", "Sage", last: "Archived the old notes", minutesAgo: 600, avatar: "crew:image", hidden: true) : nil,
             bot("team", "Release crew", kind: "group", unread: 2, last: "Ada: the build is green", minutesAgo: 12, members: ["ada", "remy", "pip"]),
         ].compactMap { $0 }
         for b in bots { store.bots[b.id] = b }

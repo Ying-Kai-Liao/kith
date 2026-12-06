@@ -135,7 +135,15 @@ private struct DebugHooks: ViewModifier {
             }
         }
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
-            NavigationStack { YouView() }
+            NavigationStack {
+                switch youScreen {
+                case "you-display": DisplayPage()
+                case "you-privacy": PrivacyPage()
+                case "you-hidden": HiddenAgentsPage()
+                case "you-about": AboutPage()
+                default: YouView()
+                }
+            }
                 .environment(app).environment(app.accounts).environment(app.account)
         }
         .kithSheet(isPresented: Binding(get: { inviteeJoinScreen != nil }, set: { if !$0 { inviteeJoinScreen = nil } })) {
@@ -272,7 +280,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you": youScreen = screen
+                case "invitee-you", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
