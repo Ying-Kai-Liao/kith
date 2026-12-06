@@ -26,8 +26,8 @@ public struct PeopleAddedBanner: View {
                         chats?.addedBanner = nil
                         message(banner.contactId)
                     } label: {
-                        Text("Message").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 14).frame(height: 32).background(Palette.ink, in: Capsule())
+                        Text("Message").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Palette.background)
+                            .padding(.horizontal, 14).frame(height: 32).background(Palette.text, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
