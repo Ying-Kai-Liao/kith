@@ -78,7 +78,8 @@ private let other = "user_ben"
 private let mac = DirectoryComputer(userId: owner, computerId: "cmp_1", signKey: "key_mac", boxKey: "b")
 private let phone = DirectoryDevice(userId: owner, key: "key_phone", boxKey: "b", boxSig: "s", platform: "ios", name: "iPhone", addedAt: 1)
 private let mac2 = DirectoryComputer(userId: owner, computerId: "cmp_2", signKey: "key_mac2", boxKey: "b")
-private let directory = ContactDirectory(devices: [phone], computers: [mac, mac2])
+private let benComputer = DirectoryComputer(userId: other, computerId: "cmp_ben", signKey: "key_ben", boxKey: "b")
+private let directory = ContactDirectory(devices: [phone], computers: [mac, mac2, benComputer])
 
 /// The chat on the owner's phone (`ownerSide`) or on the other account's.
 private func contact(ownerSide: Bool) -> Contact {
@@ -376,4 +377,36 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(await store.addBack(agents, with: "ct_1", host: macHost))
     #expect(store.outbox("ct_1").first?.removedByYou == true)
     #expect(macHost.calls.count == 2)
+}
+
+@Test @MainActor func theOtherAccountCantTakeOverACardByNamingItsId() async {
+    // Ben's own computer sends an agentShared with Kai's card id, backdated by its body, naming its own computer and token.
+    var forged = body(.agentShared, of: other, agents: [ask], token: "evil")
+    forged.ts = 0
+    forged.share?.computerId = "cmp_ben"
+    let real = body(.agentShared, agents: [ask], token: "tok", inviteId: "inv_1")
+    let stop = body(.shareStopped, agents: [ask])
+    let (store, cloud) = make(ownerSide: true, bodies: ["real": real, "forged": forged, "stop": stop])
+    await store.loadContacts()
+    cloud.inbox = [row("real", from: owner, key: "key_mac", at: 2_000), row("forged", from: other, key: "key_ben", at: 3_000)]
+    await store.collect()
+    let card = items(store).first { $0.kind == .shareCard }?.share
+    #expect(card?.token == "tok")
+    #expect(card?.computerId == "cmp_1")
+    #expect(card?.ownerUserId == owner)
+    // The owner's own later stop still lands.
+    cloud.inbox = [row("stop", from: owner, key: "key_mac", at: 4_000)]
+    await store.collect()
+    #expect(items(store).first { $0.kind == .shareCard }?.share?.isStopped("designer") == true)
+}
+
+@Test @MainActor func aResendNamingAnotherComputerOfTheOwnerIsNotTaken() async {
+    // Same account, but the card was made by cmp_1: a re-send from cmp_2 naming cmp_2 doesn't change its token.
+    var other2 = body(.agentShared, agents: [ask], token: "swap")
+    other2.share?.computerId = "cmp_2"
+    let (store, cloud) = make(ownerSide: false, bodies: ["a": body(.agentShared, agents: [ask], token: "tok"), "b": other2])
+    await store.loadContacts()
+    cloud.inbox = [row("a", from: owner, key: "key_mac", at: 1_000), row("b", from: owner, key: "key_mac2", at: 2_000)]
+    await store.collect()
+    #expect(items(store).first { $0.kind == .shareCard }?.share?.token == "tok")
 }

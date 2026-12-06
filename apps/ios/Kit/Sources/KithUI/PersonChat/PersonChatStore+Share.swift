@@ -45,7 +45,15 @@ extension PersonChatStore {
         guard ShareCardTrust.believes(event, sender: item.senderUserId, senderKey: item.senderKey, directory: directory,
                                       otherUserId: contact(id)?.other.userId,
                                       knownComputerId: self.card(card, in: id)?.computerId) else { return false }
+        // The card is its first sharer's: another account (or another computer) can't re-send, change or stop it by naming its id.
+        let owner = event.event == .shareOpened ? sealer.userId : item.senderUserId
+        if let known = self.card(card, in: id) {
+            if let was = known.ownerUserId, was != owner { return false }
+            if event.event == .agentShared, let computer = known.computerId, let named = event.computerId, computer != named { return false }
+        }
+        // Events are ordered by when the cloud queued them, never by the body's own `ts`, which its sender chooses.
         let at = item.createdAt
+        defer { updateCard(card, in: id) { if $0.ownerUserId == nil { $0.ownerUserId = owner } } }
         switch event.event {
         case .agentShared:
             upsertCard(card, in: id, at: at, epoch: item.epoch, ownerSide: mine) { c in

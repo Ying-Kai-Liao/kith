@@ -21,6 +21,8 @@ public struct ShareCard: Codable, Equatable, Sendable {
     public var changedAt: Int64 = 0
     /// Receiver side: when this phone last asked the owner's Mac for a fresh invite.
     public var reopenAskedAt: Int64?
+    /// The account that shared: the first believed event of the card fixes it, and only that account's computer can change the card.
+    public var ownerUserId: String?
 
     public init(card: String, ownerSide: Bool, agents: [HostContract.ShareEventAgent] = [], computerId: String? = nil, inviteId: String? = nil,
                 token: String? = nil, expiresAt: Int64? = nil) {
