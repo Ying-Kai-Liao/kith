@@ -387,26 +387,18 @@ struct BotListView: View {
     private var topBar: some View {
         HomeTopBar(tab: $tab) {
             TopGlassMenu("New chat") {
+                Button("Add people", systemImage: "person.badge.plus") { app.openAddPeople() }
+                    .disabled(!app.canAddPeople)
                 Button("New agent", systemImage: "plus.square", action: newBot)
                     .disabled(!allStores.contains { $0.mismatch == nil })
-                Button("Invite a person", systemImage: "person.badge.plus") {
-                    if let store = onlineStores.first { inviting = ChatTarget(store: store) }
-                }
-                .disabled(onlineStores.isEmpty)
-                if !(onlineStores.first?.botGuests.unsupported ?? false) {
-                    Button("Invite a bot", systemImage: "bubble.left.and.bubble.right") {
-                        if let store = onlineStores.first { botSheet = BotSheetTarget.invite(on: store) }
-                    }
-                    .disabled(onlineStores.isEmpty)
-                }
-                Button("New group chat", systemImage: "person.2", action: newGroup)
+                Button("New group", systemImage: "person.2", action: newGroup)
                     .disabled(onlineStores.isEmpty)
                 ForEach(memberStores, id: \.computer.id) { store in
                     Button("New chat on \(store.hostName)", systemImage: "square.and.pencil") { newChat = ChatTarget(store: store) }
                 }
             }
-            // A computer that needs an update can't take a new bot.
-            .disabled(!allStores.contains { $0.mismatch == nil } && memberStores.isEmpty)
+            // A computer that needs an update can't take a new bot; adding people needs only the account.
+            .disabled(!app.canAddPeople && !allStores.contains { $0.mismatch == nil } && memberStores.isEmpty)
         }
     }
 
