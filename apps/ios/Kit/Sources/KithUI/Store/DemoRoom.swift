@@ -128,7 +128,8 @@ extension AccountStore {
                                                "card": "h1", "agent": "Remy", "state": "waiting", "waitingOn": "owner", "reason": "hold"]),
             ]
             store.roomStays[id] = [HostContract.RoomPerson(person: "jasmine", joinedGen: 1)]
-            store.roomPeopleList = [HostPerson(personId: "jasmine", name: "Jasmine", joined: true)]
+            // She holds ada (so Ada answers her question) and not remy: the banner names remy alone, as the hold note does.
+            store.roomPeopleList = [HostPerson(personId: "jasmine", name: "Jasmine", agents: ["ada": .member], joined: true)]
         default:
             // room-add and room-info sit over the room as it is.
             list = [

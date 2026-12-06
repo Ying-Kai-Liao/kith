@@ -74,7 +74,8 @@ struct MemberAskCard: View {
     var body: some View {
         let answered = model.roomAsksClosed.contains(ask.id)
         let question = FeedAskCards.question(for: ask, bot: nil, bots: [:])
-        let agent = question?.agent ?? "The agent"
+        // The agent as the room names it (lowercase), not the card's title-cased one.
+        let agent = ask.data.agent ?? question?.agent ?? "The agent"
         HStack(alignment: .top, spacing: 10) {
             PersonChatAgentFace(agent: MemberGroupLogic.agent(named: ask.data.agent, in: model.groupAgents(ask.botId))?.id ?? agent, name: agent, size: 30)
             VStack(alignment: .leading, spacing: 3) {

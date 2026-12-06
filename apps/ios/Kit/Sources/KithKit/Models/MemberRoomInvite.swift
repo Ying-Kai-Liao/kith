@@ -96,6 +96,12 @@ public enum RoomInviteLogic {
 
     /// The line the host adds to the room when the owner answers (`room_invite.rs say`): an agent entry that did not answer,
     /// with no author. Drawn as a centred note, never as a bubble, and without "Send again".
+    public static func outcomeText(_ entry: Entry) -> String {
+        var text = entry.data.text ?? ""
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
     public static func isOutcomeLine(_ entry: Entry) -> Bool {
         entry.kind == "agent" && entry.data.unanswered == true && entry.data.author == ""
     }
@@ -103,9 +109,11 @@ public enum RoomInviteLogic {
     // MARK: his side
 
     /// The pointer under the owner's own card: he is the one it waits on ("waiting on you"); closed, he answered it.
-    public static func ownerNote(for pointer: Entry) -> GroupNote? {
+    /// While the card for the same person still waits in the room the card says it all, so an open pointer has no note then.
+    public static func ownerNote(for pointer: Entry, entries: [Entry] = []) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
         let invitee = pointer.data.invitee ?? "someone"
+        if pointer.data.state != "closed", entries.contains(where: { isCard($0) && $0.data.status == "pending" && key($0.data.roomInvite?.name ?? "") == key(invitee) }) { return nil }
         if pointer.data.state == "closed" { return GroupNote(kind: .answered, lead: "You answered \u{00B7} invite for \(invitee)", waiting: nil) }
         return GroupNote(kind: .invite, lead: "\(pointer.data.proposer ?? "Someone") wants to invite \(invitee)", waiting: "waiting on you")
     }

@@ -18,7 +18,7 @@ extension AccountStore {
         let id = DemoScreens.inviteeGroupId, minute: Int64 = 60_000
         store.myRooms[id] = HostContract.MyRoom(
             id: id, name: "5 Dec demo", agents: ["coder", "video"],
-            agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder"), HostContract.MyRoomAgent(id: "video", name: "Video", addedBy: "you")],
+            agentList: [HostContract.MyRoomAgent(id: "coder", name: "coder"), HostContract.MyRoomAgent(id: "video", name: "video", addedBy: "you")],
             ownerName: "Kai", stay: 1,
             members: [HostContract.MyRoomMember(name: "Kai", owner: true, you: false), HostContract.MyRoomMember(name: "Jasmine", owner: false, you: true)])
         var seq: Int64 = 0
