@@ -10,7 +10,7 @@ extension DemoScreens {
 }
 
 extension DemoScreens {
-    public static var isPeopleAdded: Bool { name == "people-added-line" || name == "people-added-chat" }
+    public static var isPeopleAdded: Bool { name == "people-added-line" || name == "people-added-chat" || name == "people-added-banner" }
     public static let peopleAddedContactId = "ben"
 }
 
@@ -59,6 +59,8 @@ extension DemoScreens {
         snapshot.contacts[id] = state
         let store = PersonChatStore(cloud: DemoCloud(contacts: [contact]), sealer: DemoSealer(), disk: DemoDisk(snapshot: snapshot))
         store.seedDemo(contacts: [contact])
+        // people-added-banner: Ben has just added Kai, who is looking at his own code.
+        if name == "people-added-banner" { store.addedBanner = .init(contactId: id, name: "Ben") }
         return store
     }
 
