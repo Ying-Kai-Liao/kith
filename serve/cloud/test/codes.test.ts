@@ -490,6 +490,65 @@ describe("either side removes; only the ender undoes", () => {
   });
 });
 
+describe("a lift or resume restores nothing from before the current start (P8)", () => {
+  const unrevoke = (host: TestHost, who: User, body: Json = {}) => call("POST", "/v1/host/people/unrevoke", { key: host.sign, body: { userId: who.userId, ...body } });
+
+  it("the lift after a fresh re-add keeps the old membership cut, and the next bound share is accepted", async () => {
+    const { kai, jas: ben, contactId, kaiMac } = await lent();
+    // Ben ends the contact, Kai's Mac co-removes (its own row, stamped after Ben's end), then Ben re-adds: base moves.
+    expect((await end(ben, contactId, 1)).body.status).toBe("ok");
+    expect((await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: ben.userId, mode: "remove", epoch: 1 } })).status).toBe(200);
+    expect(await revocations(kai, ben)).toBe(1);
+    expect((await add(ben, (await getCode(kai)).body.code, { epoch: 1 })).body).toMatchObject({ epoch: 2, base: 2 });
+    expect(await liveMemberships(ben)).toBe(0);
+    // Kai's row still stands and Ben is now the inviter, so the lift is the raw path.
+    expect((await unrevoke(kaiMac, ben)).status).toBe(200);
+    expect(await revocations(kai, ben)).toBe(0);
+    expect(await liveMemberships(ben)).toBe(0);
+    expect(await activeGrants(ben)).toBe(0);
+    // Ben can take Kai's next share for the current start.
+    expect((await accept(ben, await makeInvite(kaiMac, { forUser: ben.userId, madeBase: 2 }))).status).toBe(200);
+    expect(await liveMemberships(ben)).toBe(1);
+    expect((await unrevoke(kaiMac, ben)).status).toBe(200); // a repeat changes nothing
+    expect(await liveMemberships(ben)).toBe(1);
+  });
+
+  it("resumeContact after a fresh re-add restores nothing from the old start", async () => {
+    const { kai, jas, contactId, kaiMac } = await lent();
+    // Kai (the inviter of the invite contact) pauses Jas: his row and the cut are stamped.
+    expect((await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId } })).status).toBe(200);
+    expect(await liveMemberships(jas)).toBe(0);
+    await end(jas, contactId, 1);
+    // Jas's own remove ended it; Kai re-adds fresh (the end is Jas's, so Jas re-adds).
+    expect((await add(jas, (await getCode(kai)).body.code, { epoch: 1 })).body).toMatchObject({ base: 2 });
+    await env.DB.prepare("UPDATE contacts SET inviter_user_id = ? WHERE contact_id = ?").bind(kai.userId, contactId).run();
+    expect((await unrevoke(kaiMac, jas)).status).toBe(200); // no mode: an old host's resume
+    expect(await revocations(kai, jas)).toBe(0);
+    expect(await liveMemberships(jas)).toBe(0);
+  });
+
+  it("a pause then resume inside one start still restores exactly", async () => {
+    const { kai, jas, kaiMac } = await lent();
+    expect(await liveMemberships(jas)).toBe(1);
+    await call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId } });
+    expect(await liveMemberships(jas)).toBe(0);
+    expect(await activeGrants(jas)).toBe(0);
+    expect((await unrevoke(kaiMac, jas)).status).toBe(200);
+    expect(await liveMemberships(jas)).toBe(1);
+    expect(await activeGrants(jas)).toBe(1);
+    expect(await revocations(kai, jas)).toBe(0);
+  });
+
+  it("an end then undo inside one start still restores exactly", async () => {
+    const { kai, jas, contactId } = await lent();
+    await end(kai, contactId, 1);
+    expect(await liveMemberships(jas)).toBe(0);
+    expect((await undo(kai, contactId, 1)).body.status).toBe("ok");
+    expect(await liveMemberships(jas)).toBe(1);
+    expect(await activeGrants(jas)).toBe(1);
+  });
+});
+
 describe("bound invites (P4, B4, B5)", () => {
   it("another account can't use one made for Jasmine; she can, once, in her fresh start", async () => {
     const { kai, jas } = await codePair();
