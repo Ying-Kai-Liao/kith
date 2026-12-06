@@ -789,7 +789,7 @@ pub(super) fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: Pers
     let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
     let removal = PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain.clone() };
     // Who ended it, as the cloud said; a legacy contact (no ender) is the owner's when the owner invited it.
-    let ended_by_owner = c.ended_by.as_deref().map_or(c.mine, |e| e.starts_with("owner"));
+    let ended_by_owner = c.ender.as_deref().map_or(c.mine, |e| e == "owner");
     if revoke {
         // Remove ends ANY contact, one the other account made too (people share: either side ends). A pause of a contact
         // this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.

@@ -349,12 +349,23 @@ pub async fn auth_person(bin: &Path, id: &str) -> Result<Option<AuthPerson>> {
 /// access it could not apply (I2). An undo clears a cut still owed of the person in the same locked section
 /// (`core_revokes::clear_owed`).
 pub async fn apply_revoked(hub: &Hub, bin: Option<&Path>, listed: Option<&[String]>) -> Result<Revoked> {
+    apply_revoked_with(hub, bin, listed, false).await
+}
+
+/// [`apply_revoked`]; with `narrow_only` it only revokes and never un-revokes, for a pull whose forget of an earlier
+/// start failed (nobody is given back while someone of the old start may still be here).
+async fn apply_revoked_with(
+    hub: &Hub,
+    bin: Option<&Path>,
+    listed: Option<&[String]>,
+    narrow_only: bool,
+) -> Result<Revoked> {
     let (Some(bin), Some(listed)) = (bin, listed) else { return Ok(Revoked::default()) };
     let mut out = Revoked::default();
     let applied: Result<()> = async {
         for p in auth_people(bin).await?.into_iter().filter(|p| !p.kith.is_empty() && !p.owner && p.bot_of.is_empty()) {
             let revoked = listed.contains(&p.kith);
-            if revoked == p.revoked_at.is_some() {
+            if revoked == p.revoked_at.is_some() || (narrow_only && !revoked) {
                 continue;
             }
             let flag = if revoked { "--revoke" } else { "--unrevoke" };
@@ -434,10 +445,16 @@ pub async fn apply_revoked_and_contacts(
     // C2: a fresh start of a contact brings nothing of the old one back. Whoever was made or bound before the live
     // contact's base is forgotten whole BEFORE anyone is un-revoked, or an un-revoke (and `end_access`, which keeps
     // lends) would bring every old lend back with the next share (model B7).
-    if contacts.is_some() {
-        forget_earlier_starts(hub, bin).await?;
-    }
+    let forgot = if contacts.is_some() { forget_earlier_starts(hub, bin).await } else { Ok(()) };
     let effective = effective_revoked(listed, contacts);
+    if let Err(e) = forgot {
+        // The revokes still land (they only narrow); nobody is un-revoked, and the pull fails so this Mac stays out of sync.
+        let cut = apply_revoked_with(hub, bin, effective.as_deref(), true).await;
+        for person in cut.map(|c| c.cut).unwrap_or_default() {
+            crate::api::people::cut_off_held(hub, &person).await;
+        }
+        return Err(e);
+    }
     let mut out = apply_revoked(hub, bin, effective.as_deref()).await?;
     if contacts.is_some() {
         end_below_base(hub, bin, &mut out).await?;
@@ -457,16 +474,9 @@ pub fn stored_revoked(store: &Store) -> Vec<String> {
 /// pull step as the un-revoke that follows). A failure fails the pull: this host stays out of sync rather than serve a
 /// lend of an earlier start.
 async fn forget_earlier_starts(hub: &Hub, bin: Option<&Path>) -> Result<()> {
-    let people = hub.store.people_below_base()?;
-    let (Some(bin), false) = (bin, people.is_empty()) else { return Ok(()) };
+    let (Some(bin), false) = (bin, hub.store.people_below_base()?.is_empty()) else { return Ok(()) };
     let _w = crate::api::people::AUTH_WRITES.lock().await;
-    for person in people {
-        tracing::info!(person, "a fresh start of the contact: the person of the earlier start is forgotten whole");
-        super::forget::forget_whole(hub, bin, &person)
-            .await
-            .with_context(|| format!("couldn't forget {person}, a lend of an earlier start"))?;
-    }
-    Ok(())
+    super::forget::forget_stale_held(hub, bin).await
 }
 
 /// A binding made under an epoch before the base of its live contact is a lend of an earlier start: it ends as a gone
