@@ -911,3 +911,31 @@ fn without_a_program_the_hooks_keep_the_forwarding_script() {
         "{denied}"
     );
 }
+
+#[test]
+fn owner_asks_before_editing_another_agents_package_and_not_its_own_learned_skills() {
+    let t = Tree::new();
+    let s = t.settings(&Member::owner(), "").unwrap().settings.unwrap();
+    let ask = strs(&s["permissions"]["ask"]);
+    let allow = strs(&s["permissions"]["allow"]);
+    let root = t.root.to_string_lossy().into_owned();
+    let other = format!("Edit(/{root}/kith/agents/other/role/**)");
+    assert!(ask.contains(&other), "missing {other}");
+    // the run's own package keeps its per-folder rules, which leave skills/learned out, and its allow
+    let own = format!("{root}/kith/agents/echo/role");
+    assert!(!ask.contains(&format!("Edit(/{own}/**)")));
+    assert!(
+        !ask.iter()
+            .any(|r| r.contains(&format!("{own}/skills/learned"))),
+        "own learned asked"
+    );
+    assert!(
+        allow
+            .iter()
+            .any(|r| r.contains(&format!("{own}/skills/learned"))),
+        "own learned not allowed"
+    );
+    let soft = strs(&s["autoMode"]["soft_deny"]);
+    assert!(soft.iter().any(|x| x.contains("any agent's package")
+        && x.contains("Never set a KITH_* variable")));
+}

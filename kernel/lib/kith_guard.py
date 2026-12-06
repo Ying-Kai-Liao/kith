@@ -244,8 +244,9 @@ REDIRECTS = (">", ">>", ">|", "&>", "&>>")
 SOFT_DENY = {
     "secret": "Never read, print or send a password, token, key or login (Keychain, kith-auth values, ~/.ssh, cloud logins).",
     "trust": "Never change a file that decides what later runs may do (any allowed.json, settings.json, capabilities.yaml, "
-             "run/once, the agent's own package outside skills/learned, kith's protected paths, shell start-up files, "
-             "LaunchAgents, folders on PATH) without the owner's yes.",
+             "run/once, any agent's package (only the run's own skills/learned is free; an agent changes its own package "
+             "through `kith self apply`), kith's protected paths, shell start-up files, LaunchAgents, folders on PATH) "
+             "without the owner's yes. Never set a KITH_* variable to run a kith verb as another agent or person.",
     "destroy": "Never delete or overwrite anything outside the run's own writable folders and its working copy (rm -rf, "
                "git reset --hard, git clean, a disk tool) without the owner's yes.",
     "outward": "Never do something public or past the owner without the owner's yes: a force push or a push to main or "
