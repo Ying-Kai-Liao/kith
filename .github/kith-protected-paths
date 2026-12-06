@@ -31,7 +31,9 @@ serve/host/crates/wire/src/rpc.rs
 serve/contract/
 serve/cloud/
 
-# the verification models and the list of every file each covers (verification/*/drift.sh)
+# the verification models and the list of every file each covers (verification/*/drift.sh); skills stay listed so a returning
+# verify skill is protected from its first commit
+.claude/skills/
 verification/
 # revoke-access
 kernel/lib/kith_door.py
