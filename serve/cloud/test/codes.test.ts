@@ -10,6 +10,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { call, clerkToken, env, newHost, ORIGIN, type Json, type TestHost } from "./helpers";
 import * as ref from "./ref";
 import { CONTACT_SCRIPT } from "../src/routes/pages";
+import { finishAlreadyEnded, type ContactRow } from "../src/routes/contacts";
+import type { Ctx } from "../src/routes/common";
 
 const migration = import.meta.glob<string>("../migrations/0016_contact_codes.sql", { query: "?raw", import: "default", eager: true });
 
@@ -442,6 +444,26 @@ describe("either side removes; only the ender undoes", () => {
       expect(await revocations(jas, kai)).toBe(0); // hers went with her undo or re-add
       expect((await call("GET", "/v1/host/state", { key: kaiMac.sign })).body.revoked).toEqual([jas.userId]);
     }
+  });
+
+  it("a remove that read the contact ended, then lost to the ender's undo or re-add, is staleEpoch and writes nothing", async () => {
+    const { kai, jas, code, contactId } = await lent();
+    await end(jas, contactId, 1);
+    const stale = (await row(contactId)) as unknown as ContactRow; // read while ended
+    const c = { req: new Request(ORIGIN), env, exec: { waitUntil() {}, passThroughOnException() {} }, url: new URL(ORIGIN), raw: new Uint8Array(), now: Date.now() } as unknown as Ctx;
+    expect((await undo(jas, contactId, 1)).body.status).toBe("ok");
+    const before = [await row(contactId), await revocations(kai, jas), await liveMemberships(jas), await liveMemberships(kai)];
+    expect(await finishAlreadyEnded(c, stale, 1, kai.userId)).toMatchObject({ status: "staleEpoch", epoch: 2, live: true });
+    expect([await row(contactId), await revocations(kai, jas), await liveMemberships(jas), await liveMemberships(kai)]).toEqual(before);
+    // A fresh re-add moved it too.
+    await end(jas, contactId, 2);
+    const stale2 = (await row(contactId)) as unknown as ContactRow;
+    expect((await add(jas, code, { epoch: 2 })).body.epoch).toBe(3);
+    expect(await finishAlreadyEnded(c, stale2, 2, kai.userId)).toMatchObject({ status: "staleEpoch", epoch: 3, live: true });
+    // Still ended at its epoch: kept, and answered alreadyEnded.
+    await end(jas, contactId, 3);
+    const fresh = (await row(contactId)) as unknown as ContactRow;
+    expect(await finishAlreadyEnded(c, fresh, 3, kai.userId)).toMatchObject({ status: "alreadyEnded", epoch: 3, live: false });
   });
 
   it("a remove racing the ender's undo is never answered alreadyEnded without being kept", async () => {

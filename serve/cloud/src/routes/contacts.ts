@@ -604,20 +604,25 @@ export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: 
     return { status: "ok", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
   }
   const now = await reload(c.env, k.contact_id);
-  if (now.epoch === epoch && !now.live) {
-    // Ended by the other side first: this account's remove is still its own. Without it the ender's undo or fresh
-    // re-add would delete this side's row and give back what this side cut.
-    if (now.ender_user_id !== null && now.ender_user_id !== ender && !(await joinEnd(c, now, epoch, ender))) {
-      // The ender's undo or fresh re-add landed in between: nothing was written, so this remove is not done. Say so.
-      const cur = await reload(c.env, k.contact_id);
-      return { status: "staleEpoch", epoch: cur.epoch, live: cur.live === 1, pgen: cur.pgen };
-    }
-    // Already over at this epoch: the answer is the same, and the Macs are told again in case the first call's notice was lost.
-    await tellBothSides(c, lo, hi, false);
-    return { status: "alreadyEnded", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
-  }
+  if (now.epoch === epoch && !now.live) return finishAlreadyEnded(c, now, epoch, ender);
   if (now.epoch !== epoch) return { status: "staleEpoch", epoch: now.epoch, live: now.live === 1, pgen: now.pgen };
   throw new ApiError("conflict");
+}
+
+/**
+ * The answer to an end that found the contact already ended at its epoch (`k` as read then). A remove by the side that
+ * did not end it is still its own: without `joinEnd` the ender's undo or fresh re-add would delete this side's row and
+ * give back what this side cut. If that undo or re-add landed after the read, nothing is written and the answer is
+ * staleEpoch, so the caller's Mac pulls and retries rather than counting a remove that did not happen as done.
+ */
+export async function finishAlreadyEnded(c: Ctx, k: ContactRow, epoch: number, caller: string): Promise<ContactOutcome> {
+  if (k.ender_user_id !== null && k.ender_user_id !== caller && !(await joinEnd(c, k, epoch, caller))) {
+    const cur = await reload(c.env, k.contact_id);
+    return { status: "staleEpoch", epoch: cur.epoch, live: cur.live === 1, pgen: cur.pgen };
+  }
+  // The answer is the same as the first call's, and the Macs are told again in case its notice was lost.
+  await tellBothSides(c, k.user_lo, k.user_hi, false);
+  return { status: "alreadyEnded", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
 }
 
 /**
