@@ -444,6 +444,20 @@ describe("either side removes; only the ender undoes", () => {
     }
   });
 
+  it("a remove racing the ender's undo is never answered alreadyEnded without being kept", async () => {
+    for (let i = 0; i < 4; i++) {
+      const { kai, jas, contactId, kaiMac } = await lent();
+      await end(jas, contactId, 1);
+      const [r] = await Promise.all([
+        call("POST", "/v1/host/people/revoke", { key: kaiMac.sign, body: { userId: jas.userId, mode: "remove", epoch: 1 } }),
+        undo(jas, contactId, 1),
+      ]);
+      if (r.body.status === "alreadyEnded") expect(await revocations(kai, jas)).toBe(1);
+      else expect(["ok", "staleEpoch"]).toContain(r.body.status);
+      expect(await row(contactId)).toBeTruthy();
+    }
+  });
+
   it("two ends at once: one wins, the other is told it already ended", async () => {
     const { kai, jas, contactId } = await lent();
     const rs = await Promise.all([end(kai, contactId, 1), end(jas, contactId, 1)]);

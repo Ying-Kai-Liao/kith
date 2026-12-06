@@ -607,7 +607,11 @@ export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: 
   if (now.epoch === epoch && !now.live) {
     // Ended by the other side first: this account's remove is still its own. Without it the ender's undo or fresh
     // re-add would delete this side's row and give back what this side cut.
-    if (now.ender_user_id !== null && now.ender_user_id !== ender) await joinEnd(c, now, epoch, ender);
+    if (now.ender_user_id !== null && now.ender_user_id !== ender && !(await joinEnd(c, now, epoch, ender))) {
+      // The ender's undo or fresh re-add landed in between: nothing was written, so this remove is not done. Say so.
+      const cur = await reload(c.env, k.contact_id);
+      return { status: "staleEpoch", epoch: cur.epoch, live: cur.live === 1, pgen: cur.pgen };
+    }
     // Already over at this epoch: the answer is the same, and the Macs are told again in case the first call's notice was lost.
     await tellBothSides(c, lo, hi, false);
     return { status: "alreadyEnded", epoch, live: false, pgen: (await reload(c.env, k.contact_id)).pgen };
@@ -621,16 +625,17 @@ export async function endContact(c: Ctx, k: ContactRow, epoch: number, endedBy: 
  * that only an ended contact at this epoch takes. The caller's direction bit leaves `made_rev`, so the ender's undo or
  * fresh re-add no longer deletes the caller's row; the row is made if it is missing (an end from before codes made
  * only the inviter's), and what the caller's computers still lend the other account is cut, stamped now (never the
- * ender's `ended_at`, so the ender's undo restores none of it). Repeating it changes nothing more.
+ * ender's `ended_at`, so the ender's undo restores none of it). Repeating it changes nothing more. False when the
+ * contact moved on first (an undo or re-add): nothing was written.
  */
-async function joinEnd(c: Ctx, k: ContactRow, epoch: number, caller: string): Promise<void> {
+async function joinEnd(c: Ctx, k: ContactRow, epoch: number, caller: string): Promise<boolean> {
   const them = other(k, caller);
   const bit = caller === k.user_lo ? 1 : 2;
   const op = randomId("op_");
   const run = prepared(c, [k.contact_id, epoch, c.now, caller, them, bit, op]);
   const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?7)";
   const mine = "(SELECT id FROM computers WHERE owner_user_id = ?4)";
-  await c.env.DB.batch([
+  const [took] = await c.env.DB.batch([
     run(
       `UPDATE contacts SET op = ?7, made_rev = made_rev & (3 - ?6)
        WHERE contact_id = ?1 AND live = 0 AND epoch = ?2 AND ender_user_id IS NOT NULL AND ender_user_id != ?4`,
@@ -643,7 +648,9 @@ async function joinEnd(c: Ctx, k: ContactRow, epoch: number, caller: string): Pr
     run(`UPDATE memberships SET revoked_at = ?3 WHERE user_id = ?5 AND revoked_at IS NULL AND computer_id IN ${mine} AND ${guard}`),
     run(`UPDATE access_requests SET status = 'cancelled', decided_at = ?3 WHERE user_id = ?5 AND status = 'pending' AND computer_id IN ${mine} AND ${guard}`),
   ]);
+  if (took!.meta.changes !== 1) return false;
   await tellOwnerComputers(c, caller, them, true);
+  return true;
 }
 
 /** Every computer of both accounts of a contact is told to pull; with `cut`, the devices a call just cut lose their sockets. */
