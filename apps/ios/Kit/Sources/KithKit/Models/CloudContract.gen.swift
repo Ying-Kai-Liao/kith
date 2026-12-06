@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "7fb4845c981f99047e54a58a76973c863db43ce070feb14d2cd64df6f1d10d4c"
+    public static let sha256 = "87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -1313,6 +1313,7 @@ public enum CloudPath {
     public static let clerkWebhook = "v1/webhooks/clerk"
     public static func routineHook(_ computerId: String, _ hookId: String) -> String { "v1/hooks/\(computerId)/\(hookId)" }
     public static func invitePage(_ computerId: String, _ inviteId: String) -> String { "i/\(computerId)/\(inviteId)" }
+    public static func contactPage(_ code: String) -> String { "p/\(code)" }
     public static let homePage = ""
     public static let downloadPage = "download"
     public static func downloadRedirect(_ key: String) -> String { "download/\(key)" }

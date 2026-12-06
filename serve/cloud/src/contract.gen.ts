@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '7fb4845c981f99047e54a58a76973c863db43ce070feb14d2cd64df6f1d10d4c'
+export const CONTRACT_SHA256 = '87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -804,6 +804,7 @@ export const ROUTES = {
   clerkWebhook: { method: 'POST', path: 'v1/webhooks/clerk', pattern: /^\/v1\/webhooks\/clerk$/, kind: 'json', response: 'EmptyAnswer' },
   routineHook: { method: 'POST', path: 'v1/hooks/{computerId}/{hookId}', pattern: /^\/v1\/hooks\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/, kind: 'forward' },
   invitePage: { method: 'GET', path: 'i/{computerId}/{inviteId}', pattern: /^\/i\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/, kind: 'page' },
+  contactPage: { method: 'GET', path: 'p/{code}', pattern: /^\/p\/([A-Za-z0-9_-]{1,64})$/, kind: 'page' },
   homePage: { method: 'GET', path: '', pattern: /^\/$/, kind: 'page' },
   downloadPage: { method: 'GET', path: 'download', pattern: /^\/download$/, kind: 'page' },
   downloadRedirect: { method: 'GET', path: 'download/{key:rest}', pattern: /^\/download\/(.+)$/, kind: 'redirect' },
@@ -978,6 +979,7 @@ export const paths = {
   clerkWebhook: () => `v1/webhooks/clerk`,
   routineHook: (computerId: string, hookId: string) => `v1/hooks/${computerId}/${hookId}`,
   invitePage: (computerId: string, inviteId: string) => `i/${computerId}/${inviteId}`,
+  contactPage: (code: string) => `p/${code}`,
   homePage: () => ``,
   downloadPage: () => `download`,
   downloadRedirect: (key: string) => `download/${key}`,
@@ -1087,10 +1089,10 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     Owner: { fields: { userId: 'string', email: 'string?' } },
     HostGrant: { fields: { grantId: 'string', deviceKey: 'string', deviceName: 'string?', platform: 'string?', scopes: '[string]?', userId: 'string?' } },
     HostAccessRequest: { fields: { requestId: 'string', userId: 'string?', deviceKey: 'string', deviceName: 'string', platform: 'string', email: 'string?', commit: 'string', hostNonce: 'string?', deviceNonce: 'string?', createdAt: 'int', expiresAt: 'int' }, mayOmit: ['hostNonce', 'deviceNonce'] },
-    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' }, mayOmit: ['name'] },
+    Membership: { fields: { membershipId: 'string', userId: 'string', inviteId: 'string', email: 'string?', name: 'string?' } },
     BotDevice: { fields: { botDeviceId: 'string', inviteId: 'string', deviceKey: 'string', name: 'string', provider: 'string?', createdAt: 'int' } },
     HostState: { fields: { owner: 'Owner?', grants: '[HostGrant]', requests: '[HostAccessRequest]', memberships: '[Membership]?', botDevices: '[BotDevice]?', revoked: '[string]?', peerRequests: '[HostPeerRequest]?', peers: '[HostPeer]?', contacts: '[HostContact]?' } },
-    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' }, mayOmit: ['ender'] },
+    HostContact: { fields: { userId: 'string', contactId: 'string', epoch: 'int', base: 'int', live: 'bool', pgen: 'int?', endedBy: 'string?', ender: 'ContactEnder?', mine: 'bool?', directory: 'ContactDirectory?' } },
     PeerComputer: { fields: { computerId: 'string', name: 'string', platform: 'string?', signKey: 'string' } },
     PeerComputerList: { fields: { computers: '[PeerComputer]' } },
     CreatePeerRequest: { fields: { computerId: 'string', deviceKey: 'string', commit: 'string' } },
@@ -1113,7 +1115,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     DirectoryDevice: { fields: { userId: 'string', key: 'string', boxKey: 'string', boxSig: 'string', platform: 'string', name: 'string', addedAt: 'int' } },
     DirectoryComputer: { fields: { userId: 'string', computerId: 'string', signKey: 'string', boxKey: 'string' } },
     ContactDirectory: { fields: { devices: '[DirectoryDevice]', computers: '[DirectoryComputer]' } },
-    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory', 'via', 'enderUserId', 'mayUndo'] },
+    Contact: { fields: { contactId: 'string', other: 'ContactPerson', role: 'ContactRole', epoch: 'int', base: 'int', live: 'bool', paused: 'bool?', endedBy: 'ContactEndedBy?', endedAt: 'int?', directory: 'ContactDirectory?', via: 'ContactVia?', enderUserId: 'string?', mayUndo: 'bool?' }, mayOmit: ['directory'] },
     MyCode: { fields: { code: 'string', link: 'string' } },
     CodeOwner: { fields: { userId: 'string', name: 'string?' } },
     AddContact: { fields: { code: 'string', via: 'ContactAddVia', epoch: 'int?' } },

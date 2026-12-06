@@ -142,11 +142,11 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       expires_at: number;
     }>();
   const members = await c.env.DB.prepare(
-    `SELECT m.membership_id, m.user_id, m.invite_id, a.email FROM memberships m JOIN accounts a ON a.user_id = m.user_id
+    `SELECT m.membership_id, m.user_id, m.invite_id, a.email, a.name FROM memberships m JOIN accounts a ON a.user_id = m.user_id
      WHERE m.computer_id = ? AND m.revoked_at IS NULL AND a.status = 'active' ORDER BY m.created_at`,
   )
     .bind(comp.id)
-    .all<{ membership_id: string; user_id: string; invite_id: string; email: string | null }>();
+    .all<{ membership_id: string; user_id: string; invite_id: string; email: string | null; name: string | null }>();
   return {
     owner: owner ? { userId: owner.user_id, email: owner.email } : null,
     grants: grants.results.map((g) => ({
@@ -170,7 +170,8 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
       createdAt: r.created_at,
       expiresAt: r.expires_at,
     })),
-    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email })),
+    // name: the account's display name, for a person made without one (a "Someone new" link).
+    memberships: members.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, email: m.email, name: m.name })),
     // Older hosts ignore it. The host honours only bots whose invite it made and still has open.
     botDevices: await activeBotDevices(c, comp.id),
     // Accounts this computer's owner revoked, on any of their computers (R6). Older hosts ignore it.
@@ -189,7 +190,7 @@ async function hostContacts(c: Ctx, ownerUserId: string | null): Promise<Respons
      FROM contacts WHERE user_lo = ?1 OR user_hi = ?1 ORDER BY created_at, contact_id`,
   )
     .bind(ownerUserId)
-    .all<Parameters<typeof directoryOf>[1] & { contact_id: string; other: string; epoch: number; base: number; live: number; ended_by: string | null; pgen: number; inviter_user_id: string }>();
+    .all<Parameters<typeof directoryOf>[1] & { contact_id: string; other: string; epoch: number; base: number; live: number; ended_by: string | null; ender_user_id: string | null; pgen: number; inviter_user_id: string }>();
   return Promise.all(
     results.map(async (k) => ({
       userId: k.other,
@@ -199,6 +200,8 @@ async function hostContacts(c: Ctx, ownerUserId: string | null): Promise<Respons
       live: k.live === 1,
       pgen: k.pgen,
       endedBy: k.live ? null : k.ended_by,
+      // Who ended it, as this owner sees it: undo is the owner's only when the owner did.
+      ender: k.live ? null : k.ended_by === "accountDeleted" ? "system" : (k.ender_user_id ?? k.inviter_user_id) === ownerUserId ? "owner" : "other",
       // Whether the owner invited the other account: only then is the owner's remove of the person the owner's own
       // end of the contact. The other direction's end by her is hers, never the owner's to revoke or undo.
       mine: k.inviter_user_id === ownerUserId,
