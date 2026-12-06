@@ -68,7 +68,7 @@ struct YourDevicesSection: View {
                             }
                         }
                     }
-                    PageRow(title: "Add a computer", subtitle: "Scan its code or paste a link", open: { pairing = true }) {
+                    PageRow(title: "Add a computer", subtitle: "Scan or paste its link", open: { pairing = true }) {
                         TileIcon(systemName: "plus")
                     }
                 }
