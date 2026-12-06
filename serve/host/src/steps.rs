@@ -155,7 +155,7 @@ pub fn settle(tracker: &mut Tracker, pass: Pass, sink: &dyn Sink, told: &AtomicB
 /// The owner's Needs-you card for a step that keeps failing.
 struct Cards(Arc<Hub>);
 
-fn card(bot: &str, row: &Row, fails: u32) -> Value {
+pub(crate) fn card(bot: &str, row: &Row, fails: u32) -> Value {
     json!({
         "title": format!("{}: step {} keeps failing", row.agent, row.service),
         "toolKind": "other",
