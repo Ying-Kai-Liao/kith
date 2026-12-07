@@ -45,10 +45,13 @@ public enum CrewFilter: String, CaseIterable, Sendable {
 public struct CrewPerson: Identifiable, Equatable, Sendable {
     public var computerId: ComputerID
     public var person: HostPerson
+    /// Agent id -> display name, from the computer's bots; an id with no entry reads capitalised.
+    public var agentNames: [String: String]
 
-    public init(computerId: ComputerID, person: HostPerson) {
+    public init(computerId: ComputerID, person: HostPerson, agentNames: [String: String] = [:]) {
         self.computerId = computerId
         self.person = person
+        self.agentNames = agentNames
     }
 
     public static func rowId(computerId: ComputerID, personId: String) -> String { "person/\(computerId)/\(personId)" }
@@ -66,7 +69,7 @@ public struct CrewPerson: Identifiable, Equatable, Sendable {
 
     public var rowModel: CrewRowModel {
         // Who they use, not a count; no time, since last seen is not a message and must not read like one.
-        let names = person.agents.keys.sorted().map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        let names = person.agents.keys.sorted().map { agentNames[$0] ?? AgentName.capitalised($0) }
         let listed = names.count > 2 ? names.prefix(2).joined(separator: ", ") + " and \(names.count - 2) more"
             : names.joined(separator: " and ")
         let status = suspended ? "Access paused" : names.isEmpty ? "No agents yet" : "Uses " + listed
@@ -78,7 +81,9 @@ public struct CrewPerson: Identifiable, Equatable, Sendable {
 
     /// Everyone from several computers' people lists, each record once (two records of one name stay two rows).
     /// Someone who hasn't joined yet is a pending invite, not a person.
-    public static func rows(_ lists: [(ComputerID, [HostPerson])]) -> [CrewPerson] {
-        lists.flatMap { computerId, people in people.filter(\.joined).map { CrewPerson(computerId: computerId, person: $0) } }
+    public static func rows(_ lists: [(ComputerID, [HostPerson])], agentNames: [ComputerID: [String: String]] = [:]) -> [CrewPerson] {
+        lists.flatMap { computerId, people in
+            people.filter(\.joined).map { CrewPerson(computerId: computerId, person: $0, agentNames: agentNames[computerId] ?? [:]) }
+        }
     }
 }

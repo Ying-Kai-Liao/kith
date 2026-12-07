@@ -36,26 +36,19 @@ public protocol InviteJoinDeps {
     /// Keeps the token for this computer so a reconnect can prove again. Throws when it can't be stored.
     func keep(_ invite: StoredInvite, for computer: ComputerID) throws
     /// Asks the computer for access (`POST /v1/computers/<c>/access-requests`); asking twice is harmless.
-    /// False while the computer is offline: it is asked again when it is back. The request's six digits are in
-    /// `AccountStore.pendingAccess` until it is answered: the join shows them (`InviteJoin.codeLine`) while it waits.
+    /// False while the computer is offline: it is asked again when it is back. An invited person's device is approved by
+    /// the computer itself, with no code to compare.
     func requestAccess(_ computer: ComputerID) async throws -> Bool
     /// The connection to that computer once access is granted (it waits for the answer), or nil while it is offline.
     func connect(_ computer: ComputerID) async throws -> (any InviteHost)?
 }
 
 public enum InviteJoin {
-    /// The words for a waiting device's six digits, the same as on desktop: in Code mode the computer's owner
-    /// compares them before letting the device in, a member's too.
+    /// The words for a waiting device's six digits: a member whose account is already seated on another device has no
+    /// token to show on this one, so the computer's owner compares them before letting it in.
     public static func codeLine(_ code: String) -> String {
         "Your code: \(code.prefix(3)) \(code.suffix(3)). The computer's owner may ask for these digits."
     }
-
-    /// The invitee's wait box shows this until the host proves the address by itself and the owner no longer compares digits.
-    /// TODO(D2): a later package (the host's address proof) removes this line.
-    public static func waitCodeLabel(owner: String) -> String { "If \(owner) asks, your code is" }
-
-    /// The six digits as two groups, shown on a line of their own under the label.
-    public static func waitCodeDigits(_ code: String) -> String { "\(code.prefix(3)) \(code.suffix(3))" }
 
     /// Under the invite's rows: where the person's chats live, and the one reason to stop.
     public static func trustLine(owner: String) -> String {
@@ -112,7 +105,7 @@ public enum InviteJoin {
         report(InviteJoinState(.asking, computerId: computer))
         do {
             guard try await deps.requestAccess(computer) else {
-                return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
+                return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
             }
         } catch {
             if (error as? CloudError).map({ $0.isTransient || $0.status == 0 }) ?? (error is URLError) {
@@ -127,7 +120,7 @@ public enum InviteJoin {
             return failed(words(error, fallback: "Couldn't connect."), computer)
         }
         guard let host else {
-            return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for a yes. This finishes by itself."))
+            return end(InviteJoinState(.waiting, computerId: computer, message: "Waiting for the computer, or for its owner to let this device in. This finishes by itself."))
         }
 
         report(InviteJoinState(.proving, computerId: computer))

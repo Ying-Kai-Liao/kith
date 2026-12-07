@@ -16,7 +16,7 @@ final class DemoVoiceEngine: VoiceEngine {
         CallCaption(id: 0, speaker: .you, text: "Can you check why the build failed?"),
         CallCaption(id: 1, speaker: .bot, text: "The lint step failed on two files. I fixed both and pushed a commit."),
         CallCaption(id: 2, speaker: .you, text: "Great, run the tests again."),
-        CallCaption(id: 3, speaker: .bot, text: "Running them now. All 214 passed."),
+        CallCaption(id: 3, speaker: .bot, text: "Running them now. All 214 passed."), // pronoun-ok: about bots, agents or things
     ]
     var supportsSpeaker: Bool { true }
 

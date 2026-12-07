@@ -191,6 +191,19 @@ pub fn parked(
     group: bool,
     keep: Option<RawFd>,
 ) -> std::io::Result<Parked> {
+    parked_to(argv, cwd, env, group, keep, None)
+}
+
+/// [`parked`] with `out`: a descriptor the child's standard output and error go to (a pipe the caller reads) instead of
+/// /dev/null. The caller closes its own copy of `out` once this returns.
+pub fn parked_to(
+    argv: &[OsString],
+    cwd: &Path,
+    env: &[(OsString, OsString)],
+    group: bool,
+    keep: Option<RawFd>,
+    out: Option<RawFd>,
+) -> std::io::Result<Parked> {
     let (go_r, go_w) = pipe()?;
     let (go_r, go_w) = (high(go_r), high(go_w));
     let (err_r, err_w) = pipe()?;
@@ -253,6 +266,10 @@ pub fn parked(
                 } else {
                     for fd in 0..3 {
                         libc::dup2(null, fd);
+                    }
+                    if let Some(o) = out {
+                        libc::dup2(o, 1);
+                        libc::dup2(o, 2);
                     }
                     if let Some(src) = keep {
                         if src == STATUS_FD {

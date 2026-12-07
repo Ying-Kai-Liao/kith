@@ -2195,6 +2195,19 @@ def preset(auth, name):
     return auth['presets'].get(name) or PRESETS.get(name) or die(f"no preset '{name}' (kith-auth preset {name} mode=..)")
 
 
+def person_cap_of(auth, person):
+    """(cap, ids) for `resolve`: the person's one monthly cap over all their agents and every id its spend counts under
+    (theirs, their old ids, their bots' and theirs), or None when there is no cap or the owner chose `off`."""
+    me = auth['people'].get(person, {})
+    cap = me.get('budget')
+    if not cap or cap == 'off':
+        return None
+    ids = [person] + me.get('was', [])
+    for b in bots_of(auth, person):
+        ids += auth['people'][b].get('was', []) + [b]
+    return cap, list(dict.fromkeys(ids))
+
+
 def resolve(auth, agent, person, via=None, once=False):
     """What a run of agent for person gets: whether it may run, and the person's settings over the agent's. A helper
     reached through the caller's helpers list runs with the caller's membership, so calling one never loosens it."""
@@ -2216,6 +2229,9 @@ def resolve(auth, agent, person, via=None, once=False):
                model=row.get('model', ''), env=row.get('env', {}), helpers=helpers_in(auth, pkg, person, row),
                budget=row.get('budget', ''), budget_agent=agent if row_of(auth, agent, person) is not None else via,
                was=auth['people'].get(person, {}).get('was', []))
+    cap = person_cap_of(auth, person)
+    if cap:
+        out.update(person_budget=cap[0], person_was=cap[1])
     out['trusted'] = bool(row.get('trusted') or p.get('trusted'))
     out.update(with_jobs(auth, pkg, person, access_of(row), agent))
     asked = row.get('mode') or p.get('mode')
@@ -2274,7 +2290,10 @@ def resolve_bot(auth, agent, bot, via, out, once=False):
     out.update(preset='guest', mode='default' if p.get('mode') in FREE_SHELL and not p.get('trusted') else p.get('mode', 'default'),
                deny=list(dict.fromkeys(p.get('deny', []) + row.get('deny', []) + pr.get('deny', []))),
                model=row.get('model') or pr.get('model', ''), env=row.get('env', {}), helpers=helpers,
-               budget=budget, budget_agent=budget_agent, was=list(dict.fromkeys(was)))
+               budget=budget, budget_agent=budget_agent)
+    if not is_owner(auth, parent) and 'person_budget' in pr:
+        out.update(person_budget=pr['person_budget'], person_was=pr['person_was'])
+    out.update(was=list(dict.fromkeys(was)))
     out.update(owner_cut(auth, agent, bot, with_jobs(auth, pkg, bot, access_of(row), agent), via, pr))
     return out
 
@@ -3641,6 +3660,51 @@ def cmd_bots_cap(args):
     print(f'your bots together: at most ${cap} a month' if cap else 'your bots have no monthly cap')
 
 
+def cmd_person_cap(args):
+    """`person-cap <id> [<amount|off> [--if-unset]]`: the most all one person's agents (their bots' too) may cost together a
+    calendar month; off is no limit; --if-unset only sets a person with no cap and no off (a new share's default).
+    Not in the usage text on purpose: it is the host's, like `ledger --rm` (the usage is held equal to the Rust port's)."""
+    if_unset = '--if-unset' in args
+    args = [a for a in args if a != '--if-unset']
+    if not 1 <= len(args) <= 2 or (len(args) == 1 and args[0].startswith('-')):
+        die('person-cap <id> [<amount|off> [--if-unset]]', 2)
+    auth = load_auth(write=len(args) == 2)
+    pid = canonical(auth, args[0])
+    if pid not in auth['people']:
+        die(f"no person '{pid}' (kith-auth person {pid} name=..)")
+    if len(args) == 2:
+        if is_owner(auth, pid):
+            die('the owner has no monthly cap')
+        if parent_of(auth, pid):
+            die(f"'{pid}' is a bot: its person's cap covers it (person-cap {parent_of(auth, pid)})")
+        if not (if_unset and auth['people'][pid].get('budget')):
+            if args[1] != 'off':
+                try:
+                    if float(args[1]) <= 0:
+                        raise ValueError
+                except ValueError:
+                    die('person-cap is dollars a month for all of a person\'s agents together, e.g. person-cap sam 20 (or off)', 2)
+            auth['people'][pid]['budget'] = args[1]
+            save_auth(auth)
+    cap = auth['people'][pid].get('budget')
+    print(f'{pid}: no monthly cap' if cap == 'off' else
+          f'{pid}, all their agents together: at most ${cap} a month' if cap else f'{pid} has no monthly cap set')
+
+
+def person_cap_json(args):
+    """`person-cap <id> --json`: the cap (null for none or off) and every id the person's spend counts under."""
+    auth = load_auth()
+    pid = canonical(auth, args[0])
+    if pid not in auth['people']:
+        die(f"no person '{pid}' (kith-auth person {pid} name=..)")
+    cap = auth['people'][pid].get('budget')
+    ids = [pid] + auth['people'][pid].get('was', [])
+    for b in bots_of(auth, pid):
+        ids += [b] + auth['people'][b].get('was', [])
+    print(json.dumps({'cap': float(cap) if cap and cap != 'off' else None, 'off': cap == 'off',
+                      'ids': list(dict.fromkeys(ids))}))
+
+
 def cmd_owner(args):
     if len(args) != 2:
         die('owner <profile> <id>|-|default', 2)
@@ -4011,6 +4075,19 @@ def route_bots_cap(args, as_json):
     return 'people.botsCap', {'json': True}, render
 
 
+def route_person_cap(args, as_json):
+    if len(args) != 2 or args[1] != '--json':
+        return None   # the line and the writes stay on the file
+
+    def render(ans):
+        cap = ans.get('cap')
+        if isinstance(cap, bool) or not (cap is None or isinstance(cap, (int, float))):
+            route_fail('the answer has no usable cap')
+        return _say(json.dumps({'cap': float(cap) if cap else None, 'off': _field(ans, 'off', bool),
+                                'ids': _field(ans, 'ids', list)}))
+    return 'people.personCap', {'person': args[0], 'json': True}, render
+
+
 def route_people(args, as_json):
     if '--json' not in args or '--matrix' in args:
         return None   # the text list and the matrix stay on the file
@@ -4126,7 +4203,7 @@ def _exec_reads(args):
 
 
 ROUTES = {'who': route_who, 'whois': route_whois, 'may': route_may_resolve('may'), 'resolve': route_may_resolve('resolve'),
-          'granted': route_granted, 'bots-cap': route_bots_cap, 'people': route_people, 'retired': route_retired,
+          'granted': route_granted, 'bots-cap': route_bots_cap, 'person-cap': route_person_cap, 'people': route_people, 'retired': route_retired,
           'budgets': route_budgets, 'ledger': route_ledger,
           'mcp-config': route_secret_read('mcp-config', lambda args: len(args) == 1),
           'get': route_secret_read('get', lambda args: True),
@@ -4302,6 +4379,10 @@ def dispatch(cmd, rest):
         cmd_bot(rest)
     elif cmd == 'bots-cap':
         cmd_bots_cap(rest)
+    elif cmd == 'person-cap' and len(rest) == 2 and rest[1] == '--json':
+        person_cap_json(rest)
+    elif cmd == 'person-cap':
+        cmd_person_cap(rest)
     elif cmd == 'owner':
         cmd_owner(rest)
     elif cmd == 'share':

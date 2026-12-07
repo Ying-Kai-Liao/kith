@@ -2,8 +2,10 @@
 //! run's prompt, folders, MCP servers, model and bypass flags. ACP has no TUI, so this is argv and env only, pure and
 //! golden-tested (design 2026-11-21-harness-oneshots, section 3.3). One-shots do not come here: they run over ACP.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::fmt::Write as _;
+
+use super::CodexBox;
 
 /// What bin/kith hands a run (`KITH_RUN_*`, `KITH_MODEL`, `KITH_EFFORT`, the permission mode).
 #[derive(Debug, Default, Clone)]
@@ -19,6 +21,9 @@ pub struct RunInputs {
     /// Network inside the sandbox (`KITH_RUN_NETWORK=1`): the launcher gave it to an owner's run of an agent that reads no
     /// one else's text, or whose capabilities.yaml says `network: open`.
     pub network: bool,
+    /// The read-only and unreadable paths of a reader's or step agent's owner run (`KITH_RUN_BOX`): the sandbox is then
+    /// a profile, with or without network, so a path under a writable folder can still be read-only.
+    pub codex_box: Option<CodexBox>,
     /// The engine's own skills and plugins stay on (`KITH_RUN_GLOBAL_SKILLS=1`).
     pub global_skills: bool,
 }
@@ -46,7 +51,7 @@ fn effort_of(effort: &str) -> &str {
 
 /// A TOML value for codex's `-c key=value`: JSON strings, lists and numbers are valid TOML. Non-ASCII is escaped, as
 /// the Python `json.dumps` it replaces did, so the argv is the same bytes.
-fn toml(v: &Value) -> String {
+pub fn toml(v: &Value) -> String {
     match v {
         Value::Object(m) => {
             let items: Vec<String> = m
@@ -84,23 +89,23 @@ fn codex(run: &RunInputs) -> Tui {
             toml(&Value::String(effort_of(&run.effort).to_owned()))
         ));
     }
-    if !run.bypass && run.network {
+    if !run.bypass && (run.network || run.codex_box.is_some()) {
         // The profile kernel/lib/codex-network gives a one-shot, through codex's managed proxy: plain
         // `sandbox_workspace_write.network_access` lets a command connect to any Unix socket, `<machine>/core/owner.sock`
-        // included (codex 0.169 and 0.172). A profile ignores `writable_roots`, so the folders are its own.
-        let write: Map<String, Value> = run
-            .dirs
-            .iter()
-            .map(|d| (d.clone(), Value::from("write")))
-            .collect();
-        let profile = json!({
-            "extends": ":workspace",
-            "filesystem": write,
-            "network": { "enabled": true, "domains": { "*": "allow" } },
-        });
-        cfg.push(format!("permissions.kith-network={}", toml(&profile)));
-        cfg.push("default_permissions=\"kith-network\"".to_owned());
-        cfg.push("features.network_proxy=true".to_owned());
+        // included (codex 0.169 and 0.172). A profile ignores `writable_roots`, so the folders are its own. A box
+        // (a reader's or step agent's owner run) always runs in a profile: only a profile can hold the role read-only
+        // under the folder the run writes, and deny reads of secret files.
+        let name = CodexBox::profile_name(run.network);
+        let profile = run
+            .codex_box
+            .clone()
+            .unwrap_or_default()
+            .profile(&run.dirs, run.network);
+        cfg.push(format!("permissions.{name}={}", toml(&profile)));
+        cfg.push(format!("default_permissions=\"{name}\""));
+        if run.network {
+            cfg.push("features.network_proxy=true".to_owned());
+        }
     } else if !run.bypass {
         cfg.push("sandbox_mode=\"workspace-write\"".to_owned());
         let roots = Value::Array(run.dirs.iter().cloned().map(Value::String).collect());

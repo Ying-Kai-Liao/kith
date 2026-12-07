@@ -13,6 +13,8 @@ private final class FakeFeed: FeedHost, @unchecked Sendable {
     var routeAnswer = HostContract.FeedRoute(agent: "otto", why: "", others: [])
     var sent: [(bot: String, thread: String?, text: String)] = []
     var unknown = false
+    var shotAnswer: Data?
+    var shotReads = 0
 
     func feed(before: Int64?, limit: Int64?) async throws -> HostContract.Feed {
         if unknown { throw NSError(domain: "t", code: 2, userInfo: [NSLocalizedDescriptionKey: "unknown method feed"]) }
@@ -33,7 +35,7 @@ private final class FakeFeed: FeedHost, @unchecked Sendable {
     }
     func feedAsks() async throws -> FeedAsksAnswer { .init(asks: [], rev: 0, more: 0) }
     func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws { sent.append((botId, threadId, text)) }
-    func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
+    func shotBytes(entryId: String, file: SharedFile) async -> Data? { shotReads += 1; return shotAnswer }
 }
 
 private func post(_ id: String, rev: Int64 = 1, at: Int64, hidden: Bool = false, chat: String = "mira") -> HostContract.Post {
@@ -58,7 +60,38 @@ private func store(_ host: FakeFeed, chats: [Bot] = [], debounce: Duration = .mi
     for _ in 0..<500 where !until() { try await Task.sleep(for: .milliseconds(10)) }
 }
 
+/// A 1x1 PNG.
+private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+
 @Suite @MainActor struct FeedStoreTests {
+    @Test func shotBytesBecomeAnImageAndErrorsFallBack() async {
+        let host = FakeFeed()
+        let file = SharedFile(id: "f1", name: "shot.png", size: 70, sha256: "s1")
+        var p = post("a", at: 1); p.source = .init(chat: "mira", thread: nil, entry: "e1")
+        let s = store(host)
+        #expect(s.shotState(file) == .loading)
+        host.shotAnswer = tinyPNG
+        await s.loadShot(for: p, file: file)
+        #expect(s.shotState(file) == .loaded(tinyPNG))
+        await s.loadShot(for: p, file: file)
+        #expect(host.shotReads == 1)
+
+        let bad = SharedFile(id: "f2", name: "shot.png", size: 3, sha256: "s2")
+        host.shotAnswer = nil
+        await s.loadShot(for: p, file: bad)
+        #expect(s.shotState(bad) == .failed)
+        host.shotAnswer = Data("<html>error</html>".utf8)
+        await s.loadShot(for: p, file: bad)
+        #expect(s.shotState(bad) == .failed && host.shotReads == 2)
+
+        // A refresh tries the failed one again; the loaded one stays.
+        host.shotAnswer = tinyPNG
+        host.pages = [[p]]; host.nextAfter = [nil]
+        await s.load()
+        await s.loadShot(for: p, file: bad)
+        #expect(s.shotState(bad) == .loaded(tinyPNG) && s.shotState(file) == .loaded(tinyPNG))
+    }
+
     @Test func loadsNewestFirstAndPages() async {
         let host = FakeFeed()
         host.pages = [[post("a", at: 30), post("b", at: 20)], [post("c", at: 10)]]

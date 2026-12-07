@@ -136,7 +136,7 @@ impl World {
                 person_id: None,
             })
             .unwrap();
-        self.r.hub.store.set_device_proven(key).unwrap();
+        self.r.hub.store.set_device_proven(key, None).unwrap();
         Caller::Device { key: key.into(), scopes: vec![Scope::Control] }
     }
 

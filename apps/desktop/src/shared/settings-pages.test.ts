@@ -8,5 +8,5 @@ test('computers is still a settings page and opens Account', () => {
 })
 
 test('every other page resolves to itself', () => {
-  for (const page of SETTINGS_PAGES.filter((p) => p !== 'computers')) assert.equal(resolveSettingsPage(page), page)
+  for (const page of SETTINGS_PAGES.filter((p) => p !== 'computers' && p !== 'people')) assert.equal(resolveSettingsPage(page), page)
 })

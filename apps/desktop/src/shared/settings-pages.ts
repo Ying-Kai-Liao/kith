@@ -4,5 +4,5 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number]
 
 export const isSettingsPage = (v: unknown): v is SettingsPage => typeof v === 'string' && (SETTINGS_PAGES as readonly string[]).includes(v)
 
-/** `computers` is kept as a page name for the menu, the chat window and the recovery sheet; its content now lives in Account. */
-export const resolveSettingsPage = (page: SettingsPage): SettingsPage => (page === 'computers' ? 'account' : page)
+/** `computers` and `people` are kept as page names for the menu, the chat window and the recovery sheet; their content now lives in Account (People is a section there). */
+export const resolveSettingsPage = (page: SettingsPage): SettingsPage => (page === 'computers' || page === 'people' ? 'account' : page)

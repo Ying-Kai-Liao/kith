@@ -49,14 +49,14 @@ public enum RoomInviteLogic {
     /// "Invite someone" is offered only to someone who holds at least one of the room's agents: the host refuses anyone else.
     public static func canInvite(agents: [GroupAgent]) -> Bool { agents.contains(where: \.isMine) }
 
-    public static func rowSubtitle(owner: String) -> String { "\(owner) lets them in" }
+    public static func rowSubtitle(owner: String) -> String { "\(owner) says yes first" }
 
     /// The name sheet's Send is on once the name has text.
     public static func canSend(name: String) -> Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     public static func footer(owner: String, name: String) -> String {
         let who = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(owner) decides. If \(owner) says yes, \(owner) sends \(who.isEmpty ? "them" : who) the invite."
+        return "\(owner) decides. If it's a yes, \(owner) sends \(who.isEmpty ? "the invite" : "\(who) the invite")."
     }
 
     /// The words of a refusal. A host before `proposeRoomInvite` names no such method; the host's own words stay as they are
@@ -77,11 +77,12 @@ public enum RoomInviteLogic {
     /// "You asked Kai to let Ben in · waiting on Kai", for the one who asked (`mine`: the names she proposed in this room); the
     /// others in the room read "Jasmine asked Kai to let Ben in". Closed: "Kai answered · invite for Ben" (the host's line in the
     /// room says what the answer was).
-    public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = []) -> GroupNote? {
+    public static func note(for pointer: Entry, owner: String, mine: Set<String>, entries: [Entry] = [], me: String? = nil) -> GroupNote? {
         guard isInvitePointer(pointer) else { return nil }
         let invitee = pointer.data.invitee ?? "someone"
         let who = pointer.data.ownerName.flatMap { $0.isEmpty ? nil : $0 } ?? owner
-        let own = mine.contains(key(invitee))
+        // `mine` is what she proposed in this launch; her own name in the room (`members`' `you`) tells hers across launches.
+        let own = mine.contains(key(invitee)) || (me != nil && pointer.data.proposer == me)
         if pointer.data.state == "closed" {
             // The host's own line ("Kai let Ben in." / "Kai said not now to inviting Ben.") says what the answer was: then the
             // pointer has nothing to add. Without one, only what the data says (not whether it was yes or no).
@@ -127,7 +128,7 @@ public enum RoomInviteLogic {
         let text = entry.data.detail ?? ""
         var lines = text.isEmpty ? [] : [text]
         if let contact = entry.data.roomInvite?.contact, !contact.isEmpty, !text.contains(contact) {
-            lines.append("\(contact) (from \(entry.data.personName ?? "them"))")
+            lines.append("\(contact) (from \(entry.data.personName ?? "someone"))")
         }
         return lines.joined(separator: "\n")
     }

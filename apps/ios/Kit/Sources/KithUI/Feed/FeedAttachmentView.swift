@@ -59,19 +59,15 @@ struct FeedAttachmentView: View {
     /// page that has its file opens the reader; one without a file falls through to the card (the chat).
     @ViewBuilder
     private func page(file: SharedFile?, shot: SharedFile?) -> some View {
-        let card = VStack(spacing: 0) {
-            if let shot {
+        let card = PageCardShell {
+            if let shot, feed.shotState(shot) != .failed {
                 FeedShotImage(post: post, shot: shot, feed: feed)
-                Rectangle().fill(Palette.line).frame(height: 0.5)
+                Rectangle().fill(Palette.line).frame(height: 1)
                 caption.padding(.top, 8).padding(.horizontal, 10).padding(.bottom, 9)
             } else {
                 flat
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.background)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line))
         .padding(.top, 10)
         if let file, let onOpenPage {
             card.contentShape(Rectangle()).onTapGesture { onOpenPage(FeedPageRoute(post: post, file: file)) }
@@ -83,10 +79,8 @@ struct FeedAttachmentView: View {
 
     /// No picture yet (or none will come): a tile and the same caption.
     private var flat: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "doc.text").font(.system(size: 18)).foregroundStyle(Palette.muted)
-                .frame(width: 34, height: 40)
-                .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        HStack(alignment: .center, spacing: 10) {
+            PageDocTile()
             caption
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -94,8 +88,8 @@ struct FeedAttachmentView: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(post.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-            Text("Page").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+            // The post's headline already sits above the card; the attachment carries no title of its own.
+            Text("Page").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(Palette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -120,23 +114,15 @@ struct FeedAttachmentView: View {
     }
 }
 
-/// A page's picture, read through its source entry once it is on screen: 720:420, top-aligned. Until it comes
-/// (or if it never does) the frame holds its place.
+/// A page's picture, read through its source entry once it is on screen: 720:420, top-aligned. The frame holds its
+/// place while it loads; a picture that can't be read (or isn't an image) hands the card back its plain title card.
 private struct FeedShotImage: View {
     let post: HostContract.Post
     let shot: SharedFile
     let feed: FeedStore
-    @State private var image: UIImage?
 
     var body: some View {
-        Palette.panel
-            .aspectRatio(720.0 / 420.0, contentMode: .fit)
-            .overlay(alignment: .top) {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
-            }
-            .clipped()
-            .task(id: shot.id) {
-                if let data = await feed.shot(for: post, file: shot) { image = UIImage(data: data) }
-            }
+        PageShotFrame(data: { if case let .loaded(data) = feed.shotState(shot) { data } else { nil } }())
+            .task(id: "\(shot.sha256)-\(feed.shotRetry)") { await feed.loadShot(for: post, file: shot) }
     }
 }

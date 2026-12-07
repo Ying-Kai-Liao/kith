@@ -75,7 +75,7 @@ struct AccountSwitcherView: View {
                             }
                         }
                     } else {
-                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac") { TileIcon(systemName: "lock.open") }
+                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac", shorter: ["Keep one crew on every Mac", "One crew on every Mac"]) { TileIcon(systemName: "lock.open") }
                     }
                 }
                 if signedIn, switching {
@@ -89,8 +89,6 @@ struct AccountSwitcherView: View {
                     }
                 }
             }
-
-            AccountShareSlot()
 
             if signedIn {
                 Button { confirmSignOut = true } label: {
@@ -129,7 +127,7 @@ struct AccountSwitcherView: View {
         .task { await accounts.refreshCloud() }
         // One dialog even on a double tap: it is a single bool.
         .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                      message: "This iPhone forgets the account's computers. Your bots stay on them.") {
+                      message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
             [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
         }
     }

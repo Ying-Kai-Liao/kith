@@ -54,8 +54,12 @@ mod samples;
 mod screen;
 mod service;
 mod shell;
+mod steps;
+#[cfg(unix)]
+mod steps_cmd;
 mod store;
 mod supervise;
+mod swr;
 mod terminal;
 #[cfg(unix)]
 mod threads_cmd;
@@ -654,6 +658,16 @@ enum KernelCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// `kith kernel steps run <agent> [<step>] | --all` and `status`: a role's declared steps (capabilities.yaml `steps:`), run from its
+    /// pinned snapshot outside any sandbox with the granted service's secret. Owner only, never from inside a run.
+    #[command(disable_help_flag = true)]
+    Steps {
+        /// The kernel folder (default: the one this program finds).
+        #[arg(long)]
+        kernel: Option<std::path::PathBuf>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
+        args: Vec<String>,
+    },
     /// `kernel/bin/kith-permit`'s command-line verbs: `issue AGENT SESSION PID`, `denied --dir DIR`, `once --dir DIR` and
     /// `apply SETTINGS_FILE`; any other line is the stdio MCP server (`approve`, `request_access`, `request_secret`, `report_bug`,
     /// `ask_helper`, `run_door`). Prints what `kith-permit` prints, with its exit codes. Routed from `kith` while `permit` is switched.
@@ -1250,6 +1264,7 @@ fn unix_only_verb(cmd: &KernelCmd) -> Option<&'static str> {
         KernelCmd::RoomLedger { .. } => "kernel room-ledger (retire-python P1)",
         KernelCmd::Pkg { .. } => "kernel pkg (retire-python P1)",
         KernelCmd::SelfEdit { .. } => "kernel self",
+        KernelCmd::Steps { .. } => "kernel steps (service steps)",
         KernelCmd::Launch { .. } => "kernel launch (retire-python P1)",
         KernelCmd::LaunchExec { .. } => "kernel launch-exec (retire-python P1)",
         _ => return None,
@@ -1891,6 +1906,10 @@ async fn main() -> Result<()> {
             if let KernelCmd::SelfEdit { kernel, args } = cmd {
                 std::process::exit(pkg_cmd::run_self(kernel, &args));
             }
+            #[cfg(unix)]
+            if let KernelCmd::Steps { kernel, args } = cmd {
+                std::process::exit(steps_cmd::run(kernel, &args));
+            }
             if let KernelCmd::Permit { kernel, args } = cmd {
                 std::process::exit(print_permit(kernel, &args));
             }
@@ -1995,6 +2014,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::RoomLedger { .. }
                     | KernelCmd::Pkg { .. }
                     | KernelCmd::SelfEdit { .. }
+                    | KernelCmd::Steps { .. }
                     | KernelCmd::Readfence { .. }
                     | KernelCmd::Permit { .. }
                     | KernelCmd::AccountState { .. }
@@ -2100,6 +2120,12 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
     runauth::attach(&hub);
     // The projects topics are named after, known before the first owner turn.
     tokio::spawn(agent::project::prime());
+    // The slow reads of the You page, once the start has settled: one after the other, so they don't fight for the cores.
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        limits::warm().await;
+        api::warm_accounts().await;
+    });
     {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));

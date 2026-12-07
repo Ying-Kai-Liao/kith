@@ -11,6 +11,14 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
         /// The owner brought an agent into the chat (`join` says which and at what level). Only on the sealing sender's own
         /// say-so: see `PersonChatTrust`.
         case agentJoined
+        /// The other account added this one by code. `text` is how: "scan" or "link". Only on the adder's own say-so
+        /// (`ofUser` is the sealing sender), and only on the receiving side: the adder's other phones show nothing.
+        case contactAdded
+        /// This account added the person by code (a local line, "You added <name>"; `text` is "scan" or "link").
+        case addedByMe
+        /// An agent shared in this chat: the card (`share`), kept on one line per card id. Only on the owner's Mac's say-so
+        /// (see `ShareCardTrust`).
+        case shareCard
     }
 
     /// The agent that wrote a message: set only when the sealed body says so and its `ofUser` is the sealing sender.
@@ -49,9 +57,11 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
     /// An agent of the owner's wrote this message; nil for one its sender wrote.
     public var author: Agent?
     public var join: Join?
+    /// A `shareCard` line's card.
+    public var share: ShareCard?
 
     public init(id: String, contactId: String, kind: Kind, text: String = "", at: Int64, epoch: Int64 = 0, delivery: Delivery? = nil,
-                computer: Bool = false, author: Agent? = nil, join: Join? = nil) {
+                computer: Bool = false, author: Agent? = nil, join: Join? = nil, share: ShareCard? = nil) {
         self.id = id
         self.contactId = contactId
         self.kind = kind
@@ -62,6 +72,7 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
         self.computer = computer
         self.author = author
         self.join = join
+        self.share = share
     }
 
     public var isMessage: Bool { kind == .mine || kind == .theirs }
@@ -73,12 +84,15 @@ public struct PersonChatItem: Codable, Identifiable, Equatable, Sendable {
 public enum PersonChatTrust {
     /// What an opened message becomes: its kind, and the agent or join line it carries when they are trusted.
     public static func resolve(_ body: PersonChatBody, sender: String, mine: Bool)
-        -> (kind: PersonChatItem.Kind, author: PersonChatItem.Agent?, join: PersonChatItem.Join?) {
+        -> (kind: PersonChatItem.Kind, author: PersonChatItem.Agent?, join: PersonChatItem.Join?, via: String?) {
         if let system = body.trustedSystem(sender: sender), system.event == "agentJoined" {
-            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level))
+            return (.agentJoined, nil, .init(agent: system.agent, name: system.name, level: system.level), nil)
+        }
+        if let share = body.trustedShare(sender: sender), share.event == .contactAdded {
+            return (.contactAdded, nil, nil, share.via == "scan" ? "scan" : "link")
         }
         let author = body.trustedAuthor(sender: sender).map { PersonChatItem.Agent(agent: $0.agent, name: $0.name) }
-        return (mine ? .mine : .theirs, author, nil)
+        return (mine ? .mine : .theirs, author, nil, nil)
     }
 }
 
@@ -87,7 +101,13 @@ public struct PersonChatAgentChoice: Identifiable, Equatable, Hashable, Sendable
     public var id: String { agent }
     public var agent: String
     public var name: String
-    public init(agent: String, name: String) { (self.agent, self.name) = (agent, name) }
+    /// What the agent does, in a few words: the second line of a share sheet row.
+    public var line: String?
+    /// The agent's avatar source, so its face is its own and not one made from its name.
+    public var avatar: String?
+    public init(agent: String, name: String, line: String? = nil, avatar: String? = nil) {
+        (self.agent, self.name, self.line, self.avatar) = (agent, name, line, avatar)
+    }
     /// What goes after the @: the name without spaces, which the host takes as a handle.
     public var handle: String { name.split(whereSeparator: \.isWhitespace).joined() }
 }
@@ -161,6 +181,8 @@ public struct PersonChatState: Codable, Equatable, Sendable {
     public var draft: String = ""
     /// The invited person deleted this chat while it was ended; it returns when the contact is live at a newer epoch.
     public var hiddenAtEpoch: Int64?
+    /// Shares not yet answered by the owner's Mac, oldest first (`ShareOutboxRow`). Optional so older files still read.
+    public var outbox: [ShareOutboxRow]?
 
     public init() {}
 }

@@ -8,17 +8,20 @@ import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import type { BotStore } from '../../store/bot-store'
 import { agentBot, LimitBar } from './SpendSection'
+import { begin, cached, remember } from './usage-cache'
 import './spend.css'
 
 /** What each person spent on one agent this month, and their limit: loaded once per sheet, written back by the owner. */
 export function useAgentPeople(store: BotStore, agent: string) {
-  const [people, setPeople] = useState<AgentPeople | null>(null)
+  const [fresh, setPeople] = useState<{ store: BotStore; agent: string; people: AgentPeople } | null>(null)
+  const people = (fresh && fresh.store === store && fresh.agent === agent ? fresh.people : null) ?? cached<AgentPeople>(store, `people:${agent}`)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     if (!agent || !store.isOwner) return
     let live = true
+    const ticket = begin(store, `people:${agent}`)
     void store.ready().then((c) => c.agentPeople(agent)).then(
-      (p) => { if (live) setPeople(p) },
+      (p) => { remember(store, `people:${agent}`, p, ticket); if (live) setPeople({ store, agent, people: p }) },
       (e: unknown) => { if (live && !isUnsupportedHost(e)) setError(e instanceof Error ? e.message : String(e)) },
     )
     return () => { live = false }
@@ -26,7 +29,9 @@ export function useAgentPeople(store: BotStore, agent: string) {
   const setBudget = async (person: string, budget: number | null) => {
     setError(null)
     try {
-      setPeople(await (await store.ready()).setPersonBudget(agent, person, budget))
+      const p = await (await store.ready()).setPersonBudget(agent, person, budget)
+      remember(store, `people:${agent}`, p)
+      setPeople({ store, agent, people: p })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }

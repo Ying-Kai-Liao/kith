@@ -6,6 +6,8 @@ import Testing
     #expect(InviteeCrew.owner(roomOwner: "Kai", inviter: "K", computerName: "Mac") == "Kai")
     #expect(InviteeCrew.owner(roomOwner: " ", inviter: "Kai", computerName: "Mac") == "Kai")
     #expect(InviteeCrew.owner(roomOwner: nil, inviter: nil, computerName: "Studio Mac") == "Studio Mac")
+    #expect(InviteeCrew.ownerName(roomOwner: nil, inviter: " ") == nil)
+    #expect(InviteeCrew.ownerName(roomOwner: nil, inviter: "Kai") == "Kai")
 }
 
 @Test func aSharedAgentSaysWhatThePersonCanDo() {

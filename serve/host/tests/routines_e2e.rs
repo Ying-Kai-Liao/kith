@@ -396,7 +396,9 @@ async fn busy_bot_keeps_work_pending_and_honors_pause_delete_and_edit_across_res
 async fn a_hung_routine_times_out_and_the_next_task_still_runs() {
     let host = Host::start().await;
     let bot = host.stable_bot("timeout").await;
-    let hung = host.save(&bot, "hung", "BLOCK[forever] IGNORE_CANCEL", json!([{"type":"webhook"}]), 2).await;
+    // The limit runs from the start of the routine's turn, which includes spawning the agent process: 2s was close enough
+    // to a loaded runner's python start-up that the run could time out before it logged `started`.
+    let hung = host.save(&bot, "hung", "BLOCK[forever] IGNORE_CANCEL", json!([{"type":"webhook"}]), 8).await;
     let next = host.save(&bot, "next", "AFTER_TIMEOUT", json!([{"type":"webhook"}]), 30).await;
     host.call("runRoutine", json!({"botId":bot,"id":hung})).await;
     host.wait_event("timeout", "started", "BLOCK[forever]").await;
