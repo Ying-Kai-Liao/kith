@@ -209,7 +209,7 @@ PY
 failed=()
 # Ready = two screenshots in a row are byte-identical and not blank (the status bar is overridden, so a settled screen
 # repeats exactly). That replaces a fixed 5 s sleep per shot; a screen that never settles (a typing indicator) is taken
-# once it is non-blank after 8 polls.
+# once it is non-blank after 3 polls (measured: 46% of shots never repeat byte-for-byte, each poll costs ~2.5 s).
 shoot() { # name args appearance
   local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" prev="$out/.prev.png" attempt waited
   local t0=$SECONDS t1 polls=0
@@ -226,7 +226,7 @@ shoot() { # name args appearance
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
       if [ -f "$file" ] && ! is_blank "$file"; then
         if [ -f "$prev" ] && cmp -s "$file" "$prev"; then rm -f "$prev"; echo "shot $name $appearance: at ${SECONDS}s, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls, attempt $attempt"; return 0; fi
-        if [ "$waited" -ge 8 ]; then rm -f "$prev"; echo "shot $name $appearance: unsettled, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"; return 0; fi
+        if [ "$waited" -ge 3 ]; then rm -f "$prev"; echo "shot $name $appearance: unsettled, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"; return 0; fi
         cp "$file" "$prev"
       else
         rm -f "$prev"
