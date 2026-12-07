@@ -39,7 +39,8 @@ pub fn state(r: &Readings) -> &'static str {
 
 /// The index of the volume `path` lives on: the mount that is its longest prefix once the path is canonical. On
 /// macOS the person's folders are firmlinked into the Data volume, so a path no mount holds is tried again under
-/// `/System/Volumes/Data`.
+/// `/System/Volumes/Data`, except under `/Volumes` (an unplugged external volume is on no disk, not on the Data one)
+/// and `/System/Volumes` (already a mount path).
 pub fn volume_of(path: &Path, mounts: &[&str]) -> Option<usize> {
     let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let find = |p: &Path| {
@@ -51,6 +52,9 @@ pub fn volume_of(path: &Path, mounts: &[&str]) -> Option<usize> {
             .map(|(i, _)| i)
     };
     find(&real).or_else(|| {
+        if real.starts_with("/Volumes") || real.starts_with("/System/Volumes") {
+            return None;
+        }
         let under: PathBuf = Path::new("/System/Volumes/Data").join(real.strip_prefix("/").ok()?);
         find(&under)
     })
@@ -106,7 +110,9 @@ mod tests {
         assert_eq!(volume_of(Path::new("/Volumes/Macos/x"), &mounts), Some(2));
         // A sibling that merely shares a name prefix is not on the volume.
         assert_eq!(volume_of(Path::new("/Volumes/Macos 2TB/x"), &mounts), None);
+        // An unplugged external volume is on no mount, not on the Data volume.
+        assert_eq!(volume_of(Path::new("/Volumes/Unplugged/x"), &mounts), None);
         // Firmlinked folders of the Data volume.
-        assert_eq!(volume_of(Path::new("/nonexistent-kith-test/Users/a"), &mounts), Some(0));
+        assert_eq!(volume_of(Path::new("/Users/a/.kith/m"), &mounts), Some(0));
     }
 }
