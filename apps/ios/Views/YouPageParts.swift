@@ -101,7 +101,7 @@ struct YourBotsSection: View {
 
     var body: some View {
         if !guests.unsupported {
-            CardSection(footer: "Bots from Grok and other apps can ask the agents you pick. They never act as you.") {
+            CardSection(footer: "Bots from Grok and other apps can ask the agents you pick, and never act as you.") {
                 ForEach(BotGuestStore.live(guests.mine)) { bot in
                     BotGuestRow(bot: bot, viewer: .owner, store: store,
                                 open: { botSheet = BotSheetTarget(store: store, kind: .detail($0)) },
@@ -149,7 +149,7 @@ struct BotsSection: View {
         Group {
             if !shown.isEmpty {
                 let count = shown.reduce(0) { $0 + BotGuestStore.live($1.botGuests.bots).count }
-                CardSection("Your bots", footer: "Bots from Grok and other apps can ask the agents you were given. They never act as you.") {
+                CardSection("Your bots", footer: "Bots from Grok and other apps can ask the agents you were given, and never act as you.") {
                     Button { showing = true } label: {
                         LinkRow {
                             Label(count == 0 ? "Invite a bot" : count == 1 ? "1 bot" : "\(count) bots",
