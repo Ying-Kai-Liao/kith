@@ -224,7 +224,7 @@ public struct LimitCardModel: Equatable, Sendable {
         } else if l.isPerson {
             let name = personName ?? d.personName ?? l.person ?? "Someone"
             heading = "\(name) · limit on \(l.agent)"
-            title = d.title ?? "\(name) reached the limit."
+            title = d.title ?? "\(name) reached the monthly limit."
             left = "\(l.month) at API prices"
             footer = nil
         } else {

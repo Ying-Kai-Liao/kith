@@ -150,7 +150,7 @@ public enum MemberGroupLogic {
         }
         if on != "owner" {
             if pointer.data.card != nil { return nil }
-            return GroupNote(kind: .someoneElse, lead: "\(name) asked someone in the room", waiting: "waiting on the answer")
+            return GroupNote(kind: .someoneElse, lead: "\(name) asked someone in the room", waiting: "waiting on an answer")
         }
         if isHold(pointer, entries: entries, agents: agents, name: name) {
             return GroupNote(kind: .hold, lead: "\(name) isn't shared with you, so \(who) is asked once before it answers you here", waiting: "waiting on \(who)")

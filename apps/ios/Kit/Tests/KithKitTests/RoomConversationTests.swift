@@ -156,7 +156,7 @@ private func entryData(_ json: String) throws -> EntryData { try decode(json) }
 @Test func theEndLinesSayHowTheRunEnded() throws {
     let spent = try #require(try conversation(state: "ended", why: "spent", left: 0).endLine)
     #expect(spent.text == "Used all 10 turns" && spent.offersMore)
-    #expect(RoomEndLine.moreLabel == "Give 10 more" && RoomEndLine.moreText == "Keep going" && RoomEndLine.moreTurns == 10)
+    #expect(RoomEndLine.moreLabel == "10 more turns" && RoomEndLine.moreText == "Keep going" && RoomEndLine.moreTurns == 10)
     let quiet = try #require(try conversation(state: "ended", why: "quiet", left: 4).endLine)
     #expect(quiet.text == "Worked it out · 6 of 10 turns" && !quiet.offersMore)
     let stopped = try #require(try conversation(state: "stopped", why: "stopped", left: 6).endLine)

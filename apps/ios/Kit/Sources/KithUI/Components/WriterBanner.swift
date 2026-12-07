@@ -33,7 +33,7 @@ public struct WriterBannerModel: Equatable, Sendable {
             if mine {
                 return .init(icon: .terminal, title: "Open in terminal", sentence: "On \(mac). Reply there, or take over.", button: .takeOver)
             }
-            let title = person.flatMap { $0.isEmpty ? nil : $0 }.map { "Open in \($0)'s terminal" } ?? "Open in the terminal"
+            let title = person.flatMap { $0.isEmpty ? nil : $0 }.map { "Open in \($0)'s terminal" } ?? "Open in someone else's terminal"
             return .init(icon: .terminal, title: title, sentence: "On \(mac).", button: nil)
         }
     }

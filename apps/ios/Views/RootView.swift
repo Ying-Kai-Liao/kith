@@ -127,7 +127,7 @@ struct RootView: View {
         .kithSheet(isPresented: Bindable(app).showUsage) { UsageSheet() }
         .kithSheet(item: roomInviteShare) { share in
             // The owner let a person into a group: the invite link to pass on, once. It is cleared when this closes.
-            InviteLinkView(invite: share.invite, name: share.name, joins: "\(share.name) joins the group once the invite is accepted.")
+            InviteLinkView(invite: share.invite, name: share.name, joins: "\(share.name) joins the group after accepting.")
             .background(Palette.background)
             .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invite ready") }
         }

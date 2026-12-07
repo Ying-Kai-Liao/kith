@@ -43,7 +43,7 @@ struct ShareAgentSheet: View {
         .kithSheet(isPresented: $sharing) { InviteSheet(store: store, people: service.store, prefill: .agent(agent)) }
         .kithDialog("Remove \(removing?.name ?? "")?",
                     isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                    message: "\(name) goes. Anything else shared stays.") {
+                    message: "\(removing?.name ?? "This person") loses \(name). Anything else shared stays.") {
             guard let person = removing else { return [] }
             return [DialogAction("Remove", destructive: true) {
                 Task { _ = await service.unshare(.agent(agent), from: person.id) }

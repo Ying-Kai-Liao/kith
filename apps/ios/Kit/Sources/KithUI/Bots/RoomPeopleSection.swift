@@ -69,13 +69,13 @@ struct RoomPeopleSection: View {
             .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                Text("People see what's said from when each joins. Agents answer only when @'d. Every card comes to you.")
+                Text("People see only what's said after joining. Agents answer only when @'d. Every card comes to you.")
                     .kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
             }
             if let error = store.error { Text(error).kithText(.secondary).foregroundStyle(Palette.danger).padding(.horizontal, 4) }
         }
         .kithDialog("Remove \(removing?.name ?? "this person") from \(group.name)?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                    message: "\(removing?.name ?? "This person") stops seeing \(group.name) now. If you add \(removing?.name ?? "the person") again, only what's said after that shows.") {
+                    message: "\(removing?.name ?? "This person") stops seeing \(group.name) now. If you add \(removing?.name ?? "the person") again, \(removing?.name ?? "the person") sees only what's said from then on.") {
             let target = removing
             return [DialogAction("Remove", destructive: true) { if let target { Task { _ = await store.remove(target.personId) } } }]
         }

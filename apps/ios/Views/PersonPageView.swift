@@ -128,7 +128,7 @@ struct PersonPageView: View {
     /// Pausing also cuts off their bots and room seats; the confirm says so.
     private func effect(of person: HostPerson?) -> String? {
         guard let person else { return nil }
-        return ["Access to this computer ends, with the bots and room seats. Chats and memory stay.",
+        return ["Ends \(person.name)'s access to this computer, with \(person.name)'s bots and room seats. Chats and memory stay.",
                 RoomPeopleLogic.revokeLine(person: person.name, rooms: store.rooms(of: person.personId).map(\.name))]
             .compactMap { $0 }.joined(separator: " ")
     }
@@ -200,8 +200,8 @@ struct PersonPageView: View {
         let blocked = contact == nil ? disabled : working
         let paused = person.map { PersonState($0) == .paused } ?? false
         let canPause = person.map { PersonState($0) == .active } ?? false
-        let footer = paused ? "\(name) can't use this computer, and neither can the bots. Chats and memory stay. Remove ends access; you can undo it."
-            : canPause ? "Pause stops access, bots and room seats; Resume brings it back. Remove ends it; you can undo that."
+        let footer = paused ? "\(name) and \(name)'s bots can't use this computer. Chats and memory stay. Remove ends access; you can undo it."
+            : canPause ? "Pause stops \(name)'s access, bots and room seats; Resume brings them back. Remove ends it; you can undo that." // pronoun-ok: about access, bots and seats
             : contact == nil ? "Removes access. You can undo this."
             : "\(name) loses your agents and can't message you. You can undo this."
         return CardSection(footer: footer) {

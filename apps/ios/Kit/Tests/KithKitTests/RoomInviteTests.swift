@@ -32,7 +32,7 @@ private func card(status: String = "pending", selected: String? = nil, known: St
     data.title = "Jasmine asks to let in Ben"
     data.detail = "Ben (new person) joins 5 Dec demo · can use video here, up to $10 a month, and nowhere else."
     data.roomInvite = RoomInviteCard(room: "demo", name: "Ben", contact: "ben@x.io", known: known, agents: ["video"])
-    data.options = [PermissionOption(optionId: "allow", name: "Let them in", kind: "roomInvite"),
+    data.options = [PermissionOption(optionId: "allow", name: "Let Ben in", kind: "roomInvite"),
                     PermissionOption(optionId: "notnow", name: "Not now", kind: "roomInvite")]
     data.selected = selected
     data.outcome = outcome
@@ -52,15 +52,15 @@ private func answer(_ json: String) throws -> RoomInviteAnswer {
     let none = agentsFor([GrantedAgent(agent: "designer", name: "designer", role: .member)])
     #expect(!RoomInviteLogic.canInvite(agents: none))
     #expect(!RoomInviteLogic.canInvite(agents: []))
-    #expect(RoomInviteLogic.rowSubtitle(owner: "Kai") == "Kai decides")
+    #expect(RoomInviteLogic.rowSubtitle(owner: "Kai") == "Kai says yes first")
 }
 
 @Test func sendNeedsAName() {
     #expect(!RoomInviteLogic.canSend(name: ""))
     #expect(!RoomInviteLogic.canSend(name: "  \n"))
     #expect(RoomInviteLogic.canSend(name: " Ben "))
-    #expect(RoomInviteLogic.footer(owner: "Kai", name: "") == "Kai decides. If Kai says yes, Kai sends the invite.")
-    #expect(RoomInviteLogic.footer(owner: "Kai", name: " Ben ") == "Kai decides. If Kai says yes, Kai sends Ben the invite.")
+    #expect(RoomInviteLogic.footer(owner: "Kai", name: "") == "Kai decides. If it's a yes, Kai sends the invite.")
+    #expect(RoomInviteLogic.footer(owner: "Kai", name: " Ben ") == "Kai decides. If it's a yes, Kai sends Ben the invite.")
 }
 
 @Test func anOldHostReadsAsNeedingAnUpdateAndTheHostsOwnWordsStay() {
