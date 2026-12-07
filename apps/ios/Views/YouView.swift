@@ -177,7 +177,14 @@ struct YouView: View {
         .task { await loadWidgets() }
         .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $route) { route in destination(route) }
-        .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
+        .kithSheet(isPresented: $showBots) {
+            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
+            if ownerThings, let store = ownedStore {
+                YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
+            } else {
+                BotsView(stores: botStores)
+            }
+        }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
                 KeysAndAccountsView(keys: keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store), hostName: store.hostName)
