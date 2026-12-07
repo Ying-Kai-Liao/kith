@@ -31,7 +31,15 @@ pub fn start(hub: &Arc<Hub>) {
                 // Not awaited: a slow core must not hold up publishing or the gate; `core_tick_due` lets one run at a time.
                 let work = Arc::clone(&hub);
                 tokio::task::spawn_blocking(move || {
-                    work.routines.detached.forward_tick(minute);
+                    if work.routines.detached.forward_tick(minute) == super::switch::Told::Unmounted {
+                        crate::cards::tell_owner(
+                            &work,
+                            "Schedules are waiting for the disk",
+                            "The agents folder is not there, so no schedule can run. Once it is, each schedule's latest \
+                             missed run (up to a day back) is run.",
+                            crate::remote::push::AlertKind::Failed,
+                        );
+                    }
                     // What the tick fired runs now, not on the next pull.
                     work.routines.pull_due(&work, now_ms(), true);
                 });

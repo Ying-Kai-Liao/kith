@@ -805,7 +805,19 @@ pub(super) fn tick(
     // Set when a due slot could not be given its row this tick: the watermark stays.
     let mut blocked = false;
     // The index follows the file even when no job is due, so a pause cancels at once.
-    for a in index(paths, None).agents {
+    let idx = index(paths, None);
+    // An agents folder that is not there (a volume that is not mounted yet) holds no jobs, which is not the same as no job
+    // being due: the watermark stays, so the slots it covers are planned again once the folder is back (the catch-up window
+    // and its `skipped:missed` rows apply as after any late tick). `held` says slots may be going by unseen, which is so
+    // only on a Mac where some job has fired before; a Mac that never had an agents folder has nothing to miss.
+    let unmounted = !idx.mounted;
+    let held = unmounted
+        && core
+            .conn()
+            .query_row("SELECT EXISTS (SELECT 1 FROM sched_fires)", [], |r| {
+                r.get::<_, bool>(0)
+            })?;
+    for a in idx.agents {
         let name = a.agent.clone();
         match settle(core, paths, a, now) {
             Ok((a, why)) => {
@@ -985,8 +997,13 @@ pub(super) fn tick(
             }
         }
     }
+    if unmounted {
+        problems.push(
+            json!({"error": "the agents folder is not mounted; the watermark is held until it is"}),
+        );
+    }
     // Also after fires that failed and were given up on: their rolled-back transaction held the move.
-    if !blocked && (work.is_empty() || had_failures || off_chain) {
+    if !blocked && !unmounted && (work.is_empty() || had_failures || off_chain) {
         let tx = core.claim_tx()?;
         let seen = watermark_in(&tx, &mac)?;
         advance_in(&tx, &mac, nowf, seen, now)?;
@@ -1001,6 +1018,8 @@ pub(super) fn tick(
     Ok(json!({
         "now": nowf,
         "watermark": watermark_in(core.conn(), &mac)?,
+        "mounted": !unmounted,
+        "held": held,
         "fires": report,
         "problems": problems,
     }))

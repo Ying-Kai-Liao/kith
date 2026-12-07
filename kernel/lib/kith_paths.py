@@ -140,8 +140,10 @@ def paths():
     old_linked = HOME / 'hq'
     # Without either link: the Kith folder around the kernel when it sits there as kernel/, else the kernel folder.
     fallback = linked if is_release() else KERNEL.parent if KERNEL.name == 'kernel' else KERNEL
+    # A link that dangles (its volume is not mounted yet) still is the home, after a working one: never the fallback.
     home = (Path(os.path.expanduser(given)) if given else linked if linked.is_dir()
-            else old_linked if old_linked.is_dir() else dot if dot.is_symlink() and dot.is_dir() else fallback)
+            else old_linked if old_linked.is_dir() else linked if linked.is_symlink()
+            else old_linked if old_linked.is_symlink() else dot if dot.is_symlink() and dot.is_dir() else fallback)
     given_agents = getenv('AGENTS').strip()   # moves the agents folder alone
     agents = Path(os.path.expanduser(given_agents)) if given_agents else home / 'agents'
     out = {'KITH_HOME': home, 'KITH_STATE': dot if mine else home / 'state', 'KITH_AGENTS': agents}
