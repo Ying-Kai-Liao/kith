@@ -29,7 +29,6 @@ struct FeedCard: View {
     var onOpenPage: ((FeedPageRoute) -> Void)?
     @State private var replying = false
     @State private var heart = 0
-    @State private var pressed = false
 
     private var agentBot: Bot? { feed.agentBot(post.agent) }
     private var agentName: String { agentBot?.name ?? post.agent }
@@ -59,11 +58,9 @@ struct FeedCard: View {
         }
         .padding(.horizontal, KithSpacing.gutter)
         .padding(.vertical, 12)
-        .background(pressed && !removed ? Palette.panel : Color.clear)
         .contentShape(Rectangle())
-        // Inner buttons and links win over the body. A removed chat has nothing to open: no tap, no pressed wash.
+        // Inner buttons and links win over the body. A removed chat has nothing to open: no tap. The pressed wash is left for later (unproven against scroll and the context menu).
         .onTapGesture(perform: open)
-        .onLongPressGesture(minimumDuration: 10, maximumDistance: 8, perform: {}, onPressingChanged: { pressed = $0 })
         .contextMenu {
             if case let .page(file?, _, _)? = post.feedAttachment, let onOpenPage {
                 Button("Open page", systemImage: "doc.text") { onOpenPage(FeedPageRoute(post: post, file: file)) }
