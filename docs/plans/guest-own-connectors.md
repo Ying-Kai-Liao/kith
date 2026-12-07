@@ -1,9 +1,11 @@
 # Guest's own connectors: a shared agent using an invited person's own account
 
-Status: **proposed** (architect, 2026-12-08, read at origin/main e50640f19). Model: `GuestAccounts.tla` passes, and its
-six broken variants fail (results below). Nothing here is built. The decisions Kai needs to make are in section 8.
+Status: **accepted** (Kai, 2026-12-08: defaults). Proposed by architect, 2026-12-08, read at origin/main e50640f19. Model:
+`GuestAccounts.tla` passes, and its six broken variants fail (results in section 9). Nothing here is built yet. Kai's
+answers to the six decisions are in section 8.
 
-Model and TLC results: architect files/kith/designs/2026-12-08-guest-own-connectors/model/ (not in the repo).
+Model and TLC results: section 9. The model files will move into verification/guest-accounts/ (a separate PR is adding
+them).
 
 Goal: when Kai shares agent X with Ben, X can use **Ben's own** Google Drive (later any connector) in **Ben's runs
 only**. Kai's accounts never reach Ben's runs, Ben's account never reaches Kai's runs or anyone else's, and Ben can take
@@ -167,11 +169,42 @@ lives in X's per-person memory on Kai's Mac.
 
 ## 8. Decisions for Kai
 
-1. Where Ben's token lives: **A, Composio per person** (rec), or B, Kith's own OAuth on the Mac, or C, Ben's own
-   computer (later).
-2. How Kai approves: **one `own_accounts` switch per share** (rec), or a card each time Ben connects, or no approval.
-3. Scope: **read-only Drive by default** where the toolkit allows it (rec), or full.
-4. On remove or leave: **delete Ben's tokens and revoke at the provider** (rec), or keep them as profiles are kept today.
-5. Rooms and Ben's bots: **never use Ben's accounts** (rec), or allow a room whose only other member is Kai.
-6. Cost: Ben's Composio calls go on Kai's Composio account, like his runs ("Kai pays"): **accept with no extra cap**
-   (rec), or a per-person monthly cap.
+Kai answered all six with "defaults" on 2026-12-08: the recommended option in each. The rejected options stay listed,
+marked not chosen.
+
+1. Where Ben's token lives: **A, Composio per person**. settles 2026-12-08 (Kai: defaults). Not chosen: B, Kith's own
+   OAuth on the Mac; C, Ben's own computer (later).
+2. How Kai approves: **one `own_accounts` switch per share**. settles 2026-12-08 (Kai: defaults). Not chosen: a card
+   each time Ben connects; no approval.
+3. Scope: **read-only Drive by default** where the toolkit allows it. settles 2026-12-08 (Kai: defaults). Not chosen:
+   full scope.
+4. On remove or leave: **delete Ben's tokens and revoke at the provider**. settles 2026-12-08 (Kai: defaults). Not
+   chosen: keep them as profiles are kept today.
+5. Rooms and Ben's bots: **never use Ben's accounts**. settles 2026-12-08 (Kai: defaults). Not chosen: allow a room
+   whose only other member is Kai.
+6. Cost: Ben's Composio calls go on Kai's Composio account, like his runs ("Kai pays"): **no extra cap**. settles
+   2026-12-08 (Kai: defaults). Not chosen: a per-person monthly cap.
+
+## 9. Model results (GuestAccounts.tla)
+
+Architect, 2026-12-08, tools/tlc.sh. Model of one owner, one shared agent and guests: a guest's own account (connect,
+finish, use, disconnect), the owner's per-share switch, suspend/undo, remove/leave, re-add, runs that start with one
+account and a host check per call.
+
+| cfg | flags off | verdict |
+|---|---|---|
+| design (P = p1, p2) | none | PASS 263,100 states, depth 30, 10 s |
+| design1 (P = p1) | none | PASS 1,280 states, depth 23 |
+| brk-nofence | FinishFence | FAIL G4, 4 steps: sign-in starts, remove, the late OAuth finish makes an account for a removed person |
+| brk-split | AllowInTx | FAIL G5, 7 steps: the guest's grant request reads the switch on, the owner turns it off, the write lands |
+| fallback-hostfence | NoFallback | PASS 2,184: the host's per-call check alone stops a guest run started on the owner's account |
+| brk-fallback-keystdio | NoFallback, PerCall | FAIL G1, 3 steps: a key-injected stdio server (no host call) runs for the guest on Kai's account |
+| brk-nopercall | PerCall | FAIL G3, 8 steps: run starts, owner switches off (grant gone), the running server keeps calling |
+| brk-keeptokens | GoneDeletes | FAIL G4, 4 steps: remove keeps the person's own profile (today's "profiles they own are kept") |
+
+Properties: G1 OwnOnly, G2 NoCallAfterCut, G3 CallGranted, G4 NoAccountWhenGone, G5 GrantNeedsAllow.
+
+Reading: NoFallback is the only fence for connectors whose secrets exec injects (option B key stdio); the host check
+covers only host-made calls (sign-in, Composio). Both are MUSTs.
+
+Not modelled: renames (R-rename aliases), rooms, bots, the Leave/undo stamp rules (Leave design L-B covers those rows).
