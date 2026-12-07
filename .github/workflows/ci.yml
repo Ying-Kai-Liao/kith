@@ -434,9 +434,14 @@ jobs:
               - '!serve/host/crates/guest/**'
               - '!serve/host/crates/tts/**'
               - '!**/*.md'
-            # core-keystore (Linux and macOS) runs the real key store tests when a crate it builds changes.
+            # core-keystore (Linux and macOS) runs `cargo test -p kith-core os_store_` (.github/scripts/real-keystore-tests.sh), so
+            # its build inputs are kith-core and its path dependencies, followed transitively from core/runtime/Cargo.toml:
+            # kernel, api, blocks, holder, winsys, and procstart (through kernel). Not the host, guest, fakemodel, attach, stub or
+            # acp: nothing kith-core builds depends on them. The workspace root files, every member's Cargo.toml (cargo loads the whole workspace, so a broken
+            # manifest fails the run) and the two fixtures the core's tests
+            # include_str! stay, since they decide what compiles.
             keystore:
-              - '{core/holder/**,core/stub/**,core/attach/**,core/blocks/**,core/winsys/**,core/runtime/**,core/api/**,core/kernel/**,core/acp/**,core/procstart/**,serve/host/src/**,serve/host/build.rs,serve/host/clippy.toml,serve/host/crates/memory/**,serve/host/crates/wire/**,serve/host/crates/guest/**,serve/host/tests/support/fakemodel/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,.github/workflows/ci.yml}'
+              - '{core/runtime/**,core/kernel/**,core/api/**,core/blocks/**,core/holder/**,core/winsys/**,core/procstart/**,serve/host/Cargo.toml,serve/host/Cargo.lock,core/*/Cargo.toml,serve/host/crates/*/Cargo.toml,serve/host/tests/support/**/Cargo.toml,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,.github/scripts/real-keystore-tests.sh,.github/workflows/ci.yml}'
               - '!**/*.md'
             cloud:
               - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/src/gen.rs,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
@@ -445,10 +450,16 @@ jobs:
               - '{serve/relay/**,.github/workflows/ci.yml}'
               - '!**/*.md'
             ios:
-              - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,.github/workflows/ci.yml}'
+              # The Kit tests read serve/contract and serve/docs/reference/fixtures (HostContractTests, RelayVectorsTests, ...).
+              - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,serve/docs/reference/fixtures/**,.github/workflows/ci.yml}'
               - '!**/README.md'
             desktop:
-              - '{apps/desktop/**,apps/packaging/**,apps/shared/**,apps/screen-macos/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/host/**,serve/rust-toolchain.toml,serve/docs/reference/fixtures/**,serve/contract/**,.github/workflows/ci.yml}'
+              # Feeds desktop (the Mac build, which compiles kith, kith-serve, kith-tts, kith-stub and kith-holder from serve/host) and
+              # desktop-js (TypeScript tests that read serve/contract and the fixtures, so those stay). Of serve/host only what a
+              # release build compiles: src, build.rs, Cargo.toml and lock, and the crates, minus guest (not bundled). The
+              # host's integration tests and their fixtures (serve/host/tests) are out.
+              - '{apps/desktop/**,apps/packaging/**,apps/shared/**,apps/screen-macos/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/host/src/**,serve/host/build.rs,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/host/crates/**,serve/rust-toolchain.toml,serve/docs/reference/fixtures/**,serve/contract/**,.github/workflows/ci.yml}'
+              - '!serve/host/crates/guest/**'
               - '!**/*.md'
             # The static Linux client (kith-guest) and the scripts and workflow that package and install it.
             guest_linux:
