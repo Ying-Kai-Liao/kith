@@ -8,16 +8,19 @@ public struct PersonChatAgentFace: View {
     var size: CGFloat = 28
     /// A group has no crew portrait: it gets the plain avatar.
     var isGroup = false
+    /// The agent's own avatar source (`Bot.avatarSource`); nil falls back to a face made from its id and name.
+    var source: String?
 
-    public init(agent: String, name: String = "", size: CGFloat = 28, isGroup: Bool = false) {
+    public init(agent: String, name: String = "", size: CGFloat = 28, isGroup: Bool = false, source: String? = nil) {
         self.agent = agent
         self.name = name
         self.size = size
         self.isGroup = isGroup
+        self.source = source
     }
 
     public var body: some View {
-        BotAvatar(portrait: CrewAvatar.asset(source: nil, id: agent, name: name, isGroup: isGroup), id: agent, size: size, showsBadge: false)
+        BotAvatar(portrait: CrewAvatar.asset(source: source, id: agent, name: name, isGroup: isGroup), id: agent, size: size, showsBadge: false)
     }
 }
 
@@ -57,12 +60,12 @@ public struct PersonChatAgentSheet: View {
         CardForm {
             if let level {
                 CardSection("What it can do here") {
-                    levelRow(.ask, "Can ask", "Answers, changes nothing", current: level)
-                    levelRow(.work, "Can work", "Does the work you ask for here", current: level)
+                    levelRow(.ask, "Can ask", "Answers questions. Asks you before changing anything", current: level)
+                    levelRow(.work, "Can work", "Does the work asked for, on your Mac", current: level)
                 }
                 CardSection {
                     Button { confirmShare = true } label: {
-                        SheetRow(icon: "person.badge.plus", title: "Share with \(contactName)",
+                        SheetRow(icon: "person.badge.plus", title: "Share \(agentName) with \(contactName)",
                                  detail: shared == nil ? "It joins \(contactName)'s Crew" : "In \(contactName)'s Crew already")
                     }
                     .buttonStyle(.plain)
@@ -95,8 +98,8 @@ public struct PersonChatAgentSheet: View {
             }
         }
         .kithDialog("Share \(agentName) with \(contactName)?", isPresented: $confirmShare,
-                    message: "\(agentName) joins \(contactName)'s Crew as a \(sharedLevel == .work ? "member who can work" : "guest who can ask"), "
-                        + "and \(contactName) can use it outside this chat.") {
+                    message: "\(agentName) joins \(contactName)'s Crew at \(ShareWords.level(sharedLevel == .work ? .work : .ask)), "
+                        + "so \(contactName) can use it outside this chat.") {
             [DialogAction("Share") { share() }]
         }
         .kithDialog("Remove \(agentName) from this chat?", isPresented: $confirmRemove,

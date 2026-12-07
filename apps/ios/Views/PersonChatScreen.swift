@@ -17,16 +17,21 @@ struct PersonChatScreen: View {
     @Environment(AccountStore.self) private var accounts
     @State private var showPage = false
     @State private var crewPeople = CrewPeople()
+    @State private var opener = ShareOpenModel()
+    @Environment(AppStore.self) private var app
 
     var body: some View {
         if let chats, let contact = chats.contact(contactId) {
             PersonChatView(store: chats, contactId: contactId, subline: subline(contact), agentAccess: agentAccess(contact),
+                           shareOpening: shareOpening(chats, contact),
                            openPage: { showPage = true }, back: { accounts.selection = nil })
                 .kithSheet(isPresented: $showPage) { page(contact) }
                 .task(id: contact.role) {
                     guard contact.role == .inviter else { return }
                     await crewPeople.load(ownedStores)
+                    chats.shareable = ShareAgents.choices(ownedStores)
                     await bindComputer(chats)
+                    await chats.flushShareOutbox()
                 }
         } else {
             VStack(spacing: 0) {
@@ -36,6 +41,16 @@ struct PersonChatScreen: View {
             .background(Palette.background)
             .hidesSystemNavigationBar()
         }
+    }
+
+    /// Open on a share card: the app joins the Mac if needed, opens the chat and tells the owner.
+    private func shareOpening(_ chats: PersonChatStore, _ contact: Contact) -> ShareOpening {
+        let name = PersonChatNames.display(contact)
+        return ShareOpening(
+            open: { card, agent in
+                Task { await opener.open(card, agent: agent, contactId: contactId, ownerName: name, app: app, accounts: accounts, chats: chats) }
+            },
+            note: { opener.note($0) })
     }
 
     private var ownedStores: [BotStore] { accounts.ownedComputers.compactMap { accounts.store(for: $0.id) } }
@@ -137,5 +152,95 @@ private struct ContactSheet: View {
         }
         .background(Palette.background)
         .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(name) }
+    }
+}
+
+/// The owner's agents a share can offer, read from the bots each owned computer already has (so the list is there while a
+/// Mac sleeps), and the computer that can take a share for a contact.
+@MainActor
+enum ShareAgents {
+    static func choices(_ stores: [BotStore]) -> [PersonChatAgentChoice] {
+        var seen = Set<String>()
+        return stores.flatMap { $0.bots.values }.compactMap { bot -> PersonChatAgentChoice? in
+            guard !bot.isGroup, let agent = bot.hqAgent, !agent.isEmpty, seen.insert(agent).inserted else { return nil }
+            return PersonChatAgentChoice(agent: agent, name: bot.name, line: bot.description.isEmpty ? nil : bot.description,
+                                         avatar: bot.avatarSource)
+        }.sorted { $0.name < $1.name }
+    }
+
+    /// The owned computer online now whose chat list has this contact; nil while none can be reached.
+    static func host(for contactId: String, accounts: AccountStore) async -> (any PersonChatHost)? {
+        for computer in accounts.ownedComputers {
+            guard let store = accounts.store(for: computer.id), store.connection == .online, let client = store.client,
+                  let ids = try? await client.personChatContactIds(), ids.contains(contactId) else { continue }
+            return client
+        }
+        return nil
+    }
+}
+
+/// Open on a share card, run from the receiver's chat. Already on that Mac: open the agent's chat. Not yet: join with the
+/// invite on the card (the same join an invite link runs), then open it. A card with no usable invite asks the owner's Mac
+/// for a new one. Then the owner is told once.
+@MainActor @Observable
+final class ShareOpenModel {
+    private(set) var notes: [String: String] = [:]
+    @ObservationIgnored private var running: Set<String> = []
+
+    func note(_ card: String) -> String? { notes[card] }
+
+    func open(_ card: ShareCard, agent: String, contactId: String, ownerName: String, app: AppStore, accounts: AccountStore,
+              chats: PersonChatStore) async {
+        guard running.insert(card.card).inserted else { return }
+        defer { running.remove(card.card) }
+        notes[card.card] = nil
+        guard let computerId = card.computerId else {
+            notes[card.card] = "Couldn't open it. Ask \(ownerName) to share it again."
+            return
+        }
+        if accounts.computers.contains(where: { $0.id == computerId }) {
+            return await start(agent, on: computerId, card: card, contactId: contactId, accounts: accounts, chats: chats)
+        }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        guard let invite = card.invite(now: now) else {
+            // A new phone, or an invite that ran out: the Mac sends the card again with a fresh one.
+            notes[card.card] = "Asking \(ownerName)'s Mac…"
+            _ = await chats.askReopen(card.card, in: contactId)
+            return
+        }
+        notes[card.card] = "Joining…"
+        let link = InviteLink(computerId: invite.computerId, inviteId: invite.inviteId, token: invite.token)
+        let state = await InviteJoin.run(link, deps: AppInviteDeps(app: app)) { _ in }
+        switch state.step {
+        case .done:
+            await start(agent, on: computerId, card: card, contactId: contactId, accounts: accounts, chats: chats)
+        case .failed, .waiting:
+            notes[card.card] = state.message ?? "Couldn't open it."
+        default:
+            notes[card.card] = nil
+        }
+    }
+
+    private func start(_ agent: String, on computerId: ComputerID, card: ShareCard, contactId: String, accounts: AccountStore,
+                       chats: PersonChatStore) async {
+        // The computer's store arrives a moment after the join.
+        var store = accounts.store(for: computerId)
+        for _ in 0..<20 where store == nil {
+            try? await Task.sleep(for: .milliseconds(300))
+            store = accounts.store(for: computerId)
+        }
+        guard let store else {
+            notes[card.card] = "Couldn't reach the computer. Try again."
+            return
+        }
+        do {
+            let bot = try await store.startChat(agent: agent)
+            notes[card.card] = nil
+            accounts.selection = BotReference(accountId: accounts.accountId, computerId: computerId, botId: bot.id)
+            await chats.markOpened(card.card, in: contactId)
+        } catch {
+            // The host's own words: a stopped share or a removed person says so there.
+            notes[card.card] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
     }
 }

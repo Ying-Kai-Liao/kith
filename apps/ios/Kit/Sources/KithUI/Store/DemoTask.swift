@@ -45,7 +45,7 @@ extension AccountStore {
             return decode(["id": "t\(seq)", "seq": seq, "botId": id, "rev": seq, "kind": kind, "turn": 1, "data": data,
                            "createdAt": now - ago * minute, "updatedAt": now - ago * minute])
         }
-        let said = asked ? "Kai's music folder isn't shared with you, so I asked Kai."
+        let said = asked ? "Kai's Music folder isn't shared with you, so I asked Kai."
                          : "Ben's reel needs a track from your Music folder, so I asked you."
         store.entries[id] = [
             entry("agent", ago: 3, data: ["text": said, "final": true]),

@@ -117,6 +117,11 @@ struct BotListView: View {
         accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
     }
 
+    /// How many of the owner's computers are connected: a rise is "the host connected", when waiting shares go out.
+    private var onlineOwned: Int {
+        accounts.ownedComputers.filter { accounts.store(for: $0.id)?.connection == .online }.count
+    }
+
     private var memberStores: [BotStore] {
         accounts.computers.filter { accounts.role(for: $0.id) == .member }
             .compactMap { accounts.store(for: $0.id) }.filter { $0.connection == .online }
@@ -279,7 +284,12 @@ struct BotListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: peopleKey) { await crewPeople.load(allStores) }
-        .task { await chats?.refresh() }
+        .task {
+            // A share waiting for a sleeping Mac goes out with the same request id on every launch and every connect.
+            chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
+            await chats?.refresh()
+        }
+        .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
         .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
