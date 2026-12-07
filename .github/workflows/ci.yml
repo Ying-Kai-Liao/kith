@@ -94,6 +94,7 @@ jobs:
       rooms: ${{ steps.f.outputs.rooms }}
       lease: ${{ steps.f.outputs.lease }}
       holder_idle: ${{ steps.f.outputs.holder_idle }}
+      guest_accounts: ${{ steps.f.outputs.guest_accounts }}
       registry: ${{ steps.f.outputs.registry }}
       schedule_fire: ${{ steps.f.outputs.schedule_fire }}
       # <marker>_full: the model's filter matched and no pass is remembered for its inputs, so its job runs the full
@@ -113,6 +114,8 @@ jobs:
       lease_key: ${{ steps.keys.outputs.lease_key }}
       holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' }}
       holder_idle_key: ${{ steps.keys.outputs.holder_idle_key }}
+      guest_accounts_full: ${{ steps.f.outputs.guest_accounts == 'true' && steps.pass_guest_accounts.outputs.cache-hit != 'true' }}
+      guest_accounts_key: ${{ steps.keys.outputs.guest_accounts_key }}
       secrets_full: ${{ steps.f.outputs.secrets == 'true' && steps.pass_secrets.outputs.cache-hit != 'true' }}
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
       procstart: ${{ steps.f.outputs.procstart }}
@@ -373,7 +376,18 @@ jobs:
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
-            # kith-procstart on macOS (the other jobs read the process table on Linux only).
+            # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in the guest-accounts skill).
+            guest_accounts:
+              - 'verification/guest-accounts/**'
+              - '.claude/skills/guest-accounts/**'
+              - 'core/kernel/src/secrets/grants.rs'
+              - 'core/kernel/src/secrets/mcp.rs'
+              - 'core/kernel/src/launch/mcp.rs'
+              - 'core/kernel/src/launch/plan.rs'
+              - 'serve/host/src/market/access.rs'
+              - 'serve/host/src/market/composio.rs'
+              - 'core/runtime/src/authority/revoke.rs'
+            # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'
               - 'core/kernel/src/procstart.rs'
@@ -434,14 +448,15 @@ jobs:
               - '!serve/host/crates/guest/**'
               - '!serve/host/crates/tts/**'
               - '!**/*.md'
-            # core-keystore (Linux and macOS) runs `cargo test -p kith-core os_store_` (.github/scripts/real-keystore-tests.sh), so
-            # its build inputs are kith-core and its path dependencies, followed transitively from core/runtime/Cargo.toml:
-            # kernel, api, blocks, holder, winsys, and procstart (through kernel). Not the host, guest, fakemodel, attach, stub or
-            # acp: nothing kith-core builds depends on them. The workspace root files, every member's Cargo.toml (cargo loads the whole workspace, so a broken
-            # manifest fails the run) and the two fixtures the core's tests
-            # include_str! stay, since they decide what compiles.
+            # core-keystore (Linux) and the key store step of macos-checks (macOS) run `cargo test -p kith-core os_store_`
+            # (.github/scripts/real-keystore-tests.sh). The inputs are kith-core and its path dependencies, followed from
+            # core/runtime/Cargo.toml: kernel, api, blocks, holder and winsys, and procstart through kernel. The host, guest,
+            # fakemodel, attach, stub and acp are out: nothing kith-core builds depends on them. Cargo loads the whole workspace,
+            # so the root files and every member's Cargo.toml stay (a broken manifest fails the run), as do the files the core
+            # reads at build or test time: the blocks contract (serve/contract/blocks), the two fixtures its tests include_str!,
+            # and the procstart python lib.
             keystore:
-              - '{core/runtime/**,core/kernel/**,core/api/**,core/blocks/**,core/holder/**,core/winsys/**,core/procstart/**,serve/host/Cargo.toml,serve/host/Cargo.lock,core/*/Cargo.toml,serve/host/crates/*/Cargo.toml,serve/host/tests/support/**/Cargo.toml,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,.github/scripts/real-keystore-tests.sh,.github/workflows/ci.yml}'
+              - '{core/runtime/**,core/kernel/**,core/api/**,core/blocks/**,core/holder/**,core/winsys/**,core/procstart/**,serve/host/Cargo.toml,serve/host/Cargo.lock,core/*/Cargo.toml,serve/host/crates/*/Cargo.toml,serve/host/tests/support/**/Cargo.toml,serve/rust-toolchain.toml,serve/contract/blocks/**,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,kernel/lib/kith_procstart.py,.github/scripts/real-keystore-tests.sh,.github/workflows/ci.yml}'
               - '!**/*.md'
             cloud:
               - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/src/gen.rs,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
@@ -497,6 +512,9 @@ jobs:
       - id: pass_holder_idle
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.holder_idle_key }}", lookup-only: true }
+      - id: pass_guest_accounts
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.guest_accounts_key }}", lookup-only: true }
       - id: pass_secrets
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.secrets_key }}", lookup-only: true }
@@ -543,7 +561,7 @@ jobs:
   # (verification/<m>/drift.sh: covered code changed since its SYNC). A drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.schedule_fire == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -559,6 +577,7 @@ jobs:
           SECRETS: ${{ needs.changes.outputs.secrets }}
           LEASE: ${{ needs.changes.outputs.lease }}
           HOLDER_IDLE: ${{ needs.changes.outputs.holder_idle }}
+          GUEST_ACCOUNTS: ${{ needs.changes.outputs.guest_accounts }}
           SCHEDULE_FIRE: ${{ needs.changes.outputs.schedule_fire }}
         run: |
           models=()
@@ -568,6 +587,7 @@ jobs:
           [ "$SECRETS" != true ] || models+=(secrets)
           [ "$LEASE" != true ] || models+=(lease)
           [ "$HOLDER_IDLE" != true ] || models+=(holder-idle)
+          [ "$GUEST_ACCOUNTS" != true ] || models+=(guest-accounts)
           [ "$SCHEDULE_FIRE" != true ] || models+=(schedule-fire)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
@@ -959,6 +979,32 @@ jobs:
           path: .model-pass
           key: ${{ needs.changes.outputs.holder_idle_key }}
 
+  # The same for a shared agent using a guest's own connector account: verification/guest-accounts/checks.tsv.
+  guest-accounts:
+    needs: changes
+    if: needs.changes.outputs.guest_accounts_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.MODEL_JAVA }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/guest-accounts/run.sh') }}
+      - name: TLA+ model check
+        run: verification/guest-accounts/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/guest-accounts
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.guest_accounts_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.guest_accounts_key }}
+
   # The same for the transcripts registry cutover (write-ahead spool, file from the row, reconcile): verification/registry/checks.tsv.
   # mode=model runs it too:  gh workflow run ci.yml --repo Ying-Kai-Liao/kith --ref <branch> -f mode=model
   registry-step:
@@ -1049,13 +1095,17 @@ jobs:
       - name: Method table (kith-api)
         run: cargo test --manifest-path host/Cargo.toml -p kith-api --locked
 
-  # kith-procstart reads the process table with `sysctl(KERN_PROCARGS2)` on macOS and `/proc` on Linux; only this job runs
-  # its tests (the Rust/Python stamp parity and the launcher-form arguments) on a Mac. Free: the repo is public.
-  procstart-macos:
+  # The two checks that need a Mac, in one job so a run asks for one macOS runner (the repo is public on the Free plan:
+  # 5 concurrent macOS jobs for the whole account, so each extra job queues for a long time). Heavy runs only: a pull
+  # request without the batch/ci:full label takes no macOS runner; the batch PR is where it runs.
+  # - kith-procstart reads the process table with `sysctl(KERN_PROCARGS2)` on macOS and `/proc` on Linux; only this job
+  #   runs its tests (the Rust/Python stamp parity and the launcher-form arguments) on a Mac.
+  # - the secrets envelope against a throwaway keychain (its Linux twin is core-keystore).
+  macos-checks:
     needs: changes
-    if: needs.changes.outputs.procstart == 'true'
+    if: needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.procstart == 'true' || needs.changes.outputs.keystore == 'true')
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -1068,12 +1118,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: procstart-macos
+          shared-key: macos-checks
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Tests
+      - name: Tests (kith-procstart)
+        if: needs.changes.outputs.procstart == 'true'
         run: cargo test --manifest-path Cargo.toml -p kith-procstart --locked
-      - name: Python side
+      - name: Python side (kith-procstart)
+        if: needs.changes.outputs.procstart == 'true'
         run: bash "$GITHUB_WORKSPACE/kernel/tests/kith-procstart-check"
+      - name: Real key store tests
+        if: needs.changes.outputs.keystore == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/real-keystore-tests.sh"
   # The kernel checks that need the kith program: `bin/project-id` is a stub for `kith kernel project-id`, so a check that registers
   # or looks up a project (kith project, a launch with -p) or the guest client itself runs against the built program. The shards
   # above have none. Runs on any kernel change, like them, and on any change to the program; only the one `kith` binary is built
@@ -1425,18 +1480,13 @@ jobs:
           --workspace-remap .
           -E 'kind(test) and not binary(schedules_cutover_e2e) and not binary(wake_cutover_e2e)' --partition count:${{ matrix.shard }}/3
 
-  # The secrets envelope against the real OS key stores (the unit tests use an in-memory one): a throwaway keychain on
-  # macOS, gnome-keyring in its own D-Bus session on Linux.
+  # The secrets envelope against the real OS key store (the unit tests use an in-memory one): gnome-keyring in its own
+  # D-Bus session on Linux. The macOS keychain leg is a step of macos-checks.
   core-keystore:
     needs: changes
     if: needs.changes.outputs.keystore == 'true'
-    name: core-keystore (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -1446,12 +1496,11 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config gnome-keyring libsecret-tools dbus
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: core-keystore-${{ matrix.os }}
+          shared-key: core-keystore-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Real key store tests
         run: bash "$GITHUB_WORKSPACE/.github/scripts/real-keystore-tests.sh"
@@ -1903,7 +1952,7 @@ jobs:
   # Skipped when the run itself is cancelled (a re-push superseded it), so it reports no failing `ci`. A job cancelled or timed out inside a live run still fails it through RESULTS.
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, registry-step, schedule-fire, procstart-macos, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

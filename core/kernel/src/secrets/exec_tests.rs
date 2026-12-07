@@ -243,6 +243,7 @@ fn a_cut_person_s_grant_starts_nothing_and_an_undo_starts_it_again() {
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
     let mut t = tables();
     t["grants"]["echo@sam"] = json!({"svca": "p1"});
+    t["profiles"]["p1"]["person"] = json!("sam"); // a connector runs on the guest's own profile only
     t["people"]["sam"]["revoked"] = json!(true);
     h.tables(&t);
     let d = prepare(&h.ctx(), env.clone(), "echo", "svca", &cmd()).unwrap_err();

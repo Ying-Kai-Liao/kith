@@ -301,6 +301,9 @@ fn post(
             let (entry, added) = hub.add_entry_once(&id, &Lane::main(chat), EntryKind::Agent, &data)?;
             snapshots.iter_mut().for_each(files::Snapshot::commit);
             if added {
+                if meta.via == "schedule" {
+                    crate::feed::point_detached(hub, chat, &meta.agent, entry.created_at, &entry.id);
+                }
                 feed_posts(hub, chat, meta, &entry, &id, &text, &data, &snapshots);
             }
         }

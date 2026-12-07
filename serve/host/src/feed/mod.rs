@@ -16,9 +16,11 @@ pub use agent::agent_post;
 
 use crate::LockExt;
 use crate::hub::Hub;
-use crate::store::Post;
+use crate::store::{Lane, Post};
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// Who wrote the post: an agent through its tool, or the host from a fact it already knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +94,78 @@ pub fn put_post(hub: &Hub, w: &PostWrite) -> Result<Option<Post>> {
         shot::enqueue(hub, p);
     }
     Ok(post)
+}
+
+/// Post ids waiting for a message, each with when it was made.
+type Waiting = Vec<(String, i64)>;
+
+/// Posts an owner run made before its turn's reply existed, by the lane of the run (chat, thread): the turn's end
+/// points them at the reply (`point_at_reply`). Each remembers when it was made, so a post of a run that no turn of
+/// this lane ends (it is dropped at the next turn's end) never points at an unrelated reply.
+#[derive(Default)]
+pub struct Fills {
+    lanes: Mutex<HashMap<Lane, Waiting>>,
+    /// Posts of runs that are no turn of a chat (a scheduled job or run-now job the core fires and the host starts
+    /// detached): by chat and agent. Their message comes through the run outbox (`point_detached`).
+    detached: Mutex<HashMap<(String, String), Waiting>>,
+}
+
+fn lane(chat: &str, thread: Option<&str>) -> Lane {
+    Lane { chat: chat.to_owned(), thread: thread.map(str::to_owned) }
+}
+
+impl Fills {
+    pub fn add(&self, chat: &str, thread: Option<&str>, post: &str, at: i64) {
+        self.lanes.locked().entry(lane(chat, thread)).or_default().push((post.to_owned(), at));
+    }
+
+    pub fn add_detached(&self, chat: &str, agent: &str, post: &str, at: i64) {
+        let key = (chat.to_owned(), agent.to_owned());
+        self.detached.locked().entry(key).or_default().push((post.to_owned(), at));
+    }
+
+    /// What `agent` posted in `chat` at or after `since`; everything older is forgotten with it.
+    fn take_detached(&self, chat: &str, agent: &str, since: i64) -> Vec<String> {
+        let all = self.detached.locked().remove(&(chat.to_owned(), agent.to_owned())).unwrap_or_default();
+        all.into_iter().filter(|(_, at)| *at >= since).map(|(id, _)| id).collect()
+    }
+
+    /// Everything waiting on the lane is dropped; only what was made at or after `since` (the turn's start) is returned.
+    fn take(&self, chat: &str, thread: Option<&str>, since: i64) -> Vec<String> {
+        let all = self.lanes.locked().remove(&lane(chat, thread)).unwrap_or_default();
+        all.into_iter().filter(|(_, at)| *at >= since).map(|(id, _)| id).collect()
+    }
+}
+
+/// A turn of `chat`/`thread` that began at `since` has ended: the posts its run made point at `entry` (its reply, or the
+/// message that started it when it made none; `None` leaves them as they are). Each change is a new rev and a `post`
+/// event, so a phone that has the card gets the message to land on.
+pub fn point_at_reply(hub: &Hub, chat: &str, thread: Option<&str>, since: i64, entry: Option<&str>) {
+    let ids = hub.post_fills.take(chat, thread, since);
+    point(hub, chat, thread, ids, entry);
+}
+
+/// A scheduled run's message landed in `chat` (the run outbox, `entry`, made at `at`): what `agent` posted from a
+/// detached run in the half hour before points at it. A run that posts after its message stays as it is.
+pub fn point_detached(hub: &Hub, chat: &str, agent: &str, at: i64, entry: &str) {
+    let ids = hub.post_fills.take_detached(chat, agent, at - DETACHED_WINDOW_MS);
+    point(hub, chat, None, ids, Some(entry));
+}
+
+const DETACHED_WINDOW_MS: i64 = 30 * 60 * 1000;
+
+fn point(hub: &Hub, chat: &str, thread: Option<&str>, ids: Vec<String>, entry: Option<&str>) {
+    let Some(entry) = entry else { return };
+    for id in ids {
+        let _g = hub.emit_lock.locked();
+        match hub.store.set_post_entry(&id, chat, thread, entry) {
+            Ok(Some(p)) => {
+                let _ = hub.events.send(event(&p));
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(post = %id, "the post could not be pointed at the reply: {e:#}"),
+        }
+    }
 }
 
 /// Hides a post, or brings it back. Quiet when it already is as asked.

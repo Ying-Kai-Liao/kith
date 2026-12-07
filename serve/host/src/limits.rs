@@ -370,9 +370,14 @@ fn refused_at(refused: &str) -> Option<&'static str> {
 }
 
 /// A guest stopped at their limit over all their agents: the same card as a per-agent one, raising that limit.
+///
+/// A member's bot guest spends against its parent's cap, so the card names the parent and raises the parent's cap
+/// (`cap_holder`); a bot with no live parent gets no card.
 fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<String>, agent: String) {
-    let Some(person) = bot.person.clone() else { return };
+    let Some(asking) = bot.person.clone() else { return };
+    let Some(holder) = cap_holder(&hub.store, &asking) else { return };
     tokio::spawn(async move {
+        let person = holder.person.clone();
         let state = match kith_json(&["cost", "person", &person, "--json"], READ).await {
             Ok(v) => v,
             Err(e) => return tracing::warn!(person, error = format!("{e:#}"), "couldn't read the limit for the card"),
@@ -387,7 +392,7 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
             return;
         }
         let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
-        let card = person_all_card(
+        let mut card = person_all_card(
             &bot.id,
             &agent,
             &person,
@@ -397,6 +402,9 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
             state["month"].as_str(),
             &ids,
         );
+        if let Some(bot_name) = &holder.bot {
+            bot_card_words(&mut card, bot_name, &name, cap, state["month"].as_str());
+        }
         if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
             return;
         }
@@ -405,6 +413,34 @@ fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids:
         let body = card["title"].as_str().unwrap_or_default();
         push::notify(&hub, &owner, Some(&bot.id), &format!("{name} reached their limit"), body, AlertKind::NeedsInput);
     });
+}
+
+/// Whose person cap a refused guest spends against: the person themself, or for a member's bot guest its parent
+/// (`bot` is the bot's name then). None for a bot that is ended, the owner's own (the "bots" cap covers those), or whose
+/// parent is gone: there is no cap to raise.
+struct CapHolder {
+    person: String,
+    bot: Option<String>,
+}
+
+fn cap_holder(store: &crate::store::Store, person: &str) -> Option<CapHolder> {
+    let Some(g) = store.bot_guest_of_person(person) else {
+        return Some(CapHolder { person: person.to_owned(), bot: None });
+    };
+    let parent = g.owner_person.filter(|_| g.state.live())?;
+    store.person(&parent)?;
+    Some(CapHolder { person: parent, bot: Some(g.name) })
+}
+
+/// A person's card, reworded for the bot that was refused (the card itself raises the parent's cap).
+fn bot_card_words(card: &mut Value, bot: &str, name: &str, cap: f64, month: Option<&str>) {
+    let month = month.unwrap_or("this month");
+    card["title"] = format!(
+        "{name}'s bot {bot} reached {name}'s {} for {month} across all of {name}'s agents. The bot's last message wasn't run.",
+        money(cap)
+    )
+    .into();
+    card["botName"] = bot.into();
 }
 
 /// One of the owner's bots stopped at the bots' cap: the same card as a guest's, raising the cap for all of them.
@@ -555,6 +591,10 @@ pub async fn respond(hub: &Hub, entry: &Entry, option: Option<&str>, by: &str) -
             if to <= 0.0 {
                 bail!("the card has no amount to raise to");
             }
+            // A bot's card was made for a live parent; the parent may have been removed since.
+            if entry.data["botName"].is_string() && hub.store.person(person).is_none() {
+                bail!("That person is no longer here.");
+            }
             set_person_cap(person, &to.to_string()).await?;
             true
         }
@@ -694,6 +734,55 @@ mod tests {
         assert_eq!((card["limit"]["addTo"].as_f64(), card["limit"]["raiseTo"].as_f64()), (Some(30.0), Some(40.0)));
         let names: Vec<&str> = card["options"].as_array().unwrap().iter().filter_map(|o| o["name"].as_str()).collect();
         assert_eq!(names, ["Add $10", "Raise to $40", "Leave it"]);
+    }
+
+    #[test]
+    fn a_members_bot_spends_against_its_parents_cap_and_a_gone_parent_has_none() {
+        use crate::store::{BotGuest, BotState, Store};
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        store.put_person("sam", "Sam").unwrap();
+        let guest = |id: &str, owner: Option<&str>, state| BotGuest {
+            bot_id: id.into(),
+            person_id: format!("bot-{id}"),
+            owner_person: owner.map(str::to_owned),
+            name: "Rex".into(),
+            provider: "grok".into(),
+            agents: vec![],
+            state,
+            device_key: None,
+            cloud_device: None,
+            rate_per_hour: 60,
+            concurrent: 2,
+            turn_timeout_s: 300,
+            wake_profile: None,
+            created_at: 1,
+            joined_at: Some(1),
+            decided_at: Some(1),
+            decided_by: None,
+            last_seen_at: None,
+            revoked_at: None,
+            revoked_why: None,
+        };
+        store.put_bot_guest(&guest("a", Some("sam"), BotState::Active)).unwrap();
+        store.put_bot_guest(&guest("b", Some("sam"), BotState::Revoked)).unwrap();
+        store.put_bot_guest(&guest("c", Some("gone"), BotState::Active)).unwrap();
+        store.put_bot_guest(&guest("d", None, BotState::Active)).unwrap();
+        let h = cap_holder(&store, "bot-a").unwrap();
+        assert_eq!((h.person.as_str(), h.bot.as_deref()), ("sam", Some("Rex")));
+        let plain = cap_holder(&store, "sam").unwrap();
+        assert_eq!((plain.person.as_str(), plain.bot), ("sam", None));
+        assert!(cap_holder(&store, "bot-b").is_none(), "a revoked bot has no card");
+        assert!(cap_holder(&store, "bot-c").is_none(), "a removed parent has no card");
+        assert!(cap_holder(&store, "bot-d").is_none(), "the owner's own bots are the bots cap");
+
+        // The card names the parent and the bot, and its raise targets the parent.
+        let mut card = person_all_card("chat", "scout", &h.person, "Sam", 20.0, 20.0, Some("2026-12"), &[]);
+        bot_card_words(&mut card, "Rex", "Sam", 20.0, Some("2026-12"));
+        assert_eq!(card["limit"]["person"], "sam");
+        assert_eq!(card["limit"]["kind"], "personAll");
+        assert_eq!(card["limit"]["raiseTo"], 40.0);
+        assert_eq!(card["botName"], "Rex");
+        assert!(card["title"].as_str().unwrap().starts_with("Sam's bot Rex reached Sam's $20"));
     }
 
     #[test]

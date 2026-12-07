@@ -100,6 +100,10 @@ pub(crate) fn call(
                     vars: &vars,
                     person: text("person")?,
                     profile: opt("profile"),
+                    connector: params
+                        .get("connector")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
                 },
             )
         }
@@ -113,6 +117,43 @@ pub(crate) fn call(
     }
 }
 
+/// The person's id now, for an id that may be an old one (`people.was`), as the kernel's `canonical` does.
+fn canonical_person(conn: &Connection, pid: &str) -> Result<String> {
+    if conn
+        .query_row("SELECT 1 FROM people WHERE id = ?1", [pid], |_| Ok(()))
+        .optional()?
+        .is_some()
+    {
+        return Ok(pid.to_owned());
+    }
+    let mut stmt = conn.prepare("SELECT id, was FROM people")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+    })?;
+    for row in rows {
+        let (id, was) = row?;
+        let was: Vec<String> = was
+            .as_deref()
+            .and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or_default();
+        if was.iter().any(|w| w == pid) {
+            return Ok(id);
+        }
+    }
+    Ok(pid.to_owned())
+}
+
+/// Whether `person` is the owner (by their id now). With no owner named nobody is: fail closed.
+fn is_owner_person(conn: &Connection, person: &str) -> Result<bool> {
+    let id = canonical_person(conn, person)?;
+    Ok(conn
+        .query_row("SELECT owner FROM people WHERE id = ?1", [&id], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()?
+        == Some(1))
+}
+
 /// The params of `secrets.serviceKeys`.
 pub(crate) struct ServiceKeys<'a> {
     pub agent: &'a str,
@@ -121,6 +162,9 @@ pub(crate) struct ServiceKeys<'a> {
     /// Who the run acts for (`acting()`'s answer); only "" means no person check.
     pub person: &'a str,
     pub profile: Option<&'a str>,
+    /// Whether the service is a connector (an MCP server holding a person's account). The core has no service specs, so
+    /// the caller says; absent means yes, which fails closed (see `service_keys`).
+    pub connector: bool,
 }
 
 /// Longest record name, in bytes. Names are the associated data, so they stay short and printable-ish.
@@ -231,8 +275,17 @@ impl Envelope {
         } else {
             granted(&format!("{agent}@{person}"))?
         };
-        if list.is_empty() {
+        // A connector run for anyone but the owner is that person's own account or nothing: never the agent's own row (the
+        // owner's account), and never a profile that is not theirs (guest-own-connectors I2; the same rule as kith-auth's
+        // `granted`). Lent profiles count as not theirs here too.
+        let own_only = !person.is_empty() && p.connector && !is_owner_person(conn, person)?;
+        if list.is_empty() && !own_only {
             list = granted(agent)?;
+        }
+        if own_only && list.is_empty() {
+            return Err(Error::Refused(format!(
+                "kith-core: {person} has no account of their own for {service} on {agent}"
+            )));
         }
         let profile = match (p.profile, list.first()) {
             (_, None) if stale() => {
@@ -270,6 +323,19 @@ impl Envelope {
                 "kith-core: no profile '{profile}' (granted to {agent} for {service}; kith-auth set {profile} <var>)"
             )));
         };
+        if own_only {
+            let mine = match &row.0 {
+                Some(o) if o != "*" => {
+                    canonical_person(conn, o)? == canonical_person(conn, person)?
+                }
+                _ => false,
+            };
+            if !mine {
+                return Err(Error::Refused(format!(
+                    "kith-core: {profile} is not {person}'s own account for {service}"
+                )));
+            }
+        }
         // `*` is shared on purpose (the import keeps it since m0023; NULL said it before)
         let owned_by = row.0.as_ref().filter(|o| o.as_str() != "*");
         if let (Some(owner), lent, false) = (owned_by, &row.1, person.is_empty()) {
@@ -277,7 +343,7 @@ impl Envelope {
                 .as_deref()
                 .and_then(|t| serde_json::from_str(t).ok())
                 .unwrap_or_default();
-            if owner != person && !lent.iter().any(|l| l == person) {
+            if !own_only && owner != person && !lent.iter().any(|l| l == person) {
                 return Err(Error::Refused(format!(
                     "kith-core: {profile} is {owner}'s and this run is for {person} (kith-auth grant {agent}@{person} {service} <their profile>)"
                 )));
