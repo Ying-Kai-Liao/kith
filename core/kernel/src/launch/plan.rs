@@ -479,6 +479,23 @@ pub fn plan_in(
                 }
             }
         }
+        // The person's one monthly cap over all their agents, next to the one above: both apply and either stops the
+        // turn. Checked at the start only (`person_cap`).
+        let ids = r
+            .get("person_was")
+            .and_then(Value::as_array)
+            .map(|w| w.iter().map(pystr).collect::<Vec<_>>().join(","))
+            .unwrap_or_default();
+        // No agent asked: what they spent on every agent, bots and old ids included.
+        let said = super::person_cap::check(&person, p_owner, &txt("person_budget"), || {
+            cost_core(kernel, &p, &env, &home_dir, &ids, &["spent", &spend_who])
+        });
+        if let Some(said) = said {
+            say(&said.text);
+            if said.stops {
+                return Err(3);
+            }
+        }
     }
     if p_owner && in_guest_sandbox() {
         say("kith: this is inside a guest's run, which can't start a run as the owner");

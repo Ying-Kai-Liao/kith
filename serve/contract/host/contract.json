@@ -929,6 +929,15 @@
       },
       "mayOmit": ["contact"]
     },
+    "PersonLimit": {
+      "doc": "One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.",
+      "fields": {
+        "budget": "json",
+        "spent": "json",
+        "month": "string?"
+      },
+      "mayOmit": ["month"]
+    },
     "ListedPeople": {
       "doc": "The invited people on this computer.",
       "fields": { "people": "[ListedPerson]" }
@@ -1509,6 +1518,23 @@
       "who": ["owner"],
       "params": {},
       "result": "ListedPeople"
+    },
+    "setPersonLimit": {
+      "doc": "Sets one person's monthly limit over all their agents: `budget` dollars a month (a number above 0), or null for no limit, which only the owner chooses and no share or invite fills in again. Answers personLimit. Owner only, and not a field of setPersonAccess (that changes grants and sends the share cards): it is on no member, bot or unproven list.",
+      "who": ["owner"],
+      "params": {
+        "personId": "string",
+        "budget": "json"
+      },
+      "result": "PersonLimit"
+    },
+    "personLimit": {
+      "doc": "One person's monthly limit over all their agents and what they have spent this month. Owner only.",
+      "who": ["owner"],
+      "params": {
+        "personId": "string"
+      },
+      "result": "PersonLimit"
     }
   }
 }
