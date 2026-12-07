@@ -8,7 +8,9 @@ export const FALLBACK_TITLE = 'A page'
 
 const URL_SOURCE = String.raw`https?:\/\/(?:www\.)?claude\.ai\/artifact\/[^\s)<>\]]+`
 const LINK = new RegExp(String.raw`\[([^\]]+)\]\((${URL_SOURCE})\)|(${URL_SOURCE})`, 'gi')
-const ONLY_URL = new RegExp(`^\\s*(${URL_SOURCE})\\s*$`, 'i')
+// A line of just the URL, with at most a bullet and a short label like "Page:" before it.
+const ONLY_URL = new RegExp(`^\\s*(?:[-*•]\\s+)?(?:[A-Za-z ]{1,20}:\\s*)?(${URL_SOURCE})\\s*$`, 'i')
+const TRAILING_URL = new RegExp(`(?:^|\\s)(${URL_SOURCE})$`, 'i')
 
 function slugOf(url: string): string | null {
   const m = /\/artifact\/([A-Za-z0-9_-]+)/i.exec(url)
@@ -22,7 +24,16 @@ function trimUrl(raw: string): { url: string; rest: string } {
 }
 
 /** Each unique artifact link in order (by slug), and the text with bare URLs swapped for the title or dropped. */
-export function artifactLinks(text: string): { links: ArtifactLink[]; text: string } {
+export function artifactLinks(text: string, streaming = false): { links: ArtifactLink[]; text: string } {
+  // While the text is still streaming, a bare URL at its end may be cut off: leave it out until more follows.
+  if (streaming) {
+    const tail = TRAILING_URL.exec(text)
+    if (tail) {
+      const at = text.length - tail[1]!.length
+      const head = artifactLinks(text.slice(0, at))
+      return { links: head.links, text: head.links.length ? `${head.text} ${tail[1]}` : text }
+    }
+  }
   const bySlug = new Map<string, ArtifactLink>()
   for (const m of text.matchAll(LINK)) {
     const url = trimUrl(m[2] ?? m[3]!).url

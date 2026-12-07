@@ -434,6 +434,8 @@ export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void
   const [line, setLine] = useState(false)
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
   const artifacts = useMemo(() => artifactLinks(entry.data.text ?? ''), [entry.data.text])
+  // A message that is only the link has nothing for a bubble; the card stands alone.
+  const cardOnly = !entry.data.files?.length && artifacts.links.length > 0 && !artifacts.text
   // Scrolling the chat takes the line away again.
   useEffect(() => {
     if (!line) return
@@ -450,7 +452,7 @@ export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void
   return (
     <div className="message agent" title={fullDate.format(entry.createdAt)} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
       <div className="message-body" onClick={tap}>
-        <Bubble
+        {cardOnly ? null : <Bubble
           className={entry.data.files?.length ? "file-message" : "bubble agent"}
           reactions={reactionPick(store, entry)}
           items={() => [
@@ -460,7 +462,7 @@ export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void
           ]}
         >
           {entry.data.files?.length ? <div className="file-message-cards">{entry.data.files.map((file) => <SharedFileView key={file.id} entry={entry} file={file} />)}</div> : <MarkdownText text={artifacts.text} />}
-        </Bubble>
+        </Bubble>}
         {entry.data.files?.length ? null : <ArtifactCards links={artifacts.links} />}
         {line ? <ContextLine entry={entry} /> : null}
         <MessageActions className="trailing" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />

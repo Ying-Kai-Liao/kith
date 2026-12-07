@@ -37,3 +37,15 @@ test('other links and plain text are untouched', () => {
 test('the accessible name', () => {
   assert.equal(artifactLabel('A page'), 'Claude artifact, A page, opens outside Kith')
 })
+
+test('a line of a short label and the URL is removed whole', () => {
+  assert.equal(artifactLinks(`Hi\nPage: ${URL1}\n- ${URL2}\nBye`).text, 'Hi\nBye')
+})
+
+test('while streaming, a bare URL ending the text is left alone', () => {
+  assert.deepEqual(artifactLinks(`Look ${URL1}`, true), { links: [], text: `Look ${URL1}` })
+  assert.equal(artifactLinks(`Look ${URL1}`, false).links.length, 1)
+  const r = artifactLinks(`${URL2}\nand ${URL1}`, true)
+  assert.deepEqual(r.links.map((l) => l.slug), ['def_456'])
+  assert.match(r.text, new RegExp(`${URL1}$`))
+})
