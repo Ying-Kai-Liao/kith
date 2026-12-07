@@ -47,7 +47,7 @@ pub fn call_person(a: &Map<String, Value>, env: &Env, kernel: &Path) -> String {
     // The run's own token, when its entry holds one: the host reads from it whether this is a follow-up's run (a call it
     // may hold back or let through). The call pair stays what authorizes the ring.
     if let Some((token, _)) = ask_credentials(env) {
-        body["token"] = json!(token);
+        body["ask"] = json!(token);
     }
     let Some((data, _)) = endpoint(env, kernel) else {
         return "The Kith host could not be found; nothing was rung.".to_owned();

@@ -450,7 +450,7 @@ fn call_person_sends_the_runs_token_when_it_holds_one_and_none_when_it_does_not(
         );
         let seen = h.join().unwrap();
         let body: Value = serde_json::from_str(seen.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(body["token"].as_str(), want);
+        assert_eq!(body["ask"].as_str(), want);
         assert_eq!(body["key"], "key-1");
     }
     let _ = std::fs::remove_dir_all(&data);
