@@ -113,8 +113,7 @@ struct BlockPill: View {
     var body: some View {
         HStack(spacing: 6) {
             if check {
-                Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
-                    .accessibilityHidden(true)
+                DoneMark().font(.footnote).accessibilityHidden(true)
             }
             (Text(lead) + Text(bold.map { " " + $0 } ?? "").fontWeight(.semibold).foregroundStyle(Palette.ink)
                 + Text(time.isEmpty ? "" : " · " + time))

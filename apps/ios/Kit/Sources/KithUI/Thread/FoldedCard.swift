@@ -19,9 +19,9 @@ struct FoldedCard<Full: View>: View {
             } label: {
                 HStack(spacing: 8) {
                     if fold.ok {
-                        DoneMark()
+                        DoneMark().kithText(.secondary)
                     } else {
-                        Image(systemName: "xmark").fontWeight(.semibold).foregroundStyle(Palette.negative)
+                        Image(systemName: "xmark").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.negative)
                     }
                     label
                         .lineLimit(1)
