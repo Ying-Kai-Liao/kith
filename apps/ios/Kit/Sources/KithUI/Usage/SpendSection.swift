@@ -32,9 +32,18 @@ public struct SpendSection: View {
 
     public init(store: BotStore) { self.store = store }
 
+    /// The screenshot demo has no computer to read the month's spend from, so its spinner would pulse forever.
+    private static var demoWithoutSpend: Bool {
+        #if DEBUG
+        DemoScreens.active && DemoScreens.open("SPEND") == nil
+        #else
+        false
+        #endif
+    }
+
     public var body: some View {
         Group {
-            if store.isOwner, !unsupported {
+            if store.isOwner, !unsupported, !Self.demoWithoutSpend {
                 VStack(alignment: .leading, spacing: 14) {
                     if let report {
                         totals(report)
