@@ -1912,8 +1912,10 @@ jobs:
       - name: fmt
         run: cargo fmt --check $SEL
       - name: clippy
+        if: false # TEMPORARY, same branch only
         run: cargo clippy $SEL --all-targets --locked -- -D warnings
       - name: test
+        if: false # TEMPORARY, same branch only
         run: cargo test $SEL --locked --no-fail-fast
       # TEMPORARY (ci-speed-3-invitee-stall): loops the two invitee tests under CPU load; removed before the PR is ready.
       - name: invitee stall loop
