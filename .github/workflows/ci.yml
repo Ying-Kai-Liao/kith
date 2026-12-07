@@ -1584,10 +1584,25 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      # Restored on every run, saved only on main (a PR ref's cache is unreadable by other refs, and each save is a new
+      # entry in the repo's cache quota). SourcePackages is shared by all three builds below, so packages resolve once.
+      # screens.yml restores this same packages key.
+      - id: spm
+        uses: actions/cache/restore@v4
         with:
           path: build/dd/SourcePackages
           key: ${{ runner.os }}-ios-packages-${{ hashFiles('apps/ios/Kit/Package.swift', 'apps/Kith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      # Xcode 26 compilation caching: a module whose sources, flags and compiler are unchanged is not compiled again,
+      # across the three builds and across runs. Keyed by the Xcode build, so a new runner image starts clean.
+      - name: Xcode version
+        id: xcode
+        run: echo "build=$(xcodebuild -version | tr -d '\n ')" >> "$GITHUB_OUTPUT"
+      - id: cc
+        uses: actions/cache/restore@v4
+        with:
+          path: build/xcode-cc
+          key: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
       # The Kit package's unit tests (KithKitTests, KithUITests) need a simulator, so xcodebuild, not swift test.
       - name: Test the Kit package on the simulator
         working-directory: apps/ios/Kit
@@ -1614,10 +1629,16 @@ jobs:
           [ -n "$PICK" ] || { echo "no iPhone simulator is installed on this runner" >&2; exit 1; }
           echo "Simulator: $PICK"
           UDID=${PICK%% *}
+          # A test that failed is run once more (a stalled simulator has crashed a pure-logic test before); one that
+          # fails twice still fails the job.
           xcodebuild test \
             -scheme KithKit-Package \
             -derivedDataPath ../../../build/dd-kit \
+            -clonedSourcePackagesDirPath ../../../build/dd/SourcePackages \
             -destination "id=$UDID" \
+            -retry-tests-on-failure -test-iterations 2 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/build/xcode-cc" \
             CODE_SIGNING_ALLOWED=NO
       # The project is committed (xcodegen output), so there is nothing to generate.
       - name: Build iOS Dev for the simulator
@@ -1629,6 +1650,8 @@ jobs:
           -derivedDataPath build/dd
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
+          COMPILATION_CACHE_ENABLE_CACHING=YES
+          COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
       # DEBUG-only code compiles in DevDebug, so only a Release build catches it (TestFlight failed after #1300).
       # Same scheme and configuration as the TestFlight archive (project.yml: iOS, archive config Release).
       - name: Archive iOS Release for a device (unsigned), as TestFlight does
@@ -1641,6 +1664,20 @@ jobs:
           -destination 'generic/platform=iOS'
           -archivePath build/Kith.xcarchive
           CODE_SIGNING_ALLOWED=NO
+          COMPILATION_CACHE_ENABLE_CACHING=YES
+          COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
+      - name: Cache size
+        run: du -sh build/xcode-cc build/dd/SourcePackages || true
+      - uses: actions/cache/save@v4
+        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        with:
+          path: build/dd/SourcePackages
+          key: ${{ steps.spm.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: success() && github.ref == 'refs/heads/main'
+        with:
+          path: build/xcode-cc
+          key: ${{ steps.cc.outputs.cache-primary-key }}
 
   desktop:
     needs: changes
