@@ -1,6 +1,6 @@
 import { clampTurns, parseConversation, type Conversation } from '@shared/conversation'
 import { parseCall, type IncomingCall } from '@shared/incoming-call'
-import { parseAgentPeople, parseAgentUsage, parseBotsCap, parseUsageReport, type AgentPeople, type AgentUsage, type AtLimit, type BotsCap, type Period, type UsageReport } from '@shared/usage-limits'
+import { parseAgentPeople, parseAgentUsage, parseBotsCap, parsePersonCap, parseUsageReport, type AgentPeople, type AgentUsage, type AtLimit, type BotsCap, type PersonCap, type Period, type UsageReport } from '@shared/usage-limits'
 import type { CallError } from '@shared/ipc'
 import type { RelayCallError } from '@shared/relay'
 import { parseBackups, type Backups } from '@shared/backups'
@@ -681,6 +681,16 @@ export class HostClient {
   /** `limit` dollars a month, null for none; `at` what happens there. Answers the agent's view. */
   async setAgentLimit(agent: string, limit: number | null, at: AtLimit): Promise<AgentUsage> {
     return parseAgentUsage(await this.call('setAgentLimit', { agent, limit, at }, 60_000))
+  }
+
+  /** One person's monthly limit over all their agents; budget null for none. An older host answers "unknown method". */
+  async personLimit(personId: string): Promise<PersonCap> {
+    return parsePersonCap(await this.call('personLimit', { personId }, 60_000))
+  }
+
+  /** `budget` dollars a month, null for no limit. Answers the person's limit. */
+  async setPersonLimit(personId: string, budget: number | null): Promise<PersonCap> {
+    return parsePersonCap(await this.call('setPersonLimit', { personId, budget }, 60_000))
   }
 
   async agentPeople(agent: string): Promise<AgentPeople> {

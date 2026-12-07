@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { levelName, signedInLine } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
+import { personCapLine } from '@shared/usage-limits'
 import { DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
@@ -13,6 +14,7 @@ import { peopleFor } from '../../store/people-store'
 import { AgentFace } from './AgentFace'
 import { ChoiceSheet, type Choice } from './ChoiceSheet'
 import { InkButton, TextButton } from './Ink'
+import { LimitRow, PersonLimitPage } from './PersonLimitPage'
 import { SharePanel } from './SharePanel'
 import './people.css'
 
@@ -37,12 +39,15 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
   const person = people.people.find((p) => p.personId === opened.personId) ?? opened
   const [removing, setRemoving] = useState(false)
   const [choosing, setChoosing] = useState<{ title: string; choices: Choice[] } | null>(null)
-  const [view, setView] = useState<'person' | 'share' | 'activity'>('person')
+  const [view, setView] = useState<'person' | 'share' | 'activity' | 'limit'>('person')
+  useEffect(() => void people.loadLimit(opened.personId), [people, opened.personId])
+  const cap = people.limits[opened.personId] ?? null
   const agentName = (id: string) => store.roster.find((b) => b.hqAgent === id)?.name ?? id
 
   if (view === 'share' && userId) {
     return <SharePanel store={store} userId={userId} name={person.name} email={email} firstShare={Object.keys(person.agents).length === 0} onDone={() => { setView('person'); void people.load() }} />
   }
+  if (view === 'limit' && cap) return <PersonLimitPage store={store} personId={person.personId} name={person.name} cap={cap} onBack={() => setView('person')} />
   if (view === 'activity') return <ActivityBody store={store} personId={person.personId} onBack={() => setView('person')} />
 
   const removedHere = people.removed?.personId === person.personId
@@ -91,6 +96,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
                 </button>
               ))}
             </VStack>
+            {cap ? <VStack gap={2}><LimitRow value={personCapLine(cap)} onOpen={() => setView('limit')} /></VStack> : null}
           </>
         )}
         {people.error ? <Text size="footnote" tone="danger">{people.error}</Text> : null}
