@@ -212,18 +212,21 @@ failed=()
 # once it is non-blank after 8 polls.
 shoot() { # name args appearance
   local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" prev="$out/.prev.png" attempt waited
+  local t0=$SECONDS t1 polls=0
   for attempt in 1 2 3; do
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
+    t1=$SECONDS
     sleep 1.5
     rm -f "$prev"
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+      polls=$((polls + 1))
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
       if [ -f "$file" ] && ! is_blank "$file"; then
-        if [ -f "$prev" ] && cmp -s "$file" "$prev"; then rm -f "$prev"; return 0; fi
-        if [ "$waited" -ge 8 ]; then rm -f "$prev"; return 0; fi
+        if [ -f "$prev" ] && cmp -s "$file" "$prev"; then rm -f "$prev"; echo "shot $name $appearance: at ${SECONDS}s, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls, attempt $attempt"; return 0; fi
+        if [ "$waited" -ge 8 ]; then rm -f "$prev"; echo "shot $name $appearance: unsettled, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"; return 0; fi
         cp "$file" "$prev"
       else
         rm -f "$prev"
