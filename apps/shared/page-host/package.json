@@ -1,0 +1,10 @@
+{
+  "name": "kith-page-host",
+  "private": true,
+  "description": "Pins the third-party browser files the page host serves to both apps (vendor/mermaid.min.js, marked.min.js, highlight.min.js, each a copy of the package's dist file; CI checks they match) and lists their licenses for scripts/notices.",
+  "dependencies": {
+    "@highlightjs/cdn-assets": "11.12.0",
+    "marked": "18.4.0",
+    "mermaid": "11.17.2"
+  }
+}

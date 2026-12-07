@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Release Train: States</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: "default" });</script>
+<style>
+/* Made-up fixture: a whole document that brings mermaid from a CDN and starts it itself.
+   Light-only palette, no viewport meta. */
+body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; background: #ffffff; color: #222; margin: 0; }
+main { max-width: 820px; margin: 0 auto; padding: 32px 24px; }
+h1 { font-size: 28px; margin: 0 0 6px; }
+.sub { color: #666; margin: 0 0 28px; }
+.mermaid { background: #fafafa; border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Release train: states</h1>
+<p class="sub">How a build moves from merge to the store. Made up for a test.</p>
+
+<div class="mermaid">
+stateDiagram-v2
+  [*] --> Merged
+  Merged --> Building
+  Building --> Failed: tests red
+  Building --> Staged: tests green
+  Staged --> Beta: 24 h soak
+  Beta --> Released: no crash spike
+  Beta --> RolledBack: crash spike
+  Failed --> [*]
+  RolledBack --> [*]
+  Released --> [*]
+</div>
+
+<p>Each state is one row in the release table. A rollback keeps the build for a week, then deletes it.</p>
+</main>
+</body>
+</html>
