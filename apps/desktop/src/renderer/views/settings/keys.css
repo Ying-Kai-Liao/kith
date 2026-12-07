@@ -51,3 +51,8 @@
     grid-template-columns: 1fr;
   }
 }
+.keys-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

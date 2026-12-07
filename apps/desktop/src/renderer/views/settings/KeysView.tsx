@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fromOnePassword, keyRows, onePasswordLine } from '@shared/keys-rows'
+import { fromOnePassword, keychainKeys, keychainLine, keyRows, onePasswordLine } from '@shared/keys-rows'
 import { Button, CardSection, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
@@ -9,9 +9,15 @@ import type { BotStore } from '../../store/bot-store'
 import { KeysStore } from '../../store/keys-store'
 import { pluginsFor } from '../marketplace/plugins'
 import { ServiceLogo } from '../marketplace/pieces'
+import { KeychainPane } from './KeychainPane'
 import { KeysDetail } from './KeysDetail'
+import { OnePasswordPane } from './OnePasswordPane'
 import { errorText } from './parts'
 import './keys.css'
+
+/** The password managers' rows; the others are `service:` and `connector:` ids. */
+const KEYCHAIN = 'manager:keychain'
+const ONE_PASSWORD = 'manager:onepassword'
 
 // One store per computer, so reopening Settings shows the last answer while it reads again.
 const stores = new WeakMap<BotStore, KeysStore>()
@@ -64,7 +70,8 @@ export function KeysView() {
     return <CardSection>{store.error ? <Text tone="secondary">{store.error}</Text> : <Spinner size={14} />}</CardSection>
   }
   const onePassword = onePasswordLine(store.onePassword, fromOnePassword(store.connectors))
-  const current = rows.some((r) => r.id === selected) ? selected : null
+  const keychainCount = store.error && store.keys.length === 0 && store.connectors.length === 0 ? null : keychainKeys(store.keys, store.connectors).length
+  const current = rows.some((r) => r.id === selected) || selected === KEYCHAIN || selected === ONE_PASSWORD ? selected : null
 
   return (
     <div className="keys-split">
@@ -91,20 +98,29 @@ export function KeysView() {
             </div>
           ))}
         </CardSection>
-        <CardSection title="Password managers" footer="Connect 1Password in Marketplace › Credentials.">
-          <div className="keys-row">
-            <span className="keys-row-open static">
-              <span className="keys-row-icon"><Icon name="lock.shield" size={18} /></span>
-              <span className="keys-row-text">
-                <Text tone="text">Password managers</Text>
-                <Text size="caption" tone="secondary" truncate>{onePassword || 'Not connected'}</Text>
-              </span>
-            </span>
-          </div>
+        <CardSection title="Password managers" footer="Every key is kept in one of these. Agents use keys without seeing them.">
+          {[
+            { id: KEYCHAIN, icon: 'key', title: 'Keychain', subtitle: keychainLine(keychainCount) },
+            { id: ONE_PASSWORD, icon: 'lock.shield', title: '1Password', subtitle: onePassword },
+          ].map((m) => (
+            <div key={m.id} className={`keys-row${current === m.id ? ' selected' : ''}`}>
+              <button className="keys-row-open" onClick={() => setSelected(m.id)} aria-pressed={current === m.id}>
+                <span className="keys-row-icon"><Icon name={m.icon} size={18} /></span>
+                <span className="keys-row-text">
+                  <Text tone="text">{m.title}</Text>
+                  {m.subtitle ? <Text size="caption" tone="secondary" truncate>{m.subtitle}</Text> : null}
+                </span>
+                <Icon name="chevron.right" size={10} />
+              </button>
+            </div>
+          ))}
         </CardSection>
       </div>
       <div className="keys-pane">
-        {current ? <KeysDetail key={current} store={store} selected={current} display={display} botFor={botFor} /> : <Text tone="secondary">Select a key to see who has it.</Text>}
+        {current === KEYCHAIN ? <KeychainPane store={store} onSelect={setSelected} />
+          : current === ONE_PASSWORD ? <OnePasswordPane store={store} client={() => host.ready()} onSelect={setSelected} />
+          : current ? <KeysDetail key={current} store={store} selected={current} display={display} botFor={botFor} />
+          : <Text tone="secondary">Select a row to see more.</Text>}
       </div>
     </div>
   )
