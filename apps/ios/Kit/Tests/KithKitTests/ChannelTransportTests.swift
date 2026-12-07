@@ -227,7 +227,11 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    // The default 1.5 s direct budget is a wall clock: on a starved simulator (49 s for this test in CI) it ran out before
+    // the handshake finished, the attempt fell through to the relay and the state was `.failed`, not `.unauthorized`.
+    // It is a safety net here, so only the host's wrong key (not the clock) can end the direct attempt.
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial,
+                             directBudget: .seconds(3600), watchesNetwork: false)
     // Waits on the state stream, not a wall-clock deadline: a starved simulator can only make it slower.
     let states = t.states()
     await t.start()
