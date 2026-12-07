@@ -143,8 +143,14 @@ jobs:
       # compare with rust-rebuild instead. Anything else (a PR, a push, a main batch) keeps dorny's own base.
       - name: Filter base
         id: base
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
         run: |
+          # The weekly schedule run exists to re-save every heavy job's caches, so it compares with the root commit: every
+          # filter is true and every job runs. The model jobs still run their full rows only when no pass marker is saved.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "base=$(git rev-list --max-parents=0 HEAD | tail -1)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if git rev-parse --verify -q origin/rust-rebuild >/dev/null; then
             rr=$(git merge-base origin/rust-rebuild HEAD || true)
             mn=$(git merge-base origin/main HEAD || true)
