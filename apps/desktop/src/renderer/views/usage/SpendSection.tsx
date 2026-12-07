@@ -13,7 +13,7 @@ import { ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { useModel } from '../../lib/observable'
 import type { BotStore } from '../../store/bot-store'
-import { cached, remember } from './usage-cache'
+import { begin, cached, remember } from './usage-cache'
 import './spend.css'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -53,8 +53,9 @@ export function SpendSection({ store, title }: { store: BotStore; title: string 
     let live = true
     void (async () => {
       try {
+        const ticket = begin(store, `report:${period}`)
         const r = await (await store.ready()).usageReport(period)
-        remember(store, `report:${period}`, r)
+        remember(store, `report:${period}`, r, ticket)
         if (live) { setReport({ store, period, report: r }); setError(null) }
       } catch (e) {
         if (!live) return
@@ -140,8 +141,9 @@ function AgentSpendSheet({ store, agent, changed }: { store: BotStore; agent: st
     let live = true
     void (async () => {
       try {
+        const ticket = begin(store, `agent:${agent}`)
         const v = await (await store.ready()).agentUsage(agent, 'month')
-        remember(store, `agent:${agent}`, v)
+        remember(store, `agent:${agent}`, v, ticket)
         if (live) setView({ store, agent, view: v })
       } catch (e) {
         if (live) setError(message(e))
