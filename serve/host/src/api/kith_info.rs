@@ -30,7 +30,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             Agent::Kith(name) => {
                 let got = hq::info(&name, b["refresh"] == true).await;
                 match got.info {
-                    Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at}),
+                    Ok(mut info) => {
+                        crate::followups::annotate(&hub.store, &name, &mut info, now_ms_i64());
+                        json!({"info": info, "fetchedAt": got.fetched_at})
+                    }
                     Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
                 }
             }
@@ -99,6 +102,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 _ => bail!("op must be pause, resume, run or remove"),
             };
             let got = hq::schedule(&name, id, op).await?;
+            // A removed follow-up ends its host row too, as the owner's doing (the job was dropped first).
+            if op == "rm" {
+                crate::followups::cancelled_by_owner(&hub.store, &name, id, now_ms_i64());
+            }
             match got.info {
                 Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at}),
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
@@ -180,7 +187,26 @@ async fn all_schedules(hub: &Hub, fresh: bool) -> Result<Value> {
         (bot_id, name, got.info, got.fetched_at)
     }))
     .await;
-    Ok(merge_schedules(reads))
+    // The host's follow-up rows join the jobs they set; the ones that ended today are listed beside, with their agent.
+    let mut ended = Vec::new();
+    let reads: Vec<Read> = reads
+        .into_iter()
+        .map(|(bot_id, name, info, at)| {
+            let info = info.map(|mut info| {
+                crate::followups::annotate(&hub.store, &name, &mut info, now_ms_i64());
+                for mut f in info["followUpsEnded"].as_array().cloned().unwrap_or_default() {
+                    f["agent"] = json!(name);
+                    f["botId"] = json!(bot_id);
+                    ended.push(f);
+                }
+                info
+            });
+            (bot_id, name, info, at)
+        })
+        .collect();
+    let mut merged = merge_schedules(reads);
+    merged["followUpsEnded"] = json!(ended);
+    Ok(merged)
 }
 
 type Read = (String, String, Result<Value, String>, u64);
@@ -213,6 +239,10 @@ fn merge_schedules(reads: Vec<Read>) -> Value {
     jobs.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     let jobs: Vec<Value> = jobs.into_iter().map(|j| j.2).collect();
     json!({"schedules": jobs, "errors": errors, "fetchedAt": oldest.unwrap_or_else(now_ms)})
+}
+
+fn now_ms_i64() -> i64 {
+    crate::store::now_ms()
 }
 
 fn now_ms() -> u64 {

@@ -26,6 +26,13 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let built = build(&b, now_ms())?;
             check_gate(&hub.routines.detached.gate(), built.core_only)?;
             let (saved, got) = hq::schedule_add(&name, &built.args, built.id.as_deref()).await?;
+            // The owner made this job: a run of it that sets a follow-up counts as the owner's ask, while its task is still this one.
+            if let (Ok(info), Some(id)) = (&got.info, &saved) {
+                let task = info["schedules"].as_array().and_then(|js| js.iter().find(|j| j["id"] == id.as_str()));
+                if let Some(task) = task.and_then(|j| j["task"].as_str()) {
+                    hub.store.routine_mark_put(&name, id, &crate::followups::task_hash(task), now_ms())?;
+                }
+            }
             match got.info {
                 Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at, "id": saved}),
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at, "id": saved}),

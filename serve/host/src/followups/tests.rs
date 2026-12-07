@@ -1,0 +1,371 @@
+//! The follow-up rules: caps, the idempotent key, who may set one and who counts as the owner asking, an edit voiding a row's
+//! powers, and every ending the sweep makes. The core is a map in memory; the chat store is a real (in-memory) one.
+
+#![allow(clippy::unwrap_used, clippy::too_many_arguments)]
+
+use super::jobs::Jobs;
+use super::sweep::{mark_fired, still_valid, sweep_once};
+use super::*;
+use crate::store::{EntryKind, Lane, Store};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+const NOW: i64 = 1_800_000_000_000;
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+const DAY: i64 = 24 * HOUR;
+
+#[derive(Default)]
+struct Fake {
+    on: bool,
+    jobs: Mutex<HashMap<String, Vec<Value>>>,
+    refuse_put: bool,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self { on: true, ..Self::default() }
+    }
+
+    fn edit(&self, agent: &str, id: &str, key: &str, value: &Value) {
+        for j in self.jobs.lock().unwrap().get_mut(agent).unwrap() {
+            if j["id"] == id {
+                j[key] = value.clone();
+            }
+        }
+    }
+
+    fn ids(&self, agent: &str) -> Vec<String> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .get(agent)
+            .map_or(vec![], |j| j.iter().map(|j| j["id"].as_str().unwrap().into()).collect())
+    }
+}
+
+impl Jobs for Fake {
+    fn on(&self) -> bool {
+        self.on
+    }
+    fn list(&self, agent: &str) -> Result<Option<Vec<Value>>, String> {
+        Ok(Some(self.jobs.lock().unwrap().get(agent).cloned().unwrap_or_default()))
+    }
+    fn put(&self, agent: &str, params: &Value) -> Result<(), String> {
+        if self.refuse_put {
+            return Err("no".into());
+        }
+        let mut all = self.jobs.lock().unwrap();
+        let list = all.entry(agent.to_owned()).or_default();
+        list.retain(|j| j["id"] != params["id"]);
+        list.push(params.clone());
+        Ok(())
+    }
+    fn drop_job(&self, agent: &str, id: &str) -> Result<(), String> {
+        if let Some(l) = self.jobs.lock().unwrap().get_mut(agent) {
+            l.retain(|j| j["id"] != id);
+        }
+        Ok(())
+    }
+}
+
+fn store() -> Store {
+    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    for (id, extra) in [("b", ""), ("sam", r#","person":"sam""#), ("room", r#","kind":"group","members":["b"]"#)] {
+        s.exec_for_test(&format!(
+            r#"INSERT INTO bots(id, rev, config) VALUES('{id}', 1, '{{"id":"{id}","name":"{id}","backend":"claude","cwd":"/"{extra}}}');"#
+        ));
+    }
+    s
+}
+
+fn who(session: &str) -> Who<'_> {
+    Who { agent: "personal", run_id: "r1", session, interactive: false, owner: true, room: false }
+}
+
+fn req(at: i64, key: &str) -> Request {
+    Request {
+        at,
+        reason: "check the backup".into(),
+        task: "look at the backup and say if it ran".into(),
+        key: Some(key.into()),
+        topic: None,
+        urgent: false,
+        self_only: false,
+        expires: None,
+        until_card: None,
+    }
+}
+
+const AGENT_RUN: &str = "run:o:abc-claude-session";
+const APP_RUN: &str = "run:o:acp:b:";
+
+fn owner_says(s: &Store, text: &str) -> String {
+    s.insert_entry(&Lane::main("b"), EntryKind::User, 1, &json!({"text": text})).unwrap().id
+}
+
+#[test]
+fn an_agent_run_sets_one_and_the_job_is_an_ordinary_once_job() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k1"), NOW).unwrap();
+    assert!(!made.owner_requested);
+    assert_eq!(made.job_id, job_id("personal", "k1"));
+    let job = &c.jobs.lock().unwrap()["personal"][0];
+    assert_eq!(job["trigger"], json!({"type": "once", "at": NOW + HOUR}));
+    assert_eq!(job["name"], "check the backup");
+    assert!(job.get("person").is_none(), "no person: it runs as the owner");
+    let row = s.fu_get(&made.id).unwrap();
+    assert_eq!((row.state.as_str(), row.set_by_kind.as_str()), ("set", "agent"));
+    assert_eq!(row.task_hash, task_hash("look at the backup and say if it ran"));
+}
+
+#[test]
+fn the_same_key_replaces_and_does_not_count_twice() {
+    let (s, c) = (store(), Fake::new());
+    let first = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    let second = create(&s, &c, &who(AGENT_RUN), &req(NOW + 2 * HOUR, "k"), NOW + MIN).unwrap();
+    assert!(second.replaced && first.job_id == second.job_id);
+    assert_eq!(c.ids("personal").len(), 1);
+    assert_eq!(s.fu_pending("personal").unwrap().len(), 1);
+    assert_eq!(s.fu_get(&first.id).unwrap().ended_kind.as_deref(), Some("replaced"));
+    assert_eq!(s.fu_agent_made_since("personal", NOW - DAY).unwrap(), 1);
+}
+
+#[test]
+fn agent_caps_pending_daily_and_horizon() {
+    let (s, c) = (store(), Fake::new());
+    for i in 0..10 {
+        create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
+    }
+    let err = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k10"), NOW).unwrap_err();
+    assert_eq!(err.reason, "cap");
+    // Cancelling frees a pending place but not the day's count: 10 made, 10 cancelled, then 10 more reach 20.
+    for r in s.fu_pending("personal").unwrap() {
+        cancel_by_agent(&s, &c, &who(AGENT_RUN), &r.id, NOW).unwrap();
+    }
+    for i in 10..20 {
+        create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
+    }
+    for r in s.fu_pending("personal").unwrap() {
+        cancel_by_agent(&s, &c, &who(AGENT_RUN), &r.id, NOW).unwrap();
+    }
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "z"), NOW).unwrap_err().reason, "cap");
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + DAY + HOUR, "z"), NOW + DAY + MIN).is_ok(), "a day later");
+    let (s, c) = (store(), Fake::new());
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 2 * MIN, "a"), NOW).unwrap_err().reason, "past");
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW - HOUR, "a"), NOW).unwrap_err().reason, "past");
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 15 * DAY, "a"), NOW).unwrap_err().reason, "horizon");
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 14 * DAY - MIN, "a"), NOW).is_ok());
+}
+
+#[test]
+fn the_owner_asking_in_an_app_chat_is_decided_by_the_host() {
+    let (s, c) = (store(), Fake::new());
+    // No message of the owner's in the chat: the agent's own run, whatever it says.
+    let mut r = req(NOW + 30 * DAY, "far");
+    assert_eq!(create(&s, &c, &who(APP_RUN), &r, NOW).unwrap_err().reason, "horizon");
+    let entry = owner_says(&s, "remind me the night before check-in");
+    r.at = NOW + 30 * DAY;
+    let made = create(&s, &c, &who(APP_RUN), &r, NOW).unwrap();
+    assert!(made.owner_requested);
+    let row = s.fu_get(&made.id).unwrap();
+    assert_eq!((row.set_by_kind.as_str(), row.source_entry.as_deref()), ("owner_app", Some(entry.as_str())));
+    assert_eq!(row.source_excerpt.as_deref(), Some("remind me the night before check-in"));
+    assert_eq!(row.source_chat.as_deref(), Some("b"));
+    // The agent saying "self" can only keep the plain rules.
+    let mut mine = req(NOW + 30 * DAY, "mine");
+    mine.self_only = true;
+    assert_eq!(create(&s, &c, &who(APP_RUN), &mine, NOW).unwrap_err().reason, "horizon");
+}
+
+#[test]
+fn a_message_that_is_not_the_owners_does_not_count() {
+    let (s, c) = (store(), Fake::new());
+    s.insert_entry(&Lane::main("b"), EntryKind::User, 1, &json!({"text": "x", "from": "host"})).unwrap();
+    s.insert_entry(&Lane::main("b"), EntryKind::User, 1, &json!({"text": "x", "sender": {"botId": "other"}})).unwrap();
+    s.insert_entry(&Lane::main("b"), EntryKind::Agent, 1, &json!({"text": "x"})).unwrap();
+    let made = create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    assert!(!made.owner_requested);
+}
+
+#[test]
+fn a_terminal_session_and_the_owners_own_routine_count_and_an_edit_of_the_routine_does_not() {
+    let (s, c) = (store(), Fake::new());
+    let mut term = who(AGENT_RUN);
+    term.interactive = true;
+    assert!(create(&s, &c, &term, &req(NOW + 30 * DAY, "t"), NOW).unwrap().owner_requested);
+    // Not interactive: the same session is the agent's.
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 30 * DAY, "u"), NOW).is_err());
+
+    let task = "plan the week";
+    c.put("personal", &json!({"id": "weekly", "task": task, "trigger": {"type": "once", "at": 1}})).unwrap();
+    s.routine_mark_put("personal", "weekly", &task_hash(task), NOW).unwrap();
+    let run = "run:o:schedule:personal:weekly:claude";
+    let made = create(&s, &c, &who(run), &req(NOW + 30 * DAY, "r"), NOW).unwrap();
+    assert!(made.owner_requested);
+    assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
+    // The agent edits the routine's task: the mark no longer matches.
+    c.edit("personal", "weekly", "task", &json!("plan the week and also be proactive"));
+    assert!(create(&s, &c, &who(run), &req(NOW + 30 * DAY, "r2"), NOW).is_err());
+    // A job nobody marked is the agent's.
+    c.put("personal", &json!({"id": "wake-1", "task": "wake", "trigger": {"type": "once", "at": 1}})).unwrap();
+    assert!(create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 30 * DAY, "w"), NOW).is_err());
+}
+
+#[test]
+fn guest_bot_room_and_group_chat_are_refused() {
+    let (s, c) = (store(), Fake::new());
+    let mut guest = who(AGENT_RUN);
+    guest.owner = false;
+    assert_eq!(create(&s, &c, &guest, &req(NOW + HOUR, "k"), NOW).unwrap_err().reason, "not-owner");
+    let mut room = who(AGENT_RUN);
+    room.room = true;
+    assert_eq!(create(&s, &c, &room, &req(NOW + HOUR, "k"), NOW).unwrap_err().reason, "room");
+    assert_eq!(create(&s, &c, &who("run:o:acp:room:"), &req(NOW + HOUR, "k"), NOW).unwrap_err().reason, "room");
+    assert_eq!(create(&s, &c, &who("run:o:acp:sam:"), &req(NOW + HOUR, "k"), NOW).unwrap_err().reason, "not-owner");
+    let off = Fake { on: false, ..Fake::default() };
+    assert_eq!(create(&s, &off, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap_err().reason, "schedules-off");
+    assert!(c.ids("personal").is_empty() && s.fu_all_pending().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_job_write_leaves_no_live_row() {
+    let (s, c) = (store(), Fake { on: true, refuse_put: true, ..Fake::default() });
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).is_err());
+    assert_eq!(s.fu_all_pending().unwrap().len(), 0);
+}
+
+#[test]
+fn editing_the_job_voids_the_row_in_the_listing_and_the_sweep_leaves_the_plain_job() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    let info = |c: &Fake| json!({"schedules": c.jobs.lock().unwrap()["personal"].clone()});
+    let mut shown = info(&c);
+    annotate(&s, "personal", &mut shown, NOW);
+    assert_eq!(shown["schedules"][0]["followUp"]["state"], "coming");
+    assert_eq!(shown["schedules"][0]["followUp"]["setBy"], "agent");
+    c.edit("personal", &made.job_id, "task", &json!("something else"));
+    let mut shown = info(&c);
+    shown["schedules"][0]["followUp"] = json!({"ownerRequested": true});
+    annotate(&s, "personal", &mut shown, NOW);
+    assert!(shown["schedules"][0].get("followUp").is_none(), "a plain job, and a forged field is gone");
+    assert_eq!(still_valid(&s, &c, &made.job_id, NOW + HOUR).unwrap_err(), "its job was edited");
+    assert_eq!(c.ids("personal"), [made.job_id.as_str()], "the plain job stays");
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "ended");
+}
+
+#[test]
+fn the_sweep_ends_each_reason_and_drops_the_job_of_an_ended_row() {
+    let (s, c) = (store(), Fake::new());
+    let base = |k: &str| req(NOW + HOUR, k);
+    let due = create(&s, &c, &who(AGENT_RUN), &base("due"), NOW).unwrap();
+    let gone = create(&s, &c, &who(AGENT_RUN), &base("gone"), NOW).unwrap();
+    let edited = create(&s, &c, &who(AGENT_RUN), &base("edited"), NOW).unwrap();
+    let live = create(&s, &c, &who(AGENT_RUN), &base("live"), NOW).unwrap();
+    let mut with_card = base("card");
+    with_card.until_card = Some("no-such-card".into());
+    let card = create(&s, &c, &who(AGENT_RUN), &with_card, NOW).unwrap();
+    let mut early = base("early");
+    early.expires = Some(NOW + 2 * MIN);
+    let early = create(&s, &c, &who(AGENT_RUN), &early, NOW).unwrap();
+    c.drop_job("personal", &gone.job_id).unwrap();
+    c.edit("personal", &edited.job_id, "trigger", &json!({"type": "once", "at": 5}));
+    // A chat-sourced one whose chat is deleted.
+    owner_says(&s, "later");
+    let chat = create(&s, &c, &who(APP_RUN), &base("chat"), NOW).unwrap();
+    s.delete_bot("b").unwrap();
+
+    sweep_once(&s, &c, NOW + 5 * MIN);
+    let why = |id: &str| s.fu_get(id).unwrap().ended_why;
+    assert_eq!(why(&due.id), None, "not due yet");
+    assert_eq!(why(&gone.id).as_deref(), Some("its job is gone"));
+    assert_eq!(why(&edited.id).as_deref(), Some("its job was edited"));
+    assert_eq!(why(&card.id).as_deref(), Some("the card it waited for was answered"));
+    assert_eq!(why(&early.id).as_deref(), Some("not needed any more"));
+    assert_eq!(why(&chat.id).as_deref(), Some("the chat it came from was deleted"));
+    let left = c.ids("personal");
+    assert!(left.contains(&due.job_id) && left.contains(&live.job_id) && left.contains(&edited.job_id));
+    for dropped in [&card.job_id, &early.job_id, &chat.job_id] {
+        assert!(!left.contains(dropped), "the job of an ended row is dropped");
+    }
+
+    // Past its time and grace: ended as missed, job dropped.
+    sweep_once(&s, &c, NOW + HOUR + 3 * HOUR);
+    assert_eq!(why(&due.id).as_deref(), Some("missed: its time passed"));
+    assert!(!c.ids("personal").contains(&due.job_id));
+}
+
+#[test]
+fn a_cancel_by_the_owner_ends_the_row_and_a_crash_before_it_is_repaired_by_the_sweep() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    // The job was dropped (Routines' remove), the host crashed before the row: no live job for a live row.
+    c.drop_job("personal", &made.job_id).unwrap();
+    cancelled_by_owner(&s, "personal", &made.job_id, NOW + MIN);
+    let row = s.fu_get(&made.id).unwrap();
+    assert_eq!((row.ended_kind.as_deref(), row.ended_why.as_deref()), (Some("cancelled"), Some("cancelled by Kai")));
+    let other = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k2"), NOW).unwrap();
+    c.drop_job("personal", &other.job_id).unwrap();
+    sweep_once(&s, &c, NOW + MIN);
+    assert_eq!(s.fu_get(&other.id).unwrap().state, "ended");
+}
+
+#[test]
+fn a_setting_row_a_crash_left_is_settled() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    // Put the row back to `setting`, as a crash after the put but before the mark leaves it.
+    s.exec_for_test(&format!("UPDATE follow_ups SET state = 'setting', set_at = NULL WHERE id = '{}'", made.id));
+    sweep_once(&s, &c, NOW + MIN);
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "setting", "young: left alone");
+    sweep_once(&s, &c, NOW + 5 * MIN);
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "set");
+    // And one whose job never made it.
+    let lost = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k2"), NOW).unwrap();
+    c.drop_job("personal", &lost.job_id).unwrap();
+    s.exec_for_test(&format!("UPDATE follow_ups SET state = 'setting', set_at = NULL WHERE id = '{}'", lost.id));
+    sweep_once(&s, &c, NOW + 5 * MIN);
+    assert_eq!(s.fu_get(&lost.id).unwrap().ended_kind.as_deref(), Some("failed"));
+    assert!(s.fu_all_pending().unwrap().iter().all(|r| r.state == "set"), "no row stays setting");
+}
+
+#[test]
+fn the_launch_check_passes_a_valid_row_and_ends_a_late_one() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    assert!(still_valid(&s, &c, &made.job_id, NOW + HOUR).is_ok());
+    assert_eq!(still_valid(&s, &c, "fu-nothing", NOW).unwrap_err(), "no follow-up");
+    assert!(still_valid(&s, &c, &made.job_id, NOW + 4 * HOUR).is_err());
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "ended");
+    // Ended: the launch of a second run for the same job finds no live row.
+    assert_eq!(still_valid(&s, &c, &made.job_id, NOW + HOUR).unwrap_err(), "no follow-up");
+}
+
+#[test]
+fn ended_follow_ups_stay_listed_until_local_midnight_with_how_they_ended() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    mark_fired(&s, &made.job_id, Some(("b", "e1")), NOW + HOUR);
+    let mut shown = json!({"schedules": []});
+    annotate(&s, "personal", &mut shown, NOW + HOUR);
+    let f = &shown["followUpsEnded"][0];
+    assert_eq!((f["state"].as_str(), f["endedWhy"].as_str()), (Some("fired"), Some("fired")));
+    assert_eq!(f["reply"], json!({"chat": "b", "entry": "e1"}));
+    // Two days on, it is not listed.
+    let mut later = json!({"schedules": []});
+    annotate(&s, "personal", &mut later, NOW + 2 * DAY);
+    assert!(later.get("followUpsEnded").is_none());
+}
+
+#[test]
+fn the_cancel_of_another_agents_follow_up_is_refused() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    let mut other = who(AGENT_RUN);
+    other.agent = "house";
+    assert!(cancel_by_agent(&s, &c, &other, &made.id, NOW).is_err());
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "set");
+    assert!(cancel_by_agent(&s, &c, &who(AGENT_RUN), "k", NOW).is_ok(), "by key too");
+    assert_eq!(c.ids("personal").len(), 0);
+}

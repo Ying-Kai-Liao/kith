@@ -40,6 +40,7 @@ fn guest(person: &str, session: &str) -> RunIdentity {
         reply: None,
         members: Vec::new(),
         trigger: None,
+        interactive: false,
     }
 }
 

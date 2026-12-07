@@ -27,6 +27,7 @@ mod doors;
 mod engine_run;
 mod environment;
 mod feed;
+mod followups;
 mod health;
 mod hqmem;
 mod hub;
