@@ -39,6 +39,16 @@ impl Session<'_> {
         })
     }
 
+    /// Whether a service is a connector: an MCP server (the host's mirror writes these with `"kind": "mcp"` and a `connector`
+    /// block). A service with no file counts as one too: a non-owner run can't tell it from a connector, so it fails closed.
+    fn connector(&self, svc: &str, agent: &str) -> R<bool> {
+        let Some(f) = self.service_file(svc, Some(agent)) else {
+            return Ok(true);
+        };
+        let spec = super::session::read_spec(&f)?;
+        Ok(get(&spec, "kind").as_str() == Some("mcp") || truthy(get(&spec, "connector")))
+    }
+
     /// `owner_of(auth, profile)`: whose a profile is: its `person`, else the owner's when its service is personal, else no
     /// one's (shared). With no owner named yet "the owner" still owns it, so other people's runs are refused all the same.
     fn owner_of(&self, profile: &str) -> R<Option<String>> {
@@ -71,13 +81,22 @@ impl Session<'_> {
             return Ok((None, format!("{person}'s access was removed"), true));
         }
         let grants = get(self.auth, "grants");
+        // a connector is the person's own account or nothing: never the agent's own row (the owner's account), because a
+        // key-injected server starts without asking the host (guest-own-connectors I2)
+        let own_only = !is_owner(self.auth, &person) && self.connector(svc, agent)?;
         let pick = |v: &Value| -> Option<Value> { truthy(v).then(|| v.clone()) };
         let mut found = if person.is_empty() {
             None
         } else {
             pick(get(get(grants, &format!("{agent}@{person}")), svc))
         }
-        .or_else(|| pick(get(get(grants, agent), svc)));
+        .or_else(|| {
+            if own_only {
+                None
+            } else {
+                pick(get(get(grants, agent), svc))
+            }
+        });
         // several (the channels' bots): the first, unless the caller picks one (KITH_AUTH_PROFILE)
         if let Some(Value::Array(list)) = &found {
             let want = self.env.get("KITH_AUTH_PROFILE").filter(|p| !p.is_empty());
@@ -90,12 +109,32 @@ impl Session<'_> {
             .filter(truthy)
             .map(|p| p.as_str().map_or_else(|| p.to_string(), str::to_owned))
         else {
+            if own_only {
+                return Ok((
+                    None,
+                    format!("{person} has no account of their own for {svc} on {agent}"),
+                    true,
+                ));
+            }
             return Ok((
                 None,
                 format!("{agent} has no grant for {svc} (kith-auth grant {agent} {svc} <profile>)"),
                 false,
             ));
         };
+        if own_only {
+            // the profile must be this person's own (their id now or an old one); shared ("*"), lent and unowned are not
+            let mine = get(get(get(self.auth, "profiles"), &profile), "person")
+                .as_str()
+                .is_some_and(|p| canonical(self.auth, p) == canonical(self.auth, &person));
+            if !mine {
+                return Ok((
+                    None,
+                    format!("{profile} is not {person}'s own account for {svc}"),
+                    true,
+                ));
+            }
+        }
         let belongs = self.owner_of(&profile)?;
         let lent = arr(get(get(get(self.auth, "profiles"), &profile), "with"));
         // owner runs: never refused

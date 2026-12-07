@@ -95,9 +95,18 @@ async fn a_guest_run_without_an_owner_made_row_is_refused_though_the_agent_holds
     // With the owner's row for them it goes on.
     let grants = json!({"scout": {"linear": "linear/host"}, "scout@sam": {"linear": "linear/host"}});
     // The same rig: the tables are read afresh on every call.
-    p.set(&tables(&grants, &people()));
+    let mut t = tables(&grants, &people());
+    // The row's account is the guest's own (guest-own-connectors G1): a profile that is not theirs is refused.
+    p.set(&t);
+    let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": "sam"})).await;
+    assert!(said.contains("not sam's own"), "{said}");
+    t["profiles"] = json!({"linear/host": {"person": "sam"}});
+    p.set(&t);
     let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout", "person": "sam"})).await;
     assert_eq!(said, "unknown connector");
+    // And the owner's run never takes a profile that is a guest's.
+    let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout"})).await;
+    assert!(said.contains("not the owner's"), "{said}");
 }
 
 #[tokio::test]

@@ -193,7 +193,7 @@ fn someone_else_s_profile_is_left_out_with_why() {
     assert_eq!(
         made.notes,
         [
-            "kith: echo: svca left out this run: p1 is kai's and this run is for sam (kith-auth grant echo@sam svca <their profile>)"
+            "kith: echo: svca left out this run: sam has no account of their own for svca on echo"
         ]
     );
 }
@@ -414,6 +414,7 @@ fn a_cut_person_s_grant_is_left_out_and_an_undo_brings_it_back() {
     let (h, mut env) = home("cut");
     let mut t = tables();
     t["grants"]["echo@sam"] = json!({"svca": "p1"});
+    t["profiles"]["p1"]["person"] = json!("sam");
     t["people"]["sam"]["revoked"] = json!(true);
     h.tables(&t);
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
@@ -429,4 +430,76 @@ fn a_cut_person_s_grant_is_left_out_and_an_undo_brings_it_back() {
     h.tables(&t);
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
     assert!(made.config["mcpServers"]["svca"].is_object());
+}
+
+/// A guest's run (sam) of `echo` on the home of `home()`, with `t` as the tables.
+fn guest_config(name: &str, t: &Value) -> (Value, Vec<String>) {
+    let (h, mut env) = home(name);
+    h.tables(t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
+    (made.config, made.notes)
+}
+
+#[test]
+fn a_guest_never_falls_back_to_the_agent_s_own_connector_row() {
+    // guest-own-connectors I2 / G1: the owner's row holds p1 and sam has none
+    let (config, notes) = guest_config("fence-a", &tables());
+    assert_eq!(config, json!({"mcpServers": {}}));
+    assert_eq!(
+        notes,
+        ["kith: echo: svca left out this run: sam has no account of their own for svca on echo"]
+    );
+}
+
+#[test]
+fn a_guest_row_naming_someone_else_s_or_a_shared_profile_is_refused() {
+    // the owner's, another guest's, a shared and a lent profile, and one with no person at all
+    for (person, with) in [
+        (json!("kai"), json!([])),
+        (json!("pat"), json!([])),
+        (json!("*"), json!([])),
+        (json!("kai"), json!(["sam"])),
+        (Value::Null, json!([])),
+    ] {
+        let mut t = tables();
+        t["profiles"]["p1"] = json!({"TOKEN": "env:SVC_TOKEN", "person": person, "with": with});
+        t["grants"]["echo@sam"] = json!({"svca": "p1"});
+        let (config, notes) = guest_config("fence-c", &t);
+        assert_eq!(config, json!({"mcpServers": {}}), "{person} {with}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("left out this run"), "{notes:?}");
+    }
+}
+
+#[test]
+fn a_guest_s_own_profile_under_an_old_id_is_their_own() {
+    // the profile's person is the first id, the run's person the one now
+    let mut t = tables();
+    t["people"]["sam"] = json!({"name": "Sam", "was": ["sammy"]});
+    t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sammy"});
+    t["grants"]["echo@sam"] = json!({"svca": "p2"});
+    let (config, notes) = guest_config("fence-b", &t);
+    assert!(config["mcpServers"]["svca"].is_object(), "{config} {notes:?}");
+}
+
+#[test]
+fn a_service_that_is_no_connector_keeps_the_fallback_for_a_guest() {
+    // a key or a login a guest's run uses through the agent (a cli service) is not fenced
+    let (h, mut env) = home("fence-cli");
+    h.service("svcb", &json!({"kind": "cli", "secrets": ["TOKEN"]}));
+    let mut t = tables();
+    t["grants"]["echo"]["svcb"] = json!("p1");
+    h.tables(&t);
+    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let mut c = h.ctx();
+    c.person = Some("sam".to_owned());
+    let tbl = super::authority::Authority::open(&c).unwrap().tables().unwrap();
+    let s = super::session::Session::new(&c, &tbl, env);
+    assert_eq!(s.granted("echo", "svcb", None).unwrap().0.as_deref(), Some("p1"));
+    // a connector, and a service with no file, are
+    assert!(s.granted("echo", "svca", None).unwrap().2);
+    assert!(s.granted("echo", "nofile", None).unwrap().2);
 }

@@ -645,6 +645,16 @@ def owner_of(auth, profile):
     return (owner(auth) or 'the owner') if personal(profile.split('/', 1)[0]) else None
 
 
+def is_connector(svc, agent):
+    """Whether a service is a connector: an MCP server (the host's mirror writes "kind": "mcp" and a "connector" block).
+    A service with no file counts as one too, so a non-owner run fails closed."""
+    f = service_file(svc, agent)
+    if not f:
+        return True
+    spec = json.loads(f.read_text())
+    return spec.get('kind') == 'mcp' or bool(spec.get('connector'))
+
+
 def granted(auth, agent, svc, person=None):
     """(profile, why not, refused): the person's own grant (<agent>@<person>) first, then the agent's. A profile that belongs
     to someone else is never handed over, so a missing personal grant can't fall back to another person's account."""
@@ -653,13 +663,22 @@ def granted(auth, agent, svc, person=None):
     if run and person and not is_owner(auth, person) and cut_off(auth, person):
         # the person's revoke or suspend, checked in this same read of their grant: nothing of theirs starts (AccountGrants R-rev)
         return None, f"{person}'s access was removed", True
+    # a connector is the person's own account or nothing: never the agent's own row (the owner's account), because a
+    # key-injected server starts without asking the host (guest-own-connectors I2)
+    own_only = not is_owner(auth, person) and is_connector(svc, agent)
     profile = (auth['grants'].get(f'{agent}@{person}', {}).get(svc) if person else None) \
-        or auth['grants'].get(agent, {}).get(svc)
+        or (None if own_only else auth['grants'].get(agent, {}).get(svc))
     if isinstance(profile, list):   # several (the channels' bots): the first, unless the caller picks one (--profile)
         pick = os.environ.get('KITH_AUTH_PROFILE')
         profile = pick if pick in profile else None if pick else (profile[0] if profile else None)
     if not profile:
+        if own_only:
+            return None, f'{person} has no account of their own for {svc} on {agent}', True
         return None, f'{agent} has no grant for {svc} (kith-auth grant {agent} {svc} <profile>)', False
+    if own_only:   # the profile must be this person's own (their id now or an old one); shared, lent and unowned are not
+        mine = auth['profiles'].get(profile, {}).get('person')
+        if not mine or canonical(auth, mine) != canonical(auth, person):
+            return None, f"{profile} is not {person}'s own account for {svc}", True
     belongs = owner_of(auth, profile)
     lent = auth['profiles'].get(profile, {}).get('with', [])
     if belongs and person and belongs != person and canonical(auth, person) not in lent:   # owner runs: never refused
