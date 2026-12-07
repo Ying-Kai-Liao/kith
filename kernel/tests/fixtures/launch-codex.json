@@ -2,9 +2,6 @@
  "account": null,
  "account_id": "codex",
  "add_dirs": [
-  "<K>",
-  "<T>/kith/state",
-  "<T>/kith/agents",
   "<T>/kith/agents/cx"
  ],
  "agent": "cx",
@@ -22,7 +19,7 @@
   "version": "<h>",
   "via": "terminal"
  },
- "cwd": "<T>/home",
+ "cwd": "<T>/kith/agents/cx",
  "disable_slash_commands": false,
  "effort": null,
  "env": {
@@ -62,6 +59,7 @@
   "KITH_PROJECT": "",
   "KITH_PROVIDER": "codex",
   "KITH_ROOT": "<K>",
+  "KITH_RUN_BOX": "{\"read\":[\"<T>/kith/agents/cx/role\",\"<K>\",\"<T>/kith/state\",\"<T>/kith/agents\",\"<T>/kith/state/store\"],\"deny\":[\"<T>/home/.hermes\",\"<T>/home/.ssh\",\"<T>/home/.codex/auth.json\",\"<T>/home/.config/gh\",\"<T>/home/.aws\",\"<T>/home/.netrc\",\"<T>/home/Library/Keychains\",\"<T>/kith/state/secrets\",\"<T>/kith/state/backups\",\"<T>/kith/state/core\"]}",
   "KITH_SECRETS": "<T>/kith/state/secrets",
   "KITH_STATE": "<T>/kith/state",
   "KITH_STATE_REAL": "<T>/kith/state",

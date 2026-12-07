@@ -175,7 +175,7 @@ struct YouView: View {
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
         .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                    message: "This iPhone forgets the account's computers. Your bots stay on them.") {
+                    message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
             [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
         }
         #if DEBUG

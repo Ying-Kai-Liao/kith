@@ -19,6 +19,8 @@ pub struct FakeCloud {
     pub state: Mutex<Value>,
     pub posts: Mutex<Vec<(String, Value)>>,
     pub refuse_invites: std::sync::atomic::AtomicBool,
+    /// Holds an invite post until released: (told when one arrives, released by the test).
+    pub stall_invites: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     /// What a path answers instead of the defaults below, for GET and POST alike.
     pub answers: Mutex<std::collections::HashMap<String, Value>>,
 }
@@ -165,6 +167,11 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
                     f.posts.lock().unwrap().push((path.clone(), b.clone()));
                     if let Some(v) = f.answers.lock().unwrap().get(&path) {
                         return (StatusCode::OK, axum::Json(v.clone()));
+                    }
+                    let stall = f.stall_invites.lock().unwrap().clone();
+                    if let (true, Some((arrived, release))) = (path == "/v1/host/invites", stall) {
+                        arrived.notify_one();
+                        release.notified().await;
                     }
                     if path == "/v1/host/invites" && f.refuse_invites.load(std::sync::atomic::Ordering::Relaxed) {
                         return (StatusCode::FORBIDDEN, axum::Json(json!({"error": {"code": "forbidden", "message": "no"}})));

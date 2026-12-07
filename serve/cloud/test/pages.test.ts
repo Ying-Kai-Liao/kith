@@ -140,6 +140,26 @@ describe("GET /i/:cid/:iid", () => {
     }
     expect((await get("/nope")).status).toBe(404);
   });
+
+  it("answers a cut-off link with the HTML page, never the JSON error", async () => {
+    for (const p of ["/i/zq8x7r2kw9", "/i/cmp_1/", "/i/cmp_1/inv_1/extra", "/i/cmp<1/inv_1"]) {
+      const res = await get(p);
+      expect(res.status, p).toBe(404);
+      expect(res.headers.get("content-type"), p).toBe("text/html; charset=utf-8");
+      expect(res.headers.get("content-security-policy"), p).toContain("frame-ancestors 'none'");
+      expect(await res.text(), p).toContain("This invite link is incomplete. Ask for a new one.");
+    }
+  });
+});
+
+describe("GET /p/:code for an unknown code", () => {
+  it("says to ask for a new one, with no pronoun", async () => {
+    const res = await get("/p/zz");
+    expect(res.status).toBe(404);
+    const html = await res.text();
+    expect(html).toContain("It may have been reset. Ask for a new one.");
+    expect(html).not.toMatch(/\b(them|they|their|he|she|his|her)\b/i);
+  });
 });
 
 describe("apple-app-site-association", () => {

@@ -82,7 +82,7 @@ public struct DemoAgentSheet: View {
         tab = DemoAgent.tab(screen)
         subpage = DemoAgent.subpage(screen)
         let json: [String: Any] = [
-            "id": DemoAgent.botId, "name": "coder", "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
+            "id": DemoAgent.botId, "name": "Coder", "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
             "pinned": false, "lastAt": Int64(Date().timeIntervalSince1970 * 1000), "avatarColor": "kith:cyan", "backend": "claude",
             "model": "opus", "hqAgent": "coder", "notify": true,
         ]
@@ -90,7 +90,7 @@ public struct DemoAgentSheet: View {
             store.bots[bot.id] = bot
         }
         // builder is what "Ask builder" opens.
-        let builder: [String: Any] = ["id": "builder-hq", "name": "builder", "kind": "agent", "rev": 1, "status": "idle", "unread": 0,
+        let builder: [String: Any] = ["id": "builder-hq", "name": "Builder", "kind": "agent", "rev": 1, "status": "idle", "unread": 0,
                                       "members": [String](), "pinned": false, "lastAt": 0, "avatarColor": "kith:violet",
                                       "backend": "claude", "hqAgent": "builder"]
         if let bot = (try? JSONSerialization.data(withJSONObject: builder)).flatMap({ try? JSONDecoder().decode(Bot.self, from: $0) }) {

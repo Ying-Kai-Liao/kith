@@ -337,8 +337,12 @@ async fn create_invite_makes_the_person_the_grants_and_the_cloud_record() {
     let resolved: Value = serde_json::from_str(&r.auth(&["resolve", "house", "--person", "sam-lee"])).unwrap();
     assert_eq!(
         (resolved["allowed"] == true, resolved["preset"].as_str(), resolved["budget"].as_str()),
-        (true, Some("member"), Some("20"))
+        (true, Some("member"), Some("")),
+        "a grant carries no per-agent budget any more"
     );
+    // The person has one finite limit over all their agents instead.
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam-lee", "--json"])).unwrap();
+    assert_eq!((cap["cap"].as_f64(), cap["off"].as_bool()), (Some(20.0), Some(false)));
     assert!(!r.allowed("sam-lee", "money"));
     // The cloud only gets the hash.
     let posted = r.posts().into_iter().find(|(p, _)| p == "/v1/host/invites").unwrap().1;
@@ -628,7 +632,9 @@ async fn changing_and_revoking_a_persons_access() {
     .await
     .unwrap();
     let house: Value = serde_json::from_str(&r.auth(&["resolve", "house", "--person", "sam"])).unwrap();
-    assert_eq!((house["preset"].as_str(), house["budget"].as_str()), (Some("member"), Some("20")));
+    assert_eq!((house["preset"].as_str(), house["budget"].as_str()), (Some("member"), Some("")));
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
+    assert_eq!(cap["cap"].as_f64(), Some(20.0), "set when the person was made, kept through a role change");
     assert!(r.allowed("sam", "money"));
     assert_eq!(r.hub.store.person("sam").unwrap().projects, ["site"]);
     call(&r, &Caller::Local, "setPersonAccess", json!({"personId": "sam", "agents": {"money": "guest"}}))
@@ -1191,4 +1197,66 @@ fn update_connector_is_the_owners_not_a_members_or_a_bots() {
         assert!(!roles::member_may(m), "{m} is the owner's");
         assert!(!roles::bot_may(m), "{m} is not for bot guests");
     }
+}
+
+#[test]
+fn a_persons_monthly_limit_is_the_owners_not_a_members_or_a_bots() {
+    for m in ["setPersonLimit", "personLimit"] {
+        assert!(!roles::member_may(m), "{m} is the owner's");
+        assert!(!roles::bot_may(m), "{m} is not for bot guests");
+        assert!(!roles::BOT_PENDING_METHODS.contains(&m), "{m} is not for a pending bot");
+        assert!(!roles::UNPROVEN_METHODS.contains(&m), "{m} is not for an unproven device");
+    }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_old_person_with_no_limit_gets_the_default_when_given_another_agent() {
+    let r = Rig::new().await;
+    let (_sam, _) = joined(&r, json!({"house": "guest"})).await;
+    // Make Sam an old person: a per-agent budget on house and no limit over all their agents.
+    r.auth(&["member", "house", "sam", "budget=5"]);
+    let path = r.dir.join("auth.json");
+    let mut auth: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    auth["people"]["sam"].as_object_mut().unwrap().remove("budget");
+    std::fs::write(&path, auth.to_string()).unwrap();
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
+    assert_eq!(cap["cap"], Value::Null);
+    let body = json!({"personId": "sam", "agents": {"house": "guest", "money": "guest"}});
+    call(&r, &Caller::Local, "setPersonAccess", body).await.unwrap();
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
+    assert_eq!(cap["cap"].as_f64(), Some(20.0));
+    assert!(r.allowed("sam", "money"));
+}
+
+/// The failing-step card (steps.rs) sits in the owner's chat: an invitee granted the agent gets neither the entry nor a way
+/// to answer it, and the owner's "Got it" closes it.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_failing_step_card_is_the_owners_alone() {
+    let r = Rig::new().await;
+    let owner_house = r.owner_bot("house");
+    let (sam, _) = joined(&r, json!({"house": "member"})).await;
+    let row = crate::steps::Row {
+        agent: "house".into(),
+        service: "notion".into(),
+        outcome: "failed".into(),
+        tail: "boom".into(),
+    };
+    let data = crate::steps::card(&owner_house, &row, 3);
+    let entry = r
+        .hub
+        .add_entry(&crate::store::Lane::main(&owner_house), crate::store::EntryKind::Permission, 1, &data)
+        .unwrap();
+
+    let sam_view = events(&r, &sam).await;
+    assert!(sam_view.iter().all(|e| e["entry"]["id"] != entry.id.as_str()), "no event carries the card");
+    let e = call(&r, &sam, "history", json!({"botId": owner_house})).await.unwrap_err();
+    assert!(denied(&e), "{e:#}");
+    let e = call(&r, &sam, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap_err();
+    assert!(denied(&e), "{e:#}");
+    assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "pending", "a member's answer closed nothing");
+
+    call(&r, &Caller::Local, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap();
+    assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "answered");
 }

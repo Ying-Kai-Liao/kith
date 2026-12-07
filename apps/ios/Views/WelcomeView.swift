@@ -48,7 +48,7 @@ struct WelcomeView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Palette.text)
                     .multilineTextAlignment(.center)
-                Text("Give each one a name and a project. They work on your computer while you're away.")
+                Text("Give each one a name and a project. They work on your computer while you're away.") // pronoun-ok: about bots, agents or things
                     .font(.subheadline)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)

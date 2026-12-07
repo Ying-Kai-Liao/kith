@@ -35,6 +35,9 @@ struct PersonChatComposer: View {
     var focus: FocusState<Bool>.Binding
     /// The owner's agents to @; empty for the invited person, whose composer has no picker.
     var agents: [PersonChatAgentChoice] = []
+    /// The + menu's one item, "Share an agent with Ben"; nil (the invited person) shows no +.
+    var shareTitle: String?
+    var onShare: () -> Void = {}
     let send: () -> Void
 
     private var suggestions: [PersonChatAgentChoice] { PersonChatMentions.suggestions(for: text, among: agents) }
@@ -63,6 +66,18 @@ struct PersonChatComposer: View {
         .accessibilityLabel(Text("Mention an agent"))
     }
 
+    /// The + menu: sharing an agent with this person.
+    private var plusMenu: some View {
+        Menu {
+            Button(shareTitle ?? "", systemImage: "person.badge.plus", action: onShare)
+        } label: {
+            Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.muted)
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("More"))
+    }
+
     /// The agents the trailing "@arc" could mean, one tap each.
     private var suggestionStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -85,6 +100,7 @@ struct PersonChatComposer: View {
 
     private var box: some View {
         HStack(alignment: .bottom, spacing: 4) {
+            if shareTitle != nil { plusMenu }
             if !agents.isEmpty { mentionMenu }
             TextField(placeholder, text: $text, axis: .vertical)
                 .kithText(.body)

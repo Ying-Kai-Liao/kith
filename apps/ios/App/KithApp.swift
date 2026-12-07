@@ -52,10 +52,13 @@ struct KithApp: App {
                 }
                 .kithSheet(item: Binding(get: { app.addPeople }, set: { if $0 == nil { app.closeAddPeople() } })) { model in
                     // Above RootView like the invite join: a link or a scan can open it from anywhere.
-                    AddPeopleSheet(model: model)
-                        .environment(app)
-                        .environment(app.accounts)
-                        .tint(Palette.accent)
+                    AccountPhotoEnvironment {
+                        AddPeopleSheet(model: model)
+                    }
+                    .environment(app)
+                    .environment(app.accounts)
+                    .environment(app.account)
+                    .tint(Palette.accent)
                 }
                 .kithOverlay(isPresented: Binding(get: { app.linkAdd != nil }, set: { if !$0 { app.closeLinkAdd() } })) { close in
                     // A contact link asks first, on its own over whatever screen was up.
@@ -123,6 +126,8 @@ private struct DebugHooks: ViewModifier {
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
     @State private var personScreen: String?
+    /// The share sheet over Ben's chat (`people-share-sheet`).
+    @State private var peopleShareSheet = false
     /// The You page demo shots (`you`, `usage`, `routines`): YouView opens the page itself.
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
@@ -149,6 +154,7 @@ private struct DebugHooks: ViewModifier {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil)
+                    .personChats(app.personChats)
             }
         }
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
@@ -181,9 +187,19 @@ private struct DebugHooks: ViewModifier {
                             created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
             }
         }
+        .kithSheet(isPresented: $peopleShareSheet) {
+            if let chats = app.personChats {
+                ShareWithPersonSheet(store: chats, contactId: DemoScreens.peopleShareContactId, agents: chats.shareable)
+            }
+        }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                if screen == "people-share-person" {
+                    DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
+                        .personChats(app.personChats)
+                } else {
+                    DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                }
             }
         }
         .kithSheet(isPresented: Binding(get: { botScreen != nil }, set: { if !$0 { botScreen = nil } })) {
@@ -291,11 +307,17 @@ private struct DebugHooks: ViewModifier {
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
-                case "person", "person-paused": personScreen = screen
+                case "person", "person-paused", "people-share-person": personScreen = screen
+                case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
+                    app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
+                    if screen == "people-share-sheet" || screen == "people-share-removed" {
+                        try? await Task.sleep(for: .seconds(1))
+                        peopleShareSheet = true
+                    }
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
-                case "people-code", "people-added-banner": app.openAddPeople(tab: .code)
+                case "people-code", "people-code-photo", "people-added-banner": app.openAddPeople(tab: .code)
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
@@ -414,6 +436,7 @@ final class AppStore {
             (accounts, cloud) = (AccountStore.demo(storage: storage), nil)
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
+            if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
             return
         }
         #endif
