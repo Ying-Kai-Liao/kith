@@ -112,7 +112,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             json!({"backends": backends::list()})
         }
         "usageReport" | "agentUsage" | "setAgentLimit" | "agentPeople" | "setPersonBudget" | "botsCap"
-        | "setBotsCap" => {
+        | "setBotsCap" | "personLimit" | "setPersonLimit" => {
             crate::limits::call(method, &b).await?.ok_or_else(|| anyhow::anyhow!("unknown usage method"))?
         }
         "usage" => {

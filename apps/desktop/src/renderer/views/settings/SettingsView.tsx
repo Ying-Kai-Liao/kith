@@ -19,7 +19,6 @@ import { UpdateButton, useUpdates } from '../UpdateButton'
 import { AccountDevices } from './ComputersView'
 import { SkyPatch } from '../../components/kith'
 import { MyBotsPage } from './BotGuestsView'
-import { PeopleView } from './PeopleView'
 import { ProfileImagePicker } from './ProfileImagePicker'
 import { KeysView } from './KeysView'
 import { AccountsView } from './AccountsView'
@@ -43,7 +42,6 @@ export type { SettingsPage }
 const pages: { id: SettingsPage; title: string; icon: string; gapAfter?: boolean }[] = [
   { id: 'account', title: 'Account', icon: 'person.crop.circle' },
   { id: 'crew', title: 'Chat', icon: 'person.2' },
-  { id: 'people', title: 'People', icon: 'person.2' },
   { id: 'keys', title: 'Keys and accounts', icon: 'key' },
   { id: 'accounts', title: 'Accounts', icon: 'person.crop.circle.badge.checkmark' },
   { id: 'bots', title: 'Your bots', icon: 'bubble.left.and.bubble.right' },
@@ -56,7 +54,7 @@ const pages: { id: SettingsPage; title: string; icon: string; gapAfter?: boolean
 ]
 
 /** Pages only the owner of the connected Mac has: an invited person keeps Account and what is theirs alone. */
-const ownerOnly: SettingsPage[] = ['people', 'keys', 'accounts', 'voice', 'usage', 'updates']
+const ownerOnly: SettingsPage[] = ['keys', 'accounts', 'voice', 'usage', 'updates']
 
 /** This account's part in the connected Mac, from the cloud's computer rows; the owner when it isn't listed (the Mac's own app). */
 export function useComputerRole(): ComputerRole {
@@ -135,7 +133,7 @@ function PageContent({ page }: { page: SettingsPage }) {
     case 'computers':
       return <AccountSettings />
     case 'people':
-      return <PeopleView />
+      return <AccountSettings />
     case 'keys':
       return <KeysView />
     case 'accounts':

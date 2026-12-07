@@ -48,7 +48,7 @@ final class InviteJoinModel: Identifiable {
 
 /// The join's dependencies, read from the app when asked: signing in swaps the account's stores for new ones.
 @MainActor
-private struct AppInviteDeps: InviteJoinDeps {
+struct AppInviteDeps: InviteJoinDeps {
     let app: AppStore
 
     /// Signed in, and the app has moved to that account's stores.
@@ -119,14 +119,10 @@ struct InviteJoinView: View {
                 Text(owner == "the owner" ? "You're in" : "\(owner) let you in").font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
                 Text("Opening Kith…").font(.subheadline).foregroundStyle(Palette.secondary)
             case .waiting:
-                InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
+                InviteWaitView(owner: owner, items: model.preview.preview?.items ?? [])
             default:
-                if let code {
-                    InviteWaitView(owner: owner, code: code, items: model.preview.preview?.items ?? [])
-                } else {
-                    Spinner().padding(.top, 32)
-                    Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
-                }
+                Spinner().padding(.top, 32)
+                Text("Joining…").font(.subheadline).foregroundStyle(Palette.secondary)
             }
             Spacer()
         }
@@ -156,18 +152,12 @@ struct InviteJoinView: View {
         app.landedFromInvite(owner: owner, agent: model.preview.preview?.items.first?.name ?? "An agent")
         dismiss()
     }
-
-    /// This device's six digits while its request is pending (the step is `asking`, then `connecting` while it waits).
-    private var code: String? {
-        guard state.step == .asking || state.step == .connecting || state.step == .waiting else { return nil }
-        return state.computerId.flatMap { accounts.pendingAccess[$0]?.code }
-    }
 }
 
-/// Waiting for the owner's yes. The code line stays until the host proves the address by itself.
+/// The computer is letting the person in: an invited person's device is approved by the computer itself, with no code and
+/// no yes to wait for.
 struct InviteWaitView: View {
     let owner: String
-    let code: String?
     var items: [InvitePreviewItem] = []
 
     var body: some View {
@@ -178,15 +168,9 @@ struct InviteWaitView: View {
                 Image(systemName: "clock").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.secondary)
                     .frame(width: 34, height: 34).background(Palette.panel, in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Waiting on \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("\(owner) gets a card with your name and sign-in to let you in.")
+                    Text("Joining \(owner)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("Your device is being let in. This takes a moment.")
                         .font(.subheadline).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-                    if let code {
-                        // TODO(D2): remove this code once the host's address proof ships; the owner then stops comparing digits.
-                        Text(InviteJoin.waitCodeLabel(owner: owner)).font(.footnote).foregroundStyle(Palette.tertiary).padding(.top, 6)
-                        Text(InviteJoin.waitCodeDigits(code))
-                            .font(.system(size: 22, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
-                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -194,7 +178,7 @@ struct InviteWaitView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
-            Text("You can close this. Kith opens by itself when \(owner) says yes.")
+            Text("You can close this. Kith opens by itself when you are in.")
                 .font(.footnote).foregroundStyle(Palette.tertiary).multilineTextAlignment(.center)
         }
     }

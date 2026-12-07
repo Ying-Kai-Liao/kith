@@ -445,7 +445,7 @@ struct LimitSheet: View {
                             HStack(alignment: .top, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(choice.title).kithText(.body).foregroundStyle(Palette.ink)
-                                    Text(choice == .hold ? "They wait until \(Spend.nextMonthStart()) or until you raise it" : choice.detail)
+                                    Text(choice == .hold ? "Runs wait until \(Spend.nextMonthStart()) or until you raise it" : choice.detail)
                                         .kithText(.secondary).foregroundStyle(Palette.muted)
                                 }
                                 Spacer(minLength: 8)

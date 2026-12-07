@@ -46,27 +46,6 @@ async function fetchProfile(env: Env, userId: string): Promise<Profile | "none" 
 }
 
 /**
- * The addresses Clerk itself marks verified on this account (each address's verification.status), or null when Clerk
- * couldn't be asked. Never taken from the client; the primary address alone isn't enough, any verified one counts.
- */
-export async function verifiedEmails(env: Env, userId: string): Promise<string[] | null> {
-  if (!env.CLERK_SECRET_KEY || !/^[A-Za-z0-9_]{1,128}$/.test(userId)) return null;
-  try {
-    const res = await fetch(`https://api.clerk.com/v1/users/${userId}`, {
-      headers: { Authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.status === 404) return [];
-    if (!res.ok) return null;
-    const b = (await res.json()) as ClerkUserBody;
-    const emails = Array.isArray(b.email_addresses) ? (b.email_addresses as { email_address?: unknown; verification?: { status?: unknown } | null }[]) : [];
-    return emails.flatMap((e) => (e?.verification?.status === "verified" && text(e.email_address, 320) ? [text(e.email_address, 320)!] : []));
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Asks Clerk for up to PROFILE_FETCH_CAP of these accounts (active, never checked, name or email missing), stores what it
  * says without overwriting a non-null value, and marks them checked. Returns what each answered account now has.
  */

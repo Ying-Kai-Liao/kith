@@ -232,7 +232,7 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
     let mut people = Map::new();
     {
         let mut q = tx.prepare(
-            "SELECT id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles FROM people ORDER BY seq",
+            "SELECT id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles, budget FROM people ORDER BY seq",
         )?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
@@ -254,6 +254,7 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
             set(&mut p, "was", json(r, 8, "people.was")?);
             set(&mut p, "provider", text(r, 9)?.map(Value::String));
             set(&mut p, "handles", json(r, 10, "people.handles")?);
+            set(&mut p, "budget", text(r, 11)?.map(Value::String));
             people.insert(r.get::<_, String>(0)?, Value::Object(p));
         }
     }

@@ -59,6 +59,15 @@ async fn kith_json(args: &[&str], budget: Duration) -> Result<Value> {
     serde_json::from_str(out.trim()).map_err(|e| anyhow!("kith {} gave something that isn't JSON: {e}", args.join(" ")))
 }
 
+/// `usageReport`'s answers, by period.
+static REPORTS: std::sync::LazyLock<crate::swr::Swr> =
+    std::sync::LazyLock::new(|| crate::swr::Swr::new(Duration::from_secs(30), Duration::from_secs(300)));
+
+/// Reads this month's report once the host is up, so the first You page doesn't wait for the ledger. Failures are ignored.
+pub async fn warm() {
+    let _ = REPORTS.get("month", true, || async { kith_json(&["cost", "usage", "month", "--json"], READ).await }).await;
+}
+
 /// How long an agent's per-person answer is kept for `myUsage`: each read starts the ledger and `kith-auth`, and an
 /// invited person can ask as often as they like.
 const MEMBERS_KEPT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
@@ -88,7 +97,18 @@ pub async fn members_of(agent: &str) -> Result<Value> {
 pub async fn call(method: &str, b: &Value) -> Result<Option<Value>> {
     Ok(Some(match method {
         // Profile > Usage: the period's total at API prices, agents vs your own sessions, a row per agent.
-        "usageReport" => kith_json(&["cost", "usage", period_of(b)?, "--json"], READ).await?,
+        // The ledger scan takes seconds and the You page asks on every visit: one read serves the askers of the next
+        // half minute (an older answer goes out at once and is read again behind it); `refresh: true` reads now.
+        "usageReport" => {
+            let period = period_of(b)?.to_owned();
+            let key = period.clone();
+            REPORTS
+                .get(&key, b["refresh"].as_bool().unwrap_or(false), move || {
+                    let period = period.clone();
+                    async move { kith_json(&["cost", "usage", &period, "--json"], READ).await }
+                })
+                .await?
+        }
         // One agent: its total, days, forecast, models and costliest runs.
         "agentUsage" => kith_json(&["cost", "agent", agent_of(b)?, period_of(b)?, "--json"], READ).await?,
         // The limit sheet: `limit` dollars a month (null forgets it), `at` ask | tell | hold; answers the agent view.
@@ -144,8 +164,50 @@ pub async fn call(method: &str, b: &Value) -> Result<Option<Value>> {
             .await?;
             kith_json(&["cost", "bots", "--json"], READ).await?
         }
+        // One person's monthly limit over all their agents (their bots' too): the limit in dollars (null: none),
+        // what they have spent this month at API prices, and the month. As `kith-auth person-cap`.
+        "personLimit" => person_limit(person_id(b)?).await?,
+        // `budget` dollars a month, null for no limit (the owner's own choice: it is never filled in again); answers
+        // personLimit. Not a field of setPersonAccess: that changes grants and sends the share cards.
+        "setPersonLimit" => {
+            let person = person_id(b)?;
+            let amount = match &b["budget"] {
+                Value::Null => "off".to_owned(),
+                Value::Number(n) if n.as_f64().is_some_and(|v| v > 0.0 && v < 1e7) => n.to_string(),
+                _ => bail!("`budget` is dollars a month, or null for no limit"),
+            };
+            set_person_cap(person, &amount).await?;
+            person_limit(person).await?
+        }
         _ => return Ok(None),
     }))
+}
+
+fn person_id(b: &Value) -> Result<&str> {
+    b["personId"].as_str().filter(|p| valid_agent(p)).ok_or_else(|| anyhow!("`personId` is a person id"))
+}
+
+/// {budget, spent, month}: `kith cost person`, whose `cap` is null for a person with no cap and for one the owner set
+/// to no limit alike.
+async fn person_limit(person: &str) -> Result<Value> {
+    let state = kith_json(&["cost", "person", person, "--json"], READ).await?;
+    Ok(json!({"budget": state["cap"], "spent": state["spent"], "month": state["month"]}))
+}
+
+async fn set_person_cap(person: &str, value: &str) -> Result<()> {
+    let bin = crate::remote::account::bin().await.ok_or_else(|| anyhow!("kith-auth wasn't found"))?;
+    let _w = crate::api::people::AUTH_WRITES.lock().await;
+    crate::api::authority::run_auth(&bin, &["person-cap", person, value]).await.map(drop)
+}
+
+/// Dollars a month all of a new person's agents may cost together, until the owner changes it.
+pub const DEFAULT_PERSON_CAP: &str = "20";
+
+/// Gives a person the default cap unless they already have one, or the owner chose no limit for them. Every path that
+/// makes a person calls it, so no person a share or an invite makes is ever without a finite cap. The caller holds
+/// `AUTH_WRITES` (or goes through `members::locked_run`): the lock is not re-entrant.
+pub async fn default_person_cap(bin: &std::path::Path, person: &str) -> Result<()> {
+    crate::api::authority::run_auth(bin, &["person-cap", person, DEFAULT_PERSON_CAP, "--if-unset"]).await.map(drop)
 }
 
 async fn set_bots_cap(value: &str) -> Result<()> {
@@ -263,6 +325,9 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
     if kind == "bots" {
         return bots_refused(hub, bot, lane, ids, agent);
     }
+    if kind == "personAll" {
+        return person_all_refused(hub, bot, lane, ids, agent);
+    }
     tokio::spawn(async move {
         let people = match kith_json(&["cost", "members", &agent, "--json"], READ).await {
             Ok(v) => v,
@@ -290,16 +355,56 @@ pub fn guest_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: 
     });
 }
 
-/// Which cap the kernel's refusal names (kernel/bin/kith): "bots" for the owner's bots together, "person" for one
-/// person's budget on an agent, None for any other refusal.
+/// Which cap the kernel's refusal names: "bots" for the owner's bots together, "personAll" for one person's limit over
+/// all their agents, "person" for one person's budget on an agent, None for any other refusal.
 fn refused_at(refused: &str) -> Option<&'static str> {
     if refused.contains("your bots have used $") {
         Some("bots")
+    } else if refused.contains(" has used $") && refused.contains(" this month across their agents") {
+        Some("personAll")
     } else if refused.contains(" has used $") {
         Some("person")
     } else {
         None
     }
+}
+
+/// A guest stopped at their limit over all their agents: the same card as a per-agent one, raising that limit.
+fn person_all_refused(hub: std::sync::Arc<Hub>, bot: BotConfig, lane: Lane, ids: Vec<String>, agent: String) {
+    let Some(person) = bot.person.clone() else { return };
+    tokio::spawn(async move {
+        let state = match kith_json(&["cost", "person", &person, "--json"], READ).await {
+            Ok(v) => v,
+            Err(e) => return tracing::warn!(person, error = format!("{e:#}"), "couldn't read the limit for the card"),
+        };
+        let cap = dollars(&state["cap"]);
+        if cap <= 0.0 {
+            return;
+        }
+        if let Some(mut open) = open_card(&hub, &lane, "personAll") {
+            add_ids(&mut open.data, &ids);
+            hub.set_entry(&open.id, &open.data);
+            return;
+        }
+        let name = hub.store.person(&person).map_or_else(|| person.clone(), |p| p.name);
+        let card = person_all_card(
+            &bot.id,
+            &agent,
+            &person,
+            &name,
+            dollars(&state["spent"]),
+            cap,
+            state["month"].as_str(),
+            &ids,
+        );
+        if hub.add_entry(&lane, EntryKind::Permission, hub.store.max_turn(&lane.chat), &card).is_none() {
+            return;
+        }
+        let mut owner = bot.clone();
+        owner.person = None;
+        let body = card["title"].as_str().unwrap_or_default();
+        push::notify(&hub, &owner, Some(&bot.id), &format!("{name} reached their limit"), body, AlertKind::NeedsInput);
+    });
 }
 
 /// One of the owner's bots stopped at the bots' cap: the same card as a guest's, raising the cap for all of them.
@@ -348,6 +453,28 @@ pub fn bots_card(
     card["title"] =
         format!("Your bots reached their {} for {month}. {name}'s last message wasn't run.", money(cap)).into();
     card["limit"]["kind"] = "bots".into();
+    card
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn person_all_card(
+    bot: &str,
+    agent: &str,
+    person: &str,
+    name: &str,
+    spent: f64,
+    cap: f64,
+    month: Option<&str>,
+    ids: &[String],
+) -> Value {
+    let mut card = guest_card(bot, agent, person, name, spent, cap, month, ids);
+    let month = month.unwrap_or("this month");
+    card["title"] = format!(
+        "{name} reached their {} for {month} across all their agents. Their last message wasn't run.",
+        money(cap)
+    )
+    .into();
+    card["limit"]["kind"] = "personAll".into();
     card
 }
 
@@ -420,6 +547,15 @@ pub async fn respond(hub: &Hub, entry: &Entry, option: Option<&str>, by: &str) -
             let budget = format!("budget={to}");
             let _w = crate::api::people::AUTH_WRITES.lock().await;
             crate::api::authority::run_auth(&bin, &["member", agent, person, &budget]).await?;
+            true
+        }
+        (Some("personAll"), "add" | "raise") => {
+            let person = l["person"].as_str().ok_or_else(|| anyhow!("the card has no person"))?;
+            let to = dollars(if option == "add" { &l["addTo"] } else { &l["raiseTo"] });
+            if to <= 0.0 {
+                bail!("the card has no amount to raise to");
+            }
+            set_person_cap(person, &to.to_string()).await?;
             true
         }
         (Some("bots"), "add" | "raise") => {
@@ -531,6 +667,41 @@ mod tests {
         assert!(person.starts_with("kith: mia has used $20.10 of their $20"), "{person}");
         assert_eq!(refused_at(&person), Some("person"));
         assert_eq!(refused_at("kith: not allowed (kith-auth member video mia)"), None);
+    }
+
+    #[test]
+    fn the_person_cap_refusal_is_its_own_kind() {
+        // The kernel's own words for a person at their one cap over all their agents.
+        let all = kith_kernel::launch::person_cap::over_text("mia", 20.1, "20");
+        assert!(all.starts_with("kith: mia has used $20.10 of their $20 this month across their agents"), "{all}");
+        assert_eq!(refused_at(&all), Some("personAll"));
+        // The per-agent and the bots' lines keep their kinds, and an unrelated refusal is none.
+        let one = "kith: mia has used $20.10 of their $20 this month on video; the owner can raise it";
+        assert_eq!(refused_at(one), Some("person"));
+        assert_eq!(refused_at("kith: your bots have used $50.20 of their $50 this month together"), Some("bots"));
+        assert_eq!(refused_at("kith: mia's spending limit across their agents can't be read; ask the owner"), None);
+    }
+
+    #[test]
+    fn a_person_cap_card_raises_the_persons_one_limit() {
+        let card = person_all_card("g1", "video", "mia", "Mia", 20.1, 20.0, Some("October"), &["e1".into()]);
+        assert_eq!(card["approver"], "owner");
+        assert_eq!(
+            card["title"],
+            "Mia reached their $20 for October across all their agents. Their last message wasn't run."
+        );
+        assert_eq!(card["limit"]["kind"], "personAll");
+        assert_eq!((card["limit"]["addTo"].as_f64(), card["limit"]["raiseTo"].as_f64()), (Some(30.0), Some(40.0)));
+        let names: Vec<&str> = card["options"].as_array().unwrap().iter().filter_map(|o| o["name"].as_str()).collect();
+        assert_eq!(names, ["Add $10", "Raise to $40", "Leave it"]);
+    }
+
+    #[test]
+    fn person_limits_are_dollars_or_none_and_a_default_is_twenty() {
+        assert_eq!(person_id(&json!({"personId": "mia"})).unwrap(), "mia");
+        assert!(person_id(&json!({"personId": "../x"})).is_err());
+        assert!(person_id(&json!({})).is_err());
+        assert_eq!(DEFAULT_PERSON_CAP, "20");
     }
 
     #[test]

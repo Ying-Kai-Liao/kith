@@ -194,6 +194,11 @@ fn agents_here(hub: &Hub) -> Vec<String> {
     agents
 }
 
+tokio::task_local! {
+    /// Set by a caller that already holds `AUTH_WRITES`, so `end_bot` doesn't wait on it (the lock isn't re-entrant).
+    pub(crate) static AUTH_HELD: bool;
+}
+
 /// What a failed `createBotInvite` puts back in kith-auth.
 async fn undo_auth(bin: &Path, person: &str) {
     let _w = AUTH_WRITES.lock().await;
@@ -693,7 +698,8 @@ pub(crate) async fn end_bot_noted(
     // kith-auth: the person and, with it, its memberships. Its memory folder stays (a rejoin gets it back).
     let mut mirror = Mirror::NotSent;
     if let Some(bin) = account::bin().await {
-        let _w = AUTH_WRITES.lock().await;
+        // Under the caller's hold when it says so (`remote::forget`, which runs inside the pull's `AUTH_WRITES`).
+        let _w = if AUTH_HELD.try_with(|h| *h).unwrap_or(false) { None } else { Some(AUTH_WRITES.lock().await) };
         match super::authority::run_auth_noted(&bin, &["bot", &bot.person_id, "--rm"]).await {
             Ok((_, said)) => {
                 account::note_stderr(&bot.person_id, &said);
@@ -947,7 +953,7 @@ async fn prove(hub: &Arc<Hub>, caller: &Caller, bot: &BotGuest, b: &Value) -> Re
     if !hub.store.use_bot_invite(id, now_ms())? {
         return Err(NotAllowed("That invite was already used.".into()).into());
     }
-    hub.store.set_device_proven(&key)?;
+    hub.store.set_device_proven(&key, None)?;
     PROVE_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
     // A bot already allowed (a re-keyed one) stays allowed; the computer owner's own bots and the bots of a person
     // they trust are in at once; the rest wait for the owner's answer.

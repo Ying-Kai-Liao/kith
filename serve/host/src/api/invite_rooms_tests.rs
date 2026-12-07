@@ -158,7 +158,7 @@ async fn a_restart_between_the_proof_and_the_join_still_joins() {
     let room = room_of(&r, &["house"]);
     let (invite, _) = accepted(&r, json!({"house": "member"}), std::slice::from_ref(&room)).await;
     r.hub.store.put_device(&sam_device("sam-phone")).unwrap();
-    r.hub.store.set_device_proven("sam-phone").unwrap();
+    r.hub.store.set_device_proven("sam-phone", None).unwrap();
     assert!(people(&r, &room).is_empty(), "the proof landed, the join did not");
     reconcile(r.hub.clone()).await; // the pass at host start
     assert_eq!(people(&r, &room), vec!["sam".to_owned()]);
@@ -202,7 +202,7 @@ async fn a_cancelled_invite_never_joins() {
     }];
     members::apply(&r.hub, Some(&r.bin), &listed, Some("user_owner")).await.unwrap();
     r.hub.store.put_device(&sam_device("sam-phone")).unwrap();
-    r.hub.store.set_device_proven("sam-phone").unwrap();
+    r.hub.store.set_device_proven("sam-phone", None).unwrap();
     reconcile(r.hub.clone()).await;
     assert_eq!(people(&r, &room), Vec::<String>::new());
     assert!(!r.hub.store.invite_room_done(invite, &room));
@@ -221,7 +221,7 @@ async fn a_revoked_person_does_not_join_and_an_undo_lets_the_waiting_part_go_on(
     assert_eq!(people(&r, &room), Vec::<String>::new());
     assert_eq!(r.hub.store.room_stays(&room), vec![], "a revoke writes and keeps no room row");
     owner(&r, "unrevokePerson", json!({"personId": "sam"})).await.unwrap();
-    r.hub.store.set_device_proven("sam-phone").unwrap();
+    r.hub.store.set_device_proven("sam-phone", None).unwrap();
     reconcile(r.hub.clone()).await;
     assert_eq!(people(&r, &room), vec!["sam".to_owned()], "the part was not done, so it goes on");
 }

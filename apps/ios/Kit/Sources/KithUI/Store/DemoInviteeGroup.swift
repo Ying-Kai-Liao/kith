@@ -18,8 +18,9 @@ extension AccountStore {
         let id = DemoScreens.inviteeGroupId, minute: Int64 = 60_000
         store.myRooms[id] = HostContract.MyRoom(
             id: id, name: "5 Dec demo", agents: ["coder", "video"],
-            agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder"), HostContract.MyRoomAgent(id: "video", name: "Video")],
-            ownerName: "Kai", stay: 1)
+            agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder"), HostContract.MyRoomAgent(id: "video", name: "Video", addedBy: "you")],
+            ownerName: "Kai", stay: 1,
+            members: [HostContract.MyRoomMember(name: "Kai", owner: true, you: false), HostContract.MyRoomMember(name: "Jasmine", owner: false, you: true)])
         var seq: Int64 = 0
         func entry(_ kind: String, ago: Int64, data: [String: Any]) -> Entry? {
             seq += 1
@@ -29,9 +30,9 @@ extension AccountStore {
         func hers(_ text: String, ago: Int64) -> Entry? { entry("user", ago: ago, data: ["text": text, "clientNonce": "n\(seq + 1)", "status": "sent"]) }
         func kai(_ text: String, ago: Int64) -> Entry? { entry("user", ago: ago, data: ["text": text, "status": "sent"]) }
         func agent(_ by: String, _ text: String, ago: Int64) -> Entry? { entry("agent", ago: ago, data: ["text": text, "final": true, "author": by]) }
-        func pointer(_ by: String, on: String, ago: Int64, ask: [String: Any]? = nil) -> Entry? {
+        func pointer(_ by: String, on: String, ago: Int64, reason: String = "ask", ask: [String: Any]? = nil) -> Entry? {
             var data: [String: Any] = ["text": "\(by) is waiting for the owner to answer a card.", "style": "info", "notice": "roomCardWaiting",
-                                       "agent": by, "state": "waiting", "waitingOn": on, "ownerName": "Kai"]
+                                       "agent": by, "state": "waiting", "waitingOn": on, "ownerName": "Kai", "reason": reason]
             if let ask { data["card"] = "q-\(by)"; data["ask"] = ask }
             return entry("notice", ago: ago, data: data)
         }
@@ -58,7 +59,7 @@ extension AccountStore {
             kai("Report fix is merged. Ready for production?", ago: 4),
             pointer("coder", on: "owner", ago: 3),
             hers("@coder can the PDF carry our logo on the cover?", ago: 1),
-            pointer("coder", on: "owner", ago: 1),
+            pointer("coder", on: "owner", ago: 1, reason: "hold"),
         ] + (DemoScreens.name == "invitee-group-asked" ? asked() : [])
         store.entries[id] = list.compactMap { $0 }
         store.historyComplete.insert(id)

@@ -2,6 +2,8 @@ import type { Contact, ContactDirectory, PcInboxItem, PcSend } from '../../share
 import type { CloudResult } from '../../shared/relay.ts'
 import { b64url, fromText, randomBytes, text, unb64url, type Signer } from '../../shared/relay-core/crypto.ts'
 import { open, seal, verifyBoxSig } from '../../shared/relay-core/pc.ts'
+import type { ShareSystemEvent } from '../../shared/host-contract.gen.ts'
+import { readShareEvent } from '../../shared/people-share.ts'
 import { Observable } from '../lib/observable.ts'
 import type { WebCloud } from './cloud.ts'
 import type { BoxIdentity } from './keystore.ts'
@@ -61,6 +63,11 @@ export class PersonChat extends Observable {
 
   private now = () => (this.d.now ?? Date.now)()
   private sleep = (ms: number) => (this.d.sleep ?? ((n: number) => new Promise<void>((r) => setTimeout(r, n))))(ms)
+
+  /** The signed-in account this chat is read as; null before the first sync. */
+  get me(): string | null {
+    return this.user
+  }
 
   /** Whether the section shows at all: the cloud answered and this browser can hold a box key (or has contacts to explain). */
   get visible(): boolean {
@@ -170,6 +177,7 @@ export class PersonChat extends Observable {
         keys[uid] = [...new Set([...(keys[uid] ?? []), k])]
       }
       meta.senderKeys = keys
+      meta.computers = { ...meta.computers, ...Object.fromEntries(dir.computers.map((m) => [m.signKey, m.computerId])) }
       const theirs = [
         ...dir.devices.filter((d) => d.userId === c.other.userId).map((d) => ({ id: d.key, kind: 'newDevice' as const, platform: d.platform, at: d.addedAt })),
         ...dir.computers.filter((m) => m.userId === c.other.userId).map((m) => ({ id: `computer:${m.computerId}`, kind: 'newComputer' as const, platform: 'macos', at: this.now() })),
@@ -249,9 +257,12 @@ export class PersonChat extends Observable {
         envelope: { contactId: item.contactId, epoch: item.epoch, msgId: item.msgId, senderKey: item.senderKey, ct, sig, rhash, recipients: [{ r: myKey, epk, wrap }] },
         directory: meta.senderKeys[item.senderUserId] ?? [],
       })
-      const body = JSON.parse(fromText(plain)) as { v?: unknown; text?: unknown; ts?: unknown }
+      const body = JSON.parse(fromText(plain)) as { v?: unknown; text?: unknown; ts?: unknown; system?: unknown }
       if (body.v !== 1 || typeof body.text !== 'string') return bad
-      return { ...base, text: body.text, ts: typeof body.ts === 'number' ? body.ts : item.createdAt, state: 'ok' }
+      const share = readShareEvent(body.system)
+      // Which computer sealed it (the sender key is a computer's sign key, not a device's): the card's trust needs it.
+      const sealer = { userId: item.senderUserId, computerId: meta.computers?.[item.senderKey] ?? null }
+      return { ...base, text: body.text, ts: typeof body.ts === 'number' ? body.ts : item.createdAt, state: 'ok', at: item.createdAt, ...(share ? { share, sealer } : {}) }
     } catch {
       return bad
     }
@@ -311,7 +322,7 @@ export class PersonChat extends Observable {
     return true
   }
 
-  private async sealFor(c: Contact, msgId: string, body: string, ts: number, signer: Signer): Promise<PcSend> {
+  private async sealFor(c: Contact, msgId: string, body: string, ts: number, signer: Signer, system?: ShareSystemEvent): Promise<PcSend> {
     const dir: ContactDirectory | null | undefined = c.directory
     if (!dir) throw new Error('no directory')
     const recipients: { r: string; boxPub: Uint8Array }[] = []
@@ -328,11 +339,11 @@ export class PersonChat extends Observable {
       if (!boxPub) throw new Error('bad computer key')
       recipients.push({ r: `computer:${m.computerId}`, boxPub })
     }
-    const env = await seal({ signer, contactId: c.contactId, epoch: c.epoch, msgId, plaintext: text(JSON.stringify({ v: 1, text: body, ts })), recipients })
+    const env = await seal({ signer, contactId: c.contactId, epoch: c.epoch, msgId, plaintext: text(JSON.stringify({ v: 1, text: body, ts, ...(system ? { system } : {}) })), recipients })
     return { msgId, epoch: c.epoch, ct: b64url(env.ct), sig: b64url(env.sig), recipients: env.recipients.map((r) => ({ key: r.r, epk: b64url(r.epk), wrap: b64url(r.wrap) })) }
   }
 
-  private async deliver(contactId: string, msgId: string, body: string, ts: number): Promise<void> {
+  private async deliver(contactId: string, msgId: string, body: string, ts: number, system?: ShareSystemEvent): Promise<void> {
     const fail = (failure: 'retry' | 'removed') => this.mark(contactId, msgId, { state: 'failed', failure })
     const signer = await this.d.signer()
     if (!signer) return void (await fail('retry'))
@@ -345,7 +356,7 @@ export class PersonChat extends Observable {
       if (!c?.live) return void (await fail('removed'))
       if (!sealed) {
         try {
-          sealed = await this.sealFor(c, msgId, body, ts, signer)
+          sealed = await this.sealFor(c, msgId, body, ts, signer, system)
         } catch {
           return void (await fail('retry'))
         }
@@ -389,6 +400,32 @@ export class PersonChat extends Observable {
           return void (await fail('retry'))
       }
     }
+  }
+
+  /**
+   * A sealed message whose `system` slot carries a share event (shareOpened, shareReopen, contactAdded), with the words an
+   * app that doesn't know the event shows. A message of the chat like any other; only the thread draws it differently.
+   * True when the cloud has it. A failed one is dropped, since the caller decides whether to say it again.
+   */
+  async sendEvent(contactId: string, body: string, system: ShareSystemEvent): Promise<boolean> {
+    const user = this.user
+    const c = this.contact(contactId)
+    if (!user || !c?.live || !this.hasBox || this.d.userId() !== user) return false
+    const msgId = this.d.newMsgId?.() ?? `pm_${b64url(randomBytes(16))}`
+    const stored: StoredMessage = { msgId, contactId, epoch: c.epoch, mine: true, text: body, ts: this.now(), state: 'sending', share: system, sealer: { userId: user, computerId: null } }
+    this.inflight.add(msgId)
+    await this.d.history.put(user, stored)
+    this.insert(contactId, stored)
+    this.changed()
+    try {
+      await this.deliver(contactId, msgId, body, stored.ts, system)
+    } finally {
+      this.inflight.delete(msgId)
+    }
+    const done = this.thread(contactId).find((i) => i.msgId === msgId)
+    if (done && !isSystem(done) && done.state === 'ok') return true
+    await this.deleteMessage(contactId, msgId)
+    return false
   }
 
   /** "Try Again": a failed message is sent as a new one (a new id), since the first never reached the cloud for certain. */

@@ -61,7 +61,7 @@ struct HomeFeedStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
+        DemoScreens.name.map { ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
         #else
         false
         #endif
@@ -247,10 +247,13 @@ struct HomeWorkStack: View {
     }
 
     /// A row opens its source: the room, or her person chat with the owner.
-    private func openMemberWork(_ store: BotStore, _ source: HostContract.MemberWorkOpen) {
+    private func openMemberWork(_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) {
         if source.kind == "room" {
+            // The newest line she is shown: scrolled to when it is loaded, else the room opens at the bottom as before.
+            store.focusEntry = lastLineId.flatMap { id in store.chat(source.id).contains { $0.id == id } ? BotStore.FocusEntry(chat: source.id, entry: id) : nil }
             app.openBot(BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: source.id))
         } else if let contact = chats?.contacts.first(where: { $0.role == .invitee }) {
+            chats?.focus = lastLineId
             accounts.selection = PersonChatRoute.ref(contact.contactId)
         }
     }

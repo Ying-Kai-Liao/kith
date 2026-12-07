@@ -20,6 +20,16 @@ public protocol PersonChatSealer: Sendable {
     var hasBoxKey: Bool { get }
     func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend
     func open(_ item: PcInboxItem, directory: ContactDirectory?) throws -> PersonChatBody
+    /// A message whose system slot carries a sharing event. The default can't seal one.
+    func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+              share: HostContract.ShareSystemEvent) throws -> PcSend
+}
+
+extension PersonChatSealer {
+    public func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+                     share: HostContract.ShareSystemEvent) throws -> PcSend {
+        throw PersonChatCodec.Failure.badBody
+    }
 }
 
 extension PersonChatCodec: PersonChatSealer {}
@@ -39,6 +49,18 @@ public final class PersonChatStore {
     private(set) var snapshot: PersonChatSnapshot
     /// The last person-chat error for the screen's footnote.
     public var error: String?
+    /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
+    public var focus: String?
+
+    /// Someone just added this account by code ("Ben added you · You can message each other now"): shown once, as a
+    /// banner, then cleared by Message, a timeout or the next one. Only a believed contactAdded line sets it.
+    public var addedBanner: AddedBanner?
+
+    public struct AddedBanner: Equatable, Sendable {
+        public var contactId: String
+        public var name: String
+        public init(contactId: String, name: String) { self.contactId = contactId; self.name = name }
+    }
 
     let cloud: any PersonChatCloud
     let sealer: any PersonChatSealer
@@ -59,6 +81,15 @@ public final class PersonChatStore {
     /// What the computer last said about the agents of each chat: agent id to its row.
     public internal(set) var agents: [String: [String: HostContract.PersonChatAgent]] = [:]
     var levelCalls: Set<String> = []
+    /// A new id for a share: its `requestId` makes every retry the same share. Tests fix it.
+    var newRequestId: @Sendable () -> String = { UUID().uuidString }
+    /// Shares being sent now, by request id, so a double tap or a reconnect doesn't send one twice at once.
+    var shareSending: Set<String> = []
+    /// Finds the computer that can share into a contact's chat, for sends that don't come from its own screen (the outbox
+    /// retry). Nil result: no computer reachable now.
+    public var shareHost: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
+    /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.
+    public var shareable: [PersonChatAgentChoice] = []
 
     public init(cloud: any PersonChatCloud, sealer: any PersonChatSealer, disk: any PersonChatDisk,
                 now: @escaping @Sendable () -> Date = { .now },
@@ -133,6 +164,7 @@ public final class PersonChatStore {
         await loadContacts()
         await collect()
         await resendWaiting()
+        await flushShareOutbox()
     }
 
     public func loadContacts() async {
@@ -211,15 +243,23 @@ public final class PersonChatStore {
         let directory = contact(item.contactId)?.directory ?? state(item.contactId).directory
         let mine = item.senderUserId == sealer.userId
         if let body = try? sealer.open(item, directory: directory) {
-            if let i = state(item.contactId).items.firstIndex(where: { $0.id == item.msgId }) {
+            // A sharing event is a card line when it is believed; otherwise its text shows like any message.
+            if let event = body.share, ShareCardTrust.isCardEvent(event.event), noteShare(event, item: item, mine: mine, directory: directory) { return }
+            let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
+            if seen.kind == .contactAdded && mine {
+                // This account's own line about adding someone, back from the queue: the adder sees no "added you".
+            } else if let i = state(item.contactId).items.firstIndex(where: { $0.id == item.msgId }) {
                 // This phone's own message coming back from the queue: the cloud has it.
                 mutate(item.contactId) { $0.items[i].delivery = mine ? .sent : $0.items[i].delivery }
             } else {
-                let seen = PersonChatTrust.resolve(body, sender: item.senderUserId, mine: mine)
                 // An agent's reply is sealed by the owner, so it reaches the owner's other phone as "mine" with nothing to retry.
-                add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: body.text, at: item.createdAt,
-                                   epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
-                                   author: seen.author, join: seen.join))
+                let fresh = add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: seen.kind, text: seen.via ?? body.text, at: item.createdAt,
+                                               epoch: item.epoch, delivery: mine && seen.author == nil && seen.kind == .mine ? .sent : nil,
+                                               author: seen.author, join: seen.join))
+                // A row from before the phone was away is history, not news; a repeat is not fresh.
+                if fresh, seen.kind == .contactAdded, now().timeIntervalSince1970 * 1000 - Double(item.createdAt) < 10 * 60_000 {
+                    addedBanner = AddedBanner(contactId: item.contactId, name: contact(item.contactId).map { PersonChatNames.display($0) } ?? PersonChatNames.placeholder)
+                }
             }
         } else {
             add(PersonChatItem(id: item.msgId, contactId: item.contactId, kind: .unreadable, at: item.createdAt, epoch: item.epoch))

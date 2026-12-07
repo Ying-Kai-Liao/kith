@@ -275,6 +275,7 @@ pub fn problems(ctx: &Ctx, home: &Path) -> R<Vec<String>> {
             ));
         }
     }
+    out.extend(crate::steps::problems(home, &needs(home)?));
     out.extend(service_problems(home)?);
     out.extend(must_ask_problems(ctx, home)?);
     Ok(out)

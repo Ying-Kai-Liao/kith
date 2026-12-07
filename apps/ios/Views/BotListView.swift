@@ -52,7 +52,10 @@ struct BotListView: View {
     @AppStorage(CrewOrderMode.storageKey) private var orderStored = CrewOrderMode.automatic.rawValue
 
     /// Which rows Crew shows: All, People, Agents or Groups.
-    @State private var filter = DemoScreens.name == "crew-people" ? CrewFilter.people : CrewFilter.all
+    private var filter: CrewFilter {
+        get { app.crewFilter }
+        nonmutating set { app.crewFilter = newValue }
+    }
     /// The people of each computer this account owns, for the person rows.
     @State private var crewPeople = CrewPeople()
     @State private var personTarget: CrewPersonTarget?
@@ -112,6 +115,11 @@ struct BotListView: View {
     /// takes `New chat` instead, since an invited person's chat is made by the computer.
     private var allStores: [BotStore] {
         accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+    }
+
+    /// How many of the owner's computers are connected: a rise is "the host connected", when waiting shares go out.
+    private var onlineOwned: Int {
+        accounts.ownedComputers.filter { accounts.store(for: $0.id)?.connection == .online }.count
     }
 
     private var memberStores: [BotStore] {
@@ -276,7 +284,12 @@ struct BotListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: peopleKey) { await crewPeople.load(allStores) }
-        .task { await chats?.refresh() }
+        .task {
+            // A share waiting for a sleeping Mac goes out with the same request id on every launch and every connect.
+            chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
+            await chats?.refresh()
+        }
+        .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
         .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
@@ -387,26 +400,18 @@ struct BotListView: View {
     private var topBar: some View {
         HomeTopBar(tab: $tab) {
             TopGlassMenu("New chat") {
+                Button("Add people", systemImage: "person.badge.plus") { app.openAddPeople() }
+                    .disabled(!app.canAddPeople)
                 Button("New agent", systemImage: "plus.square", action: newBot)
                     .disabled(!allStores.contains { $0.mismatch == nil })
-                Button("Invite a person", systemImage: "person.badge.plus") {
-                    if let store = onlineStores.first { inviting = ChatTarget(store: store) }
-                }
-                .disabled(onlineStores.isEmpty)
-                if !(onlineStores.first?.botGuests.unsupported ?? false) {
-                    Button("Invite a bot", systemImage: "bubble.left.and.bubble.right") {
-                        if let store = onlineStores.first { botSheet = BotSheetTarget.invite(on: store) }
-                    }
-                    .disabled(onlineStores.isEmpty)
-                }
-                Button("New group chat", systemImage: "person.2", action: newGroup)
+                Button("New group", systemImage: "person.2", action: newGroup)
                     .disabled(onlineStores.isEmpty)
                 ForEach(memberStores, id: \.computer.id) { store in
                     Button("New chat on \(store.hostName)", systemImage: "square.and.pencil") { newChat = ChatTarget(store: store) }
                 }
             }
-            // A computer that needs an update can't take a new bot.
-            .disabled(!allStores.contains { $0.mismatch == nil } && memberStores.isEmpty)
+            // A computer that needs an update can't take a new bot; adding people needs only the account.
+            .disabled(!app.canAddPeople && !allStores.contains { $0.mismatch == nil } && memberStores.isEmpty)
         }
     }
 
@@ -793,7 +798,7 @@ struct BotListView: View {
                     if accounts.computers.count > 1 {
                         Text(store.hostName).kithText(.secondary).foregroundStyle(Palette.muted)
                     }
-                    DecisionCard(DecisionCardModel(botRequest: bot), answering: store.botGuests.deciding[bot.botId]) { option in
+                    DecisionCard(DecisionCardModel(botRequest: bot, agentName: { AgentName.display($0, in: store.bots.values) }), answering: store.botGuests.deciding[bot.botId]) { option in
                         Task { await store.botGuests.decide(bot, option: option) }
                     }
                 }
@@ -1034,7 +1039,7 @@ private struct HomeSheets: ViewModifier {
             }
             .kithDialog("Delete \(confirmDelete?.bot.name ?? "agent")?",
                           isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are.") {
+                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are.") { // pronoun-ok: about bots, agents or things
                 let item = confirmDelete
                 return [DialogAction(item?.bot.isGroup == true ? "Delete group chat" : "Delete agent and its conversation", destructive: true) {
                     if let item { accounts.store(for: item.ref.computerId)?.delete(item.bot) }
