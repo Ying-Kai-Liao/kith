@@ -103,8 +103,8 @@ print(names == set(GUEST_WORK_VARS))")" True
 # write reaches it (by value, each entry of a list too), and it doesn't start in one of those folders.
 mkdir -p "$KITH_HOME/agents/echo/role/services" "$KITH_HOME/agents/echo/files/people/guest/proj"
 printf '{"kind": "mcp", "secrets": [], "mcp": {"command": "env"}}\n' > "$KITH_HOME/agents/echo/role/services/envsvc.json"
-python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); a["profiles"]["envsvc/t"]={}; json.dump(a,open(sys.argv[1],"w"))' "$KITH_AUTH"
-"$AUTH" grant echo@guest envsvc envsvc/t >/dev/null 2>&1; "$AUTH" grant echo envsvc envsvc/t >/dev/null 2>&1
+python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); a["profiles"]["envsvc/t"]={}; a["profiles"]["envsvc/g"]={"person":"guest"}; json.dump(a,open(sys.argv[1],"w"))' "$KITH_AUTH"
+"$AUTH" grant echo@guest envsvc envsvc/g >/dev/null 2>&1; "$AUTH" grant echo envsvc envsvc/t >/dev/null 2>&1
 GW=$KITH_HOME/agents/echo/files/people/guest/.work
 EXEC=("$AUTH" exec)
 exec_env() { (cd "$KITH_HOME/agents/echo/files/people/guest/proj" && env "$@" TMPDIR="$GW/tmp" XDG_CACHE_HOME="$GW/cache" UV_CACHE_DIR="$GW/cache/uv" \

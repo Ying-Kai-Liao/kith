@@ -84,6 +84,11 @@ pub(super) const ROWS: &[Method] = &[
                 "Whom the run is for (kith-auth's acting()): their own grant (agent@person) comes first, and another person's profile is refused unless lent, the owner's runs included. Only \"\" skips the check.",
             ),
             flag("profile", "string", &["--profile"], "Which of the granted profiles to use; the first granted otherwise."),
+            caller(
+                "connector",
+                "bool",
+                "Whether the service is a connector (an MCP server holding a person's account); absent means yes. For a connector a run for anyone but the owner uses only their own grant and a profile that is theirs, never the agent's own (the owner's) row.",
+            ),
         ],
         "json",
         &["secrets", "service-keys"],

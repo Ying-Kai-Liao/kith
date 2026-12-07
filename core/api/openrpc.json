@@ -11226,6 +11226,14 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "connector",
+          "summary": "Whether the service is a connector (an MCP server holding a person's account); absent means yes. For a connector a run for anyone but the owner uses only their own grant and a profile that is theirs, never the agent's own (the owner's) row.",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
         }
       ],
       "result": {
@@ -11262,6 +11270,9 @@
             "spellings": [
               "--profile"
             ]
+          },
+          "connector": {
+            "kind": "caller"
           }
         },
         "hidden": true

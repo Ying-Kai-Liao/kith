@@ -590,6 +590,8 @@ fn keys(
     let mut p = p;
     if let Some(o) = p.as_object_mut() {
         o.entry("person").or_insert(serde_json::json!(""));
+        // These fixtures are plain keys (github, mail); the connector fence has its own test below.
+        o.entry("connector").or_insert(serde_json::json!(false));
     }
     super::call(c, s, "secrets.serviceKeys", &p)
 }
@@ -812,6 +814,99 @@ fn service_keys_applies_the_person_rules_and_refuses_what_kith_auth_refuses() {
     )
     .expect("put");
     assert!(g(json!({})).expect("again").to_string().contains("ghp_new"));
+}
+
+/// guest-own-connectors I2: a connector run for anyone but the owner is the person's own grant on a profile that is theirs,
+/// never the agent's own row (the owner's account); a plain key service keeps the fallback.
+#[test]
+fn service_keys_never_hands_a_guest_the_owners_connector_account() {
+    use serde_json::json;
+    let c = db();
+    let store = MemoryKeyStore::default();
+    let s = slot(&store);
+    launch_fixture(&c, s.lock().unwrap().as_mut().unwrap());
+    for (id, owner, was) in [
+        ("kai", 1, None),
+        ("sam", 0, Some("[\"samuel\"]")),
+        ("jo", 0, None),
+    ] {
+        c.execute(
+            "INSERT INTO people (id, owner, was) VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, owner, was],
+        )
+        .expect("person");
+    }
+    let ask = |agent: &str, person: &str, connector: Option<bool>| {
+        let mut p = json!({"agent": agent, "service": "github", "vars": ["GITHUB_TOKEN"], "person": person});
+        if let Some(b) = connector {
+            p["connector"] = json!(b);
+        }
+        super::call(&c, &s, "secrets.serviceKeys", &p)
+    };
+    // Only the agent's own row (jo has none of their own): refused, and the owner's key is not named.
+    for connector in [None, Some(true)] {
+        let e = ask("coder", "jo", connector)
+            .expect_err("no own row")
+            .to_string();
+        assert!(
+            e.contains("no account of their own") && !e.contains("ghp_"),
+            "{e}"
+        );
+    }
+    // Their own row and their own profile: granted.
+    assert!(
+        ask("coder", "sam", None)
+            .expect("own")
+            .to_string()
+            .contains("ghp_sam")
+    );
+    // Their row naming the owner's profile, or one lent to them: refused.
+    for (profile, why) in [("github/work", "owner's"), ("github/lent", "lent")] {
+        c.execute("DELETE FROM secret_grants WHERE agent = 'coder@sam'", [])
+            .expect("clear");
+        c.execute(
+            "INSERT INTO secret_grants (agent, service, profile, seq) VALUES ('coder@sam', 'github', ?1, 0)",
+            [profile],
+        )
+        .expect("regrant");
+        let e = ask("coder", "sam", None).expect_err(why).to_string();
+        assert!(
+            e.contains("not sam's own account") && !e.contains("ghp_"),
+            "{why}: {e}"
+        );
+    }
+    // A profile with the person's old id still counts as theirs after a rename.
+    c.execute("DELETE FROM secret_grants WHERE agent = 'coder@sam'", [])
+        .expect("clear");
+    c.execute(
+        "UPDATE secret_profiles SET person = 'samuel' WHERE profile = 'github/sam'",
+        [],
+    )
+    .expect("old id");
+    c.execute(
+        "INSERT INTO secret_grants (agent, service, profile, seq) VALUES ('coder@sam', 'github', 'github/sam', 0)",
+        [],
+    )
+    .expect("regrant");
+    assert!(ask("coder", "sam", None).is_ok());
+    // The owner's run is unchanged: the agent's own row.
+    assert!(
+        ask("coder", "kai", None)
+            .expect("owner")
+            .to_string()
+            .contains("ghp_work")
+    );
+    // A service that is not a connector keeps the fallback (jo is refused only because the profile is kai's, not lent).
+    let e = ask("coder", "jo", Some(false))
+        .expect_err("kai's")
+        .to_string();
+    assert!(e.contains("kai's"), "{e}");
+    c.execute(
+        "UPDATE secret_profiles SET lent = '[\"jo\"]' WHERE profile = 'github/work'",
+        [],
+    )
+    .expect("lend");
+    assert!(ask("coder", "jo", Some(false)).is_ok());
 }
 
 #[test]
