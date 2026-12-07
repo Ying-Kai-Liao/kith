@@ -5,7 +5,7 @@ import Foundation
 
 /// The cloud contract these types were made from.
 public enum CloudContract {
-    public static let sha256 = "87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9"
+    public static let sha256 = "d4d82a1042c8a459158b18a25cb987dfd4a01ae447675e93dd83668e74e1accb"
 }
 
 /// What this account is on a computer. Absent (a cloud from before invites) means owner.
@@ -1190,14 +1190,12 @@ public struct ContactChanged: Codable, Hashable, Sendable {
     }
 }
 
-/// Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.
+/// The proof: token is h1 (the invite link's proof), never the token itself. Without it: 400.
 public struct AcceptInvite: Codable, Hashable, Sendable {
     public var token: String?
-    public var byAddress: Bool?
 
-    public init(token: String? = nil, byAddress: Bool? = nil) {
+    public init(token: String? = nil) {
         self.token = token
-        self.byAddress = byAddress
     }
 }
 
@@ -1208,19 +1206,6 @@ public struct InviteAccepted: Codable, Hashable, Sendable {
     public init(computerId: String, membershipId: String? = nil) {
         self.computerId = computerId
         self.membershipId = membershipId
-    }
-}
-
-/// Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.
-public struct InviteClaimed: Codable, Hashable, Sendable {
-    public var computerId: String
-    public var inviteId: String
-    public var ownerName: String?
-
-    public init(computerId: String, inviteId: String, ownerName: String? = nil) {
-        self.computerId = computerId
-        self.inviteId = inviteId
-        self.ownerName = ownerName
     }
 }
 
@@ -1302,7 +1287,6 @@ public enum CloudPath {
     public static let hostPcAck = "v1/host/pc/ack"
     public static func hostSendPersonChat(_ contactId: String) -> String { "v1/host/contacts/\(contactId)/messages" }
     public static func acceptInvite(_ inviteId: String) -> String { "v1/invites/\(inviteId)/accept" }
-    public static let claimInviteByEmail = "v1/invites/claim"
     public static func invitePreview(_ computerId: String, _ inviteId: String) -> String { "v1/invites/\(computerId)/\(inviteId)/preview" }
     public static let hostCreateBotInvite = "v1/host/bot-invites"
     public static func hostRevokeBotInvite(_ inviteId: String) -> String { "v1/host/bot-invites/\(inviteId)/revoke" }
@@ -1476,7 +1460,6 @@ extension CloudContract {
         case "ContactChanged": _ = try d.decode(ContactChanged.self, from: data)
         case "AcceptInvite": _ = try d.decode(AcceptInvite.self, from: data)
         case "InviteAccepted": _ = try d.decode(InviteAccepted.self, from: data)
-        case "InviteClaimed": _ = try d.decode(InviteClaimed.self, from: data)
         case "AcceptBotInvite": _ = try d.decode(AcceptBotInvite.self, from: data)
         case "BotInviteAccepted": _ = try d.decode(BotInviteAccepted.self, from: data)
         default: return false

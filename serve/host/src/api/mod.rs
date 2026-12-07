@@ -50,7 +50,6 @@ mod folders;
 mod guard_props;
 mod host;
 mod http;
-pub(crate) mod invite_address;
 pub(crate) mod invite_preview;
 mod invite_proof;
 #[cfg(test)]
