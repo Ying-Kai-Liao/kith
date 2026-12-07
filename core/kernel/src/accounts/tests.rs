@@ -12,6 +12,8 @@ struct Fake {
     grants: Vec<String>,
     /// What the one-request probe answers instead of a good reply: (exit code, stdout).
     refusal: Option<(i32, &'static str)>,
+    /// The probe outlives the status timeout (exit code 124).
+    slow: bool,
     asked: RefCell<Vec<String>>,
 }
 
@@ -22,6 +24,7 @@ impl Fake {
             logged: vec![],
             grants: vec![],
             refusal: None,
+            slow: false,
             asked: RefCell::new(vec![]),
         }
     }
@@ -43,6 +46,9 @@ impl Outside for Fake {
         }
         let dir = env.first().map_or("", |e| e.1);
         if argv.contains(&"-p") {
+            if self.slow {
+                return (Some(124), String::new());
+            }
             return self.refusal.map_or(
                 (Some(0), r#"{"is_error":false,"result":"ok"}"#.to_owned()),
                 |(c, o)| (Some(c), o.to_owned()),
@@ -1354,4 +1360,100 @@ fn a_limit_message_marks_the_account_out_until_its_reset_and_the_chain_skips_its
         st["accounts"].get("claude:b").is_none(),
         "the twin was never tried: {st}"
     );
+}
+
+fn probes(f: &Fake) -> usize {
+    f.asked
+        .borrow()
+        .iter()
+        .filter(|a| a.contains(" -p "))
+        .count()
+}
+
+#[test]
+fn the_probe_is_light_and_never_bare() {
+    let h = Home::new("probe-argv");
+    let fake = Fake::new();
+    assert_eq!(probe::refused(&h.ctx(&fake), None, 1_000.0), None);
+    let asked = fake.asked.borrow();
+    let line = &asked[0];
+    for flag in [
+        "--strict-mcp-config",
+        "--setting-sources  ",
+        "--disable-slash-commands",
+        "--tools ",
+    ] {
+        assert!(line.contains(flag), "{flag} missing from {line}");
+    }
+    assert!(!line.contains("--bare"));
+}
+
+#[test]
+fn a_probe_that_times_out_reads_ready_and_is_not_repeated_for_the_back_off() {
+    let h = Home::new("probe-timeout");
+    let mut fake = Fake::new();
+    fake.slow = true;
+    let ctx = h.ctx(&fake);
+    assert_eq!(probe::refused(&ctx, None, 1_000.0), None);
+    assert_eq!(probes(&fake), 1);
+    // inside the back-off: no second probe, still ready
+    assert_eq!(probe::refused(&ctx, None, 1_089.0), None);
+    assert_eq!(probes(&fake), 1);
+    // after it: asked again
+    assert_eq!(probe::refused(&ctx, None, 1_091.0), None);
+    assert_eq!(probes(&fake), 2);
+}
+
+#[test]
+fn a_definite_answer_is_kept_for_ten_minutes() {
+    let h = Home::new("probe-keep");
+    let mut fake = Fake::new();
+    fake.refusal = Some((
+        1,
+        r#"{"is_error":true,"result":"API Error: 403 payment past due"}"#,
+    ));
+    let ctx = h.ctx(&fake);
+    let first = probe::refused(&ctx, None, 1_000.0);
+    assert!(first.is_some());
+    assert_eq!(probe::refused(&ctx, None, 1_599.0), first);
+    assert_eq!(probes(&fake), 1);
+    assert_eq!(probe::refused(&ctx, None, 1_601.0), first);
+    assert_eq!(probes(&fake), 2);
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)] // flock(2) stands in for the other process's probe
+#[test]
+fn a_caller_waits_for_the_probe_in_flight_and_reuses_its_answer() {
+    use std::os::fd::AsRawFd;
+    let h = Home::new("probe-lock");
+    let fake = Fake::new();
+    let ctx = h.ctx(&fake);
+    let lock = probe::lock_file(&ctx, "default");
+    assert_ne!(lock, probe::lock_file(&ctx, "/some/other/login"));
+    let cache = h.machine().join("accounts").join("probe.json");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    // the "other process": takes the login's lock, answers, lets go
+    let first = std::thread::spawn(move || {
+        let f = std::fs::File::create(&lock).unwrap();
+        unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+        held_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(
+            &cache,
+            r#"{"default": {"at": 1000.0, "why": "subscription refused (403)"}}"#,
+        )
+        .unwrap();
+    });
+    held_rx.recv().unwrap();
+    // a different login is not held up by it
+    let other = Path::new("/some/other/login");
+    assert_eq!(probe::refused(&ctx, Some(other), 1_000.0), None);
+    assert_eq!(probes(&fake), 1);
+    // the same login waits, then reads the first answer instead of probing
+    let why = probe::refused(&ctx, None, 1_001.0);
+    first.join().unwrap();
+    assert_eq!(why.as_deref(), Some("subscription refused (403)"));
+    assert_eq!(probes(&fake), 1);
 }
