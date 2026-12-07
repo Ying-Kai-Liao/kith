@@ -126,13 +126,17 @@ impl Outside for System {
 
 /// `subprocess.run(..., capture_output, timeout=20, stdin=DEVNULL)`: stdout only; stderr is dropped.
 fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Option<i32>, String)> {
-    let mut child = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    // Its own process group, so a timeout ends what the command started too (a lone `kill` left those running).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -147,6 +151,7 @@ fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Opt
             break status.code().unwrap_or(-1);
         }
         if start.elapsed() >= STATUS_TIMEOUT {
+            kill_group(&child);
             let _ = child.kill();
             let _ = child.wait();
             let _ = reader.join();
@@ -156,6 +161,19 @@ fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Opt
     };
     Ok((Some(code), reader.join().unwrap_or_default()))
 }
+
+/// Kill the child's whole process group (it leads its own, see `run_with_timeout`).
+#[cfg(unix)]
+#[allow(unsafe_code)] // killpg(2)
+fn kill_group(child: &std::process::Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: signals a process group this module created; a gone group only answers an error.
+        unsafe { libc::killpg(pid, libc::SIGKILL) };
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_child: &std::process::Child) {}
 
 // --- Python's output forms ------------------------------------------------------------------------------------------
 

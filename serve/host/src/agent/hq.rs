@@ -375,8 +375,12 @@ async fn run_bound(
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
+    // Its own process group, so a timeout can end everything it started.
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn().with_context(|| format!("starting {}", bin.display()))?;
-    if let (Some(grant), Some(pid)) = (grant, child.id()) {
+    let pid = child.id();
+    if let (Some(grant), Some(pid)) = (grant, pid) {
         grant.bind_pid(pid).await;
     }
     let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
@@ -387,9 +391,16 @@ async fn run_bound(
         let status = child.wait().await?;
         Ok::<_, std::io::Error>((status, stdout, stderr))
     };
-    let (status, stdout, stderr) = tokio::time::timeout(budget, work)
-        .await
-        .map_err(|_| anyhow!("`{shown}` took longer than {}s", budget.as_secs()))??;
+    let timed = tokio::time::timeout(budget, work).await;
+    if timed.is_err() {
+        // `kill_on_drop` ends only kith; the `claude` probes under it would be left running with no parent.
+        #[cfg(unix)]
+        if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
+            // SAFETY: signals the process group this function made for the child.
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+    }
+    let (status, stdout, stderr) = timed.map_err(|_| anyhow!("`{shown}` took longer than {}s", budget.as_secs()))??;
     if !status.success() {
         // A `--json` command reports its refusal as {"ok": false, "error"} on stdout and leaves stderr empty.
         let said =
