@@ -40,6 +40,7 @@ modes=(
   "components-thread|-kithComponentGallery -kithGallerySection thread"
   "components-cards|-kithComponentGallery -kithGallerySection cards"
   "components-dock|-kithComponentGallery -kithGallerySection dock"
+  "components-pages|-kithComponentGallery -kithGallerySection pages"
   "demo-crew|-kithDemoScreens crew"
   "demo-you|-kithDemoScreens you"
   "demo-you-scrolled|-kithDemoScreens you-scrolled"
