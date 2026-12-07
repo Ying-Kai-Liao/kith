@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '56f1dfa71b01431b94ec2d4ab603476e439cbc305384ec2c3fb2194dd150acb6'
+export const CONTRACT_SHA256 = '99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -73,6 +73,18 @@ export const HostPressureValues = ['normal', 'warn', 'critical'] as const
 export type HostPressure = (typeof HostPressureValues)[number]
 /** How a consumer reads a HostPressure word: one this version doesn't know is 'normal'. */
 export const decodeHostPressure = (raw: unknown): HostPressure => known(HostPressureValues, raw, 'normal')
+
+/** Why the run gate holds new agent runs: every slot is taken, or memory is short. */
+export const HostGateBlockValues = ['slots', 'memory'] as const
+export type HostGateBlock = (typeof HostGateBlockValues)[number]
+/** How a consumer reads a HostGateBlock word: one this version doesn't know is 'unknown'. */
+export const decodeHostGateBlock = (raw: unknown): HostGateBlock | 'unknown' => known(HostGateBlockValues, raw, 'unknown')
+
+/** How strained this computer is, for one quiet status: ok, busy (load, memory pressure or a held gate) or lowDisk (a volume with Kith on it is nearly full; wins over busy). A word this version doesn't know is its own state. */
+export const HostStateValues = ['ok', 'busy', 'lowDisk'] as const
+export type HostState = (typeof HostStateValues)[number]
+/** How a consumer reads a HostState word: one this version doesn't know is 'unknown'. */
+export const decodeHostState = (raw: unknown): HostState | 'unknown' => known(HostStateValues, raw, 'unknown')
 
 /** What kind of computer the host runs on (the apps' computer icon). One this version doesn't know is a desktop. */
 export const DeviceValues = ['laptop', 'macmini', 'macstudio', 'imac', 'macpro', 'desktop', 'linux'] as const
@@ -617,20 +629,35 @@ export interface HostMemory {
   swapTotalBytes?: number | null
 }
 
-/** One mounted volume of this computer. */
+/** One mounted volume of this computer. kith lists what of Kith lives on it: "machine" (this computer's own state folder) and "agents" (the agents folder); absent where nothing is read or nothing of Kith is there. */
 export interface HostDisk {
   mount: string
   name: string
   totalBytes: number
   freeBytes: number
+  kith?: string[] | null
 }
 
-/** This computer's load now: cpu is {percent: number, cores: int} (json: the contract has no number type), null where unread. */
+/** The run gate that admits agent runs, as the host reads it: running and waiting runs, why it holds (null when it does not), its slot limit, and its own memory reading (freePercent a whole percent, swapUsedGb in GB: json, the contract has no number type; each null where unread). */
+export interface HostGate {
+  running: number
+  waiting: number
+  blocked?: HostGateBlock | null
+  maxRunning: number
+  freePercent?: number | null
+  swapUsedGb?: unknown | null
+}
+
+/** This computer's load now: cpu is {percent: number, cores: int, load1: number} (json: the contract has no number type; load1 is the 1-minute load average, absent where unread), null where unread. gate, claudeProcesses, state and holding are absent from an older host; treat a missing state as unknown. claudeProcesses counts running processes named claude. holding is true while the gate is blocked with runs waiting. */
 export interface HostHealth {
   at: number
   cpu?: unknown | null
   memory: HostMemory
   disks: HostDisk[]
+  gate?: HostGate | null
+  claudeProcesses?: number | null
+  state?: HostState | null
+  holding?: boolean | null
 }
 
 /** One permission rule of an agent, raw (placeholders such as {{HOME_REAL}} unexpanded). list is allow, ask or deny; source is role/settings.json or allowed.json; id and kind come only from allowed.json entries. */
@@ -1865,6 +1892,7 @@ export interface Types {
   RoomPeople: RoomPeople
   HostMemory: HostMemory
   HostDisk: HostDisk
+  HostGate: HostGate
   HostHealth: HostHealth
   AgentRule: AgentRule
   AgentRules: AgentRules
@@ -2035,8 +2063,8 @@ export interface Types {
 export type TypeName = keyof Types
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, ShareEvent, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
-type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
+/** true for an enum whose unknown values are 'unknown': EntryKind, Permission, ShareEvent, HostGateBlock, HostState, BotGuestState, MessageVia, BotEntryKind, RoomConversationEnd, BotErrorCode, SectionSource. */
+type IsOpen<T> = Same<T, EntryKind> | Same<T, Permission> | Same<T, ShareEvent> | Same<T, HostGateBlock> | Same<T, HostState> | Same<T, BotGuestState> | Same<T, MessageVia> | Same<T, BotEntryKind> | Same<T, RoomConversationEnd> | Same<T, BotErrorCode> | Same<T, SectionSource> | Same<T, Blocks.Place>
 /**
  * A type as a consumer receives it (see `receive`): a field of an enum whose unknown values are their own state may
  * also be 'unknown'; any other enum's unknown value already reads as the value the contract names. A `json` value
@@ -2380,6 +2408,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WelcomeLevel: { values: WelcomeLevelValues, unknown: 'ask' },
     AgentRole: { values: AgentRoleValues, unknown: 'guest' },
     HostPressure: { values: HostPressureValues, unknown: 'normal' },
+    HostGateBlock: { values: HostGateBlockValues, unknown: 'unknown' },
+    HostState: { values: HostStateValues, unknown: 'unknown' },
     Device: { values: DeviceValues, unknown: 'desktop' },
     BotProvider: { values: BotProviderValues, unknown: 'other' },
     BotGuestState: { values: BotGuestStateValues, unknown: 'unknown' },
@@ -2448,8 +2478,9 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     RoomPerson: { fields: { person: 'string', joinedGen: 'int', leftGen: 'int?' } },
     RoomPeople: { fields: { enabled: 'bool', gen: 'int', people: '[RoomPerson]' } },
     HostMemory: { fields: { pressure: 'HostPressure?', usedBytes: 'int?', totalBytes: 'int?', swapUsedBytes: 'int?', swapTotalBytes: 'int?' } },
-    HostDisk: { fields: { mount: 'string', name: 'string', totalBytes: 'int', freeBytes: 'int' } },
-    HostHealth: { fields: { at: 'int', cpu: 'json?', memory: 'HostMemory', disks: '[HostDisk]' } },
+    HostDisk: { fields: { mount: 'string', name: 'string', totalBytes: 'int', freeBytes: 'int', kith: '[string]?' } },
+    HostGate: { fields: { running: 'int', waiting: 'int', blocked: 'HostGateBlock?', maxRunning: 'int', freePercent: 'int?', swapUsedGb: 'json?' } },
+    HostHealth: { fields: { at: 'int', cpu: 'json?', memory: 'HostMemory', disks: '[HostDisk]', gate: 'HostGate?', claudeProcesses: 'int?', state: 'HostState?', holding: 'bool?' } },
     AgentRule: { fields: { list: 'string', rule: 'string', source: 'string', id: 'string?', kind: 'string?' } },
     AgentRules: { fields: { agent: 'string', rules: '[AgentRule]' } },
     CreatedInvite: { fields: { inviteId: 'string', link: 'string', appLink: 'string', kithLink: 'string', webLink: 'string?', pageLink: 'string?', expiresAt: 'int', personId: 'string' }, mayOmit: ['webLink', 'pageLink'] },
