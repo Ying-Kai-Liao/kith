@@ -59,6 +59,7 @@ mod steps;
 mod steps_cmd;
 mod store;
 mod supervise;
+mod swr;
 mod terminal;
 #[cfg(unix)]
 mod threads_cmd;

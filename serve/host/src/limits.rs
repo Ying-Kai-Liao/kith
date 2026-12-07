@@ -59,6 +59,10 @@ async fn kith_json(args: &[&str], budget: Duration) -> Result<Value> {
     serde_json::from_str(out.trim()).map_err(|e| anyhow!("kith {} gave something that isn't JSON: {e}", args.join(" ")))
 }
 
+/// `usageReport`'s answers, by period.
+static REPORTS: std::sync::LazyLock<crate::swr::Swr> =
+    std::sync::LazyLock::new(|| crate::swr::Swr::new(Duration::from_secs(30)));
+
 /// How long an agent's per-person answer is kept for `myUsage`: each read starts the ledger and `kith-auth`, and an
 /// invited person can ask as often as they like.
 const MEMBERS_KEPT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
@@ -88,7 +92,18 @@ pub async fn members_of(agent: &str) -> Result<Value> {
 pub async fn call(method: &str, b: &Value) -> Result<Option<Value>> {
     Ok(Some(match method {
         // Profile > Usage: the period's total at API prices, agents vs your own sessions, a row per agent.
-        "usageReport" => kith_json(&["cost", "usage", period_of(b)?, "--json"], READ).await?,
+        // The ledger scan takes seconds and the You page asks on every visit: one read serves the askers of the next
+        // half minute (an older answer goes out at once and is read again behind it); `refresh: true` reads now.
+        "usageReport" => {
+            let period = period_of(b)?.to_owned();
+            let key = period.clone();
+            REPORTS
+                .get(&key, b["refresh"].as_bool().unwrap_or(false), move || {
+                    let period = period.clone();
+                    async move { kith_json(&["cost", "usage", &period, "--json"], READ).await }
+                })
+                .await?
+        }
         // One agent: its total, days, forecast, models and costliest runs.
         "agentUsage" => kith_json(&["cost", "agent", agent_of(b)?, period_of(b)?, "--json"], READ).await?,
         // The limit sheet: `limit` dollars a month (null forgets it), `at` ask | tell | hold; answers the agent view.
