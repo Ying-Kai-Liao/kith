@@ -23,6 +23,9 @@ struct YouView: View {
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
     @State private var glance = YouSummary()
+    @State private var keys: KeysStore?
+    /// The computer `keys` was built for: another owned computer gets its own store.
+    @State private var keysComputer: ComputerID?
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     /// The call engine the Voice settings keep on this phone (`VoiceSettings.engineKey`, which is not visible here).
     @AppStorage("callEngine") private var voiceEngine = "device"
@@ -167,7 +170,10 @@ struct YouView: View {
         .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
-                YouKeysSheet(store: store)
+                // The one store `load()` made; a store built here would restart its load on every render.
+                if let keys, keysComputer == store.computer.id {
+                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
+                }
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -348,14 +354,33 @@ struct YouView: View {
 
     private func load() async {
         #if DEBUG
-        if DemoScreens.active { await glance.demo(); return }
+        if DemoScreens.active {
+            deviceCount = 3
+            if let store = ownedStore { prepareKeys(for: store) }
+            await glance.demo()
+            await keys?.load()
+            return
+        }
         #endif
         if inviteeOnly {
             await glance.loadShared(stores: memberStores)
             return
         }
         guard let store = ownedStore else { return }
+        let keys = prepareKeys(for: store)
+        async let loadedKeys: Void = keys.load()
         await glance.loadOwned(store: store)
+        await loadedKeys
+    }
+
+    /// The Keys store for this computer, kept across renders and rebuilt only when another computer is picked.
+    @discardableResult
+    private func prepareKeys(for store: BotStore) -> KeysStore {
+        if keysComputer == store.computer.id, let keys { return keys }
+        let made = KeysStore(store: store)
+        keys = made
+        keysComputer = store.computer.id
+        return made
     }
 
     private func loadWidgets() async {
@@ -674,17 +699,4 @@ private struct YouComputerPage<Content: View>: View {
         .background(Palette.background)
         .hidesSystemNavigationBar()
     }
-}
-
-/// One `KeysStore` for as long as the Keys sheet is up: a store built in the sheet's body would restart its load on every render.
-private struct YouKeysSheet: View {
-    let hostName: String
-    @State private var keys: KeysStore
-
-    init(store: BotStore) {
-        hostName = store.hostName
-        _keys = State(initialValue: KeysStore(store: store))
-    }
-
-    var body: some View { KeysAndAccountsView(keys: keys, hostName: hostName) }
 }
