@@ -119,7 +119,8 @@ fn the_feed_entry_is_read_into_the_servers_and_gone_before_the_engine_starts() {
     std::fs::create_dir_all(&dir).unwrap();
     let (a, feed) = (dir.join("1.mcp.json"), dir.join("1.permit.mcp.json"));
     std::fs::write(&a, r#"{"mcpServers": {"steps": {"command": "s"}}}"#).unwrap();
-    std::fs::write(&feed, r#"{"mcpServers": {"kithpermit": {"command": "k", "env": {"KITH_ASK_TOKEN": "t"}}}}"#).unwrap();
+    std::fs::write(&feed, r#"{"mcpServers": {"kithpermit": {"command": "k", "env": {"KITH_ASK_TOKEN": "t"}}}}"#)
+        .unwrap();
     let merged = merge_mcp(&format!("{}\n{}", a.display(), feed.display()));
     let (a_left, feed_left) = (a.exists(), feed.exists());
     let _ = std::fs::remove_dir_all(&dir);

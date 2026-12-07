@@ -33,6 +33,7 @@ mod door;
 mod helper;
 mod hooks;
 pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
+mod call;
 mod feed;
 #[cfg(all(test, unix))]
 mod feed_tests;

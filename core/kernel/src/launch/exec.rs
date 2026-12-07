@@ -637,9 +637,7 @@ fn other_engine(
     );
     env.insert("KITH_RUN_DIRS".to_owned(), dirs.join("\n"));
     // An owner's codex task may post to the Feed: the token goes to a `kithpermit` entry of its own, never into the engine's env.
-    let feed = if !feed_wanted(&plan.harness, plan.owner, plan.nested, !task.is_empty()) {
-        None
-    } else {
+    let feed = if feed_wanted(&plan.harness, plan.owner, plan.nested, !task.is_empty()) {
         let file = runs.join(format!("{pid}{FEED_MCP}"));
         let feed = codex_feed(&plan.permit_mcp, &mut env, &file, |e| {
             let session = feed_session(e);
@@ -660,6 +658,8 @@ fn other_engine(
             mcp.push_str(&file.to_string_lossy());
         }
         feed
+    } else {
+        None
     };
     env.insert("KITH_RUN_MCP".to_owned(), mcp);
     // Network inside the sandbox: the owner's run of an agent with `reads_others: false` (the cap's own reading, missing = reader)
@@ -716,7 +716,7 @@ fn other_engine(
 }
 
 /// The file name (after the pid) of the third MCP file of a codex task run: the Feed entry. `engine-run` reads it and deletes
-/// it before the engine starts (serve/host engine_run.rs `merge_mcp`).
+/// it before the engine starts (serve/host `engine_run.rs` `merge_mcp`).
 pub const FEED_MCP: &str = ".permit.mcp.json";
 
 /// Only an owner's own codex task: not a terminal, not a run another run started (its `KITH_ASK_*` are dropped, plan.rs), and
@@ -744,9 +744,11 @@ fn feed_session(env: &Env) -> String {
     }
 }
 
-/// Gives an owner's codex task the Feed: an owner ask token (the host's pair when it gave one, else `issue`'s) in the `env` of a
-/// `kithpermit` server limited to `feed_post`, written to `file` (0600). The pair leaves `env`, so the engine and the shells
-/// it starts never hold it; no person's or guest's run gets one. `None`: no host, so no token and no entry.
+/// Gives an owner's codex task what it can do through the host, in the `env` of a `kithpermit` server written to `file` (0600):
+/// `feed_post` with an owner ask token (the host's pair when it gave one, else `issue`'s), and `call_person` with the call
+/// pair the host put in the run's env (a scheduled run has it; nothing is issued for it). The pairs leave `env`, so the engine
+/// and the shells it starts never hold them; no person's or guest's run gets one. `KITH_PERMIT_TOOLS` lists the tools whose
+/// pair is there. `None`: no pair at all, so no entry.
 fn codex_feed(
     permit_mcp: &str,
     env: &mut Env,
@@ -764,10 +766,19 @@ fn codex_feed(
     }
     let token = env.remove("KITH_ASK_TOKEN").unwrap_or_default();
     let socket = env.remove("KITH_ASK_SOCKET").unwrap_or_default();
-    if token.is_empty() || socket.is_empty() {
+    let feed_ok = !token.is_empty() && !socket.is_empty();
+    // the KITH_ name wins; both leave the env
+    let mut pair = |n: &str| {
+        let k = env.remove(&format!("KITH_{n}")).filter(|v| !v.is_empty());
+        let h = env.remove(&format!("HQ_{n}"));
+        k.or(h).unwrap_or_default()
+    };
+    let (chat, key) = (pair("CALL_CHAT"), pair("CALL_KEY"));
+    let call_ok = !chat.is_empty() && !key.is_empty();
+    if !feed_ok && !call_ok {
         return None;
     }
-    let issued = (!given).then(|| token.clone());
+    let issued = (feed_ok && !given).then(|| token.clone());
     let mut entry = serde_json::from_str::<serde_json::Value>(permit_mcp)
         .ok()
         .and_then(|v| v["mcpServers"]["kithpermit"].as_object().cloned());
@@ -777,10 +788,26 @@ fn codex_feed(
             issued,
         });
     };
-    entry.insert(
-        "env".to_owned(),
-        serde_json::json!({"KITH_ASK_TOKEN": token, "KITH_ASK_SOCKET": socket, "KITH_PERMIT_TOOLS": "feed_post"}),
-    );
+    let mut tools = Vec::new();
+    let mut e = serde_json::Map::new();
+    if feed_ok {
+        tools.push("feed_post");
+        e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
+        e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
+    }
+    if call_ok {
+        tools.push("call_person");
+        e.insert("KITH_CALL_CHAT".to_owned(), chat.into());
+        e.insert("KITH_CALL_KEY".to_owned(), key.into());
+        // the tool reaches the host's local API: the agent it speaks for, and where the host is
+        for n in ["KITH_AGENT", "KITH_SERVE_DIR", "KITH_SERVE_PORT"] {
+            if let Some(v) = env.get(n).filter(|v| !v.is_empty()) {
+                e.insert(n.to_owned(), v.clone().into());
+            }
+        }
+    }
+    e.insert("KITH_PERMIT_TOOLS".to_owned(), tools.join(",").into());
+    entry.insert("env".to_owned(), serde_json::Value::Object(e));
     let doc = serde_json::json!({"mcpServers": {"kithpermit": entry}});
     let wrote = write_private(file, &format!("{doc}\n"));
     Some(Feed { wrote, issued })
@@ -918,6 +945,76 @@ mod tests {
             "host-tok"
         );
         end_feed(Some(feed), |_| panic!("the host's token was revoked"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entry_env(file: &Path) -> serde_json::Value {
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        doc["mcpServers"]["kithpermit"]["env"].clone()
+    }
+
+    #[test]
+    fn the_call_pair_leaves_the_engine_env_and_sits_in_the_entry_that_lists_the_tools_present() {
+        let dir = feed_dir("callpair");
+        // a scheduled run: the call pair and no ask pair, and the host is down for the issue
+        let file = dir.join("10.permit.mcp.json");
+        let mut env = Env::new();
+        for (k, v) in [
+            ("KITH_CALL_CHAT", "chat-1"),
+            ("HQ_CALL_CHAT", "chat-1"),
+            ("KITH_CALL_KEY", "key-1"),
+            ("HQ_CALL_KEY", "key-1"),
+            ("KITH_AGENT", "personal"),
+            ("KITH_MODEL", "m"),
+        ] {
+            env.insert(k.to_owned(), v.to_owned());
+        }
+        let feed = codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).unwrap();
+        assert!(feed.wrote && feed.issued.is_none());
+        assert_eq!(
+            env.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["KITH_AGENT", "KITH_MODEL"],
+            "neither name of either call variable stays"
+        );
+        let e = entry_env(&file);
+        assert_eq!(e["KITH_CALL_CHAT"], "chat-1");
+        assert_eq!(e["KITH_CALL_KEY"], "key-1");
+        assert_eq!(e["KITH_AGENT"], "personal");
+        assert_eq!(e["KITH_PERMIT_TOOLS"], "call_person");
+        assert!(e.get("KITH_ASK_TOKEN").is_none());
+        let mode = std::fs::metadata(&file).unwrap().permissions();
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o077, 0);
+        // both pairs: both tools
+        let file = dir.join("11.permit.mcp.json");
+        let mut env = Env::new();
+        env.insert("KITH_CALL_CHAT".to_owned(), "c".to_owned());
+        env.insert("KITH_CALL_KEY".to_owned(), "k".to_owned());
+        let feed = codex_feed(PERMIT, &mut env, &file, issuing).unwrap();
+        assert_eq!(feed.issued.as_deref(), Some("issued-tok"));
+        assert!(env.is_empty());
+        assert_eq!(
+            entry_env(&file)["KITH_PERMIT_TOOLS"],
+            "feed_post,call_person"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_person_or_guest_run_keeps_the_call_pair_out_of_any_entry() {
+        let dir = feed_dir("callnone");
+        let file = dir.join("12.permit.mcp.json");
+        for (k, v) in [("KITH_PERSON", "ann"), ("KITH_RUN_TOKEN", "g")] {
+            let mut env = Env::new();
+            env.insert(k.to_owned(), v.to_owned());
+            env.insert("KITH_CALL_CHAT".to_owned(), "c".to_owned());
+            env.insert("KITH_CALL_KEY".to_owned(), "k".to_owned());
+            assert!(codex_feed(PERMIT, &mut env, &file, |_| panic!("issued")).is_none());
+            assert!(!file.exists(), "{k}");
+        }
+        // a nested run or a terminal is not wanted at all (feed_wanted), so codex_feed is never reached for it
+        assert!(!feed_wanted("codex", true, true, true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
