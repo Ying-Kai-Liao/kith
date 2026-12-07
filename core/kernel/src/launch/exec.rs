@@ -422,7 +422,7 @@ fn run_one(
         Err(code) => return code,
     };
     let mut env = plan.env.clone();
-    // A run another run started is no job's run, whatever the engine's environment carried down to it.
+    // A run another run started is no job's run (its token must not say so), whatever the engine's environment carried down.
     if plan.nested {
         env.remove("KITH_SCHED_SESSION");
     }
@@ -554,6 +554,7 @@ fn run_one(
                 alone: *steps.alone.borrow(),
                 held: flags.held,
                 kbin,
+                permit_mcp: plan.permit_mcp.clone(),
                 ctx: &ctx,
                 deps,
             },
@@ -738,15 +739,14 @@ struct Feed {
 /// The session the token is bound to: the host's turn when there is one, else the folder, as `start.rs` does.
 fn feed_session(env: &Env) -> String {
     let turn = get(env, "KITH_TURN_CONVERSATION").trim().to_owned();
-    let session = if turn.is_empty() {
+    if turn.is_empty() {
         format!(
             "continue:{}",
             std::env::current_dir().unwrap_or_default().display()
         )
     } else {
         turn
-    };
-    start::ask_session(env, session)
+    }
 }
 
 /// Gives an owner's codex task what it can do through the host, in the `env` of a `kithpermit` server written to `file` (0600):
@@ -1065,18 +1065,6 @@ mod tests {
         assert!(feed_session(&env).starts_with("continue:"));
         env.insert("KITH_TURN_CONVERSATION".to_owned(), "tg:7#house".to_owned());
         assert_eq!(feed_session(&env), "tg:7#house");
-        // a scheduled run's token is bound to its job's conversation, whatever else names a session
-        env.insert(
-            "KITH_SCHED_SESSION".to_owned(),
-            "schedule:house:fu-1:codex".to_owned(),
-        );
-        assert_eq!(feed_session(&env), "schedule:house:fu-1:codex");
-        assert_eq!(
-            start::ask_session(&env, "sid".to_owned()),
-            "schedule:house:fu-1:codex"
-        );
-        env.remove("KITH_SCHED_SESSION");
-        assert_eq!(start::ask_session(&env, "sid".to_owned()), "sid");
     }
 
     /// The entry as codex starts it: a server whose whole env is the entry's `env`, asked to list and to post, against a fake host.

@@ -392,7 +392,7 @@ fn the_tool_descriptions_teach_the_use() {
 }
 
 /// `issue` against a fake local API: the body it sent.
-fn issued_body(args: &[&str], name: &str) -> Value {
+fn issued_body(args: &[&str], name: &str, extra: &[(&str, &str)]) -> Value {
     let data = crate::hostlocal::testkit::data_dir(name);
     let h = crate::hostlocal::testkit::serve_once(
         &data,
@@ -402,6 +402,9 @@ fn issued_body(args: &[&str], name: &str) -> Value {
     let mut env = Env::with(&[]);
     env.set("KITH_SERVE_DIR", data.to_str().unwrap());
     env.set("KITH_SERVE_PORT", "1");
+    for (k, v) in extra {
+        env.set(k, v);
+    }
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let out = run(&env, &data, &args, &mut std::io::empty());
     assert_eq!(out.code, 0, "{}", out.stderr);
@@ -415,11 +418,12 @@ fn interactive_is_sent_only_when_the_verb_says_so() {
     let tty = issued_body(
         &["issue", "personal", "sess", "42", "--interactive"],
         "fu-tty",
+        &[],
     );
     assert_eq!(tty["interactive"], true);
     assert_eq!(tty["agent"], "personal");
     // the plain verb (a `-p` run, a nested run, `kith ask`, a schedule) never says it
-    let plain = issued_body(&["issue", "personal", "sess", "42"], "fu-plain");
+    let plain = issued_body(&["issue", "personal", "sess", "42"], "fu-plain", &[]);
     assert!(plain.get("interactive").is_none(), "{plain}");
 }
 
@@ -454,4 +458,31 @@ fn call_person_sends_the_runs_token_when_it_holds_one_and_none_when_it_does_not(
         assert_eq!(body["key"], "key-1");
     }
     let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn a_scheduled_runs_token_keeps_its_session_and_names_the_job_beside_it() {
+    // the session stays what a card's resume reads (a Claude session id); the job rides in its own field
+    let job = issued_body(
+        &[
+            "issue",
+            "personal",
+            "3f2a9c1e-0000-4000-8000-000000000000",
+            "42",
+        ],
+        "fu-sched",
+        &[("KITH_SCHED_SESSION", "schedule:personal:fu-abc:claude")],
+    );
+    assert_eq!(job["session"], "3f2a9c1e-0000-4000-8000-000000000000");
+    assert_eq!(job["schedule"], "personal:fu-abc:claude");
+    assert!(job.get("interactive").is_none());
+    // nothing that is not a job's conversation is taken for one
+    for bad in ["", "tg:7#house", "schedule:a:b", "schedule:a:b:c:d"] {
+        let b = issued_body(
+            &["issue", "personal", "s", "42"],
+            "fu-nosched",
+            &[("KITH_SCHED_SESSION", bad)],
+        );
+        assert!(b.get("schedule").is_none(), "{bad}");
+    }
 }

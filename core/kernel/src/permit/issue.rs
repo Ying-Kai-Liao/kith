@@ -84,6 +84,14 @@ fn not_running(env: &Env, kernel: &Path) -> String {
     )
 }
 
+/// `<agent>:<job>:<engine>` of the job this run is a turn of (`KITH_SCHED_SESSION` is `schedule:` and that).
+pub fn scheduled(env: &Env) -> Option<String> {
+    env.get("KITH_SCHED_SESSION")
+        .and_then(|s| s.strip_prefix("schedule:"))
+        .filter(|s| s.split(':').count() == 3 && s.len() <= 200)
+        .map(str::to_owned)
+}
+
 /// export lines for sh, or exit 1 with one stderr line. Never raises: an owner run goes on without a prompt tool.
 pub fn issue(env: &Env, kernel: &Path, agent: &str, session: &str, pid: &str) -> Out {
     issue_with(env, kernel, agent, session, pid, false)
@@ -120,6 +128,11 @@ pub fn issue_with(
     if is_ask_id(mid) {
         body.insert("replyTo".to_owned(), json!(mid));
         body.insert("askedBy".to_owned(), json!(asked_by(env, kernel, mid)));
+    }
+    // A job's run (sched_turn sets it, exec.rs drops it for a nested run): the token keeps the session it always had, which a
+    // card's resume needs, and names the job's conversation beside it for the follow-ups' routine signal.
+    if let Some(job) = scheduled(env) {
+        body.insert("schedule".to_owned(), json!(job));
     }
     if interactive {
         body.insert("interactive".to_owned(), json!(true));
