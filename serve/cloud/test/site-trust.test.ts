@@ -40,7 +40,7 @@ describe("GET /sharing", () => {
   it("explains sharing with the product's real numbers and commands", async () => {
     const html = await page("/sharing", "Share an agent · Kith");
     expect(html).toContain('aria-current="page">Sharing<');
-    expect(html).toContain("It works once and expires on its own.");
+    expect(html).toContain("It works once and expires after 7 days.");
     expect(html).toContain("$20 a calendar month");
     expect(html).toContain("kith invite add Rex --agent reading");
     expect(html).toContain("kith invite revoke");

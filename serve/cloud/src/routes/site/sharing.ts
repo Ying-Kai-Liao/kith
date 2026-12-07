@@ -39,7 +39,7 @@ export const PAGE: SitePage = {
   <li>Choose <strong>Create invite</strong>. The app shows a link and a QR code.</li>
   <li>Send them the link.</li>
 </ol>
-<p>The link is for one person. It works once and expires on its own. The secret part comes after the <code>#</code>, so a browser never sends it to a server. Treat the link like a key until it is used.</p>
+<p>The link is for one person. It works once and expires after 7 days. The secret part comes after the <code>#</code>, so a browser never sends it to a server. Treat the link like a key until it is used.</p>
 <p>An invite nobody has used yet is listed under <strong>Waiting to be used</strong> in Settings &gt; People. Cancel it there.</p>
 <h3>From the terminal</h3>
 <p>The same invite. Kith must be running on the Mac, because the host makes it:</p>
