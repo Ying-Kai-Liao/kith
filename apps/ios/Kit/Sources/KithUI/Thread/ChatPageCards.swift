@@ -127,11 +127,24 @@ struct ArtifactCard: View {
             .contextMenu {
                 Button { UIPasteboard.general.url = link.url } label: { Label("Copy link", systemImage: "link") }
                 ShareLink(item: link.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button { openURL(link.url) } label: { Label("Open in Safari", systemImage: "safari") }
+                Button { openInSafari() } label: { Label("Open in Safari", systemImage: "safari") }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Claude artifact, \(link.title), opens outside Kith")
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+extension ArtifactCard {
+    /// The universal link would go to the Claude app when it is installed; x-safari-https always opens Safari. A
+    /// phone that can't open it falls back to the plain link.
+    func openInSafari() {
+        guard var parts = URLComponents(url: link.url, resolvingAgainstBaseURL: false) else { return openURL(link.url) }
+        parts.scheme = "x-safari-\(parts.scheme ?? "https")"
+        guard let safari = parts.url else { return openURL(link.url) }
+        UIApplication.shared.open(safari) { opened in
+            if !opened { Task { @MainActor in openURL(link.url) } }
+        }
     }
 }
 
