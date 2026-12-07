@@ -13,6 +13,7 @@ import { ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
 import { Text } from '../../components/Text'
 import { useModel } from '../../lib/observable'
 import type { BotStore } from '../../store/bot-store'
+import { cached, remember } from './usage-cache'
 import './spend.css'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -38,7 +39,9 @@ export function LimitBar({ value, pair, label }: { value: number; pair: Pair; la
 export function SpendSection({ store, title }: { store: BotStore; title: string | null }) {
   useModel(store)
   const [period, setPeriod] = useState<Period>('month')
-  const [report, setReport] = useState<UsageReport | null>(null)
+  const [fresh, setReport] = useState<{ store: BotStore; period: Period; report: UsageReport } | null>(null)
+  // The last answer for this computer and period outlives the view; a fresh one replaces it in place.
+  const report = (fresh && fresh.store === store && fresh.period === period ? fresh.report : null) ?? cached<UsageReport>(store, `report:${period}`)
   const [error, setError] = useState<string | null>(null)
   const [unsupported, setUnsupported] = useState(false)
   const [all, setAll] = useState(false)
@@ -51,7 +54,8 @@ export function SpendSection({ store, title }: { store: BotStore; title: string 
     void (async () => {
       try {
         const r = await (await store.ready()).usageReport(period)
-        if (live) { setReport(r); setError(null) }
+        remember(store, `report:${period}`, r)
+        if (live) { setReport({ store, period, report: r }); setError(null) }
       } catch (e) {
         if (!live) return
         if (isUnsupportedHost(e)) setUnsupported(true)
@@ -128,7 +132,8 @@ function AgentRow({ store, row, onOpen }: { store: BotStore; row: UsageRow; onOp
 
 /** One agent: this month's cost, days, limit and forecast, what sets the cost, its costliest runs; the limit sheet on top. */
 function AgentSpendSheet({ store, agent, changed }: { store: BotStore; agent: string; changed: () => void }) {
-  const [view, setView] = useState<AgentUsage | null>(null)
+  const [fresh, setView] = useState<{ store: BotStore; agent: string; view: AgentUsage } | null>(null)
+  const view = (fresh && fresh.store === store && fresh.agent === agent ? fresh.view : null) ?? cached<AgentUsage>(store, `agent:${agent}`)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   useEffect(() => {
@@ -136,7 +141,8 @@ function AgentSpendSheet({ store, agent, changed }: { store: BotStore; agent: st
     void (async () => {
       try {
         const v = await (await store.ready()).agentUsage(agent, 'month')
-        if (live) setView(v)
+        remember(store, `agent:${agent}`, v)
+        if (live) setView({ store, agent, view: v })
       } catch (e) {
         if (live) setError(message(e))
       }
@@ -153,7 +159,7 @@ function AgentSpendSheet({ store, agent, changed }: { store: BotStore; agent: st
   )
   if (editing && view) {
     return (
-      <LimitPage store={store} view={view} bot={bot} cancel={() => setEditing(false)} saved={(v) => { setView(v); setEditing(false); changed() }} />
+      <LimitPage store={store} view={view} bot={bot} cancel={() => setEditing(false)} saved={(v) => { remember(store, `agent:${agent}`, v); setView({ store, agent, view: v }); setEditing(false); changed() }} />
     )
   }
   return (
