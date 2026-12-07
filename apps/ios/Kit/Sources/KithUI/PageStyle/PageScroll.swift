@@ -28,9 +28,14 @@ extension EnvironmentValues {
 
 /// The page: a scroll view on the app ground with one column of blocks, 28 apart.
 public struct PageScroll<Content: View>: View {
+    let ground: Color?
     @ViewBuilder let content: Content
 
-    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+    /// `ground` is the page's backdrop; nil leaves it clear for a page that draws its own (the Work tab's sky).
+    public init(ground: Color? = Palette.background, @ViewBuilder content: () -> Content) {
+        self.ground = ground
+        self.content = content()
+    }
 
     public var body: some View {
         GeometryReader { proxy in
@@ -44,7 +49,7 @@ public struct PageScroll<Content: View>: View {
                     .environment(\.pageGutter, gutter)
             }
         }
-        .background(Palette.background)
+        .background(ground ?? .clear)
     }
 }
 
@@ -153,9 +158,20 @@ public struct PageFooter: View {
 /// A page-level error: a `.footnote` danger line, always in words.
 public struct PageErrorLine: View {
     let text: String
-    public init(_ text: String) { self.text = text }
+    let retry: (() -> Void)?
+
+    public init(_ text: String, retry: (() -> Void)? = nil) {
+        self.text = text
+        self.retry = retry
+    }
 
     public var body: some View {
-        Text(text).font(.footnote).foregroundStyle(Palette.danger).padding(.leading, 4)
+        HStack(spacing: 6) {
+            Text(text).font(.footnote).foregroundStyle(Palette.danger)
+            if let retry {
+                Button("Try again", action: retry).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).buttonStyle(PressScale())
+            }
+        }
+        .padding(.leading, 4)
     }
 }
