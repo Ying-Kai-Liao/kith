@@ -1,0 +1,38 @@
+import type { Contact, ContactAddVia } from '../../shared/cloud-contract.gen'
+import { account } from './account'
+import type { AddPeopleDeps } from './add-people'
+import type { BotStore } from './bot-store'
+import { call } from './cloud'
+import type { ShareDeps } from './share-agents'
+
+/** The contact and code routes of the Kith cloud, signed with this device's key, as the people screens use them. */
+export const peopleCloud = {
+  myCode: () => call('getMyCode', [], undefined, true),
+  resetMyCode: () => call('resetMyCode', [], undefined, true),
+  lookupCode: (code: string) => call('lookupCode', [code], undefined, true),
+  addContact: (code: string, via: ContactAddVia) => call('addContact', [], { code, via }, true),
+  async contacts(): Promise<Contact[]> {
+    return (await call('listContacts', [], undefined, true)).contacts
+  },
+  /** Undo of an end the caller made; the epoch is the ended one the caller saw. */
+  undoEnd: (contactId: string, epoch: number) => call('undoEndContact', [contactId], { epoch }, true),
+}
+
+/** The real dependencies of a share: the owner's host for the share itself, the cloud for the way back to a removed contact. */
+export function shareDepsFor(store: BotStore): ShareDeps {
+  return {
+    shareAgent: async (params) => (await store.ready()).shareAgent(params),
+    unrevokePerson: async (userId) => (await store.ready()).liftRemoval(userId),
+    contacts: peopleCloud.contacts,
+    undoEnd: peopleCloud.undoEnd,
+  }
+}
+
+/** The real dependencies of the Add people sheet. */
+export function appAddPeopleDeps(): AddPeopleDeps {
+  return {
+    ...peopleCloud,
+    myUserId: () => account.user?.userId ?? null,
+    signedIn: () => account.isSignedIn,
+  }
+}

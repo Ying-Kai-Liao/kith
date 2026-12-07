@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '87d5bb934199ada3ff4bd80e99402641e8d212fffe17bee5ba3ec3c9f8cd37b9'
+export const CONTRACT_SHA256 = 'd4d82a1042c8a459158b18a25cb987dfd4a01ae447675e93dd83668e74e1accb'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -614,22 +614,14 @@ export interface ContactChanged {
   pgen?: number | null
 }
 
-/** Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400. */
+/** The proof: token is h1 (the invite link's proof), never the token itself. Without it: 400. */
 export interface AcceptInvite {
   token?: string | null
-  byAddress?: boolean | null
 }
 
 export interface InviteAccepted {
   computerId: string
   membershipId?: string | null
-}
-
-/** Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart. */
-export interface InviteClaimed {
-  computerId: string
-  inviteId: string
-  ownerName?: string | null
 }
 
 export interface AcceptBotInvite {
@@ -713,7 +705,6 @@ export interface Types {
   ContactChanged: ContactChanged
   AcceptInvite: AcceptInvite
   InviteAccepted: InviteAccepted
-  InviteClaimed: InviteClaimed
   AcceptBotInvite: AcceptBotInvite
   BotInviteAccepted: BotInviteAccepted
 }
@@ -793,7 +784,6 @@ export const ROUTES = {
   hostPcAck: { method: 'POST', path: 'v1/host/pc/ack', pattern: /^\/v1\/host\/pc\/ack$/, kind: 'json', request: 'PcAck', response: 'OkAnswer' },
   hostSendPersonChat: { method: 'POST', path: 'v1/host/contacts/{contactId}/messages', pattern: /^\/v1\/host\/contacts\/([A-Za-z0-9_-]{1,64})\/messages$/, kind: 'json', request: 'PcSend', response: 'PcSent' },
   acceptInvite: { method: 'POST', path: 'v1/invites/{inviteId}/accept', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/accept$/, kind: 'json', request: 'AcceptInvite', response: 'InviteAccepted' },
-  claimInviteByEmail: { method: 'POST', path: 'v1/invites/claim', pattern: /^\/v1\/invites\/claim$/, kind: 'json', response: 'InviteClaimed' },
   invitePreview: { method: 'GET', path: 'v1/invites/{computerId}/{inviteId}/preview', pattern: /^\/v1\/invites\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})\/preview$/, kind: 'json', response: 'InvitePreviewAnswer' },
   hostCreateBotInvite: { method: 'POST', path: 'v1/host/bot-invites', pattern: /^\/v1\/host\/bot-invites$/, kind: 'json', request: 'CreateInvite', response: 'OkAnswer' },
   hostRevokeBotInvite: { method: 'POST', path: 'v1/host/bot-invites/{inviteId}/revoke', pattern: /^\/v1\/host\/bot-invites\/([A-Za-z0-9_-]{1,64})\/revoke$/, kind: 'json', response: 'OkAnswer' },
@@ -872,7 +862,6 @@ export interface Responses {
   hostPcAck: OkAnswer
   hostSendPersonChat: PcSent
   acceptInvite: InviteAccepted
-  claimInviteByEmail: InviteClaimed
   invitePreview: InvitePreviewAnswer
   hostCreateBotInvite: OkAnswer
   hostRevokeBotInvite: OkAnswer
@@ -968,7 +957,6 @@ export const paths = {
   hostPcAck: () => `v1/host/pc/ack`,
   hostSendPersonChat: (contactId: string) => `v1/host/contacts/${contactId}/messages`,
   acceptInvite: (inviteId: string) => `v1/invites/${inviteId}/accept`,
-  claimInviteByEmail: () => `v1/invites/claim`,
   invitePreview: (computerId: string, inviteId: string) => `v1/invites/${computerId}/${inviteId}/preview`,
   hostCreateBotInvite: () => `v1/host/bot-invites`,
   hostRevokeBotInvite: (inviteId: string) => `v1/host/bot-invites/${inviteId}/revoke`,
@@ -1129,9 +1117,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PcAck: { fields: { msgIds: '[string]' } },
     ContactEpoch: { fields: { epoch: 'int' } },
     ContactChanged: { fields: { status: 'ContactChange', epoch: 'int', live: 'bool', pgen: 'int?' } },
-    AcceptInvite: { fields: { token: 'string?', byAddress: 'bool?' } },
+    AcceptInvite: { fields: { token: 'string?' } },
     InviteAccepted: { fields: { computerId: 'string', membershipId: 'string?' } },
-    InviteClaimed: { fields: { computerId: 'string', inviteId: 'string', ownerName: 'string?' } },
     AcceptBotInvite: { fields: { token: 'string', name: 'string', provider: 'string?' } },
     BotInviteAccepted: { fields: { computerId: 'string', botDeviceId: 'string' } },
   },

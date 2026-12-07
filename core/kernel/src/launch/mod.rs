@@ -23,6 +23,7 @@ pub mod json;
 pub mod judge;
 pub mod machine;
 pub mod mcp;
+pub mod person_cap;
 pub mod plan;
 pub mod prompt;
 #[allow(clippy::many_single_char_names)]

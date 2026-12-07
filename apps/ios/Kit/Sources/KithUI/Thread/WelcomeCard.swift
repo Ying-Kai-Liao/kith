@@ -15,14 +15,14 @@ enum WelcomeLogic {
 
     /// The meaning line under a level's tag.
     static func meaning(_ level: HostContract.WelcomeLevel, owner: String?) -> String {
-        level == .work ? "Makes things for you, on \(owner.map { "\($0)'s" } ?? "their") Mac" : "Answers questions, changes nothing"
+        level == .work ? "Makes things for you, on \(owner.map { "\($0)'s" } ?? "the owner's") Mac" : "Answers questions, changes nothing"
     }
 
     /// A 1:1 card's one paragraph after the level tag.
     static func body(_ level: HostContract.WelcomeLevel, owner: String?) -> String {
         let name = owner ?? "the owner"
         return level == .work
-            ? "It runs on \(owner.map { "\($0)'s" } ?? "their") Mac; \(name) is asked first for anything new."
+            ? "It runs on \(owner.map { "\($0)'s" } ?? "the owner's") Mac; \(name) is asked first for anything new."
             : "Answers questions here and changes nothing. Asking it to make something asks \(name)."
     }
 

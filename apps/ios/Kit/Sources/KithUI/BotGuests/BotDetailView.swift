@@ -36,7 +36,7 @@ public struct BotDetailView: View {
                 ForEach(bot.agents, id: \.self) { agent in
                     HStack(spacing: 12) {
                         agentAvatar(agent)
-                        Text(agent).foregroundStyle(Palette.text)
+                        Text(AgentName.display(agent, in: store.bots.values)).foregroundStyle(Palette.text)
                     }
                 }
             }
@@ -112,7 +112,7 @@ public struct BotDetailView: View {
     private func removeMessage(_ bot: BotGuest) -> String {
         var text = "\(bot.name) can't ask your agents any more, and anything it's running stops. Its conversations stay here."
         if viewer == .owner, bot.ownerPerson != nil {
-            text += bot.ownerName.map { " \($0) keeps their own access." } ?? " They keep their own access."
+            text += bot.ownerName.map { " \($0)'s access stays." } ?? " The owner's access stays."
         }
         return text
     }

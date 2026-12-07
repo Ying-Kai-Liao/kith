@@ -16,7 +16,7 @@ struct CallOperator {
         let who = if let bot, bot.isGroup {
             "the group chat \(name)\(about) on the user's computer, where the bots "
                 + model.members(of: bot).map(\.name).joined(separator: ", ")
-                + " answer in turn (a message that @-mentions one of them asks just that bot). "
+                + " answer in turn (a message that @-mentions one of them asks just that bot). " // pronoun-ok: about bots, agents or things
                 + "The bots do all the actual work; you relay"
         } else {
             "\(name)\(about), a coding agent running on the user's computer. \(name) does all the actual work; you relay"
