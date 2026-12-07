@@ -1,10 +1,11 @@
 //! Tidying in the host: when a bot's run starts, what it reads, and running its model on the bot's own harness.
 //! What a run may change is the crate's decision (`kith_mem::tidy`).
 
+use super::tidy::bot;
 use crate::LockExt;
 use crate::chat::naming;
 use crate::hub::Hub;
-use crate::store::{BotConfig, Entry, EntryKind, Store};
+use crate::store::{BotConfig, BotGuest, Entry, EntryKind, Store};
 use anyhow::Result;
 use kith_mem::tidy::Message;
 use std::sync::Arc;
@@ -138,11 +139,20 @@ pub fn spawn_tidier(hub: Arc<Hub>, bot_id: String) -> mpsc::UnboundedSender<Tidy
     tx
 }
 
-/// The user's messages since the bookmark.
+/// The bot guest an agent chat belongs to (the chat's person is the bot's), if it is one.
+fn guest_of_chat(store: &Store, chat: &str) -> Option<BotGuest> {
+    let person = store.bot(chat).ok().flatten()?.config.person?;
+    store.bot_guest_of_person(&person)
+}
+
+/// The user's messages since the bookmark (in an outside bot's chat, the bot's).
 fn waiting(store: &Store, bot: &str) -> usize {
-    store
-        .owner_conversation_since(bot, bookmark(store, bot), READ_LIMIT)
-        .map_or(0, |entries| entries.iter().filter(|e| e.kind == EntryKind::User.as_str()).count())
+    let after = bookmark(store, bot);
+    let entries = match guest_of_chat(store, bot) {
+        Some(guest) => store.bot_thread_since(bot, &guest.bot_id, after, READ_LIMIT),
+        None => store.owner_conversation_since(bot, after, READ_LIMIT),
+    };
+    entries.map_or(0, |entries| entries.iter().filter(|e| e.kind == EntryKind::User.as_str()).count())
 }
 
 /// One review check on a blocking thread at a time, for any bot: the check reads the agent's folder, and when that disk
@@ -207,7 +217,11 @@ async fn run(hub: &Arc<Hub>, bot_id: &str) -> Result<Ran> {
         return Ok(Ran::Later);
     }
     let after = bookmark(&hub.store, bot_id);
-    if cfg.person.is_some() {
+    if let Some(person) = &cfg.person {
+        // An outside bot's chat with this agent is tidied into the agent's record of that bot, and only there.
+        if let Some(guest) = hub.store.bot_guest_of_person(person).filter(|g| g.state.live()) {
+            return run_bot_thread(hub, &cfg, &guest, after).await;
+        }
         // An invited person's chat isn't the owner's: nothing in it feeds the owner's memory. Skip past it.
         set_bookmark(&hub.store, bot_id, hub.store.last_seq(bot_id))?;
         return Ok(Ran::Done { more: false });
@@ -232,6 +246,21 @@ async fn run(hub: &Arc<Hub>, bot_id: &str) -> Result<Ran> {
     if review {
         hub.store.kv_set(&reviewed_key(bot_id), &today)?;
     }
+    Ok(Ran::Done { more })
+}
+
+/// The pass over an outside bot's threads (G8 of the bots design): what the bot said since the bookmark and the replies
+/// it got become notes in the agent's folder for that bot, nothing else (`tidy::bot`).
+async fn run_bot_thread(hub: &Arc<Hub>, cfg: &BotConfig, guest: &BotGuest, after: i64) -> Result<Ran> {
+    let entries = hub.store.bot_thread_since(&cfg.id, &guest.bot_id, after, READ_LIMIT)?;
+    let read = within_batch(&entries);
+    let more = read.len() < entries.len() || i64::try_from(entries.len()).is_ok_and(|n| n == READ_LIMIT);
+    let last_seq = read.last().map_or(after, |e| e.seq);
+    let said = bot::read_thread(read);
+    if bot::worth(&said) && bot::tidy(hub, cfg, guest, &said, &today()).await? {
+        return Ok(Ran::Later);
+    }
+    set_bookmark(&hub.store, &cfg.id, last_seq)?;
     Ok(Ran::Done { more })
 }
 
@@ -305,6 +334,68 @@ mod tests {
         let seen: Vec<String> =
             s.owner_conversation_since("b1", 0, 50).unwrap().iter().filter_map(message).flat_map(|m| m.text).collect();
         assert_eq!(seen, ["owner", "ok"]);
+    }
+
+    fn guest(id: &str) -> crate::store::BotGuest {
+        crate::store::BotGuest {
+            bot_id: id.into(),
+            person_id: format!("bot-{id}"),
+            owner_person: None,
+            name: "Rex".into(),
+            provider: "grok".into(),
+            agents: vec!["scout".into()],
+            state: crate::store::BotState::Active,
+            device_key: None,
+            cloud_device: None,
+            rate_per_hour: 60,
+            concurrent: 2,
+            turn_timeout_s: 300,
+            wake_profile: None,
+            created_at: 1,
+            joined_at: None,
+            decided_at: None,
+            decided_by: None,
+            last_seen_at: None,
+            revoked_at: None,
+            revoked_why: None,
+        }
+    }
+
+    #[test]
+    fn an_outside_bots_chat_waits_on_the_bots_own_words_and_a_persons_chat_on_none() {
+        use super::{bot, guest_of_chat};
+        let dir = std::env::temp_dir().join(format!("kith-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Store::open(&dir.join("t.db")).unwrap();
+        let chat = |id: &str, person: &str| {
+            let cfg = json!({"id": id, "name": "scout", "backend": "claude", "cwd": "/", "person": person, "hqAgent": "scout"});
+            s.save_bot(&serde_json::from_value(cfg).unwrap()).unwrap();
+        };
+        chat("c1", "bot-ab12");
+        chat("c2", "sam");
+        s.put_bot_guest(&guest("ab12")).unwrap();
+        assert_eq!(guest_of_chat(&s, "c1").map(|g| g.bot_id), Some("ab12".to_owned()));
+        assert!(guest_of_chat(&s, "c2").is_none(), "an invited person's chat is not a bot's");
+        assert!(guest_of_chat(&s, "nope").is_none());
+
+        let main = Lane::main("c1");
+        let rex = json!({"botId": "ab12"});
+        s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "make a poster", "sender": rex})).unwrap();
+        s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "on it", "final": true})).unwrap();
+        s.insert_entry(&main, EntryKind::User, 2, &json!({"text": "and a flyer", "sender": rex})).unwrap();
+        s.insert_entry(&main, EntryKind::User, 3, &json!({"text": "the owner types in the thread"})).unwrap();
+        assert_eq!(waiting(&s, "c1"), 2, "the bot's two asks, not the owner's line");
+        // What the pass reads is the same record.
+        let guest = guest_of_chat(&s, "c1").unwrap();
+        let entries = s.bot_thread_since("c1", &guest.bot_id, 0, 50).unwrap();
+        let said = bot::read_thread(&entries);
+        assert_eq!(
+            said.iter().map(|m| m.message.text[0].as_str()).collect::<Vec<_>>(),
+            ["make a poster", "on it", "and a flyer"]
+        );
+        // A person's chat has no bot's words to wait on, whoever typed in it.
+        s.insert_entry(&Lane::main("c2"), EntryKind::User, 1, &json!({"text": "hello", "person": "sam"})).unwrap();
+        assert_eq!(waiting(&s, "c2"), 0);
     }
 
     #[test]

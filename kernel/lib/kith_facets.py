@@ -48,6 +48,7 @@ def folder_defaults(rel, agent):
     elif head == 'people' and len(parts) > 2 and ID.match(parts[1]):
         pid = parts[1].lower()   # kith-auth ids are lowercase; a folder named Sam is still sam's
         f.update(audience='person:' + pid, room='1:1:%s:%s' % (agent, pid))
+        f['from_bot'] = pid.startswith('bot-')   # a bot guest's folder: what is in it is the bot's text
         if parts[2] == 'sessions':
             f.update(kind='project-detail', thread=Path(parts[-1]).stem)
     elif head == 'rooms' and len(parts) > 2 and ID.match(parts[1]):
@@ -67,9 +68,14 @@ def apply_frontmatter(defaults, fm, grant=None):
     way is a promotion Tidy recorded: `grant(change_id, audience)` says whether that change exists, is approved (or
     was a narrowing Tidy applied) and is not undone. Bad values are ignored."""
     f = dict(defaults)
+    # A note made from an outside bot's text (its folder, or its own `from: bot` mark) is never narrowed to owner by
+    # its own text either: only a recorded change the owner approved moves it there (Rust twin: promote.rs).
+    from_bot = bool(defaults.get('from_bot')) or fm.get('from', '').lower() == 'bot'
     a = fm.get('audience', '')
-    if a and valid_audience(a) and (a == defaults['audience'] or a == 'owner' or _granted(grant, fm, a)):
+    if a and valid_audience(a) and (a == defaults['audience'] or (a == 'owner' and not from_bot)
+                                    or _granted(grant, fm, a)):
         f['audience'] = a
+    f['from_bot'] = from_bot
     if fm.get('room') and ID.match(fm['room'].replace(':', '-')):
         f['room'] = fm['room']
     if 'projects' in fm:
