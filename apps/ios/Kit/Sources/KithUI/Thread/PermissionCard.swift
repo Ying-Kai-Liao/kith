@@ -54,6 +54,17 @@ struct PermissionCard: View {
                 DecisionOption(id: o.optionId, title: o.name, role: i == 0 ? .primary : .normal)
             })
         }
+        // An escape card (an invitee's run asking past its folders): the ask's own title as the heading and its reason as
+        // a sentence by the agent's name. An older host sends no barTitle: today's card.
+        if GuestPrompt.isEscape(d.options ?? []), let bar = d.barTitle, !bar.isEmpty {
+            var model = DecisionCardModel(heading: place, question: bar, detail: d.title.map {
+                GuestPrompt.escapeReason(title: $0, agentId: d.agent, agentName: agent?.name)
+            }, options: GuestPrompt.titled(ordered, edge: d.edge).map { o, title in
+                DecisionOption(id: o.optionId, title: title, role: o.kind == "allow_once" ? .primary : o.kind.hasPrefix("allow") ? .normal : .destructive)
+            })
+            model.detailIsProse = true
+            return model
+        }
         let named = facts?.contains { $0.place == true } ?? false
         var model = DecisionCardModel(heading: named ? d.chain : place, question: headline, detail: d.title, options: GuestPrompt.titled(ordered, edge: d.edge).map { o, title in
             DecisionOption(id: o.optionId, title: title, role: o.kind == "allow_once" ? .primary : o.kind.hasPrefix("allow") ? .normal : .destructive)

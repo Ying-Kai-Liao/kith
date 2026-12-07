@@ -1651,6 +1651,18 @@ jobs:
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/build/xcode-cc" \
             CODE_SIGNING_ALLOWED=NO
+      # A test host that dies leaves only "Restarting after unexpected exit" in the log; the result bundle and the
+      # crash reports hold the stack.
+      - name: Upload the Kit test results and crash reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-kit-test-results
+          path: |
+            build/dd-kit/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/*
+          if-no-files-found: ignore
+          retention-days: 7
       # The project is committed (xcodegen output), so there is nothing to generate.
       - name: Build iOS Dev for the simulator
         run: >-
