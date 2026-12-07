@@ -788,7 +788,7 @@ struct BotListView: View {
                     if accounts.computers.count > 1 {
                         Text(store.hostName).kithText(.secondary).foregroundStyle(Palette.muted)
                     }
-                    DecisionCard(DecisionCardModel(botRequest: bot), answering: store.botGuests.deciding[bot.botId]) { option in
+                    DecisionCard(DecisionCardModel(botRequest: bot, agentName: { AgentName.display($0, in: store.bots.values) }), answering: store.botGuests.deciding[bot.botId]) { option in
                         Task { await store.botGuests.decide(bot, option: option) }
                     }
                 }

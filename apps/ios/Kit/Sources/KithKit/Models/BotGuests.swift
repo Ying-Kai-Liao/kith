@@ -215,16 +215,21 @@ public struct BotGuest: Codable, Hashable, Sendable, Identifiable {
     public var lastSeen: Date? { lastSeenAt.map { Date(milliseconds: $0) } }
     public var revoked: Date? { revokedAt.map { Date(milliseconds: $0) } }
 
-    /// "house", "house and notes", "house, notes and finance", "house, notes and 2 more".
-    public var asks: String {
+    /// "house", "house and notes", "house, notes and finance", "house, notes and 2 more". `naming` turns an agent id into
+    /// what the person reads (the agent's display name).
+    public func asks(naming name: (String) -> String) -> String {
+        let agents = agents.map(name)
         switch agents.count {
-        case 0: "an agent"
-        case 1: agents[0]
-        case 2: "\(agents[0]) and \(agents[1])"
-        case 3: "\(agents[0]), \(agents[1]) and \(agents[2])"
-        default: "\(agents[0]), \(agents[1]) and \(agents.count - 2) more"
+        case 0: return "an agent"
+        case 1: return agents[0]
+        case 2: return "\(agents[0]) and \(agents[1])"
+        case 3: return "\(agents[0]), \(agents[1]) and \(agents[2])"
+        default: return "\(agents[0]), \(agents[1]) and \(agents.count - 2) more"
         }
     }
+
+    /// The ids as they are, for callers with no names to look up.
+    public var asks: String { asks(naming: { $0 }) }
 
     /// Whose bot it is, for a heading: "Sam's bot", or "Your bot" for the computer's owner's own.
     public var ownerLabel: String {
@@ -236,7 +241,11 @@ public struct BotGuest: Codable, Hashable, Sendable, Identifiable {
     public var requestHeading: String { "\(ownerLabel) · \(providerTitle)" }
 
     /// The owner's decision card question: "Rex wants to ask house and notes".
-    public var requestQuestion: String { "\(name) wants to ask \(asks)" }
+    public var requestQuestion: String { requestQuestion(naming: { $0 }) }
+
+    public func requestQuestion(naming agentName: (String) -> String) -> String {
+        "\(name) wants to ask \(asks(naming: agentName))"
+    }
 
     /// How long a bot has waited for an answer ("2 days"); nil under an hour.
     public func waitingAge(at now: Date = .now) -> String? {
@@ -269,4 +278,13 @@ public struct CreatedBotInvite: Codable, Hashable, Sendable {
     }
 
     public var expiry: Date { Date(milliseconds: expiresAt) }
+}
+
+/// How an agent is called to a person: the display name of the bot made from it, else its id with a capital.
+public enum AgentName {
+    public static func capitalised(_ agent: String) -> String { agent.prefix(1).uppercased() + agent.dropFirst() }
+
+    public static func display(_ agent: String, in bots: some Collection<Bot>) -> String {
+        bots.first { $0.hqAgent == agent && !$0.name.isEmpty }?.name ?? capitalised(agent)
+    }
 }
