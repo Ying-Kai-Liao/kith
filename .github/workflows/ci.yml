@@ -373,7 +373,7 @@ jobs:
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
-            # kith-procstart on macOS (the other jobs read the process table on Linux only).
+            # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'
               - 'core/kernel/src/procstart.rs'
@@ -434,9 +434,11 @@ jobs:
               - '!serve/host/crates/guest/**'
               - '!serve/host/crates/tts/**'
               - '!**/*.md'
-            # core-keystore (Linux and macOS) runs the real key store tests when a crate it builds changes.
+            # core-keystore (Linux) and macos-checks (the real key store step) run `cargo test -p kith-core`. Only kith-core's
+            # path-dependency closure is listed (runtime -> kernel, api, blocks, holder; kernel -> procstart, blocks, winsys),
+            # plus the workspace files cargo reads and the files its sources include_str!.
             keystore:
-              - '{core/holder/**,core/stub/**,core/attach/**,core/blocks/**,core/winsys/**,core/runtime/**,core/api/**,core/kernel/**,core/acp/**,core/procstart/**,serve/host/src/**,serve/host/build.rs,serve/host/clippy.toml,serve/host/crates/memory/**,serve/host/crates/wire/**,serve/host/crates/guest/**,serve/host/tests/support/fakemodel/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,.github/workflows/ci.yml}'
+              - '{core/runtime/**,core/kernel/**,core/api/**,core/blocks/**,core/holder/**,core/procstart/**,core/winsys/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,serve/contract/blocks/**,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,kernel/lib/kith_procstart.py,.github/scripts/real-keystore-tests.sh,.github/workflows/ci.yml}'
               - '!**/*.md'
             cloud:
               - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/src/gen.rs,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
@@ -1038,13 +1040,17 @@ jobs:
       - name: Method table (kith-api)
         run: cargo test --manifest-path host/Cargo.toml -p kith-api --locked
 
-  # kith-procstart reads the process table with `sysctl(KERN_PROCARGS2)` on macOS and `/proc` on Linux; only this job runs
-  # its tests (the Rust/Python stamp parity and the launcher-form arguments) on a Mac. Free: the repo is public.
-  procstart-macos:
+  # The two checks that need a Mac, in one job so a run asks for one macOS runner (the repo is public on the Free plan:
+  # 5 concurrent macOS jobs for the whole account, so each extra job queues for a long time). Heavy runs only: a pull
+  # request without the batch/ci:full label takes no macOS runner; the batch PR is where it runs.
+  # - kith-procstart reads the process table with `sysctl(KERN_PROCARGS2)` on macOS and `/proc` on Linux; only this job
+  #   runs its tests (the Rust/Python stamp parity and the launcher-form arguments) on a Mac.
+  # - the secrets envelope against a throwaway keychain (its Linux twin is core-keystore).
+  macos-checks:
     needs: changes
-    if: needs.changes.outputs.procstart == 'true'
+    if: needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.procstart == 'true' || needs.changes.outputs.keystore == 'true')
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -1057,12 +1063,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: procstart-macos
+          shared-key: macos-checks
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Tests
+      - name: Tests (kith-procstart)
+        if: needs.changes.outputs.procstart == 'true'
         run: cargo test --manifest-path Cargo.toml -p kith-procstart --locked
-      - name: Python side
+      - name: Python side (kith-procstart)
+        if: needs.changes.outputs.procstart == 'true'
         run: bash "$GITHUB_WORKSPACE/kernel/tests/kith-procstart-check"
+      - name: Real key store tests
+        if: needs.changes.outputs.keystore == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/real-keystore-tests.sh"
   # The kernel checks that need the kith program: `bin/project-id` is a stub for `kith kernel project-id`, so a check that registers
   # or looks up a project (kith project, a launch with -p) or the guest client itself runs against the built program. The shards
   # above have none. Runs on any kernel change, like them, and on any change to the program; only the one `kith` binary is built
@@ -1414,18 +1425,13 @@ jobs:
           --workspace-remap .
           -E 'kind(test) and not binary(schedules_cutover_e2e) and not binary(wake_cutover_e2e)' --partition count:${{ matrix.shard }}/3
 
-  # The secrets envelope against the real OS key stores (the unit tests use an in-memory one): a throwaway keychain on
-  # macOS, gnome-keyring in its own D-Bus session on Linux.
+  # The secrets envelope against the real OS key store (the unit tests use an in-memory one): gnome-keyring in its own
+  # D-Bus session on Linux. The macOS keychain leg is a step of macos-checks.
   core-keystore:
     needs: changes
     if: needs.changes.outputs.keystore == 'true'
-    name: core-keystore (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -1435,12 +1441,11 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config gnome-keyring libsecret-tools dbus
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: core-keystore-${{ matrix.os }}
+          shared-key: core-keystore-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Real key store tests
         run: bash "$GITHUB_WORKSPACE/.github/scripts/real-keystore-tests.sh"
@@ -1840,7 +1845,7 @@ jobs:
   # Skipped when the run itself is cancelled (a re-push superseded it), so it reports no failing `ci`. A job cancelled or timed out inside a live run still fails it through RESULTS.
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, registry-step, schedule-fire, procstart-macos, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1895,7 +1900,6 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
@@ -1977,7 +1981,6 @@ jobs:
         working-directory: serve
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install system libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
