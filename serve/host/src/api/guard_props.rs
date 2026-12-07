@@ -3,7 +3,7 @@
 //! script, as in `roles_props`) or from the core's `people.may` over the owner socket (`KITH_CORE_AUTHORITY=1`).
 //! People, `*` rows, suspensions and a bot guest are generated and loaded into both. When nobody is suspended the two
 //! answers are equal; the core is never more permissive; a core that does not answer, or is asked too much, refuses.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test guard_props`.
+//! Run only these: `cargo test guard_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

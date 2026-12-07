@@ -19,7 +19,7 @@
 (* one action here; a check followed later by the act it guards is TWO     *)
 (* actions, so another writer can act in between.                          *)
 (*                                                                         *)
-(* Code (sync refs in .claude/skills/thread-writers/SKILL.md):             *)
+(* Code (covered files and SYNC: verification/threads/drift.sh):           *)
 (*   K = kernel/bin/kith-sessions, kernel/bin/kith                         *)
 (*   R = serve/host/src/terminal/registry.rs                               *)
 (*   S = serve/host/src/terminal/sync.rs                                   *)

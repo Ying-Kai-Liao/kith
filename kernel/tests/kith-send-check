@@ -8,7 +8,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 send="$here/../bin/kith-send"
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 unset KITH_DISCORD_WEBHOOK_URL KITH_DISCORD_THREAD_ID KITH_BRIDGE_OUTBOX KITH_TELEGRAM_BOT_TOKEN KITH_TELEGRAM_CHAT_ID \
   KITH_RUN_OUTBOX HQ_RUN_OUTBOX HQ_TELEGRAM_BOT_TOKEN HQ_TELEGRAM_CHAT_ID KITH_HOME HQ_HOME HQ_STATE
 export KITH_VIA=serve KITH_TELEGRAM_ENV_FILE=/nonexistent HOME=$tmp/home KITH_STATE=$tmp/state KITH_AGENT=echo

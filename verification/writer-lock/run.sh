@@ -9,7 +9,7 @@
 #   verification/writer-lock/run.sh --list                the rows
 #
 # Exit 0 only when every row came out as checks.tsv expects: pass, or fail on the named invariant (`temporal` = a
-# PROPERTY). A row that changes exits 1: read the skill (.claude/skills/writer-lock/SKILL.md), don't edit the table.
+# PROPERTY). A row that changes exits 1: read checks.tsv and the model, don't edit the table.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
