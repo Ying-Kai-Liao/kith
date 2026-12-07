@@ -982,11 +982,8 @@ mod tests {
         }
         let feed = codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).unwrap();
         assert!(feed.wrote && feed.issued.is_none());
-        // a map's key order is not defined: sorted, so the test does not depend on it
-        let mut left: Vec<&str> = env.keys().map(String::as_str).collect();
-        left.sort_unstable();
         assert_eq!(
-            left,
+            env.keys().map(String::as_str).collect::<Vec<_>>(),
             ["KITH_AGENT", "KITH_MODEL"],
             "neither name of either call variable stays"
         );
