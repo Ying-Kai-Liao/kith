@@ -21,7 +21,7 @@ struct KeychainDetail: View {
             }
             PageScroll {
                 IdentityHeader(name: "Keychain") {
-                    TileIcon(systemName: "key")
+                    TileIcon(systemName: "key").frame(width: 64, height: 64)
                 } context: {
                     PageContextLine("On \(hostName)")
                 }

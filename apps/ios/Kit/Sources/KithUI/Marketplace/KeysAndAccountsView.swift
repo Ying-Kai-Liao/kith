@@ -31,11 +31,14 @@ public struct KeysAndAccountsView: View {
     @Environment(\.openURL) private var openURL
     /// Opened on one connector from Installed: Back closes the sheet instead of showing the whole page.
     private let standalone: Bool
+    /// Demo shots only: open scrolled to Password managers, which sits below the fold.
+    private let scrollToManagers: Bool
 
-    public init(keys: KeysStore, hostName: String, route: KeysRoute? = nil, standalone: Bool = false) {
+    public init(keys: KeysStore, hostName: String, route: KeysRoute? = nil, standalone: Bool = false, scrollToManagers: Bool = false) {
         self.keys = keys
         self.hostName = hostName
         self.standalone = standalone
+        self.scrollToManagers = scrollToManagers
         _route = State(initialValue: route)
     }
 
@@ -99,6 +102,17 @@ public struct KeysAndAccountsView: View {
     // MARK: the page
 
     private var page: some View {
+        ScrollViewReader { proxy in
+            pageBody
+                .task(id: keys.loaded) {
+                    guard scrollToManagers, keys.loaded else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    proxy.scrollTo("password-managers", anchor: .top)
+                }
+        }
+    }
+
+    private var pageBody: some View {
         VStack(spacing: 0) {
             PageScroll {
                 // Same header as Extensions: title, the Mac's name, the close button alone top-right.
@@ -160,6 +174,7 @@ public struct KeysAndAccountsView: View {
                         }
                         PageEmptyLine("Every key is kept in one of these. Agents use keys without seeing them.")
                     }
+                    .id("password-managers")
                 }
             }
             .refreshable { await keys.load() }
