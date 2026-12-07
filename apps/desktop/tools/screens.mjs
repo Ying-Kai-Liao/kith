@@ -32,6 +32,8 @@ const pages = [
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
   { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // The agent Details panel (inspector width) on a plain agent, the Details tab.
+  { name: 'details', path: '/details.html', widths: { wide: 340 } },
 ]
 
 try {
