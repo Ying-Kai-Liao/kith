@@ -9,6 +9,7 @@
 //! |   `revoked` (truthy), `revoked.at`          |   `revoked` 0/1, `revoked_at`                        |
 //! |   `was`                                     |   `was` (JSON text)                                  |
 //! |   `handles` (an object, `kith` in it)      |   `handles` (JSON text, the file's order)             |
+//! |   `budget` (a decimal string)               |   `budget` (text; NULL: no cap on the person)         |
 //! | `members.<agent>.<person>`                  | `memberships (agent, person)`; a `null` row is REFUSED (it means no row and no `*` fallback) |
 //! |   `preset` `mode` `model` `budget`          |   text columns                                       |
 //! |   `trusted`                                 |   `trusted` 0/1                                      |
@@ -55,7 +56,7 @@ use crate::error::{Error, Result};
 
 /// Keys of a person that are imported; the rest are listed as left behind.
 const PERSON_KEYS: &[&str] = &[
-    "name", "lang", "tz", "owner", "bot_of", "revoked", "was", "provider", "handles",
+    "name", "lang", "tz", "owner", "bot_of", "revoked", "was", "provider", "handles", "budget",
 ];
 const MEMBER_KEYS: &[&str] = &[
     "preset",
@@ -414,8 +415,8 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
             ),
         };
         conn.execute(
-            "INSERT INTO people (id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO people (id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles, budget) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 text(p, "name", &what)?,
@@ -428,6 +429,7 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
                 json(p, "was"),
                 text(p, "provider", &what)?,
                 handles(p, &what)?,
+                text(p, "budget", &what)?,
             ],
         )?;
     }

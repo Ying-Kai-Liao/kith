@@ -27,7 +27,7 @@ public struct BotGuestRowModel: Equatable, Sendable {
 
     /// `ownerName` is how the computer's owner is called to an invitee ("Kai", or "the owner of Mac mini" when the name
     /// isn't known).
-    public init(_ bot: BotGuest, viewer: BotViewer, ownerName: String, now: Date = .now) {
+    public init(_ bot: BotGuest, viewer: BotViewer, ownerName: String, agentName: (String) -> String = AgentName.capitalised, now: Date = .now) {
         title = bot.name
         provider = bot.providerTitle
         needsYou = bot.state == .pending && viewer == .owner
@@ -47,7 +47,7 @@ public struct BotGuestRowModel: Equatable, Sendable {
                 actions = []
             }
         case .active:
-            var text = "Asks " + (bot.agents.isEmpty ? "an agent" : bot.agents.joined(separator: ", "))
+            var text = "Asks " + (bot.agents.isEmpty ? "an agent" : bot.agents.map(agentName).joined(separator: ", "))
             if bot.connected {
                 text += " · online now"
             } else if let seen = bot.lastSeen {

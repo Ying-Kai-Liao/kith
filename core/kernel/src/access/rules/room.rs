@@ -87,6 +87,11 @@ impl Rules<'_> {
                 "was".to_owned(),
                 get_or(me, "was", Value::Array(Vec::new())),
             );
+            // The person's one monthly limit over all their agents holds in the room as it does outside it.
+            if let Some((cap, ids)) = person_cap(self.auth, &person) {
+                res.insert("person_budget".to_owned(), cap);
+                res.insert("person_was".to_owned(), Value::Array(ids));
+            }
         }
         res.insert("room".to_owned(), Value::Object(room_says));
         Ok(res)

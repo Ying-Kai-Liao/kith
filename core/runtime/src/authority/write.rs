@@ -710,6 +710,98 @@ pub(crate) fn bots_cap(auth: &mut Value, arg: &str) -> R<Vec<String>> {
     Ok(vec![bots_cap_line(auth)])
 }
 
+/// `people.<id>.budget` once the owner chose "no limit": the person has no cap, and no default fills it in again.
+pub(crate) const CAP_OFF: &str = "off";
+
+/// `kith-auth person-cap ID <amount|off> [--if-unset]`: the most all of a person's agents (their bots' too) may cost
+/// together a calendar month. `off` is the owner's explicit "no limit" (kept, so a later share does not give the person
+/// the default again); `if_unset` leaves a person who already has either as they are (the default of a new share or
+/// invite). The line it prints.
+pub(crate) fn person_cap(auth: &mut Value, id: &str, arg: &str, if_unset: bool) -> R<Vec<String>> {
+    tables(auth);
+    need_person(auth, id)?;
+    if secrets::is_owner(auth, id) {
+        return die("the owner has no monthly cap");
+    }
+    if is_bot(auth, id) {
+        return die(format!(
+            "'{id}' is a bot: its person's cap covers it (person-cap {})",
+            secrets::parent_of(auth, id).unwrap_or_default()
+        ));
+    }
+    let old = people(auth)
+        .get(id)
+        .and_then(|p| str_of(p, "budget"))
+        .map(str::to_owned);
+    if !(if_unset && old.is_some()) {
+        if arg != CAP_OFF && !py_float(arg).is_some_and(|f| f.is_nan() || f > 0.0) {
+            return usage(
+                "person-cap is dollars a month for all of a person's agents together, e.g. person-cap sam 20 (or off)",
+            );
+        }
+        entry(table(auth, "people"), id).insert("budget".to_owned(), arg.into());
+    }
+    Ok(vec![person_cap_line(auth, id)])
+}
+
+/// `kith-auth person-cap ID` with no amount.
+pub(crate) fn person_cap_line(auth: &Value, id: &str) -> String {
+    match people(auth).get(id).and_then(|p| str_of(p, "budget")) {
+        Some(CAP_OFF) => format!("{id}: no monthly cap"),
+        Some(cap) if !cap.is_empty() => {
+            format!("{id}, all their agents together: at most ${cap} a month")
+        }
+        _ => format!("{id} has no monthly cap set"),
+    }
+}
+
+/// The ids a person's spend is counted under: theirs, their old ones, and their bots' (old ids too).
+pub(crate) fn spend_ids(auth: &Value, person: &str) -> Vec<String> {
+    let was = |id: &str| -> Vec<String> {
+        people(auth)
+            .get(id)
+            .and_then(|p| p.get("was"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut ids: Vec<String> = vec![person.to_owned()];
+    ids.extend(was(person));
+    for b in bots_of(auth, person) {
+        ids.push(b.clone());
+        ids.extend(was(&b));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    ids.retain(|i| {
+        let new = !seen.contains(i);
+        seen.push(i.clone());
+        new
+    });
+    ids
+}
+
+/// `kith-auth person-cap ID --json` (kith-cost person): the cap as a number (null when none or "no limit") and every id
+/// the person's spend counts under.
+pub(crate) fn person_cap_json(auth: &Value, id: &str) -> R<Value> {
+    need_person(auth, id)?;
+    let budget = people(auth).get(id).and_then(|p| str_of(p, "budget"));
+    let cap = match budget {
+        None | Some(CAP_OFF | "") => Value::Null,
+        Some(c) => py_float(c)
+            .filter(|f| f.is_finite())
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .ok_or_else(|| Die {
+                msg: "person-cap: the cap in the database is no number".into(),
+                code: 1,
+            })?,
+    };
+    Ok(json!({ "cap": cap, "off": budget == Some(CAP_OFF), "ids": spend_ids(auth, id) }))
+}
+
 /// `kith-auth bots-cap` with no argument.
 pub(crate) fn bots_cap_line(auth: &Value) -> String {
     match auth.get("owner_bots_budget").filter(|c| truthy(Some(c))) {

@@ -124,6 +124,17 @@ pub async fn apply(hub: &Hub, bin: Option<&Path>, listed: &[Listed], owner_uid: 
             tracing::warn!("kith-auth not found; can't bind an invited account to its person");
             continue;
         };
+        // Before the account is bound, so a join that can't be capped stays unjoined and is tried again.
+        if let Err(e) =
+            locked_run(bin, &["person-cap", &invite.person_id, crate::limits::DEFAULT_PERSON_CAP, "--if-unset"]).await
+        {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                person = invite.person_id,
+                "couldn't set the monthly limit of a joined person"
+            );
+            continue;
+        }
         if let Err(e) = locked_run(bin, &["handle", &invite.person_id, "kith", &m.user_id]).await {
             tracing::warn!(error = format!("{e:#}"), person = invite.person_id, "couldn't bind the invited account");
             continue;

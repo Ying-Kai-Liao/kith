@@ -55,7 +55,7 @@ public enum DemoTopics {
             WorkTopic(id: ask, kind: .thread, title: "Is 0.85 safe for the crop?", project: WorkProject(id: "kith", name: "kith"), agents: ["designer"],
                       msgCount: 2, updatedAt: now - 30 * minute),
             WorkTopic(id: "tt-board", title: "Board waits", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"], msgCount: 5, updatedAt: now - 20 * minute),
-            WorkTopic(id: "tt-long", title: "Codex one-shots get their MCP config from the wrong place", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"],
+            WorkTopic(id: "tt-long", title: "Codex one-shots get their MCP config from the wrong place", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"], // pronoun-ok: about bots, agents or things
                       msgCount: 2, updatedAt: now - 2000 * minute),
             WorkTopic(id: "tt-swap", title: "Swap on the mini", project: WorkProject(id: "kith", name: "kith"), agents: ["coder"], msgCount: 3, updatedAt: now - 50 * minute),
         ]
@@ -122,7 +122,7 @@ public enum DemoTopics {
 
         let brief = "Make the sql migrations run once. Right now every file re-runs on each boot.\n\nKeep a tracking table, a baseline and a lock at boot. "
             + "Split it in two PRs: the table first, then the baseline.\nTell architect if the cutoff is unclear."
-        let long = "The baseline has to stop at sql/108. Five files merged since 103, and the tracking table must not claim them.\n"
+        let long = "The baseline has to stop at sql/108. Five files merged since 103, and the tracking table must not claim them.\n" // pronoun-ok: about bots, agents or things
             + "- 104 to 108 are already applied on every Mac\n- 109 onward run through the table\n- the lock is taken before the first file\n"
             + "- a crash mid-file leaves the file unclaimed, so it re-runs next boot\nI would rather keep the table honest than save a retry."
         let routineLong = "Retried twice, backing off 30 seconds.\nBoth times the token returned 401, so the key itself is bad, not the network.\n"

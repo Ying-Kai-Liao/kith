@@ -124,7 +124,7 @@ struct TurnsChip: View {
         // The `room-turns` demo shot opens it.
         .task { if DemoScreens.name == "room-turns" { try? await Task.sleep(for: .seconds(1)); open = true } }
         .accessibilityLabel("Turns: \(count)")
-        .accessibilityHint("How many turns this message gives them")
+        .accessibilityHint("How many turns this message gives them") // pronoun-ok: about bots, agents or things
         .popover(isPresented: $open, attachmentAnchor: .point(.top), arrowEdge: .bottom) {
             TurnsPopover(count: $count)
                 .presentationCompactAdaptation(.popover)
@@ -138,7 +138,7 @@ struct TurnsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Let them work it out").kithText(.topBar).foregroundStyle(Palette.ink)
+            Text("Let them work it out").kithText(.topBar).foregroundStyle(Palette.ink) // pronoun-ok: about bots, agents or things
             HStack {
                 stepButton("minus", label: "Fewer turns", enabled: count > Turns.minimum) { count = Turns.clamp(count - 1) }
                 Spacer(minLength: 0)
@@ -167,7 +167,7 @@ struct TurnsPopover: View {
                     .accessibilityAddTraits(count == pick ? .isSelected : [])
                 }
             }
-            Text("Each reply or pass is one turn. You can stop them any time.")
+            Text("Each reply or pass is one turn. You can stop them any time.") // pronoun-ok: about bots, agents or things
                 .kithText(.secondary).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }

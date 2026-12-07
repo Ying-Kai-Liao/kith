@@ -798,7 +798,7 @@ struct BotListView: View {
                     if accounts.computers.count > 1 {
                         Text(store.hostName).kithText(.secondary).foregroundStyle(Palette.muted)
                     }
-                    DecisionCard(DecisionCardModel(botRequest: bot), answering: store.botGuests.deciding[bot.botId]) { option in
+                    DecisionCard(DecisionCardModel(botRequest: bot, agentName: { AgentName.display($0, in: store.bots.values) }), answering: store.botGuests.deciding[bot.botId]) { option in
                         Task { await store.botGuests.decide(bot, option: option) }
                     }
                 }
@@ -1039,7 +1039,7 @@ private struct HomeSheets: ViewModifier {
             }
             .kithDialog("Delete \(confirmDelete?.bot.name ?? "agent")?",
                           isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are.") {
+                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are.") { // pronoun-ok: about bots, agents or things
                 let item = confirmDelete
                 return [DialogAction(item?.bot.isGroup == true ? "Delete group chat" : "Delete agent and its conversation", destructive: true) {
                     if let item { accounts.store(for: item.ref.computerId)?.delete(item.bot) }
