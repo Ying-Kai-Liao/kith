@@ -10,7 +10,7 @@ export interface ChipFollowUp {
   state: 'coming' | 'fired' | 'expired' | 'cancelled'
   reason: string
   /** When it is due, epoch ms. */
-  at: number
+  at: number | null
   quote: string | null
   source: { chat: string; thread: string | null; entry: string | null } | null
   endedAt?: number | null
@@ -24,10 +24,11 @@ const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Dat
 /** The chip's words: "today 15:00" while coming, then "done 15:00", "not needed" or "cancelled". */
 export function chipText(f: ChipFollowUp, now: number = Date.now()): string {
   switch (f.state) {
-    case 'fired': return `done ${clock(f.endedAt ?? f.at)}`
+    case 'fired': return `done ${clock(f.endedAt ?? f.at ?? now)}`
     case 'expired': return 'not needed'
     case 'cancelled': return 'cancelled'
     case 'coming': {
+      if (f.at === null) return 'coming'
       if (sameDay(f.at, now)) return `today ${clock(f.at)}`
       if (sameDay(f.at, now + 86_400_000)) return `tomorrow ${clock(f.at)}`
       const d = new Date(f.at)
@@ -44,7 +45,7 @@ export function chipsByEntry(followUps: ChipFollowUp[]): Map<string, ChipFollowU
     if (!id) continue
     out.set(id, [...(out.get(id) ?? []), f])
   }
-  for (const list of out.values()) list.sort((a, b) => a.at - b.at)
+  for (const list of out.values()) list.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
   return out
 }
 
