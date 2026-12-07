@@ -19,6 +19,8 @@ import {
 } from "./helpers";
 import * as ref from "./ref";
 
+const hostCargo = import.meta.glob<string>("../../host/Cargo.toml", { query: "?raw", import: "default", eager: true });
+
 let seq = 0;
 const uid = (name: string) => `user_${name}_${++seq}_${ref.b64url(ref.random(4))}`;
 
@@ -92,8 +94,19 @@ describe("basics", () => {
     }
   });
 
-  it("health", async () => {
-    expect(await call("GET", "/v1/health")).toEqual({ status: 200, body: { ok: true, version: "0.1.0" } });
+  it("health reports the release version, the one in the host's Cargo.toml", async () => {
+    const released = /^version = "(.*)"/m.exec(Object.values(hostCargo)[0]!)![1];
+    expect(await call("GET", "/v1/health")).toEqual({ status: 200, body: { ok: true, version: released } });
+  });
+
+  it("every answer carries the security headers; HSTS pins the host only", async () => {
+    for (const path of ["/v1/health", "/v1/nope", "/", "/download", "/p/zz", "/i/zq8x7r2kw9"]) {
+      const res = await SELF.fetch(`${ORIGIN}${path}`);
+      expect(res.headers.get("strict-transport-security"), path).toBe("max-age=31536000");
+      expect(res.headers.get("x-content-type-options"), path).toBe("nosniff");
+      expect(res.headers.get("referrer-policy"), path).toBe("no-referrer");
+      await res.arrayBuffer();
+    }
   });
 
   it("errors carry a code and a requestId", async () => {

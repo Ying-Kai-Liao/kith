@@ -16,7 +16,8 @@ export * from "./routes/peers";
 export * from "./routes/relay";
 export * from "./routes/webhooks";
 
-export const VERSION = "0.1.0";
+// The release version: keep in step with serve/host/Cargo.toml (test/api.test.ts checks it).
+export const VERSION = "0.1.4";
 
 // ---- public ----
 
