@@ -9,6 +9,7 @@ public enum KeysRoute: Hashable {
     /// An installed connector's keys.
     case connector(String)
     case onePassword
+    case keychain
 }
 
 /// You › Keys and accounts (v52): the keys the agents use, one row per service or connector with who holds it,
@@ -150,10 +151,14 @@ public struct KeysAndAccountsView: View {
                     // Browser profiles (B5, B6) wait for a host read that lists them.
                     PageSection("Password managers") {
                         PageGrid {
+                            PageRow(title: "Keychain", subtitle: keychainLine, trailing: .chevron, open: { go(.keychain) }) {
+                                TileIcon(systemName: "key")
+                            }
                             PageRow(title: "1Password", subtitle: onePasswordLine, trailing: .chevron, open: { go(.onePassword) }) {
                                 TileIcon(systemName: "lock.shield")
                             }
                         }
+                        PageEmptyLine("Every key is kept in one of these. Agents use keys without seeing them.")
                     }
                 }
             }
@@ -174,6 +179,13 @@ public struct KeysAndAccountsView: View {
     private var composioLine: String {
         let n = keys.store.installedConnectors.filter { $0.kind == "composio" && !$0.needsSignIn }.count
         return n == 0 ? "No apps connected" : "\(n) \(n == 1 ? "app" : "apps") connected"
+    }
+
+    /// No count while the keys could not be read: "No keys yet" would be wrong.
+    private var keychainLine: String {
+        if keys.error != nil && keys.keys.isEmpty { return "On \(hostName)" }
+        let n = keys.keychainEntries.count
+        return "On \(hostName) · " + (n == 0 ? "No keys yet" : "\(n) \(n == 1 ? "key" : "keys")")
     }
 
     private var onePasswordLine: String {
@@ -285,6 +297,7 @@ public struct KeysAndAccountsView: View {
         switch route {
         case .service(let service): serviceDetail(service)
         case .connector(let id): connectorDetail(id)
+        case .keychain: KeychainDetail(keys: keys, hostName: hostName, go: go, back: { leave() })
         case .onePassword: OnePasswordView(back: { go(nil) }) { keys.onePassword = $0 }
         }
     }

@@ -180,11 +180,6 @@ struct OnePasswordView: View {
                 EmptyView()
             }
             CardForm {
-                CardSection("Storage") {
-                    Text(status?.provider ?? "System credential store")
-                    Text("Encrypted on the connected computer.")
-                        .foregroundStyle(Palette.secondary)
-                }
                 CardSection("1Password", footer: "Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.") {
                     Text(status?.onePasswordConnected == true ? "Connected" : "Connect a shared vault")
                     CredentialFieldRow("Service account token") {

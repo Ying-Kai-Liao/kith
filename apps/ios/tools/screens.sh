@@ -106,6 +106,8 @@ modes=(
   "demo-keys-accounts|-kithDemoScreens keys-accounts"
   "demo-keys-connector|-kithDemoScreens keys-connector"
   "demo-keys-connector-signedout|-kithDemoScreens keys-connector-signedout"
+  "demo-keys-keychain|-kithDemoScreens keys-keychain"
+  "demo-keys-onepassword|-kithDemoScreens keys-onepassword"
   "demo-extensions|-kithDemoScreens extensions"
   "demo-extensions-installed|-kithDemoScreens installed"
   "demo-extensions-skills|-kithDemoScreens extensions-skills"
