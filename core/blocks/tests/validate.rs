@@ -36,6 +36,7 @@ fn place(word: &str) -> Place {
         "glance" => Place::Glance,
         "page" => Place::Page,
         "ask" => Place::Ask,
+        "feed" => Place::Feed,
         other => panic!("place {other}"),
     }
 }
@@ -202,10 +203,107 @@ fn every_refused_fixture_is_refused_for_the_reasons_it_names() {
 
 #[test]
 fn an_empty_list_is_valid_and_gives_no_blocks() {
-    for p in [Place::Glance, Place::Page, Place::Ask] {
+    for p in [Place::Glance, Place::Page, Place::Ask, Place::Feed] {
         assert_eq!(validate(p, &json!([])).expect("valid"), vec![]);
     }
     assert_eq!(twin_all(&[]), "");
+}
+
+fn feed_stack() -> Value {
+    json!([
+        {"type": "weather", "place": "Hobart", "days": [{"day": "Wed 9", "sky": "sun", "hi": 24, "lo": 15}]},
+        {"type": "checklist", "items": [{"id": "jacket", "label": "Rain jacket"}]},
+        {"type": "rows", "items": [{"title": "Fly out", "group": "Wed 9"}]},
+        {"type": "message", "from": "Sam", "at": 1, "text": "Check-in is from 3pm."}
+    ])
+}
+
+#[test]
+fn a_feed_takes_a_stack_of_weather_checklist_rows_and_message() {
+    let got = validate(Place::Feed, &feed_stack()).expect("valid");
+    let types: Vec<_> = got.iter().map(|b| b.body.type_name()).collect();
+    assert_eq!(types, ["weather", "checklist", "rows", "message"]);
+    assert_eq!(got[0].fallback, "Weather in Hobart:\nWed 9: sunny, 24/15");
+    assert_eq!(got[1].fallback, "[ ] Rain jacket");
+    assert_eq!(got[3].fallback, "Sam: Check-in is from 3pm.");
+}
+
+#[test]
+fn a_feed_refuses_an_ask_a_progress_and_a_chart() {
+    let choice = json!({"type": "choice", "options": [{"label": "A"}, {"label": "B"}]});
+    let form = json!({"type": "form", "fields": [{"id": "a", "label": "A", "kind": "text"}], "submit": "Send"});
+    let progress = json!({"type": "progress", "label": "A", "done": 1, "total": 2});
+    let chart = json!({"type": "chart", "kind": "bars", "series": [{"points": [{"x": "a", "y": 1}]}], "alt": "A"});
+    for block in [choice, form, progress, chart] {
+        assert_eq!(
+            refused(Place::Feed, &json!([block])),
+            vec![(Some(0), "type".to_string(), Code::TypeNotHere)]
+        );
+    }
+}
+
+#[test]
+fn a_feed_holds_eight_blocks_and_not_nine() {
+    let note = json!({"type": "text", "md": "A note"});
+    assert_eq!(
+        validate(Place::Feed, &json!(vec![note.clone(); 8]))
+            .expect("eight")
+            .len(),
+        8
+    );
+    assert_eq!(
+        refused(Place::Feed, &json!(vec![note; 9])),
+        vec![(None, String::new(), Code::TooManyBlocks)]
+    );
+}
+
+#[test]
+fn the_new_types_stay_out_of_the_other_places() {
+    for p in [Place::Glance, Place::Page, Place::Ask] {
+        for i in [0, 1, 3] {
+            let block = feed_stack()[i].clone();
+            assert_eq!(
+                refused(p, &json!([block])),
+                vec![(Some(0), "type".to_string(), Code::TypeNotHere)],
+                "{p:?} {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_group_is_optional_and_short() {
+    let long = "x".repeat(25);
+    let err = refused(
+        Place::Page,
+        &json!([{"type": "rows", "items": [{"title": "A", "group": long}]}]),
+    );
+    assert_eq!(
+        err,
+        vec![(Some(0), "items[0].group".to_string(), Code::TooLong)]
+    );
+    assert!(
+        validate(
+            Place::Page,
+            &json!([{"type": "rows", "items": [{"title": "A"}]}])
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_words_guard_reaches_the_new_text_fields() {
+    let labelled =
+        json!([{"type": "checklist", "items": [{"id": "a", "label": "Approve the access"}]}]);
+    assert_eq!(
+        refused(Place::Feed, &labelled),
+        vec![(Some(0), "items[0].label".to_string(), Code::HostCardWords)]
+    );
+    let from = json!([{"type": "message", "from": "Allow", "at": 1, "text": "Hi"}]);
+    assert_eq!(
+        refused(Place::Feed, &from),
+        vec![(Some(0), "from".to_string(), Code::HostCardWords)]
+    );
 }
 
 #[test]

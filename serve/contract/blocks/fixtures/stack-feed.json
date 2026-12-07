@@ -1,0 +1,97 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "weather",
+      "place": "Hobart",
+      "days": [
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        },
+        {
+          "day": "Thu 10",
+          "sky": "partSun",
+          "hi": 21,
+          "lo": 12,
+          "rain": 20
+        },
+        {
+          "day": "Fri 11",
+          "sky": "rain",
+          "hi": 17,
+          "lo": 10,
+          "rain": 80
+        }
+      ],
+      "fallback": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain"
+    },
+    {
+      "id": "b1",
+      "type": "checklist",
+      "title": "Bring",
+      "items": [
+        {
+          "id": "rain-jacket",
+          "label": "Rain jacket",
+          "done": true
+        },
+        {
+          "id": "charger",
+          "label": "Phone charger",
+          "sub": "The long cable"
+        },
+        {
+          "id": "licence",
+          "label": "Licence",
+          "done": false
+        }
+      ],
+      "fallback": "Bring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence"
+    },
+    {
+      "id": "b2",
+      "type": "rows",
+      "items": [
+        {
+          "title": "Fly to Hobart",
+          "trail": "7:10",
+          "group": "Wed 9"
+        },
+        {
+          "title": "Pick up the car",
+          "sub": "Airport, Avis desk",
+          "group": "Wed 9"
+        },
+        {
+          "title": "Hotel check-in",
+          "group": "Thu 10"
+        },
+        {
+          "title": "Dinner booking",
+          "sub": "Still to decide",
+          "group": "Thu 10"
+        }
+      ],
+      "fallback": "1. Fly to Hobart · 7:10\n2. Pick up the car\n3. Hotel check-in\n4. Dinner booking"
+    },
+    {
+      "id": "b3",
+      "type": "message",
+      "from": "Sam",
+      "role": "Host",
+      "service": "Airbnb",
+      "at": 1765180800000,
+      "text": "Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier.",
+      "open": {
+        "to": "url",
+        "href": "https://airbnb.com/hosting/messages/1234"
+      },
+      "fallback": "Sam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
+    }
+  ],
+  "twin": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain\n\nBring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence\n\n1. Fly to Hobart · 7:10\n2. Pick up the car\n3. Hotel check-in\n4. Dinner booking\n\nSam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
+}

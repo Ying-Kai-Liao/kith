@@ -1,0 +1,102 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "checklist",
+      "title": "Bring",
+      "items": [
+        {
+          "id": "i0",
+          "label": "Item 0"
+        },
+        {
+          "id": "i1",
+          "label": "Item 1"
+        },
+        {
+          "id": "i2",
+          "label": "Item 2"
+        },
+        {
+          "id": "i3",
+          "label": "Item 3"
+        },
+        {
+          "id": "i4",
+          "label": "Item 4"
+        },
+        {
+          "id": "i5",
+          "label": "Item 5"
+        },
+        {
+          "id": "i6",
+          "label": "Item 6"
+        },
+        {
+          "id": "i7",
+          "label": "Item 7"
+        },
+        {
+          "id": "i8",
+          "label": "Item 8"
+        },
+        {
+          "id": "i9",
+          "label": "Item 9"
+        },
+        {
+          "id": "i10",
+          "label": "Item 10"
+        },
+        {
+          "id": "i11",
+          "label": "Item 11"
+        },
+        {
+          "id": "i12",
+          "label": "Item 12"
+        },
+        {
+          "id": "i13",
+          "label": "Item 13"
+        },
+        {
+          "id": "i14",
+          "label": "Item 14"
+        },
+        {
+          "id": "i15",
+          "label": "Item 15"
+        },
+        {
+          "id": "i16",
+          "label": "Item 16"
+        },
+        {
+          "id": "i17",
+          "label": "Item 17"
+        },
+        {
+          "id": "i18",
+          "label": "Item 18"
+        },
+        {
+          "id": "i19",
+          "label": "Item 19"
+        },
+        {
+          "id": "i20",
+          "label": "Item 20"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items",
+      "code": "TooMany"
+    }
+  ]
+}

@@ -5,10 +5,30 @@ import Foundation
 
 /// The blocks contract these types were made from.
 public enum Blocks {
-    public static let sha256 = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e"
+    public static let sha256 = "5dcaf63bf53b4ba33ac3164b43b32d96596ce97e1f28c5f66735be4ddec05a27"
 }
 
 extension Blocks {
+    /// What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback.
+    public enum Sky: String, Codable, Hashable, Sendable {
+        case sun
+        case partSun
+        case cloud
+        case drizzle
+        case rain
+        case storm
+        case wind
+        case fog
+        case snow
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
     /// Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.
     public enum Tone: String, Codable, Hashable, Sendable {
         case neutral
@@ -144,11 +164,12 @@ extension Blocks {
         }
     }
 
-    /// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).
+    /// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page), or a post in the Feed (a stack the agent pushes on its own).
     public enum Place: String, Codable, Hashable, Sendable {
         case glance
         case page
         case ask
+        case feed
         /// A value this version doesn't know.
         case unknown
 
@@ -240,14 +261,16 @@ extension Blocks {
         public var trail: String?
         public var tone: Tone?
         public var `open`: Target?
+        public var group: String?
 
-        public init(lead: Lead? = nil, title: String, sub: String? = nil, trail: String? = nil, tone: Tone? = nil, `open`: Target? = nil) {
+        public init(lead: Lead? = nil, title: String, sub: String? = nil, trail: String? = nil, tone: Tone? = nil, `open`: Target? = nil, group: String? = nil) {
             self.lead = lead
             self.title = title
             self.sub = sub
             self.trail = trail
             self.tone = tone
             self.`open` = `open`
+            self.group = group
         }
     }
 
@@ -331,6 +354,38 @@ extension Blocks {
             self.value = value
             self.options = options
             self.required = required
+        }
+    }
+
+    /// One day of a forecast: `day` is a short label (Wed 9), `hi` and `lo` whole degrees, `rain` the chance of rain in percent.
+    public struct WeatherDay: Codable, Hashable, Sendable {
+        public var day: String
+        public var sky: Sky
+        public var hi: Int64
+        public var lo: Int64
+        public var rain: Int64?
+
+        public init(day: String, sky: Sky, hi: Int64, lo: Int64, rain: Int64? = nil) {
+            self.day = day
+            self.sky = sky
+            self.hi = hi
+            self.lo = lo
+            self.rain = rain
+        }
+    }
+
+    /// One line of a checklist. `id` is unique in the block; `done` is false when absent.
+    public struct ChecklistItem: Codable, Hashable, Sendable {
+        public var id: String
+        public var label: String
+        public var sub: String?
+        public var done: Bool?
+
+        public init(id: String, label: String, sub: String? = nil, done: Bool? = nil) {
+            self.id = id
+            self.label = label
+            self.sub = sub
+            self.done = done
         }
     }
 
@@ -468,6 +523,49 @@ extension Blocks {
         }
     }
 
+    /// A short forecast for one place, one to five days.
+    public struct WeatherBlock: Codable, Hashable, Sendable {
+        public var place: String
+        public var days: [WeatherDay]
+
+        public init(place: String, days: [WeatherDay]) {
+            self.place = place
+            self.days = days
+        }
+    }
+
+    /// Things to do or bring, each with a tick.
+    public struct ChecklistBlock: Codable, Hashable, Sendable {
+        public var title: String?
+        public var items: [ChecklistItem]
+
+        public init(title: String? = nil, items: [ChecklistItem]) {
+            self.title = title
+            self.items = items
+        }
+    }
+
+    /// A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read.
+    public struct MessageBlock: Codable, Hashable, Sendable {
+        public var from: String
+        public var role: String?
+        public var service: String?
+        public var at: Int64
+        public var yours: Bool?
+        public var text: String
+        public var `open`: Target?
+
+        public init(from: String, role: String? = nil, service: String? = nil, at: Int64, yours: Bool? = nil, text: String, `open`: Target? = nil) {
+            self.from = from
+            self.role = role
+            self.service = service
+            self.at = at
+            self.yours = yours
+            self.text = text
+            self.`open` = `open`
+        }
+    }
+
     /// A link to something Kith holds, or an https address. `ref` names a target that is not a url.
     public struct LinkBlock: Codable, Hashable, Sendable {
         public var to: LinkTo
@@ -498,6 +596,9 @@ extension Blocks {
         case form(FormBlock)
         case progress(ProgressBlock)
         case link(LinkBlock)
+        case weather(WeatherBlock)
+        case checklist(ChecklistBlock)
+        case message(MessageBlock)
         /// `raw` is the block as it came, so a cached unknown block is written back unchanged.
         case unknown(type: String, raw: JSONValue)
 
@@ -514,6 +615,9 @@ extension Blocks {
             case .form: "form"
             case .progress: "progress"
             case .link: "link"
+            case .weather: "weather"
+            case .checklist: "checklist"
+            case .message: "message"
             case let .unknown(type, _): type
             }
         }
@@ -583,6 +687,12 @@ extension Blocks {
                 if let v = try? ProgressBlock(from: decoder) { made = .progress(v) }
             case "link":
                 if let v = try? LinkBlock(from: decoder) { made = .link(v) }
+            case "weather":
+                if let v = try? WeatherBlock(from: decoder), !(v.days.contains(where: { w1 in w1.sky == .unknown })) { made = .weather(v) }
+            case "checklist":
+                if let v = try? ChecklistBlock(from: decoder) { made = .checklist(v) }
+            case "message":
+                if let v = try? MessageBlock(from: decoder) { made = .message(v) }
             default: break
             }
             body = made ?? .unknown(type: sent, raw: (try? JSONValue(from: decoder)) ?? .null)
@@ -628,6 +738,15 @@ extension Blocks {
             case let .link(v):
                 try c.encode("link", forKey: Key("type"))
                 try v.encode(to: encoder)
+            case let .weather(v):
+                try c.encode("weather", forKey: Key("type"))
+                try v.encode(to: encoder)
+            case let .checklist(v):
+                try c.encode("checklist", forKey: Key("type"))
+                try v.encode(to: encoder)
+            case let .message(v):
+                try c.encode("message", forKey: Key("type"))
+                try v.encode(to: encoder)
             case .unknown: break
             }
         }
@@ -645,6 +764,7 @@ extension Blocks {
         public static let rowTitleMaxChars = 80
         public static let rowSubMaxChars = 120
         public static let rowTrailMaxChars = 24
+        public static let rowGroupMaxChars = 24
         public static let leadTimeTextMaxChars = 10
         public static let leadLetterTextMinChars = 1
         public static let leadLetterTextMaxChars = 1
@@ -711,6 +831,29 @@ extension Blocks {
         public static let linkBlockHrefMaxChars = 2048
         public static let targetRefMaxChars = 128
         public static let targetHrefMaxChars = 2048
+        public static let weatherBlockPlaceMinChars = 1
+        public static let weatherBlockPlaceMaxChars = 40
+        public static let weatherBlockDaysMin = 1
+        public static let weatherBlockDaysMax = 5
+        public static let weatherDayDayMinChars = 1
+        public static let weatherDayDayMaxChars = 12
+        public static let weatherDayHiAbsMax = 90
+        public static let weatherDayLoAbsMax = 90
+        public static let weatherDayRainMin = 0
+        public static let weatherDayRainMax = 100
+        public static let checklistBlockTitleMaxChars = 60
+        public static let checklistBlockItemsMin = 1
+        public static let checklistBlockItemsMax = 20
+        public static let checklistItemIdMaxChars = 40
+        public static let checklistItemLabelMinChars = 1
+        public static let checklistItemLabelMaxChars = 80
+        public static let checklistItemSubMaxChars = 120
+        public static let messageBlockFromMinChars = 1
+        public static let messageBlockFromMaxChars = 60
+        public static let messageBlockRoleMaxChars = 40
+        public static let messageBlockServiceMaxChars = 40
+        public static let messageBlockTextMinChars = 1
+        public static let messageBlockTextMaxChars = 280
         public static let fileRefMinChars = 8
         public static let fileRefMaxChars = 64
         public static let fallbackMaxChars = 1000
@@ -729,6 +872,7 @@ extension Blocks {
         .glance: PlaceRule(maxBlocks: 4, perPage: nil, types: ["metric", "progress"], shown: [:], narrow: ["MetricBlock.items": ["max": 2]]),
         .page: PlaceRule(maxBlocks: 4, perPage: 20, types: ["text", "rows", "facts", "metric", "chart", "image", "progress", "link"], shown: ["rows": 6], narrow: [:]),
         .ask: PlaceRule(maxBlocks: 1, perPage: nil, types: ["choice", "form"], shown: [:], narrow: [:]),
+        .feed: PlaceRule(maxBlocks: 8, perPage: nil, types: ["text", "rows", "facts", "metric", "link", "image", "weather", "checklist", "message"], shown: ["rows": 3], narrow: [:]),
     ]
 
     /// Decodes `data` as the contract type `name`; false when the contract has no such type. For the fixtures' tests.
@@ -744,6 +888,8 @@ extension Blocks {
         case "Series": _ = try d.decode(Series.self, from: data)
         case "ChoiceOption": _ = try d.decode(ChoiceOption.self, from: data)
         case "Field": _ = try d.decode(Field.self, from: data)
+        case "WeatherDay": _ = try d.decode(WeatherDay.self, from: data)
+        case "ChecklistItem": _ = try d.decode(ChecklistItem.self, from: data)
         case "Answer": _ = try d.decode(Answer.self, from: data)
         case "TextBlock": _ = try d.decode(TextBlock.self, from: data)
         case "RowsBlock": _ = try d.decode(RowsBlock.self, from: data)
@@ -754,6 +900,9 @@ extension Blocks {
         case "ChoiceBlock": _ = try d.decode(ChoiceBlock.self, from: data)
         case "FormBlock": _ = try d.decode(FormBlock.self, from: data)
         case "ProgressBlock": _ = try d.decode(ProgressBlock.self, from: data)
+        case "WeatherBlock": _ = try d.decode(WeatherBlock.self, from: data)
+        case "ChecklistBlock": _ = try d.decode(ChecklistBlock.self, from: data)
+        case "MessageBlock": _ = try d.decode(MessageBlock.self, from: data)
         case "LinkBlock": _ = try d.decode(LinkBlock.self, from: data)
         case "Block": _ = try d.decode(Block.self, from: data)
         default: return false

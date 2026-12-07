@@ -3,6 +3,7 @@
   "omitNone": true,
   "doc": "The parts a project page is drawn from. Data only: Kith draws them, nothing here is code. Every block carries `fallback`, its plain-text twin, which the host always writes.",
   "enums": {
+    "Sky": { "doc": "What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback.", "values": ["sun", "partSun", "cloud", "drizzle", "rain", "storm", "wind", "fog", "snow"], "unknown": "unknown", "wholeBlock": true },
     "Tone": { "doc": "Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.", "values": ["neutral", "good", "bad", "waiting"], "unknown": "neutral" },
     "LeadKind": { "doc": "What a row's lead is. One a consumer doesn't know draws no lead.", "values": ["none", "icon", "face", "logo", "thumb", "time", "letter"], "unknown": "none", "names": { "none": "noLead" } },
     "Icon": {
@@ -15,18 +16,20 @@
     "Ratio": { "doc": "An image's shape. One a consumer doesn't know is wide.", "values": ["wide", "square", "tall"], "unknown": "wide" },
     "FieldKind": { "doc": "What a form field asks for. One a consumer doesn't know makes the whole block draw its fallback.", "values": ["text", "number", "date", "time", "toggle", "pickOne"], "unknown": "unknown", "wholeBlock": true },
     "LinkTo": { "doc": "What a link or a row opens. One a consumer doesn't know draws its label as plain text that can't be tapped.", "values": ["topic", "project", "page", "agent", "person", "file", "url"], "unknown": "unknown" },
-    "Place": { "doc": "Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).", "values": ["glance", "page", "ask"], "unknown": "unknown" }
+    "Place": { "doc": "Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page), or a post in the Feed (a stack the agent pushes on its own).", "values": ["glance", "page", "ask", "feed"], "unknown": "unknown" }
   },
   "types": {
     "Lead": { "doc": "A row's lead. `kind` picks the payload: icon uses `icon`, face `agent`, logo `service`, thumb `file`, time and letter `text`.", "fields": { "kind": "LeadKind", "icon": "Icon?", "agent": "string?", "service": "string?", "file": "string?", "text": "string?" }, "mayOmit": ["icon", "agent", "service", "file", "text"] },
     "Target": { "doc": "What a row opens: `ref` names it (not for a url), `href` is an https address for a url.", "fields": { "to": "LinkTo", "ref": "string?", "href": "string?" }, "mayOmit": ["ref", "href"] },
-    "Row": { "fields": { "lead": "Lead?", "title": "string", "sub": "string?", "trail": "string?", "tone": "Tone?", "open": "Target?" } },
+    "Row": { "fields": { "lead": "Lead?", "title": "string", "sub": "string?", "trail": "string?", "tone": "Tone?", "open": "Target?", "group": "string?" } },
     "Fact": { "fields": { "label": "string", "value": "string", "tone": "Tone?" } },
     "Metric": { "doc": "A figure; `spark` is an optional sparkline of whole numbers.", "fields": { "label": "string", "value": "string", "unit": "string?", "delta": "string?", "tone": "Tone?", "spark": "[int]?" } },
     "Point": { "fields": { "x": "string", "y": "int" } },
     "Series": { "fields": { "name": "string?", "points": "[Point]" } },
     "ChoiceOption": { "doc": "One option of a choice or of a pickOne field. The host fills a missing `id` (o1, o2, ...).", "fields": { "id": "string", "label": "string", "line": "string?" } },
     "Field": { "doc": "One field of a form. `value` is a string whose format depends on `kind`: date is YYYY-MM-DD, time is HH:MM (24 hour), number is a decimal string, toggle is \"true\" or \"false\", pickOne is the id of one of `options`, text is the text itself.", "fields": { "id": "string", "label": "string", "kind": "FieldKind", "value": "string?", "options": "[ChoiceOption]?", "required": "bool?" } },
+    "WeatherDay": { "doc": "One day of a forecast: `day` is a short label (Wed 9), `hi` and `lo` whole degrees, `rain` the chance of rain in percent.", "fields": { "day": "string", "sky": "Sky", "hi": "int", "lo": "int", "rain": "int?" } },
+    "ChecklistItem": { "doc": "One line of a checklist. `id` is unique in the block; `done` is false when absent.", "fields": { "id": "string", "label": "string", "sub": "string?", "done": "bool?" } },
     "Answer": { "doc": "How an ask was answered, written by the host only.", "fields": { "picked": "[string]?", "values": "{string}?", "by": "string?", "at": "int" } },
 
     "TextBlock": { "doc": "A few lines of text; `md` is plain text with bold, italic and `-` bullets only. Folds at `TextBlock.md` foldAt characters.", "fields": { "md": "string", "style": "TextStyle?" } },
@@ -41,6 +44,9 @@
     "ChoiceBlock": { "doc": "An ask: pick one (or several when `multi`). `until` is when it lapses, in ms.", "fields": { "ask": "string?", "options": "[ChoiceOption]", "multi": "bool?", "until": "int?" } },
     "FormBlock": { "doc": "An ask: a few fields and a submit. Never a password, key or secret.", "fields": { "title": "string?", "fields": "[Field]", "submit": "string" } },
     "ProgressBlock": { "doc": "How far along: outcomes only.", "fields": { "label": "string", "done": "int", "total": "int", "unit": "string?" } },
+    "WeatherBlock": { "doc": "A short forecast for one place, one to five days.", "fields": { "place": "string", "days": "[WeatherDay]" } },
+    "ChecklistBlock": { "doc": "Things to do or bring, each with a tick.", "fields": { "title": "string?", "items": "[ChecklistItem]" } },
+    "MessageBlock": { "doc": "A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read.", "fields": { "from": "string", "role": "string?", "service": "string?", "at": "int", "yours": "bool?", "text": "string", "open": "Target?" } },
     "LinkBlock": { "doc": "A link to something Kith holds, or an https address. `ref` names a target that is not a url.", "fields": { "to": "LinkTo", "ref": "string?", "href": "string?", "label": "string?", "thumb": "string?" } }
   },
   "unions": {
@@ -59,7 +65,10 @@
         "choice": "ChoiceBlock",
         "form": "FormBlock",
         "progress": "ProgressBlock",
-        "link": "LinkBlock"
+        "link": "LinkBlock",
+        "weather": "WeatherBlock",
+        "checklist": "ChecklistBlock",
+        "message": "MessageBlock"
       },
       "unknown": "fallback"
     }
@@ -71,6 +80,7 @@
     "Row.title": { "minChars": 1, "maxChars": 80 },
     "Row.sub": { "maxChars": 120 },
     "Row.trail": { "maxChars": 24 },
+    "Row.group": { "maxChars": 24 },
     "Lead[kind=time].text": { "maxChars": 10 },
     "Lead[kind=letter].text": { "minChars": 1, "maxChars": 1 },
     "FactsBlock.items": { "min": 1, "max": 8 },
@@ -115,13 +125,29 @@
     "LinkBlock.href": { "maxChars": 2048 },
     "Target.ref": { "maxChars": 128 },
     "Target.href": { "maxChars": 2048 },
+    "WeatherBlock.place": { "minChars": 1, "maxChars": 40 },
+    "WeatherBlock.days": { "min": 1, "max": 5 },
+    "WeatherDay.day": { "minChars": 1, "maxChars": 12 },
+    "WeatherDay.hi": { "absMax": 90 },
+    "WeatherDay.lo": { "absMax": 90 },
+    "WeatherDay.rain": { "min": 0, "max": 100 },
+    "ChecklistBlock.title": { "maxChars": 60 },
+    "ChecklistBlock.items": { "min": 1, "max": 20 },
+    "ChecklistItem.id": { "maxChars": 40 },
+    "ChecklistItem.label": { "minChars": 1, "maxChars": 80 },
+    "ChecklistItem.sub": { "maxChars": 120 },
+    "MessageBlock.from": { "minChars": 1, "maxChars": 60 },
+    "MessageBlock.role": { "maxChars": 40 },
+    "MessageBlock.service": { "maxChars": 40 },
+    "MessageBlock.text": { "minChars": 1, "maxChars": 280 },
     "FileRef": { "minChars": 8, "maxChars": 64 },
     "Fallback": { "maxChars": 1000 }
   },
   "places": {
     "glance": { "maxBlocks": 4, "types": ["metric", "progress"], "narrow": { "MetricBlock.items": { "max": 2 } } },
     "page": { "maxBlocks": 4, "perPage": 20, "types": ["text", "rows", "facts", "metric", "chart", "image", "progress", "link"], "shown": { "rows": 6 } },
-    "ask": { "maxBlocks": 1, "types": ["choice", "form"] }
+    "ask": { "maxBlocks": 1, "types": ["choice", "form"] },
+    "feed": { "maxBlocks": 8, "types": ["text", "rows", "facts", "metric", "link", "image", "weather", "checklist", "message"], "shown": { "rows": 3 } }
   },
   "words": {
     "hostCard": ["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token", "access", "auto mode", "trust", "bypass"],
