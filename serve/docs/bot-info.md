@@ -140,6 +140,21 @@ Each entry is the same object with `state` `fired` | `expired` | `cancelled`, `e
 "cancelled by Kai", "its job was edited", "missed: its time passed"...) and `reply` (`{chat, entry}` of the message a fired
 follow-up made, or null). Replaced and never-written ones are not listed. Cancel is `kithSchedule` with `op: "remove"` on `jobId`.
 
+**When it fires.** The core fires the job as any other, on its own conversation (the source session is never resumed). The host's
+launch first asks whether the follow-up is still needed (its time and grace, the source chat, the card it waited for, an edit
+of its job); if not, the claimed turn is cancelled with the reason and the row ends with it, no engine starts. Otherwise the
+prompt gets the row's context before the task. A run now of a follow-up job runs with the same context. The run's `kith-send`
+reply lands in the source thread of the owner's chat with the agent (`source.thread`; the main chat when there is none, or when
+the thread is not in that chat). That entry carries, at the top level of its data:
+
+```
+"followUp": { "id": "<follow-up id>", "job": "fu-...", "quote": "<the owner's message excerpt or null>" }
+```
+
+which apps draw as the follow-up line. The row's `reply` is set to that entry and the row ends `fired` (also when the run made no
+reply: `reply` stays null). The run's Feed post points at the reply entry (`source.entry`). The run outbox's `<run>.json` carries
+`thread` and `followUp` as the starter wrote them; the run cannot write that file.
+
 ## `kithScheduleSave { botId, id?, task, cron?, tz?, draft?, name?, timeout?, model?, effort?, harness? }`
 
 Creates or edits one Kith schedule: `kith schedule add <agent> ... --json`, nothing else writes the job. Owner only.

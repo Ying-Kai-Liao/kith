@@ -58,11 +58,14 @@ pub fn cancelled_by_owner(store: &Store, agent: &str, job_id: &str, now: i64) {
     }
 }
 
-#[allow(dead_code)] // called by P3's launch (detached/sched_launch.rs)
-/// The launch ran (P3): the row ends as fired, with the reply the run made when it is known.
+/// The launch ran (P3): the row ends as fired, with the reply the run made when it is known. The run's end (no reply yet) and
+/// the outbox's reply come in either order, and a restart may repeat either: a row already fired takes a reply it has none of.
 pub fn mark_fired(store: &Store, job_id: &str, reply: Option<(&str, &str)>, now: i64) {
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(row) = store.fu_set_for_job(job_id) {
+    let row = store.fu_set_for_job(job_id).or_else(|| {
+        store.fu_last_for_job(job_id).filter(|r| r.ended_kind.as_deref() == Some("fired") && r.reply_entry.is_none())
+    });
+    if let Some(row) = row {
         let _ = store.fu_end(&row.id, "fired", "fired", now);
         if let Some((chat, entry)) = reply {
             let _ = store.fu_reply(&row.id, chat, entry);
@@ -96,7 +99,6 @@ fn gone(store: &Store, row: &FollowUp, now: i64) -> Option<(&'static str, &'stat
 
 /// What the launch asks before an engine starts for the job `job_id` (P3): the row, still valid, or why not (the row is
 /// ended with that reason). `Err("no follow-up")` means the job has no live row: a plain job, or a follow-up already ended.
-#[allow(dead_code)] // called by P3's launch before an engine starts
 pub fn still_valid(store: &Store, jobs: &dyn Jobs, job_id: &str, now: i64) -> Result<FollowUp, String> {
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let row = store.fu_set_for_job(job_id).ok_or_else(|| "no follow-up".to_owned())?;
