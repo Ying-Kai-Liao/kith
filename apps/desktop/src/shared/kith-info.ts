@@ -6,6 +6,37 @@ export interface KithRoleSection { title: string; text: string }
 export interface KithSkill { name: string; description: string; source: string }
 export interface KithMcp { name: string; kind: string; command: string | null; url: string | null }
 export interface KithProject { id: string; files: number; modified: number | null }
+export type KithFollowUpState = 'coming' | 'fired' | 'expired' | 'cancelled'
+
+/** A follow-up: a one-time job an agent set for itself (`followUp` on a job row, `followUpsEnded` once it ended today;
+ *  serve/docs/bot-info.md). Times are unix ms. `notify` comes from a host that sends it (sent, silent over the cap, or held
+ *  for quiet hours until `until`); absent from an older one. */
+export interface KithFollowUp {
+  id: string
+  /** The job to remove to cancel it. */
+  jobId: string
+  state: KithFollowUpState
+  /** `owner_app`, `terminal`, `routine` or `agent`. */
+  setBy: string
+  /** What will happen, in the agent's words. */
+  reason: string
+  at: number | null
+  source: { chat: string; thread: string | null; entry: string | null } | null
+  ownerRequested: boolean
+  urgent: boolean
+  topic: string | null
+  expiresAt: number | null
+  /** The message that made it, cut short. */
+  quote: string | null
+  endedAt: number | null
+  endedWhy: string | null
+  reply: { chat: string; entry: string } | null
+  notify: { kind: 'sent' | 'silent' | 'held'; until: number | null; countToday: number | null } | null
+  /** Only in `kithSchedules`' `followUpsEnded`: the agent's kith name and the host's bot id. */
+  agent: string | null
+  botId: string | null
+}
+
 export interface KithSchedule {
   id: string
   cron: string
@@ -15,6 +46,8 @@ export interface KithSchedule {
   /** `running`, `done` or null (never ran). */
   lastStatus: string | null
   nextRun: number | null
+  /** Set when the job is a follow-up; such a job is listed under Follow-ups, not with the routines. */
+  followUp: KithFollowUp | null
 }
 export interface KithCost {
   today: number
@@ -53,6 +86,8 @@ export interface KithInfo {
   plugins: string[]
   projects: KithProject[]
   schedules: KithSchedule[]
+  /** Follow-ups that ended today, until local midnight. */
+  followUpsEnded: KithFollowUp[]
   cost: KithCost | null
   memory: { files: KithMemoryEntry[]; totalBytes: number } | null
   /** Parts kith could not read: key → reason. */
@@ -81,6 +116,42 @@ export function toMillis(v: unknown): number | null {
   }
   return null
 }
+
+const FOLLOW_UP_STATES: readonly string[] = ['coming', 'fired', 'expired', 'cancelled']
+
+/** One `followUp` object; null when it has no id. A state this app doesn't know reads as coming. */
+export function parseFollowUp(raw: unknown): KithFollowUp | null {
+  if (!isObject(raw) || !str(raw.id)) return null
+  const source = isObject(raw.source) && str(raw.source.chat) ? { chat: str(raw.source.chat)!, thread: str(raw.source.thread), entry: str(raw.source.entry) } : null
+  const reply = isObject(raw.reply) && str(raw.reply.chat) && str(raw.reply.entry) ? { chat: str(raw.reply.chat)!, entry: str(raw.reply.entry)! } : null
+  const kind = isObject(raw.notify) ? str(raw.notify.kind) : null
+  const notify = isObject(raw.notify) && (kind === 'sent' || kind === 'silent' || kind === 'held')
+    ? { kind, until: toMillis(raw.notify.until), countToday: num(raw.notify.countToday) }
+    : null
+  const state = str(raw.state)
+  return {
+    id: str(raw.id)!,
+    jobId: str(raw.jobId) ?? str(raw.id)!,
+    state: state && FOLLOW_UP_STATES.includes(state) ? (state as KithFollowUpState) : 'coming',
+    setBy: str(raw.setBy) ?? 'agent',
+    reason: str(raw.reason) ?? '',
+    at: toMillis(raw.at),
+    source,
+    ownerRequested: raw.ownerRequested === true,
+    urgent: raw.urgent === true,
+    topic: str(raw.topic),
+    expiresAt: toMillis(raw.expiresAt),
+    quote: str(raw.quote),
+    endedAt: toMillis(raw.endedAt),
+    endedWhy: str(raw.endedWhy),
+    reply,
+    notify,
+    agent: str(raw.agent),
+    botId: str(raw.botId),
+  }
+}
+
+export const parseFollowUps = (v: unknown): KithFollowUp[] => list(v).flatMap((f) => parseFollowUp(f) ?? [])
 
 export function parseKithInfo(raw: unknown): KithInfo | null {
   if (!isObject(raw)) return null
@@ -128,7 +199,9 @@ export function parseKithInfo(raw: unknown): KithInfo | null {
       lastRun: toMillis(s.last_run),
       lastStatus: str(s.last_status),
       nextRun: toMillis(s.next_run),
+      followUp: parseFollowUp(s.followUp),
     }] : [])),
+    followUpsEnded: parseFollowUps(raw.followUpsEnded),
     cost: cost ? {
       today: num(cost.today) ?? 0,
       week: num(cost.week) ?? 0,
