@@ -115,7 +115,7 @@ fn card(
     };
     json!({
         "author": room, "approver": "owner", "person": proposer, "personName": proposer_name, "room": room,
-        "title": format!("{proposer_name} asks you to let in {name}"),
+        "title": format!("{proposer_name} asks you to let {name} in"),
         "detail": format!(
             "{name} ({new}) joins {room_name} · {gives}, and nowhere else. {} Not now leaves it as it is.",
             contact.map(|c| format!("Contact: {c}.")).unwrap_or_default()
@@ -376,7 +376,7 @@ mod tests {
         );
         assert_eq!(c["author"], "room-1");
         assert_eq!(c["approver"], "owner");
-        assert_eq!(c["title"], "Jasmine asks you to let in Ben");
+        assert_eq!(c["title"], "Jasmine asks you to let Ben in");
         assert_eq!(c["options"][0]["optionId"], "allow");
         assert_eq!(c["options"][0]["name"], "Let Ben in");
         assert_eq!(c["options"][1]["name"], "Not now");
