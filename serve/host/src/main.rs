@@ -944,7 +944,7 @@ fn print_accounts(kernel: Option<std::path::PathBuf>, action: AccountsAction) ->
             &ctx,
             &agent,
             std::path::Path::new(&agent_md),
-            accounts::MainOpts { state, record, prefer: prefer.as_deref() },
+            accounts::MainOpts { state, record, prefer: prefer.as_deref(), harness: None },
         ),
         AccountsAction::SessionRun { sid, sh } => Ok(match (accounts::session_run(&ctx.machine, &sid), sh) {
             (Some(r), true) => r.sh(),
