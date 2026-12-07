@@ -11,6 +11,7 @@ import {
   clerkToken,
   devicePath,
   env,
+  freshRateWindow,
   hostSocket,
   newHost,
   upgrade,
@@ -189,6 +190,7 @@ describe("Kith-Sig over HTTP", () => {
 
   it("limits new computers per IP", async () => {
     const ip = { "CF-Connecting-IP": "192.0.2.7" };
+    await freshRateWindow();
     const statuses = [];
     for (let i = 0; i < 11; i++) {
       const r = await call("POST", "/v1/host/register", {

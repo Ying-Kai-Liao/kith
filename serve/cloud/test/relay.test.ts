@@ -20,6 +20,17 @@ const ageDevices = (host: TestHost) =>
     for (const ws of state.getWebSockets("device")) ws.serializeAttachment({ ...ws.deserializeAttachment(), at: Date.now() - 91_000 });
   });
 
+/** The D1 `online` flag lands after presence is sent, so wait for it instead of reading once. */
+async function computerRow(host: TestHost, online: number) {
+  let row: { online: number; last_seen_at: number } | null = null;
+  for (let i = 0; i < 100; i++) {
+    row = await env.DB.prepare("SELECT online, last_seen_at FROM computers WHERE id = ?").bind(host.cid).first<{ online: number; last_seen_at: number }>();
+    if (row?.online === online) break;
+    await sleep(20);
+  }
+  return row;
+}
+
 /** A host with one authorized (local) device, both connected; the host is ready unless told otherwise. */
 async function pair(o: { ready?: boolean } = {}) {
   const host = await newHost();
@@ -164,8 +175,7 @@ describe("presence and forwarding", () => {
     // And the mailbox is closed while the host is online.
     late.send({ t: "mbox.put", nonce: "n2", d: blob(host, device, "n2") });
     expect(await late.nextT("mbox.err")).toMatchObject({ code: "hostOnline" });
-    const row = await env.DB.prepare("SELECT online, last_seen_at FROM computers WHERE id = ?").bind(host.cid).first<{ online: number }>();
-    expect(row?.online).toBe(1);
+    expect((await computerRow(host, 1))?.online).toBe(1);
   });
 
   it("carries a full E2E handshake and frames without reading them", async () => {
@@ -222,7 +232,7 @@ describe("presence and forwarding", () => {
     const off = await dev.nextT("presence");
     expect(off.online).toBe(false);
     expect(typeof off.lastSeenAt).toBe("number");
-    const row = await env.DB.prepare("SELECT online, last_seen_at FROM computers WHERE id = ?").bind(host.cid).first<{ online: number; last_seen_at: number }>();
+    const row = await computerRow(host, 0);
     expect(row?.online).toBe(0);
     expect(row?.last_seen_at).toBe(off.lastSeenAt);
 

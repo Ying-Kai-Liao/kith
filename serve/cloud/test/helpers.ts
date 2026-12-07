@@ -214,3 +214,13 @@ export const devicePath = (host: TestHost, pair?: string) =>
   `/v1/relay/device/${host.cid}?v=1${pair ? `&pair=${pair}` : ""}`;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The ratelimit binding counts in fixed windows aligned to the wall clock (Miniflare and Cloudflare alike), so a
+ * burst that straddles a window edge restarts its count and never hits the limit. Waits for a fresh window when
+ * less than `needMs` of the current one is left.
+ */
+export async function freshRateWindow(periodS = 60, needMs = 8_000) {
+  const left = periodS * 1000 - (Date.now() % (periodS * 1000));
+  if (left < needMs) await sleep(left + 50);
+}
