@@ -31,6 +31,7 @@ const pages = [
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
+  { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
 ]
 
 try {
