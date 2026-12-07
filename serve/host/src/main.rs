@@ -59,6 +59,7 @@ mod steps;
 mod steps_cmd;
 mod store;
 mod supervise;
+mod swr;
 mod terminal;
 #[cfg(unix)]
 mod threads_cmd;
@@ -2103,6 +2104,12 @@ async fn serve(bind: &str, port: u16) -> Result<()> {
     runauth::attach(&hub);
     // The projects topics are named after, known before the first owner turn.
     tokio::spawn(agent::project::prime());
+    // The slow reads of the You page, once the start has settled: one after the other, so they don't fight for the cores.
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        limits::warm().await;
+        api::warm_accounts().await;
+    });
     {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || market::mirror::start(&hub.store));

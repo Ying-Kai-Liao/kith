@@ -8,6 +8,12 @@
 mod access_core_tests;
 // O5b: the migration's re-point through a real core daemon (shares access_core_tests' Core).
 mod accounts;
+
+/// Reads the accounts into the cache once the host is up.
+pub async fn warm_accounts() {
+    accounts::warm().await;
+}
+
 mod agent_rules;
 pub mod authority;
 #[cfg(test)]

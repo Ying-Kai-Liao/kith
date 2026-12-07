@@ -7,7 +7,11 @@
 #      -kithTokenGallery overlays); the demo account is apps/ios/Kit/Sources/KithUI/Store/DemoAccount.swift.
 #   2. In apps/ios/tools/screens.sh, add one line to `modes`: "demo-<name>|-kithDemoScreens <name>" (shards pick modes by index, nothing else to do).
 #   3. Optionally map its file to a mock in `mock_for` in scripts/screens-summary.sh.
-# Run it by hand against any branch: gh workflow run screens.yml -f ref=<branch>
+#
+# Screens runs only when asked (it is ~75 macOS minutes a run, and the free plan has 5 macOS slots for the account):
+#   - on a PR:      gh pr edit <n> --add-label screens   (runs now, and again on every later push while the label is on)
+#   - on a branch:  gh workflow run screens.yml -f ref=<branch>
+# A plain push, another label, or a flow/batch-* PR starts no macOS job.
 name: Screens
 
 on:
@@ -18,25 +22,33 @@ on:
         required: false
         default: ''
   pull_request:
-    paths:
-      - apps/ios/App/**
-      - apps/ios/Views/**
-      - apps/ios/Kit/Sources/KithUI/**
-      - apps/desktop/src/renderer/**
-      - docs/design/mocks/**
-      - .github/workflows/screens.yml
+    types: [labeled, synchronize, reopened]
 
+# A run that is not asked for (e.g. some other label) must not cancel a real one: it gets its own group.
 concurrency:
-  group: screens-${{ github.ref }}
+  group: screens-${{ (github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'screens') && !startsWith(github.head_ref, 'flow/batch-') && (github.event.action != 'labeled' || github.event.label.name == 'screens'))) && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # One place for the "was it asked for" rule; every other job needs it, so an unasked run is all skipped (no macOS job).
+  gate:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screens') &&
+      !startsWith(github.head_ref, 'flow/batch-') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'screens'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "Screens asked for"
+
   # Measured (runs 47065595342..47148750469): build 4-8 min, boot 1-2 min, ~158 shots at 7-17 s each = 21-36 min
   # in one job, which hit the old 45 min cap. Build once, shoot in 3 shards of ~10-12 min.
   ios-build:
+    needs: gate
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -70,7 +82,7 @@ jobs:
 
   # screens.sh retakes blank shots and exits non-zero naming any that stay blank; the upload below still runs (if: always()).
   ios:
-    needs: ios-build
+    needs: [gate, ios-build]
     runs-on: macos-26
     timeout-minutes: 30
     strategy:
@@ -98,8 +110,8 @@ jobs:
           overwrite: true
 
   ios-merge:
-    needs: ios
-    if: always()
+    needs: [gate, ios]
+    if: always() && needs.gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,6 +136,7 @@ jobs:
         run: bash scripts/screens-summary.sh ios screens >> "$GITHUB_STEP_SUMMARY"
 
   desktop:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

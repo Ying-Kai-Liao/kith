@@ -292,7 +292,7 @@ struct AgentPageView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 28)
                     .environment(\.cardStyle, .outlined)
-                    .environment(\.noteLines, 2)
+                    .environment(\.noteLines, 3)
             }
             .scrollDismissesKeyboard(.interactively)
             .modifier(KithRefresh(store: kith))

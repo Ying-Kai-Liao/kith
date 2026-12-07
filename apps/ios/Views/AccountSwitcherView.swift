@@ -75,7 +75,7 @@ struct AccountSwitcherView: View {
                             }
                         }
                     } else {
-                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac") { TileIcon(systemName: "lock.open") }
+                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac", shorter: ["Keep one crew on every Mac", "One crew on every Mac"]) { TileIcon(systemName: "lock.open") }
                     }
                 }
                 if signedIn, switching {

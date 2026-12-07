@@ -21,7 +21,8 @@ public struct BotGuestRow: View {
         self.newLink = newLink
     }
 
-    private var model: BotGuestRowModel { BotGuestRowModel(bot, viewer: viewer, ownerName: store.ownerCalled) }
+    private var model: BotGuestRowModel { BotGuestRowModel(bot, viewer: viewer, ownerName: store.ownerCalled,
+                         agentName: { AgentName.display($0, in: store.bots.values) }) }
     private var guests: BotGuestStore { store.botGuests }
 
     public var body: some View {
@@ -29,8 +30,9 @@ public struct BotGuestRow: View {
         HStack(spacing: 12) {
             BotGuestAvatar(provider: bot.provider)
             VStack(alignment: .leading, spacing: 2) {
+                // An invited bot may have no provider yet: no dangling " · ".
                 (Text(model.title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                    + Text(" · \(model.provider)").font(.subheadline).foregroundStyle(Palette.secondary))
+                    + Text(model.provider.isEmpty ? "" : " · \(model.provider)").font(.subheadline).foregroundStyle(Palette.secondary))
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if model.needsYou { Circle().fill(Palette.ink).frame(width: 6, height: 6) }
@@ -47,7 +49,7 @@ public struct BotGuestRow: View {
         .contentShape(Rectangle())
         .onTapGesture { if model.actions.contains(.chevron) { open(bot) } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(model.title), \(model.provider). \(model.line)")
+        .accessibilityLabel("\(model.title)\(model.provider.isEmpty ? "" : ", \(model.provider)"). \(model.line)")
     }
 
     @ViewBuilder private func actionView(_ action: BotGuestRowModel.Action) -> some View {
