@@ -4,7 +4,7 @@ import Observation
 
 /// What the You glance cards and the section rows say, read from the owner's computer (or the sharers').
 ///
-/// One instance lives per computer in `cached(for:)`, outside the You page, which is rebuilt each time it opens: coming
+/// One instance lives per computer in `app` (`cached(for:)`), outside the You page, which is rebuilt each time it opens: coming
 /// back shows the last answer at once and a reload only swaps in a newer one. A value is never blanked to refetch it.
 @MainActor @Observable
 public final class YouSummary {
@@ -23,19 +23,31 @@ public final class YouSummary {
 
     public init() {}
 
-    private static var byKey: [String: YouSummary] = [:]
+    /// The summaries by computer. The app has one (`app`); a test makes its own, so tests that run side by side
+    /// cannot wipe each other's entries.
+    @MainActor
+    public final class Cache {
+        private var byKey: [String: YouSummary] = [:]
+        public init() {}
 
-    /// The summary for one computer (or `"shared"` for an invitee's sharers). A different key is a different
-    /// instance, so one computer's numbers never show under another.
-    public static func cached(for key: String) -> YouSummary {
-        if let existing = byKey[key] { return existing }
-        let fresh = YouSummary()
-        byKey[key] = fresh
-        return fresh
+        /// The summary for one computer (or `"shared"` for an invitee's sharers). A different key is a different
+        /// instance, so one computer's numbers never show under another.
+        public func summary(for key: String) -> YouSummary {
+            if let existing = byKey[key] { return existing }
+            let fresh = YouSummary()
+            byKey[key] = fresh
+            return fresh
+        }
+
+        /// Drops every summary: a different account must start empty.
+        public func forgetAll() { byKey = [:] }
     }
 
-    /// Drops every cached summary: a different account must start empty.
-    public static func forgetAll() { byKey = [:] }
+    /// The app's cache. Only an account switch or sign-out clears it (`AppStore.switchAccount`, `startOver`).
+    public static let app = Cache()
+
+    public static func cached(for key: String) -> YouSummary { app.summary(for: key) }
+    public static func forgetAll() { app.forgetAll() }
 
     public var routinesLine: String {
         guard let routines else { return "Scheduled work for your agents" }

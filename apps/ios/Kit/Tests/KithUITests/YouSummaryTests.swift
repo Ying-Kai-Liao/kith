@@ -69,11 +69,12 @@ private struct Boom: Error {}
 
 @MainActor @Test func reopeningGetsTheCachedSummaryAndAnotherComputerGetsItsOwn() async {
     let host = SlowPeopleHost("sam")
-    let a = YouSummary.cached(for: "test-you-a")
+    let cache = YouSummary.Cache()
+    let a = cache.summary(for: "a")
     await run(a, people: PeopleStore { host }, spend: 7)
-    let again = YouSummary.cached(for: "test-you-a")
+    let again = cache.summary(for: "a")
     #expect(again === a && again.spend == 7)
-    let other = YouSummary.cached(for: "test-you-b")
+    let other = cache.summary(for: "b")
     #expect(other !== a && other.spend == nil && other.people == nil && other.routines == nil)
 }
 
@@ -91,9 +92,10 @@ private struct Boom: Error {}
 
 @MainActor @Test func forgettingAllStartsEveryComputerEmpty() async {
     let host = SlowPeopleHost("sam")
-    let a = YouSummary.cached(for: "test-you-forget")
+    let cache = YouSummary.Cache()
+    let a = cache.summary(for: "forget")
     await run(a, people: PeopleStore { host }, spend: 7)
-    YouSummary.forgetAll()
-    let again = YouSummary.cached(for: "test-you-forget")
+    cache.forgetAll()
+    let again = cache.summary(for: "forget")
     #expect(again !== a && again.spend == nil && again.people == nil)
 }
