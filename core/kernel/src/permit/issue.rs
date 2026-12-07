@@ -166,3 +166,14 @@ pub fn issue(env: &Env, kernel: &Path, agent: &str, session: &str, pid: &str) ->
         ..Out::default()
     }
 }
+
+/// Ends an owner ask token with the run it was issued for (`revokeAskToken`). Best effort: the host ends it with the process anyway.
+pub fn revoke_ask_token(env: &Env, kernel: &Path, token: &str) {
+    let _ = host_call(
+        env,
+        kernel,
+        "revokeAskToken",
+        &json!({"token": token}),
+        Duration::from_secs(4),
+    );
+}

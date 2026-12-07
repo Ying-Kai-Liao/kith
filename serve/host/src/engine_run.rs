@@ -154,7 +154,8 @@ fn resume_id(engine: &str, resume: Option<&str>) -> Option<String> {
     None
 }
 
-/// The granted servers and the agent's own (bin/kith passes both files), merged; a later file wins.
+/// The granted servers and the agent's own (bin/kith passes both files, and a third with a token for the Feed, which is
+/// deleted once read), merged; a later file wins.
 fn merge_mcp(files: &str) -> Map<String, Value> {
     let mut servers = Map::new();
     for f in files.lines().filter(|f| !f.is_empty()) {
@@ -164,6 +165,10 @@ fn merge_mcp(files: &str) -> Map<String, Value> {
         {
             Ok(v) => servers.extend(v["mcpServers"].as_object().cloned().unwrap_or_default()),
             Err(e) => eprintln!("kith: MCP config {f} unreadable: {e}"),
+        }
+        // The Feed entry holds an ask token: read once, gone before the engine starts (core/kernel launch/exec.rs `FEED_MCP`).
+        if f.ends_with(".permit.mcp.json") {
+            let _ = std::fs::remove_file(f);
         }
     }
     servers
