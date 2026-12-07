@@ -511,7 +511,7 @@ fn run_one(
                 plan.harness
             );
         }
-        return other_engine(&plan, env, &runs, pid, task, how);
+        return other_engine(&plan, env, &runs, pid, task, how, kernel);
     }
     if flags.held && !task.is_empty() {
         eprintln!("kith: --held is for an interactive session; this task runs here (--direct)");
@@ -614,6 +614,7 @@ fn other_engine(
     pid: i64,
     task: String,
     how: Engine,
+    kernel: &Path,
 ) -> i32 {
     let mcp_file = runs.join(format!("{pid}.mcp.json"));
     let prompt_file = runs.join(format!("{pid}.prompt.md"));
@@ -635,6 +636,31 @@ fn other_engine(
         prompt_file.to_string_lossy().into_owned(),
     );
     env.insert("KITH_RUN_DIRS".to_owned(), dirs.join("\n"));
+    // An owner's codex task may post to the Feed: the token goes to a `kithpermit` entry of its own, never into the engine's env.
+    let feed = if feed_wanted(&plan.harness, plan.owner, plan.nested, !task.is_empty()) {
+        let file = runs.join(format!("{pid}{FEED_MCP}"));
+        let feed = codex_feed(&plan.permit_mcp, &mut env, &file, |e| {
+            let session = feed_session(e);
+            let out = start::permit_run(
+                e,
+                kernel,
+                &["issue", &plan.agent, &session, &pid.to_string()],
+            );
+            eprint!("{}", out.stderr);
+            if out.code == 0 {
+                session::exports(&out.stdout)
+            } else {
+                Vec::new()
+            }
+        });
+        if feed.as_ref().is_some_and(|f| f.wrote) {
+            mcp.push('\n');
+            mcp.push_str(&file.to_string_lossy());
+        }
+        feed
+    } else {
+        None
+    };
     env.insert("KITH_RUN_MCP".to_owned(), mcp);
     // Network inside the sandbox: the owner's run of an agent with `reads_others: false` (the cap's own reading, missing = reader)
     // or `network: open`.
@@ -679,12 +705,141 @@ fn other_engine(
     if task.is_empty() {
         return terminal::adapter(&plan.agent, &plan.harness, flags, &env, how);
     }
-    start::other(Adapter {
+    let code = start::other(Adapter {
         env,
         harness: plan.harness.clone(),
         flags,
         task,
-    })
+    });
+    end_feed(feed, |t| revoke_feed_token(&plan.env, kernel, t));
+    code
+}
+
+/// The file name (after the pid) of the third MCP file of a codex task run: the Feed entry. `engine-run` reads it and deletes
+/// it before the engine starts (serve/host `engine_run.rs` `merge_mcp`).
+pub const FEED_MCP: &str = ".permit.mcp.json";
+
+/// Only an owner's own codex task: not a terminal, not a run another run started (its `KITH_ASK_*` are dropped, plan.rs), and
+/// not a guest (codex refuses those).
+fn feed_wanted(harness: &str, owner: bool, nested: bool, task: bool) -> bool {
+    task && harness == "codex" && owner && !nested
+}
+
+/// What `codex_feed` did: whether the entry file is written, and the token this launch issued (not one the host gave).
+struct Feed {
+    wrote: bool,
+    issued: Option<String>,
+}
+
+/// The session the token is bound to: the host's turn when there is one, else the folder, as `start.rs` does.
+fn feed_session(env: &Env) -> String {
+    let turn = get(env, "KITH_TURN_CONVERSATION").trim().to_owned();
+    if turn.is_empty() {
+        format!(
+            "continue:{}",
+            std::env::current_dir().unwrap_or_default().display()
+        )
+    } else {
+        turn
+    }
+}
+
+/// Gives an owner's codex task what it can do through the host, in the `env` of a `kithpermit` server written to `file` (0600):
+/// `feed_post` with an owner ask token (the host's pair when it gave one, else `issue`'s), and `call_person` with the call
+/// pair the host put in the run's env (a scheduled run has it; nothing is issued for it). The pairs leave `env`, so the engine
+/// and the shells it starts never hold them; no person's or guest's run gets one. `KITH_PERMIT_TOOLS` lists the tools whose
+/// pair is there. `None`: no pair at all, so no entry.
+fn codex_feed(
+    permit_mcp: &str,
+    env: &mut Env,
+    file: &Path,
+    issue: impl FnOnce(&Env) -> Vec<(String, String)>,
+) -> Option<Feed> {
+    if !get(env, "KITH_PERSON").is_empty() || !get(env, "KITH_RUN_TOKEN").is_empty() {
+        return None;
+    }
+    let given = !get(env, "KITH_ASK_TOKEN").is_empty() && !get(env, "KITH_ASK_SOCKET").is_empty();
+    if !given {
+        for (k, v) in issue(env) {
+            env.insert(k, v);
+        }
+    }
+    let token = env.remove("KITH_ASK_TOKEN").unwrap_or_default();
+    let socket = env.remove("KITH_ASK_SOCKET").unwrap_or_default();
+    let feed_ok = !token.is_empty() && !socket.is_empty();
+    // the KITH_ name wins; both leave the env
+    let mut pair = |n: &str| {
+        let k = env.remove(&format!("KITH_{n}")).filter(|v| !v.is_empty());
+        let h = env.remove(&format!("HQ_{n}"));
+        k.or(h).unwrap_or_default()
+    };
+    let (chat, key) = (pair("CALL_CHAT"), pair("CALL_KEY"));
+    let call_ok = !chat.is_empty() && !key.is_empty();
+    if !feed_ok && !call_ok {
+        return None;
+    }
+    let issued = (feed_ok && !given).then(|| token.clone());
+    let mut entry = serde_json::from_str::<serde_json::Value>(permit_mcp)
+        .ok()
+        .and_then(|v| v["mcpServers"]["kithpermit"].as_object().cloned());
+    let Some(entry) = entry.as_mut() else {
+        return Some(Feed {
+            wrote: false,
+            issued,
+        });
+    };
+    let mut tools = Vec::new();
+    let mut e = serde_json::Map::new();
+    if feed_ok {
+        tools.push("feed_post");
+        e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
+        e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
+    }
+    if call_ok {
+        tools.push("call_person");
+        e.insert("KITH_CALL_CHAT".to_owned(), chat.into());
+        e.insert("KITH_CALL_KEY".to_owned(), key.into());
+        // the tool reaches the host's local API: the agent it speaks for, and where the host is
+        for n in ["KITH_AGENT", "KITH_SERVE_DIR", "KITH_SERVE_PORT"] {
+            if let Some(v) = env.get(n).filter(|v| !v.is_empty()) {
+                e.insert(n.to_owned(), v.clone().into());
+            }
+        }
+    }
+    e.insert("KITH_PERMIT_TOOLS".to_owned(), tools.join(",").into());
+    entry.insert("env".to_owned(), serde_json::Value::Object(e));
+    let doc = serde_json::json!({"mcpServers": {"kithpermit": entry}});
+    let wrote = write_private(file, &format!("{doc}\n"));
+    Some(Feed { wrote, issued })
+}
+
+/// A file only this account can read: it holds a token.
+fn write_private(file: &Path, text: &str) -> bool {
+    use std::io::Write as _;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        o.mode(0o600);
+    }
+    o.open(file)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .is_ok()
+}
+
+/// The run is over: the token this launch issued ends with it (a given one is the host's to end).
+fn end_feed(feed: Option<Feed>, revoke: impl FnOnce(&str)) {
+    if let Some(t) = feed.and_then(|f| f.issued) {
+        revoke(&t);
+    }
+}
+
+fn revoke_feed_token(env: &Env, kernel: &Path, token: &str) {
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut e = crate::permit::Env::with(&pairs);
+    e.home = PathBuf::from(get(env, "HOME"));
+    crate::permit::revoke_ask_token(&e, kernel, token);
 }
 
 #[cfg(test)]
@@ -717,6 +872,256 @@ mod tests {
                 "owner {owner} reads {reads} open {open}"
             );
         }
+    }
+
+    const PERMIT: &str =
+        r#"{"mcpServers": {"kithpermit": {"command": "kith", "args": ["kernel", "permit"]}}}"#;
+
+    fn feed_dir(name: &str) -> PathBuf {
+        let d = PathBuf::from(format!("/tmp/kfeed-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn issuing(env: &Env) -> Vec<(String, String)> {
+        assert!(
+            get(env, "KITH_ASK_TOKEN").is_empty(),
+            "nothing given to issue over"
+        );
+        vec![
+            ("KITH_ASK_TOKEN".to_owned(), "issued-tok".to_owned()),
+            ("KITH_ASK_SOCKET".to_owned(), "/s/ask.sock".to_owned()),
+        ]
+    }
+
+    #[test]
+    fn an_owner_codex_task_gets_the_token_in_a_feed_only_entry_and_not_in_the_engine_env() {
+        let dir = feed_dir("entry");
+        let file = dir.join("7.permit.mcp.json");
+        let mut env = Env::new();
+        let feed = codex_feed(PERMIT, &mut env, &file, issuing).unwrap();
+        assert!(feed.wrote);
+        assert_eq!(feed.issued.as_deref(), Some("issued-tok"));
+        assert!(!env.contains_key("KITH_ASK_TOKEN") && !env.contains_key("KITH_ASK_SOCKET"));
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let entry = &doc["mcpServers"]["kithpermit"];
+        assert_eq!(entry["command"], "kith");
+        assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
+        assert_eq!(entry["env"]["KITH_PERMIT_TOOLS"], "feed_post");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        // the token ends with the run: revoked when it returns
+        let mut revoked = Vec::new();
+        end_feed(Some(feed), |t| revoked.push(t.to_owned()));
+        assert_eq!(revoked, ["issued-tok"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pair_the_host_gave_is_reused_moved_out_of_the_env_and_left_for_the_host_to_end() {
+        let dir = feed_dir("given");
+        let file = dir.join("8.permit.mcp.json");
+        let mut env = Env::new();
+        env.insert("KITH_ASK_TOKEN".to_owned(), "host-tok".to_owned());
+        env.insert("KITH_ASK_SOCKET".to_owned(), "/h/owner.sock".to_owned());
+        let feed = codex_feed(PERMIT, &mut env, &file, |_| {
+            panic!("a second token was issued")
+        })
+        .unwrap();
+        assert!(env.is_empty(), "the engine env holds neither");
+        assert!(feed.issued.is_none());
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            doc["mcpServers"]["kithpermit"]["env"]["KITH_ASK_TOKEN"],
+            "host-tok"
+        );
+        end_feed(Some(feed), |_| panic!("the host's token was revoked"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entry_env(file: &Path) -> serde_json::Value {
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        doc["mcpServers"]["kithpermit"]["env"].clone()
+    }
+
+    #[test]
+    fn the_call_pair_leaves_the_engine_env_and_sits_in_the_entry_that_lists_the_tools_present() {
+        let dir = feed_dir("callpair");
+        // a scheduled run: the call pair and no ask pair, and the host is down for the issue
+        let file = dir.join("10.permit.mcp.json");
+        let mut env = Env::new();
+        for (k, v) in [
+            ("KITH_CALL_CHAT", "chat-1"),
+            ("HQ_CALL_CHAT", "chat-1"),
+            ("KITH_CALL_KEY", "key-1"),
+            ("HQ_CALL_KEY", "key-1"),
+            ("KITH_AGENT", "personal"),
+            ("KITH_MODEL", "m"),
+        ] {
+            env.insert(k.to_owned(), v.to_owned());
+        }
+        let feed = codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).unwrap();
+        assert!(feed.wrote && feed.issued.is_none());
+        assert_eq!(
+            env.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["KITH_AGENT", "KITH_MODEL"],
+            "neither name of either call variable stays"
+        );
+        let e = entry_env(&file);
+        assert_eq!(e["KITH_CALL_CHAT"], "chat-1");
+        assert_eq!(e["KITH_CALL_KEY"], "key-1");
+        assert_eq!(e["KITH_AGENT"], "personal");
+        assert_eq!(e["KITH_PERMIT_TOOLS"], "call_person");
+        assert!(e.get("KITH_ASK_TOKEN").is_none());
+        let mode = std::fs::metadata(&file).unwrap().permissions();
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o077, 0);
+        // both pairs: both tools
+        let file = dir.join("11.permit.mcp.json");
+        let mut env = Env::new();
+        env.insert("KITH_CALL_CHAT".to_owned(), "c".to_owned());
+        env.insert("KITH_CALL_KEY".to_owned(), "k".to_owned());
+        let feed = codex_feed(PERMIT, &mut env, &file, issuing).unwrap();
+        assert_eq!(feed.issued.as_deref(), Some("issued-tok"));
+        assert!(env.is_empty());
+        assert_eq!(
+            entry_env(&file)["KITH_PERMIT_TOOLS"],
+            "feed_post,call_person"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_person_or_guest_run_keeps_the_call_pair_out_of_any_entry() {
+        let dir = feed_dir("callnone");
+        let file = dir.join("12.permit.mcp.json");
+        for (k, v) in [("KITH_PERSON", "ann"), ("KITH_RUN_TOKEN", "g")] {
+            let mut env = Env::new();
+            env.insert(k.to_owned(), v.to_owned());
+            env.insert("KITH_CALL_CHAT".to_owned(), "c".to_owned());
+            env.insert("KITH_CALL_KEY".to_owned(), "k".to_owned());
+            assert!(codex_feed(PERMIT, &mut env, &file, |_| panic!("issued")).is_none());
+            assert!(!file.exists(), "{k}");
+        }
+        // a nested run or a terminal is not wanted at all (feed_wanted), so codex_feed is never reached for it
+        assert!(!feed_wanted("codex", true, true, true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_person_a_guest_and_a_host_that_is_down_get_no_token_and_no_entry() {
+        let dir = feed_dir("none");
+        let file = dir.join("9.permit.mcp.json");
+        for (k, v) in [("KITH_PERSON", "ann"), ("KITH_RUN_TOKEN", "g")] {
+            let mut env = Env::new();
+            env.insert(k.to_owned(), v.to_owned());
+            assert!(
+                codex_feed(PERMIT, &mut env, &file, |_| panic!("issued")).is_none(),
+                "{k}"
+            );
+        }
+        let mut env = Env::new();
+        assert!(
+            codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).is_none(),
+            "host down"
+        );
+        assert!(!file.exists());
+        end_feed(None, |_| panic!("nothing to revoke"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_owners_own_codex_task_is_given_the_feed() {
+        assert!(feed_wanted("codex", true, false, true));
+        assert!(!feed_wanted("codex", true, true, true), "nested");
+        assert!(!feed_wanted("codex", false, false, true), "not the owner");
+        assert!(!feed_wanted("codex", true, false, false), "a terminal");
+        assert!(!feed_wanted("gemini", true, false, true), "another engine");
+    }
+
+    #[test]
+    fn the_session_is_the_hosts_turn_or_the_folder() {
+        let mut env = Env::new();
+        assert!(feed_session(&env).starts_with("continue:"));
+        env.insert("KITH_TURN_CONVERSATION".to_owned(), "tg:7#house".to_owned());
+        assert_eq!(feed_session(&env), "tg:7#house");
+    }
+
+    /// The entry as codex starts it: a server whose whole env is the entry's `env`, asked to list and to post, against a fake host.
+    #[cfg(unix)]
+    #[test]
+    fn the_entry_lists_feed_post_alone_and_posts_it_on_the_owner_socket() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        let dir = feed_dir("post");
+        let sock = dir.join("ask.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let host = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&s).read_line(&mut line).unwrap();
+            (&s).write_all(b"{\"ok\": true, \"message\": \"Posted to the Feed: Hi\"}\n")
+                .unwrap();
+            serde_json::from_str::<serde_json::Value>(&line).unwrap()
+        });
+        let mut env = Env::new();
+        env.insert("KITH_ASK_TOKEN".to_owned(), "host-tok".to_owned());
+        env.insert(
+            "KITH_ASK_SOCKET".to_owned(),
+            sock.to_string_lossy().into_owned(),
+        );
+        let file = dir.join("1.permit.mcp.json");
+        codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let vars: Vec<(String, String)> = doc["mcpServers"]["kithpermit"]["env"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+            .collect();
+        let pairs: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let server = crate::permit::Env::with(&pairs);
+        let list = r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}"#;
+        let post = r#"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "feed_post", "arguments": {"kind": "note", "title": "Hi"}}}"#;
+        let out = crate::permit::run(
+            &server,
+            &dir,
+            &[],
+            &mut format!("{list}\n{post}\n").as_bytes(),
+        );
+        let lines: Vec<serde_json::Value> = out
+            .stdout
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let tools: Vec<&str> = lines[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(tools, ["feed_post"]);
+        assert_eq!(
+            lines[1]["result"]["content"][0]["text"],
+            "Posted to the Feed: Hi"
+        );
+        let seen = host.join().unwrap();
+        assert_eq!(
+            (seen["method"].as_str(), seen["token"].as_str()),
+            (Some("feedPost"), Some("host-tok"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
