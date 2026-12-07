@@ -16,12 +16,14 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use super::codex_box;
 use super::guard::{
     self, OWNER_ALLOW, OWNER_WEB, SECRET_RULES, SOFT_DENY, both, dedup, edit_rules, rule_w,
     secret_paths, valid_domain,
 };
 use super::machine;
 use super::prompt::Registry;
+use crate::engines::CodexBox;
 use crate::paths::{Paths, realpath};
 
 /// A run that does not start: the exit code `kith` would give and what it says.
@@ -200,6 +202,9 @@ pub struct Output {
     /// capabilities.yaml says `network: open` (false when missing or unreadable): the owner's runs get the engine's network
     /// even when `reads_others`.
     pub network_open: bool,
+    /// An owner's run on a non-Claude engine that reads others' text or declares steps: what its sandbox may not write
+    /// or read (`codex_box`); its `add_dirs` are then the write set. None: the run keeps what it had.
+    pub codex_box: Option<CodexBox>,
     /// The working folder the run starts in (a guest's is never wider than they may read).
     pub cwd: String,
     /// Lines `kith` would write to stderr on the way.
@@ -780,6 +785,28 @@ pub fn build(i: &Input<'_>) -> R<Output> {
     };
 
     if !i.claude {
+        // Reader and step agents run in a box: never the role, `~/.kith`, the kernel, the store or another agent
+        // (settings tests: the write set). A non-Claude engine has no settings to carry it; the engine's own profile does.
+        let mut codex_box = None;
+        if owner && codex_box::wanted(reads_others, &i.pkg.join("capabilities.yaml")) {
+            let b = codex_box::build(&codex_box::Roots {
+                paths: p,
+                home_real: &f.home_real,
+                kernels: [&kernel, &kith_real],
+                project_dirs: i.project_dirs,
+                user_home: i.user_home,
+                cwd: &cwd,
+            });
+            dirs = b.dirs;
+            if let Some(c) = b.cwd {
+                warnings.push(format!(
+                    "kith: working directory {cwd} is outside {}'s own folders; working in {c}",
+                    i.agent
+                ));
+                cwd = c;
+            }
+            codex_box = Some(b.codex);
+        }
         let launch_mode = if perm.is_empty() {
             Some(machine::global_permission_mode(&p.machine))
         } else {
@@ -794,6 +821,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
             disable_slash_commands,
             reads_others,
             network_open,
+            codex_box,
             cwd,
             warnings,
         });
@@ -1113,6 +1141,7 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         disable_slash_commands,
         reads_others,
         network_open,
+        codex_box: None,
         cwd,
         warnings,
     })

@@ -224,3 +224,34 @@ fn a_run_that_may_only_continue_refuses_what_it_cannot_resume_and_a_hand_run_sta
     // A hand run keeps "starting a new one".
     assert_eq!(resume_checked("codex", Some("abc"), false), Ok(None));
 }
+
+#[test]
+fn a_codex_box_run_goes_through_the_wrapper_with_its_own_profile_and_only_that_mode() {
+    let kernel = std::env::temp_dir().join(format!("kith-engine-run-box-{}", std::process::id()));
+    std::fs::create_dir_all(kernel.join("lib")).unwrap();
+    std::fs::write(kernel.join("lib/codex-network"), "#!/bin/sh\n").unwrap();
+    let boxed = CodexBox { read: vec!["/a/role".into()], deny: vec!["/h/.hermes".into()] };
+    let writes = vec!["/a".to_owned()];
+    let (modes, env) = with_codex_box(&boxed, &writes, false, Some(kernel.as_path()), None).unwrap();
+    // No plain workspace-write behind it: an adapter that does not list the mode ends the run before its task.
+    assert_eq!(modes, ["permission-profile:kith-box"]);
+    let get = |env: &[(String, String)], k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!(get(&env, "CODEX_PATH"), Some(kernel.join("lib/codex-network").to_string_lossy().into_owned()));
+    assert_eq!(get(&env, "KITH_CODEX_PROFILE_NAME").as_deref(), Some("kith-box"));
+    assert_eq!(
+        get(&env, "KITH_CODEX_PROFILE").as_deref(),
+        Some(
+            "{\"extends\" = \":workspace\", \"filesystem\" = {\"/a\" = \"write\", \"/a/role\" = \"read\", \
+             \"/h/.hermes\" = \"none\"}}"
+        )
+    );
+    assert_eq!(get(&env, "CODEX_CONFIG"), None, "no proxy without network");
+    // With network: the proxy feature in CODEX_CONFIG and the network profile's mode, still the box's folders.
+    let (modes, env) = with_codex_box(&boxed, &writes, true, Some(kernel.as_path()), Some(r#"{"model":"m"}"#)).unwrap();
+    assert_eq!(modes, ["permission-profile:kith-network"]);
+    assert_eq!(get(&env, "CODEX_CONFIG").as_deref(), Some(r#"{"model":"m","features":{"network_proxy":true}}"#));
+    assert!(get(&env, "KITH_CODEX_PROFILE").unwrap().contains("\"/a/role\" = \"read\""));
+    // A kernel without the wrapper can't hold the run to its folders: no run, never one in a plain mode.
+    assert!(with_codex_box(&boxed, &writes, false, None, None).is_err());
+    let _ = std::fs::remove_dir_all(&kernel);
+}
