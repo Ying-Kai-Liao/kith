@@ -111,14 +111,30 @@ jobs:
 
   ios-merge:
     needs: [gate, ios]
-    if: always() && needs.gate.result == 'success'
+    # !cancelled() instead of always(): a cancelled run or a failed ios-build (shards skipped) must skip
+    # this job, not fail it. A failed shard still merges, since it may have uploaded partial shots.
+    if: >-
+      !cancelled() && needs.gate.result == 'success'
+      && (needs.ios.result == 'success' || needs.ios.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: Count iOS shot artifacts
+        id: shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts --paginate --jq '[.artifacts[].name|select(startswith("screens-ios-"))]|length' | awk '{s+=$1} END{print s+0}')
+          echo "count=${n:-0}" >> "$GITHUB_OUTPUT"
+          if [ "${n:-0}" -eq 0 ]; then echo "no iOS shots to merge"; fi
       - uses: actions/upload-artifact/merge@v4
+        if: steps.shots.outputs.count > 0
         with:
           name: screens-ios
           pattern: screens-ios-*
@@ -128,11 +144,12 @@ jobs:
           retention-days: 14
           separate-directories: false
       - uses: actions/download-artifact@v4
+        if: steps.shots.outputs.count > 0
         with:
           name: screens-ios
           path: screens
       - name: Summary
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && steps.shots.outputs.count > 0
         run: bash scripts/screens-summary.sh ios screens >> "$GITHUB_STEP_SUMMARY"
 
   desktop:

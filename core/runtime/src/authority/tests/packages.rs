@@ -216,7 +216,9 @@ fn a_narrowing_never_waits_on_the_folders_and_commits_with_the_disk_stuck() {
         let began = Instant::now();
         rig.call(m, &p).unwrap();
         assert!(
-            began.elapsed() < Duration::from_millis(500),
+            // The stuck read never ends on its own, so waiting on it would hang for good: the bound only has to sit far
+            // from a normal call (milliseconds), where a loaded runner cannot cross it by being slow.
+            began.elapsed() < Duration::from_secs(10),
             "{m}: {:?}",
             began.elapsed()
         );
