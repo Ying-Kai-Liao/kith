@@ -682,3 +682,315 @@ fn the_verb_refuses_inside_a_run() {
         2
     );
 }
+
+// ---- the broker (`steps serve`)
+
+use super::serve::{self, Broker};
+
+/// A lab whose package declares the step `touch` and a call on `svca` with the given program (declared with one literal argument).
+fn broker_lab(name: &str, call_tool: &str) -> Lab {
+    let lab = Lab::new(name);
+    lab.package(&format!(
+        "needs: [svca]\nsteps: {{svca: tools/touch}}\ncalls: {{svca: tools/{call_tool} --pinned}}\n"
+    ));
+    lab.tool(
+        "echoargs",
+        "#!/bin/sh\necho \"argc=$#\"\nfor a in \"$@\"; do echo \"arg=$a\"; done\n\
+         echo \"token_set=${TOKEN:+yes}\"\necho \"pwd=$(pwd)\"\necho \"step=${KITH_STEP:-none} call=${KITH_CALL:-none}\"\n\
+         echo \"env=$(/usr/bin/env | /usr/bin/cut -d= -f1 | /usr/bin/sort | /usr/bin/tr '\\n' ' ')\"\n",
+    );
+    lab.tool(
+        "leak",
+        "#!/bin/sh\necho \"the token is $TOKEN\"\necho \"$TOKEN\" >&2\n",
+    );
+    lab.tool("slow", "#!/bin/sh\nsleep 30 &\nwait\n");
+    lab
+}
+
+fn ask(b: &mut Broker, name: &str, args: &Value) -> (bool, Value) {
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": name, "arguments": args}});
+    let r = b.handle(&req).unwrap();
+    let c = &r["result"];
+    let body = c["content"][0]["text"].as_str().unwrap();
+    let parsed = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_owned()));
+    (c["isError"].as_bool().unwrap(), parsed)
+}
+
+fn say(b: &mut Broker, args: &[&str]) -> (bool, Value) {
+    ask(b, "call_svca", &json!({"args": args}))
+}
+
+#[test]
+fn the_broker_lists_a_tool_for_each_declared_step_and_call() {
+    let lab = broker_lab("serve-list", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let init = b
+        .handle(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}))
+        .unwrap();
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert!(
+        b.handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .is_none()
+    );
+    let list = b
+        .handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        .unwrap();
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["step_svca", "call_svca"]);
+    // the line protocol: one answer per request, none for a notification
+    let mut out = Vec::new();
+    let input = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\nnot json\n";
+    b.serve(input.as_bytes(), &mut out);
+    let lines: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!((lines.len(), lines[0]["id"].clone()), (2, json!(7)));
+    assert_eq!(lines[1]["error"]["code"], -32700);
+}
+
+#[test]
+fn a_call_gets_its_arguments_after_a_literal_dashes_and_a_fixed_world() {
+    let lab = broker_lab("serve-args", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let (bad, got) = say(&mut b, &["--base-url=x", "a b"]);
+    assert!(!bad, "{got}");
+    let out = got["stdout"].as_str().unwrap();
+    // the declared argument first, then `--`, then the run's own, whatever they look like
+    let args: Vec<&str> = out.lines().filter(|l| l.starts_with("arg=")).collect();
+    assert_eq!(
+        args,
+        ["arg=--pinned", "arg=--", "arg=--base-url=x", "arg=a b"]
+    );
+    assert!(out.contains("token_set=yes"), "{out}");
+    // the working folder is the pinned snapshot; the environment is the fixed set and the service's own
+    assert!(
+        out.contains(&format!("pwd={}", path(&lab.dir.join("store/echo@v1")))),
+        "{out}"
+    );
+    assert!(out.contains("step=none call=svca"), "{out}");
+    let env = out.lines().find(|l| l.starts_with("env=")).unwrap();
+    let names: Vec<&str> = env.trim_start_matches("env=").split(' ').collect();
+    for must in [
+        "HOME",
+        "PATH",
+        "TMPDIR",
+        "KITH_AGENT",
+        "KITH_HOME",
+        "TOKEN",
+        "WHO",
+    ] {
+        assert!(names.contains(&must), "{must} in {env}");
+    }
+    for never in ["KITH_PERSON", "KITH_RUN_TOKEN", "KITH_STATE", "KITH_AGENTS"] {
+        assert!(!names.contains(&never), "{never} in {env}");
+    }
+}
+
+#[test]
+fn a_call_answers_with_every_secret_value_redacted() {
+    let lab = broker_lab("serve-redact", "leak");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let (bad, got) = say(&mut b, &[]);
+    assert!(!bad, "{got}");
+    assert_eq!(got["stdout"], "the token is [redacted]\n");
+    assert_eq!(got["stderr"], "[redacted]\n");
+    assert!(!got.to_string().contains(SECRET));
+}
+
+#[test]
+fn the_arguments_are_bounded_and_the_forty_first_call_is_refused() {
+    let lab = broker_lab("serve-limits", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let nine = ["1"; 9];
+    let (bad, why) = say(&mut b, &nine);
+    assert!(bad && why.as_str().unwrap().contains("at most 8"), "{why}");
+    let (bad, why) = say(&mut b, &[&"x".repeat(501)]);
+    assert!(bad && why.as_str().unwrap().contains("500 bytes"), "{why}");
+    let (bad, why) = say(&mut b, &["a\nb"]);
+    assert!(bad && why.as_str().unwrap().contains("newline"), "{why}");
+    let (bad, why) = ask(&mut b, "call_svca", &json!({"args": "x"}));
+    assert!(
+        bad && why.as_str().unwrap().contains("array of strings"),
+        "{why}"
+    );
+    // four refusals above were calls too: thirty-six more are answered, the next is not
+    for n in 5..=serve::MAX_CALLS {
+        let (bad, got) = say(&mut b, &["ok"]);
+        assert!(!bad, "call {n}: {got}");
+    }
+    let (bad, why) = say(&mut b, &["ok"]);
+    assert!(bad && why.as_str().unwrap().contains("40 calls"), "{why}");
+    // a second session starts at none
+    let mut again = Broker::open(&lab.ctx, "echo").unwrap();
+    assert!(!say(&mut again, &["ok"]).0);
+}
+
+#[test]
+fn an_ungrant_between_two_calls_refuses_the_second() {
+    let lab = broker_lab("serve-ungrant", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    assert!(!say(&mut b, &["one"]).0);
+    lab.tables(false);
+    let (bad, got) = say(&mut b, &["two"]);
+    assert!(bad, "{got}");
+    assert_eq!(got["outcome"], "not-granted");
+    assert!(got.get("stdout").is_none());
+    // and the step likewise
+    let (bad, got) = ask(&mut b, "step_svca", &json!({}));
+    assert!(bad && got["outcome"] == "not-granted", "{got}");
+    assert!(!lab.ran());
+    // granted again, it answers again
+    lab.tables(true);
+    assert!(!say(&mut b, &["three"]).0);
+}
+
+#[test]
+fn a_call_that_runs_past_the_deadline_is_killed_with_what_it_started() {
+    let lab = broker_lab("serve-slow", "slow");
+    let mut b = Broker::open(&lab.ctx, "echo")
+        .unwrap()
+        .with_deadline(Duration::from_millis(300));
+    let started = Instant::now();
+    let (bad, got) = say(&mut b, &[]);
+    assert!(bad && got["outcome"] == "timeout", "{got}");
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_step_asked_while_the_lock_is_held_answers_the_last_status() {
+    let lab = broker_lab("serve-busy", "echoargs");
+    let mut b = Broker::open(&lab.ctx, "echo").unwrap();
+    let (bad, ran) = ask(&mut b, "step_svca", &json!({}));
+    assert!(!bad && ran["outcome"] == "ok", "{ran}");
+    assert!(lab.ran());
+    let _ = std::fs::remove_file(lab.dir.join("agents/echo/ran"));
+    // the timer's pass holds the lock
+    let mut held = None;
+    wait_until("the lock to be free", || {
+        held = run::take_lock(&lab.state(), "echo").unwrap();
+        held.is_some()
+    });
+    let (bad, got) = ask(&mut b, "step_svca", &json!({}));
+    assert!(!bad, "busy is an answer, not an error: {got}");
+    assert_eq!(got["outcome"], "busy");
+    assert_eq!(got["last"]["outcome"], "ok");
+    assert!(!lab.ran(), "nothing ran while the lock was held");
+    // a call does not take the step lock
+    assert!(!say(&mut b, &["x"]).0);
+    drop(held);
+}
+
+#[test]
+fn a_package_whose_pin_is_missing_or_declares_nothing_has_no_broker() {
+    let lab = broker_lab("serve-none", "echoargs");
+    lab.package("needs: [svca]\n");
+    assert!(
+        Broker::open(&lab.ctx, "echo")
+            .err()
+            .unwrap()
+            .contains("declares no steps")
+    );
+    std::fs::remove_file(lab.dir.join("store/.pointers/echo.pin")).unwrap();
+    assert!(
+        Broker::open(&lab.ctx, "echo")
+            .err()
+            .unwrap()
+            .contains("no pinned or good version")
+    );
+    lab.package("needs: [svca]\ncalls: {svca: skills/x.sh}\n");
+    assert!(Broker::open(&lab.ctx, "echo").is_err());
+}
+
+#[test]
+fn the_launch_adds_the_broker_for_the_owners_own_codex_run_alone() {
+    let lab = broker_lab("serve-wanted", "echoargs");
+    let pkg = lab.dir.join("store/echo@v1");
+    assert!(serve::wanted(true, false, false, &pkg));
+    assert!(!serve::wanted(false, false, false, &pkg), "a guest's run");
+    assert!(
+        !serve::wanted(true, true, false, &pkg),
+        "a helper's (nested) run"
+    );
+    assert!(!serve::wanted(true, false, true, &pkg), "a Claude run");
+    lab.package("needs: [svca]\n");
+    assert!(!serve::wanted(true, false, false, &pkg), "nothing declared");
+    // the entry: this program, a fixed environment of locations, never a person or a run
+    let launch = |k: &str| match k {
+        "HOME" => Some("/h".to_owned()),
+        "KITH_STATE" => Some("/s".to_owned()),
+        "KITH_PERSON" | "KITH_RUN_TOKEN" | "NOTION_API_KEY" => Some("leak".to_owned()),
+        _ => None,
+    };
+    let e = serve::mcp_entry("/p/kith", "echo", &launch);
+    assert_eq!(e["command"], "/p/kith");
+    assert_eq!(
+        e["args"],
+        json!(["kernel", "steps", "serve", "--agent", "echo"])
+    );
+    assert_eq!(e["env"], json!({"HOME": "/h", "KITH_STATE": "/s"}));
+}
+
+#[test]
+fn calls_are_declared_like_steps_and_checked_like_them() {
+    let d = declared("needs: [a]\nsteps: {a: tools/s}\ncalls: {a: tools/c --x, b: tools/d}\n");
+    assert_eq!(d.errors, Vec::<String>::new());
+    assert_eq!(
+        (d.steps.len(), d.calls.len(), d.calls[0].args.clone()),
+        (1, 2, vec!["--x".to_owned()])
+    );
+    assert!(
+        declared("calls: {a: skills/x.py}")
+            .errors
+            .join("|")
+            .contains("calls: a: the program")
+    );
+    assert!(
+        declared("calls: {a: tools/x, a: tools/y}").errors[0]
+            .contains("calls: a is declared twice")
+    );
+    assert!(declared("calls:\n  a: tools/x\n").errors[0].contains("write calls as a one-line map"));
+    let dir = std::env::temp_dir().join(format!("kith-calls-pkg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tools")).unwrap();
+    std::fs::write(dir.join("tools/ok.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        dir.join("capabilities.yaml"),
+        "calls: {a: tools/ok.sh, b: tools/missing.sh}\n",
+    )
+    .unwrap();
+    let got = problems(&dir, &["a".to_owned()]).join("|");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(got.contains("calls: b is not in needs:"), "{got}");
+    assert!(
+        got.contains("calls: tools/missing.sh is not a file under tools/"),
+        "{got}"
+    );
+    assert!(!got.contains("calls: a "), "{got}");
+}
+
+#[test]
+fn the_serve_verb_refuses_inside_a_run_and_without_an_agent() {
+    let lab = broker_lab("serve-cli", "echoargs");
+    let env = |k: &str| (k == "KITH_RUN_TOKEN").then(|| "x".to_owned());
+    let serve_echo = ["serve", "--agent", "echo"].map(str::to_owned);
+    let out = super::cli::run(&lab.ctx, &env, &serve_echo);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("KITH_RUN_TOKEN"), "{}", out.stderr);
+    let none = |_: &str| None;
+    assert_eq!(
+        super::cli::run(&lab.ctx, &none, &["serve".to_owned()]).code,
+        2
+    );
+}

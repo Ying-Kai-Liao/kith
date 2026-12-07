@@ -124,6 +124,9 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "settings",
         // `kernel steps run|status`: a role's declared steps, run by the host's timer and (later) the broker.
         "steps",
+        // `kernel steps serve --agent A`: the MCP broker the owner's launch adds to a codex run of an agent that declares steps or
+        // calls (it holds no secret; each call reads the grant). The launch adds it only for a program that lists this.
+        "steps-broker-v1",
         "threads",
         // `kernel threads run AGENT -- CMD...`: the wrapper an interactive `kith AGENT` ends in (`kith-sessions run`); the router
         // uses it only on a program that lists it, else the Python `run` stays.
@@ -190,7 +193,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","steps","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","settings","steps","steps-broker-v1","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }
