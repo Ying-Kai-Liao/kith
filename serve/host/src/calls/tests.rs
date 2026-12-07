@@ -486,6 +486,9 @@ async fn the_follow_up_gate_leaves_the_call_limits_alone() {
     let bot = r.owner_bot("house");
     assert!(held(&r.hub, None).is_none());
     assert!(held(&r.hub, Some("no-such-token")).is_none());
-    assert_eq!(ring_for(&r, &bot, "first")["status"], "ringing");
+    let first = ring_for(&r, &bot, "first");
+    assert_eq!(first["status"], "ringing");
+    // Answered, so the person is free: what stops the next ring is the gap, not a call in progress.
+    rpc(&r, &Caller::Local, "callDecline", json!({"id": first["id"]})).await.unwrap();
     assert_eq!(ring_for(&r, &bot, "second")["status"], "rate-limited");
 }
