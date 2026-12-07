@@ -24,9 +24,9 @@ on:
   pull_request:
     types: [labeled, synchronize, reopened]
 
-# A run that is not asked for (e.g. some other label) must not cancel a real one: it gets its own group.
+# Runs for the same branch/ref cancel the older one; different refs run side by side (unasked runs get their own group).
 concurrency:
-  group: screens-${{ (github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'screens') && !startsWith(github.head_ref, 'flow/batch-') && (github.event.action != 'labeled' || github.event.label.name == 'screens'))) && github.ref || github.run_id }}
+  group: screens-${{ (github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'screens') && !startsWith(github.head_ref, 'flow/batch-') && (github.event.action != 'labeled' || github.event.label.name == 'screens'))) && (inputs.ref || github.head_ref || github.ref) || github.run_id }}
   cancel-in-progress: true
 
 permissions:
