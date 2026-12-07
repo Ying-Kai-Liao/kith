@@ -54,10 +54,6 @@ struct AgentAdvancedPage: View {
                 .buttonStyle(.plain)
                 .disabled(access?.available == false)
             }
-            CardSection("Activity") {
-                SwitchRow("Show summary on row", detail: "The list shows the latest thread's summary instead of the last message, once one is written.",
-                          isOn: Binding(get: { draft.rowShowsSummary ?? false }, set: { draft.rowShowsSummary = $0 }))
-            }
             if let info = kith?.info {
                 KithMadeOf(info: info, showsEngine: false)
                 CardSection(footer: "Skills and tools change through builder. It shows the change and waits for your Allow.") {
