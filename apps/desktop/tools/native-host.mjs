@@ -22,7 +22,9 @@ const tool = (name) => execFileSync('rustup', ['which', name], { cwd: host, enco
 const [cargo, rustc] = [tool('cargo'), tool('rustc')]
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: { ...process.env, RUSTC: rustc } })
 // Seconds to rebuild instead of minutes.
-const profile = fast ? 'dev-app' : 'release'
+// KITH_HOST_PROFILE=ci-app is CI's unsigned build: thin LTO with one codegen unit takes ~25 min on its 3-core runner,
+// and the release profile itself is compiled by release.yml on every tag.
+const profile = process.env.KITH_HOST_PROFILE || (fast ? 'dev-app' : 'release')
 const build = (target, ...more) => run(cargo, ['build', '--profile', profile, '--manifest-path', join(host, 'Cargo.toml'), '--target', target, ...more])
 // Cargo names a profile's folder after it, except dev/release.
 const built = (target, name) => join(process.env.CARGO_TARGET_DIR ?? join(host, 'target'), target, profile, name)
