@@ -1316,7 +1316,17 @@ pub fn plan_in(
     // ---- the MCP servers
     // The granted shared services, in process (P1-15). Only the owner's run gets them (`mcp::merged`), so a guest's launch
     // neither reads the keys nor needs the core for them.
-    let granted: Option<Value> = if p_owner {
+    // A guest's Claude run also gets their own connectors (guest-own-connectors I2): never in a room, a helper or nested run
+    // (`nested`), on another engine, or for a bot guest (`mcp_config` leaves bots out itself). `mcp_config` reads the person's
+    // row alone, so what the guest holds is what the host's per-call check lets through.
+    let guest_connectors = guest_gets_connectors(
+        p_owner,
+        claude,
+        nested,
+        &person,
+        get(&env, "KITH_ROOM_MEMBERS"),
+    );
+    let granted: Option<Value> = if p_owner || guest_connectors {
         let mut sctx = secrets::Ctx::from_process(kernel);
         sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
         let starter = secrets::exec_program(
@@ -1379,7 +1389,7 @@ pub fn plan_in(
         servers.insert(name.clone(), entry.clone());
         broker = Some((name, entry));
     }
-    let mcp_arg = if p_owner {
+    let mcp_arg = if p_owner || mcp_servers.as_object().is_some_and(|s| s.len() > 1) {
         pyjson::dumps(&json!({"mcpServers": mcp_servers}))
     } else {
         guest_mcp_arg(permit_bin.as_deref(), kernel)
@@ -1422,6 +1432,57 @@ pub fn plan_in(
         permit_mcp: guest_mcp_arg(permit_bin.as_deref(), kernel),
         granted: with_broker(granted, broker),
     })
+}
+
+/// Whether a guest's launch asks `mcp_config` for the guest's own connectors: a top-level Claude run for a person, not a
+/// room's (its person id or `KITH_ROOM_MEMBERS`), not a helper's or any nested one. Bot guests are left out by `mcp_config`.
+fn guest_gets_connectors(
+    owner: bool,
+    claude: bool,
+    nested: bool,
+    person: &str,
+    room_members: &str,
+) -> bool {
+    !owner
+        && claude
+        && !nested
+        && !person.is_empty()
+        && !super::room::is_room_person(person)
+        && room_members.is_empty()
+}
+
+#[cfg(test)]
+mod guest_connector_tests {
+    use super::guest_gets_connectors;
+
+    #[test]
+    fn only_a_top_level_claude_run_for_a_person_asks_for_their_connectors() {
+        assert!(guest_gets_connectors(false, true, false, "sam", ""));
+        assert!(
+            !guest_gets_connectors(false, false, false, "sam", ""),
+            "another engine"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, true, "sam", ""),
+            "a helper or nested run"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "room-7", ""),
+            "a room person"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "sam", "sam,pat"),
+            "a room's members"
+        );
+        assert!(
+            !guest_gets_connectors(false, true, false, "", ""),
+            "no person"
+        );
+        assert!(
+            !guest_gets_connectors(true, true, false, "kai", ""),
+            "the owner has its own path"
+        );
+    }
 }
 
 /// What stops a run for anyone but the owner on Windows (WI6, fail closed): an invited person, a bot guest or a room's people

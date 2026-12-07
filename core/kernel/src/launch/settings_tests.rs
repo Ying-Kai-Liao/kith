@@ -739,7 +739,7 @@ fn broad_bash_rules_are_stripped_for_untrusted_guests_only() {
 }
 
 #[test]
-fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_only() {
+fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_and_their_own() {
     let t = Tree::new();
     let kernel = t.root.join("kernel");
     let pkg = t.root.join("kith/agents/echo/role");
@@ -767,7 +767,16 @@ fn mcp_merges_granted_with_the_agents_own_and_gives_a_guest_the_permit_server_on
         &pkg,
     )
     .unwrap();
-    assert_eq!(g["mcpServers"].as_object().unwrap().len(), 1);
+    // the guest's own connectors (what `mcp-config` made for them) next to the permit server; never the package file
+    let mut names: Vec<&str> = g["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["both", "kithpermit", "svc"]);
+    assert_eq!(g["mcpServers"]["both"]["command"], json!("granted"));
     assert_eq!(
         g["mcpServers"]["kithpermit"],
         json!({"command": "/usr/local/bin/kith", "args": ["kernel", "permit", "--kernel", kernel.display().to_string()]})
