@@ -1,6 +1,7 @@
 import type { CodeOwner, Contact, ContactAddVia, MyCode } from '../../shared/cloud-contract.gen.ts'
 import { ADD_FAILED_LINE, NOT_FOUND_LINE, NOT_LINK_LINE, OWN_CODE_LINE, isCode, readContactLink } from '../../shared/people-share.ts'
 import { Observable } from '../lib/observable.ts'
+import { cacheMyCode, cachedMyCode } from './my-code-cache.ts'
 
 /** What Add people asks of the cloud and of the app around it; the real ones are in people-cloud.ts, fakes in tests and the demo. */
 export interface AddPeopleDeps {
@@ -59,15 +60,22 @@ export class AddPeopleModel extends Observable {
   constructor(d: AddPeopleDeps) {
     super()
     this.d = d
+    this.mine = cachedMyCode(d.myUserId())
   }
 
+  /** Shows the cached code at once and refreshes it behind; a failed refresh keeps a code already on screen. */
   async loadMine() {
-    if (this.mine) return
+    const who = this.d.myUserId()
     try {
-      this.mine = await this.d.myCode()
-      this.mineFailed = false
+      const fresh = await this.d.myCode()
+      // The account may have changed while this was in flight: its code is not for the new one.
+      if (this.d.myUserId() === who) {
+        cacheMyCode(who, fresh)
+        if (!this.mine || this.mine.code !== fresh.code || this.mine.link !== fresh.link) this.mine = fresh
+        this.mineFailed = false
+      }
     } catch {
-      this.mineFailed = true
+      this.mineFailed = !this.mine
     }
     this.changed()
   }
@@ -79,6 +87,7 @@ export class AddPeopleModel extends Observable {
     this.changed()
     try {
       this.mine = await this.d.resetMyCode()
+      cacheMyCode(this.d.myUserId(), this.mine)
       this.resetFailed = false
     } catch {
       this.resetFailed = true
