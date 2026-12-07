@@ -443,6 +443,9 @@ pub(crate) struct GrantArgs<'a> {
     pub known_only: bool,
     pub if_have: Option<&'a Map<String, Value>>,
     pub if_rev: Option<&'a Map<String, Value>>,
+    /// The host's give-a-key: the profiles join what each agent holds for the service, in this same step, and each must
+    /// already exist. Nothing is replaced and no profile is made, so a revoke that ran first is not undone.
+    pub add: bool,
 }
 
 /// `do_grant` and `connect`'s write.
@@ -555,12 +558,32 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    if a.add
+        && let Some(p) = profiles
+            .iter()
+            .find(|p| !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(p.as_str())))
+    {
+        return die(format!("{p} does not exist; nothing was granted"));
+    }
     let first = a.agents.first().map(|n| base(n));
     for p in &profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
     }
-    let list = profiles;
     for agent in a.agents {
+        let mut list = if a.add {
+            grant_list(
+                peek(auth, "grants")
+                    .and_then(|g| g.get(*agent))
+                    .and_then(|g| g.get(svc)),
+            )
+        } else {
+            Vec::new()
+        };
+        for p in &profiles {
+            if !list.contains(p) {
+                list.push(p.clone());
+            }
+        }
         entry(top(auth, "grants"), agent).insert(svc.to_owned(), grant_value(&list));
     }
     Ok(json!({ "ok": true }))

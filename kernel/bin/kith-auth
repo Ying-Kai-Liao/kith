@@ -3756,9 +3756,12 @@ def take_opts(args, names):
     return opts, rest
 
 
-def do_grant(who, svc, profile, known_only=False):
+def do_grant(who, svc, profile, known_only=False, add=False):
     """grant <agent[,agent]|--all> <service> <profile[,profile]>: writes auth.json. Returns (agents, profiles, changed,
-    uses). known_only (--json): an agent this Mac has no such package for is refused, as the text form never did."""
+    uses). known_only (--json): an agent this Mac has no such package for is refused, as the text form never did.
+    add (--add, the host's give-a-key): the profile joins what each agent already holds for the service, in the same locked
+    write (the core's `add`), and it must already exist: it never replaces a grant, never makes a profile, so a revoke
+    that lands first is not undone."""
     service(svc, None if who == '--all' else who.split(',')[0].split('@')[0])
     # agent@person: that person's own account for the agent (tried first in their runs)
     base = lambda a: a.split('@', 1)[0]
@@ -3778,13 +3781,19 @@ def do_grant(who, svc, profile, known_only=False):
     profiles = [p for p in profile.split(',') if p]
     if any(not p.startswith(svc + '/') for p in profiles):
         die(f'a {svc} grant takes {svc}/<account> profiles', 2)
+    if add:
+        missing = [p for p in profiles if p not in auth.get('profiles', {})]
+        if missing:
+            die(f'{missing[0]} does not exist; nothing was granted')
     for p in profiles:
         ensure_profile(auth, svc, p, names[0].split('@')[0])
     for agent in names:
-        auth['grants'].setdefault(agent, {})[svc] = profiles if len(profiles) > 1 else profiles[0]
+        held = grant_list(auth['grants'].get(agent, {}).get(svc)) if add else []
+        both = held + [p for p in profiles if p not in held]
+        auth['grants'].setdefault(agent, {})[svc] = both if len(both) > 1 else both[0]
     changed = json.dumps(auth, sort_keys=True) != before
-    commit(auth, in_core, 'people.secretGrant',
-           {'agents': names, 'service': svc, 'profiles': profiles, 'knownOnly': known_only})
+    params = {'agents': names, 'service': svc, 'profiles': profiles, 'knownOnly': known_only}
+    commit(auth, in_core, 'people.secretGrant', {**params, 'add': True} if add else params)
     return names, profiles, changed, uses
 
 
@@ -4255,9 +4264,11 @@ def main_json(cmd, rest):
         g = load_auth()['grants'].get(agent, {}).get(rest[0])
         print(json.dumps({'service': rest[0], 'grants': g if isinstance(g, list) else [g] if g else []}))
     elif cmd == 'grant':
+        add = '--add' in rest
+        rest = [a for a in rest if a != '--add']
         if len(rest) != 3:
             die('grant <agent[,agent]|--all> <service> <profile[,profile]> [--json]', 2)
-        names, profiles, changed, _ = do_grant(*rest, known_only=True)
+        names, profiles, changed, _ = do_grant(*rest, known_only=True, add=add)
         print(json.dumps({'ok': True, 'agent': rest[0], 'agents': names, 'service': rest[1], 'profile': rest[2],
                           'changed': changed}))
 
@@ -4285,6 +4296,8 @@ def dispatch(cmd, rest):
         rest = [a for a in rest if a != '--json']
         json_run(lambda: main_json(cmd, rest))
         return
+    if cmd == 'grant' and '--add' in rest:
+        die('grant --add is the host\'s, with --json: grant <agent> <service> <profile> --add --json', 2)
     if cmd == 'ls':
         cmd_ls()
     elif cmd == 'grant' and len(rest) == 3:

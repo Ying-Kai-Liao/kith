@@ -752,15 +752,8 @@ async fn only_the_owner_provides_lists_or_revokes() {
 }
 
 #[tokio::test]
-async fn grant_key_adds_to_what_the_agent_holds_and_takes_only_known_names() {
+async fn grant_key_is_one_atomic_add_of_the_one_profile_and_takes_only_known_names() {
     let f = Fake::new().await;
-    std::fs::write(
-        f.dir.join("keys.json"),
-        r#"[{"service":"github","profile":"github/work","agents":["house"]},
-            {"service":"github","profile":"github/home","agents":[]},
-            {"service":"notion","profile":"notion/sam","agents":["house"]}]"#,
-    )
-    .unwrap();
     let phone = f.r.device("owner-phone", None);
     let done = dispatch(
         &f.r.hub,
@@ -771,14 +764,11 @@ async fn grant_key_adds_to_what_the_agent_holds_and_takes_only_known_names() {
     .await
     .unwrap();
     assert_eq!(done, json!({"ok": true}));
-    // The grant replaces per service, so the account it already holds goes in the same call.
-    assert_eq!(f.log("calls.log").trim(), r#"["grant", "house", "github", "github/work,github/home", "--json"]"#);
-    for bad in [
-        ("-x", "github", "github/home"),
-        ("house@sam", "github", "github/home"),
-        ("house", "github", "slack/work"),
-        ("house", "github", "github/nope"),
-    ] {
+    // Only the new profile, with --add: the host reads no grants and writes no union, so a revoke is never undone.
+    assert_eq!(f.log("calls.log").trim(), r#"["grant", "house", "github", "github/home", "--add", "--json"]"#);
+    for bad in
+        [("-x", "github", "github/home"), ("house@sam", "github", "github/home"), ("house", "github", "slack/work")]
+    {
         assert!(grant_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
     }
     assert_eq!(f.log("calls.log").lines().count(), 1, "a refused name reached kith-auth");

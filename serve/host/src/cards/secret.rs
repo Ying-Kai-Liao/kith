@@ -734,9 +734,9 @@ pub async fn revoke_key(agent: &str, service: &str, profile: &str) -> anyhow::Re
 }
 
 /// `grantKey {agent, service, profile}`: lets one agent use a key that already exists. The counterpart of `revoke_key`;
-/// names only, no value passes. `kith-auth grant` replaces what the agent holds for the service, so the profiles it
-/// already holds go in the same call (a second account is added, never swapped), and a profile that isn't in the
-/// owner's keys is refused here, since grant would otherwise make an empty one.
+/// names only, no value passes. It is one `kith-auth grant --add` of the one profile: kith-auth adds it to what the agent
+/// holds and requires it to exist, in the same locked write, so a revoke that lands first is never undone (the host reads
+/// nothing and writes the union itself).
 pub async fn grant_key(agent: &str, service: &str, profile: &str) -> anyhow::Result<Value> {
     if !agent_ok(agent)
         || agent.contains('@')
@@ -746,19 +746,7 @@ pub async fn grant_key(agent: &str, service: &str, profile: &str) -> anyhow::Res
         // `agent@person` is that person's own slot, not an agent of the owner's.
         return Err(UserError("That key can't be given".into()).into());
     }
-    let keys = list_keys().await?;
-    let rows = keys["keys"].as_array().into_iter().flatten().filter(|k| k["service"] == service);
-    if !rows.clone().any(|k| k["profile"] == profile) {
-        return Err(UserError("That key isn't saved here".into()).into());
-    }
-    let mut profiles: Vec<&str> = rows
-        .filter(|k| k["agents"].as_array().is_some_and(|a| a.iter().any(|x| x == agent)))
-        .filter_map(|k| k["profile"].as_str())
-        .collect();
-    if !profiles.contains(&profile) {
-        profiles.push(profile);
-    }
-    let ran = kith_auth(&["grant", agent, service, &profiles.join(","), "--json"], None).await;
+    let ran = kith_auth(&["grant", agent, service, profile, "--add", "--json"], None).await;
     if !ran.is_some_and(|r| r.ok) {
         return Err(UserError("Couldn't give access right now".into()).into());
     }
