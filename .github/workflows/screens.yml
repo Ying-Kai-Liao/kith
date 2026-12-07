@@ -46,7 +46,7 @@ jobs:
       - run: echo "Screens asked for"
 
   # Measured (runs 47065595342..47148750469): build 4-8 min, boot 1-2 min, ~158 shots at 7-17 s each = 21-36 min
-  # in one job, which hit the old 45 min cap. Build once, shoot in 3 shards of ~10-12 min.
+  # in one job, which hit the old 45 min cap. Build once, shoot in 3 shards; shards now take ~20-33 min (the shot list grew).
   ios-build:
     needs: gate
     runs-on: macos-26
@@ -84,7 +84,7 @@ jobs:
   ios:
     needs: [gate, ios-build]
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
