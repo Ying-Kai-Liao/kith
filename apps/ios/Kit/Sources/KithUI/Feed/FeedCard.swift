@@ -29,6 +29,7 @@ struct FeedCard: View {
     var onOpenPage: ((FeedPageRoute) -> Void)?
     @State private var replying = false
     @State private var heart = 0
+    @State private var pressed = false
 
     private var agentBot: Bot? { feed.agentBot(post.agent) }
     private var agentName: String { agentBot?.name ?? post.agent }
@@ -42,24 +43,32 @@ struct FeedCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(post.title).font(KithText.topBar.font).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
                     if !post.line.isEmpty {
-                        Text(post.line).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                        // Links in the line open through the one link rule; the underline is the only mark.
+                        Text(FeedLinks.attributed(post.line)).font(KithText.body.font).foregroundStyle(Palette.ink2).tint(Palette.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .environment(\.openURL, OpenURLAction { url in FeedLinkOpener.open(url); return .handled })
                     }
                 }
                 FeedAttachmentView(post: post, feed: feed, onOpenPage: onOpenPage)
                 FeedFailingRow(post: post, removed: removed, onOpen: open)
                 actions
-                if replying { FeedReplyBar(post: post, feed: feed, onClose: { replying = false }) }
+                if replying {
+                    FeedReplyBar(post: post, feed: feed, agentName: agentName, onOpenChat: onOpenChat, onClose: { replying = false })
+                }
             }
         }
         .padding(.horizontal, KithSpacing.gutter)
         .padding(.vertical, 12)
+        .background(pressed && !removed ? Palette.panel : Color.clear)
         .contentShape(Rectangle())
+        // Inner buttons and links win over the body. A removed chat has nothing to open: no tap, no pressed wash.
         .onTapGesture(perform: open)
+        .onLongPressGesture(minimumDuration: 10, maximumDistance: 8, perform: {}, onPressingChanged: { pressed = $0 })
         .contextMenu {
             if case let .page(file?, _, _)? = post.feedAttachment, let onOpenPage {
                 Button("Open page", systemImage: "doc.text") { onOpenPage(FeedPageRoute(post: post, file: file)) }
             }
-            Button("Open in chat", systemImage: "bubble.left", action: open).disabled(removed)
+            if !removed { Button("Open in chat", systemImage: "bubble.left", action: open) }
             Button("Hide", systemImage: "eye.slash", role: .destructive) { Task { await feed.hide(post.id) } }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 0.5) }
