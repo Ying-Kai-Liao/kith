@@ -207,7 +207,12 @@ shoot() { # name args appearance
     xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
     xcrun simctl launch "$udid" "$bundle" $args >/dev/null
-    sleep 5
+    # A sheet the demo opens itself (after its own 1 s task delay and the slide-up) is not on screen at 5 s on a slow
+    # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
+    case "$name" in
+      demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      *) sleep 5 ;;
+    esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 0 1 2 3 4 5 6 7; do
