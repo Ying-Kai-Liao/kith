@@ -1554,11 +1554,11 @@ mod tests {
             person_id: None,
         };
         hub.store.put_device(&qr).unwrap();
-        let grant = |key: &str| kith_wire::cloud::HostGrant {
+        let grant = |key: &str| HostGrant {
             grant_id: "grt_phone".into(),
             device_key: key.into(),
             user_id: Some("user_owner".into()),
-            ..kith_wire::cloud::HostGrant::default()
+            ..HostGrant::default()
         };
         apply_grants(&hub, &[grant("phone-key")], Some("user_owner")).unwrap();
         let after = hub.store.device("phone-key").expect("the QR row stays");
