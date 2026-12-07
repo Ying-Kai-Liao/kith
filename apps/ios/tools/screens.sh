@@ -146,6 +146,18 @@ modes=(
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
   "demo-people-share-person|-kithDemoScreens people-share-person"
+  "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
+  "demo-share-ext-pick-photo|-kithDemoScreens share-ext-pick-photo"
+  "demo-share-ext-pick-photos|-kithDemoScreens share-ext-pick-photos"
+  "demo-share-ext-pick-video|-kithDemoScreens share-ext-pick-video"
+  "demo-share-ext-pick-mixed|-kithDemoScreens share-ext-pick-mixed"
+  "demo-share-ext-to-link|-kithDemoScreens share-ext-to-link"
+  "demo-share-ext-to-photo|-kithDemoScreens share-ext-to-photo"
+  "demo-share-ext-to-photos|-kithDemoScreens share-ext-to-photos"
+  "demo-share-ext-to-video|-kithDemoScreens share-ext-to-video"
+  "demo-share-ext-to-mixed|-kithDemoScreens share-ext-to-mixed"
+  "demo-share-ext-to-macs|-kithDemoScreens share-ext-to-macs-link"
+  "demo-share-ext-pick-big|-kithDemoScreens share-ext-pick-big"
   "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"
@@ -212,7 +224,11 @@ shoot() { # name args appearance
     xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
     xcrun simctl launch "$udid" "$bundle" $args >/dev/null
-    sleep 5
+    # The share extension's composer is a sheet the demo opens itself, after its own 1 s task delay.
+    case "$name" in
+      demo-share-ext-*) sleep 12 ;;
+      *) sleep 5 ;;
+    esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 0 1 2 3 4 5 6 7; do
