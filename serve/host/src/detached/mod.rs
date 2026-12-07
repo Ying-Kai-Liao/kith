@@ -64,6 +64,8 @@ pub struct Detached {
     last_core_tick: Mutex<Option<i64>>,
     /// Failed core ticks in the current streak and when it began, so a core that is down warns once, not every second.
     tick_streak: Mutex<Option<(u32, std::time::Instant)>>,
+    /// True from the tick that said slots are going by unseen (the agents folder is not mounted) until one that sees it.
+    unmounted: Mutex<bool>,
     core_ticking: std::sync::atomic::AtomicBool,
     /// The turns the core queued that this host run pulled (`core_runs.rs`), by item id. In memory only.
     pulled: Mutex<std::collections::HashMap<String, core_runs::Item>>,
@@ -80,6 +82,7 @@ impl Default for Detached {
             link: Mutex::new(Arc::new(switch::CoreLink)),
             last_core_tick: Mutex::default(),
             tick_streak: Mutex::default(),
+            unmounted: Mutex::default(),
             core_ticking: std::sync::atomic::AtomicBool::default(),
             pulled: Mutex::default(),
             last_pull: Mutex::default(),

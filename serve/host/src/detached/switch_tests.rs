@@ -235,3 +235,26 @@ fn several_triggers_are_several_jobs_and_a_routine_the_import_refused_has_none()
     assert_eq!(other.routines.receive(&other, &native, &headers(&[]), b"{}").unwrap_err(), Refused::Unauthorized);
     assert!(fake.calls.lock().unwrap().is_empty());
 }
+
+#[test]
+fn the_owner_is_told_once_when_the_core_holds_the_schedules_for_an_unmounted_agents_folder() {
+    use super::switch::Told;
+    let hub = hub();
+    let fake = switched(&hub, Gate::Core);
+    let tick = |answer: Value| {
+        fake.says(move |_, _| Answer::Done(answer.clone()));
+        hub.routines.detached.forward_tick(1)
+    };
+    // Mounted, and an older core's answer with no `mounted` at all: nothing to say.
+    assert_eq!(tick(json!({"mounted": true, "held": false})), Told::Nothing);
+    assert_eq!(tick(json!({})), Told::Nothing);
+    // Not mounted on a Mac that never fired a job: nothing is being missed.
+    assert_eq!(tick(json!({"mounted": false, "held": false})), Told::Nothing);
+    // Slots are held: the first answer says so, the following ones of the streak do not.
+    assert_eq!(tick(json!({"mounted": false, "held": true})), Told::Unmounted);
+    assert_eq!(tick(json!({"mounted": false, "held": true})), Told::Nothing);
+    assert_eq!(tick(json!({"mounted": false, "held": true})), Told::Nothing);
+    // Back, and gone again: a new streak is told again.
+    assert_eq!(tick(json!({"mounted": true, "held": false})), Told::Nothing);
+    assert_eq!(tick(json!({"mounted": false, "held": true})), Told::Unmounted);
+}

@@ -311,7 +311,11 @@ def caller():
             return {**who, 'audiences': sorted(base.intersection(*sets)), 'present': members}
         # everyone present reads the answer: the asker's set cut to what every member may also see. Room membership
         # lives with the host (as in kith_facets load): a person its member list names is in this room.
-        own = set(who['audiences']) | ({'room:' + room} if who['who'] in members and not who.get('bot') else set())
+        own = set(who['audiences'])
+        if who.get('bot'):
+            own.discard('person:' + who['who'])   # a bot reads its own record in its own chat, never beside others
+        elif who['who'] in members:
+            own.add('room:' + room)
         sets = [_member_audiences(m, who['agent'], room) for m in members]
         return {**who, 'audiences': sorted(own.intersection(*sets)), 'present': members}
     return who
@@ -349,11 +353,12 @@ def _caller():
             return nobody
         return {**nobody, 'present': members, 'audiences': ['shared', 'room:' + room]}
     if rows.get(person, {}).get('bot_of'):
-        # guest level of the root owner: shared craft only, never the owner's or a person's, and only for an agent
+        # guest level of the root owner: shared craft and the bot's own record (person:<its id>: the notes the agent keeps
+        # of it and the summaries of its own threads), never the owner's or another person's, and only for an agent
         # bot_may lets the bot use (resolve runs it). No answer from kith-auth, no access.
         r = _auth('resolve', agent or '-', '--person', person) if agent else None
         ok = bool(r and r.get('allowed')) and bot_root(rows, person)
-        return {**nobody, 'audiences': ['shared'], 'bot': True} if ok else nobody
+        return {**nobody, 'audiences': ['shared', 'person:' + person], 'bot': True} if ok else nobody
     r = _auth('resolve', agent or '-', '--person', person)
     pid = (r or {}).get('person') or ''
     if not r or not r.get('allowed') or not agent or not re.fullmatch(r'[a-z][a-z0-9-]*', pid):

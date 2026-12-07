@@ -79,6 +79,9 @@ pub struct Facets {
     pub projects: Vec<String>,
     pub kind: String,
     pub thread: String,
+    /// Made from an outside bot's text (a bot guest's folder, or its own `from: bot`): it never narrows itself to
+    /// owner. Twin of `from_bot` in `kith_facets.py` and `promote.rs`.
+    pub from_bot: bool,
 }
 
 impl Facets {
@@ -90,6 +93,7 @@ impl Facets {
             projects: vec![],
             kind: "fact".into(),
             thread: String::new(),
+            from_bot: false,
         }
     }
 }
@@ -113,6 +117,7 @@ pub fn folder_defaults(rel: &str, agent: &str) -> Facets {
             let pid = parts[1].to_lowercase();
             f.audience = format!("person:{pid}");
             f.room = format!("1:1:{agent}:{pid}");
+            f.from_bot = pid.starts_with("bot-");
             if parts[2] == "sessions" {
                 f.kind = "project-detail".into();
                 f.thread = stem(parts[parts.len() - 1]).to_owned();
@@ -143,8 +148,15 @@ pub fn folder_defaults(rel: &str, agent: &str) -> Facets {
 /// own text says, because agents write these files. (No promotion grants here: see the module comment.)
 pub fn apply_frontmatter(defaults: &Facets, fm: &HashMap<String, String>) -> Facets {
     let mut f = defaults.clone();
+    f.from_bot = defaults.from_bot
+        || fm
+            .get("from")
+            .is_some_and(|v| v.eq_ignore_ascii_case("bot"));
     let a = fm.get("audience").map_or("", String::as_str);
-    if !a.is_empty() && valid_audience(a) && (a == defaults.audience || a == "owner") {
+    if !a.is_empty()
+        && valid_audience(a)
+        && (a == defaults.audience || (a == "owner" && !f.from_bot))
+    {
         f.audience = a.to_owned();
     }
     if let Some(r) = fm

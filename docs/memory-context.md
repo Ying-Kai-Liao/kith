@@ -276,6 +276,16 @@ Rules:
    state folder's `secrets/`. Limits: this covers the path, not the note's later content; an owner run's shell runs
    unsandboxed as the same user and can read the key; and `memory_dreams.undone` is not signed, so a shell that can
    write the database can bring back an approval that was undone.
+6. Notes made from an outside bot's text. An agent keeps a record of each bot guest it talks to, as notes in
+   `memory/people/bot-<hex>/` (audience `person:bot-<hex>`, frontmatter `from: bot`), written only by the host's tidy
+   pass over that bot's threads (`serve/host/src/hqmem/tidy/bot.rs`: it reads the bot's words and the replies it got,
+   keeps only appended lines that quote them and name the bot, and writes only that folder). A note is "from a bot" by
+   that folder or by its own `from: bot` mark, and the mark survives every retag (the host writes it back with the
+   new tags). `owner` has fewer readers than `person:bot-<hex>` but more trust, so for such a note the order above is not
+   enough: a move to `owner` or `shared` is a widening, it is put to the owner (never to the bot, whatever the note's
+   audience names), and a note's own text can't narrow it to `owner` (`kith_facets.py`, `launch/facets.rs` and
+   `NoteFacets::read` agree). A bot's own run recalls its record: `kith recall` for a bot guest sees `shared` and
+   `person:<its id>`, in its own chat only (a group room or channel run stays `shared`).
 
 ## Forget
 

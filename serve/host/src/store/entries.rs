@@ -564,6 +564,22 @@ impl Store {
         Ok(st.query_map(params![bot_id, after_seq, limit], row_entry)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What the outside bot `guest` (a `bot_guest`'s id) said in its chat `chat`, and the final replies its asks got, after
+    /// `after_seq`, oldest first: the record the bot-thread tidy pass reads (G8 of the bots design). Nothing another
+    /// sender or the owner wrote in those threads is in it, nor the replies to them.
+    pub fn bot_thread_since(&self, chat: &str, guest: &str, after_seq: i64, limit: i64) -> Result<Vec<Entry>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries e WHERE bot_id = ?1 AND seq > ?2 AND (
+               (kind = 'user' AND json_extract(data, '$.sender.botId') = ?3)
+               OR (kind = 'agent' AND json_extract(data, '$.final') = 1 AND EXISTS (
+                 SELECT 1 FROM entries u WHERE u.bot_id = e.bot_id AND u.thread_id IS e.thread_id
+                   AND u.turn = e.turn AND u.kind = 'user' AND json_extract(u.data, '$.sender.botId') = ?3)))
+             ORDER BY seq LIMIT ?4"
+        ))?;
+        Ok(st.query_map(params![chat, after_seq, guest, limit], row_entry)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The newest entry of a bot's chat and threads.
     pub fn last_seq(&self, bot_id: &str) -> i64 {
         let c = self.db.locked();
@@ -725,6 +741,35 @@ mod tests {
             .map(|e| e.data["text"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(texts, ["owner", "to owner", "owner again"]);
+    }
+
+    #[test]
+    fn a_bots_thread_record_holds_only_that_bots_words_and_the_replies_to_them() {
+        let s = temp_store();
+        let chat = Lane::main("c1");
+        let (rex, other) = (json!({"botId": "rex"}), json!({"botId": "other"}));
+        s.insert_entry(&chat, EntryKind::User, 1, &json!({"text": "rex asks", "sender": rex})).unwrap();
+        s.insert_entry(&chat, EntryKind::Agent, 1, &json!({"text": "to rex", "final": true})).unwrap();
+        s.insert_entry(&chat, EntryKind::Agent, 1, &json!({"text": "narration", "final": false})).unwrap();
+        s.insert_entry(&chat, EntryKind::User, 2, &json!({"text": "other bot", "sender": other})).unwrap();
+        s.insert_entry(&chat, EntryKind::Agent, 2, &json!({"text": "to other", "final": true})).unwrap();
+        s.insert_entry(&chat, EntryKind::User, 3, &json!({"text": "owner typed in the thread"})).unwrap();
+        s.insert_entry(&chat, EntryKind::Agent, 3, &json!({"text": "to owner", "final": true})).unwrap();
+        s.insert_entry(&chat, EntryKind::User, 4, &json!({"text": "sam", "person": "sam"})).unwrap();
+        s.insert_entry(&chat, EntryKind::Agent, 4, &json!({"text": "to sam", "final": true})).unwrap();
+        // Rex's words in another chat are not this chat's record, and a later ask is read after the bookmark.
+        s.insert_entry(&Lane::main("c2"), EntryKind::User, 1, &json!({"text": "elsewhere", "sender": rex})).unwrap();
+        let later = s.insert_entry(&chat, EntryKind::User, 5, &json!({"text": "rex again", "sender": rex})).unwrap();
+        let texts = |after: i64| -> Vec<String> {
+            s.bot_thread_since("c1", "rex", after, 50)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.data["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(texts(0), ["rex asks", "to rex", "rex again"]);
+        assert_eq!(texts(later.seq - 1), ["rex again"]);
+        assert_eq!(s.bot_thread_since("c1", "nobody", 0, 50).unwrap().len(), 0);
     }
 
     #[test]
