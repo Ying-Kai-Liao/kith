@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1"
+    public static let sha256 = "3f6643a090fe9dbf2d5892f41842d1d6ce91e5ceb361bb0ef019bcef0787b36e"
 }
 
 extension HostContract {
