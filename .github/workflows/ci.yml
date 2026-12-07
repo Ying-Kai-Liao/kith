@@ -1915,6 +1915,19 @@ jobs:
         run: cargo clippy $SEL --all-targets --locked -- -D warnings
       - name: test
         run: cargo test $SEL --locked --no-fail-fast
+      # TEMPORARY (ci-speed-3-invitee-stall): loops the two invitee tests under CPU load; removed before the PR is ready.
+      - name: invitee stall loop
+        if: ${{ contains(inputs.packages, 'kith-serve') }}
+        run: |
+          cargo test -p kith-serve --locked --no-run --test invitee_prompt_e2e --test permission_mode_e2e
+          for i in 1 2 3 4 5 6 7 8; do (yes > /dev/null &) ; done
+          fails=0
+          for i in $(seq 1 60); do
+            if ! cargo test -p kith-serve --locked --test invitee_prompt_e2e --test permission_mode_e2e -- an_invitees > "/tmp/loop.$i" 2>&1; then
+              fails=$((fails+1)); echo "=== run $i failed"; tail -c 12000 "/tmp/loop.$i"
+            fi
+          done
+          echo "failed runs: $fails of 60"
       # The envelope's real key store (macOS Keychain, Linux Secret Service), on a throwaway store made in the job.
       - name: Real key store (kith-core)
         if: ${{ contains(inputs.packages, 'kith-core') }}
