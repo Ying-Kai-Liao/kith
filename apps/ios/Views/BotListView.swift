@@ -21,7 +21,6 @@ struct BotListView: View {
     @State private var editingGroup: GroupTarget?
     @State private var confirmDelete: RosterItem?
     @State private var newChat: ChatTarget?
-    @State private var inviting: ChatTarget?
     @State private var botSheet: BotSheetTarget?
     @State private var sharingAgent: ShareAgentTarget?
     fileprivate struct ShareAgentTarget: Identifiable {
@@ -288,6 +287,11 @@ struct BotListView: View {
         }
         .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
+        .onChange(of: app.showPeopleChat, initial: true) { _, on in
+            guard on else { return }
+            app.showPeopleChat = false
+            if peopleChip { filter = .people }
+        }
         .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
         .onChange(of: frozen) { _, _ in syncOrder() }
@@ -298,7 +302,7 @@ struct BotListView: View {
         .onChange(of: sleepProbe) { _, _ in observeSleepers() }
         .modifier(HomeSheets(
             editing: $editing, editingGroup: $editingGroup, confirmDelete: $confirmDelete, newChat: $newChat,
-            inviting: $inviting, botSheet: $botSheet, sharingAgent: $sharingAgent, personTarget: $personTarget, crewPeople: crewPeople,
+            botSheet: $botSheet, sharingAgent: $sharingAgent, personTarget: $personTarget, crewPeople: crewPeople,
             crewShown: tab == .crew, allStores: allStores, query: $query, files: $files, picking: $picking, calling: $calling,
             pickingPhotos: $pickingPhotos, photoItems: $photoItems, pickingFiles: $pickingFiles, pickingCamera: $pickingCamera,
             pickChoices: pickChoices(for:), addPhotos: addPhotos, addFiles: addFiles, addCamera: { append(HomeAttachments.photos([$0])) }))
@@ -966,7 +970,6 @@ private struct HomeSheets: ViewModifier {
     @Binding var editingGroup: GroupTarget?
     @Binding var confirmDelete: RosterItem?
     @Binding var newChat: BotListView.ChatTarget?
-    @Binding var inviting: BotListView.ChatTarget?
     @Binding var botSheet: BotSheetTarget?
     @Binding var sharingAgent: BotListView.ShareAgentTarget?
     @Binding var personTarget: CrewPersonTarget?
@@ -1006,9 +1009,6 @@ private struct HomeSheets: ViewModifier {
             }
             .kithSheet(item: $newChat) { target in
                 NewChatSheet(store: target.store).environment(accounts)
-            }
-            .kithSheet(item: $inviting) { target in
-                InviteSheet(store: target.store)
             }
             .botSheets($botSheet, viewer: .owner)
             .kithSheet(item: $sharingAgent) { target in

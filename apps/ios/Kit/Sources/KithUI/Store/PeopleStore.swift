@@ -92,16 +92,16 @@ public final class PeopleStore {
 
     /// Makes an invite for a new person (`name`) or one already invited (`personId`). Nil when it failed (see `error`)
     /// or while another write is still running.
-    public func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String] = [], address: String? = nil, note: String? = nil) async -> CreatedInvite? {
+    public func createInvite(name: String?, personId: String?, agents: [String: InviteRole], rooms: [String] = []) async -> CreatedInvite? {
         guard !busy, let host = host() else { return nil }
         busy = true
         error = nil
         defer { busy = false }
         do {
-            // Rooms and the address ride only on the real client; a test host without either makes the plain invite.
+            // Rooms ride only on the real client; a test host without them makes the plain invite.
             let made: CreatedInvite
-            if !rooms.isEmpty || address != nil || note != nil, let client = host as? HostClient {
-                made = try await client.createInvite(name: name, personId: personId, agents: agents, rooms: rooms, address: address, note: note)
+            if !rooms.isEmpty, let client = host as? HostClient {
+                made = try await client.createInvite(name: name, personId: personId, agents: agents, rooms: rooms)
             } else {
                 made = try await host.createInvite(name: name, personId: personId, agents: agents)
             }

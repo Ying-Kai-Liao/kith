@@ -14,7 +14,7 @@ struct YouView: View {
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var showAccount = false
     @State private var showUsage = false
-    @State private var showPeople = false
+    @State private var showBots = false
     @State private var showRoutines = false
     @State private var showComputers = false
     @State private var showVoice = false
@@ -52,10 +52,21 @@ struct YouView: View {
         }
     }
 
+    /// People are chats now: the card closes the page and the Chat list shows its People chip.
+    private func openPeople() {
+        dismissModal()
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            app.showPeopleChat = true
+        }
+    }
+
     var body: some View {
         CardForm {
             if ownerThings, let store = app.currentStore {
-                YouGlance(store: store, stores: ownedStores, openPeople: { showPeople = true }, openUsage: { showUsage = true },
+                // A member's new device waiting for the owner's OK; nothing shows when none ask.
+                AccessRequestsSection(store: store, name: { _ in nil })
+                YouGlance(store: store, stores: ownedStores, openPeople: openPeople, openUsage: { showUsage = true },
                           openAsk: openAsk, openFeed: { dismissModal() })
             }
 
@@ -74,6 +85,9 @@ struct YouView: View {
                 }
                 row("Computers", "desktopcomputer", detail: ComputerProblem.healthLine(in: accounts, hidden: hiddenComputers)) { showComputers = true }
                 if ownerThings, let store = app.currentStore {
+                    if !store.botGuests.unsupported {
+                        row("Your bots", "bubble.left.and.bubble.right") { showBots = true }
+                    }
                     row("Keys and accounts", "key") { showKeys = true }
                         .accessibilityHint("Service keys on \(store.hostName)")
                     row("Extensions", "puzzlepiece.extension") {
@@ -110,8 +124,8 @@ struct YouView: View {
         }
         #endif
         .navigationDestination(isPresented: $showComputers) { AccountSwitcherView(pushed: true) }
-        .navigationDestination(isPresented: $showPeople) {
-            if let store = app.currentStore { YouPeoplePage(store: store) }
+        .navigationDestination(isPresented: $showBots) {
+            if let store = app.currentStore { YourBotsPage(store: store).page("Your bots", pushed: true) }
         }
         .navigationDestination(isPresented: $showUsage) {
             YouComputerPage("Usage") { UsageView().environment($0).id($0.computer.id) }
@@ -153,30 +167,6 @@ struct YouView: View {
             }
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// People: the Sharing screen (who has what on this computer, invites), pushed from the glance card.
-private struct YouPeoplePage: View {
-    let store: BotStore
-    @State private var people: PeopleStore
-    @State private var service: HostSharingService
-
-    init(store: BotStore) {
-        self.store = store
-        #if DEBUG
-        let people = DemoScreens.active ? PeopleStore.demo() : PeopleStore(store: store)
-        #else
-        let people = PeopleStore(store: store)
-        #endif
-        _people = State(initialValue: people)
-        _service = State(initialValue: HostSharingService(people: people, agents: { agentsOffered(on: store) }))
-    }
-
-    var body: some View {
-        SharingView(service: service, people: people, store: store)
-            .task { await service.reload() }
-            .page("People", pushed: true)
     }
 }
 

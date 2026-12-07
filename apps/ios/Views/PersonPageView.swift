@@ -18,6 +18,7 @@ struct PersonPageView: View {
     @State private var confirm: Confirm?
     @State private var working = false
     @State private var showShare = false
+    @State private var showActivity = false
     /// The agent whose level is being changed.
     @State private var changing: String?
 
@@ -50,6 +51,7 @@ struct PersonPageView: View {
                     canUse(person)
                     limits(person)
                 }
+                if person != nil { activityRow }
                 removeSection
             }
         }
@@ -59,6 +61,7 @@ struct PersonPageView: View {
         .refreshable { await people.load() }
         // Reload on appear: another device may have changed them.
         .task { await people.load() }
+        .kithSheet(isPresented: $showActivity) { ActivitySheet(people: people, personId: personId) }
         .kithSheet(isPresented: $showShare) {
             if let chats, let contact {
                 ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
@@ -204,6 +207,16 @@ struct PersonPageView: View {
         var agents = person.agents
         agents[agent] = role
         Task { _ = await people.setAccess(person.personId, agents: agents, projects: person.projects) }
+    }
+
+    /// What this person asked the computer to do, kept 90 days.
+    private var activityRow: some View {
+        CardSection {
+            Button { showActivity = true } label: {
+                LinkRow { Label("Activity", systemImage: "list.bullet.rectangle") }
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var removeSection: some View {

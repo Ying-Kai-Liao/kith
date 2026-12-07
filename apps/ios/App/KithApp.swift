@@ -26,6 +26,7 @@ struct KithApp: App {
                 .environment(app)
                 .environment(app.accounts)
                 .environment(app.account)
+                .environment(\.agentShareSheet, AgentShareSheet { store, agent, name in AnyView(ShareAgentSheet(store: store, agent: agent, name: name)) })
                 .tint(Palette.accent)
                 .appTextSize()
                 .appAppearance()
@@ -109,11 +110,9 @@ private struct DebugHooks: ViewModifier {
     @State private var agentScreen: String?
     /// The share sheet demo shots (`share-sheet`, `share-link`).
     @State private var shareScreen: String?
-    /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
-    @State private var inviteScreen: String?
     /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
     @State private var inviteeJoinScreen: String?
-    /// The bot guest demo shots (`bots-people`, `bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
+    /// The bot guest demo shots (`bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
     @State private var personScreen: String?
@@ -167,12 +166,6 @@ private struct DebugHooks: ViewModifier {
             } else {
                 InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
                     .environment(app.account)
-            }
-        }
-        .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
-            if let screen = inviteScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                InviteSheet(store: store, people: PeopleStore.demo(), prefill: screen == "invite-agent" ? .agent("ada") : InvitePrefill(),
-                            created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
             }
         }
         .kithSheet(isPresented: $peopleShareSheet) {
@@ -296,7 +289,6 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case "person", "person-paused", "people-share-person": personScreen = screen
@@ -332,7 +324,7 @@ private struct DebugHooks: ViewModifier {
                     }
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": app.showSettings = true
-                case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
+                case "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
@@ -370,6 +362,8 @@ final class AppStore {
     var openWidgets = false
     /// The usage limits sheet (profile menu, `kith://usage`).
     var showUsage = false
+    /// Set by the You page's People card: the Chat list switches to its People chip, then clears it.
+    var showPeopleChat = false
     /// The computer whose marketplace is open.
     var marketplace: ComputerID?
     /// A guest's permission request opened from its push, shown as a sheet on the computer it belongs to.

@@ -26,6 +26,7 @@ struct AgentPageView: View {
     @Environment(BotStore.self) private var model
     @Environment(AccountStore.self) private var accounts: AccountStore?
     @Environment(\.dismissModal) private var dismiss
+    @Environment(\.agentShareSheet) private var shareSheet
     @State private var subpage: AgentSubpage?
     @State private var draft: BotDraft?
     @State private var saveError: String?
@@ -126,7 +127,7 @@ struct AgentPageView: View {
         .task(id: model.installedConnectors.map(\.id)) { await tools.refresh(model) }
         .onChange(of: browsingExtensions) { _, open in if !open { Task { await tools.refresh(model) } } }
         .kithSheet(item: $template) { BotTemplateView(draft: $0.draft) }
-        .kithSheet(isPresented: $sharing) { InviteSheet(store: model, prefill: .agent(agent)) }
+        .kithSheet(isPresented: $sharing) { shareSheet?.make(model, agent, name) }
         .deleteBotConfirmation($deleting) { dismiss() }
     }
 
@@ -211,7 +212,7 @@ struct AgentPageView: View {
                 if let call {
                     pill("Call", "phone.fill", enabled: call.blocked == nil, action: call.start)
                 }
-                if model.isOwner, AgentShare.canShare(hqAgent: agent) {
+                if model.isOwner, shareSheet != nil, AgentShare.canShare(hqAgent: agent) {
                     pill("Share", "person.badge.plus", enabled: !offline) { sharing = true }
                 }
             }

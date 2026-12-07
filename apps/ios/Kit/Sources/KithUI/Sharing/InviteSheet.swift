@@ -3,19 +3,17 @@ import KithKit
 import SwiftUI
 import UIKit
 
-/// "Add a friend": who, which agents each at Can ask or Can work, and optional group rooms. Makes a one-time invite
-/// (24 hours, for this computer) and shows its link and QR code. `prefill` keeps the caller's context: an agent, a
-/// room, someone already invited, or nothing.
+/// Adding a person to a group room: Someone new, or one already invited, with the room's agents each at Can ask or Can
+/// work. Makes a one-time invite (7 days, for this computer) and shows its link and QR code. Sharing one agent is the
+/// Share sheet's; this sheet needs `prefill` to carry the room.
 public struct InviteSheet: View {
     let store: BotStore
     @State private var model: InviteSheetModel
-    private let lockedPerson: Bool
 
     /// `people` is the caller's list when it has one; without it the sheet reads its own.
     public init(store: BotStore, people: PeopleStore? = nil, prefill: InvitePrefill = InvitePrefill(), created: CreatedInvite? = nil) {
         self.store = store
         let people = people ?? PeopleStore(store: store)
-        lockedPerson = prefill.personId != nil
         _model = State(initialValue: InviteSheetModel(people: people, offered: Self.offered(on: store, plus: prefill.agents.keys),
                                                       rooms: Self.rooms(on: store), prefill: prefill, online: store.client != nil, created: created))
     }
@@ -37,7 +35,7 @@ public struct InviteSheet: View {
             if let done = model.updated {
                 CardForm {
                     CardSection {
-                        Label("Shared with \(model.people.person(done)?.name ?? model.who).", systemImage: "checkmark.circle")
+                        Label("Added \(model.people.person(done)?.name ?? model.who).", systemImage: "checkmark.circle")
                             .foregroundStyle(Palette.text)
                     }
                 }
@@ -48,72 +46,26 @@ public struct InviteSheet: View {
             }
         }
         .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(model.updated != nil ? "Shared" : model.created == nil ? "Add a friend" : "Invite ready") }
+        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(model.updated != nil ? "Added" : model.created == nil ? "Add to group" : "Invite ready") }
         .task {
             await model.people.load()
-            await model.people.loadProjects()
             await store.refreshAllRoomPeople()
             model.rooms = Self.rooms(on: store)
         }
         .onChange(of: store.client == nil) { _, offline in model.online = !offline }
     }
 
-    private var whoOptions: [(id: String, label: String)] {
-        [(id: "", label: "New person")] + model.people.people.filter { !$0.revoked }.map { (id: $0.personId, label: $0.name) }
-    }
-
     private var form: some View {
         CardForm {
-            CardSection("To", footer: "They sign in to Kith with their own Google, Apple or GitHub account.") {
-                if lockedPerson {
-                    Text(model.who).foregroundStyle(Palette.text)
-                } else {
-                    if !model.people.people.isEmpty {
-                        ChoicePicker(selection: Binding(get: { model.personId ?? "" }, set: { model.personId = $0.isEmpty ? nil : $0 }), options: whoOptions)
-                    }
-                    if model.personId == nil {
-                        TextField("Name", text: $model.name)
-                            .textInputAutocapitalization(.words)
-                            .submitLabel(.done)
-                    }
-                    if !model.joined {
-                        TextField("Email or phone (optional)", text: $model.address)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                        TextField("Note (optional)", text: $model.note, axis: .vertical)
-                            .lineLimit(1...4)
-                            .onChange(of: model.note) { _, new in
-                                if new.count > InviteSheetModel.noteLimit { model.note = String(new.prefix(InviteSheetModel.noteLimit)) }
-                            }
-                    }
-                }
+            CardSection("Who") {
+                Text(model.who).foregroundStyle(Palette.text)
             }
             CardSection("Share agents", footer: model.offered.isEmpty ? "No agents on this computer yet." : nil) {
                 ForEach(model.offered) { agent in agentRow(agent) }
             }
-            if !model.rooms.isEmpty {
-                CardSection("Group rooms") {
-                    ForEach(model.rooms, id: \.id) { room in
-                        let needs = RoomPeopleLogic.roomNeeds(room.agents, roles: model.roles)
-                        Toggle(needs.isEmpty ? room.name : "\(room.name) · Needs \(RoomPeopleLogic.joined(needs.map(\.name)))",
-                               isOn: Binding(get: { model.ticked.contains(room.id) && needs.isEmpty }, set: { model.setRoom(room.id, on: $0) }))
-                            .toggleStyle(.kith).disabled(!needs.isEmpty)
-                    }
-                }
-            }
-            if !model.projects.isEmpty {
-                CardSection("Rooms") {
-                    ForEach(model.projects, id: \.self) { project in
-                        Toggle(project, isOn: Binding(get: { model.projectsTicked.contains(project) }, set: { model.setProject(project, on: $0) }))
-                            .toggleStyle(.kith)
-                    }
-                }
-            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Pinned so it stays in reach when agents, rooms and projects make the form long.
+            // Pinned so it stays in reach when the agent list makes the form long.
             VStack(spacing: 10) {
                 if !model.online {
                     Text("This computer is offline. Connect to it to make an invite.").font(.footnote).foregroundStyle(Palette.secondary)
@@ -123,7 +75,7 @@ public struct InviteSheet: View {
                 }
                 Button { Task { await model.create() } } label: {
                     ZStack {
-                        Text(model.joined ? "Share" : "Create invite").opacity(model.people.busy ? 0 : 1)
+                        Text(model.joined ? "Add" : "Create invite").opacity(model.people.busy ? 0 : 1)
                         if model.people.busy { Spinner(size: 18) }
                     }
                     .frame(maxWidth: .infinity, minHeight: 28)
@@ -196,7 +148,7 @@ public struct InviteLinkView: View {
             }
             VStack(spacing: 4) {
                 Text("Invite for \(name)").font(.headline).foregroundStyle(Palette.text)
-                Text("Works once, for 24 hours.").font(.footnote).foregroundStyle(Palette.secondary)
+                Text("Works once, for 7 days.").font(.footnote).foregroundStyle(Palette.secondary)
                 if let joins { Text(joins).font(.footnote).foregroundStyle(Palette.secondary) }
             }
             .frame(maxWidth: .infinity)
@@ -205,7 +157,7 @@ public struct InviteLinkView: View {
                 Label("Share link", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary)
-            CardSection(footer: "They sign in with Google, Apple or GitHub.") {
+            CardSection(footer: "The link asks for a sign-in with Google, Apple or GitHub.") {
                 Button {
                     UIPasteboard.general.string = invite.link
                     copied = true
