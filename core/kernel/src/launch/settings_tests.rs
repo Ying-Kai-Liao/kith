@@ -20,6 +20,8 @@ struct Tree {
     /// The program the auto-mode hooks name (None: the script bin/kith-permit).
     permit_bin: Option<&'static str>,
     threads_bin: Option<&'static str>,
+    /// What `KITH_RUN_OUTBOX` says (None: unset).
+    run_outbox: Option<String>,
 }
 
 impl Tree {
@@ -42,6 +44,7 @@ impl Tree {
             cost_bin: None,
             permit_bin: Some("/usr/local/bin/kith"),
             threads_bin: None,
+            run_outbox: None,
         };
         t.put(
             "kith/agents/echo/role/agent.md",
@@ -169,7 +172,11 @@ impl Tree {
         let home = self.root.join("home");
         let folders = settings::Folders::new(&p, &src_pkg, "echo", member);
         settings::prepare_folders(&p, &folders, member).unwrap();
-        let env = |_: &str| None;
+        let env = |k: &str| {
+            (k == "KITH_RUN_OUTBOX")
+                .then(|| self.run_outbox.clone())
+                .flatten()
+        };
         let cwd = self.root.join(cwd).to_string_lossy().into_owned();
         let input = Input {
             agent: "echo",
@@ -1072,4 +1079,65 @@ fn a_claude_run_keeps_its_folders_and_has_no_box() {
         "{:?}",
         out.add_dirs
     );
+}
+
+/// This Mac's folder (`<machine>`) relative to the tree's root.
+fn machine_rel(t: &Tree) -> String {
+    t.paths()
+        .machine
+        .strip_prefix(&t.root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn a_boxed_owner_run_writes_its_own_run_outbox_and_nothing_else_of_the_machine() {
+    let mut t = Tree::new();
+    let m = machine_rel(&t);
+    let run = format!("{m}/outbox/run-1");
+    fs::create_dir_all(t.root.join(&run)).unwrap();
+    t.run_outbox = Some(t.root.join(&run).to_string_lossy().into_owned());
+    let out = t.codex("kith/agents/echo", &[]).unwrap();
+    let ob = real(&t, &run);
+    assert!(out.add_dirs.contains(&ob), "{ob} in {:?}", out.add_dirs);
+    // `~/.kith` as a whole stays read-only and the outbox folder's parent is not writable.
+    let b = out.codex_box.unwrap();
+    assert!(b.read.contains(&real(&t, &m)));
+    assert!(!out.add_dirs.contains(&real(&t, &m)));
+    assert!(!out.add_dirs.contains(&real(&t, &format!("{m}/outbox"))));
+}
+
+#[test]
+fn a_boxed_owner_run_never_gets_an_outbox_that_is_not_a_run_folder_of_the_machine() {
+    for given in [
+        "M/outbox/.taken",
+        "M/outbox",
+        "M/outbox/a/b",
+        "elsewhere/run-1",
+        "M/outbox/missing",
+    ] {
+        let mut t = Tree::new();
+        let given = given.replace('M', &machine_rel(&t));
+        fs::create_dir_all(t.root.join(&given)).unwrap();
+        if given.ends_with("missing") {
+            fs::remove_dir(t.root.join(&given)).unwrap();
+        }
+        t.run_outbox = Some(t.root.join(&given).to_string_lossy().into_owned());
+        let out = t.codex("kith/agents/echo", &[]).unwrap();
+        assert_eq!(out.add_dirs, [real(&t, "kith/agents/echo")], "{given}");
+    }
+}
+
+#[test]
+fn a_run_outbox_that_is_a_symlink_out_of_the_outbox_is_not_added() {
+    let mut t = Tree::new();
+    let m = machine_rel(&t);
+    fs::create_dir_all(t.root.join(&m).join("outbox")).unwrap();
+    fs::create_dir_all(t.root.join("elsewhere/run-1")).unwrap();
+    let link = t.root.join(&m).join("outbox/run-2");
+    std::os::unix::fs::symlink(t.root.join("elsewhere/run-1"), &link).unwrap();
+    t.run_outbox = Some(link.to_string_lossy().into_owned());
+    let out = t.codex("kith/agents/echo", &[]).unwrap();
+    assert_eq!(out.add_dirs, [real(&t, "kith/agents/echo")]);
 }
