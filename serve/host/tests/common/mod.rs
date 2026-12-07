@@ -189,7 +189,8 @@ pub async fn serve_env(home: &Path, env: &[(&str, &str)]) -> (Child, String) {
 /// [`serve_env`] with `extra` arguments after `serve --bind .. --port ..` (`--supervise`).
 #[allow(dead_code)]
 pub async fn serve_with(home: &Path, extra: &[&str], env: &[(&str, &str)]) -> (Child, String) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // Longer than `QUICK_START`, so a slow start fails there, with its phases, and not here.
+    let deadline = Instant::now() + Duration::from_secs(60);
     // The host's log, appended across restarts: a start that is too slow shows where it spent its time.
     let log_path = host_log(home);
     loop {
@@ -257,9 +258,14 @@ fn log_tail(path: &Path) -> String {
 }
 
 /// How long a test host may spend in its own start-up (from `serve` to listening, less the wait for the host lock). A
-/// healthy one takes about a second even on a busy CI runner; a start that does more (a hash of the whole debug binary, a
-/// wait on the core) is a bug, and it fails here with the phases instead of as a flaky "host didn't start" under load.
-const QUICK_START: Duration = Duration::from_secs(10);
+/// healthy one takes about a second; a start that does more (a hash of the whole debug binary, a wait on the core) is a
+/// bug, and it fails here with the phases instead of as a flaky "host didn't start" under load.
+///
+/// 30 s, not 10: on a saturated CI runner (the same run's other tests took 5 times their usual time) hosts took 10.2 and
+/// 10.4 s, the whole excess between the "start-up" line and the identity's creation, which is only the store's open (SQLite
+/// fsyncs on a busy disk), the token file and the identity file. Those are disk waits, not a regression of the host, so the
+/// budget leaves room for them and still fails a start that waits on something else.
+const QUICK_START: Duration = Duration::from_secs(30);
 
 /// The host's own start-up time, from its last `start-up` and `kith-serve listening` lines, is under [`QUICK_START`]. A
 /// host that logged no such line fails too (the guard must not turn itself off), unless `RUST_LOG` chose what it logs.
