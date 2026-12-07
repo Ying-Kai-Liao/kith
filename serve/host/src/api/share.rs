@@ -15,7 +15,7 @@ use crate::store::{Invite, now_ms};
 use anyhow::{Context, Result, anyhow, bail};
 use kith_wire::cloud::{CreateInvite, path};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A bound invite lasts this long (the cloud's cap for one).
@@ -149,15 +149,29 @@ async fn send_card(
     send_event(hub, &rec.contact_id, &text, msg_id, system).await
 }
 
-/// Makes an invite bound to `user` under the contact's `base` and posts it to the cloud. The token is kept on this Mac
-/// (bound invites only) for the card, and never logged.
-async fn make_bound_invite(
+/// A bound invite made under the lock whose cloud post is still to come. Until it is posted, no other share reuses it.
+static UNPOSTED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+fn unposted() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    UNPOSTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An invite the card carries, and the cloud's copy still to post (None: it is already there).
+struct Reserved {
+    invite: CardInvite,
+    post: Option<CreateInvite>,
+}
+
+/// Makes an invite bound to `user` under the contact's `base`, kept here but not posted: the post is slow and waits for
+/// the caller to let go of the auth lock (`post_reserved`). The token is kept on this Mac (bound invites only) for the
+/// card, and never logged.
+async fn reserve_bound_invite(
     hub: &Arc<Hub>,
     person: &str,
     user: &str,
     base: i64,
     levels: &BTreeMap<String, String>,
-) -> Result<CardInvite> {
+) -> Result<Reserved> {
     let token = crypto::b64(&crypto::random::<32>());
     let proof = hex(&crypto::sha256(&[token.as_bytes()]));
     let invite_id = format!("inv_{}", hex(&crypto::random::<12>()));
@@ -186,11 +200,46 @@ async fn make_bound_invite(
         for_user: Some(user.to_owned()),
         made_base: Some(base),
     };
-    if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &body).await {
-        hub.store.delete_invite(&invite_id).ok();
-        return Err(e.context("The Kith cloud didn't take the invite, so nothing was shared"));
+    unposted().insert(invite_id.clone());
+    Ok(Reserved { invite: CardInvite { id: invite_id, token, expires_at: invite.expires_at }, post: Some(body) })
+}
+
+/// Posts a reserved invite to the cloud, with no lock held. A refusal takes the invite back, so a retry makes a new one
+/// and no card ever carries an invite the cloud doesn't have.
+async fn post_reserved(hub: &Arc<Hub>, reserved: &Reserved) -> Result<()> {
+    let Some(body) = &reserved.post else { return Ok(()) };
+    let posted = cloud::post(hub, path::HOST_CREATE_INVITE, body).await;
+    if posted.is_err() {
+        hub.store.delete_invite(&reserved.invite.id).ok();
     }
-    Ok(CardInvite { id: invite_id, token, expires_at: invite.expires_at })
+    unposted().remove(&reserved.invite.id);
+    posted.map(drop).map_err(|e| e.context("The Kith cloud didn't take the invite, so nothing was shared"))
+}
+
+/// Whether the card still tells the truth after the cloud post: the contact is live in the start the share was made
+/// in, the person holds every agent of the card and is not set aside. Read under the lock, so a revoke or a new start
+/// that landed meanwhile means no card goes out (and an invite posted for nothing is revoked).
+async fn still_holds(hub: &Arc<Hub>, rec: &CardRecord, base: i64, reserved: Option<&Reserved>) -> bool {
+    let holds = {
+        let _w = AUTH_WRITES.lock().await;
+        let live = hub
+            .store
+            .contact_of_user(&rec.user_id)
+            .is_some_and(|c| c.live && c.base == base && c.contact_id == rec.contact_id);
+        let (for_user, person_base) = hub.store.person_binding(&rec.person_id);
+        let mut held = live
+            && for_user.as_deref().is_none_or(|u| u == rec.user_id)
+            && person_base.is_none_or(|b| b == base)
+            && !super::invite_proof::suspended_any(hub, &rec.person_id).await;
+        for agent in rec.agents.keys() {
+            held = held && roles::may_use(&rec.person_id, agent).await;
+        }
+        held
+    };
+    if !holds && let Some(r) = reserved.filter(|r| r.post.is_some()) {
+        super::people::revoke_invite(hub, &r.invite.id).await.ok();
+    }
+    holds
 }
 
 /// The open invite bound to `user` in the contact's current start that this Mac still holds the token of, or a new one.
@@ -200,18 +249,21 @@ async fn invite_for(
     user: &str,
     base: i64,
     levels: &BTreeMap<String, String>,
-) -> Result<CardInvite> {
+) -> Result<Reserved> {
     let now = now_ms();
     hub.store.clear_dead_tokens(now).ok();
     if let Some(open) = hub.store.open_bound_invite(person, user, now) {
         let bound = hub.store.invite_bound(&open.invite_id);
+        // One another share has made and not yet posted may still be refused by the cloud: not for this card.
         if bound.made_base == Some(base)
+            && !unposted().contains(&open.invite_id)
             && let Some(token) = bound.token
         {
-            return Ok(CardInvite { id: open.invite_id, token, expires_at: open.expires_at });
+            let invite = CardInvite { id: open.invite_id, token, expires_at: open.expires_at };
+            return Ok(Reserved { invite, post: None });
         }
     }
-    make_bound_invite(hub, person, user, base, levels).await
+    reserve_bound_invite(hub, person, user, base, levels).await
 }
 
 fn user_error(text: String) -> anyhow::Error {
@@ -261,7 +313,7 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
         .await
         .map_err(|e| user_error(format!("This computer couldn't check your contact with the Kith cloud: {e:#}")))?;
     let bin = auth_bin().await?;
-    let _w = AUTH_WRITES.lock().await;
+    let auth_lock = AUTH_WRITES.lock().await;
     // The contact as it stands now: the whole share happens in the start seen here. The base may have moved since the
     // pull wrote the contacts (a background pull takes no lock), so whoever is of an earlier start goes first, so a grant
     // never lands on them (model B7); if it moves again meanwhile the share is refused, not made in another start.
@@ -330,7 +382,7 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     hub.auth_changed();
     // With no live binding the card carries an invite for this account: the person's own open one, else a new one.
     let bound_now = hub.store.membership_of_user(user).is_some_and(|m| m.person_id == person);
-    let invite = if bound_now { None } else { Some(invite_for(hub, &person, user, contact.base, &want).await?) };
+    let reserved = if bound_now { None } else { Some(invite_for(hub, &person, user, contact.base, &want).await?) };
     let card = card_of(request_id);
     let mut rec = CardRecord::load(hub, &card).unwrap_or(CardRecord {
         card: card.clone(),
@@ -341,7 +393,17 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     });
     rec.agents = want;
     rec.save(hub)?;
-    let sent = match send_card(hub, &rec, &msg_id_of(&card, "share"), invite.as_ref(), "Shared ").await {
+    // The cloud is slow or down at times: let go of the auth lock for its post and the card (design 4.3). Access was
+    // decided above; what follows only tells the person, and only while that is still true.
+    drop(auth_lock);
+    if let Some(r) = &reserved {
+        post_reserved(hub, r).await?;
+    }
+    if !still_holds(hub, &rec, contact.base, reserved.as_ref()).await {
+        return Err(user_error("Try again in a moment: this computer is catching up with the Kith cloud.".into()));
+    }
+    let invite = reserved.as_ref().map(|r| &r.invite);
+    let sent = match send_card(hub, &rec, &msg_id_of(&card, "share"), invite, "Shared ").await {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!(
@@ -412,7 +474,7 @@ pub(crate) async fn reopen(hub: &Arc<Hub>, contact_id: &str, from_user: &str, ca
         return Ok(());
     };
     let bin = auth_bin().await?;
-    let _w = AUTH_WRITES.lock().await;
+    let auth_lock = AUTH_WRITES.lock().await;
     for agent in rec.agents.keys() {
         if !roles::may_use(&rec.person_id, agent).await {
             return Ok(());
@@ -433,12 +495,20 @@ pub(crate) async fn reopen(hub: &Arc<Hub>, contact_id: &str, from_user: &str, ca
     if !hub.store.reopen_due(card, REOPEN_EVERY_MS) {
         return Ok(());
     }
-    let invite = if membership.is_some() {
+    let reserved = if membership.is_some() {
         None
     } else {
         Some(invite_for(hub, &rec.person_id, from_user, contact.base, &rec.agents).await?)
     };
-    send_card(hub, &rec, &msg_id_of(card, &format!("reopen.{}", now_ms())), invite.as_ref(), "Shared ").await
+    drop(auth_lock);
+    if let Some(r) = &reserved {
+        post_reserved(hub, r).await?;
+    }
+    if !still_holds(hub, &rec, contact.base, reserved.as_ref()).await {
+        return Ok(());
+    }
+    let invite = reserved.as_ref().map(|r| &r.invite);
+    send_card(hub, &rec, &msg_id_of(card, &format!("reopen.{}", now_ms())), invite, "Shared ").await
 }
 
 /// The owner lifts their own revocation row on a contact (`unrevokePerson {userId}`), for an account that has no person

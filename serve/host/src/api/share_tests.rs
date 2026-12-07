@@ -549,3 +549,68 @@ async fn a_base_that_moves_after_the_forget_refuses_the_share_instead_of_losing_
     assert!(format!("{e:#}").contains("Try again in a moment"), "{e:#}");
     assert!(r.hub.store.people().unwrap().is_empty() && sends(&r) == 0, "nothing was granted or sent");
 }
+
+/// Starts `shareAgent` with the cloud's invite post held; returns the task, once the post has arrived, and the release.
+async fn share_held(
+    r: &Rig,
+    request: &str,
+) -> (tokio::task::JoinHandle<anyhow::Result<Value>>, std::sync::Arc<tokio::sync::Notify>) {
+    let (arrived, release) =
+        (std::sync::Arc::new(tokio::sync::Notify::new()), std::sync::Arc::new(tokio::sync::Notify::new()));
+    *r.fake.stall_invites.lock().unwrap() = Some((arrived.clone(), release.clone()));
+    let (hub, args) = (r.hub.clone(), share_args(request, house_ask()));
+    let task = tokio::spawn(async move { dispatch(&hub, &Caller::Local, "shareAgent", args).await });
+    tokio::time::timeout(std::time::Duration::from_secs(20), arrived.notified()).await.expect("the post arrived");
+    (task, release)
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_auth_write_completes_while_a_shares_cloud_post_is_held() {
+    let (r, _phone) = with_sam().await;
+    let (task, release) = share_held(&r, "req-1").await;
+    // The share has granted and is waiting on the cloud: other auth writes are not stalled behind it.
+    let person = r.hub.store.people().unwrap().remove(0).person_id;
+    let other = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        call(&r, "setPersonAccess", json!({"personId": person, "agents": {"house": "member"}})),
+    )
+    .await
+    .expect("not stalled behind the share's cloud post");
+    other.unwrap();
+    release.notify_one();
+    let out = task.await.unwrap().unwrap();
+    *r.fake.stall_invites.lock().unwrap() = None;
+    assert_eq!(out["sent"], true);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_revoke_between_the_grant_and_the_card_means_no_card_goes_out() {
+    let (r, _phone) = with_sam().await;
+    let (task, release) = share_held(&r, "req-1").await;
+    let person = r.hub.store.people().unwrap().remove(0).person_id;
+    call(&r, "revokePerson", json!({"personId": person})).await.unwrap();
+    release.notify_one();
+    let e = task.await.unwrap().unwrap_err();
+    *r.fake.stall_invites.lock().unwrap() = None;
+    assert!(format!("{e:#}").contains("Try again in a moment"), "{e:#}");
+    assert_eq!(sends(&r), 0, "no card went out");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_retry_after_a_failed_invite_post_completes_the_share_once() {
+    let (r, _phone) = with_sam().await;
+    r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
+    let e = call(&r, "shareAgent", share_args("req-1", house_ask())).await.unwrap_err();
+    assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().is_empty() && sends(&r) == 0, "no half-made invite, no card");
+    r.fake.refuse_invites.store(false, std::sync::atomic::Ordering::Relaxed);
+    let out = share(&r, "req-1", house_ask()).await;
+    assert_eq!(out["sent"], true);
+    let again = share(&r, "req-1", house_ask()).await;
+    assert_eq!(again["card"], out["card"]);
+    assert_eq!(sends(&r), 1);
+    assert_eq!(r.hub.store.invites().unwrap().len(), 1, "one invite");
+}
