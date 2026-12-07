@@ -207,23 +207,32 @@ PY
 }
 
 failed=()
+# Ready = two screenshots in a row are byte-identical and not blank (the status bar is overridden, so a settled screen
+# repeats exactly). That replaces a fixed 5 s sleep per shot; a screen that never settles (a typing indicator) is taken
+# once it is non-blank after 8 polls.
 shoot() { # name args appearance
-  local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
+  local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" prev="$out/.prev.png" attempt waited
   for attempt in 1 2 3; do
-    xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
-    xcrun simctl launch "$udid" "$bundle" $args >/dev/null
-    sleep 5
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
+    sleep 1.5
+    rm -f "$prev"
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
-    for waited in 0 1 2 3 4 5 6 7; do
+    for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
-      if [ -f "$file" ] && ! is_blank "$file"; then return 0; fi
-      sleep 3
+      if [ -f "$file" ] && ! is_blank "$file"; then
+        if [ -f "$prev" ] && cmp -s "$file" "$prev"; then rm -f "$prev"; return 0; fi
+        if [ "$waited" -ge 8 ]; then rm -f "$prev"; return 0; fi
+        cp "$file" "$prev"
+      else
+        rm -f "$prev"
+      fi
+      sleep 1
     done
     echo "blank $name ($appearance), attempt $attempt: relaunching" >&2
   done
-  rm -f "$file"
+  rm -f "$file" "$prev"
   echo "::error::blank shot $name ($appearance) after 3 launches" >&2
   failed+=("$name ($appearance)")
 }
