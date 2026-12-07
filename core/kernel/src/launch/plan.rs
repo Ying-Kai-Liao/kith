@@ -1255,6 +1255,11 @@ pub fn plan_in(
         "KITH_OWNER".to_owned(),
         if p_owner { "1" } else { "0" }.to_owned(),
     );
+    // The box of a codex run (`launch::codex_box`): always written or removed, so a parent run's never reaches this one.
+    match &out.codex_box {
+        Some(b) => env.insert(engines::CodexBox::ENV.to_owned(), b.to_env()),
+        None => env.remove(engines::CodexBox::ENV),
+    };
     // A guest's `project-id` is the stub at bin/project-id, which runs `kith kernel project-id`: it needs the program the launch
     // checked, and the settings open it (and the links to it) to the sandbox's reads.
     if claude

@@ -187,7 +187,7 @@ for l in open(sys.argv[1]):
     if m["method"] == "session/set_mode": print(m["params"]["modeId"])' "$T/acp.log"; }
 codex_run() {   # codex_run KITH_PROGRAM: a one-shot with the fake codex-acp, its kernel as KITH_KERNEL
   rm -f "$T/engine-env" "$T/acp.log"
-  FAKE_ACP_MODES=workspace-write,permission-profile:kith-network FAKE_ACP_LOG=$T/acp.log \
+  FAKE_ACP_MODES=workspace-write,permission-profile:kith-network,permission-profile:kith-box FAKE_ACP_LOG=$T/acp.log \
     KITH_RUN_ONCE_ACP_COMMAND=$T/bin/codex-acp-fake KITH_KERNEL=$(dirname "$(dirname "$1")") KITH_OUTPUT=json \
     "$1" echo -- hi >"$T/out" 2>"$T/err"
 }
@@ -199,10 +199,16 @@ codex_rows() {   # codex_rows LABEL KITH_PROGRAM
   check "${P}codex one-shot, network: open: codex through lib/codex-network with the managed proxy on, in mode permission-profile:kith-network" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'CODEX_CONFIG={\"features\":{\"network_proxy\":true}}' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-network ] && [ \"\$(field is_error)\" = false ]"
   caps 'reads_others: true'
   codex_run "$K"
-  check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
+  if [ "${3:-}" = boxed ]; then
+    # A reader's owner run is boxed (design 2026-12-07-sandboxed-service-steps, A2): the same wrapper with a profile of its own
+    # (role, ~/.kith, kernel, store read-only; secret files unreadable), and only that profile's mode is asked for.
+    check "${P}codex one-shot of a reader without network: boxed: the wrapper with the kith-box profile, no proxy config, in mode permission-profile:kith-box" "grep -qx 'CODEX_PATH=$W' '$T/engine-env' && grep -qx 'KITH_CODEX_PROFILE_NAME=kith-box' '$T/engine-env' && grep -q '^KITH_CODEX_PROFILE=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = permission-profile:kith-box ] && [ \"\$(field is_error)\" = false ]"
+  else
+    check "${P}codex one-shot of a reader without network: open: workspace-write, no CODEX_PATH, no proxy config" "[ -s '$T/engine-env' ] && ! grep -q '^CODEX_PATH=' '$T/engine-env' && ! grep -q '^CODEX_CONFIG=' '$T/engine-env' && [ \"\$(set_mode)\" = workspace-write ] && [ \"\$(field is_error)\" = false ]"
+  fi
   rm -f "$A/capabilities.yaml"
 }
-codex_rows "launch-exec on: " "$KITH"
+codex_rows "launch-exec on: " "$KITH" boxed
 codex_rows "launch-exec off: " "$OFFKITH"
 
 # The wrapper's profile must give network through codex's managed proxy and open no Unix socket: plain network.enabled is

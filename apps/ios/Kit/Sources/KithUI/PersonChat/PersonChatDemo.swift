@@ -10,6 +10,14 @@ extension DemoScreens {
 }
 
 extension DemoScreens {
+    /// The `people-share-*` shots, and the agent page's `share-sheet` and `share-link`, which list the people added.
+    public static var isPeopleShare: Bool { name?.hasPrefix("people-share-") == true || name == "share-sheet" || name == "share-link" }
+    public static let peopleShareContactId = "ben"
+    /// The two shots seen from the other account: Kai's chat with the share card to open, and the stopped one.
+    static var peopleShareReceiver: Bool { name == "people-share-receiver" || name == "people-share-stopped" }
+}
+
+extension DemoScreens {
     public static var isPeopleAdded: Bool { name == "people-added-line" || name == "people-added-chat" || name == "people-added-banner" }
     public static let peopleAddedContactId = "ben"
 }
@@ -112,6 +120,67 @@ extension DemoScreens {
                                  PersonChatAgentChoice(agent: "designer", name: "designer")]
             store.seedDemoAgents(["architect": "ask", "coder": "work"], in: id)
         }
+        return store
+    }
+}
+
+extension DemoScreens {
+    /// The `people-share-*` demos: Kai's chat with Ben (the share sheet, the card he sent, Ben's opening of it, the card waiting for a
+    /// sleeping Mac), or Ben's side of it (the card Kai sent, then stopped). No host, no cloud.
+    @MainActor
+    public static func peopleShareStore() -> PersonChatStore {
+        let receiver = peopleShareReceiver
+        let id = peopleShareContactId
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func contact(_ id: String, _ name: String, email: String? = nil) -> Contact {
+            Contact(contactId: id, other: ContactPerson(userId: id, name: name, email: email), role: receiver ? .invitee : .inviter, epoch: 1, base: 0, live: true)
+        }
+        var contacts = receiver ? [contact(id, "Kai")]
+            : [contact(id, "Ben", email: "ben.r@icloud.com"), contact("jasmine", "Jasmine"), contact("maya", "Maya")]
+        if name == "people-share-removed" {
+            // Kai removed Ben: the sheet says so and offers Add back.
+            contacts[0].live = false
+            contacts[0].endedBy = .me
+            contacts[0].mayUndo = true
+            contacts[0].endedAt = now - 60_000
+        }
+        let designer = HostContract.ShareEventAgent(agent: "designer", name: "Designer", level: .ask, line: "Layouts, colours and type")
+        var state = PersonChatState()
+        state.lastEpoch = 1
+        state.lastLive = true
+        state.readThrough = now
+        switch name {
+        case "people-share-owner", "people-share-opened":
+            state.items = [
+                PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: now - 600_000, epoch: 1),
+                PersonChatItem(id: ShareCard.itemId("sc_demo"), contactId: id, kind: .shareCard, at: now - 300_000, epoch: 1,
+                               share: ShareCard(card: "sc_demo", ownerSide: true, agents: [designer])),
+            ]
+            if name == "people-share-opened" { state.items[1].share?.openedAt = now - 120_000 }
+        case "people-share-receiver", "people-share-stopped":
+            var card = ShareCard(card: "sc_demo", ownerSide: false, agents: [designer], computerId: "demo", inviteId: "inv_demo", token: "demo_token_1234")
+            if name == "people-share-stopped" { card.stoppedAgents = ["designer"] }
+            state.items = [
+                PersonChatItem(id: "m0", contactId: id, kind: .contactAdded, text: "scan", at: now - 600_000, epoch: 1),
+                PersonChatItem(id: ShareCard.itemId("sc_demo"), contactId: id, kind: .shareCard, at: now - 300_000, epoch: 1, share: card),
+            ]
+        case "people-share-outbox", "people-share-outbox-removed":
+            state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: now - 600_000, epoch: 1)]
+            state.outbox = [ShareOutboxRow(requestId: "demo", contactId: id, userId: id, agents: [.init(agent: "designer", name: "Designer", level: .ask)],
+                                           at: now - 5_000, refusal: name == "people-share-outbox-removed" ? "removed" : nil)]
+        default:
+            // The person page reads "Added 6 Dec"; the other shots just added Ben.
+            let added = name == "people-share-person" ? Int64(1_796_551_200_000) : now - 5_000
+            state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: added, epoch: 1)]
+        }
+        var snapshot = PersonChatSnapshot()
+        snapshot.contacts[id] = state
+        let store = PersonChatStore(cloud: DemoCloud(contacts: contacts), sealer: DemoSealer(), disk: DemoDisk(snapshot: snapshot))
+        store.seedDemo(contacts: contacts)
+        store.shareable = [PersonChatAgentChoice(agent: "designer", name: "Designer", line: "Layouts, colours and type"),
+                           PersonChatAgentChoice(agent: "video", name: "Video", line: "Cuts reels from clips"),
+                           PersonChatAgentChoice(agent: "coder", name: "Coder", line: "Fixes code in your repos"),
+                           PersonChatAgentChoice(agent: "product-lead", name: "Product lead", line: "Plans and backlog")]
         return store
     }
 }
