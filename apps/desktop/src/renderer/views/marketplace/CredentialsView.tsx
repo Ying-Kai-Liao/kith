@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, CardForm, CardSection, IconButton, Spinner } from '../../components/Controls'
+import { CardForm, CardSection, IconButton, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { ModalHeader, SheetPage, useDismiss } from '../../components/Overlay'
 import { Text } from '../../components/Text'
@@ -7,6 +7,7 @@ import { useStore } from '../../store/context'
 import { errorText, market, type CredentialStatus, type InstalledConnector } from './market-models'
 import { ErrorText, Field, FormSheet, ScreenHeader, filled } from './pieces'
 import { usePlugins } from './plugins'
+import { OnePasswordForm } from './OnePasswordForm'
 import './credentials.css'
 
 export function CredentialsView({ onBack }: { onBack: () => void }) {
@@ -14,9 +15,7 @@ export function CredentialsView({ onBack }: { onBack: () => void }) {
   const store = useStore()
   const plugins = usePlugins(store)
   const [selected, setSelected] = useState<InstalledConnector | null>(null)
-  const [token, setToken] = useState('')
   const [status, setStatus] = useState<CredentialStatus | null>(null)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -31,20 +30,6 @@ export function CredentialsView({ onBack }: { onBack: () => void }) {
       }
     })()
   }, [plugins, store])
-
-  const save = async (value: string) => {
-    const client = store.client
-    if (!client) return
-    setBusy(true)
-    setError(null)
-    try {
-      setStatus(await market.setOnePasswordToken(client, value))
-      setToken('')
-    } catch (e) {
-      setError(errorText(e))
-    }
-    setBusy(false)
-  }
 
   return (
     <SheetPage className="credentials-page">
@@ -65,12 +50,9 @@ export function CredentialsView({ onBack }: { onBack: () => void }) {
         </CardSection>
         <CardSection title="1Password" footer="Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.">
           <span>{status?.onePasswordConnected ? 'Connected' : 'Connect a shared vault'}</span>
-          <CredentialField label="Service account token" value={token} onChange={setToken} placeholder="Paste your token" secret />
-          <div><Button disabled={busy || !token} onClick={() => void save(token)}>Connect</Button></div>
-          {status?.onePasswordConnected ? <div><Button kind="secondary" disabled={busy} onClick={() => void save('')}>Disconnect</Button></div> : null}
+          <OnePasswordForm client={() => store.client} connected={status?.onePasswordConnected === true} onSaved={setStatus} />
           <Text size="footnote" tone="secondary">Use op://vault/item/field in a connector's credential field. Kith retrieves the value when the connector runs.</Text>
         </CardSection>
-        {busy ? <Spinner /> : null}
         {error ? <ErrorText text={error} /> : null}
       </CardForm>
       <FormSheet open={selected !== null} onClose={() => setSelected(null)}>
@@ -118,9 +100,4 @@ export function ConnectorCredentialEditor({ connector }: { connector: InstalledC
       </CardForm>
     </SheetPage>
   )
-}
-
-/** Persistent labels keep a filled credential field identifiable. */
-function CredentialField({ label, ...props }: Parameters<typeof Field>[0] & { label: string }) {
-  return <label className="credential-field"><span>{label}</span><Field {...props} label={label} /></label>
 }
