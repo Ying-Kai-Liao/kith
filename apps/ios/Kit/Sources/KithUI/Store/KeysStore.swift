@@ -74,7 +74,9 @@ public final class KeysStore {
         #if DEBUG
         if DemoScreens.active {
             if !loaded {
-                keys = Self.demoKeys
+                // The empty and error shots show the two states a Mac with no keys can be in.
+                keys = DemoScreens.name == "keys-empty" || DemoScreens.name == "keys-error" ? [] : Self.demoKeys
+                if DemoScreens.name == "keys-error" { error = "It didn't answer." }
                 if ConnectorsDemo.on {
                     ConnectorsDemo.seed(store)
                     available = ConnectorsDemo.available

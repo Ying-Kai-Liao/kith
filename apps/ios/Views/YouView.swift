@@ -23,9 +23,6 @@ struct YouView: View {
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
     @State private var glance = YouSummary()
-    @State private var keys: KeysStore?
-    /// The computer `keys` was built for: another owned computer gets its own store.
-    @State private var keysComputer: ComputerID?
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     /// The call engine the Voice settings keep on this phone (`VoiceSettings.engineKey`, which is not visible here).
     @AppStorage("callEngine") private var voiceEngine = "device"
@@ -170,7 +167,7 @@ struct YouView: View {
         .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
-                KeysAndAccountsView(keys: keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store), hostName: store.hostName)
+                YouKeysSheet(store: store)
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -226,7 +223,8 @@ struct YouView: View {
         guard account.isSignedIn else {
             // A build without accounts can't sign in, so the line counts the Macs instead.
             guard !account.isConfigured else { return "Not signed in" }
-            return deviceCount == 0 ? "No Macs yet" : "\(deviceCount) \(deviceCount == 1 ? "Mac" : "Macs")"
+            let macs = computerCounts.macs
+            return macs == 0 ? "No Macs yet" : "\(macs) \(macs == 1 ? "Mac" : "Macs")"
         }
         var line = account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
         #if DEBUG
@@ -350,19 +348,14 @@ struct YouView: View {
 
     private func load() async {
         #if DEBUG
-        if DemoScreens.active { await glance.demo(); deviceCount = 3; return }
+        if DemoScreens.active { await glance.demo(); return }
         #endif
         if inviteeOnly {
             await glance.loadShared(stores: memberStores)
             return
         }
         guard let store = ownedStore else { return }
-        let keys = keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store)
-        self.keys = keys
-        keysComputer = store.computer.id
-        async let loadedKeys: Void = keys.load()
         await glance.loadOwned(store: store)
-        await loadedKeys
     }
 
     private func loadWidgets() async {
@@ -681,4 +674,17 @@ private struct YouComputerPage<Content: View>: View {
         .background(Palette.background)
         .hidesSystemNavigationBar()
     }
+}
+
+/// One `KeysStore` for as long as the Keys sheet is up: a store built in the sheet's body would restart its load on every render.
+private struct YouKeysSheet: View {
+    let hostName: String
+    @State private var keys: KeysStore
+
+    init(store: BotStore) {
+        hostName = store.hostName
+        _keys = State(initialValue: KeysStore(store: store))
+    }
+
+    var body: some View { KeysAndAccountsView(keys: keys, hostName: hostName) }
 }
