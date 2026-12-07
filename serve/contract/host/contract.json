@@ -59,6 +59,16 @@
       "values": ["normal", "warn", "critical"],
       "unknown": "normal"
     },
+    "HostGateBlock": {
+      "doc": "Why the run gate holds new agent runs: every slot is taken, or memory is short.",
+      "values": ["slots", "memory"],
+      "unknown": "unknown"
+    },
+    "HostState": {
+      "doc": "How strained this computer is, for one quiet status: ok, busy (load, memory pressure or a held gate) or lowDisk (a volume with Kith on it is nearly full; wins over busy). A word this version doesn't know is its own state.",
+      "values": ["ok", "busy", "lowDisk"],
+      "unknown": "unknown"
+    },
     "Device": {
       "doc": "What kind of computer the host runs on (the apps' computer icon). One this version doesn't know is a desktop.",
       "values": ["laptop", "macmini", "macstudio", "imac", "macpro", "desktop", "linux"],
@@ -495,12 +505,16 @@
       "fields": { "pressure": "HostPressure?", "usedBytes": "int?", "totalBytes": "int?", "swapUsedBytes": "int?", "swapTotalBytes": "int?" }
     },
     "HostDisk": {
-      "doc": "One mounted volume of this computer.",
-      "fields": { "mount": "string", "name": "string", "totalBytes": "int", "freeBytes": "int" }
+      "doc": "One mounted volume of this computer. kith lists what of Kith lives on it: \"machine\" (this computer's own state folder) and \"agents\" (the agents folder); absent where nothing is read or nothing of Kith is there.",
+      "fields": { "mount": "string", "name": "string", "totalBytes": "int", "freeBytes": "int", "kith": "[string]?" }
+    },
+    "HostGate": {
+      "doc": "The run gate that admits agent runs, as the host reads it: running and waiting runs, why it holds (null when it does not), its slot limit, and its own memory reading (freePercent a whole percent, swapUsedGb in GB: json, the contract has no number type; each null where unread).",
+      "fields": { "running": "int", "waiting": "int", "blocked": "HostGateBlock?", "maxRunning": "int", "freePercent": "int?", "swapUsedGb": "json?" }
     },
     "HostHealth": {
-      "doc": "This computer's load now: cpu is {percent: number, cores: int} (json: the contract has no number type), null where unread.",
-      "fields": { "at": "int", "cpu": "json?", "memory": "HostMemory", "disks": "[HostDisk]" }
+      "doc": "This computer's load now: cpu is {percent: number, cores: int, load1: number} (json: the contract has no number type; load1 is the 1-minute load average, absent where unread), null where unread. gate, claudeProcesses, state and holding are absent from an older host; treat a missing state as unknown. claudeProcesses counts running processes named claude. holding is true while the gate is blocked with runs waiting.",
+      "fields": { "at": "int", "cpu": "json?", "memory": "HostMemory", "disks": "[HostDisk]", "gate": "HostGate?", "claudeProcesses": "int?", "state": "HostState?", "holding": "bool?" }
     },
     "AgentRule": {
       "doc": "One permission rule of an agent, raw (placeholders such as {{HOME_REAL}} unexpanded). list is allow, ask or deny; source is role/settings.json or allowed.json; id and kind come only from allowed.json entries.",
