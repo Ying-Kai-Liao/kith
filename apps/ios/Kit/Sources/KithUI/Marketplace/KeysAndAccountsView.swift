@@ -106,15 +106,16 @@ public struct KeysAndAccountsView: View {
                 } context: {
                     PageContextLine(hostName)
                 }
-                if let error = keys.error { PageErrorLine("Couldn't reach \(hostName): \(error)" + (keys.loaded && !keys.keys.isEmpty ? " This list may be old." : "")) }
+                // With no older list to show, the Try again block below says it once.
+                if let error = keys.error, !(keys.loaded && keys.keys.isEmpty) { PageErrorLine("Couldn't reach \(hostName): \(error)" + (keys.loaded && !keys.keys.isEmpty ? " This list may be old." : "")) }
                 if !keys.loaded {
                     PageSection("Services") { PageSkeleton(rows: 3) }
                 } else if keys.error != nil, keys.keys.isEmpty {
                     // The read failed and there is no older list to show: say so and offer the retry.
                     PageSection("Services") {
-                        PageEmptyLine("Keys couldn't be read.")
+                        PageEmptyLine("Couldn't read keys on \(hostName).")
                         Button { Task { await keys.load() } } label: {
-                            Text(keys.loading ? "Retrying" : "Retry").font(.body.weight(.medium)).foregroundStyle(Palette.text)
+                            Text(keys.loading ? "Trying again" : "Try again").font(.body.weight(.medium)).foregroundStyle(Palette.text)
                                 .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
                         }
                         .buttonStyle(PageRowPressStyle())
@@ -134,7 +135,7 @@ public struct KeysAndAccountsView: View {
                     }
                     PageSection("Services", accessory: { if keyRowCount > 0 { PageSectionCount(text: "\(keyRowCount)") } }) {
                         if keyRowCount == 0 {
-                            PageEmptyLine("No keys yet.")
+                            PageEmptyLine("No keys yet. An agent asks you when it needs one.")
                         } else {
                             PageGrid {
                                 // A signed-out connector first: it is the one that needs you.

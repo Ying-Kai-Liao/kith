@@ -223,7 +223,11 @@ struct YouView: View {
 
     /// "Signed in with Apple · 3 devices"; one device says no count.
     private var signedInLine: String {
-        guard account.isSignedIn else { return "Not signed in" }
+        guard account.isSignedIn else {
+            // A build without accounts can't sign in, so the line counts the Macs instead.
+            guard !account.isConfigured else { return "Not signed in" }
+            return deviceCount == 0 ? "No Macs yet" : "\(deviceCount) \(deviceCount == 1 ? "Mac" : "Macs")"
+        }
         var line = account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
         #if DEBUG
         if DemoScreens.active { line = "Signed in with Apple" }
