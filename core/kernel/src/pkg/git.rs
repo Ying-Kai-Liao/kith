@@ -85,7 +85,7 @@ pub fn git(home: &Path, args: &[&str]) -> R<Ran> {
 }
 
 /// `owned(home)`: the agent has a history of its own: it lives in the agents folder and is inside a git repo.
-fn owned(ctx: &Ctx, home: &Path) -> R<bool> {
+pub(super) fn owned(ctx: &Ctx, home: &Path) -> R<bool> {
     let inside = home.parent() == Some(ctx.agents.as_path())
         || (name_of(home) == "role"
             && home.parent().and_then(Path::parent) == Some(ctx.agents.as_path()));
