@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = '0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1'
+export const CONTRACT_SHA256 = '3278fdebfa671c99b6c687f5a71c1aea01f87c2330e1d2efa0013367bc8ead01'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1261,6 +1261,13 @@ export interface ListedPerson {
   contact?: PersonContact | null
 }
 
+/** One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it. */
+export interface PersonLimit {
+  budget: unknown
+  spent: unknown
+  month?: string | null
+}
+
 /** The invited people on this computer. */
 export interface ListedPeople {
   people: ListedPerson[]
@@ -1793,6 +1800,17 @@ export interface ShareAgentParams {
 /** What `people` takes. */
 export type PeopleParams = Record<string, never>
 
+/** What `setPersonLimit` takes. */
+export interface SetPersonLimitParams {
+  personId: string
+  budget: unknown
+}
+
+/** What `personLimit` takes. */
+export interface PersonLimitParams {
+  personId: string
+}
+
 export interface Types {
   Empty: Empty
   SendFrom: SendFrom
@@ -1921,6 +1939,7 @@ export interface Types {
   PersonContact: PersonContact
   PersonDevice: PersonDevice
   ListedPerson: ListedPerson
+  PersonLimit: PersonLimit
   ListedPeople: ListedPeople
   HelloParams: HelloParams
   KithInfoParams: KithInfoParams
@@ -2010,6 +2029,8 @@ export interface Types {
   PersonChatReadParams: PersonChatReadParams
   ShareAgentParams: ShareAgentParams
   PeopleParams: PeopleParams
+  SetPersonLimitParams: SetPersonLimitParams
+  PersonLimitParams: PersonLimitParams
 }
 export type TypeName = keyof Types
 
@@ -2122,6 +2143,8 @@ export const METHODS = {
   personChatRead: { who: ['owner'], params: 'PersonChatReadParams', result: 'PersonChatReadThrough' },
   shareAgent: { who: ['owner'], params: 'ShareAgentParams', result: 'ShareAgentResult' },
   people: { who: ['owner'], params: 'PeopleParams', result: 'ListedPeople' },
+  setPersonLimit: { who: ['owner'], params: 'SetPersonLimitParams', result: 'PersonLimit' },
+  personLimit: { who: ['owner'], params: 'PersonLimitParams', result: 'PersonLimit' },
 } as const
 export type MethodName = keyof typeof METHODS
 
@@ -2215,6 +2238,8 @@ export interface Params {
   personChatRead: PersonChatReadParams
   shareAgent: ShareAgentParams
   people: PeopleParams
+  setPersonLimit: SetPersonLimitParams
+  personLimit: PersonLimitParams
 }
 
 /** What each method answers with. */
@@ -2307,10 +2332,12 @@ export interface Results {
   personChatRead: PersonChatReadThrough
   shareAgent: ShareAgentResult
   people: ListedPeople
+  setPersonLimit: PersonLimit
+  personLimit: PersonLimit
 }
 
 /** What the owner alone (a method no one else may call; the owner may call every method) may call. */
-export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people'] as const satisfies readonly MethodName[]
+export const OWNER_METHODS = ['makeTopic', 'renameTopic', 'unfoldTopic', 'createInvite', 'addRoomPerson', 'removeRoomPerson', 'roomPeople', 'hostHealth', 'agentRules', 'roomAgentGroups', 'roomGrants', 'feed', 'likePost', 'hidePost', 'stories', 'feedAsks', 'feedRoute', 'workItems', 'projectPage', 'topicEntries', 'personChats', 'personChatHistory', 'personChatSend', 'personChatAgents', 'personChatAgentLevel', 'personChatAgentRemove', 'personChatRead', 'shareAgent', 'people', 'setPersonLimit', 'personLimit'] as const satisfies readonly MethodName[]
 
 /** What an invited person may call. */
 export const MEMBER_METHODS = ['hello', 'kithInfo', 'startChat', 'send', 'thread', 'history', 'newSession', 'unsend', 'markRead', 'stop', 'upload', 'readUpload', 'react', 'respondPermission', 'editHandoff', 'keepConversation', 'projects', 'threadProjects', 'setThreadProjects', 'linkCode', 'scheduleMessages', 'callAccept', 'callDecline', 'callGreet', 'logCall', 'startCall', 'endCall', 'createBotInvite', 'revokeBotInvite', 'revokeBot', 'myBots', 'setBotLimits', 'resolveCitation', 'myRooms', 'leaveRoom', 'addRoomAgent', 'removeRoomAgent', 'proposeRoomInvite', 'memberFeed', 'memberWork', 'agentCard', 'myUsage'] as const satisfies readonly MethodName[]
@@ -2496,6 +2523,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonContact: { fields: { userId: 'string', contactId: 'string', live: 'bool', epoch: 'int', pgen: 'int', paused: 'bool', removed: 'bool' } },
     PersonDevice: { fields: { key: 'string', name: 'string', platform: 'string', lastSeenAt: 'int?', connected: 'bool' } },
     ListedPerson: { fields: { personId: 'string', name: 'string', agents: '{string}', everyoneAgents: '{string}', projects: '[string]', joined: 'bool', userId: 'string?', membershipId: 'string?', openInvites: 'int', devices: '[PersonDevice]', createdAt: 'int?', autoBots: 'bool', revoked: 'bool', undoNote: 'string?', contact: 'PersonContact?' }, mayOmit: ['contact'] },
+    PersonLimit: { fields: { budget: 'json', spent: 'json', month: 'string?' }, mayOmit: ['month'] },
     ListedPeople: { fields: { people: '[ListedPerson]' } },
     HelloParams: { fields: {} },
     KithInfoParams: { fields: { botId: 'string', refresh: 'bool?' } },
@@ -2585,6 +2613,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     PersonChatReadParams: { fields: { contactId: 'string', through: 'int' } },
     ShareAgentParams: { fields: { userId: 'string', agents: '[ShareAgentItem]', requestId: 'string' } },
     PeopleParams: { fields: {} },
+    SetPersonLimitParams: { fields: { personId: 'string', budget: 'json' } },
+    PersonLimitParams: { fields: { personId: 'string' } },
   },
 }
 

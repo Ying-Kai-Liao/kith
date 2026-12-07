@@ -627,6 +627,35 @@ fn run_code(mut cmd: Command, input: Option<String>, limit: Wait) -> Option<(i32
     Some((status.code()?, reader.join().ok()?))
 }
 
+/// `person ID --json`: one person's cost this calendar month over all their agents, their bots' and old ids included,
+/// against their cap together. `None` when `kith-auth person-cap` does not answer.
+pub fn person_json(c: &Connection, p: &Paths, now: &Now, person: &str) -> R<Option<String>> {
+    let Some(cap) = kith_auth(p, &["person-cap", person, "--json"]) else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = cap
+        .get("ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b.as_str().map(str::to_owned))
+        .collect();
+    let spent: Option<f64> = if ids.is_empty() {
+        None
+    } else {
+        let marks = vec!["?"; ids.len()].join(",");
+        let sql = format!("select sum(cost) from hq_req where ts >= ? and person in ({marks})");
+        let args = std::iter::once(Now::utc_text(now.month_start())).chain(ids);
+        c.query_row(&sql, params_from_iter(args), |r| r.get(0))?
+    };
+    let out = json!({
+        "month": period_label(now, "month"), "cap": cap.get("cap").cloned().unwrap_or(Value::Null),
+        "off": cap.get("off").cloned().unwrap_or(Value::Bool(false)),
+        "spent": Py::or_zero(spent).round(4).value(),
+    });
+    Ok(Some(format!("{}\n", crate::secrets::pyjson::dumps(&out))))
+}
+
 /// `bots --json`: the Mac owner's bots this calendar month, all agents, against their cap together. `None` when
 /// `kith-auth bots-cap` does not answer (Python lets that raise).
 pub fn bots_json(c: &Connection, p: &Paths, now: &Now) -> R<Option<String>> {

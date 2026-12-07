@@ -113,6 +113,11 @@ async fn a_share_to_a_contact_grants_each_agent_at_its_level_and_sends_one_card_
     let person = out["personId"].as_str().unwrap();
     assert!(person.starts_with("guest-"), "{person}");
     assert!(r.allowed(person, "house") && r.allowed(person, "money"));
+    // A person a share makes has one finite monthly limit over all their agents, and no per-agent budget.
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", person, "--json"])).unwrap();
+    assert_eq!((cap["cap"].as_f64(), cap["off"].as_bool()), (Some(20.0), Some(false)));
+    let house: Value = serde_json::from_str(&r.auth(&["resolve", "house", "--person", person])).unwrap();
+    assert_eq!(house["budget"].as_str(), Some(""));
     let row = r.hub.store.person(person).unwrap();
     assert_eq!(row.agents.get("house").map(String::as_str), Some("guest"));
     assert_eq!(row.agents.get("money").map(String::as_str), Some("member"));

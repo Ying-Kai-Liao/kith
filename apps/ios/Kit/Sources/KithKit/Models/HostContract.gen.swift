@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1"
+    public static let sha256 = "3278fdebfa671c99b6c687f5a71c1aea01f87c2330e1d2efa0013367bc8ead01"
 }
 
 extension HostContract {
@@ -2467,6 +2467,19 @@ extension HostContract {
         }
     }
 
+    /// One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.
+    public struct PersonLimit: Codable, Hashable, Sendable {
+        public var budget: JSONValue
+        public var spent: JSONValue
+        public var month: String?
+
+        public init(budget: JSONValue, spent: JSONValue, month: String? = nil) {
+            self.budget = budget
+            self.spent = spent
+            self.month = month
+        }
+    }
+
     /// The invited people on this computer.
     public struct ListedPeople: Codable, Hashable, Sendable {
         public var people: [ListedPerson]
@@ -3456,6 +3469,26 @@ extension HostContract {
         }
     }
 
+    /// What `setPersonLimit` takes.
+    public struct SetPersonLimitParams: Codable, Hashable, Sendable {
+        public var personId: String
+        public var budget: JSONValue
+
+        public init(personId: String, budget: JSONValue) {
+            self.personId = personId
+            self.budget = budget
+        }
+    }
+
+    /// What `personLimit` takes.
+    public struct PersonLimitParams: Codable, Hashable, Sendable {
+        public var personId: String
+
+        public init(personId: String) {
+            self.personId = personId
+        }
+    }
+
     /// Each method's name, as called.
     public enum Method: String, CaseIterable, Sendable {
         case hello
@@ -3546,10 +3579,12 @@ extension HostContract {
         case personChatRead
         case shareAgent
         case people
+        case setPersonLimit
+        case personLimit
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit]
 
     /// What an invited person may call.
     public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage]
@@ -3697,6 +3732,7 @@ extension HostContract {
         case "PersonContact": _ = try d.decode(PersonContact.self, from: data)
         case "PersonDevice": _ = try d.decode(PersonDevice.self, from: data)
         case "ListedPerson": _ = try d.decode(ListedPerson.self, from: data)
+        case "PersonLimit": _ = try d.decode(PersonLimit.self, from: data)
         case "ListedPeople": _ = try d.decode(ListedPeople.self, from: data)
         case "HelloParams": _ = try d.decode(HelloParams.self, from: data)
         case "KithInfoParams": _ = try d.decode(KithInfoParams.self, from: data)
@@ -3786,6 +3822,8 @@ extension HostContract {
         case "PersonChatReadParams": _ = try d.decode(PersonChatReadParams.self, from: data)
         case "ShareAgentParams": _ = try d.decode(ShareAgentParams.self, from: data)
         case "PeopleParams": _ = try d.decode(PeopleParams.self, from: data)
+        case "SetPersonLimitParams": _ = try d.decode(SetPersonLimitParams.self, from: data)
+        case "PersonLimitParams": _ = try d.decode(PersonLimitParams.self, from: data)
         default: return false
         }
         return true

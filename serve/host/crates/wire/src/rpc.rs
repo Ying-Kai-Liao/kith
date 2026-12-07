@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1";
+pub const CONTRACT_SHA256: &str = "3278fdebfa671c99b6c687f5a71c1aea01f87c2330e1d2efa0013367bc8ead01";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2219,6 +2219,16 @@ pub struct ListedPerson {
     pub contact: Option<PersonContact>,
 }
 
+/// One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonLimit {
+    pub budget: serde_json::Value,
+    pub spent: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<String>,
+}
+
 /// The invited people on this computer.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2992,6 +3002,21 @@ pub struct ShareAgentParams {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct PeopleParams {}
 
+/// What `setPersonLimit` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPersonLimitParams {
+    pub person_id: String,
+    pub budget: serde_json::Value,
+}
+
+/// What `personLimit` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonLimitParams {
+    pub person_id: String,
+}
+
 /// Each method's name, as called.
 pub mod method {
     /// The connection handshake; answered to a member or a bot without paths, addresses, backends or screen state, with the agents they hold.
@@ -3170,10 +3195,14 @@ pub mod method {
     pub const SHARE_AGENT: &str = "shareAgent";
     /// The invited people on this computer with what each holds, their devices and, since person chats, where their chat contact stands (`contact`: live, epoch, pgen, paused, removed). revokePerson takes a mode, `pause` (the default: the agents are cut, the chat stays) or `remove` (the contact ends too); unrevokePerson resumes a paused person or undoes a removal, whichever `contact` says.
     pub const PEOPLE: &str = "people";
+    /// Sets one person's monthly limit over all their agents: `budget` dollars a month (a number above 0), or null for no limit, which only the owner chooses and no share or invite fills in again. Answers personLimit. Owner only, and not a field of setPersonAccess (that changes grants and sends the share cards): it is on no member, bot or unproven list.
+    pub const SET_PERSON_LIMIT: &str = "setPersonLimit";
+    /// One person's monthly limit over all their agents and what they have spent this month. Owner only.
+    pub const PERSON_LIMIT: &str = "personLimit";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT];
 
 /// What an invited person may call.
 pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE];
@@ -3347,6 +3376,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonContact", fields: &[("userId", "string"), ("contactId", "string"), ("live", "bool"), ("epoch", "int"), ("pgen", "int"), ("paused", "bool"), ("removed", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonDevice", fields: &[("key", "string"), ("name", "string"), ("platform", "string"), ("lastSeenAt", "int?"), ("connected", "bool")], may_omit: &[] },
         crate::check::TypeSchema { name: "ListedPerson", fields: &[("personId", "string"), ("name", "string"), ("agents", "{string}"), ("everyoneAgents", "{string}"), ("projects", "[string]"), ("joined", "bool"), ("userId", "string?"), ("membershipId", "string?"), ("openInvites", "int"), ("devices", "[PersonDevice]"), ("createdAt", "int?"), ("autoBots", "bool"), ("revoked", "bool"), ("undoNote", "string?"), ("contact", "PersonContact?")], may_omit: &["contact"] },
+        crate::check::TypeSchema { name: "PersonLimit", fields: &[("budget", "json"), ("spent", "json"), ("month", "string?")], may_omit: &["month"] },
         crate::check::TypeSchema { name: "ListedPeople", fields: &[("people", "[ListedPerson]")], may_omit: &[] },
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
@@ -3436,6 +3466,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PersonChatReadParams", fields: &[("contactId", "string"), ("through", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "ShareAgentParams", fields: &[("userId", "string"), ("agents", "[ShareAgentItem]"), ("requestId", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PeopleParams", fields: &[], may_omit: &[] },
+        crate::check::TypeSchema { name: "SetPersonLimitParams", fields: &[("personId", "string"), ("budget", "json")], may_omit: &[] },
+        crate::check::TypeSchema { name: "PersonLimitParams", fields: &[("personId", "string")], may_omit: &[] },
     ],
     unions: &[
     ],
@@ -3528,6 +3560,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "personChatRead", who: &["owner"], params: "PersonChatReadParams", result: "PersonChatReadThrough" },
         crate::check::MethodSchema { name: "shareAgent", who: &["owner"], params: "ShareAgentParams", result: "ShareAgentResult" },
         crate::check::MethodSchema { name: "people", who: &["owner"], params: "PeopleParams", result: "ListedPeople" },
+        crate::check::MethodSchema { name: "setPersonLimit", who: &["owner"], params: "SetPersonLimitParams", result: "PersonLimit" },
+        crate::check::MethodSchema { name: "personLimit", who: &["owner"], params: "PersonLimitParams", result: "PersonLimit" },
     ],
     imports: &[("blocks", &crate::blocks::SCHEMA)],
 };
@@ -3662,6 +3696,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PersonContact" => serde_json::from_value::<PersonContact>(value).map(drop),
         "PersonDevice" => serde_json::from_value::<PersonDevice>(value).map(drop),
         "ListedPerson" => serde_json::from_value::<ListedPerson>(value).map(drop),
+        "PersonLimit" => serde_json::from_value::<PersonLimit>(value).map(drop),
         "ListedPeople" => serde_json::from_value::<ListedPeople>(value).map(drop),
         "HelloParams" => serde_json::from_value::<HelloParams>(value).map(drop),
         "KithInfoParams" => serde_json::from_value::<KithInfoParams>(value).map(drop),
@@ -3751,6 +3786,8 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PersonChatReadParams" => serde_json::from_value::<PersonChatReadParams>(value).map(drop),
         "ShareAgentParams" => serde_json::from_value::<ShareAgentParams>(value).map(drop),
         "PeopleParams" => serde_json::from_value::<PeopleParams>(value).map(drop),
+        "SetPersonLimitParams" => serde_json::from_value::<SetPersonLimitParams>(value).map(drop),
+        "PersonLimitParams" => serde_json::from_value::<PersonLimitParams>(value).map(drop),
         _ => return None,
     })
 }
