@@ -41,7 +41,7 @@ public enum SharedStore {
         }
 
         private static let names = ["computers", "bots", "usage", "lastComputerId", "composerDrafts", "computerOrder",
-                                    "pendingShares", "lastShareTarget", "personNames"]
+                                    "pendingShares", "lastShareTarget", "personNames", "myCode"]
         private func key(_ name: String) -> String { accountID == nil ? name : "account.\(id).\(name)" }
         public static func digest(_ value: String) -> String {
             SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -93,6 +93,12 @@ public enum SharedStore {
         public var personNames: [String: String] {
             get { read([String: String].self, "personNames") ?? [:] }
             nonmutating set { write(newValue.isEmpty ? nil : newValue, "personNames") }
+        }
+
+        /// This account's contact code and link, kept so the QR draws before the cloud answers. Not a secret; erased with the account.
+        public var myCode: MyCode? {
+            get { read(MyCode.self, "myCode") }
+            nonmutating set { write(newValue, "myCode") }
         }
 
         /// The most recently active computer; the Usage widget shows only this one.
