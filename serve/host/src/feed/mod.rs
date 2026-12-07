@@ -147,9 +147,15 @@ pub fn point_at_reply(hub: &Hub, chat: &str, thread: Option<&str>, since: i64, e
 
 /// A scheduled run's message landed in `chat` (the run outbox, `entry`, made at `at`): what `agent` posted from a
 /// detached run in the half hour before points at it. A run that posts after its message stays as it is.
+#[cfg(test)]
 pub fn point_detached(hub: &Hub, chat: &str, agent: &str, at: i64, entry: &str) {
+    point_detached_in(hub, chat, None, agent, at, entry);
+}
+
+/// [`point_detached`] for a reply that landed in a thread of the chat (a fired follow-up's).
+pub fn point_detached_in(hub: &Hub, chat: &str, thread: Option<&str>, agent: &str, at: i64, entry: &str) {
     let ids = hub.post_fills.take_detached(chat, agent, at - DETACHED_WINDOW_MS);
-    point(hub, chat, None, ids, Some(entry));
+    point(hub, chat, thread, ids, Some(entry));
 }
 
 const DETACHED_WINDOW_MS: i64 = 30 * 60 * 1000;
