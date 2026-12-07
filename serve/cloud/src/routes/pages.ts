@@ -21,12 +21,23 @@ return s.decrypt({name:"AES-GCM",iv:b(p.nonce),additionalData:e.encode(c+"/"+i)}
 }).then(function(x){return JSON.parse(new TextDecoder().decode(x));});
 }`;
 
+/** The footer line, from the invite's own sealed expiresAt (ms epoch) and never a number of our own: the host sets the
+ *  lifetime per kind of invite. Same wording rule as the Mac's InviteSheet inviteLife. No usable expiry: no duration. */
+export const LIFE_SRC = `function life(x,now){
+var tail=" Keep it to yourself until you have used it.";
+if(typeof x!=="number"||!isFinite(x)||x<=now)return "The link works once and for one person."+tail;
+var h=Math.max(1,Math.round((x-now)/3600000));
+var span=h>=48?Math.round(h/24)+" days":h+(h===1?" hour":" hours");
+return "The link works once, for "+span+", and for one person."+tail;
+}`;
+
 /** Static, so one CSP hash covers it; the ids and store URL reach it as data attributes, never interpolated into code.
  *  It never leaves the page by itself: kith:// opens only from the "Open in Kith" tap, because Safari shows an error
  *  for it when the app is not installed. The token stays in the fragment: no request, cookie or log has it. The one
  *  request it makes (the preview) carries the two ids only; the owner's words reach the page by textContent alone. */
 export const INVITE_SCRIPT = `(function(){
 ${DECRYPT_SRC}
+${LIFE_SRC}
 var d=document.body.dataset;
 var $=function(id){return document.getElementById(id);};
 var t=new URLSearchParams(location.hash.slice(1)).get("t");
@@ -68,7 +79,7 @@ $("intro").hidden=true;
 $("items").appendChild(list);
 $("trust").textContent="Your chats with these agents are kept on "+owner+"'s Mac. Only join if you know "+owner+".";
 $("trust").hidden=false;
-$("fine").hidden=true;
+$("fine").textContent=life(v.expiresAt,Date.now());
 };
 fetch("/v1/invites/"+encodeURIComponent(d.c)+"/"+encodeURIComponent(d.i)+"/preview",{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"}).then(function(r){
 if(r.status===404){stop("bad");return null;}
@@ -156,7 +167,7 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
 <p id="bad" hidden>This invite link is incomplete. Ask for a new one.</p>
 <p id="gone" hidden></p>
 <noscript><p>Open this link in a browser with JavaScript on.</p></noscript>
-<p id="fine" class="fine">The link works for 24 hours and for one person. Keep it to yourself until you have used it.</p>
+<p id="fine" class="fine">The link works once and for one person. Keep it to yourself until you have used it.</p>
 </main><script>${INVITE_SCRIPT}</script></body></html>`;
   return new Response(html, {
     headers: {
