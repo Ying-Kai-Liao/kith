@@ -426,3 +426,13 @@ since it that this package did not read.
 
 ## Agent rename mover (2026-12-01, flow/agent-rename-sync-mover, P2) - model unchanged, SYNC not moved
 `agents.rename` (P1) re-keys `sched_fires` and `sched_runs` in its transaction, so the current slot keeps its row and does not fire again under the new name. The mover only carries the Python scheduler's own keys (`<machine>/sched/state.json` `last["old/job"]`, under `tick.lock`; a tombstone is left alone) and `<old>.jobs.lock`. It writes none of the fire path's tables. No covered file changed.
+
+## Unmounted agents folder holds the watermark (2026-12-07, coder/20261207-unmounted-schedules) - model unchanged, SYNC not moved
+`fire::tick` no longer moves the watermark when `index().mounted` is false (the agents folder cannot be read: a disk that mounts after
+launchd starts the daemon). Before, an empty index was "no job due" and the tick advanced over the slots it could not see, so 12-04..12-06
+slots were lost. Now the tick writes nothing, answers `mounted: false` (and `held: true` when some `sched_fires` row exists, i.e. a job has
+fired on this Mac), and the first tick that reads the folder plans from the old watermark: the existing catch-up (latest due slot inside the
+window fires, the others one `skipped:missed` row) applies. In the model this is a tick that does not happen (`blocked` already holds the
+move for a failed fire, and `WatermarkRows`, `DueGetsRow`, `CatchUpOnce`, `CatchUpWindow` are about what a tick that moves the watermark
+leaves behind); no turn, claim or row is touched, so `HostRuns.tla` `NoStuck` is not affected. The host (`detached/switch.rs`
+`unmounted_streak`) tells the owner once per streak. Tests: `fire_tests.rs` `an_unmounted_agents_folder_holds_the_watermark_...`.

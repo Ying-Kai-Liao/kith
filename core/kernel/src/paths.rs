@@ -340,6 +340,12 @@ pub fn paths(home: &Path, kernel: &Path, env: Env<'_>) -> Paths {
         linked
     } else if old_linked.is_dir() {
         old_linked
+    } else if is_link(&linked) {
+        // The link is there and points at a volume that is not mounted (yet): that is still the home. Falling back to the
+        // kernel's folder would pick a home with no agents and a daemon started at boot would keep it until restarted.
+        linked
+    } else if is_link(&old_linked) {
+        old_linked
     } else if is_link(&dot) && dot.is_dir() {
         dot.clone()
     } else {

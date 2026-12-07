@@ -231,6 +231,38 @@ fn links_to_the_kith_folder() {
 }
 
 #[test]
+fn a_link_that_dangles_is_still_the_home_so_an_unmounted_volume_is_not_the_kernel_folder() {
+    // ~/kith points at a volume that is not mounted yet (launchd starts the daemon before it is).
+    let h = Home::new();
+    h.link("kith", "disk");
+    let p = h.paths(&[]);
+    assert_eq!(
+        (p.home.clone(), p.agents),
+        (h.p("kith"), h.p("kith/agents"))
+    );
+    assert_eq!(
+        p.home_real,
+        h.p("disk"),
+        "the real path is where the volume will be"
+    );
+    // The old name dangles too: still the home, and ~/kith (dangling) wins over it.
+    let h = Home::new();
+    h.link("hq", "disk");
+    assert_eq!(h.paths(&[]).home, h.p("hq"));
+    h.link("kith", "disk");
+    assert_eq!(h.paths(&[]).home, h.p("kith"));
+    // A working folder still beats a dangling link, and a given home beats both.
+    let h = Home::new();
+    h.link("kith", "disk").dir("hq");
+    assert_eq!(h.paths(&[]).home, h.p("hq"));
+    let given = h.p("chosen");
+    assert_eq!(
+        h.paths(&[("KITH_HOME", given.to_str().unwrap())]).home,
+        given
+    );
+}
+
+#[test]
 fn the_new_folder_as_a_link_is_the_kith_folder_when_nothing_else_is() {
     let h = Home::new();
     h.dir("disk").link(".kith", "disk");
