@@ -1192,3 +1192,35 @@ fn update_connector_is_the_owners_not_a_members_or_a_bots() {
         assert!(!roles::bot_may(m), "{m} is not for bot guests");
     }
 }
+
+/// The failing-step card (steps.rs) sits in the owner's chat: an invitee granted the agent gets neither the entry nor a way
+/// to answer it, and the owner's "Got it" closes it.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_failing_step_card_is_the_owners_alone() {
+    let r = Rig::new().await;
+    let owner_house = r.owner_bot("house");
+    let (sam, _) = joined(&r, json!({"house": "member"})).await;
+    let row = crate::steps::Row {
+        agent: "house".into(),
+        service: "notion".into(),
+        outcome: "failed".into(),
+        tail: "boom".into(),
+    };
+    let data = crate::steps::card(&owner_house, &row, 3);
+    let entry = r
+        .hub
+        .add_entry(&crate::store::Lane::main(&owner_house), crate::store::EntryKind::Permission, 1, &data)
+        .unwrap();
+
+    let sam_view = events(&r, &sam).await;
+    assert!(sam_view.iter().all(|e| e["entry"]["id"] != entry.id.as_str()), "no event carries the card");
+    let e = call(&r, &sam, "history", json!({"botId": owner_house})).await.unwrap_err();
+    assert!(denied(&e), "{e:#}");
+    let e = call(&r, &sam, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap_err();
+    assert!(denied(&e), "{e:#}");
+    assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "pending", "a member's answer closed nothing");
+
+    call(&r, &Caller::Local, "respondPermission", json!({"entryId": entry.id, "optionId": "ok"})).await.unwrap();
+    assert_eq!(r.hub.store.entry(&entry.id).unwrap().data["status"], "answered");
+}
