@@ -137,7 +137,7 @@ private func computer(_ id: String = "mac", bots: [Bot] = [], asks: [Entry]) -> 
     #expect(!FeedAskCards.isQuestion(permission("d", chat: "x") { $0.toolName = "Bash" }))
 }
 
-@Test func anEscapeCardHeadsWithTheBarTitleAndReadsAsASentence() throws {
+@MainActor @Test func anEscapeCardHeadsWithTheBarTitleAndReadsAsASentence() throws {
     func model(barTitle: String?) throws -> DecisionCardModel {
         let entry = permission("e", chat: "video") {
             $0.title = "video asks for your Music folder for Ben's reel"; $0.agent = "video"; $0.barTitle = barTitle

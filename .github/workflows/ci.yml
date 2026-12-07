@@ -1619,7 +1619,7 @@ jobs:
         with:
           path: build/dd/SourcePackages
           key: ${{ runner.os }}-ios-packages-${{ hashFiles('apps/ios/Kit/Package.swift', 'apps/Kith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      # The Kit package's unit tests (KithKitTests, KithUITests, KithWebTests) need a simulator, so xcodebuild, not swift test.
+      # The Kit package's unit tests (KithKitTests, KithUITests) need a simulator, so xcodebuild, not swift test.
       - name: Test the Kit package on the simulator
         working-directory: apps/ios/Kit
         # xcodebuild hands TEST_RUNNER_* to the test process without the prefix: MermaidRendererTests reads it to skip
