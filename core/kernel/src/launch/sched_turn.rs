@@ -167,9 +167,16 @@ fn build(
         env.remove(&format!("KITH_{k}"));
         env.remove(&format!("HQ_{k}"));
     }
+    // The core's conversation for this job (`schedule:<agent>:<job>:<engine>`, fire.rs, the engine being the job's own harness).
+    // The run's ask token is bound to it, so the host can tell a job's run from a Claude session (follow-ups).
+    let session = format!(
+        "schedule:{agent}:{id}:{}",
+        text(job, "harness").unwrap_or("claude")
+    );
     for (k, v) in [
         ("KITH_VIA", "schedule"),
         ("KITH_SCHED_JOB", id),
+        ("KITH_SCHED_SESSION", &session),
         ("KITH_LAUNCH_KIND", "schedule"),
         ("KITH_LAUNCH_LABEL", id),
     ] {
@@ -415,6 +422,8 @@ mod tests {
         // settings on the turn: the job's own effort is not carried over, nor the host's.
         assert_eq!(get(&env, "KITH_EFFORT"), "");
         assert_eq!(get(&env, "KITH_VIA"), "schedule");
+        // the job names no harness: the core's conversation is the claude one (fire.rs)
+        assert_eq!(get(&env, "KITH_SCHED_SESSION"), "schedule:house:a:claude");
         assert_eq!(get(&env, "KITH_PERMISSION_MODE"), "plan");
         assert_eq!(get(&env, "KITH_BACKUP_CHAIN"), "on");
         for gone in [
@@ -436,6 +445,7 @@ mod tests {
         built(&spec, &mut env).unwrap();
         assert_eq!(get(&env, "KITH_MODEL"), "m1");
         assert_eq!(get(&env, "KITH_HARNESS"), "codex");
+        assert_eq!(get(&env, "KITH_SCHED_SESSION"), "schedule:house:a:codex");
         assert_eq!(get(&env, "KITH_PERSON"), "sam");
         assert_eq!(get(&env, "HQ_PERSON"), "sam");
         assert_eq!(get(&env, "KITH_RUN_OUTBOX"), "/o/run");
@@ -453,6 +463,7 @@ mod tests {
             assert!(!env.contains_key(k), "{k}");
         }
         assert_eq!(get(&env, "KITH_VIA"), "schedule");
+        assert_eq!(get(&env, "KITH_SCHED_SESSION"), "schedule:house:a:claude");
     }
 
     #[test]

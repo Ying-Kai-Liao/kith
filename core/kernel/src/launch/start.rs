@@ -123,14 +123,17 @@ pub fn claude(g: Go<'_>, taker: &Taker<'_>, pid: i64, how: Engine) -> i32 {
     // pid and to the session. No token, no host, no answer: no prompt tool, asks are refused as before, and the run goes on.
     let has = |env: &Env, k: &str| !get(env, k).is_empty();
     if !has(&env, "KITH_RUN_TOKEN") && !has(&env, "KITH_ASK_TOKEN") && owner {
-        let ask_session = if csid.is_empty() {
-            format!(
-                "continue:{}",
-                std::env::current_dir().unwrap_or_default().display()
-            )
-        } else {
-            csid.clone()
-        };
+        let ask_session = ask_session(
+            &env,
+            if csid.is_empty() {
+                format!(
+                    "continue:{}",
+                    std::env::current_dir().unwrap_or_default().display()
+                )
+            } else {
+                csid.clone()
+            },
+        );
         let out = permit_run(
             &env,
             kernel,
@@ -174,6 +177,13 @@ pub fn claude(g: Go<'_>, taker: &Taker<'_>, pid: i64, how: Engine) -> i32 {
     argv.extend(args);
     argv.extend(["-p".to_owned(), task]);
     start(&program, &argv, &env, how)
+}
+
+/// The session an issued ask token is bound to: a scheduled run's own conversation (`schedule:<agent>:<job>:<engine>`, set by
+/// `sched_turn` for the turn and dropped for a nested run), else `fallback`. The host reads a routine's origin from it.
+pub(super) fn ask_session(env: &Env, fallback: String) -> String {
+    let s = get(env, "KITH_SCHED_SESSION");
+    if s.is_empty() { fallback } else { s.to_owned() }
 }
 
 /// `kith-permit VERB ...` in this process, with the run's environment.

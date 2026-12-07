@@ -181,7 +181,8 @@ pub fn claude(t: Term<'_>, taker: &Taker<'_>, pid: i64) -> i32 {
         let out = permit_run(
             &asking,
             kernel,
-            &["issue", agent, &session, &pid.to_string()],
+            // a tty launch of the owner's own session: the one place that says `--interactive` (design follow-ups 5)
+            &["issue", agent, &session, &pid.to_string(), "--interactive"],
         );
         eprint!("{}", out.stderr);
         if out.code == 0 {

@@ -86,6 +86,19 @@ fn not_running(env: &Env, kernel: &Path) -> String {
 
 /// export lines for sh, or exit 1 with one stderr line. Never raises: an owner run goes on without a prompt tool.
 pub fn issue(env: &Env, kernel: &Path, agent: &str, session: &str, pid: &str) -> Out {
+    issue_with(env, kernel, agent, session, pid, false)
+}
+
+/// [`issue`], with `interactive` for a tty launch (`issue ... --interactive`: only the owner's own terminal, never a task, a
+/// nested run, a `kith ask` or a schedule). The host takes it as one of the signals that the owner asked (follow-ups).
+pub fn issue_with(
+    env: &Env,
+    kernel: &Path,
+    agent: &str,
+    session: &str,
+    pid: &str,
+    interactive: bool,
+) -> Out {
     let Some(pid) = pyval::int(pid) else {
         // Python dies on `int(pid)` with a traceback; this is its last line
         return Out {
@@ -107,6 +120,9 @@ pub fn issue(env: &Env, kernel: &Path, agent: &str, session: &str, pid: &str) ->
     if is_ask_id(mid) {
         body.insert("replyTo".to_owned(), json!(mid));
         body.insert("askedBy".to_owned(), json!(asked_by(env, kernel, mid)));
+    }
+    if interactive {
+        body.insert("interactive".to_owned(), json!(true));
     }
     let body = Value::Object(body);
     let ask = || host_call(env, kernel, "issueAskToken", &body, Duration::from_secs(8));

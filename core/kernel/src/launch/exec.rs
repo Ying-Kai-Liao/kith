@@ -422,6 +422,10 @@ fn run_one(
         Err(code) => return code,
     };
     let mut env = plan.env.clone();
+    // A run another run started is no job's run, whatever the engine's environment carried down to it.
+    if plan.nested {
+        env.remove("KITH_SCHED_SESSION");
+    }
     // The host's claim is this launch's to attach; the engine and a nested `kith` never see it.
     // A claimed turn on the very session it resumes (a wake) continues it or does not run: the engine is told, as it never sees the
     // turn's conversation.
@@ -734,14 +738,15 @@ struct Feed {
 /// The session the token is bound to: the host's turn when there is one, else the folder, as `start.rs` does.
 fn feed_session(env: &Env) -> String {
     let turn = get(env, "KITH_TURN_CONVERSATION").trim().to_owned();
-    if turn.is_empty() {
+    let session = if turn.is_empty() {
         format!(
             "continue:{}",
             std::env::current_dir().unwrap_or_default().display()
         )
     } else {
         turn
-    }
+    };
+    start::ask_session(env, session)
 }
 
 /// Gives an owner's codex task what it can do through the host, in the `env` of a `kithpermit` server written to `file` (0600):
@@ -792,6 +797,8 @@ fn codex_feed(
     let mut e = serde_json::Map::new();
     if feed_ok {
         tools.push("feed_post");
+        // the same token sets the run's follow-ups (permit/followup.rs); the host judges it again
+        tools.extend(crate::permit::FOLLOW_UP_TOOLS);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
         e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
     }
@@ -909,7 +916,10 @@ mod tests {
         let entry = &doc["mcpServers"]["kithpermit"];
         assert_eq!(entry["command"], "kith");
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
-        assert_eq!(entry["env"]["KITH_PERMIT_TOOLS"], "feed_post");
+        assert_eq!(
+            entry["env"]["KITH_PERMIT_TOOLS"],
+            "feed_post,follow_up,follow_ups,follow_up_cancel"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -996,7 +1006,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,call_person"
+            "feed_post,follow_up,follow_ups,follow_up_cancel,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1055,6 +1065,18 @@ mod tests {
         assert!(feed_session(&env).starts_with("continue:"));
         env.insert("KITH_TURN_CONVERSATION".to_owned(), "tg:7#house".to_owned());
         assert_eq!(feed_session(&env), "tg:7#house");
+        // a scheduled run's token is bound to its job's conversation, whatever else names a session
+        env.insert(
+            "KITH_SCHED_SESSION".to_owned(),
+            "schedule:house:fu-1:codex".to_owned(),
+        );
+        assert_eq!(feed_session(&env), "schedule:house:fu-1:codex");
+        assert_eq!(
+            start::ask_session(&env, "sid".to_owned()),
+            "schedule:house:fu-1:codex"
+        );
+        env.remove("KITH_SCHED_SESSION");
+        assert_eq!(start::ask_session(&env, "sid".to_owned()), "sid");
     }
 
     /// The entry as codex starts it: a server whose whole env is the entry's `env`, asked to list and to post, against a fake host.
@@ -1111,7 +1133,10 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(tools, ["feed_post"]);
+        assert_eq!(
+            tools,
+            ["feed_post", "follow_up", "follow_ups", "follow_up_cancel"]
+        );
         assert_eq!(
             lines[1]["result"]["content"][0]["text"],
             "Posted to the Feed: Hi"
