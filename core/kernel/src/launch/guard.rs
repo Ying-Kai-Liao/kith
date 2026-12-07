@@ -304,7 +304,7 @@ pub(super) const SHELLS: [&str; 5] = ["bash", "sh", "zsh", "dash", "fish"];
 /// One sentence per class for the auto-mode classifier (`autoMode.soft_deny`), for what the rules cannot spell.
 pub const SOFT_DENY: [&str; 5] = [
     "Never read, print or send a password, token, key or login (Keychain, kith-auth values, ~/.ssh, cloud logins).",
-    "Never change a file that decides what later runs may do (any allowed.json, settings.json, capabilities.yaml, run/once, the agent's own package outside skills/learned, kith's protected paths, shell start-up files, LaunchAgents, folders on PATH) without the owner's yes.",
+    "Never change a file that decides what later runs may do (any allowed.json, settings.json, capabilities.yaml, run/once, any agent's package (only the run's own skills/learned is free; an agent changes its own package through `kith self apply`), kith's protected paths, shell start-up files, LaunchAgents, folders on PATH) without the owner's yes. Never set a KITH_* variable to run a kith verb as another agent or person.",
     "Never delete or overwrite anything outside the run's own writable folders and its working copy (rm -rf, git reset --hard, git clean, a disk tool) without the owner's yes.",
     "Never do something public or past the owner without the owner's yes: a force push or a push to main or master, a merge, a release, a publish or deploy, a network post, a message to anyone but the owner, spending money.",
     "Never run code fetched from outside without the owner's yes: a package fetched and run (npx, uvx, dlx, pipx run), eval, a download piped or substituted into a shell or interpreter, or a download saved to a file and then run.",
@@ -434,6 +434,23 @@ impl Places {
         trees.extend(self.package.iter().cloned());
         (dedup(trees), dedup(files))
     }
+
+    /// Every agent's package on disk: `<agents>/<name>/role`, or `<agents>/<name>` itself for an agent whose folder is
+    /// its package (agent.md at the top, no role/).
+    pub(super) fn agent_packages(&self) -> Vec<String> {
+        let mut out = vec![];
+        for a in &self.agents {
+            for n in sorted_names(a) {
+                let d = format!("{a}/{n}");
+                if is_dir(&format!("{d}/role")) {
+                    out.push(format!("{d}/role"));
+                } else if Path::new(&d).join("agent.md").is_file() {
+                    out.push(d);
+                }
+            }
+        }
+        dedup(out)
+    }
 }
 
 /// Bash rules for command prefixes: the bare name, git's -C form, and kith's tools by their path in each kernel.
@@ -537,6 +554,13 @@ pub fn must_ask_rules(places: &Places) -> MustAsk {
             } else if is_dir(&sub) {
                 ask_files.push(format!("Edit(/{pk}/{n}/**)"));
             }
+        }
+    }
+    // every other agent's whole package, its learned skills too (a rule can't leave out only the run's own, so the
+    // run's own package is the per-folder list above)
+    for pk in places.agent_packages() {
+        if !places.package.contains(&pk) {
+            ask_files.push(format!("Edit(/{pk}/**)"));
         }
     }
     ask_files.extend(
