@@ -180,6 +180,78 @@ fn only_the_person_asked_can_approve_and_the_approval_is_what_makes_it_wider() {
     assert_eq!(home.facets("people/sam/mood.md").audience, Audience::Shared);
 }
 
+const REX: &str = "people/bot-ab12/rex.md";
+const REX_NOTE: &str =
+    "---\ndescription: Rex\naudience: person:bot-ab12\nfrom: bot\n---\n- Rex reported the build is green\n";
+
+#[test]
+fn a_note_from_a_bot_is_put_to_the_owner_not_applied_and_the_bot_cannot_answer() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.path("people/bot-ab12")).unwrap();
+    home.set("people/bot-ab12/rex.md", REX_NOTE);
+    let m = home.load();
+    assert!(
+        m.snapshot.facets.iter().any(|f| f.file == REX && f.from_bot && f.audience.to_string() == "person:bot-ab12")
+    );
+    // `owner` has fewer readers than the bot's own audience: for any other note this is a narrowing, applied unasked.
+    let kept = plan(&m, &serde_json::json!([{"file": REX, "audience": "owner", "reason": "useful to the crew"}]));
+    let conn = home.conn();
+    let applied = tidy::apply(&conn, &m, &kept).unwrap();
+    assert_eq!(applied.asked.len(), 1, "{applied:?}");
+    assert!(applied.tidy.is_none() && applied.dropped.is_empty());
+    assert_eq!(home.text(REX), REX_NOTE, "nothing was written");
+    let waiting = tidy::promotions(&conn, "builder", "pending", 10).unwrap();
+    assert_eq!((waiting[0]["file"].as_str(), waiting[0]["asks"].as_str()), (Some(REX), Some("")), "the owner is asked");
+    let id = waiting[0]["id"].as_i64().unwrap();
+    // Neither the bot nor another person answers for it.
+    for by in ["bot-ab12", "sam"] {
+        assert!(tidy::answer(&conn, &home.layout, "builder", id, true, by).is_err(), "{by}");
+    }
+    assert_eq!(home.facets(REX).audience.to_string(), "person:bot-ab12");
+
+    // The owner's yes moves it, and the mark stays.
+    let done = tidy::answer(&conn, &home.layout, "builder", id, true, "").unwrap();
+    assert_eq!(done.status, "approved");
+    let text = home.text(REX);
+    assert!(
+        text.contains("audience: owner") && text.contains("from: bot") && text.contains("approved_by: owner"),
+        "{text}"
+    );
+    let f = home.facets(REX);
+    assert_eq!((f.audience.clone(), f.from_bot), (Audience::Owner, true));
+    // A later move to the shared layer asks the owner again.
+    let m = home.load();
+    let kept = plan(&m, &serde_json::json!([{"file": REX, "audience": "shared"}]));
+    assert_eq!(tidy::apply(&conn, &m, &kept).unwrap().asked.len(), 1);
+    assert_eq!(tidy::promotions(&conn, "builder", "pending", 10).unwrap()[0]["asks"], "");
+}
+
+#[test]
+fn a_retag_writes_the_bot_mark_back_even_when_the_note_lost_it() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.path("people/bot-ab12")).unwrap();
+    // The folder is the bot's, the text has no mark: it still reads as from a bot, and the retag puts the mark back.
+    home.set("people/bot-ab12/rex.md", "---\ndescription: Rex\n---\n- Rex asked for a poster\n");
+    let m = home.load();
+    let kept = plan(&m, &serde_json::json!([{"file": REX, "projects": ["kith"]}]));
+    let conn = home.conn();
+    let applied = tidy::apply(&conn, &m, &kept).unwrap();
+    assert!(applied.asked.is_empty() && applied.dropped.is_empty(), "{applied:?}");
+    let text = home.text(REX);
+    assert!(text.contains("from: bot") && text.contains("projects: [kith]"), "{text}");
+    assert!(text.contains("- Rex asked for a poster"), "{text}");
+    // A note outside the bot's folder but marked in its own text is the same, and the owner is asked, not Sam.
+    home.set("people/sam/tips.md", "---\ndescription: Tips\nfrom: bot\n---\n- Rex suggests a skill\n");
+    let m = home.load();
+    let kept = plan(&m, &serde_json::json!([{"file": "people/sam/tips.md", "audience": "owner"}]));
+    assert_eq!(tidy::apply(&conn, &m, &kept).unwrap().asked.len(), 1);
+    let waiting = tidy::promotions(&conn, "builder", "pending", 10).unwrap();
+    assert_eq!(waiting.iter().find(|p| p["file"] == "people/sam/tips.md").unwrap()["asks"], "");
+    // An ordinary note of Sam's makes the same move unasked.
+    let kept = plan(&m, &serde_json::json!([{"file": "people/sam/trip.md", "audience": "owner"}]));
+    assert_eq!(tidy::apply(&conn, &m, &kept).unwrap().asked.len(), 0);
+}
+
 #[test]
 fn the_check_runs_again_at_apply_and_at_the_answer() {
     let home = Home::new();

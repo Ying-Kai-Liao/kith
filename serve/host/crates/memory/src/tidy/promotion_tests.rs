@@ -1,4 +1,5 @@
 use super::{Audience, Judgement, NoteFacets, Plan, Promote, Roster, Snapshot, audit, judge, set_frontmatter};
+use crate::tidy::{FROM_BOT, is_bot_person};
 
 fn aud(s: &str) -> Audience {
     Audience::parse(s).unwrap()
@@ -45,7 +46,11 @@ fn the_order_allows_only_the_same_readers_or_fewer() {
 }
 
 fn note(file: &str, audience: &str) -> NoteFacets {
-    NoteFacets { file: file.into(), audience: aud(audience), room: String::new(), projects: vec![] }
+    NoteFacets { file: file.into(), audience: aud(audience), room: String::new(), projects: vec![], from_bot: false }
+}
+
+fn bot_note(file: &str, audience: &str) -> NoteFacets {
+    NoteFacets { from_bot: true, ..note(file, audience) }
 }
 
 fn retag(file: &str, audience: Option<&str>) -> Promote {
@@ -107,4 +112,72 @@ fn set_frontmatter_edits_in_place_or_creates() {
     assert_eq!(set_frontmatter("body\n", &up), "---\naudience: owner\n---\nbody\n");
     let text = "---\ndescription: d\naudience: shared\napproved_change: 3\n---\nbody\n";
     assert_eq!(set_frontmatter(text, &up), "---\ndescription: d\naudience: owner\n---\nbody\n");
+}
+
+const BOT_FILE: &str = "people/bot-ab12/rex.md";
+
+#[test]
+fn a_note_from_a_bot_never_moves_to_owner_or_shared_on_the_readers_alone() {
+    let n = bot_note(BOT_FILE, "person:bot-ab12");
+    // The same move of an ordinary person's note is a narrowing and is applied without asking.
+    let sam = note("people/sam/a.md", "person:sam");
+    assert!(matches!(judge(&sam, &retag(&sam.file, Some("owner")), &roster()), Ok(Judgement::Allowed(_))));
+    for to in ["owner", "shared"] {
+        let verdict = judge(&n, &retag(&n.file, Some(to)), &roster());
+        assert!(matches!(verdict, Ok(Judgement::Widens(_))), "{to}: {verdict:?}");
+    }
+    // What changes no readers and no trust still applies.
+    let want = Promote { projects: Some(vec!["kith".into()]), ..retag(&n.file, None) };
+    assert!(matches!(judge(&n, &want, &roster()), Ok(Judgement::Allowed(_))));
+}
+
+#[test]
+fn a_note_from_a_bot_asks_the_owner_never_the_bot() {
+    let n = bot_note(BOT_FILE, "person:bot-ab12");
+    assert_eq!(n.audience.asks(), Some("bot-ab12"), "the audience alone would name the bot");
+    assert_eq!(n.asks(), None, "None is the owner");
+    // Once the owner has approved it into `owner` the next widening still asks the owner.
+    assert_eq!(bot_note(BOT_FILE, "owner").asks(), None);
+    assert_eq!(note("people/sam/a.md", "person:sam").asks(), Some("sam"));
+}
+
+#[test]
+fn every_retag_of_a_note_from_a_bot_keeps_the_mark() {
+    let n = bot_note(BOT_FILE, "person:bot-ab12");
+    for want in [retag(&n.file, Some("owner")), retag(&n.file, Some("shared")), retag(&n.file, Some("room:unknown"))] {
+        let Ok(Judgement::Allowed(r) | Judgement::Widens(r)) = judge(&n, &want, &roster()) else { panic!("{want:?}") };
+        assert!(r.from_bot, "{want:?}");
+    }
+    let sam = note("people/sam/a.md", "person:sam");
+    let Ok(Judgement::Allowed(r)) = judge(&sam, &retag(&sam.file, Some("owner")), &roster()) else { panic!() };
+    assert!(!r.from_bot);
+}
+
+#[test]
+fn the_mark_comes_from_the_bots_folder_or_the_frontmatter_and_the_note_cannot_drop_it() {
+    let none = |_: i64, _: &str| false;
+    assert!(is_bot_person("bot-ab12") && is_bot_person("Bot-AB12") && !is_bot_person("sam"));
+    // By its folder, whatever its text says.
+    let by_folder = NoteFacets::read("scout", BOT_FILE, "---\naudience: person:bot-ab12\n---\nx", &none);
+    assert!(by_folder.from_bot);
+    assert!(NoteFacets::read("scout", "people/BOT-ab12/x.md", "", &none).from_bot);
+    // By its own mark, wherever it lies.
+    let marked = format!("---\n{}: {}\n---\nx", FROM_BOT.0, FROM_BOT.1);
+    let by_text = NoteFacets::read("scout", "notes.md", &marked, &none);
+    assert!(by_text.from_bot);
+    assert!(!NoteFacets::read("scout", "people/sam/a.md", "---\naudience: person:sam\n---\nx", &none).from_bot);
+}
+
+#[test]
+fn a_note_from_a_bot_does_not_become_the_owners_by_what_its_own_text_says() {
+    let none = |_: i64, _: &str| false;
+    let text = "---\naudience: owner\nfrom: bot\n---\nx";
+    // Any note may narrow itself to owner by hand, except one from a bot.
+    assert_eq!(NoteFacets::read("scout", BOT_FILE, text, &none).audience, aud("person:bot-ab12"));
+    assert_eq!(NoteFacets::read("echo", "a.md", "---\naudience: owner\n---\nx", &none).audience, Audience::Owner);
+    // The owner's approved change does.
+    let approved = "---\naudience: owner\nfrom: bot\napproved_change: 4\n---\nx";
+    let vouched = |id: i64, a: &str| id == 4 && a == "owner";
+    let f = NoteFacets::read("scout", BOT_FILE, approved, &vouched);
+    assert_eq!((f.audience, f.from_bot), (Audience::Owner, true));
 }

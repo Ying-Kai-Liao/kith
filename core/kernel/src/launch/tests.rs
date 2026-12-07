@@ -236,6 +236,28 @@ fn a_note_cannot_widen_itself_but_can_narrow() {
 }
 
 #[test]
+fn a_note_from_a_bot_cannot_narrow_itself_to_owner() {
+    let owner = "---\naudience: owner\n---\nx";
+    let by_folder = facets::facets_for("people/bot-ab12/rex.md", "scout", owner);
+    assert_eq!(
+        (by_folder.audience.as_str(), by_folder.from_bot),
+        ("person:bot-ab12", true)
+    );
+    let by_mark = facets::facets_for(
+        "people/sam/tips.md",
+        "scout",
+        "---\naudience: owner\nfrom: bot\n---\nx",
+    );
+    assert_eq!(
+        (by_mark.audience.as_str(), by_mark.from_bot),
+        ("person:sam", true)
+    );
+    // Anyone else's note still narrows itself.
+    let plain = facets::facets_for("people/sam/tips.md", "scout", owner);
+    assert_eq!((plain.audience.as_str(), plain.from_bot), ("owner", false));
+}
+
+#[test]
 fn folder_defaults_follow_the_layout() {
     let d = |r| facets::folder_defaults(r, "echo");
     assert_eq!(d("MEMORY.md").audience, "owner");
