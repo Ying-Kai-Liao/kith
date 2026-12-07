@@ -1665,7 +1665,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: desktop-macos
+          shared-key: desktop-macos-ci-app
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Native pieces
         run: |
@@ -1678,6 +1678,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           # The runner's toolchain has only its own target; release.yml builds the universal app.
           KITH_HOST_NATIVE_ONLY: "1"
+          # The release profile's thin LTO + one codegen unit was 25 of the job's 31 minutes; ci-app is unoptimized
+          # (serve/host/Cargo.toml). release.yml still builds and ships the release profile.
+          KITH_HOST_PROFILE: ci-app
         run: npm run dist:mac -- --arm64 --publish never -c.mac.notarize=false
       - name: Show the result
         run: ls -la dist

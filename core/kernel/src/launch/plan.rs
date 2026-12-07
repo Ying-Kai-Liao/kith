@@ -1185,6 +1185,20 @@ pub fn plan_in(
             return Err(1);
         }
     };
+    // The origin of an owner's terminal run: the agent's app chat with them, if a host has one (nothing set otherwise). Set before `settings::build`, which
+    // opens the run's outbox in a codex box.
+    if is_terminal
+        && ["KITH_RUN_OUTBOX", "KITH_BRIDGE_OUTBOX", "KITH_CALL_KEY"]
+            .iter()
+            .all(|k| get(&env, k).is_empty())
+    {
+        for (k, v) in runenv::outbox_env(agent, kernel, &env) {
+            if k == "KITH_RUN_OUTBOX" {
+                env.insert("HQ_RUN_OUTBOX".to_owned(), v.clone());
+            }
+            env.insert(k, v);
+        }
+    }
     let out = {
         let envf = {
             let e = env.clone();
@@ -1373,19 +1387,6 @@ pub fn plan_in(
     } else {
         String::new()
     };
-    // The origin of an owner's terminal run: the agent's app chat with them, if a host has one (nothing set otherwise).
-    if is_terminal
-        && ["KITH_RUN_OUTBOX", "KITH_BRIDGE_OUTBOX", "KITH_CALL_KEY"]
-            .iter()
-            .all(|k| get(&env, k).is_empty())
-    {
-        for (k, v) in runenv::outbox_env(agent, kernel, &env) {
-            if k == "KITH_RUN_OUTBOX" {
-                env.insert("HQ_RUN_OUTBOX".to_owned(), v.clone());
-            }
-            env.insert(k, v);
-        }
-    }
     sync_env(&mut env);
     Ok(Plan {
         agent: agent.to_owned(),
