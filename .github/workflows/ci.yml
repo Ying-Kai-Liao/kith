@@ -1696,7 +1696,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: serve/host
-          shared-key: desktop-macos
+          shared-key: desktop-macos-dev-app
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Native pieces
         run: |
