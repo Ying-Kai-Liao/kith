@@ -52,7 +52,10 @@ struct BotListView: View {
     @AppStorage(CrewOrderMode.storageKey) private var orderStored = CrewOrderMode.automatic.rawValue
 
     /// Which rows Crew shows: All, People, Agents or Groups.
-    @State private var filter = DemoScreens.name == "crew-people" ? CrewFilter.people : CrewFilter.all
+    private var filter: CrewFilter {
+        get { app.crewFilter }
+        nonmutating set { app.crewFilter = newValue }
+    }
     /// The people of each computer this account owns, for the person rows.
     @State private var crewPeople = CrewPeople()
     @State private var personTarget: CrewPersonTarget?

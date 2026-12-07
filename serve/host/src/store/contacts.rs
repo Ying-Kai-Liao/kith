@@ -22,12 +22,25 @@ pub struct PcContact {
     pub pgen: i64,
     pub ended_by: Option<String>,
     pub pulled_at: i64,
+    /// Who ended it, as the cloud said: `owner` (the owner's account, from any app), `other` or `system`. None while live,
+    /// and from a cloud that doesn't say (a legacy contact: the owner's when `mine`). `ended_by` is not this: a Mac's
+    /// Remove reads `computer:<id>` and either side's app Remove reads `owner:<uid>`.
+    pub ender: Option<String>,
     /// The owner invited this account (`HostContact::mine`); true when the cloud doesn't say. Read from the person-chat
     /// meta, not the row: [`Store::all_contacts`] and [`Store::contact_of_user`] fill it.
     pub mine: bool,
 }
 
-const COLS: &str = "user_id, contact_id, epoch, base, live, pgen, ended_by, pulled_at";
+const COLS: &str = "user_id, contact_id, epoch, base, live, pgen, ended_by, pulled_at, ender";
+
+fn ender_of(h: &HostContact) -> Option<&'static str> {
+    use kith_wire::cloud::ContactEnder;
+    h.ender.map(|e| match e {
+        ContactEnder::Owner => "owner",
+        ContactEnder::System => "system",
+        ContactEnder::Other => "other",
+    })
+}
 
 fn row_contact(r: &rusqlite::Row) -> rusqlite::Result<PcContact> {
     Ok(PcContact {
@@ -39,6 +52,7 @@ fn row_contact(r: &rusqlite::Row) -> rusqlite::Result<PcContact> {
         pgen: r.get(5)?,
         ended_by: r.get(6)?,
         pulled_at: r.get(7)?,
+        ender: r.get(8)?,
         mine: true,
     })
 }
@@ -54,11 +68,21 @@ impl Store {
             kept.push(h.user_id.as_str());
             tx.execute(
                 &format!(
-                    "INSERT INTO pc_contacts({COLS}) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    "INSERT INTO pc_contacts({COLS}) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT(user_id) DO UPDATE SET contact_id = ?2, epoch = ?3, base = ?4, live = ?5, pgen = ?6,
-                        ended_by = ?7, pulled_at = ?8"
+                        ended_by = ?7, pulled_at = ?8, ender = ?9"
                 ),
-                params![h.user_id, h.contact_id, h.epoch, h.base, h.live, h.pgen.unwrap_or(0), h.ended_by, now],
+                params![
+                    h.user_id,
+                    h.contact_id,
+                    h.epoch,
+                    h.base,
+                    h.live,
+                    h.pgen.unwrap_or(0),
+                    h.ended_by,
+                    now,
+                    ender_of(h)
+                ],
             )?;
         }
         let stored: Vec<String> = {
@@ -99,11 +123,15 @@ impl Store {
         Some(found)
     }
 
+    /// (A `live = false` answer is taken as the owner's end even when it is an `alreadyEnded` the other side made: harmless,
+    /// the cloud refuses that undo, and the next pull writes the real ender.)
+    ///
     /// What the cloud said a change left the contact as (its answer to a pause, resume, remove or undo), so the next
     /// request of this Mac names the generation it now stands at without waiting for a pull. A later pull overwrites it.
     pub fn note_contact_answer(&self, user_id: &str, epoch: Option<i64>, live: Option<bool>, pgen: Option<i64>) {
         let done = self.db.locked().execute(
-            "UPDATE pc_contacts SET epoch = COALESCE(?2, epoch), live = COALESCE(?3, live), pgen = COALESCE(?4, pgen)
+            "UPDATE pc_contacts SET epoch = COALESCE(?2, epoch), live = COALESCE(?3, live), pgen = COALESCE(?4, pgen),
+                ender = CASE WHEN ?3 = 0 THEN 'owner' WHEN ?3 = 1 THEN NULL ELSE ender END
              WHERE user_id = ?1",
             params![user_id, epoch, live, pgen],
         );

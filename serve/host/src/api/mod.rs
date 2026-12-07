@@ -69,6 +69,7 @@ mod native_guard_tests;
 mod peers;
 pub(crate) mod person_agents;
 mod person_chats;
+pub(crate) mod share;
 // Unix-only like `revoke_tests`, whose rig it shares: a real kith-auth and a guest binding (W22b).
 #[cfg(test)]
 #[cfg(unix)]
@@ -93,6 +94,8 @@ mod person_chat_tests;
 #[cfg(test)]
 mod proof_tests;
 mod remote;
+#[cfg(test)]
+mod share_tests;
 // Unix-only until W22b/W23: the fixture is a scripted core on a Unix socket (std::os::unix, libc); Windows core pipes are W5b, guests W23.
 #[cfg(test)]
 #[cfg(unix)]

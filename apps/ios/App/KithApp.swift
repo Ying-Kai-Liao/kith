@@ -61,6 +61,12 @@ struct KithApp: App {
                     // A contact link asks first, on its own over whatever screen was up.
                     if let model = app.linkAdd { AddPeopleLinkCard(model: model, close: close) }
                 }
+                .overlay {
+                    // The sheet carries its own copy, above it; this one is for every other screen.
+                    if app.addPeople == nil {
+                        PeopleAddedBanner(chats: app.personChats) { app.accounts.selection = PersonChatRoute.ref($0) }
+                    }
+                }
                 .notificationsPrePrompt(ready: app.invitePrompt != nil, owner: app.invitePrompt?.owner ?? "", agent: app.invitePrompt?.agent ?? "")
                 .onChange(of: app.account.userID, initial: true) { _, userID in
                     app.switchAccount(to: userID)
@@ -155,6 +161,9 @@ private struct DebugHooks: ViewModifier {
                 case "you-privacy": PrivacyPage()
                 case "you-hidden": HiddenAgentsPage()
                 case "you-about": AboutPage()
+                case "you-widgets": YouView(opening: .widgets)
+                case "you-keys": YouView(opening: .keys)
+                case "you-bots": YouView(opening: .bots)
                 default: YouView()
                 }
             }
@@ -243,9 +252,9 @@ private struct DebugHooks: ViewModifier {
                 _ = try? await app.pair(p)
             }
             if ProcessInfo.processInfo.environment["KITH_OPEN_USAGE"] != nil { app.showUsage = true }
-            // Screenshots: Settings, opened on the Widgets & Live Activities page.
-            if ProcessInfo.processInfo.environment["KITH_STATE_SURFACE"] != nil { app.showSettings = true; app.openWidgets = true }
-            if ProcessInfo.processInfo.environment["KITH_OPEN_SETTINGS"] != nil { app.showSettings = true }
+            // Screenshots: You, opened on the Widgets & Live Activities page.
+            if ProcessInfo.processInfo.environment["KITH_STATE_SURFACE"] != nil { youScreen = "you-widgets" }
+            if ProcessInfo.processInfo.environment["KITH_OPEN_SETTINGS"] != nil { youScreen = "you" }
             if ProcessInfo.processInfo.environment["KITH_OPEN_COMPUTERS"] != nil { app.showComputers = true }
             // Screenshots: KITH_OPEN_URL=kith://bot/<botId>?scope=local&computer=<id>, without the system prompt.
             if let s = ProcessInfo.processInfo.environment["KITH_OPEN_URL"], let url = URL(string: s) {
@@ -256,14 +265,10 @@ private struct DebugHooks: ViewModifier {
                 // One case per demo screen: later redesign PRs add theirs here.
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
-                case "settings": app.showSettings = true
+                case "settings": youScreen = "you"
                 case "computers", "computers-bottom", "account", "account-devices": app.showComputers = true
-                case "problem": app.showSettings = true
-                case "widgets":
-                    // The page is pushed inside the Settings sheet, so wait for the sheet and its stack to be up.
-                    app.showSettings = true
-                    try? await Task.sleep(for: .seconds(1.5))
-                    app.openWidgets = true
+                case "problem": youScreen = "you"
+                case "widgets": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
@@ -280,7 +285,7 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "keys-list": app.showSettings = true
+                case "keys-list": youScreen = "you-keys"
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
@@ -309,14 +314,14 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
-                case "people-code": app.openAddPeople(tab: .code)
+                case "people-code", "people-added-banner": app.openAddPeople(tab: .code)
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
@@ -331,7 +336,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
                 case "bots-share": shareScreen = "share-sheet"
-                case "bots-settings": app.showSettings = true
+                case "bots-settings": youScreen = "you-bots"
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
@@ -368,6 +373,8 @@ final class AppStore {
     var showSettings = false
     /// Settings opens on its Widgets & Live Activities page (a screenshot hook).
     var openWidgets = false
+    /// Which rows Crew shows (All, People, Agents, Groups). Kept here so You's People card can close You and open Crew on People.
+    var crewFilter = DemoScreens.name == "crew-people" ? CrewFilter.people : CrewFilter.all
     /// The usage limits sheet (profile menu, `kith://usage`).
     var showUsage = false
     /// The computer whose marketplace is open.

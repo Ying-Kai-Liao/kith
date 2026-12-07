@@ -5,7 +5,7 @@ import { COMPUTER_ID, randomId, sha256, utf8 } from "../auth";
 import { ApiError, audit, body, host, notify, optStr, revokeMembership, str, user, type Ctx } from "./common";
 import type { Responses } from "../contract.gen";
 import { verifiedEmails } from "../profile";
-import { contactBetween, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
+import { contactBetween, restorable, endContact, pauseContact, resumeContact, undoContact, type ContactOutcome } from "./contacts";
 
 /** The host makes 7-day invites (an /i/ link); a longer ask is a bug or a hostile host, not clock skew. */
 const MAX_INVITE_TTL_MS = 7 * 86_400_000;
@@ -243,15 +243,17 @@ export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevok
   const revoked = await c.env.DB.prepare("SELECT revoked_at FROM revocations WHERE owner_user_id = ? AND user_id = ?")
     .bind(owner, userId)
     .first<{ revoked_at: number }>();
+  // A cut from before the contact's current start began stays cut; only the row goes (P8).
+  const stamp = restorable(contact, revoked?.revoked_at);
   await c.env.DB.batch([
     // The memberships this revoke cut (stamped with its own time) are active again, so the Macs that kept them for the undo
     // find them listed. A membership ended before, or by the owner on its own, keeps its end.
-    ...(revoked
+    ...(revoked && stamp
       ? [
           c.env.DB.prepare(
             `UPDATE memberships SET revoked_at = NULL WHERE user_id = ? AND revoked_at = ?
              AND computer_id IN (SELECT id FROM computers WHERE owner_user_id = ?)`,
-          ).bind(userId, revoked.revoked_at, owner),
+          ).bind(userId, stamp, owner),
           // Their devices' grants the same revoke cut are granted again, under new ids: the relay lifts its block on a
           // device only when the ACL lists it under another grant than the revoked one (§7.3).
           c.env.DB.prepare(
@@ -263,7 +265,7 @@ export async function hostUnrevokePerson(c: Ctx): Promise<Responses["hostUnrevok
                AND g.computer_id IN (SELECT id FROM computers WHERE owner_user_id = ?4)
                AND NOT EXISTS(SELECT 1 FROM grants a WHERE a.computer_id = g.computer_id AND a.device_id = g.device_id AND a.status = 'active')
              GROUP BY g.computer_id, g.device_id`,
-          ).bind(c.now, revoked.revoked_at, userId, owner),
+          ).bind(c.now, stamp, userId, owner),
         ]
       : []),
     c.env.DB.prepare("DELETE FROM revocations WHERE owner_user_id = ? AND user_id = ?").bind(owner, userId),
