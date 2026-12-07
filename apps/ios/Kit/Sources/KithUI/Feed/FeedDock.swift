@@ -47,8 +47,13 @@ struct FeedDock: View {
             accessory
         }
         .padding(.bottom, 4)
-        // Opaque, so posts scrolling beneath never read through the box and the chips.
-        .background(Palette.background.ignoresSafeArea(edges: .bottom))
+        // A soft edge behind the glass box: posts fade out under the chips instead of reading through them.
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [Palette.background.opacity(0), Palette.background], startPoint: .top, endPoint: .center)
+                .padding(.top, -16)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+        }
         // Swallow taps in the dock's gaps so they never reach a post scrolling beneath it.
         .background(Color.clear.contentShape(Rectangle()).onTapGesture {})
         .onDisappear { dictation.stop() }
@@ -85,7 +90,9 @@ struct FeedDock: View {
             HStack(spacing: 6) {
                 if composer.tag == nil, !composer.trimmed.isEmpty {
                     if composer.routing && picked == nil {
-                        Text("Choosing…").font(KithText.label.font).foregroundStyle(Palette.muted).padding(.horizontal, 6)
+                        Text("Choosing…").font(KithText.label.font).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Palette.bubbleAgent, in: Capsule())
                     }
                 }
                 ForEach(ordered(picked)) { agent in

@@ -43,18 +43,27 @@ struct PairingView<Leading: View>: View {
             }
             .frame(maxHeight: .infinity)
             .clipped()
-
-            if step == .scan && !inModal {
-                Button {
-                    withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { onSkip?() }
-                } label: {
-                    Text("Skip for now").kithText(.topBar).frame(maxWidth: .infinity, minHeight: 50)
+            // Skip is pinned over a fade; the page scrolls under it and ends above it (ScanPage's bottom padding).
+            .overlay(alignment: .bottom) {
+                if step == .scan && !inModal {
+                    Button {
+                        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { onSkip?() }
+                    } label: {
+                        Text("Skip for now").kithText(.topBar).frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.line)
+                    .accessibilityHint("Add a Mac later from Settings, Account.")
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        LinearGradient(stops: [.init(color: Palette.background.opacity(0), location: 0),
+                                               .init(color: Palette.background, location: 0.3)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+                    .transition(.opacity)
                 }
-                .buttonStyle(.line)
-                .accessibilityHint("Add a Mac later from Settings, Account.")
-                .padding(.horizontal, 24)
-                .padding(.bottom, 12)
-                .transition(.opacity)
             }
         }
         .background { SkyBackground() }
@@ -329,7 +338,8 @@ private struct ScanPage: View {
                 .foregroundStyle(Palette.tertiary)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            // Room for the pinned Skip button, so the last row scrolls up clear of it.
+            .padding(.bottom, inModal ? 24 : 100)
         }
         .scrollDismissesKeyboard(.interactively)
         // Coming back from the Tailscale app: show whether it's connected now.
@@ -370,8 +380,7 @@ private struct ScanPage: View {
             }
             if let done { PairedCover(summary: done, reduceMotion: reduceMotion) }
         }
-        // Wider while an error row shows, so the page still fits above the pinned Skip button.
-        .aspectRatio(error == nil ? 1 : 1.5, contentMode: .fit)
+        .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .animation(Motion.fade, value: pairing)
     }
