@@ -18,7 +18,7 @@ export function OnePasswordPane({ store, client, onSelect }: {
   return (
     <>
       <ManagerHeader icon="lock.shield" title="1Password" detail={connected === null ? '' : connected ? 'Connected' : 'Not connected'} />
-      <Text tone="secondary">Use op://vault/item/field in a connector's key. Kith reads the value when the connector runs.</Text>
+      <Text tone="secondary" className="keys-intro">Use op://vault/item/field in a connector's key. Kith reads the value when the connector runs.</Text>
       {connected ? (
         <CardSection title={`From 1Password · ${fromIt.length}`}>
           {fromIt.length === 0 ? <Text tone="secondary">No keys come from it yet.</Text> : null}

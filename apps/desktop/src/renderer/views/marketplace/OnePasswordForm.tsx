@@ -40,7 +40,7 @@ export function OnePasswordForm({ client, connected, onSaved }: {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="op-form" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <CredentialField label="Service account token" value={token} onChange={setToken} placeholder="Paste your token" secret />
       <div><Button disabled={busy || !token} onClick={() => void save(token)}>Connect</Button></div>
       {connected ? <div><Button kind="secondary" disabled={busy} onClick={() => void save('')}>Disconnect</Button></div> : null}

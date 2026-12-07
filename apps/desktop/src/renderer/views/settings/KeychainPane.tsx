@@ -24,8 +24,8 @@ export function KeychainPane({ store, onSelect }: { store: KeysStore; onSelect: 
   return (
     <>
       <ManagerHeader icon="key" title="Keychain" detail="On this Mac" />
-      <Text tone="secondary">Kith keeps keys on this Mac, encrypted with a key held in its Keychain. Agents use them without seeing them.</Text>
-      <CardSection title={unread ? 'Keys' : `Keys · ${list.length}`} footer="Kith never shows a key's value. Open a key to replace or delete it.">
+      <Text tone="secondary" className="keys-intro">Kith keeps keys on this Mac, encrypted with a key held in its Keychain. Agents use them without seeing them.</Text>
+      <CardSection title={unread || list.length === 0 ? 'Keys' : `Keys · ${list.length}`} footer={list.length === 0 ? "Kith never shows a key's value." : "Kith never shows a key's value. Open a key to replace or delete it."}>
         {unread ? <Text tone="secondary">Couldn't read the keys.</Text> : null}
         {!unread && list.length === 0 ? (
           <span className="keys-row-text">
