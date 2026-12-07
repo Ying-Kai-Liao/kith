@@ -52,7 +52,7 @@ pub use listing::rows_from;
 mod verbs;
 #[cfg(unix)]
 pub use cli::run_account;
-pub use pick::{Pick, Skipped, Status, pick_from};
+pub use pick::{Pick, Skipped, Status, pick_from, pick_from_on};
 pub use settings::read_settings;
 pub use state::{
     FileState, Fixed, Snapshot, StateHold, StateSource, hold, out_marks_from, record_started,
@@ -438,7 +438,19 @@ pub fn layout(s: &Map, agent: &str, harness: &str) -> Layout {
     } else {
         vec![]
     };
-    if own.is_empty() && !(wher == "agent" && ids.is_empty() && pin.is_some()) {
+    let pin_only_list = wher == "agent" && ids.is_empty() && pin.is_some();
+    if own.is_empty() && wher == "agent" && !pin_only_list {
+        // The agent's own list has nothing of this family (a codex agent's claude job): the set's accounts of it serve, so the
+        // run never lands on a stray login the set doesn't manage.
+        own = s
+            .get("accounts")
+            .map(|a| settings::strings(Some(a)))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| in_family(i, harness))
+            .collect();
+    }
+    if own.is_empty() && !pin_only_list {
         own = vec![harness.to_owned()];
     }
     if let Some(p) = &pin {
@@ -868,6 +880,8 @@ pub struct MainOpts<'a> {
     pub record: bool,
     /// The account a handed-on session was made under: goes first when it is one of the candidates.
     pub prefer: Option<&'a str>,
+    /// The harness the run is on when it is not the agent's own (a job's): the account is picked for that harness.
+    pub harness: Option<&'a str>,
 }
 
 /// `main-env`: the account a plain run starts on, for `bin/kith`. By default the static main (the pin, else the set's first):
@@ -878,14 +892,23 @@ pub fn main_env(
     agent_md: &Path,
     opts: MainOpts<'_>,
 ) -> Result<String, String> {
-    let mut entry = main_id(ctx, agent, Some(agent_md), None);
+    let mut entry = main_id(ctx, agent, Some(agent_md), opts.harness);
     if opts.state {
         // A choice made over state that could not be read would start on an account that is out: stop instead.
         let state = read_state(&ctx.machine)
             .map_err(|e| format!("can't tell which accounts are out: {e}"))?;
         let s = settings::read(ctx);
         let now = clock::now();
-        let picked = pick_from(ctx, &s, agent, Some(agent_md), false, now, &Fixed(state));
+        let picked = pick_from_on(
+            ctx,
+            &s,
+            agent,
+            Some(agent_md),
+            opts.harness,
+            false,
+            now,
+            &Fixed(state),
+        );
         let mut cands = picked.candidates.clone();
         match opts.prefer {
             Some(p) if cands.iter().any(|c| c == p) && !picked.all_out => {

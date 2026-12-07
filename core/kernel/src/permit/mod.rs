@@ -33,6 +33,7 @@ mod door;
 mod helper;
 mod hooks;
 pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
+mod call;
 mod feed;
 #[cfg(all(test, unix))]
 mod feed_tests;
@@ -40,6 +41,7 @@ mod host;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.
 pub use host::call_host_ask;
 mod issue;
+pub use issue::revoke_ask_token;
 mod mcp;
 #[cfg(all(test, unix))]
 mod mcp_tests;
