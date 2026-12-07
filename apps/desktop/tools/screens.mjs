@@ -29,6 +29,7 @@ async function waitForServer() {
 const pages = [
   { name: 'tokens', path: '/tokens.html', widths: { wide: 1280 } },
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
+  { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
 ]
 
 try {

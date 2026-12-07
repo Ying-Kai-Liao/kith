@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fromOnePassword, keychainKeys, keychainLine, keyRows, onePasswordLine } from '@shared/keys-rows'
+import { fromOnePassword, keychainKeys, keyRows, onePasswordLine } from '@shared/keys-rows'
 import { Button, CardSection, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
@@ -12,12 +12,9 @@ import { ServiceLogo } from '../marketplace/pieces'
 import { KeychainPane } from './KeychainPane'
 import { KeysDetail } from './KeysDetail'
 import { OnePasswordPane } from './OnePasswordPane'
+import { KEYCHAIN, ONE_PASSWORD, PasswordManagers } from './PasswordManagers'
 import { errorText } from './parts'
 import './keys.css'
-
-/** The password managers' rows; the others are `service:` and `connector:` ids. */
-const KEYCHAIN = 'manager:keychain'
-const ONE_PASSWORD = 'manager:onepassword'
 
 // One store per computer, so reopening Settings shows the last answer while it reads again.
 const stores = new WeakMap<BotStore, KeysStore>()
@@ -98,23 +95,7 @@ export function KeysView() {
             </div>
           ))}
         </CardSection>
-        <CardSection title="Password managers" footer="Every key is kept in one of these. Agents use keys without seeing them.">
-          {[
-            { id: KEYCHAIN, icon: 'key', title: 'Keychain', subtitle: keychainLine(keychainCount) },
-            { id: ONE_PASSWORD, icon: 'lock.shield', title: '1Password', subtitle: onePassword },
-          ].map((m) => (
-            <div key={m.id} className={`keys-row${current === m.id ? ' selected' : ''}`}>
-              <button className="keys-row-open" onClick={() => setSelected(m.id)} aria-pressed={current === m.id}>
-                <span className="keys-row-icon"><Icon name={m.icon} size={18} /></span>
-                <span className="keys-row-text">
-                  <Text tone="text">{m.title}</Text>
-                  {m.subtitle ? <Text size="caption" tone="secondary" truncate>{m.subtitle}</Text> : null}
-                </span>
-                <Icon name="chevron.right" size={10} />
-              </button>
-            </div>
-          ))}
-        </CardSection>
+        <PasswordManagers keychainCount={keychainCount} onePassword={onePassword} current={current} onSelect={setSelected} />
       </div>
       <div className="keys-pane">
         {current === KEYCHAIN ? <KeychainPane store={store} onSelect={setSelected} />
