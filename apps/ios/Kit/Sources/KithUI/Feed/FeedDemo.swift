@@ -137,7 +137,7 @@ public enum FeedDemo {
             ask("ask-3", chat: "mira", ago: 5, data: ["card": "key", "agent": "mira", "secret": ["service": "github", "vars": ["GITHUB_TOKEN"]]]),
         ].compactMap { $0 } + (DemoScreens.name == "asks-invite" ? [ask("ask-4", chat: "juno", ago: 3, data: [
             "title": "Jasmine asks to let in Ben", "personName": "Jasmine", "toolKind": "roomInvite", "approver": "owner", "canAnswer": true,
-            "detail": "Ben (new person) joins 5 Dec demo \u{00B7} can use video here, up to $10 a month, and nowhere else.",
+            "detail": "Ben (new person) joins 5 Dec demo \u{00B7} can use Video here, up to $10 a month, and nowhere else.",
             "roomInvite": ["room": "demo", "name": "Ben", "contact": "ben@studio.example", "agents": ["video"]],
             "options": [option("allow", "Let them in", "roomInvite"), option("notnow", "Not now", "roomInvite")]])].compactMap { $0 } : [])
     }
