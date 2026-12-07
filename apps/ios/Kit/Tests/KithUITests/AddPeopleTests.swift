@@ -11,8 +11,13 @@ private final class FakePeopleCloud: PeopleCodesCloud, @unchecked Sendable {
     var calls: [String] = []
     var resetTo = "NewCode000000000000DDD"
     var failAdd: Error?
+    var failMine = false
 
-    func myCode() async throws -> MyCode { calls.append("mine"); return MyCode(code: mineCode, link: "https://kithbot.app/p/\(mineCode)") }
+    func myCode() async throws -> MyCode {
+        calls.append("mine")
+        if failMine { throw CloudError(status: 500, code: "down") }
+        return MyCode(code: mineCode, link: "https://kithbot.app/p/\(mineCode)")
+    }
     func resetMyCode() async throws -> MyCode {
         calls.append("reset")
         return MyCode(code: resetTo, link: "https://kithbot.app/p/\(resetTo)")
@@ -136,4 +141,53 @@ private let ben = AddPeopleModel.Person(userId: "user_ben", name: "Ben")
     await m.open(code: benCode, via: .scan)
     m.openAddedChat()
     #expect(opened.ids == ["ct_ben"])
+}
+
+// MARK: the cached code
+
+private func freshSuite() -> String { "AddPeopleTests.\(UUID().uuidString)" }
+
+private func cachedModel(_ cloud: FakePeopleCloud, _ store: SharedStore.Context) -> AddPeopleModel {
+    AddPeopleModel(cloud: cloud, myUserId: "user_kai", myName: "Kai", chats: nil, store: store) { _ in }
+}
+
+private func kaiCode() -> MyCode { MyCode(code: mineCode, link: "https://kithbot.app/p/\(mineCode)") }
+
+@MainActor @Test func aCachedCodeShowsBeforeTheCloudAnswers() {
+    let store = SharedStore.Context(accountID: "user_kai", suite: freshSuite())
+    store.myCode = kaiCode()
+    #expect(cachedModel(FakePeopleCloud(), store).mine?.code == mineCode)
+}
+
+@MainActor @Test func aRefreshReplacesAChangedCodeAndTheCache() async {
+    let store = SharedStore.Context(accountID: "user_kai", suite: freshSuite())
+    store.myCode = MyCode(code: "OldCode000000000000EEE", link: "https://kithbot.app/p/OldCode000000000000EEE")
+    let m = cachedModel(FakePeopleCloud(), store)
+    await m.loadMine()
+    #expect(m.mine?.code == mineCode)
+    #expect(store.myCode?.code == mineCode)
+}
+
+@MainActor @Test func aFailedRefreshKeepsTheCachedCode() async {
+    let store = SharedStore.Context(accountID: "user_kai", suite: freshSuite())
+    store.myCode = kaiCode()
+    let cloud = FakePeopleCloud()
+    cloud.failMine = true
+    let m = cachedModel(cloud, store)
+    await m.loadMine()
+    #expect(m.mine?.code == mineCode)
+    #expect(!m.mineFailed)
+}
+
+@MainActor @Test func resetWritesTheNewCodeToTheCache() async {
+    let store = SharedStore.Context(accountID: "user_kai", suite: freshSuite())
+    let cloud = FakePeopleCloud()
+    await cachedModel(cloud, store).reset()
+    #expect(store.myCode?.code == cloud.resetTo)
+}
+
+@MainActor @Test func anotherAccountGetsNoCachedCode() {
+    let suite = freshSuite()
+    SharedStore.Context(accountID: "user_kai", suite: suite).myCode = kaiCode()
+    #expect(cachedModel(FakePeopleCloud(), SharedStore.Context(accountID: "user_ben", suite: suite)).mine == nil)
 }

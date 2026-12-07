@@ -671,7 +671,7 @@ final class AppStore {
         #if DEBUG
         if DemoScreens.active { name = DemoPeopleCloud.myName }
         #endif
-        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab) { [weak self] contactId in
+        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab, store: storage) { [weak self] contactId in
             self?.accounts.selection = PersonChatRoute.ref(contactId)
         }
     }
@@ -736,6 +736,8 @@ final class AppStore {
             LiveActivities.shared.sent(ref, bot: bot, progress: progress, store: store)
         }
         if let cloud {
+            // The Add people QR would wait on this code: fetch it once now into the account's cache.
+            if storage.myCode == nil { Task { if let code = try? await cloud.myCode() { storage.myCode = code } } }
             // Signed in: make this iPhone known to the account, then list its computers.
             Task { [weak accounts] in
                 do {
