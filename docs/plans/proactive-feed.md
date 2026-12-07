@@ -280,7 +280,7 @@ The designer and the architect agreed on the direction and disagreed on four det
 
 - **Attachment shape.** The designer calls it a `brief` (up to 3 blocks plus an open row). The architect calls it `{type: "blocks", blocks: [...], twin}`, storing up to 8 with the first few shown. Settled: one shape, `blocks`. The host stores up to 8. The card shows up to 3, then the "Whole trip · N to decide ›" row.
 - **Block types.** The designer needs `weather`, `checklist`, `message` and a `group` field on `rows`. The architect's P0 had only `checklist`. Settled: P0 adds all three new types plus `rows.group`.
-- **Push notifications.** The designer suggests a budget (2 a day per topic, plus anything due within 3 h). The architect says no pushes in v1. Settled: not in v1. The budget is open decision 2.
+- **Push notifications.** The designer suggests a budget (2 a day per topic, plus anything due within 3 h). The architect said no pushes in v1. Settled by Kai, 2026-12-08: "Feeds could be sometimes make a notification". The designer's budget is in v1: a topic post may notify, at most 2 notifications a day per topic plus anything due within 3 h, respecting quiet hours (22:00-07:00, except things due before 9:00). The host needs a per-topic notify count, and uses the post's line as the push text.
 - **Seen state and the New tag.** The designer wants a per-viewer seen hash per block. The architect has a content hash for no-op updates. Settled: P1 stores the per-block hash, and the New tag and folding are P4 (app side), reading that hash.
 
 ## Open decisions for Kai
@@ -288,7 +288,7 @@ The designer and the architect agreed on the direction and disagreed on four det
 Defaults are listed first, marked (rec).
 
 1. **Topic post size:** up to 3 parts then "Whole trip ›" (rec) / one part per post / only a preview of the trip page (what runs today).
-2. **Phone buzz on update:** at most 2 a day per topic plus anything due within 3 h (rec) / not in v1 / every update / never (Feed only).
+2. **Phone buzz on update:** settled by Kai, 2026-12-08: "Feeds could be sometimes make a notification". Rule: at most 2 notifications a day per topic, plus anything due within 3 h, respecting quiet hours (22:00-07:00, except things due before 9:00). Not open.
 3. **A tick:** personal learns it quietly on its next run, with no chat line and no new run; it may untick only after it saw the tick (rec) / also says "Packed rain jacket" in the chat / stays on the phone only.
 4. **Reacting to news (e.g. the Airbnb reply):** next brief run, morning and evening (rec) / a watch within about 10 minutes, with a run per change.
 5. **What it brings up unasked:** only topics it already holds, such as trips in calendar and email and threads Kai started (rec); quiet hours 22:00-07:00 except things due before 9:00; a hidden topic stays hidden when updated.
@@ -314,6 +314,8 @@ The architect's calls from the sketch, for the same review:
 | P4a/b | Apps: draw Feed stacks, ticks, detail view | iOS Kit + Feed views; desktop renderer blocks (designer's spec) | none |
 | P5 | personal's brief job + `proactive-brief` skill | personal role (builder), `kith schedule add` | none; only after the morning-feed verdict |
 | P6 | Watches | `core/kernel/src/steps` (`watch:` parse), `serve/host/src/steps.rs` (digest store, run-now) | **Watch.tla before proposed**; schedule-fire skill re-run (new `runNow` caller) |
+
+P1b (small, after P1): per-topic notification budget. The host keeps a per-topic notify count (2 a day, due-within-3 h exception, quiet hours 22:00-07:00 except due before 9:00) and sends the post's line as the push text. Model check: none.
 
 P1 and P2 can run in parallel after P0. P4 needs P1 (render) and P3 (ticks). P5 is useful after P1 and P2 alone (a
 read-only trip card); ticks follow with P3.
