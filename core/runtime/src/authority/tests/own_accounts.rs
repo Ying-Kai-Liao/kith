@@ -666,3 +666,28 @@ fn a_removal_marks_the_persons_own_accounts_closing_under_every_id_they_went_by(
     assert!(t["closing_profiles"].get("googledrive/g-1").is_some());
     assert!(t["closing_profiles"].get("slack2/a-1").is_some());
 }
+
+#[test]
+fn a_grant_that_swaps_one_own_account_for_another_is_refused_and_for_an_owners_cuts() {
+    // the switch is read before it goes off, so g-2 cannot land on the row the same write cut g-1 from
+    let mut rig = connected();
+    make(&mut rig, "sam", "googledrive/g-2");
+    let before = rig.tables();
+    let ans = rig
+        .call(
+            "people.secretGrant",
+            &via(json!({"agents": ["house@sam"], "service": "googledrive", "profiles": ["googledrive/g-2"]})),
+        )
+        .unwrap();
+    assert!(refused(&ans).contains("take it off first"), "{ans}");
+    assert_eq!(rig.tables(), before, "nothing changed");
+
+    rig.call(
+        "people.secretGrant",
+        &via(json!({"agents": ["house@sam"], "service": "googledrive", "profiles": ["googledrive/mine"]})),
+    )
+    .unwrap();
+    let t = rig.tables();
+    assert!(t["members"]["house"]["sam"].get("own_accounts").is_none());
+    assert_eq!(t["grants"]["house@sam"]["googledrive"], "googledrive/mine");
+}

@@ -170,14 +170,9 @@ pub(crate) fn own_accounts_set(
     if share_row(auth, agent, &canon).is_none() {
         return die(format!("{agent} is not shared with {canon}"));
     }
-    let mut dropped = 0;
-    if on {
-        entry(entry(table(auth, "members"), agent), &canon)
-            .insert("own_accounts".to_owned(), Value::Bool(true));
-    } else {
-        dropped = switch_off(auth, agent, &canon);
-    }
-    Ok(json!({ "ok": true, "person": canon, "ownAccounts": on, "dropped": dropped }))
+    entry(entry(table(auth, "members"), agent), &canon)
+        .insert("own_accounts".to_owned(), Value::Bool(true));
+    Ok(json!({ "ok": true, "person": canon, "ownAccounts": true, "dropped": 0 }))
 }
 
 /// A person's profile of a connector, made by them. Refused for a person who is cut off or unknown, and, when the caller

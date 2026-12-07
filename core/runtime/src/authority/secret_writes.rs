@@ -559,6 +559,26 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    // A write that takes a guest's own account off a row (which turns their switch off, G8) cannot also put one on it: the
+    // check below would read the switch before it went off. Refused before anything changes.
+    for n in a.agents {
+        let takes_own = grant_list(
+            peek(auth, "grants")
+                .and_then(|g| g.get(*n))
+                .and_then(|g| g.get(svc)),
+        )
+        .iter()
+        .any(|p| !profiles.contains(p) && super::own_accounts::is_by_person(auth, p));
+        if takes_own
+            && profiles
+                .iter()
+                .any(|p| super::own_accounts::is_by_person(auth, p))
+        {
+            return die(format!(
+                "{n}'s {svc} grant holds a person's own account: take it off first, then grant"
+            ));
+        }
+    }
     // a guest's own account goes only onto their own row, and only while the owner's switch is on
     for n in a.agents {
         for p in &profiles {
