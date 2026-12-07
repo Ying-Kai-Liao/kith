@@ -61,7 +61,12 @@ async fn kith_json(args: &[&str], budget: Duration) -> Result<Value> {
 
 /// `usageReport`'s answers, by period.
 static REPORTS: std::sync::LazyLock<crate::swr::Swr> =
-    std::sync::LazyLock::new(|| crate::swr::Swr::new(Duration::from_secs(30)));
+    std::sync::LazyLock::new(|| crate::swr::Swr::new(Duration::from_secs(30), Duration::from_secs(300)));
+
+/// Reads this month's report once the host is up, so the first You page doesn't wait for the ledger. Failures are ignored.
+pub async fn warm() {
+    let _ = REPORTS.get("month", true, || async { kith_json(&["cost", "usage", "month", "--json"], READ).await }).await;
+}
 
 /// How long an agent's per-person answer is kept for `myUsage`: each read starts the ledger and `kith-auth`, and an
 /// invited person can ask as often as they like.

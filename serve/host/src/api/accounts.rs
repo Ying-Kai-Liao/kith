@@ -38,8 +38,20 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-static ACCOUNTS: std::sync::LazyLock<crate::swr::Swr> =
-    std::sync::LazyLock::new(|| crate::swr::Swr::new(std::time::Duration::from_secs(20)));
+static ACCOUNTS: std::sync::LazyLock<crate::swr::Swr> = std::sync::LazyLock::new(|| {
+    crate::swr::Swr::new(std::time::Duration::from_secs(20), std::time::Duration::from_secs(300))
+});
+
+/// Reads the accounts once the host is up (a process per agent: the first You page would wait 30 s). Failures are ignored.
+pub async fn warm() {
+    let Ok(bin) = kith().await else { return };
+    let _ = ACCOUNTS
+        .get("all", true, move || {
+            let bin = bin.clone();
+            async move { read(&bin).await }
+        })
+        .await;
+}
 
 pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     Ok(ControlFlow::Break(match method {

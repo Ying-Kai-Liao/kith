@@ -15,6 +15,9 @@ type Slot = Arc<tokio::sync::Mutex<()>>;
 pub struct Swr {
     /// An answer this young is handed out as it is.
     fresh: Duration,
+    /// One older than `fresh` but younger than this is handed out too, with a read behind it; an older one (the Mac slept)
+    /// is not shown: the caller waits for a read.
+    max: Duration,
     /// Tests of the callers read for real each time; the cache's own tests turn this on.
     on: bool,
     kept: Mutex<HashMap<String, (Instant, Value)>>,
@@ -23,12 +26,12 @@ pub struct Swr {
 }
 
 impl Swr {
-    pub fn new(fresh: Duration) -> Self {
-        Self::with(fresh, !cfg!(test))
+    pub fn new(fresh: Duration, max: Duration) -> Self {
+        Self::with(fresh, max, !cfg!(test))
     }
 
-    fn with(fresh: Duration, on: bool) -> Self {
-        Self { fresh, on, kept: Mutex::new(HashMap::new()), reading: Mutex::new(HashMap::new()) }
+    fn with(fresh: Duration, max: Duration, on: bool) -> Self {
+        Self { fresh, max, on, kept: Mutex::new(HashMap::new()), reading: Mutex::new(HashMap::new()) }
     }
 
     fn kept(&self, key: &str) -> Option<(Instant, Value)> {
@@ -58,7 +61,7 @@ impl Swr {
         if !self.on {
             return load().await;
         }
-        if !force && let Some((at, value)) = self.kept(key) {
+        if !force && let Some((at, value)) = self.kept(key).filter(|(at, _)| at.elapsed() < self.max) {
             if at.elapsed() >= self.fresh {
                 let (slot, key) = (self.slot(key), key.to_owned());
                 tokio::spawn(async move {
@@ -106,18 +109,21 @@ mod tests {
 
     #[tokio::test]
     async fn asking_together_reads_once_and_a_young_answer_is_kept() {
-        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::from_secs(60), true));
+        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::from_secs(60), Duration::from_secs(600), true));
         static N: AtomicUsize = AtomicUsize::new(0);
         let s: &'static Swr = &S;
         let all = futures::future::join_all((0..8).map(|_| s.get("k", false, counted(&N, 50)))).await;
         assert!(all.iter().all(|r| r.as_ref().unwrap() == &json!(1)));
+        let began = Instant::now();
         assert_eq!(s.get("k", false, counted(&N, 50)).await.unwrap(), json!(1));
+        // A hit is a map read, not a wait for the 50 ms load.
+        assert!(began.elapsed() < Duration::from_millis(20), "{:?}", began.elapsed());
         assert_eq!(N.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn an_old_answer_is_returned_at_once_and_the_next_one_is_new() {
-        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::ZERO, true));
+        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::ZERO, Duration::from_secs(600), true));
         static N: AtomicUsize = AtomicUsize::new(0);
         let s: &'static Swr = &S;
         assert_eq!(s.get("k", false, counted(&N, 0)).await.unwrap(), json!(1));
@@ -130,8 +136,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_past_the_max_age_is_read_again_before_it_is_shown() {
+        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::ZERO, Duration::from_millis(100), true));
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let s: &'static Swr = &S;
+        assert_eq!(s.get("k", false, counted(&N, 0)).await.unwrap(), json!(1));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Too old to show: this one waits for a read (and the waiting ones share it).
+        let (a, b) = tokio::join!(s.get("k", false, counted(&N, 50)), s.get("k", false, counted(&N, 50)));
+        assert_eq!((a.unwrap(), b.unwrap()), (json!(2), json!(2)));
+        assert_eq!(N.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn force_and_put_replace_the_answer_and_a_failure_is_not_kept() {
-        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::from_secs(60), true));
+        static S: LazyLock<Swr> = LazyLock::new(|| Swr::with(Duration::from_secs(60), Duration::from_secs(600), true));
         static N: AtomicUsize = AtomicUsize::new(0);
         let s: &'static Swr = &S;
         assert_eq!(s.get("k", false, counted(&N, 0)).await.unwrap(), json!(1));
