@@ -115,7 +115,7 @@ export async function addContact(c: Ctx): Promise<Responses["addContact"]> {
     ),
     // The adder is who made this fresh start, so the notice and the email rule read it that way.
     run(
-      `UPDATE contacts SET live = 1, epoch = epoch + 1, base = epoch + 1, ended_by = NULL, ender_user_id = NULL, ended_at = NULL,
+      `UPDATE contacts SET live = 1, epoch = epoch + 1, base = epoch + 1, base_at = ?4, ended_by = NULL, ender_user_id = NULL, ended_at = NULL,
          inviter_user_id = ?2, made_via = ?3, updated_at = ?4, op = ?7, pgen = pgen + 1
        WHERE live = 0 AND ender_user_id = ?2 AND epoch = ?6 AND COALESCE(ended_by, '') != 'accountDeleted'
          AND ${codeIsCurrent} AND contacts.user_lo = min(cc.user_id, ?2) AND contacts.user_hi = max(cc.user_id, ?2))`,

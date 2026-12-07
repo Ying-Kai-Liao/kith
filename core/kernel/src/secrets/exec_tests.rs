@@ -309,3 +309,56 @@ fn an_optional_name_is_filled_at_the_profile_s_incarnation_skipped_when_absent_o
     let d = prepare(&h.ctx(), env, "echo", "svca", &cmd()).unwrap_err();
     assert!(d.msg.contains("TOKEN does not resolve"), "{}", d.msg);
 }
+
+#[test]
+fn a_step_gets_the_grant_through_the_same_logic_and_only_for_the_owner() {
+    use super::exec::{StepRefusal, step_grant};
+    let (h, env) = home("step");
+    // the fixed environment is the whole environment: nothing else of the caller comes through
+    let g = step_grant(&h.ctx(), env.clone(), "echo", "svca").unwrap();
+    assert_eq!(g.profile, "p1");
+    assert_eq!(g.own["TOKEN"], "tok");
+    assert_eq!(g.own["WHO"], "agent-echo");
+    assert_eq!(
+        g.own.len(),
+        2,
+        "the settings and the secrets, nothing of the run: {:?}",
+        g.own.keys()
+    );
+    assert_eq!(g.secrets, ["tok"]);
+    let log = std::fs::read_to_string(h.auth().with_file_name("auth.log")).unwrap();
+    assert!(
+        log.contains("\tstep\tsvca\tp1\tfor=echo\trun=echo\t"),
+        "{log}"
+    );
+    assert!(!log.contains("tok\n") && !log.contains("=tok"), "{log}");
+    // not granted: nothing is read, nothing is logged
+    let before = log.len();
+    let r = step_grant(&h.ctx(), env.clone(), "echo", "svcz").unwrap_err();
+    assert!(
+        matches!(&r, StepRefusal::NotGranted(w) if w.contains("has no grant for svcz")),
+        "{r:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.auth().with_file_name("auth.log"))
+            .unwrap()
+            .len(),
+        before
+    );
+    // a secret that does not resolve is a failure of the start, not a missing grant
+    let mut bare = env.clone();
+    bare.remove("SVC_TOKEN");
+    let r = step_grant(&h.ctx(), bare, "echo", "svca").unwrap_err();
+    assert!(
+        matches!(&r, StepRefusal::Failed(w) if w.contains("TOKEN does not resolve")),
+        "{r:?}"
+    );
+    // a person's run is never a step's: the owner only
+    let mut as_sam = env;
+    as_sam.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    let r = step_grant(&h.ctx(), as_sam, "echo", "svca").unwrap_err();
+    assert!(
+        matches!(&r, StepRefusal::NotGranted(w) if w.contains("owner only")),
+        "{r:?}"
+    );
+}

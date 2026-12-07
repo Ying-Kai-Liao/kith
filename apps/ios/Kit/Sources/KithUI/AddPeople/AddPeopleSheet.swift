@@ -20,6 +20,11 @@ public struct AddPeopleSheet: View {
                 }
             }
             if case .working = model.phase { ProgressView().controlSize(.large) }
+            // Over the sheet, not under it: the person showing their code is the one who hears "<name> added you".
+            PeopleAddedBanner(chats: model.chats) { contactId in
+                model.openChat(contactId)
+                dismiss()
+            }
         }
         .task { await model.loadMine() }
         .onChange(of: model.phase) { _, phase in

@@ -30,6 +30,7 @@ mod room_people;
 mod room_secrets;
 mod schema;
 mod session_grants;
+mod share;
 mod suspended;
 mod threads;
 

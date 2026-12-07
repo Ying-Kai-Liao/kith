@@ -1,5 +1,8 @@
 //! The address an invite is meant for: normalised on the Mac, kept with the invite, and shown to the cloud only as a hash.
 
+// createInvite ignores an address now (people share 6); package I deletes this file with the D1/D3 code that reads it.
+#![allow(dead_code, reason = "no caller is left until package I deletes it")]
+
 use super::people::hex;
 use crate::remote::crypto;
 use anyhow::{Result, bail};

@@ -327,6 +327,26 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     #expect(store.items("ct_1").isEmpty)
 }
 
+@Test @MainActor func aBelievedContactAddedLineRaisesTheBannerOnce() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    cloud.inbox = [row("pm_a", "added:scan:user_jas")]
+    await store.collect()
+    #expect(store.addedBanner?.contactId == "ct_1")
+    store.addedBanner = nil
+    // The same row again is not news.
+    store.take(row("pm_a", "added:scan:user_jas"))
+    #expect(store.addedBanner == nil)
+}
+
+@Test @MainActor func anUnbelievedOrOwnOrOldContactAddedLineRaisesNoBanner() async {
+    let (store, _, _, _) = make()
+    store.take(row("pm_a", "added:scan:user_kai"))
+    store.take(row("pm_b", "added:scan:user_kai", from: "user_kai"))
+    store.take(row("pm_c", "added:scan:user_jas", at: -11 * 60_000))
+    #expect(store.addedBanner == nil)
+}
+
 @Test @MainActor func announcingAnAddSealsOneContactAddedMessage() async {
     let (store, cloud, _, _) = make()
     await store.announceAdded(contact(), via: .link, myName: "Kai")

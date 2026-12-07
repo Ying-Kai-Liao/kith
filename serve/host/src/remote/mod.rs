@@ -7,6 +7,7 @@ pub mod channel;
 pub mod cloud;
 pub mod core_revokes;
 pub mod crypto;
+pub mod forget;
 pub mod handle_revokes;
 pub mod identity;
 pub mod members;
