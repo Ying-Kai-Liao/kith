@@ -27,6 +27,11 @@ print(max(devs, key=rank)["udid"])
 echo "simulator $udid, app $bundle"
 xcrun simctl boot "$udid" || true
 xcrun simctl bootstatus "$udid" -b
+# The first keyboard of a fresh simulator shows a "Speed up your typing" intro that covers the screen; mark it seen.
+for key in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
+  xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences "$key" -bool true || true
+done
+xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences KeyboardContinuousPathEnabled -bool false || true
 xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 xcrun simctl install "$udid" "$app"
 

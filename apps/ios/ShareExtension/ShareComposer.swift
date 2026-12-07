@@ -12,7 +12,7 @@ struct ShareComposer: View {
     var body: some View {
         ShareComposeView(
             content: content,
-            chats: context.bots.filter { !$0.bot.hidden }.sorted { $0.bot.lastAt > $1.bot.lastAt },
+            chats: context.bots.filter { !$0.bot.hidden }.sorted { ($0.bot.lastAt, $1.bot.name) > ($1.bot.lastAt, $0.bot.name) },
             accountId: context.accountID,
             macNames: Dictionary(context.computers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
             lastTarget: context.lastShareTarget,

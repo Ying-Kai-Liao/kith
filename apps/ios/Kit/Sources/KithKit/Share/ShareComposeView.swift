@@ -29,7 +29,8 @@ public struct ShareComposeView: View {
                 lastTarget: BotReference?, preselected: BotReference?, queue: @escaping (PendingShare) -> Void,
                 finish: @escaping () -> Void, cancel: @escaping () -> Void) {
         self.content = content
-        self.chats = chats
+        // Ties on lastAt fall back to the name, so the list does not reshuffle between opens (dictionary order).
+        self.chats = chats.sorted { ($0.bot.lastAt, $1.bot.name) > ($1.bot.lastAt, $0.bot.name) }
         self.accountId = accountId
         self.macNames = macNames
         self.lastTarget = lastTarget
@@ -107,8 +108,9 @@ public struct ShareComposeView: View {
                 }
             }
             Section {
-                ShareContentPreview(content: content)
+                ShareContentPreview(content: content, compact: noteFocused)
                 TextField("Add a note", text: $note, axis: .vertical).lineLimit(1...4).focused($noteFocused)
+                    .tint(Palette.ink)
             } footer: {
                 Text("Sends when Kith next opens.").font(.system(size: 13))
             }
@@ -169,6 +171,8 @@ public struct ShareComposeView: View {
 /// What is being shared: a link's title and domain, or the text, and the photos and videos as tiles.
 struct ShareContentPreview: View {
     let content: ShareContent
+    /// The keyboard is up: a lone picture shrinks so the note and the footer stay above it.
+    var compact = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -197,7 +201,7 @@ struct ShareContentPreview: View {
     private var media: some View {
         VStack(alignment: .leading, spacing: 8) {
             if content.media.count == 1, let only = content.media.first {
-                ShareTile(media: only, size: nil, more: 0)
+                ShareTile(media: only, size: nil, more: 0, maxHeight: compact ? 90 : 180)
             } else {
                 HStack(spacing: 6) {
                     ForEach(Array(content.media.prefix(4).enumerated()), id: \.element.id) { index, item in
@@ -219,16 +223,19 @@ struct ShareTile: View {
     let size: CGFloat?
     /// More than 0: how many the tile stands for; it shows "+N" over a scrim.
     let more: Int
+    var maxHeight: CGFloat = 180
 
     var body: some View {
         Group {
             if let size {
                 picture(fill: true).frame(width: size, height: size)
             } else {
-                picture(fill: false).frame(maxWidth: .infinity, maxHeight: 180)
+                picture(fill: false).frame(maxHeight: maxHeight)
             }
         }
-        .background(Palette.panel)
+        // The panel only shows behind a placeholder or a square; a fitted picture has no band around it.
+        .background(media.thumbnail == nil || size != nil ? Palette.panel : Color.clear)
+        .overlay { if media.isTooLarge { tooLargeMark } }
         .overlay(alignment: .bottomLeading) { if media.kind == .video, more == 0 { videoMark } }
         .overlay {
             if more > 0 {
@@ -255,6 +262,15 @@ struct ShareTile: View {
                 .font(.title3).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .frame(minHeight: size == nil ? 96 : 0)
+        }
+    }
+
+    /// Dims a file that is over the limit, so the list of tiles shows which one blocks Send.
+    private var tooLargeMark: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.45)
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 16)).foregroundStyle(.white).padding(5)
         }
     }
 
