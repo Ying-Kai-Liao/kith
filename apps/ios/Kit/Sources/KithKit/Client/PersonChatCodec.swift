@@ -10,14 +10,19 @@ public struct PersonChatBody: Equatable, Sendable {
     /// `trustedAuthor` and `trustedSystem` keep one only when its `ofUser` is the account that sealed the message.
     public var author: HostContract.PersonChatAuthor?
     public var system: HostContract.PersonChatSystem?
-    public init(text: String, ts: Int64, author: HostContract.PersonChatAuthor? = nil, system: HostContract.PersonChatSystem? = nil) {
-        (self.text, self.ts, self.author, self.system) = (text, ts, author, system)
+    /// The same `system` slot when it carries a sharing event (contactAdded, agentShared, ...): see `trustedShare`.
+    public var share: HostContract.ShareSystemEvent?
+    public init(text: String, ts: Int64, author: HostContract.PersonChatAuthor? = nil, system: HostContract.PersonChatSystem? = nil,
+                share: HostContract.ShareSystemEvent? = nil) {
+        (self.text, self.ts, self.author, self.system, self.share) = (text, ts, author, system, share)
     }
 
     /// The agent author, only when it says it is of the account that sealed this message (as the host does): an agent's
     /// reply is the owner's, so the other person's message can't pass as one.
     public func trustedAuthor(sender: String) -> HostContract.PersonChatAuthor? { author.flatMap { $0.ofUser == sender ? $0 : nil } }
     public func trustedSystem(sender: String) -> HostContract.PersonChatSystem? { system.flatMap { $0.ofUser == sender ? $0 : nil } }
+    /// A sharing event, only when it says it is of the account that sealed this message (a contactAdded line speaks for its adder only).
+    public func trustedShare(sender: String) -> HostContract.ShareSystemEvent? { share.flatMap { $0.ofUser == sender ? $0 : nil } }
 }
 
 /// Seals and opens person-chat messages for this device (phase4a-build.md §3): `PersonChatCrypto` plus this device's keys
@@ -51,9 +56,47 @@ public struct PersonChatCodec: Sendable {
         /// Only an agent's reply or a line the host wrote carries these; a message from a person has neither.
         var author: HostContract.PersonChatAuthor?
         var system: HostContract.PersonChatSystem?
+        /// A sharing event rides the same `system` key; the two shapes are told apart by what decodes.
+        var share: HostContract.ShareSystemEvent?
+
+        enum CodingKeys: String, CodingKey { case v, text, ts, author, system }
+
+        init(text: String, ts: Int64, author: HostContract.PersonChatAuthor? = nil, system: HostContract.PersonChatSystem? = nil,
+             share: HostContract.ShareSystemEvent? = nil) {
+            (self.text, self.ts, self.author, self.system, self.share) = (text, ts, author, system, share)
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            v = (try? c.decode(Int.self, forKey: .v)) ?? 1
+            text = try c.decode(String.self, forKey: .text)
+            ts = try c.decode(Int64.self, forKey: .ts)
+            author = try c.decodeIfPresent(HostContract.PersonChatAuthor.self, forKey: .author)
+            system = try? c.decodeIfPresent(HostContract.PersonChatSystem.self, forKey: .system)
+            share = try? c.decodeIfPresent(HostContract.ShareSystemEvent.self, forKey: .system)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(v, forKey: .v)
+            try c.encode(text, forKey: .text)
+            try c.encode(ts, forKey: .ts)
+            try c.encodeIfPresent(author, forKey: .author)
+            if let share { try c.encode(share, forKey: .system) } else { try c.encodeIfPresent(system, forKey: .system) }
+        }
     }
 
     public func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend {
+        try seal(Plain(text: text, ts: ts), contactId: contactId, epoch: epoch, msgId: msgId, directory: directory)
+    }
+
+    /// A message whose `system` slot carries a sharing event (`text` is the fallback an older app shows).
+    public func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+                     share: HostContract.ShareSystemEvent) throws -> PcSend {
+        try seal(Plain(text: text, ts: ts, share: share), contactId: contactId, epoch: epoch, msgId: msgId, directory: directory)
+    }
+
+    private func seal(_ message: Plain, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend {
         var to: [PersonChatCrypto.SealTo] = []
         for d in directory.devices {
             guard let signPub = Data(base64URL: d.key), let boxPub = Data(base64URL: d.boxKey), let sig = Data(base64URL: d.boxSig),
@@ -65,7 +108,7 @@ public struct PersonChatCodec: Sendable {
             guard let boxPub = Data(base64URL: c.boxKey) else { throw Failure.badBoxSig("computer:\(c.computerId)") }
             to.append(.init(r: "computer:\(c.computerId)", boxPub: boxPub))
         }
-        let plain = try JSONEncoder().encode(Plain(text: text, ts: ts))
+        let plain = try JSONEncoder().encode(message)
         let env = try PersonChatCrypto.seal(plaintext: plain, contactId: contactId, epoch: UInt64(epoch), msgId: msgId, to: to,
                                             senderPublicKey: identity.deviceKey, sign: { try identity.sign($0) })
         return PcSend(msgId: msgId, epoch: epoch, ct: env.ct.base64URL, sig: env.sig.base64URL,
@@ -88,7 +131,7 @@ public struct PersonChatCodec: Sendable {
 
     static func decodeBody(_ body: Data) throws -> PersonChatBody {
         guard let plain = try? JSONDecoder().decode(Plain.self, from: body) else { throw Failure.badBody }
-        return PersonChatBody(text: plain.text, ts: plain.ts, author: plain.author, system: plain.system)
+        return PersonChatBody(text: plain.text, ts: plain.ts, author: plain.author, system: plain.system, share: plain.share)
     }
 
     /// For the Notification Service Extension: opens the inbox row a person-chat push carries (`data.pc`) with this

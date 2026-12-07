@@ -6,7 +6,7 @@
 //! and learns of memberships back through `remote::members`.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
-use super::{invite_address, invite_preview, roles, str_arg};
+use super::{invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::chat::{invite_rooms, room_people};
@@ -24,11 +24,8 @@ use std::sync::Arc;
 
 use kith_kernel::GUESTS_NOT_ON_WINDOWS;
 
-/// An invite's link stays good this long.
-const INVITE_MS: i64 = 24 * 60 * 60 * 1000;
-/// Dollars a month an invited person's runs of one agent may cost, until the owner changes it.
-const BUDGET: &str = "20";
-
+/// An invite's link stays good this long (the cloud allows 7 days for an unbound one; people share 6.2).
+const INVITE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// kith-auth rewrites auth.json whole on every change: one writer at a time.
 pub(crate) static AUTH_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -68,12 +65,17 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let mode = if b["mode"] == "remove" { PersonRevokeMode::Remove } else { PersonRevokeMode::Pause };
             revoke_person(hub, str_arg(&b, "personId")?, true, mode).await?
         }
+        // The owner lifting their own row on a contact that has no person here (a fresh start forgot them): by account.
+        "unrevokePerson" if b["personId"].is_null() && b["userId"].is_string() => {
+            super::share::lift_row(hub, str_arg(&b, "userId")?).await?
+        }
+        "shareAgent" => super::share::share_agent(hub, &b).await?,
         "unrevokePerson" => revoke_person(hub, str_arg(&b, "personId")?, false, PersonRevokeMode::Pause).await?,
         "accessLedger" => json!({"grants": access_ledger(&b).await?}),
         "removeGrant" => remove_grant(str_arg(&b, "kind")?, str_arg(&b, "key")?).await?,
         "audit" => json!({"audit": hub.store.audit_list(b["since"].as_i64().unwrap_or(0), b["personId"].as_str())?}),
         "startChat" => start_chat(hub, caller, &b).await?,
-        "proveInvite" => prove_invite(hub, caller, &b).await?,
+        "proveInvite" => super::invite_proof::prove_invite(hub, caller, &b).await?,
         _ => return Ok(ControlFlow::Continue(b)),
     }))
 }
@@ -128,32 +130,25 @@ pub(super) async fn auth_bin() -> Result<std::path::PathBuf> {
     account::bin().await.ok_or_else(|| anyhow!("kith-auth wasn't found on this computer, so people can't be invited."))
 }
 
-async fn person_exists(bin: &Path, id: &str) -> bool {
+pub(super) async fn person_exists(bin: &Path, id: &str) -> bool {
     super::authority::run_auth(bin, &["people", id]).await.is_ok()
 }
 
 /// A removed person's id (or someone's old one): a new person never takes it, so never their memory, files or logins.
-async fn retired(bin: &Path, id: &str) -> bool {
+pub(super) async fn retired(bin: &Path, id: &str) -> bool {
     super::authority::run_auth(bin, &["retired", id]).await.is_ok()
 }
 
-async fn grant(bin: &Path, person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
+/// A grant carries no per-agent budget any more (`_fresh`, whether it is the first of this agent, is kept for the
+/// callers): the person's one monthly limit over all their agents is set where the person is made.
+pub(super) async fn grant(bin: &Path, person: &str, agent: &str, role: &str, _fresh: bool) -> Result<()> {
     let preset = format!("preset={role}");
-    let mut args = vec!["member", agent, person, preset.as_str()];
-    // A first grant carries the default budget; a changed role keeps whatever budget the owner set since.
-    let budget = format!("budget={BUDGET}");
-    if fresh {
-        args.push(&budget);
-    }
-    super::authority::run_auth(bin, &args).await.map(drop)
+    super::authority::run_auth(bin, &["member", agent, person, preset.as_str()]).await.map(drop)
 }
 
 /// [`grant`] through the core: `people.grant`, with the settings `kith-auth member` gets.
-async fn core_grant(person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
-    let mut params = json!({"person": person, "agent": agent, "preset": role});
-    if fresh {
-        params["budget"] = BUDGET.into();
-    }
+async fn core_grant(person: &str, agent: &str, role: &str, _fresh: bool) -> Result<()> {
+    let params = json!({"person": person, "agent": agent, "preset": role});
     super::authority::owner_call("people.grant", params, false).await.map(drop)
 }
 
@@ -223,7 +218,11 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let agents = roles_of(&b["agents"])?;
     let rooms = invite_rooms_of(hub, &b["rooms"])?;
     // Refused before anything is made, so junk leaves nothing to undo.
-    let address = invite_address::parse(b["address"].as_str())?;
+    // People share: "Someone new" carries no address, and a link is the one way in. An address an old app still sends
+    // is logged and dropped, so it can't bind an invite to anyone.
+    if b["address"].as_str().is_some_and(|a| !a.trim().is_empty()) {
+        tracing::info!("createInvite: an address was sent and is ignored");
+    }
     // Refused here, before anything is made; `make_invite` reads it again from `b`.
     invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
@@ -231,7 +230,7 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let _w = AUTH_WRITES.lock().await;
 
     let mut undo = Undo::default();
-    let outcome = make_invite(hub, &bin, b, &agents, &rooms, address.as_ref(), &mut undo).await;
+    let outcome = make_invite(hub, &bin, b, &agents, &rooms, &mut undo).await;
     if outcome.is_err() {
         undo.run(hub, &bin).await;
     }
@@ -244,7 +243,6 @@ async fn make_invite(
     b: &Value,
     agents: &BTreeMap<String, String>,
     rooms: &[String],
-    address: Option<&invite_address::Address>,
     undo: &mut Undo,
 ) -> Result<Value> {
     // An owner-supplied id obeys kith-auth's rule: no leading dash, nothing that could pass for a flag.
@@ -284,8 +282,20 @@ async fn make_invite(
             hub.store.put_person(&id, name)?;
             id
         }
-        _ => bail!("Give the person's `name`, or the `personId` of someone kith already knows."),
+        // No name (Someone new): the person is `guest-<6 hex>`, named from the membership's `name` when it lands.
+        _ => {
+            let mut id = format!("guest-{}", hex(&crypto::random::<3>()));
+            while retired(bin, &id).await || person_exists(bin, &id).await {
+                id = format!("guest-{}", hex(&crypto::random::<3>()));
+            }
+            super::authority::run_auth(bin, &["person", &id]).await?;
+            undo.person = Some(id.clone());
+            hub.store.put_person(&id, &id)?;
+            id
+        }
     };
+    // The person's one monthly limit over all their agents, unless they have one or the owner chose none.
+    crate::limits::default_person_cap(bin, &person).await.context("setting their monthly limit")?;
     // A room part joins only through this invite's own proof, and an account that already joined here is not accepted
     // again (`members::apply`), so rooms on such an invite would never join.
     if !rooms.is_empty() && hub.store.memberships()?.iter().any(|m| m.person_id == person) {
@@ -328,9 +338,6 @@ async fn make_invite(
     hub.store.put_invite(&invite)?;
     undo.invite = Some(invite_id.clone());
     hub.store.put_invite_rooms(&invite_id, rooms)?;
-    if let Some(a) = address {
-        hub.store.put_invite_address(&invite_id, a.kind.as_str(), &a.value)?;
-    }
     // Sealed with the token, so only the link opens it; one that can't be made leaves the invite with the generic text.
     let note = invite_preview::parse_note(b["note"].as_str())?;
     let content = invite_preview::build(hub, agents, rooms, note.as_deref(), invite.expires_at).await;
@@ -340,7 +347,7 @@ async fn make_invite(
         token_hash: hex(&crypto::sha256(&[proof.as_bytes()])),
         expires_at: invite.expires_at,
         preview,
-        addr_hash: address.map(invite_address::hash),
+        addr_hash: None,
         for_user: None,
         made_base: None,
     };
@@ -511,7 +518,9 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 "personId": a.id, "name": name,
                 "agents": roles("own"), "everyoneAgents": roles("everyone"),
                 "projects": host.map(|p| p.projects.clone()).unwrap_or_default(),
-                "joined": joined.is_some(), "userId": joined.map(|m| m.user_id.clone()),
+                // A pending person (shared with a contact who hasn't opened it yet) names the account they are for.
+                "joined": joined.is_some(),
+                "userId": joined.map(|m| m.user_id.clone()).or_else(|| hub.store.person_binding(&a.id).0),
                 "membershipId": joined.map(|m| m.membership_id.clone()),
                 "openInvites": waiting, "devices": devices, "createdAt": host.map(|p| p.created_at),
                 "autoBots": host.is_some_and(|p| p.auto_bots),
@@ -618,6 +627,9 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // logged: the file has the change, and the gate only closes until `core-migrate` imports it.
             // A switched host wrote the core already (`run_auth`): no second copy to make.
             let on_core = super::authority::mirrors_to_core() && !super::authority::switched_now();
+            // A grant carries no per-agent budget: an old person with no limit over all their agents gets the default
+            // before they get another agent, so a new agent never runs uncapped.
+            crate::limits::default_person_cap(&bin, id).await.context("setting their monthly limit")?;
             for (agent, role) in &want {
                 let had = roles::may_use(id, agent).await;
                 grant(&bin, id, agent, role, !had).await.with_context(|| format!("giving {id} {agent}"))?;
@@ -665,6 +677,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     if changed_agents {
         enforce_person_access(hub, id, lost_agent).await;
+        // The cards of what was shared hear the change (shareChanged, shareStopped), and an invite nobody can use goes.
+        super::share::after_access_change(hub, id).await;
     }
     for w in &warnings {
         tracing::warn!(person = id, "{w}");
@@ -760,16 +774,23 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
 /// before 4a, with no mode, which the cloud reads as a pause that can't end a contact. So is a person who invited the
 /// owner first: that contact is hers, the owner's Remove must never be sent as an end of it (the cloud would run a remove
 /// of someone else's contact as a pause), and its undo is not the owner's to name an epoch for.
-fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
+pub(super) fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
     let plain = PersonRevoke { user_id: user_id.to_owned(), ..Default::default() };
-    let Some(c) = hub.store.contact_of_user(user_id).filter(|c| c.mine) else { return plain };
-    // A pause of a contact this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
-    let remove = if revoke { mode == PersonRevokeMode::Remove || !c.live } else { !c.live };
-    if remove {
-        PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain }
-    } else {
-        PersonRevoke { mode: Some(PersonRevokeMode::Pause), pgen: Some(c.pgen), ..plain }
+    let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
+    let removal = PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain.clone() };
+    // Who ended it, as the cloud said; a legacy contact (no ender) is the owner's when the owner invited it.
+    let ended_by_owner = c.ender.as_deref().map_or(c.mine, |e| e == "owner");
+    if revoke {
+        // Remove ends ANY contact, one the other account made too (people share: either side ends). A pause of a contact
+        // this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
+        if mode == PersonRevokeMode::Remove || !c.live {
+            return removal;
+        }
+    } else if !c.live {
+        // An undo is the owner's only for what the owner ended; the other side's end is theirs to undo.
+        return if ended_by_owner { removal } else { plain };
     }
+    if c.mine { PersonRevoke { mode: Some(PersonRevokeMode::Pause), pgen: Some(c.pgen), ..plain } } else { plain }
 }
 
 /// Reads the cloud's answer to [`contact_request`]. A change it refused because the contact moved on (`staleEpoch`,
@@ -1065,44 +1086,6 @@ async fn remove_grant(kind: &str, key: &str) -> Result<Value> {
         bail!("kith-auth still lists it; it wasn't removed");
     }
     Ok(json!({"removed": entry}))
-}
-
-/// Wrong tries a device may make at `proveInvite` per window.
-const PROOF_TRIES: usize = 5;
-const PROOF_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-static PROOF_ATTEMPTS: std::sync::Mutex<BTreeMap<String, Vec<std::time::Instant>>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
-/// `proveInvite {inviteId, token}`: a new device of an invited account shows the invite token from its link, which the
-/// cloud never saw (it only knows sha256 of sha256 of it). Until it does, the device can call nothing else, so a cloud
-/// that made up a membership can bind and approve devices but still can't reach any chat.
-async fn prove_invite(hub: &Arc<Hub>, caller: &Caller, b: &Value) -> Result<Value> {
-    let Principal::Unproven(person) = principal(&hub.store, caller) else {
-        bail!("This device has already shown its invite.");
-    };
-    let key = caller.device_key().to_owned();
-    {
-        let mut tries = PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mine = tries.entry(key.clone()).or_default();
-        mine.retain(|t| t.elapsed() < PROOF_WINDOW);
-        if mine.len() >= PROOF_TRIES {
-            return Err(NotAllowed("Too many tries. Wait a few minutes.".into()).into());
-        }
-        mine.push(std::time::Instant::now());
-    }
-    let (id, token) = (str_arg(b, "inviteId")?, str_arg(b, "token")?);
-    let joined = hub.store.memberships()?.into_iter().any(|m| m.person_id == person && m.invite_id == id);
-    let stored = hub.store.invite(id).filter(|i| i.person_id == person);
-    let given = crypto::sha256(&[hex(&crypto::sha256(&[token.as_bytes()])).as_bytes()]);
-    let ok = joined && stored.is_some_and(|i| crypto::ct_eq(&crypto::sha256(&[i.token_hash.as_bytes()]), &given));
-    if !ok {
-        return Err(NotAllowed("That isn't this invite's token.".into()).into());
-    }
-    hub.store.set_device_proven(&key)?;
-    PROOF_ATTEMPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
-    // The rooms the invite names: a failure there is logged and retried at the next prove or start, never the prove's.
-    invite_rooms::reconcile(hub.clone()).await;
-    Ok(json!({"proven": true}))
 }
 
 /// `startChat`: an invited person's own chat with an agent granted to them (one per agent), made from the owner's bot

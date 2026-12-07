@@ -2,7 +2,7 @@ import KithKit
 import SwiftUI
 import UIKit
 
-/// A file an agent shared: a picture shows as a picture (tap for full size, with Share and Save Image), anything
+/// A file an agent shared: a picture shows as a picture (tap for full size, with Share and Save Image), an .html page as a page card, anything
 /// else, or a picture too large or unreadable to show, as the download card.
 struct SharedFileView: View {
     let entry: Entry
@@ -13,6 +13,8 @@ struct SharedFileView: View {
     var body: some View {
         if ImageGridPlan.isInline(file) {
             SharedImage(entry: entry, file: file)
+        } else if ArtifactLinks.isHTMLFile(file.name) {
+            ChatPageCard(entry: entry, file: file)
         } else {
             FileDownloadCard(entry: entry, file: file)
         }

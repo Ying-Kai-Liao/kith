@@ -145,7 +145,7 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
 <body data-c="${escapeHtml(cid)}" data-i="${escapeHtml(iid)}" data-store="${escapeHtml(GET_KITH_URL)}"><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <h1 id="title">You're invited to Kith</h1>
-<div class="lead" id="lead"><p id="intro">Someone invited you to talk to an agent of theirs. An agent is a helper that runs on their Mac, and Kith is the app where you talk to it.</p></div>
+<div class="lead" id="lead"><p id="intro">Someone invited you to talk to an agent. An agent is a helper that runs on a Mac, and Kith is the app where you talk to it.</p></div>
 <ul id="items" class="items"></ul>
 <p id="trust" hidden></p>
 <div id="ok" hidden>
@@ -165,6 +165,28 @@ export async function invitePage(_c: Ctx, [cid, iid]: string[]): Promise<Respons
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": `default-src 'none'; script-src '${hash}'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    },
+  });
+}
+
+/** The page for an /i/ link that was cut off or has extra parts. Static, so no script and no CSP hash. */
+export function incompleteInvitePage(): Response {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Open in Kith</title><link rel="icon" href="/img/mark.png"><style>${STYLE}</style></head>
+<body><div class="sky" aria-hidden="true"></div><main>
+<div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
+<h1>This link doesn't work</h1>
+<p>This invite link is incomplete. Ask for a new one.</p>
+</main></body></html>`;
+  return new Response(html, {
+    status: 404,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -218,7 +240,7 @@ export async function contactPage(c: Ctx, [code]: string[]): Promise<Response> {
 <body><div class="sky" aria-hidden="true"></div><main>
 <div class="brand"><img src="/img/mark.png" width="32" height="32" alt="">kith</div>
 <h1>This link doesn't work</h1>
-<p>It may have been reset. Ask them for a new one.</p>
+<p>It may have been reset. Ask for a new one.</p>
 </main></body></html>`;
     return new Response(html, { status: 404, headers: { ...headers, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
   }

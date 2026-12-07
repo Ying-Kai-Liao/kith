@@ -1,0 +1,53 @@
+/* Page cards for claude.ai artifact links (ArtifactCards.tsx): flat, no bubble. */
+.artifact-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px; /* with the message body's 4 px gap: 8 px below the text */
+  width: 100%;
+  max-width: 320px;
+}
+.artifact-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.artifact-card-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 40px;
+  background: var(--panel);
+  border-radius: 7px;
+}
+.artifact-card-caption {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.artifact-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.artifact-card-kind {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--secondary);
+}

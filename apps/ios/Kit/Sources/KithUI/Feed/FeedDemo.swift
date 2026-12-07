@@ -23,11 +23,33 @@ public final class FeedDemoHost: FeedHost, @unchecked Sendable {
     /// `-kithDemoScreens asks-empty`: nothing waiting, so no ring.
     public func feedAsks() async throws -> FeedAsksAnswer { .init(asks: DemoScreens.name == "asks-empty" ? [] : FeedDemo.asks(), rev: 100, more: 0) }
     public func sendText(botId: String, threadId: String?, text: String, clientNonce: String) async throws {}
-    public func shotBytes(entryId: String, file: SharedFile) async -> Data? { nil }
+    /// A real PNG for every page picture but the post that stands for an old host (its read fails).
+    public func shotBytes(entryId: String, file: SharedFile) async -> Data? {
+        entryId == "e-\(FeedDemo.failingShotPost)" ? nil : FeedDemo.shotPNG
+    }
 }
 
 public enum FeedDemo {
     static let now = Int64(Date().timeIntervalSince1970 * 1000)
+    /// The demo page post whose picture read fails, so the card shows its plain title card.
+    static let failingShotPost = "p9"
+
+    /// A 720x420 picture standing in for a host-shot page: a tinted header, a heading bar and lines of text.
+    static let shotPNG: Data = {
+        let size = CGSize(width: 720, height: 420)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+            UIColor(white: 0.98, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.18, green: 0.45, blue: 0.62, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 720, height: 90))
+            UIColor(white: 0.2, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 40, y: 130, width: 340, height: 22))
+            UIColor(white: 0.75, alpha: 1).setFill()
+            for row in 0..<5 { ctx.fill(CGRect(x: 40, y: 180 + row * 36, width: row % 2 == 0 ? 640 : 520, height: 14)) }
+        }
+    }()
 
     static func bot(_ id: String, _ name: String, color: String, group: [String] = []) -> Bot {
         var json: [String: Any] = ["id": id, "name": name, "kind": group.isEmpty ? "agent" : "group", "rev": 1, "status": "idle",
@@ -51,10 +73,21 @@ public enum FeedDemo {
 
     public static func posts() -> [HostContract.Post] {
         func meta(_ name: String) -> HostContract.JSONValue {
-            .object(["id": .string(UUID().uuidString), "name": .string(name), "size": .int(48_200), "sha256": .string(String(repeating: "a", count: 64))])
+            .object(["id": .string(UUID().uuidString), "name": .string(name), "size": .int(48_200), "sha256": .string((UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased().prefix(64).description)])
         }
-        let page = meta("tide-chart.html"), list = meta("packing-list.pdf")
-        return [
+        func page(_ name: String, shot: Bool) -> HostContract.JSONValue {
+            .object(["type": .string("page"), "file": meta(name), "shot": shot ? meta("shot.png") : .null, "version": .string("v1")])
+        }
+        let list = meta("packing-list.pdf")
+        // The page screens put the post they show first, where the screenshot sees it.
+        let pages: [HostContract.Post]
+        switch DemoScreens.name {
+        case "feed-page-noshot": pages = [post("p8", "mira", "page", "Tide chart for the week", "No picture yet.", minutes: 3, attachment: page("tide-chart.html", shot: false), chat: "crew")]
+        case "feed-page-failed": pages = [post(failingShotPost, "mira", "page", "Tide chart for the week", "The picture would not load.", minutes: 3, attachment: page("tide-chart.html", shot: true), chat: "crew")]
+        case "feed-page": pages = [post("p4", "mira", "page", "Tide chart for the week", "A page with the sailing windows.", minutes: 3, attachment: page("tide-chart.html", shot: true), chat: "crew")]
+        default: pages = []
+        }
+        let rest = [
             post("p1", "otto", "merges", "Otto merged 4 today", "Docs and two small fixes went in.", minutes: 4,
                  items: ["#412 Fix the harbour map zoom", "#413 Trim the intro copy", "#414 Update the tide table", "#415 Rename the footer"].enumerated().map {
                      .object(["id": .string("studio#\(412 + $0.offset)"), "title": .string(String($0.element.dropFirst(5)))])
@@ -66,13 +99,16 @@ public enum FeedDemo {
                          .object(["id": .string("r2"), "at": .int(now - 26 * 3_600_000), "ok": .bool(false)]),
                          .object(["id": .string("r1"), "at": .int(now - 50 * 3_600_000), "ok": .bool(false)])], streak: 3),
             post("p4", "mira", "page", "Tide chart for the week", "A page with the sailing windows.", minutes: 130,
-                 attachment: .object(["type": .string("page"), "file": page, "shot": .null, "version": .string("v1")]), chat: "crew"),
+                 attachment: page("tide-chart.html", shot: true), chat: "crew"),
+            post("p8b", "otto", "page", "Harbour notes", "Shot not taken yet.", minutes: 200, attachment: page("harbour-notes.html", shot: false)),
+            post(failingShotPost, "juno", "page", "Mooring map", "An older computer, no picture.", minutes: 250, attachment: page("mooring-map.html", shot: true)),
             post("p5", "otto", "file", "Packing list", "One file, ready to print.", minutes: 300,
                  attachment: .object(["type": .string("file"), "file": list])),
             post("p6", "juno", "yourTurn", "Pick a lamp for the hallway", "Two options are waiting.", minutes: 600),
             post("p7", "main", "mystery", "Something new", "A kind this app does not know shows plainly.", minutes: 900,
                  attachment: .object(["type": .string("hologram")])),
         ]
+        return pages + rest.filter { r in !pages.contains { $0.id == r.id } }
     }
 
     public static func stories() -> [HostContract.Story] {
@@ -103,7 +139,7 @@ public enum FeedDemo {
             "title": "Jasmine asks to let in Ben", "personName": "Jasmine", "toolKind": "roomInvite", "approver": "owner", "canAnswer": true,
             "detail": "Ben (new person) joins 5 Dec demo \u{00B7} can use video here, up to $10 a month, and nowhere else.",
             "roomInvite": ["room": "demo", "name": "Ben", "contact": "ben@studio.example", "agents": ["video"]],
-            "options": [option("allow", "Let them in", "roomInvite"), option("notnow", "Not now", "roomInvite")]])].compactMap { $0 } : [])
+            "options": [option("allow", "Let Ben in", "roomInvite"), option("notnow", "Not now", "roomInvite")]])].compactMap { $0 } : [])
     }
 
     @MainActor

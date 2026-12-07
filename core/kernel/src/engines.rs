@@ -6,8 +6,10 @@
 //! Nothing here starts a process. The host runs the sign-in probes and the install and login commands in its own
 //! terminal; `kith engines install|login <id>` prints them.
 
+mod boxed;
 mod tui;
-pub use tui::{RunInputs, Tui, tui_argv};
+pub use boxed::CodexBox;
+pub use tui::{RunInputs, Tui, toml as toml_value, tui_argv};
 
 use serde_json::{Value, json};
 use std::fmt::Write as _;

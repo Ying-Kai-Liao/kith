@@ -68,7 +68,32 @@ fn money() -> String {
     format!("${:.0}", room_access::FALLBACK_BUDGET)
 }
 
-/// The card's words and answers.
+/// The agents' display names as the room's bots show them (Crew), in `agents` order. An agent with no bot in the room
+/// stands for its own id.
+fn display_names(hub: &Hub, room: &str, agents: &[String]) -> Vec<String> {
+    let members: Vec<_> = hub
+        .store
+        .bot(room)
+        .ok()
+        .flatten()
+        .map(|g| g.config.members)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| hub.store.bot(id).ok().flatten())
+        .map(|b| b.config)
+        .collect();
+    agents
+        .iter()
+        .map(|a| {
+            members
+                .iter()
+                .find(|m| m.hq_agent.as_deref() == Some(a.as_str()))
+                .map_or_else(|| a.clone(), |m| m.name.clone())
+        })
+        .collect()
+}
+
+/// The card's words and answers. Group-room text names agents by display name, never by id (`shown` runs parallel to `agents`).
 #[allow(clippy::too_many_arguments, reason = "the card's whole content, from one place")]
 fn card(
     room: &str,
@@ -78,25 +103,27 @@ fn card(
     contact: Option<&str>,
     known: Option<&str>,
     agents: &[String],
+    shown: &[String],
     room_gen: i64,
     proposer_name: &str,
 ) -> Value {
+    let allow_name = if name.trim().is_empty() { "Let in".to_owned() } else { format!("Let {} in", name.trim()) };
     let new = if known.is_some() { "one of your people" } else { "new person" };
     let gives = if known.is_some() {
         "they already have their own access".to_owned()
     } else {
-        format!("can use {} here, up to {} a month", agents.join(", "), money())
+        format!("can use {} here, up to {} a month", shown.join(", "), money())
     };
     json!({
         "author": room, "approver": "owner", "person": proposer, "personName": proposer_name, "room": room,
-        "title": format!("{proposer_name} asks to let in {name}"),
+        "title": format!("{proposer_name} asks you to let {name} in"),
         "detail": format!(
             "{name} ({new}) joins {room_name} · {gives}, and nowhere else. {} Not now leaves it as it is.",
             contact.map(|c| format!("Contact: {c}.")).unwrap_or_default()
         ),
         "toolKind": "roomInvite", "status": "pending",
         "options": [
-            {"optionId": "allow", "name": "Let them in", "kind": "roomInvite"},
+            {"optionId": "allow", "name": allow_name, "kind": "roomInvite"},
             {"optionId": "notnow", "name": "Not now", "kind": "roomInvite"},
         ],
         "roomInvite": {"room": room, "person": proposer, "name": name, "contact": contact, "known": known, "agents": agents, "gen": room_gen},
@@ -149,6 +176,7 @@ pub async fn propose(hub: &Arc<Hub>, person: &str, room: &str, name: &str, conta
         contact,
         known(hub, name).as_deref(),
         &given,
+        &display_names(hub, room, &given),
         hub.store.room_gen(room),
         &proposer_name,
     );
@@ -335,16 +363,49 @@ mod tests {
 
     #[test]
     fn the_card_belongs_to_the_room_and_only_the_owner_answers() {
-        let c = card("room-1", "5 Dec demo", "jas", "Ben", Some("ben@x.io"), None, &["video".into()], 3, "Jasmine");
+        let c = card(
+            "room-1",
+            "5 Dec demo",
+            "jas",
+            "Ben",
+            Some("ben@x.io"),
+            None,
+            &["video".into()],
+            &["Video".into()],
+            3,
+            "Jasmine",
+        );
         assert_eq!(c["author"], "room-1");
         assert_eq!(c["approver"], "owner");
-        assert_eq!(c["title"], "Jasmine asks to let in Ben");
+        assert_eq!(c["title"], "Jasmine asks you to let Ben in");
+        assert_eq!(c["options"][0]["optionId"], "allow");
+        assert_eq!(c["options"][0]["name"], "Let Ben in");
+        assert_eq!(c["options"][1]["name"], "Not now");
         let d = c["detail"].as_str().unwrap();
         assert!(
-            d.contains("can use video here, up to $10 a month") && d.contains("ben@x.io") && d.contains("new person"),
+            d.contains("can use Video here, up to $10 a month") && d.contains("ben@x.io") && d.contains("new person"),
             "{d}"
         );
-        assert_eq!(c["roomInvite"]["agents"], json!(["video"]));
+        assert!(!d.contains("video"), "the lowercase id never reaches the text: {d}");
+        assert_eq!(c["roomInvite"]["agents"], json!(["video"]), "the stored ids are unchanged");
+    }
+
+    #[test]
+    fn the_detail_names_each_agent_by_display_name_in_order() {
+        let c = card(
+            "room-1",
+            "5 Dec demo",
+            "jas",
+            "Ben",
+            None,
+            None,
+            &["house".into(), "coder".into()],
+            &["House".into(), "Coder".into()],
+            3,
+            "Jasmine",
+        );
+        let d = c["detail"].as_str().unwrap();
+        assert!(d.contains("can use House, Coder here"), "{d}");
     }
 
     #[test]

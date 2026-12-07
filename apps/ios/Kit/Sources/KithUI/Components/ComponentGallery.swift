@@ -34,6 +34,7 @@ public struct KithComponentGallery: View {
                     if section == nil || section == "rows" { rows }
                     if section == nil || section == "thread" { thread }
                     if section == nil || section == "cards" { cards }
+                    if section == nil || section == "pages" { pageCards }
                     if section == nil || section == "dock" { dock }
                     if section == nil || section == "terminal" { terminal }
                 }
@@ -125,6 +126,30 @@ public struct KithComponentGallery: View {
                 DecisionCard(.init(question: "Open a PR now, or batch it?", options: [.init(id: "a", title: "Open a PR now", role: .primary), .init(id: "b", title: "Batch it with the relay fix and wait for review of the whole thing")]), tint: AgentTint.resolve("kith:mint")) { _ in }
             }.padding(.horizontal, 16)
         }
+    }
+
+    /// The page cards under an agent's text: an .html file (flat, then with the host's picture) and two artifact links.
+    private var pageCards: some View {
+        block("Chat page cards") {
+            VStack(alignment: .leading, spacing: 6) {
+                ChatPageCardBody(title: "weekly-review", kind: "Page")
+                ChatPageCardBody(title: "Tide chart for the week with the sailing windows and the long title that wraps", kind: "Page", picture: Self.samplePicture)
+                ArtifactCards(links: [
+                    ArtifactLink(slug: "a1", url: URL(string: "https://claude.ai/artifact/a1")!, title: "Q3 plan"),
+                    ArtifactLink(slug: "a2", url: URL(string: "https://claude.ai/artifact/a2")!, title: ArtifactLink.fallbackTitle),
+                ])
+            }.padding(.horizontal, 16)
+        }
+    }
+
+    private static var samplePicture: Data? {
+        UIGraphicsImageRenderer(size: CGSize(width: 720, height: 420)).image { ctx in
+            UIColor.systemTeal.withAlphaComponent(0.25).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 720, height: 420))
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 40, y: 40, width: 400, height: 36))
+            ctx.fill(CGRect(x: 40, y: 110, width: 640, height: 200))
+        }.pngData()
     }
 
     private var terminal: some View {

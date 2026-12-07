@@ -54,7 +54,7 @@ type Body<R extends RouteName> = R extends keyof Requests ? Requests[R] : undefi
  * One cloud route by its contract name: the method and path are the contract's, the body is its request type, and the
  * answer is read as its response type (`receive`, so a word this version doesn't know is what the contract says it means).
  */
-async function call<R extends RouteName>(route: R, args: Parameters<(typeof paths)[R]>, body?: Body<R>, signed = false): Promise<Answer<R>> {
+export async function call<R extends RouteName>(route: R, args: Parameters<(typeof paths)[R]>, body?: Body<R>, signed = false): Promise<Answer<R>> {
   const r: { method: string; response?: keyof Types } = ROUTES[route]
   const path = (paths[route] as (...a: string[]) => string)(...args)
   const res = await window.kith.cloud.request(r.method, path, body, signed)
