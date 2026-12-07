@@ -15,7 +15,7 @@ use crate::store::{Invite, now_ms};
 use anyhow::{Context, Result, anyhow, bail};
 use kith_wire::cloud::{CreateInvite, path};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A bound invite lasts this long (the cloud's cap for one).
@@ -149,13 +149,6 @@ async fn send_card(
     send_event(hub, &rec.contact_id, &text, msg_id, system).await
 }
 
-/// A bound invite made under the lock whose cloud post is still to come. Until it is posted, no other share reuses it.
-static UNPOSTED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
-
-fn unposted() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
-    UNPOSTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// An invite the card carries, and the cloud's copy still to post (None: it is already there).
 struct Reserved {
     invite: CardInvite,
@@ -188,7 +181,7 @@ async fn reserve_bound_invite(
         revoked_at: None,
     };
     hub.store.put_invite(&invite)?;
-    hub.store.put_bound_invite(&invite_id, user, base, &token)?;
+    hub.store.put_bound_invite(&invite_id, user, base)?;
     let content = invite_preview::build(hub, &roles, &[], None, invite.expires_at).await;
     let preview = invite_preview::seal(&token, &invite_id, &hub.identity.computer_id(), &content);
     let body = CreateInvite {
@@ -200,7 +193,6 @@ async fn reserve_bound_invite(
         for_user: Some(user.to_owned()),
         made_base: Some(base),
     };
-    unposted().insert(invite_id.clone());
     Ok(Reserved { invite: CardInvite { id: invite_id, token, expires_at: invite.expires_at }, post: Some(body) })
 }
 
@@ -209,11 +201,16 @@ async fn reserve_bound_invite(
 async fn post_reserved(hub: &Arc<Hub>, reserved: &Reserved) -> Result<()> {
     let Some(body) = &reserved.post else { return Ok(()) };
     let posted = cloud::post(hub, path::HOST_CREATE_INVITE, body).await;
+    // The token is kept only once the cloud has the invite, so a row whose post never happened (a refusal, a restart)
+    // is never reused for a card.
+    let posted = match posted {
+        Ok(_) => hub.store.put_invite_token(&reserved.invite.id, &reserved.invite.token),
+        Err(e) => Err(e),
+    };
     if posted.is_err() {
         hub.store.delete_invite(&reserved.invite.id).ok();
     }
-    unposted().remove(&reserved.invite.id);
-    posted.map(drop).map_err(|e| e.context("The Kith cloud didn't take the invite, so nothing was shared"))
+    posted.map_err(|e| e.context("The Kith cloud didn't take the invite, so nothing was shared"))
 }
 
 /// Whether the card still tells the truth after the cloud post: the contact is live in the start the share was made
@@ -237,7 +234,9 @@ async fn still_holds(hub: &Arc<Hub>, rec: &CardRecord, base: i64, reserved: Opti
         held
     };
     if !holds && let Some(r) = reserved.filter(|r| r.post.is_some()) {
-        super::people::revoke_invite(hub, &r.invite.id).await.ok();
+        // This share posted it: the cloud's copy goes even if the local row is gone (a forget in the window).
+        hub.store.revoke_invite(&r.invite.id).ok();
+        cloud::post(hub, &path::host_revoke_invite(&r.invite.id), &json!({})).await.ok();
     }
     holds
 }
@@ -254,9 +253,7 @@ async fn invite_for(
     hub.store.clear_dead_tokens(now).ok();
     if let Some(open) = hub.store.open_bound_invite(person, user, now) {
         let bound = hub.store.invite_bound(&open.invite_id);
-        // One another share has made and not yet posted may still be refused by the cloud: not for this card.
         if bound.made_base == Some(base)
-            && !unposted().contains(&open.invite_id)
             && let Some(token) = bound.token
         {
             let invite = CardInvite { id: open.invite_id, token, expires_at: open.expires_at };

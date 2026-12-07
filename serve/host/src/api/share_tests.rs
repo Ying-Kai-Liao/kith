@@ -614,3 +614,20 @@ async fn a_retry_after_a_failed_invite_post_completes_the_share_once() {
     assert_eq!(sends(&r), 1);
     assert_eq!(r.hub.store.invites().unwrap().len(), 1, "one invite");
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_invite_reserved_but_never_posted_is_not_reused_for_a_card() {
+    let (r, _phone) = with_sam().await;
+    // The share dies between reserving the invite and the cloud taking it (a restart looks the same).
+    let (task, _release) = share_held(&r, "req-1").await;
+    task.abort();
+    let _ = task.await;
+    *r.fake.stall_invites.lock().unwrap() = None;
+    let stale = r.hub.store.invites().unwrap().remove(0).invite_id;
+    assert!(r.hub.store.invite_bound(&stale).token.is_none(), "no token before the cloud has it");
+    share(&r, "req-2", house_ask()).await;
+    let system = system_of(&r, 0).await;
+    assert_ne!(system["inviteId"].as_str().unwrap(), stale, "the card carries a fresh invite");
+    assert!(r.hub.store.invite_bound(system["inviteId"].as_str().unwrap()).token.is_some());
+}
