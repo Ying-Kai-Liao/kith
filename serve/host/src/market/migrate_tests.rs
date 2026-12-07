@@ -421,7 +421,11 @@ async fn a_revoked_persons_row_is_moved_and_an_undo_resolves_the_default_account
     assert!(access::decide(&fake.view(), id, &who("house", "pat")).unwrap_err().contains("access was removed"));
     // The undo: they are a person again.
     fake.world.locked().revoked.clear();
-    let held = access::decide(&fake.view(), id, &who("house", "pat")).unwrap();
+    // The row now names the connector's own `default` slot, which is the owner's sign-in: a guest never holds it
+    // (guest-own-connectors), so the undo gives them nothing until they connect their own.
+    let said = access::decide(&fake.view(), id, &who("house", "pat")).unwrap_err();
+    assert!(said.contains("owner's own sign-in"), "{said}");
+    let held = access::decide(&fake.view(), id, &who("house", "")).unwrap();
     assert_eq!(held.profile.as_deref(), Some("files/default"));
     assert_eq!(held.inc.as_deref(), row(&store, id).migrated_inc.as_deref());
 }

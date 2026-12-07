@@ -432,11 +432,16 @@ fn a_cut_person_s_grant_is_left_out_and_an_undo_brings_it_back() {
 
 /// A guest's run (sam) of `echo` on the home of `home()`, with `t` as the tables.
 fn guest_config(name: &str, t: &Value) -> (Value, Vec<String>) {
+    config_for(name, "sam", t)
+}
+
+/// The same for whoever the run is for (a person, a bot or a room's id).
+fn config_for(name: &str, person: &str, t: &Value) -> (Value, Vec<String>) {
     let (h, mut env) = home(name);
     h.tables(t);
-    env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
+    env.insert("KITH_PERSON".to_owned(), person.to_owned());
     let mut c = h.ctx();
-    c.person = Some("sam".to_owned());
+    c.person = Some(person.to_owned());
     let made = mcp_config(&c, &env, "echo", &Starter::Script).unwrap();
     (made.config, made.notes)
 }
@@ -509,4 +514,32 @@ fn a_service_that_is_no_connector_keeps_the_fallback_for_a_guest() {
     // a connector, and a service with no file, are
     assert!(s.granted("echo", "svca", None).unwrap().2);
     assert!(s.granted("echo", "nofile", None).unwrap().2);
+}
+
+#[test]
+fn bots_and_rooms_never_get_a_connector_account_from_the_agent_s_row_or_anyone_else_s() {
+    // decision 5: a bot of the owner, a bot of a guest and a room's run each get nothing from the owner's row (p1), and a
+    // row of their own that names the owner's or their guest's profile is refused too
+    for (run, parent) in [("kbot", "kai"), ("sbot", "sam"), ("room-7", "")] {
+        let mut t = tables();
+        t["people"][run] = if parent.is_empty() {
+            json!({})
+        } else {
+            json!({"bot_of": parent})
+        };
+        let (config, notes) = config_for("bots-a", run, &t);
+        assert_eq!(config, json!({"mcpServers": {}}), "{run}");
+        assert_eq!(notes.len(), 1, "{run} {notes:?}");
+        for profile in ["p1", "p2"] {
+            let mut t = t.clone();
+            t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sam"});
+            t["grants"][format!("echo@{run}")] = json!({"svca": profile});
+            let (config, notes) = config_for("bots-b", run, &t);
+            assert_eq!(config, json!({"mcpServers": {}}), "{run} {profile}");
+            assert!(
+                notes[0].contains("left out this run"),
+                "{run} {profile} {notes:?}"
+            );
+        }
+    }
 }

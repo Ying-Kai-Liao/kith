@@ -163,6 +163,9 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
                 who.agent
             ));
         }
+    } else if matches!(profile.strip_prefix(&format!("{id}/")), Some("host" | "default")) {
+        // the connector's own slot falls back to the connector row's own tokens, which are the owner's sign-in
+        return Err(format!("the account {profile} is the owner's own sign-in, so {who_for} can't use {id} with it"));
     } else if belongs.is_empty() || canonical(view, belongs) != canonical(view, &who.person) {
         return Err(format!("the account {profile} is not {}'s own, so {who_for} can't use {id} with it", who.person));
     }
@@ -300,6 +303,37 @@ mod tests {
         let mut v = view();
         v["profiles"] = json!({});
         assert!(held(&v).is_err());
+    }
+
+    #[test]
+    fn a_guest_never_holds_the_connectors_own_host_or_default_slot() {
+        for slot in ["linear/host", "linear/default"] {
+            let mut v = view();
+            v["grants"]["scout@sam"] = json!({"linear": slot});
+            // even when the slot is stamped with the guest's own person
+            v["profiles"][slot] = json!({"person": "sam"});
+            let e = decide(&v, "linear", &who("scout", "sam", "")).unwrap_err();
+            assert!(e.contains("owner's own sign-in"), "{slot}: {e}");
+        }
+    }
+
+    #[test]
+    fn bots_and_rooms_never_hold_the_owners_or_a_guests_account() {
+        let mut v = view();
+        v["people"]["kbot"] = json!({"bot_of": "kai"});
+        v["people"]["sbot"] = json!({"bot_of": "sam"});
+        // no row of their own: nothing, though the agent's row and their guest's row hold accounts
+        for run in ["kbot", "sbot", "room-7"] {
+            assert!(decide(&v, "linear", &who("scout", run, "")).is_err(), "{run}");
+        }
+        // a row of their own naming the owner's or their guest's profile: refused
+        for run in ["kbot", "sbot"] {
+            for profile in ["linear/work", "linear/kai", "linear/sam"] {
+                v["grants"][format!("scout@{run}")] = json!({"linear": profile});
+                let e = decide(&v, "linear", &who("scout", run, "")).unwrap_err();
+                assert!(e.contains("not "), "{run} {profile}: {e}");
+            }
+        }
     }
 
     #[test]

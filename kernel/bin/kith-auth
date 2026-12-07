@@ -651,7 +651,10 @@ def is_connector(svc, agent):
     f = service_file(svc, agent)
     if not f:
         return True
-    spec = json.loads(f.read_text())
+    try:
+        spec = json.loads(f.read_text())
+    except (OSError, ValueError) as e:   # the Rust read_spec's refusal, not a traceback
+        die(f'{f}: invalid JSON ({e})' if isinstance(e, ValueError) else f'{f}: {e}')
     return spec.get('kind') == 'mcp' or bool(spec.get('connector'))
 
 
@@ -3742,7 +3745,7 @@ def cmd_owner(args):
     commit(auth, in_core, 'people.secretOwner', {'profile': prof, 'person': pid})
     who = owner_of(auth, prof)
     print(f'{prof}: ' + (f'{who}\'s; runs for anyone else never get it' if who else 'shared with everyone who may use '
-                         'the agents granted it') + (' (the default for its service)' if pid == 'default' else ''))
+                         'the agents granted it (a connector, for anyone but the owner, needs the person\'s own profile)') + (' (the default for its service)' if pid == 'default' else ''))
 
 
 def cmd_share(args):
