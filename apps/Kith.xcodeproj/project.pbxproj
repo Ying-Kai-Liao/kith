@@ -30,7 +30,7 @@
 		4DDC38E58D673047B332FDD5 /* AccessRequestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B97102DEC6029268332DF901 /* AccessRequestView.swift */; };
 		A11CE00000000000000000B2 /* InviteJoinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000A2 /* InviteJoinView.swift */; };
 		A11CE00000000000000000C2 /* InvitePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000C1 /* InvitePreviewView.swift */; };
-		A11CE00000000000000000B1 /* YourBotsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000A1 /* YourBotsView.swift */; };
+		A11CE00000000000000000B1 /* YouPageParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000A1 /* YouPageParts.swift */; };
 		A11CE0000000000000000D12 /* ActivitySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000D11 /* ActivitySheet.swift */; };
 		A11CE0000000000000000D32 /* PersonPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000D31 /* PersonPageView.swift */; };
 		A11CE0000000000000000F72 /* PersonPageExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000F71 /* PersonPageExtras.swift */; };
@@ -178,7 +178,7 @@
 		B97102DEC6029268332DF901 /* AccessRequestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessRequestView.swift; sourceTree = "<group>"; };
 		A11CE00000000000000000A2 /* InviteJoinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteJoinView.swift; sourceTree = "<group>"; };
 		A11CE00000000000000000C1 /* InvitePreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitePreviewView.swift; sourceTree = "<group>"; };
-		A11CE00000000000000000A1 /* YourBotsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YourBotsView.swift; sourceTree = "<group>"; };
+		A11CE00000000000000000A1 /* YouPageParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouPageParts.swift; sourceTree = "<group>"; };
 		A11CE0000000000000000D11 /* ActivitySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivitySheet.swift; sourceTree = "<group>"; };
 		A11CE0000000000000000D31 /* PersonPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonPageView.swift; sourceTree = "<group>"; };
 		A11CE0000000000000000F71 /* PersonPageExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonPageExtras.swift; sourceTree = "<group>"; };
@@ -327,7 +327,7 @@
 				B97102DEC6029268332DF901 /* AccessRequestView.swift */,
 				A11CE00000000000000000A2 /* InviteJoinView.swift */,
 				A11CE00000000000000000C1 /* InvitePreviewView.swift */,
-				A11CE00000000000000000A1 /* YourBotsView.swift */,
+				A11CE00000000000000000A1 /* YouPageParts.swift */,
 				A11CE0000000000000000D11 /* ActivitySheet.swift */,
 				A11CE0000000000000000D31 /* PersonPageView.swift */,
 				A11CE0000000000000000F71 /* PersonPageExtras.swift */,
@@ -731,7 +731,7 @@
 				4DDC38E58D673047B332FDD5 /* AccessRequestView.swift in Sources */,
 				A11CE00000000000000000B2 /* InviteJoinView.swift in Sources */,
 				A11CE00000000000000000C2 /* InvitePreviewView.swift in Sources */,
-				A11CE00000000000000000B1 /* YourBotsView.swift in Sources */,
+				A11CE00000000000000000B1 /* YouPageParts.swift in Sources */,
 				A11CE0000000000000000D12 /* ActivitySheet.swift in Sources */,
 				A11CE0000000000000000D32 /* PersonPageView.swift in Sources */,
 				A11CE0000000000000000F72 /* PersonPageExtras.swift in Sources */,

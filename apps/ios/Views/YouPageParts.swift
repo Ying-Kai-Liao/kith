@@ -101,7 +101,7 @@ struct YourBotsSection: View {
 
     var body: some View {
         if !guests.unsupported {
-            CardSection("Your bots", footer: "Bots from Grok and other apps can ask the agents you pick. They never act as you.") {
+            CardSection(footer: "Bots from Grok and other apps can ask the agents you pick. They never act as you.") {
                 ForEach(BotGuestStore.live(guests.mine)) { bot in
                     BotGuestRow(bot: bot, viewer: .owner, store: store,
                                 open: { botSheet = BotSheetTarget(store: store, kind: .detail($0)) },

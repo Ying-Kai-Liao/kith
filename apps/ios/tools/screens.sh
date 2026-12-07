@@ -141,6 +141,7 @@ modes=(
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
   "demo-people-share-person|-kithDemoScreens people-share-person"
+  "demo-person-removed|-kithDemoScreens person-removed"
   "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"

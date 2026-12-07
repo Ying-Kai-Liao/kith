@@ -37,7 +37,7 @@ final class CrewPeople {
     }
 }
 
-/// What tapping a person row opens. For now the Sharing screen's person sheet; the person page swaps in here.
+/// What tapping a person row opens. The person page.
 struct CrewPersonTarget: Identifiable {
     let computerId: ComputerID
     let personId: String
@@ -57,7 +57,7 @@ struct CrewPersonDestination: View {
 }
 
 #if DEBUG
-/// The `crew-people` demo: made-up people, one of them paused, one invited and not joined yet.
+/// The `crew-people` demo: made-up people, one of them removed, one invited and not joined yet.
 private struct CrewDemoPeopleHost: PeopleHost {
     func people() async throws -> [HostPerson] {
         let now = Int64(Date().timeIntervalSince1970 * 1000)

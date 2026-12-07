@@ -287,12 +287,11 @@ struct BotListView: View {
         }
         .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
-        .onChange(of: app.showPeopleChat, initial: true) { _, on in
-            guard on else { return }
-            app.showPeopleChat = false
-            if peopleChip { filter = .people }
+        .onChange(of: app.showPeopleChat, initial: true) { _, on in showPeopleIfAsked(on) }
+        .onChange(of: peopleChip) { _, shown in
+            if !shown, filter == .people { filter = .all }
+            showPeopleIfAsked(shown && app.showPeopleChat)
         }
-        .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
         .onChange(of: frozen) { _, _ in syncOrder() }
         .onChange(of: query) { _, new in
@@ -313,6 +312,14 @@ struct BotListView: View {
 
     /// A guest account (joined by invite only) owns no computer, so it has no people store and no People chip.
     /// The one who invited an invitee is a person in Crew too, so the chip shows for them without a people store.
+    /// The You page's People card asked for the People chip. The ask waits until the chip exists (the people lists load
+    /// after launch), then clears.
+    private func showPeopleIfAsked(_ asked: Bool) {
+        guard asked, peopleChip else { return }
+        filter = .people
+        app.showPeopleChat = false
+    }
+
     private var peopleChip: Bool {
         InviteeCrew.showsPeopleChip(ownsComputer: !allStores.isEmpty, peopleAvailable: crewPeople.available,
                                     hasInviterChat: unmatchedChats.contains { $0.pinned })

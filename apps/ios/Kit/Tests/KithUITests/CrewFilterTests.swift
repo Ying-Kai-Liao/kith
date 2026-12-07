@@ -47,7 +47,7 @@ private func person(_ id: String, lastAt: Int64 = 0) -> CrewOrderItem {
     #expect(CrewFilter.available(hasPeople: true) == [.all, .people, .agents, .groups])
 }
 
-@Test func personRowsShowPausedAndNeverMergeByName() throws {
+@Test func personRowsShowRemovedAndNeverMergeByName() throws {
     let json = """
     [{"personId":"p1","name":"Sam","agents":{"helper":"member"},"joined":true,"devices":[{"key":"d","lastSeenAt":5000}]},
      {"personId":"p2","name":"Sam","joined":true,"revoked":true}]
@@ -56,7 +56,7 @@ private func person(_ id: String, lastAt: Int64 = 0) -> CrewOrderItem {
     let rows = CrewPerson.rows([("mac-a", [people[0]]), ("mac-b", [people[1]])])
     #expect(rows.count == 2)
     #expect(rows[0].lastAt == 5_000 && rows[1].lastAt == 0)
-    #expect(rows[1].rowModel.status == "Access paused" && rows[1].rowModel.dimmed)
+    #expect(rows[1].rowModel.status == "Removed" && rows[1].rowModel.dimmed)
     #expect(!rows[0].rowModel.dimmed)
     #expect(rows[0].id != rows[1].id)
 }

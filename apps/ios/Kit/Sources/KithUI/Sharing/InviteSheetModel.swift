@@ -98,9 +98,18 @@ public final class InviteSheetModel {
     /// A new person has no name until they join, so the sheet calls them Someone new.
     public var who: String { personId.flatMap { people.person($0)?.name } ?? "Someone new" }
 
-    /// Ticked rooms whose agents are all on.
-    public var followed: [String] {
-        RoomPeopleLogic.followAgents(ticked: ticked, rooms: rooms.map { ($0.id, $0.agents) }, roles: roles)
+    /// The rooms the invite adds the person to. Never trimmed behind the owner's back: a room whose agent is off
+    /// blocks Create instead (`roomBlock`).
+    public var followed: [String] { ticked }
+
+    /// "Studio needs Writer" when an agent a ticked room needs is switched off; nil when every room is covered.
+    public var roomBlock: String? {
+        for id in ticked {
+            guard let room = rooms.first(where: { $0.id == id }) else { continue }
+            let needs = RoomPeopleLogic.roomNeeds(room.agents, roles: roles)
+            if !needs.isEmpty { return "\(room.name) needs \(RoomPeopleLogic.joined(needs.map(\.name)))" }
+        }
+        return nil
     }
 
     public func setAgent(_ agent: String, on: Bool) {
@@ -109,7 +118,6 @@ public final class InviteSheetModel {
         } else if !isHeld(agent) {
             roles[agent] = nil
         }
-        ticked = followed
     }
 
     public func setRoom(_ id: String, on: Bool) {
@@ -118,7 +126,7 @@ public final class InviteSheetModel {
     }
 
     public var canCreate: Bool {
-        online && created == nil && updated == nil && !people.busy && !roles.isEmpty
+        online && created == nil && updated == nil && !people.busy && !roles.isEmpty && roomBlock == nil
     }
 
     /// What Create sends: an id for a person already invited, nothing to name a new one.
@@ -144,7 +152,9 @@ public final class InviteSheetModel {
         let agents = person.agents.merging(asked.agents) { _, new in new }
         guard await people.writeAccess(personId: person.personId, agents: agents) else { return }
         if !asked.rooms.isEmpty, await !people.addToRooms(person.personId, rooms: asked.rooms) {
+            // Not "Added": the person isn't in the room, and the sheet stays open to try again.
             people.error = "Access was added, but the group rooms weren't: \(people.error ?? "the computer refused")"
+            return
         }
         updated = person.personId
     }

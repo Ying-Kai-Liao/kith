@@ -179,7 +179,7 @@ private struct DebugHooks: ViewModifier {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
                 } else {
-                    DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed").environment(app.accounts)
                 }
             }
         }
@@ -291,7 +291,7 @@ private struct DebugHooks: ViewModifier {
                     }
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
-                case "person", "person-paused", "people-share-person": personScreen = screen
+                case "person", "person-paused", "person-removed", "people-share-person": personScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
                     if screen == "people-share-sheet" || screen == "people-share-removed" {

@@ -60,12 +60,19 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
         #expect(m.request == InviteRequest(personId: nil, agents: ["helper": .guest, "writer": .guest], rooms: ["studio"]))
     }
 
-    @Test func switchingARoomsAgentOffTurnsTheRoomOffAndLevelsRideAlong() async {
-        let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
+    @Test func switchingARoomsAgentOffBlocksCreateAndSaysWhy() async {
+        let sent = Sent()
+        let m = await model(prefill: InvitePrefill(rooms: ["studio"]), sent: sent)
         m.roles["helper"] = .member
         m.setAgent("writer", on: false)
-        #expect(m.request.agents == ["helper": .member])
-        #expect(m.request.rooms.isEmpty)
+        #expect(m.roomBlock == "Studio needs Writer")
+        #expect(!m.canCreate)
+        await m.create()
+        #expect(await sent.invites.isEmpty && m.created == nil && m.updated == nil)
+        // Levels ride along, and switching it back on frees Create with the room still asked.
+        m.setAgent("writer", on: true)
+        #expect(m.roomBlock == nil && m.canCreate)
+        #expect(m.request == InviteRequest(personId: nil, agents: ["helper": .member, "writer": .guest], rooms: ["studio"]))
     }
 
     @Test func anExistingPersonSendsTheIdAndKeepsWhatTheyHold() async {

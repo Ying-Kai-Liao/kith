@@ -15,6 +15,8 @@ struct YouView: View {
     @State private var showAccount = false
     @State private var showUsage = false
     @State private var showBots = false
+    /// The computer's people, for the names on a device waiting to connect.
+    @State private var names: PeopleStore?
     @State private var showRoutines = false
     @State private var showComputers = false
     @State private var showVoice = false
@@ -58,6 +60,9 @@ struct YouView: View {
         Task {
             try? await Task.sleep(for: .milliseconds(450))
             app.showPeopleChat = true
+            // A computer with no people to list never shows the chip; the ask must not wait for a later one.
+            try? await Task.sleep(for: .seconds(6))
+            app.showPeopleChat = false
         }
     }
 
@@ -65,7 +70,7 @@ struct YouView: View {
         CardForm {
             if ownerThings, let store = app.currentStore {
                 // A member's new device waiting for the owner's OK; nothing shows when none ask.
-                AccessRequestsSection(store: store, name: { _ in nil })
+                AccessRequestsSection(store: store, name: { names?.person($0)?.name })
                 YouGlance(store: store, stores: ownedStores, openPeople: openPeople, openUsage: { showUsage = true },
                           openAsk: openAsk, openFeed: { dismissModal() })
             }
@@ -111,6 +116,12 @@ struct YouView: View {
             }
         }
         .page("You")
+        .task(id: app.currentStore?.computer.id) {
+            guard ownerThings, let store = app.currentStore else { return }
+            let people = PeopleStore(store: store)
+            names = people
+            await people.load()
+        }
         .navigationDestination(isPresented: $showAccount) { AccountSwitcherView(pushed: true) }
         #if DEBUG
         .task {

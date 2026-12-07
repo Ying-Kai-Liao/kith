@@ -50,6 +50,9 @@ struct ShareAgentSheet: View {
 
     private func has(_ contact: Contact) -> Bool { holderContacts.contains(contact.contactId) }
 
+    /// Someone-new links made for this agent that nobody has used yet.
+    private var pendingLinks: [HostInvite] { service.store.pending.filter { $0.agents[agent] != nil } }
+
     private var holders: [(person: SharingPerson, share: Share)] { service.holders(of: agent) }
 
     var body: some View {
@@ -89,6 +92,7 @@ struct ShareAgentSheet: View {
                     Text(failure).kithText(.secondary).foregroundStyle(Palette.danger).padding(.top, 10)
                 }
                 if !holders.isEmpty { hasIt }
+                if !pendingLinks.isEmpty { pendingList }
             }
             .padding(.horizontal, KithSpacing.gutter)
             .padding(.bottom, 100)
@@ -176,6 +180,31 @@ struct ShareAgentSheet: View {
         }
     }
 
+    /// A quiet list under the main action: each open link with its expiry and a way to cancel it.
+    private var pendingList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Links not used yet").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.muted).padding(.top, 22)
+            VStack(spacing: 0) {
+                ForEach(Array(pendingLinks.enumerated()), id: \.element.inviteId) { index, invite in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Image(systemName: "link").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.secondary).frame(width: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Link for \(name)").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                            Text("Works once, expires in \(RelativeTime.until(invite.expiry))").kithText(.secondary).foregroundStyle(Palette.secondary)
+                        }
+                        Spacer()
+                        Button("Cancel") { Task { await service.store.revokeInvite(invite.inviteId) } }
+                            .buttonStyle(.plain).foregroundStyle(Palette.danger).disabled(service.busy)
+                    }
+                    .frame(minHeight: 50)
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
     private func share(with contact: Contact) {
         guard let chats else { return }
         let rows = [ShareOutboxRow.Agent(agent: agent, name: name, level: level)]
@@ -196,6 +225,7 @@ struct ShareAgentSheet: View {
         defer { making = false }
         do {
             created = try await client.createInvite(name: nil, personId: nil, agents: [agent: .guest])
+            await service.reload()
         } catch {
             failure = (error as? LocalizedError)?.errorDescription ?? "Couldn't make the link. Try again."
         }

@@ -70,6 +70,9 @@ public struct InviteSheet: View {
                 if !model.online {
                     Text("This computer is offline. Connect to it to make an invite.").font(.footnote).foregroundStyle(Palette.secondary)
                 }
+                if let block = model.roomBlock {
+                    Text("\(block). Switch it on to add.").font(.footnote).foregroundStyle(Palette.secondary)
+                }
                 if let error = model.people.error {
                     Text(error).font(.footnote).foregroundStyle(Palette.danger)
                 }

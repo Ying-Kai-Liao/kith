@@ -19,6 +19,7 @@ struct PersonPageView: View {
     @State private var working = false
     @State private var showShare = false
     @State private var showActivity = false
+    @State private var botSheet: BotSheetTarget?
     /// The agent whose level is being changed.
     @State private var changing: String?
 
@@ -46,11 +47,15 @@ struct PersonPageView: View {
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if let contact, !contact.live {
                 removedCard(contact)
+            } else if let person, person.revoked {
+                // Removed through the Mac (no cloud chat to undo it from): Add back is the way out.
+                hostRemovedCard(person)
             } else {
                 if let person, !person.agents.isEmpty {
                     canUse(person)
                     limits(person)
                 }
+                botsSection
                 if person != nil { activityRow }
                 removeSection
             }
@@ -60,7 +65,8 @@ struct PersonPageView: View {
         .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("") }
         .refreshable { await people.load() }
         // Reload on appear: another device may have changed them.
-        .task { await people.load() }
+        .task { await people.load(); await store.botGuests.refresh() }
+        .botSheets($botSheet, viewer: .owner)
         .kithSheet(isPresented: $showActivity) { ActivitySheet(people: people, personId: personId) }
         .kithSheet(isPresented: $showShare) {
             if let chats, let contact {
@@ -113,6 +119,32 @@ struct PersonPageView: View {
                     Button("Undo") { confirm = .undo }
                         .fontWeight(.semibold).foregroundStyle(Palette.text)
                         .disabled(working)
+                }
+            }
+        }
+    }
+
+    private func hostRemovedCard(_ person: HostPerson) -> some View {
+        CardSection {
+            HStack {
+                Text("Removed").foregroundStyle(Palette.text)
+                Spacer()
+                Button("Add \(displayName) back") { run { await people.restore(person.personId) } }
+                    .fontWeight(.semibold).foregroundStyle(Palette.text)
+                    .disabled(disabled)
+            }
+        }
+    }
+
+    /// The bots this person invited, each opening its sheet where the owner can end it.
+    @ViewBuilder private var botsSection: some View {
+        let bots = store.botGuests.bots(of: personId).filter { !$0.state.isEnded }
+        if !bots.isEmpty {
+            PageSection("\(displayName)'s bots") {
+                ForEach(bots) { bot in
+                    BotGuestRow(bot: bot, viewer: .owner, store: store,
+                                open: { botSheet = BotSheetTarget(store: store, kind: .detail($0)) },
+                                newLink: { bot in Task { if let next = await BotSheetTarget.newLink(for: bot, on: store) { botSheet = next } } })
                 }
             }
         }
