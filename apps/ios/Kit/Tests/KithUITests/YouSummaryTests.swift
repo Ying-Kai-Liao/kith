@@ -88,3 +88,12 @@ private struct Boom: Error {}
     await first.loadShared(reads: [{ [agent] }, { throw Boom() }])
     #expect(first.shared == nil && first.sharedFailed)
 }
+
+@MainActor @Test func forgettingAllStartsEveryComputerEmpty() async {
+    let host = SlowPeopleHost("sam")
+    let a = YouSummary.cached(for: "test-you-forget")
+    await run(a, people: PeopleStore { host }, spend: 7)
+    YouSummary.forgetAll()
+    let again = YouSummary.cached(for: "test-you-forget")
+    #expect(again !== a && again.spend == nil && again.people == nil)
+}

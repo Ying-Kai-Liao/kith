@@ -18,6 +18,8 @@ public final class YouSummary {
 
     /// Bumped by every load: an older answer that lands after a newer load started is dropped.
     private var generation = 0
+    /// The computer's store `people` reads through: a replaced store (reconnect, re-pair) gets a new PeopleStore.
+    private weak var peopleOwner: BotStore?
 
     public init() {}
 
@@ -32,6 +34,9 @@ public final class YouSummary {
         return fresh
     }
 
+    /// Drops every cached summary: a different account must start empty.
+    public static func forgetAll() { byKey = [:] }
+
     public var routinesLine: String {
         guard let routines else { return "Scheduled work for your agents" }
         if routines.count == 0 { return "None yet" }
@@ -39,6 +44,10 @@ public final class YouSummary {
     }
 
     public func loadOwned(store: BotStore) async {
+        if peopleOwner !== store {
+            people = PeopleStore(store: store)
+            peopleOwner = store
+        }
         let people = self.people ?? PeopleStore(store: store)
         var routines: (@MainActor () async throws -> (count: Int, agents: Int))?
         var spend: (@MainActor () async throws -> Double)?

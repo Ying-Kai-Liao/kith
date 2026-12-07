@@ -456,6 +456,9 @@ final class AppStore {
         let storage = SharedStore.Context(accountID: userID)
         guard storage.id != contextID else { return }
         accounts.retire()
+        // One account's You numbers must never show under another's.
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
         SharedStore.activeAccountID = userID
@@ -495,6 +498,8 @@ final class AppStore {
         let userIDs = account.accounts.map(\.id)
         await account.signOutAll()
         accounts.retire()
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
         for id in userIDs {

@@ -34,9 +34,14 @@ public struct SpendSection: View {
     /// the new one loads.
     @MainActor private static var lastReports: [String: UsageReport] = [:]
 
+    private static func reportKey(_ store: BotStore, _ period: SpendPeriod) -> String { "\(store.computer.id)/\(period)" }
+
+    /// Drops the kept reports: a different account must start empty.
+    @MainActor public static func forgetAll() { lastReports = [:] }
+
     public init(store: BotStore) {
         self.store = store
-        _report = State(initialValue: Self.lastReports[store.computer.id])
+        _report = State(initialValue: Self.lastReports[Self.reportKey(store, .month)])
     }
 
     public var body: some View {
@@ -66,7 +71,7 @@ public struct SpendSection: View {
         guard store.isOwner else { return }
         do {
             let r = try await store.ready().usageReport(period)
-            if !Task.isCancelled { report = r; error = nil; Self.lastReports[store.computer.id] = r }
+            if !Task.isCancelled { report = r; error = nil; Self.lastReports[Self.reportKey(store, period)] = r }
             if open == nil, let agent = DemoScreens.open("SPEND")?.split(separator: "/").first { open = AgentPick(agent: String(agent)) }
         } catch where isUnknownMethod(error) {
             unsupported = true
