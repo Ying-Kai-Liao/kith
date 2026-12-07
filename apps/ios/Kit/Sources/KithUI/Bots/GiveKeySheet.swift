@@ -32,7 +32,8 @@ struct GiveKeySheet: View {
                 }
                 .padding(16)
             }
-            .navigationTitle(adding ? "Add a new key" : "Give it a key")
+            .background(Palette.background)
+            .navigationTitle(adding ? "Add a new key" : "Give \(store.agent) a key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -40,6 +41,7 @@ struct GiveKeySheet: View {
                 }
             }
         }
+        .tint(Palette.text)
     }
 
     @ViewBuilder private var picker: some View {
@@ -52,8 +54,12 @@ struct GiveKeySheet: View {
                 CardSection(KeysStore.serviceName(group.service)) {
                     ForEach(group.keys) { key in
                         Button { Task { if await store.give(key) { dismiss() } } } label: {
-                            SheetRow(icon: "key", title: AccessTab.accountTitle(key), detail: AccessTab.keyDetail(key) { kithAgo($0, now: $1) }) {
-                                if store.removing.contains("give/" + key.profile) { ProgressView().controlSize(.small) }
+                            SheetRow(icon: "key", title: key.account, detail: AccessTab.keyDetail(key) { kithAgo($0, now: $1) }) {
+                                if store.removing.contains("give/" + key.profile) {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text("Give").font(.system(size: 12.5)).foregroundStyle(Palette.muted)
+                                }
                             }
                         }
                         .buttonStyle(.plain)
@@ -73,7 +79,7 @@ struct GiveKeySheet: View {
 
     /// Names only: the service and account label. The key itself is typed into the card this opens in the agent's chat.
     @ViewBuilder private var newKey: some View {
-        CardSection(footer: "A card opens in its chat. Paste the key there; it goes to this computer's Keychain.") {
+        CardSection(footer: "A card opens in \(store.agent)'s chat. Paste the key there; it goes to this computer's Keychain.") {
             TextField("Service, like github", text: $service)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             TextField("Account, like work", text: $account)
@@ -84,7 +90,7 @@ struct GiveKeySheet: View {
         } label: {
             Text("Open the key card").frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.primary)
         .disabled(!canOpen || model.isOffline)
     }
 }
