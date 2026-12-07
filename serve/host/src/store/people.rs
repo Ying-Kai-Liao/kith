@@ -155,7 +155,7 @@ impl Store {
     /// Takes an invite that is still open for good; false when it was used, revoked or expired meanwhile.
     pub fn use_invite(&self, id: &str, now: i64) -> Result<bool> {
         let n = self.db.locked().execute(
-            "UPDATE invites SET used_at = ?2 WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2",
+            "UPDATE invites SET used_at = ?2, token = NULL WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2",
             params![id, now],
         )?;
         Ok(n > 0)
@@ -164,7 +164,7 @@ impl Store {
     /// Revokes an invite that was not used yet; false when there was nothing to revoke (a repeat is fine).
     pub fn revoke_invite(&self, id: &str) -> Result<bool> {
         let n = self.db.locked().execute(
-            "UPDATE invites SET revoked_at = ?2 WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL",
+            "UPDATE invites SET revoked_at = ?2, token = NULL WHERE invite_id = ?1 AND used_at IS NULL AND revoked_at IS NULL",
             params![id, now_ms()],
         )?;
         Ok(n > 0)
@@ -187,26 +187,6 @@ impl Store {
             c.execute("INSERT OR IGNORE INTO invite_rooms(invite_id, room) VALUES(?1, ?2)", params![id, room])?;
         }
         Ok(())
-    }
-
-    /// Keeps the address an invite was made for (`kind` is `email` or `phone`). Beside the invite like its rooms, so a
-    /// revoked or used invite keeps it and an invite from before addresses has none.
-    pub fn put_invite_address(&self, id: &str, kind: &str, value: &str) -> Result<()> {
-        self.db.locked().execute(
-            "INSERT OR REPLACE INTO invite_addresses(invite_id, kind, address) VALUES(?1, ?2, ?3)",
-            params![id, kind, value],
-        )?;
-        Ok(())
-    }
-
-    /// `(kind, address)` of an invite made for one. Read by the proof step (a phone never proves).
-    #[allow(dead_code, reason = "the proof step reads it next")]
-    pub fn invite_address(&self, id: &str) -> Option<(String, String)> {
-        let c = self.db.locked();
-        let row = c.query_row("SELECT kind, address FROM invite_addresses WHERE invite_id = ?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        });
-        logged("invite_address", row.optional()).flatten()
     }
 
     /// The room parts of invites that have any not done, as `(invite, room)`, oldest invite first. Old invites have none.

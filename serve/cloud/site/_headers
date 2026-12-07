@@ -1,4 +1,7 @@
 # Universal links: Apple fetches this with no redirect and wants JSON, though the file has no extension.
+/*
+  Strict-Transport-Security: max-age=31536000
+
 /.well-known/apple-app-site-association
   Content-Type: application/json
   Cache-Control: public, max-age=3600

@@ -60,7 +60,7 @@ use crate::secrets::{Envelope, keystore};
 /// has from the old copy. `handles` is one: if the core's row has none, the old copy's must not come back, or an id that
 /// was freed and re-added would give the old person's telegram/slack/kith handles to the new one.
 const PERSON_KEYS: &[&str] = &[
-    "name", "lang", "tz", "owner", "bot_of", "revoked", "was", "provider", "handles",
+    "name", "lang", "tz", "owner", "bot_of", "revoked", "was", "provider", "handles", "budget",
 ];
 const MEMBER_KEYS: &[&str] = &[
     "preset",

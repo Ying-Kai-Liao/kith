@@ -131,6 +131,38 @@ impl Tree {
         kith_bin: &str,
         owner_via_terminal: bool,
     ) -> Result<settings::Output, settings::Refusal> {
+        self.settings_run(
+            member,
+            caller_mode,
+            claude_version,
+            kith_bin,
+            owner_via_terminal,
+            (true, "kith/agents/echo/files/people/sam", &[]),
+        )
+    }
+
+    /// The owner's launch on codex (not Claude), starting in `cwd` (a path under the tree's root), with the project
+    /// folders `projects`.
+    fn codex(&self, cwd: &str, projects: &[String]) -> Result<settings::Output, settings::Refusal> {
+        self.settings_run(
+            &Member::owner(),
+            "",
+            None,
+            "/usr/local/bin/kith",
+            false,
+            (false, cwd, projects),
+        )
+    }
+
+    fn settings_run(
+        &self,
+        member: &Member,
+        caller_mode: &str,
+        claude_version: Option<&str>,
+        kith_bin: &str,
+        owner_via_terminal: bool,
+        (claude, cwd, project_dirs): (bool, &str, &[String]),
+    ) -> Result<settings::Output, settings::Refusal> {
         let p = self.paths();
         let kernel = self.root.join("kernel");
         let src_pkg = self.root.join("kith/agents/echo/role");
@@ -138,11 +170,7 @@ impl Tree {
         let folders = settings::Folders::new(&p, &src_pkg, "echo", member);
         settings::prepare_folders(&p, &folders, member).unwrap();
         let env = |_: &str| None;
-        let cwd = self
-            .root
-            .join("kith/agents/echo/files/people/sam")
-            .to_string_lossy()
-            .into_owned();
+        let cwd = self.root.join(cwd).to_string_lossy().into_owned();
         let input = Input {
             agent: "echo",
             paths: &p,
@@ -150,10 +178,10 @@ impl Tree {
             src_pkg: &src_pkg,
             pkg: &src_pkg,
             member,
-            claude: true,
+            claude,
             caller_mode,
             project: "",
-            project_dirs: &[],
+            project_dirs,
             cwd: &cwd,
             user_home: &home,
             kith_bin: Some(kith_bin),
@@ -938,4 +966,138 @@ fn owner_asks_before_editing_another_agents_package_and_not_its_own_learned_skil
     let soft = strs(&s["autoMode"]["soft_deny"]);
     assert!(soft.iter().any(|x| x.contains("any agent's package")
         && x.contains("Never set a KITH_* variable")));
+}
+
+// ---- the box of an owner's codex run (design 2026-12-07-sandboxed-service-steps, package A)
+
+fn real(t: &Tree, rel: &str) -> String {
+    fs::canonicalize(t.root.join(rel))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn a_reader_on_codex_writes_only_its_own_folder_learned_and_its_projects() {
+    let t = Tree::new();
+    t.put("kith/agents/echo/role/skills/learned/x.md", "x\n");
+    fs::create_dir_all(t.root.join("proj")).unwrap();
+    let proj = real(&t, "proj");
+    let out = t
+        .codex("kith/agents/echo", std::slice::from_ref(&proj))
+        .unwrap();
+    let home = real(&t, "kith/agents/echo");
+    // The write set: the agent's folder, its learned skills, the project: not the kernel, `~/.kith`, the store or the agents.
+    assert_eq!(
+        out.add_dirs,
+        [home.clone(), format!("{home}/role/skills/learned"), proj]
+    );
+    let b = out.codex_box.unwrap();
+    // What is read-only under those: the role (its .git too), the kernel, the state, the other agents, the store.
+    for d in [
+        format!("{home}/role"),
+        real(&t, "kernel"),
+        real(&t, "kith/state"),
+        real(&t, "kith/agents"),
+    ] {
+        assert!(b.read.contains(&d), "{d} in {:?}", b.read);
+    }
+    // The files that hold secrets are unreadable.
+    let uh = real(&t, "home");
+    for d in [
+        ".hermes",
+        ".ssh",
+        ".codex/auth.json",
+        ".config/gh",
+        ".aws",
+        ".netrc",
+    ] {
+        assert!(b.deny.contains(&format!("{uh}/{d}")), "{d} in {:?}", b.deny);
+    }
+    assert!(b.deny.iter().any(|d| d.ends_with("/core")));
+    // None of what is writable is also read-only (the profile would take the stricter and the run its learned skills away).
+    assert!(b.read.iter().all(|r| !out.add_dirs.contains(r)));
+}
+
+#[test]
+fn a_codex_run_started_outside_its_own_folders_starts_in_its_home_never_a_writable_home() {
+    let t = Tree::new();
+    let home = real(&t, "kith/agents/echo");
+    // A scheduled run starts in `~`.
+    let out = t.codex("home", &[]).unwrap();
+    assert_eq!(out.cwd, home);
+    assert!(out.warnings.iter().any(|w| w.contains("working in")));
+    // So does one in another agent's folder, in the role, or in the kernel.
+    for cwd in ["kith/agents/other", "kith/agents/echo/role", "kernel"] {
+        assert_eq!(t.codex(cwd, &[]).unwrap().cwd, home, "{cwd}");
+    }
+    // Its own data, its learned skills and a project folder stay where they are.
+    for cwd in [
+        "kith/agents/echo/data",
+        "kith/agents/echo/role/skills/learned",
+    ] {
+        fs::create_dir_all(t.root.join(cwd)).unwrap();
+        let out = t.codex(cwd, &[]).unwrap();
+        assert!(out.cwd.ends_with(cwd), "{cwd}: {}", out.cwd);
+    }
+    fs::create_dir_all(t.root.join("proj/sub")).unwrap();
+    let out = t.codex("proj/sub", &[real(&t, "proj")]).unwrap();
+    assert!(out.cwd.ends_with("proj/sub"));
+}
+
+#[test]
+fn only_a_reader_or_an_agent_with_steps_or_calls_gets_the_box() {
+    let t = Tree::new();
+    // No capabilities.yaml: a reader.
+    assert!(
+        t.codex("kith/agents/echo", &[])
+            .unwrap()
+            .codex_box
+            .is_some()
+    );
+    // An agent that reads no one else's text is as it was: the kernel, `~/.kith`, the agents and the store are written.
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: false\n",
+    );
+    let out = t.codex("kith/agents/echo", &[]).unwrap();
+    assert!(out.codex_box.is_none());
+    assert!(
+        out.add_dirs.contains(&real(&t, "kernel")),
+        "{:?}",
+        out.add_dirs
+    );
+    // ... unless it declares steps or calls, which a run must not be able to rewrite.
+    for caps in [
+        "reads_others: false\nsteps: {notion: tools/links.py sync}\n",
+        "reads_others: false\ncalls: {treg: tools/treg-call}\n",
+    ] {
+        t.put("kith/agents/echo/role/capabilities.yaml", caps);
+        let out = t.codex("kith/agents/echo", &[]).unwrap();
+        assert!(out.codex_box.is_some(), "{caps}");
+        assert!(!out.add_dirs.contains(&real(&t, "kernel")));
+    }
+    // A key that only starts like one, or an indented one, is not a declaration.
+    t.put(
+        "kith/agents/echo/role/capabilities.yaml",
+        "reads_others: false\nstepsy: 1\n  steps: {x: y}\n",
+    );
+    assert!(
+        t.codex("kith/agents/echo", &[])
+            .unwrap()
+            .codex_box
+            .is_none()
+    );
+}
+
+#[test]
+fn a_claude_run_keeps_its_folders_and_has_no_box() {
+    let t = Tree::new();
+    let out = t.settings(&Member::owner(), "").unwrap();
+    assert!(out.codex_box.is_none());
+    assert!(
+        out.add_dirs.contains(&real(&t, "kernel")),
+        "{:?}",
+        out.add_dirs
+    );
 }

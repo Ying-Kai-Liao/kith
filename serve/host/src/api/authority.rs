@@ -917,6 +917,10 @@ fn core_form(args: &[&str]) -> Option<(CoreMethod, Value)> {
         }
         // The spending limits and the grants ledger (`limits.rs`, `people.rs`): kith-auth's own reads and writes of them.
         ["bots-cap", amount] => (CoreMethod::BotsCap, json!({"amount": amount})),
+        ["person-cap", person, amount] => (CoreMethod::PersonCap, json!({"person": person, "amount": amount})),
+        ["person-cap", person, amount, "--if-unset"] => {
+            (CoreMethod::PersonCap, json!({"person": person, "amount": amount, "ifUnset": true}))
+        }
         ["budgets", agent, "--json"] => (CoreMethod::Budgets, json!({"agent": agent})),
         ["ledger", "--rm", key] => (CoreMethod::RemoveGrant, json!({"key": key})),
         ["ledger", "--json", rest @ ..] => {
@@ -951,6 +955,9 @@ fn core_form(args: &[&str]) -> Option<(CoreMethod, Value)> {
             p["of"] = (*owner).into();
             (CoreMethod::AddBot, p)
         }
+        // A whole removal (the core's `person_remove`: their lends, bots and rows go, and the id is retired). It is the
+        // forget of a fresh start or a leave (`remote::forget`); an invite's undo uses `--unused` below.
+        ["person", id, "--rm"] => (CoreMethod::RemovePerson, json!({"id": id})),
         ["person", id, "--rm", "--unused"] => (CoreMethod::RemovePerson, json!({"id": id, "unused": true})),
         ["person", id, "--revoke", "--local"] => (CoreMethod::Suspend, json!({"id": id})),
         ["person", id, "--unrevoke", "--local"] => (CoreMethod::Undo, json!({"id": id})),
@@ -980,6 +987,7 @@ enum CoreMethod {
     ClearTemp,
     AddPerson,
     BotsCap,
+    PersonCap,
     Budgets,
     Ledger,
     RemoveGrant,
@@ -1003,6 +1011,7 @@ impl CoreMethod {
             Self::ClearTemp => "people.clearTemp",
             Self::AddPerson => "people.addPerson",
             Self::BotsCap => "people.botsCap",
+            Self::PersonCap => "people.personCap",
             Self::Budgets => "people.budgets",
             Self::Ledger => "people.ledger",
             Self::RemoveGrant => "people.removeGrant",
@@ -1032,6 +1041,7 @@ impl CoreMethod {
             | Self::Undo
             | Self::AddPerson
             | Self::BotsCap
+            | Self::PersonCap
             | Self::RemoveGrant
             | Self::Handle
             | Self::Invite
@@ -1205,11 +1215,14 @@ mod gate_tests {
             (&["bot", "b", "--rm"], CoreMethod::RemoveBot, true),
             (&["bot", "b", "--of", "kai", "name=B"], CoreMethod::AddBot, true),
             (&["person", "p", "--rm", "--unused"], CoreMethod::RemovePerson, true),
+            (&["person", "p", "--rm"], CoreMethod::RemovePerson, true),
             (&["person", "p", "--revoke", "--local"], CoreMethod::Suspend, true),
             (&["person", "p", "--unrevoke", "--local"], CoreMethod::Undo, true),
             (&["person", "p", "--clear-temp"], CoreMethod::ClearTemp, false),
             (&["person", "p", "name=P"], CoreMethod::AddPerson, true),
             (&["bots-cap", "5"], CoreMethod::BotsCap, true),
+            (&["person-cap", "sam", "20"], CoreMethod::PersonCap, true),
+            (&["person-cap", "sam", "20", "--if-unset"], CoreMethod::PersonCap, true),
             (&["budgets", "house", "--json"], CoreMethod::Budgets, true),
             (&["ledger", "--json", "--person", "sam"], CoreMethod::Ledger, true),
             (&["ledger", "--rm", "k"], CoreMethod::RemoveGrant, true),

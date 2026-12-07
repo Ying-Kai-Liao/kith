@@ -815,9 +815,12 @@ extension ThreadView {
         guard let bot, bot.isGroup else { return nil }
         // An invited person has no bots of the room's: Kai, you, then its agents.
         if let room = model.myRooms[botId] {
-            return MemberGroupLogic.subtitle(owner: MemberRoomLogic.ownerName(room), agents: model.groupAgents(botId))
+            return MemberGroupLogic.subtitle(owner: MemberRoomLogic.ownerName(room), agents: model.groupAgents(botId), members: room.members)
         }
         let names = (model.members(of: bot).map(\.name) + model.guestMembers(of: bot).map(\.name)).joined(separator: ", ")
+        // The owner's room with people in it: "Jasmine, you, coder, video" (the people first, then the owner as "you").
+        let people = model.roomPeopleNames(botId)
+        if !people.isEmpty { return RoomPeopleLogic.ownerSubtitle(people: people, agents: names) }
         return names.isEmpty || names == bot.name ? nil : names
     }
 

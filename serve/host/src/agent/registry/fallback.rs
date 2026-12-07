@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Reviewed floors, agent id -> full npm spec. Drop an entry once the registry and npm agree again.
-const PINS: &[(&str, &str)] = &[("codex-acp", "@agentclientprotocol/codex-acp@2.9.0")];
+const PINS: &[(&str, &str)] = &[("codex-acp", "@agentclientprotocol/codex-acp@2.13.0")];
 
 /// Agent id -> the whole registry entry that last started on this Mac from the registry.
 pub(super) fn store() -> PathBuf {
@@ -198,7 +198,7 @@ mod tests {
         let store = temp_store();
         let good = entry("codex-acp", "@agentclientprotocol/codex-acp@2.10.0");
         record(&store, "codex-acp", &good);
-        let (launch, asked) = stub(&["@agentclientprotocol/codex-acp@2.10.0", "@agentclientprotocol/codex-acp@2.9.0"]);
+        let (launch, asked) = stub(&["@agentclientprotocol/codex-acp@2.10.0", "@agentclientprotocol/codex-acp@2.13.0"]);
         let got = launch_best(&entry("codex-acp", REG), &store, launch).await.unwrap();
         assert_eq!(got, "@agentclientprotocol/codex-acp@2.10.0");
         assert_eq!(*asked.locked(), [REG, "@agentclientprotocol/codex-acp@2.10.0"]);
@@ -209,9 +209,9 @@ mod tests {
     #[tokio::test]
     async fn the_floor_is_used_with_nothing_recorded() {
         let store = temp_store();
-        let (launch, _) = stub(&["@agentclientprotocol/codex-acp@2.9.0"]);
+        let (launch, _) = stub(&["@agentclientprotocol/codex-acp@2.13.0"]);
         let got = launch_best(&entry("codex-acp", REG), &store, launch).await.unwrap();
-        assert_eq!(got, "@agentclientprotocol/codex-acp@2.9.0");
+        assert_eq!(got, "@agentclientprotocol/codex-acp@2.13.0");
         assert_eq!(last_good(&store, "codex-acp"), None);
     }
 
@@ -220,10 +220,10 @@ mod tests {
         let mut e = entry("codex-acp", REG);
         e["distribution"]["binary"] = json!({"darwin-aarch64": {"archive": "https://x"}});
         let p = pinned("codex-acp", &e).unwrap();
-        assert_eq!(p["version"], "2.9.0");
+        assert_eq!(p["version"], "2.13.0");
         assert_eq!(
             p["distribution"],
-            json!({"npx": {"package": "@agentclientprotocol/codex-acp@2.9.0", "args": ["--acp"]}})
+            json!({"npx": {"package": "@agentclientprotocol/codex-acp@2.13.0", "args": ["--acp"]}})
         );
     }
 
@@ -255,7 +255,7 @@ mod tests {
         let store = temp_store();
         record(&store, "codex-acp", &entry("codex-acp", "@agentclientprotocol/codex-acp@2.10.0"));
         let (launch, asked) =
-            stub(&[REG, "@agentclientprotocol/codex-acp@2.10.0", "@agentclientprotocol/codex-acp@2.9.0"]);
+            stub(&[REG, "@agentclientprotocol/codex-acp@2.10.0", "@agentclientprotocol/codex-acp@2.13.0"]);
         assert_eq!(launch_best(&entry("codex-acp", REG), &store, launch).await.unwrap(), REG);
         assert_eq!(*asked.locked(), [REG]);
     }

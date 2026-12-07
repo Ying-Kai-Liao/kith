@@ -48,7 +48,7 @@ struct WelcomeView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Palette.text)
                     .multilineTextAlignment(.center)
-                Text("Give each one a name and a project. They work on your computer while you're away.")
+                Text("Give each one a name and a project. They work on your computer while you're away.") // pronoun-ok: about bots, agents or things
                     .font(.subheadline)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -71,7 +71,7 @@ struct WelcomeView: View {
                     .buttonStyle(.bordered)
                 }
                 if notAnInvite {
-                    Text("That isn't a Kith invite link").font(.footnote).foregroundStyle(Palette.danger)
+                    Text("That isn't a Kith link").font(.footnote).foregroundStyle(Palette.danger)
                 }
                 Text("Or tap the link in Messages again")
                     .font(.footnote)
@@ -98,7 +98,9 @@ extension WelcomeView {
 
     /// The one place the clipboard is read, and only on this tap.
     fileprivate func pasteInvite() {
-        if let url = InviteLink.pasted(UIPasteboard.general.string ?? "") {
+        // An invite link, or a contact link from the /p/ page's Get Kith (it copies the link before the store).
+        let text = UIPasteboard.general.string ?? ""
+        if let url = InviteLink.pasted(text) ?? ContactLink.pasted(text) {
             notAnInvite = false
             app.open(url)
         } else {

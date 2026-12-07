@@ -241,6 +241,15 @@ impl Launch {
         if self.is_codex() { Some("codex") } else { self.engine.as_deref() }
     }
 
+    /// The box of a codex run of a reader or step agent (`KITH_RUN_BOX`, design 2026-12-07-sandboxed-service-steps): None
+    /// for any other run, and for one in bypass, which has no sandbox at all.
+    pub fn codex_box(&self) -> Option<kith_kernel::engines::CodexBox> {
+        if !self.is_codex() || self.permission_mode == Some(PermissionMode::BypassPermissions) {
+            return None;
+        }
+        self.env.get(kith_kernel::engines::CodexBox::ENV).and_then(|b| kith_kernel::engines::CodexBox::from_env(b))
+    }
+
     /// Whether a session made under `made` may be loaded by this run: only under the account that made it. A session
     /// with no tag is from before sessions had one, when every run was on the harness's default login. A kernel that
     /// doesn't say which account it runs on loads it as it always did.

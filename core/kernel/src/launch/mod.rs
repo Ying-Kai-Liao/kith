@@ -10,6 +10,7 @@
 
 pub mod args;
 pub mod assemble;
+pub mod codex_box;
 // Unix only until W12: the one-shot run takes the session's claim (`threads`), runs `kith-permit` and `exec`s the engine.
 #[cfg(unix)]
 pub mod exec;
@@ -22,6 +23,7 @@ pub mod json;
 pub mod judge;
 pub mod machine;
 pub mod mcp;
+pub mod person_cap;
 pub mod plan;
 pub mod prompt;
 #[allow(clippy::many_single_char_names)]

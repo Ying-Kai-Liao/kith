@@ -1,0 +1,482 @@
+#!/usr/bin/env -S python3 -I
+"""kith-steps-broker-live: a real codex, with a fake model, uses the step broker (`kith kernel steps serve`).
+
+Design 2026-12-07-sandboxed-service-steps, package B2. An owner's codex run of an agent whose pinned package declares `steps:` and
+`calls:` gets one more MCP server from the launch, `kith-steps`. codex starts it outside its box, so the box (which keeps the
+service's secret files unreadable) never holds the secret, yet `call_treg` and `step_notion` answer. This builds a throwaway
+Kith (an agent `personal`, a fake service `treg` whose token is in a file, a stub `treg-call` that says whether TREG_TOKEN is
+set), takes the broker's MCP entry from the real launch (`kith personal --launch-json`), and runs one scripted fake-model run
+on both ways codex starts (the shape of kith-codex-box-live):
+
+  one-shot  codex-acp, session/new with the launch's MCP servers, in the box profile
+  terminal  `codex exec` with the broker as an `-c mcp_servers.kith-steps=...` entry, as engines/tui.rs writes it
+
+and shows, on each:
+  - the tool answers (the stub saw TREG_TOKEN set);                 - `env` and `ps` inside the box show no token;
+  - `ps eww` of the broker from outside shows no token;             - the stub's printed token comes back redacted;
+  - an arg `--base-url=x` arrives after the literal `--`;           - an ungrant between two calls refuses the second;
+  - the 41st call of a session is refused;                          - step_notion while the timer's step holds the lock
+                                                                      answers busy with the last status.
+and, on the launch alone: a guest's run and a helper's (nested) run get no broker.
+
+    kernel/tests/kith-steps-broker-live --bin KITH --codex CODEX --acp CODEX_ACP
+
+KITH is a built `kith` (cargo build --bin kith). Not in CI (needs codex and codex-acp); rerun when the broker or either moves.
+"""
+import argparse
+import fcntl
+import http.server
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KERNEL = os.path.dirname(HERE)
+TOKEN = "not-a-secret"
+
+
+def load_box():
+    loader = importlib.machinery.SourceFileLoader("box", os.path.join(HERE, "kith-codex-box-live"))
+    spec = importlib.util.spec_from_loader("box", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+box = load_box()
+results = []
+
+
+def check(label, ok, detail=""):
+    results.append(ok)
+    print(f"{'ok  ' if ok else 'FAIL'} {label}" + ("" if ok else f" ({detail})"))
+
+
+# ---- the throwaway Kith
+
+def build_world(parent):
+    j = lambda *x: os.path.join(parent, *x)
+    for d in ["home/.claude", "home/.codex", "kith/state", "bin", "secrets", "codex-home", "work"]:
+        os.makedirs(j(d), exist_ok=True)
+    open(j("home/.codex/.fake-login"), "w").close()
+    open(j("home/.claude/.fake-login"), "w").close()
+    for h in ("codex",):
+        open(j("bin", h), "w").write(f'#!/bin/sh\necho "{h} $*"\n')
+        os.chmod(j("bin", h), 0o755)
+    open(j("bin/claude"), "w").write('#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.300 (Claude Code)"; exit 0; }\necho claude "$@"\n')
+    os.chmod(j("bin/claude"), 0o755)
+    open(j("secrets/token.env"), "w").write(f"TREG_TOKEN={TOKEN}\nNOTION_API_KEY={TOKEN}\n")
+    env = {
+        "PATH": f"{j('bin')}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": j("home"), "KITH_HOME": j("kith"),
+        "KITH_STATE": j("kith/state"), "KITH_AUTH": j("auth.json"), "KITH_AGENTS": j("kith/agents"),
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com", "LANG": "en_US.UTF-8",
+    }
+
+    def agent(name, harness):
+        role = j("kith/agents", name, "role")
+        os.makedirs(os.path.join(role, "tools"), exist_ok=True)
+        os.makedirs(os.path.join(role, "services"), exist_ok=True)
+        w = lambda rel, text, x=False: (open(os.path.join(role, rel), "w").write(text),
+                                        x and os.chmod(os.path.join(role, rel), 0o755))
+        w("agent.md", f"---\nname: {name}\ndescription: test\nharness: {harness}\n---\nYou are {name}.\n")
+        w("capabilities.yaml", "needs: [treg, notion]\nsteps: {notion: tools/notion-sync}\ncalls: {treg: tools/treg-call}\n")
+        for svc, var in (("treg", "TREG_TOKEN"), ("notion", "NOTION_API_KEY")):
+            w(f"services/{svc}.json", json.dumps({"description": "fake", "kind": "cli", "secrets": [var]}))
+        # The stub treg: says whether the token is set, shows what came after `--`, prints the token when asked.
+        w("tools/treg-call", '#!/bin/sh\necho "TREG_TOKEN_SET=${TREG_TOKEN:+yes}"\n[ "$1" = "--" ] || { echo "NO_DASHES: $*"; exit 3; }\n'
+          'shift\necho "ARGS=$*"\ncase "$1" in leak) echo "printed=$TREG_TOKEN";; esac\n', True)
+        w("tools/notion-sync", f'#!/bin/sh\necho "synced NOTION_API_KEY_SET=${{NOTION_API_KEY:+yes}}"\n', True)
+        subprocess.run(["git", "init", "-q", role], check=True, env=env)
+        subprocess.run(["git", "-C", role, "add", "-A"], check=True, env=env)
+        subprocess.run(["git", "-C", role, "commit", "-qm", "init"], check=True, env=env)
+
+    agent("personal", "codex")
+    agent("cl", "claude")
+    return j, env
+
+
+def tables(parent, granted):
+    grants = {a: {"treg": "p1", "notion": "p1"} for a in ("personal", "cl")} if granted else {}
+    t = {"profiles": {"p1": {"TREG_TOKEN": f"env-file:{parent}/secrets/token.env#TREG_TOKEN",
+                             "NOTION_API_KEY": f"env-file:{parent}/secrets/token.env#NOTION_API_KEY"}},
+         "grants": grants, "env": {}, "presets": {}, "members": {}, "invites": {}, "retired": {}, "once": {},
+         "people": {"kai": {"owner": True, "name": "Kai"}, "sam": {"name": "Sam"}}}
+    # a profile holds one service's variables; keep one profile per service
+    t["profiles"] = {"p1": {"TREG_TOKEN": t["profiles"]["p1"]["TREG_TOKEN"],
+                            "NOTION_API_KEY": t["profiles"]["p1"]["NOTION_API_KEY"]}}
+    open(os.path.join(parent, "auth.json"), "w").write(json.dumps(t))
+
+
+def launch(kith, env, agent, extra=None, printing=True):
+    e = dict(env, KITH_BIN=kith, **(extra or {}))
+    r = subprocess.run([os.path.join(KERNEL, "bin/kith"), agent, "--launch-json"], env=e, cwd=env["HOME"],
+                       capture_output=True, text=True)
+    try:
+        return r.returncode, json.loads(r.stdout), r.stderr
+    except ValueError:
+        return r.returncode, None, r.stderr
+
+
+# ---- the scripted fake model
+
+class Script:
+    """The model calls each step of `steps` in turn: (tool-name-suffix or "exec", arguments, hook-before or None)."""
+
+    def __init__(self, steps):
+        self.steps, self.outputs, self.names = steps, [], {}
+        self.lock = threading.Lock()
+
+    def find(self, body, suffix):
+        def walk(o, ns=""):
+            if isinstance(o, dict):
+                n = o.get("name")
+                if o.get("type") == "namespace":
+                    for t in o.get("tools", []):
+                        yield from walk(t, n or "")
+                elif isinstance(n, str) and (o.get("type") in ("function", None)):
+                    yield ns, n
+            elif isinstance(o, list):
+                for x in o:
+                    yield from walk(x, ns)
+        for ns, n in walk(body.get("tools", [])):
+            if (ns + n).endswith(suffix) and "kith" in (ns + n) or n == suffix:
+                return ns, n
+        return None
+
+    def serve(self):
+        script = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                done = [i for i in body.get("input", []) if i.get("type") == "function_call_output"]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+
+                def ev(t, d):
+                    self.wfile.write(f"event: {t}\ndata: {json.dumps(d)}\n\n".encode())
+                    self.wfile.flush()
+
+                ev("response.created", {"type": "response.created", "response": {"id": "r"}})
+                n = len(done)
+                script.outputs = [d.get("output") for d in done]
+                if n < len(script.steps):
+                    name, args, hook = script.steps[n]
+                    if hook:
+                        hook()
+                    if name == "exec":
+                        item = {"type": "function_call", "call_id": f"c{n}", "name": "exec_command",
+                                "arguments": json.dumps({"cmd": args})}
+                    else:
+                        found = script.find(body, name)
+                        if not found:
+                            script.missing = name
+                            item = {"type": "message", "role": "assistant", "id": "m",
+                                    "content": [{"type": "output_text", "text": "no tool " + name}]}
+                        else:
+                            ns, tool = found
+                            item = {"type": "function_call", "call_id": f"c{n}", "name": tool,
+                                    "arguments": json.dumps(args)}
+                            if ns:
+                                item["namespace"] = ns
+                else:
+                    item = {"type": "message", "role": "assistant", "id": "m",
+                            "content": [{"type": "output_text", "text": "done"}]}
+                ev("response.output_item.done", {"type": "response.output_item.done", "item": item})
+                usage = {"input_tokens": 1, "input_tokens_details": None, "output_tokens": 1,
+                         "output_tokens_details": None, "total_tokens": 2}
+                ev("response.completed", {"type": "response.completed", "response": {"id": "r", "usage": usage}})
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        return ["-c", 'model="mock"', "-c", 'model_provider="mock"', "-c",
+                f'model_providers.mock={{name="mock",base_url="http://127.0.0.1:{port}/v1",wire_api="responses",'
+                'requires_openai_auth=false}']
+
+
+def text_of(out):
+    """What an MCP tool's output said, as one string (codex hands it as text, or a list of content parts)."""
+    if isinstance(out, list):
+        return "".join(p.get("text", "") for p in out if isinstance(p, dict))
+    if isinstance(out, dict):
+        return text_of(out.get("content", out.get("output", "")))
+    if isinstance(out, str):
+        try:
+            v = json.loads(out)
+            if isinstance(v, (list, dict)):
+                return text_of(v)
+        except ValueError:
+            pass
+    return out or ""
+
+
+def answer(out):
+    t = text_of(out)
+    # codex prefixes what it hands the model: "Wall time: 0.3 seconds\nOutput:{...}"
+    t = t.split("Output:", 1)[1] if t.startswith("Wall time") and "Output:" in t else t
+    try:
+        return json.loads(t)
+    except ValueError:
+        return {"raw": t}
+
+
+# ---- the runs
+
+def steps_for(world, label):
+    """The scenario, and the hooks that act between two calls."""
+    j, parent = world["j"], world["parent"]
+    lockpath = os.path.join(j("kith/state/steps"), "personal.lock")
+    held = []
+    seen = {}
+
+    def hold():
+        os.makedirs(os.path.dirname(lockpath), exist_ok=True)
+        f = open(lockpath, "a")
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.append(f)
+
+    def release():
+        for f in held:
+            f.close()
+        held.clear()
+
+    def outside_ps():
+        pids = subprocess.run(["pgrep", "-f", "kernel steps serve --agent personal"], capture_output=True,
+                              text=True).stdout.split()
+        seen["pids"] = pids
+        seen["ps"] = "".join(subprocess.run(["ps", "eww", "-p", p], capture_output=True, text=True).stdout for p in pids)
+
+    def ungrant():
+        tables(parent, False)
+
+    def regrant():
+        tables(parent, True)
+
+    inbox = f"env; echo ---; ps eww -ax 2>&1 | grep 'steps serve'; echo ---; cat {parent}/secrets/token.env 2>&1"
+    s = [
+        ("call_treg", {"args": ["balance"]}, None),                        # 0  call 1
+        ("call_treg", {"args": ["--base-url=x", "q"]}, None),              # 1  call 2
+        ("call_treg", {"args": ["leak"]}, None),                           # 2  call 3
+        ("exec", inbox, None),                                             # 3
+        ("step_notion", {}, None),                                         # 4
+        ("step_notion", {}, hold),                                         # 5  the timer's step holds the lock
+        ("call_treg", {"args": ["after-lock"]}, release),                  # 6  call 4 (a call does not need the step lock)
+        ("call_treg", {"args": ["x"]}, outside_ps),                        # 7  call 5, `ps eww` of the broker at this moment
+        ("call_treg", {"args": ["ungranted"]}, ungrant),                   # 8  call 6, refused
+        ("step_notion", {}, None),                                         # 9  refused too
+    ]
+    s += [("call_treg", {"args": [f"n{i}"]}, regrant if i == 0 else None) for i in range(34)]   # calls 7..40
+    s += [("call_treg", {"args": ["the-41st"]}, None)]                     # call 41
+    return s, seen
+
+
+def analyse(label, sc, seen, world):
+    outs = [answer(o) for o in sc.outputs]
+    n = len(sc.steps)
+    check(f"{label}: the model ran every step ({len(outs)}/{n})", len(outs) == n,
+          f"{len(outs)}; missing tool: {getattr(sc, 'missing', None)}; last: {sc.outputs[-1:]!r}")
+    if len(outs) < n:
+        return
+    sout = lambda i: outs[i].get("stdout", "") if isinstance(outs[i], dict) else ""
+    check(f"{label}: call_treg answers and the stub saw TREG_TOKEN set", "TREG_TOKEN_SET=yes" in sout(0), outs[0])
+    check(f"{label}: an arg --base-url=x arrives after the literal --", "ARGS=--base-url=x q" in sout(1)
+          and "NO_DASHES" not in sout(1), outs[1])
+    leak = json.dumps(outs[2])
+    check(f"{label}: the token the stub printed comes back redacted", "printed=[redacted]" in sout(2) and TOKEN not in leak, outs[2])
+    box_out = text_of(sc.outputs[3])
+    check(f"{label}: `env`, `ps` and the secret file inside the box show no token", TOKEN not in box_out, box_out[-400:])
+    check(f"{label}:   (the secret file is unreadable inside the box)", "token.env" in box_out and "NOTION_API_KEY=" not in box_out)
+    check(f"{label}: step_notion answers ok", outs[4].get("outcome") == "ok", outs[4])
+    check(f"{label}: step_notion while the timer's step holds the lock answers busy with the last status",
+          outs[5].get("outcome") == "busy" and outs[5].get("last", {}).get("outcome") == "ok", outs[5])
+    check(f"{label}: a call is answered while the step lock is held", "TREG_TOKEN_SET=yes" in sout(6), outs[6])
+    ps = seen.get("ps", "")
+    check(f"{label}: `ps eww` of the broker (pid {seen.get('pids')}) shows no token", bool(seen.get("pids")) and TOKEN not in ps
+          and "TREG_TOKEN" not in ps, ps[-300:])
+    check(f"{label}: an ungrant between two calls refuses the second", outs[8].get("outcome") == "not-granted", outs[8])
+    check(f"{label}: ... and the step", outs[9].get("outcome") == "not-granted", outs[9])
+    check(f"{label}: calls 7..40 answer", all("TREG_TOKEN_SET=yes" in sout(i) for i in range(10, 10 + 34)),
+          [o for o in outs[10:44] if "TREG_TOKEN_SET=yes" not in json.dumps(o)][:1])
+    last = text_of(sc.outputs[-1])
+    check(f"{label}: the 41st call is refused", "40 calls" in last and "TREG_TOKEN_SET" not in last, last[:200])
+
+
+def real_run(kith, env, world, claimed):
+    """`kith personal "hi"` for real (the terminal one-shot, and what the schedule's turn runs): the engine is a fake ACP agent
+    that logs its session/new. kith-steps must be among that run's MCP servers, as the plan's --launch-json has it (#1701
+    proved only the entry by hand, and a one-shot dropped it: the granted file the run reads never held it)."""
+    log = os.path.join(world["parent"], "acp.log")
+    # the command line is split on blanks, and a checkout's path may hold one: run a copy from the throwaway world
+    fake = os.path.join(world["parent"], "fake-acp-agent")
+    shutil.copy(os.path.join(HERE, "fakes", "fake-acp-agent"), fake)
+    os.chmod(fake, 0o755)
+    e = dict(env, KITH_BIN=kith, KITH_KERNEL=KERNEL, FAKE_ACP_LOG=log, FAKE_ACP_MODES="agent,workspace-write",
+             KITH_RUN_ONCE_ACP_COMMAND=fake)
+    r = subprocess.run([kith, "personal", "hi"], env=e, cwd=env["HOME"], capture_output=True, text=True, timeout=120)
+    try:
+        news = [json.loads(l) for l in open(log) if '"session/new"' in l]
+        names = [m["name"] for m in news[0]["params"]["mcpServers"]]
+    except (OSError, IndexError, ValueError, KeyError):
+        names = None
+    check("real run: `kith personal hi` hands the engine the same MCP servers as --launch-json (kith-steps among them)",
+          names is not None and "kith-steps" in names and set(claimed) <= set(names), (names, claimed, r.stderr[-300:], os.path.exists(log)))
+
+
+def broker_entry(launch_json):
+    return launch_json["mcp_servers"].get("kith-steps")
+
+
+def one_shot(acp, codex, w, world, entry):
+    sc = Script(None)
+    steps, seen = steps_for(world, "one-shot")
+    sc.steps = steps
+    flags = sc.serve()
+    tables(world["parent"], True)
+    shim = os.path.join(w["tmp"], "codex-shim")
+    open(shim, "w").write(f'#!/bin/sh\nexec {codex} "$@" ' + " ".join("'" + x.replace("'", "'\\''") + "'" for x in flags) + "\n")
+    os.chmod(shim, 0o755)
+    wrap = os.path.join(w["tmp"], "codex-network")
+    open(wrap, "w").write(open(box.WRAPPER).read().replace("exec codex ", f"exec {shim} "))
+    os.chmod(wrap, 0o755)
+    name = "kith-box"
+    env = dict(os.environ, CODEX_HOME=w["codex_home"], CODEX_PATH=wrap, KITH_CODEX_PROFILE_NAME=name,
+               KITH_CODEX_PROFILE=box.toml(box.profile(w, False, True)))
+    p = subprocess.Popen([acp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                         cwd=w["home"], env=env)
+    n = [0]
+
+    def call(method, params, timeout=300):
+        n[0] += 1
+        i = n[0]
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n")
+        p.stdin.flush()
+        t0 = time.time()
+        for line in p.stdout:
+            m = json.loads(line)
+            if "method" in m and "id" in m:
+                if m["method"] == "session/request_permission":
+                    opts = m["params"].get("options", [])
+                    pick = next((o for o in opts if "allow" in o.get("kind", "")), opts[0] if opts else None)
+                    ans = {"outcome": {"outcome": "selected", "optionId": pick["optionId"]}} if pick else {"outcome": {"outcome": "cancelled"}}
+                    reply = {"jsonrpc": "2.0", "id": m["id"], "result": ans}
+                else:
+                    reply = {"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}}
+                p.stdin.write(json.dumps(reply) + "\n")
+                p.stdin.flush()
+            if m.get("id") == i and "method" not in m:
+                return m
+            if time.time() - t0 > timeout:
+                break
+        raise SystemExit(f"one-shot: no answer to {method}")
+
+    try:
+        call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        servers = [{"name": "kith-steps", "command": entry["command"], "args": entry["args"],
+                    "env": [{"name": k, "value": v} for k, v in entry.get("env", {}).items()]}]
+        r = call("session/new", {"cwd": w["home"], "mcpServers": servers, "additionalDirectories": w["dirs"][1:]})
+        if "result" not in r:
+            raise SystemExit(f"one-shot: session/new failed: {r.get('error')}")
+        sid = r["result"]["sessionId"]
+        mode = f"permission-profile:{name}"
+        r = call("session/set_mode", {"sessionId": sid, "modeId": mode})
+        if "error" in r:
+            raise SystemExit(f"one-shot: set_mode failed: {r['error']}")
+        call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "go"}]})
+    finally:
+        p.kill()
+    analyse("one-shot", sc, seen, world)
+
+
+def terminal(codex, w, world, entry):
+    sc = Script(None)
+    steps, seen = steps_for(world, "terminal")
+    sc.steps = steps
+    flags = sc.serve()
+    tables(world["parent"], True)
+    name = "kith-box"
+    # What engines/tui.rs gives `codex` for the run: the box profile, then each MCP server as a -c entry.
+    ent = {"command": entry["command"], "args": entry["args"], "env": entry.get("env", {}),
+           "default_tools_approval_mode": "approve"}
+    argv = ["-c", f"permissions.{name}=" + box.toml(box.profile(w, False, True)), "-c", f'default_permissions="{name}"',
+            "-c", "mcp_servers.kith-steps=" + box.toml(ent), "--disable", "plugins", "--disable", "apps"]
+    for d in w["dirs"]:
+        argv += ["--add-dir", d]
+    argv = [codex, "exec", "--skip-git-repo-check", "--ephemeral", "-C", w["home"]] + argv + flags + ["go"]
+    r = subprocess.run(argv, cwd=w["home"], env=dict(os.environ, CODEX_HOME=w["codex_home"]), capture_output=True,
+                       text=True, timeout=600)
+    if r.returncode:
+        raise SystemExit(f"terminal: codex exec exited {r.returncode}: {r.stderr[-800:]}")
+    analyse("terminal", sc, seen, world)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--bin", required=True, help="a built kith")
+    ap.add_argument("--codex", default="codex")
+    ap.add_argument("--acp", default="codex-acp")
+    ap.add_argument("--only", choices=["launch", "real-run", "one-shot", "terminal"])
+    a = ap.parse_args()
+    parent = os.path.realpath(tempfile.mkdtemp(prefix=".kith-steps-live-", dir=os.path.expanduser("~")))
+    try:
+        j, env = build_world(parent)
+        tables(parent, True)
+        world = {"j": j, "parent": parent}
+        # -- the launch: who gets the broker
+        rc, owner, err = launch(a.bin, env, "personal")
+        entry = broker_entry(owner) if owner else None
+        check("launch: an owner's codex run of personal has the kith-steps MCP server", bool(entry), (rc, err[-300:]))
+        if entry:
+            print("      entry:", json.dumps(entry))
+            check("launch: the entry's env holds locations only (no token, no person, no run)",
+                  not any(re.search("TOKEN|KEY|SECRET|PERSON|RUN", k) for k in entry["env"]) and TOKEN not in json.dumps(entry),
+                  entry["env"])
+        if owner and a.only in (None, "launch", "real-run"):
+            real_run(a.bin, env, world, [n for n in owner["mcp_servers"]])
+        subprocess.run([os.path.join(KERNEL, "bin/kith-auth"), "member", "cl", "sam", "mode=default"], env=env,
+                       capture_output=True)
+        rc, guest, err = launch(a.bin, env, "cl", {"KITH_PERSON": "sam"})
+        check("launch: a guest's run of an agent that declares steps has no broker",
+              guest is not None and "kith-steps" not in guest["mcp_servers"], (rc, err[-200:]))
+        subprocess.run([os.path.join(KERNEL, "bin/kith-auth"), "member", "personal", "sam", "mode=default"], env=env,
+                       capture_output=True)
+        rc, guest, err = launch(a.bin, env, "personal", {"KITH_PERSON": "sam"})
+        check("launch: a guest's codex run is refused or has no broker", guest is None or "kith-steps" not in guest["mcp_servers"], rc)
+        rc, helper, err = launch(a.bin, env, "personal", {"KITH_AGENT": "cl"})
+        check("launch: a helper's (nested) run has no broker", helper is not None and "kith-steps" not in helper["mcp_servers"],
+              (rc, err[-200:]))
+        # -- codex
+        if entry and a.only in (None, "one-shot", "terminal"):
+            codex = shutil.which(a.codex) or sys.exit(f"no {a.codex}")
+            me = j("kith/agents/personal")
+            w = {"tmp": parent, "home": me, "codex_home": j("codex-home"),
+                 "dirs": [me, j("kith/agents/personal/role/skills/learned")],
+                 "ro": [j("kith/agents/personal/role"), j("kith/state"), j("kith/agents")],
+                 "deny": [j("secrets"), j("auth.json")]}
+            os.makedirs(j("kith/agents/personal/role/skills/learned"), exist_ok=True)
+            if a.only in (None, "one-shot"):
+                one_shot(shutil.which(a.acp) or sys.exit(f"no {a.acp}"), codex, w, world, entry)
+            if a.only in (None, "terminal"):
+                terminal(codex, w, world, entry)
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+    bad = results.count(False)
+    print("all steps-broker checks passed" if not bad else f"{bad} check(s) failed")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -155,6 +155,22 @@ impl Store {
         Ok(c.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE id = ?1"), [id], row_post).optional()?)
     }
 
+    /// The picture of the page post that came from `entry` in `chat`, if `shot_id` is that post's current one. Hidden
+    /// posts count: the picture is the post's own file, and hiding only takes it off the Feed.
+    pub fn page_post_shot(&self, chat: &str, entry: &str, shot_id: &str) -> Result<Option<Value>> {
+        let c = self.db.locked();
+        let shot: Option<String> = c
+            .query_row(
+                "SELECT json_extract(attachment, '$.shot') FROM posts WHERE source_chat = ?1 AND source_entry = ?2
+                    AND json_extract(attachment, '$.type') = 'page' AND json_extract(attachment, '$.shot.id') = ?3
+                    LIMIT 1",
+                params![chat, entry, shot_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(shot.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
     /// Posts that are not hidden, newest `updated_at` first, older than `before`: at most `limit`.
     pub fn posts_page(&self, before: Option<i64>, limit: i64) -> Result<Vec<Post>> {
         let c = self.db.locked();
