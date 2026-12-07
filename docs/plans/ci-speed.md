@@ -42,6 +42,7 @@ The Windows job was the critical path of a pull request run (19 to 20 minutes ag
 4. desktop job speed.
 5. ios job speed and retry.
 6. nextest retries: rerun a flaky test instead of failing the batch.
+7. macos-fold: `procstart-macos` and the macOS leg of `core-keystore` are one job, `macos-checks`, on heavy runs only (batch, main, dispatch, `ci:full`); a plain PR run takes no macOS runner. `core-keystore` stays on Linux. The `keystore` filter now lists only kith-core's path-dependency closure. A macOS-only failure shows at batch time; dispatch `ci.yml` mode=full to see it earlier.
 
 ## After
 
