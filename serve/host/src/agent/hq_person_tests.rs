@@ -219,6 +219,7 @@ async fn a_persons_launch_with_access_carries_what_their_conversation_was_given(
             reply: None,
             members: Vec::new(),
             trigger: None,
+            interactive: false,
         };
         let grant = RunGrant::issue(&table, identity).unwrap();
         let env = grant.env(&sock);

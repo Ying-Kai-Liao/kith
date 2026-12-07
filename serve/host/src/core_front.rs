@@ -502,6 +502,7 @@ pub fn resolve_run_in(paths: &Paths, token: &str, pid: u32) -> Option<crate::run
         project: text("project"),
         reply: None,
         trigger: text("trigger"),
+        interactive: false,
         members: a
             .get("members")
             .and_then(Value::as_array)

@@ -2,7 +2,7 @@
 //! outside the host's own launch path, so before it starts `claude` it asks the host, with its owner credentials (the
 //! serve token), for a token that can do one thing: `requestPermission` on the run socket.
 //!
-//! `issueAskToken {agent, session, pid, replyTo?, askedBy?}` -> `{token, socket, env, expiresInS}`
+//! `issueAskToken {agent, session, pid, replyTo?, askedBy?, interactive?}` -> `{token, socket, env, expiresInS}`
 //!   - `agent`: the hq agent the run is for. `session`: what the run continues (a card is per session and resource, and a
 //!     once grant is only good in its own session). `pid`: the process the run will be started under (usually the
 //!     kernel's own pid): the socket only accepts the token from that process or one of its children.
@@ -43,8 +43,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, mut b: Value) -> Result<C
             };
             let Some(socket) = crate::runauth::socket() else { bail!("the run socket isn't listening") };
             let ttl = crate::runauth::ASK_TOKEN_TTL;
-            let token =
-                crate::runauth::table().insert_ask(crate::runauth::ask_identity(agent, session, reply), pid, ttl)?;
+            let mut identity = crate::runauth::ask_identity(agent, session, reply);
+            // Said by the kernel for a tty launch only; the host takes it as one of the signals that the owner asked (follow-ups).
+            identity.interactive = b["interactive"].as_bool() == Some(true);
+            let token = crate::runauth::table().insert_ask(identity, pid, ttl)?;
             json!({
                 "token": token,
                 "socket": socket,
