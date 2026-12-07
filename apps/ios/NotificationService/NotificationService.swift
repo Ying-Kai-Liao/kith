@@ -82,27 +82,5 @@ final class NotificationService: UNNotificationServiceExtension {
                  displayName: bot.name, image: image, contactIdentifier: nil, customIdentifier: bot.id)
     }
 
-    /// The bot's avatar, dark like the app icon. SwiftUI draws on the main thread,
-    /// and the extension may be called on another one.
-    private static func avatar(_ bot: Bot, members: [Bot]) -> INImage? {
-        let png = Thread.isMainThread
-            ? MainActor.assumeIsolated { render(bot, members: members) }
-            : DispatchQueue.main.sync { MainActor.assumeIsolated { render(bot, members: members) } }
-        return png.map { INImage(imageData: $0) }
-    }
-
-    @MainActor private static func render(_ bot: Bot, members: [Bot]) -> Data? {
-        let face = Group {
-            if bot.isGroup { GroupAvatar(members: members, size: 88, still: true, id: bot.id) }
-            else { CharacterAvatar(bot: bot, size: 88, still: true) }
-        }
-        .padding(20)
-        .background(Palette.background)
-        .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: face)
-        renderer.scale = 2
-        var png: Data?
-        UITraitCollection(userInterfaceStyle: .dark).performAsCurrent { png = renderer.uiImage?.pngData() }
-        return png
-    }
+    private static func avatar(_ bot: Bot, members: [Bot]) -> INImage? { ChatFace.image(bot, members: members) }
 }
