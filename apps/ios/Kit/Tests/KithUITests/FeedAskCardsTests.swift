@@ -136,3 +136,23 @@ private func computer(_ id: String = "mac", bots: [Bot] = [], asks: [Entry]) -> 
     #expect(FeedAskCards.isQuestion(permission("c", chat: "x") { $0.toolName = "AskUserQuestion"; $0.options = [PermissionOption(optionId: "y", name: "Yes", kind: "allow_once"), PermissionOption(optionId: "n", name: "No", kind: "reject_once")] }))
     #expect(!FeedAskCards.isQuestion(permission("d", chat: "x") { $0.toolName = "Bash" }))
 }
+
+@MainActor @Test func anEscapeCardHeadsWithTheBarTitleAndReadsAsASentence() throws {
+    func model(barTitle: String?) throws -> DecisionCardModel {
+        let entry = permission("e", chat: "video") {
+            $0.title = "video asks for your Music folder for Ben's reel"; $0.agent = "video"; $0.barTitle = barTitle
+            $0.options = [PermissionOption(optionId: "task", name: "For this task", kind: "allow_once"),
+                          PermissionOption(optionId: "deny", name: "Not now", kind: "reject_once")]
+        }
+        return PermissionCard(entry: entry, hostName: "Studio Mac", agent: try bot("video", name: "Video"), respond: { _ in }).cardModel
+    }
+    let escape = try model(barTitle: "Music folder for Ben")
+    #expect(escape.question == "Music folder for Ben")
+    #expect(escape.detail == "Video asks for your Music folder for Ben's reel")
+    #expect(escape.detailIsProse)
+    #expect(escape.heading == "Runs on Studio Mac")
+    // An older host sends no barTitle: today's card.
+    let older = try model(barTitle: nil)
+    #expect(older.question == "Wants to run a command")
+    #expect(!older.detailIsProse)
+}

@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 #[cfg(unix)]
 use super::git::run;
 use super::problems::{needs, read};
-use super::py::{R, is_dir, mtime, now, os_err, py_int, read_text, rmtree, strip, write_text};
+use super::py::{
+    R, is_dir, mtime, mtime_ns, now, os_err, py_int, read_text, rmtree, strip, write_text,
+};
 use super::text::frontmatter;
 use super::{Ctx, KEEP, SKIP, STATE, life, name_of, package_files};
 use crate::secrets::pyjson;
@@ -122,18 +124,12 @@ pub fn gc(ctx: &Ctx, agent: &str) -> R<()> {
     Ok(())
 }
 
-/// Hard-links `target` to the previous snapshot's copy when the file didn't change (same size and mtime to the second, as
-/// rsync decides).
+/// Hard-links `target` to the previous snapshot's copy when the file didn't change: same size and mtime to the nanosecond,
+/// what the fingerprint compares. Whole seconds would share a stale copy of a same-size edit made in the same second.
 fn link_same(src: &Path, old: &Path, target: &Path) -> bool {
     let go = || -> std::io::Result<bool> {
         let (a, b) = (fs::metadata(src)?, fs::metadata(old)?);
-        let (sa, sb) = (
-            a.modified()?.duration_since(std::time::UNIX_EPOCH),
-            b.modified()?.duration_since(std::time::UNIX_EPOCH),
-        );
-        let same =
-            a.len() == b.len() && matches!((sa, sb), (Ok(x), Ok(y)) if x.as_secs() == y.as_secs());
-        if !same {
+        if a.len() != b.len() || mtime_ns(&a) != mtime_ns(&b) {
             return Ok(false);
         }
         fs::hard_link(old, target)?;
@@ -332,4 +328,41 @@ pub fn snapshot(ctx: &Ctx, agent: &str, home: &Path, version: &str) -> R<PathBuf
         rmtree(&tmp);
     }
     Ok(dest)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::fs;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::link_same;
+
+    #[test]
+    fn a_same_size_edit_in_the_same_second_is_copied_not_linked() {
+        let dir = std::env::temp_dir().join(format!("kith-link-same-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (src, old, target) = (dir.join("src"), dir.join("old"), dir.join("target"));
+        let second = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        fs::write(&old, "agent notes\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(second)
+            .unwrap();
+        fs::write(&src, "Kai's notes\n").unwrap();
+        let src_file = fs::File::options().write(true).open(&src).unwrap();
+        src_file
+            .set_modified(second + Duration::from_millis(500))
+            .unwrap();
+        assert!(!link_same(&src, &old, &target));
+        assert!(!target.exists());
+        // the same time to the nanosecond: unchanged, so shared
+        src_file.set_modified(second).unwrap();
+        assert!(link_same(&src, &old, &target));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "agent notes\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

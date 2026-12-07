@@ -52,6 +52,8 @@ mod runauth;
 mod runonce;
 mod samples;
 mod screen;
+#[cfg(unix)]
+mod self_sync;
 mod service;
 mod shell;
 mod steps;
@@ -646,6 +648,16 @@ enum KernelCmd {
         #[arg(long)]
         kernel: Option<std::path::PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
+        args: Vec<String>,
+    },
+    /// `kith self begin|apply|undo`: an agent changes its own package through one step (`kith_kernel::pkg::selfedit`).
+    /// `kernel/bin/kith` routes `kith self` here when the program lists the `self-edit` module.
+    #[command(name = "self", disable_help_flag = true)]
+    SelfEdit {
+        /// The kernel folder (default: the one this program finds).
+        #[arg(long)]
+        kernel: Option<std::path::PathBuf>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
     /// `kith kernel steps run <agent> [<step>] | --all` and `status`: a role's declared steps (capabilities.yaml `steps:`), run from its
@@ -1253,6 +1265,7 @@ fn unix_only_verb(cmd: &KernelCmd) -> Option<&'static str> {
         KernelCmd::ProjectId { .. } => "kernel project-id (retire-python P1)",
         KernelCmd::RoomLedger { .. } => "kernel room-ledger (retire-python P1)",
         KernelCmd::Pkg { .. } => "kernel pkg (retire-python P1)",
+        KernelCmd::SelfEdit { .. } => "kernel self",
         KernelCmd::Steps { .. } => "kernel steps (service steps)",
         KernelCmd::Launch { .. } => "kernel launch (retire-python P1)",
         KernelCmd::LaunchExec { .. } => "kernel launch-exec (retire-python P1)",
@@ -1892,6 +1905,10 @@ async fn main() -> Result<()> {
                 std::process::exit(pkg_cmd::run(kernel, &args));
             }
             #[cfg(unix)]
+            if let KernelCmd::SelfEdit { kernel, args } = cmd {
+                std::process::exit(pkg_cmd::run_self(kernel, &args));
+            }
+            #[cfg(unix)]
             if let KernelCmd::Steps { kernel, args } = cmd {
                 std::process::exit(steps_cmd::run(kernel, &args));
             }
@@ -1998,6 +2015,7 @@ async fn main() -> Result<()> {
                     | KernelCmd::ProjectId { .. }
                     | KernelCmd::RoomLedger { .. }
                     | KernelCmd::Pkg { .. }
+                    | KernelCmd::SelfEdit { .. }
                     | KernelCmd::Steps { .. }
                     | KernelCmd::Readfence { .. }
                     | KernelCmd::Permit { .. }
