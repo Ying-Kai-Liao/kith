@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Model-checks "a shared agent uses a guest's own connector account only in that guest's runs, only while granted"
-# (GuestAccounts.tla) with TLC, one command, no global install.
+# (GuestAccounts.tla; the ownonly_* rows run the connectors model AccountGrants.tla) with TLC, one command, no global install.
 #
 #   verification/guest-accounts/run.sh                  every row of checks.tsv: cfg x expected pass/fail
 #   verification/guest-accounts/run.sh --show CFG       TLC's full output (the counterexample) for one row
@@ -74,12 +74,14 @@ setup() {
   JAVA=$(find_java)
 }
 
+spec_of() { case "$1" in ownonly_*) echo AccountGrants ;; *) echo GuestAccounts ;; esac; }   # the connectors model's rows are named ownonly_*
+
 run_tlc() {   # run_tlc CFG -> TLC's output on stdout (the cfgs are complete files in cfgs/)
   local work; work=$(mktemp -d "${TMPDIR:-/tmp}/kith-verify.XXXXXX")
   # TLC unpacks its standard modules into java.io.tmpdir; parallel runs must not share one.
   mkdir -p "$work/tmp"
   ( cd "$HERE" && "$JAVA" -Djava.io.tmpdir="$work/tmp" -XX:+UseParallelGC -Xmx1g -cp "$JAR" tlc2.TLC -workers 1 -deadlock \
-      -metadir "$work/states" -config "cfgs/$1.cfg" GuestAccounts.tla 2>&1 ) || true
+      -metadir "$work/states" -config "cfgs/$1.cfg" "$(spec_of "$1").tla" 2>&1 ) || true
   rm -rf "$work"
 }
 
