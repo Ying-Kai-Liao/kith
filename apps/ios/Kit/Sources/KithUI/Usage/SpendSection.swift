@@ -30,7 +30,14 @@ public struct SpendSection: View {
     @State private var open: AgentPick?
     @State private var reload = 0
 
-    public init(store: BotStore) { self.store = store }
+    /// The last report per computer, kept after this section leaves the screen so coming back shows it at once while
+    /// the new one loads.
+    @MainActor private static var lastReports: [String: UsageReport] = [:]
+
+    public init(store: BotStore) {
+        self.store = store
+        _report = State(initialValue: Self.lastReports[store.computer.id])
+    }
 
     public var body: some View {
         Group {
@@ -59,7 +66,7 @@ public struct SpendSection: View {
         guard store.isOwner else { return }
         do {
             let r = try await store.ready().usageReport(period)
-            if !Task.isCancelled { report = r; error = nil }
+            if !Task.isCancelled { report = r; error = nil; Self.lastReports[store.computer.id] = r }
             if open == nil, let agent = DemoScreens.open("SPEND")?.split(separator: "/").first { open = AgentPick(agent: String(agent)) }
         } catch where isUnknownMethod(error) {
             unsupported = true
