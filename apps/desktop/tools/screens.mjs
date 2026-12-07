@@ -44,8 +44,13 @@ try {
       for (const [label, width] of Object.entries(p.widths)) {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme })
         const page = await ctx.newPage()
+        const errors = []
+        page.on('pageerror', (e) => errors.push(e.message))
+        page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
         await page.goto(`${base}${p.path}${label === 'narrow' ? '?narrow' : ''}`, { waitUntil: 'networkidle' })
         await page.evaluate(() => document.fonts.ready)
+        // A page that threw paints nothing yet still screenshots; fail it rather than ship a blank shot.
+        if (!(await page.evaluate(() => document.body.innerText.trim()))) throw new Error(`${p.name} (${scheme}) painted no text: ${errors.join(' | ')}`)
         // The gallery scrolls inside #root, so grow the viewport to the content to capture all of it.
         const height = await page.evaluate(() => document.getElementById('root')?.firstElementChild?.scrollHeight ?? 900)
         await page.setViewportSize({ width, height: Math.min(Math.max(height, 900), 16000) })
