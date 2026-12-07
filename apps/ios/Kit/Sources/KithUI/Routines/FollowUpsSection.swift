@@ -11,22 +11,34 @@ final class FollowUpCancels {
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var sent: Set<String> = []
     @ObservationIgnored let delay: Duration
+    /// How the Undo time passes: the real clock in the app, a gate the test opens by hand.
+    @ObservationIgnored let sleep: @Sendable (Duration) async -> Void
+    @ObservationIgnored private var started: [Task<Void, Never>] = []
     /// Asks the host to remove the job; false when it refused, which lets the row be cancelled again.
     @ObservationIgnored var send: @MainActor (KithFollowUp) async -> Bool
 
-    init(delay: Duration = .seconds(5), send: @escaping @MainActor (KithFollowUp) async -> Bool = { _ in true }) {
+    init(delay: Duration = .seconds(5), sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }, send: @escaping @MainActor (KithFollowUp) async -> Bool = { _ in true }) {
         self.delay = delay
+        self.sleep = sleep
         self.send = send
     }
 
     func start(_ followUp: KithFollowUp) {
         guard !waiting.contains(followUp.id), !sent.contains(followUp.id) else { return }
         waiting.insert(followUp.id)
-        tasks[followUp.id] = Task { [delay] in
-            try? await Task.sleep(for: delay)
+        let task = Task { [delay, sleep] in
+            await sleep(delay)
             guard !Task.isCancelled else { return }
             await fire(followUp)
         }
+        tasks[followUp.id] = task
+        started.append(task)
+    }
+
+    /// Waits for every started wait to end (a test, after it lets the time pass).
+    func settle() async {
+        for task in started { await task.value }
+        started = []
     }
 
     func undo(_ id: String) {
