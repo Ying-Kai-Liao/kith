@@ -123,6 +123,20 @@ extension DemoScreens {
 }
 
 extension DemoScreens {
+    /// The `crew-people` demo's chats: Ben and Jasmine are code contacts with no host person, so only the chat list knows them
+    /// ("No messages yet"). The People chip must list them next to the host people.
+    @MainActor
+    public static func crewPeopleStore() -> PersonChatStore {
+        let contacts = [("ben", "Ben"), ("jasmine", "Jasmine")].map {
+            Contact(contactId: $0.0, other: ContactPerson(userId: $0.0, name: $0.1, email: nil), role: .inviter, epoch: 1, base: 0, live: true)
+        }
+        let store = PersonChatStore(cloud: DemoCloud(contacts: contacts), sealer: DemoSealer(), disk: DemoDisk(snapshot: PersonChatSnapshot()))
+        store.seedDemo(contacts: contacts)
+        return store
+    }
+}
+
+extension DemoScreens {
     /// The `people-share-*` demos: Kai's chat with Ben (the share sheet, the card he sent, Ben's opening of it, the card waiting for a
     /// sleeping Mac), or Ben's side of it (the card Kai sent, then stopped). No host, no cloud.
     @MainActor

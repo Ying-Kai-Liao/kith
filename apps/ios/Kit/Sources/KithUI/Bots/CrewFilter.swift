@@ -30,6 +30,9 @@ public enum CrewFilter: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether the chat rows of contacts no host person claims (code contacts, the inviter) are listed under this chip.
+    public var showsContactChats: Bool { self == .all || self == .people }
+
     /// The chips to offer. A guest account (joined by invite only) has no people store, so no People chip.
     public static func available(hasPeople: Bool) -> [CrewFilter] {
         hasPeople ? allCases : allCases.filter { $0 != .people }

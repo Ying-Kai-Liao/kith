@@ -339,7 +339,7 @@ struct BotListView: View {
                                     create: newBot, showComputers: { app.showComputers = true })
                     }
                     needsYourOK
-                    if filter == .all || filter == .people { ForEach(unmatchedChats) { chatListRow($0) } }
+                    if filter.showsContactChats { ForEach(unmatchedChats) { chatListRow($0) } }
                 }
                 if !searching && !all.isEmpty && shown.isEmpty {
                     Text(filter == .people ? "Nobody here yet." : "Nothing here yet.")

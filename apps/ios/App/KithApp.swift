@@ -421,6 +421,7 @@ final class AppStore {
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
+            if DemoScreens.name == "crew-people" { personChats = DemoScreens.crewPeopleStore() }
             return
         }
         #endif

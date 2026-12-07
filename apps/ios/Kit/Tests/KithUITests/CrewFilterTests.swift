@@ -66,3 +66,12 @@ private func person(_ id: String, lastAt: Int64 = 0) -> CrewOrderItem {
     #expect(PersonInitial.letter(name: "", id: "maya") == "M")
     #expect(PersonInitial.letter(name: " ", id: "") == "?")
 }
+
+@Test func aCodeContactWithNoHostPersonIsListedUnderPeople() {
+    let ben = Contact(contactId: "c1", other: ContactPerson(userId: "ben", name: "Ben"), role: .inviter, epoch: 1, base: 1, live: true)
+    let sam = HostPerson(personId: "sam", name: "Sam", joined: true)
+    // No host person claims Ben, so his chat gets a row of its own, and People and All both list it.
+    #expect(PersonChatMatch.unmatched([ben], people: [sam]).map(\.contactId) == ["c1"])
+    #expect(CrewFilter.people.showsContactChats && CrewFilter.all.showsContactChats)
+    #expect(!CrewFilter.agents.showsContactChats && !CrewFilter.groups.showsContactChats)
+}
