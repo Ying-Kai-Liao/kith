@@ -11,6 +11,8 @@ struct MacProblemCard: View {
     let details: (() -> Void)?
     let reconnect: () -> Void
     let pairAgain: () -> Void
+    /// False on the Mac's own page, where "Open <name>" would open the page it is on.
+    var showsAction = true
     @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 40
 
     var body: some View {
@@ -31,12 +33,17 @@ struct MacProblemCard: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title). \(detail)")
 
-            HStack(spacing: 8) {
-                if let details {
-                    Button("Details", action: details).buttonStyle(ProblemButtonStyle(primary: false, height: buttonHeight))
+            if showsAction { HStack(spacing: 8) {
+                if problem.isHealth {
+                    // Nothing to reconnect: the one action opens the Mac's page, where the numbers are.
+                    Button("Open \(problem.name)") { details?() }.buttonStyle(ProblemButtonStyle(primary: true, height: buttonHeight))
+                } else {
+                    if let details {
+                        Button("Details", action: details).buttonStyle(ProblemButtonStyle(primary: false, height: buttonHeight))
+                    }
+                    Button(action, action: isAccess ? pairAgain : reconnect).buttonStyle(ProblemButtonStyle(primary: true, height: buttonHeight))
                 }
-                Button(action, action: isAccess ? pairAgain : reconnect).buttonStyle(ProblemButtonStyle(primary: true, height: buttonHeight))
-            }
+            } }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,6 +58,8 @@ struct MacProblemCard: View {
         case .offline: "desktopcomputer.trianglebadge.exclamationmark"
         case .unreachable: "wifi.slash"
         case .unauthorized: "lock.slash"
+        case .overloaded, .shortOnMemory: "gauge.with.dots.needle.67percent"
+        case .lowSpace: "internaldrive"
         }
     }
 
@@ -59,6 +68,9 @@ struct MacProblemCard: View {
         case .offline: "\(problem.name) is offline"
         case .unreachable: "Can't reach \(problem.name)"
         case .unauthorized: "\(problem.name) stopped letting this iPhone in"
+        case .overloaded: "\(problem.name) is overloaded"
+        case .shortOnMemory: "\(problem.name) is short on memory"
+        case .lowSpace: "\(problem.name) is almost out of space"
         }
     }
 
@@ -71,6 +83,14 @@ struct MacProblemCard: View {
             return "This iPhone can't connect to it right now."
         case let .unauthorized(message):
             return message.isEmpty ? "Access was removed on the Mac." : message
+        case let .overloaded(processes, waiting):
+            let agents = "\(waiting) \(MachineHealth.plural(waiting, "agent is", "agents are")) waiting to start."
+            guard let processes else { return "Too many agents are running, so \(agents)" }
+            return "\(processes) Claude \(MachineHealth.plural(processes, "process is", "processes are")) running, so \(agents)"
+        case let .shortOnMemory(waiting):
+            return "\(waiting) \(MachineHealth.plural(waiting, "agent is", "agents are")) waiting until memory frees up."
+        case let .lowSpace(disk, freeBytes, holdsAgents):
+            return "\(MachineHealth.size(freeBytes)) left on \(disk), \(holdsAgents ? "where your agents keep their work" : "where Kith runs")."
         }
     }
 }

@@ -102,6 +102,9 @@ public final class BotStore {
     /// Where each thread works, by `threadFolderKey`; filled by `loadThread` and `setPlaceFolder`.
     public internal(set) var threadFolders: [String: PlaceFolder] = [:]
     public internal(set) var usage: Usage
+    /// The owner's last `hostHealth` answer and when it arrived (this phone's clock). Never persisted; a failed call keeps it.
+    public internal(set) var machineHealth: HostContract.HostHealth?
+    public internal(set) var machineHealthAt: Date?
     /// The computer's remote screen (`nil`: the host predates it).
     public internal(set) var screen: ScreenState?
     /// Members' new devices waiting for the owner's OK (see `decideAccessRequest`); always empty for a member.
