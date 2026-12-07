@@ -1,13 +1,6 @@
 import KithKit
 import SwiftUI
 
-public struct EditorRequest: Identifiable {
-    public let id = UUID()
-    public var draft: BotDraft
-
-    public init(_ draft: BotDraft) { self.draft = draft }
-}
-
 /// Edit a bot in a modal (iPhone): the settings form plus Close / Save. A new agent is `NewAgentSheet`.
 public struct BotEditorView: View {
     @Environment(BotStore.self) private var model
