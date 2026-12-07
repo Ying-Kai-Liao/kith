@@ -109,6 +109,17 @@ public struct KeysAndAccountsView: View {
                 if let error = keys.error { PageErrorLine("Couldn't reach \(hostName): \(error)" + (keys.loaded && !keys.keys.isEmpty ? " This list may be old." : "")) }
                 if !keys.loaded {
                     PageSection("Services") { PageSkeleton(rows: 3) }
+                } else if keys.error != nil, keys.keys.isEmpty {
+                    // The read failed and there is no older list to show: say so and offer the retry.
+                    PageSection("Services") {
+                        PageEmptyLine("Keys couldn't be read.")
+                        Button { Task { await keys.load() } } label: {
+                            Text(keys.loading ? "Retrying" : "Retry").font(.body.weight(.medium)).foregroundStyle(Palette.text)
+                                .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+                        }
+                        .buttonStyle(PageRowPressStyle())
+                        .disabled(keys.loading)
+                    }
                 } else {
                     if let accounts = keys.modelAccounts, !accounts.isEmpty {
                         PageSection("Model accounts") {

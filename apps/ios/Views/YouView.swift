@@ -214,7 +214,7 @@ struct YouView: View {
             .accessibilityHint("Computers, phones and account")
             if !account.isSignedIn {
                 // The same buttons as the Account page.
-                if account.isConfigured { SignInButtons().padding(.top, 16) } else { PageEmptyLine("QR pairing only in this build") }
+                if account.isConfigured { SignInButtons().padding(.top, 16) }
             }
         }
         .frame(maxWidth: .infinity)

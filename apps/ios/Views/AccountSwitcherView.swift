@@ -65,40 +65,39 @@ struct AccountSwitcherView: View {
 
             YourDevicesSection(signedIn: signedIn, counts: $counts)
 
-            PageSection("Account") {
-                PageGrid {
-                    if signedIn {
-                        PageRow(title: signInTitle, subtitle: account.email ?? "Private relay address") { TileIcon(systemName: "lock") }
-                        if account.supportsMultipleAccounts || account.accounts.count > 1 || DemoScreens.active {
-                            PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
-                                TileIcon(systemName: "arrow.triangle.2.circlepath")
+            // A build without accounts has nothing to sign in to.
+            if signedIn || account.isConfigured {
+                PageSection("Account") {
+                    PageGrid {
+                        if signedIn {
+                            PageRow(title: signInTitle, subtitle: account.email ?? "Private relay address") { TileIcon(systemName: "lock") }
+                            if account.supportsMultipleAccounts || account.accounts.count > 1 || DemoScreens.active {
+                                PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
+                                    TileIcon(systemName: "arrow.triangle.2.circlepath")
+                                }
                             }
+                        } else {
+                            PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac") { TileIcon(systemName: "lock.open") }
                         }
-                    } else {
-                        PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac") { TileIcon(systemName: "lock.open") }
                     }
-                }
-                if signedIn, switching {
-                    switcher.padding(.top, 4)
-                    if addingAccount { SignInButtons().transition(.opacity.combined(with: .move(edge: .top))) }
-                } else if !signedIn {
-                    if account.isConfigured {
+                    if signedIn, switching {
+                        switcher.padding(.top, 4)
+                        if addingAccount { SignInButtons().transition(.opacity.combined(with: .move(edge: .top))) }
+                    } else if !signedIn, account.isConfigured {
                         SignInButtons()
-                    } else {
-                        PageEmptyLine("QR pairing only in this build")
                     }
                 }
-            }
 
-            if signedIn {
-                Button { confirmSignOut = true } label: {
-                    Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .contentShape(Rectangle())
+                if signedIn {
+                    Button { confirmSignOut = true } label: {
+                        Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PageRowPressStyle())
+                    .disabled(account.isBusy)
+                    .id("signOut")
                 }
-                .buttonStyle(PageRowPressStyle())
-                .disabled(account.isBusy)
-                .id("signOut")
             }
 
             if let message = account.errorMessage { PageErrorLine(message) }
