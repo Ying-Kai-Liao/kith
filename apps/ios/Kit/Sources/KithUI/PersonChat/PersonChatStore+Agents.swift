@@ -7,6 +7,21 @@ public protocol PersonChatHost: Sendable {
     func agents(contactId: String) async throws -> [HostContract.PersonChatAgent]
     func setLevel(contactId: String, agent: String, level: String) async throws -> [HostContract.PersonChatAgent]
     func remove(contactId: String, agent: String) async throws -> [HostContract.PersonChatAgent]
+    /// Shares agents with a person: the Mac makes the card and sends it. The same `requestId` is the same card.
+    func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult
+    /// Lifts the Mac's own removal row for this account (the cloud undo doesn't reach a live contact whose revocation stands).
+    func unrevokePerson(userId: String) async throws
+}
+
+extension PersonChatHost {
+    /// A host that can't share (an older one, or a test fake that doesn't care).
+    public func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult {
+        throw HostError.http(404, "Update Kith on your Mac to share agents.")
+    }
+
+    public func unrevokePerson(userId: String) async throws {
+        throw HostError.http(404, "Update Kith on your Mac to add people back.")
+    }
 }
 
 extension HostClient: PersonChatHost {
@@ -24,6 +39,14 @@ extension HostClient: PersonChatHost {
 
     public func remove(contactId: String, agent: String) async throws -> [HostContract.PersonChatAgent] {
         try await personChatAgentRemove(contactId: contactId, agent: agent)
+    }
+
+    public func shareAgent(userId: String, agents: [HostContract.ShareAgentItem], requestId: String) async throws -> HostContract.ShareAgentResult {
+        try await call(.shareAgent, HostContract.ShareAgentParams(userId: userId, agents: agents, requestId: requestId), timeout: 60)
+    }
+
+    public func unrevokePerson(userId: String) async throws {
+        let _: Empty = try await call("unrevokePerson", ["userId": userId], timeout: 60)
     }
 }
 

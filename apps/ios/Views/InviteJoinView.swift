@@ -48,7 +48,7 @@ final class InviteJoinModel: Identifiable {
 
 /// The join's dependencies, read from the app when asked: signing in swaps the account's stores for new ones.
 @MainActor
-private struct AppInviteDeps: InviteJoinDeps {
+struct AppInviteDeps: InviteJoinDeps {
     let app: AppStore
 
     /// Signed in, and the app has moved to that account's stores.
