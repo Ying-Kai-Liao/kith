@@ -104,7 +104,7 @@ Paths in this table are inside `kernel/`, except `install.sh` and `.claude-plugi
 | `adapters/acp/claude-via-kith`, `adapters/acp/shim/claude` | bash, python | The SDK's claude binary: saves the SDK's args and runs `kith <agent>` with the shim first on PATH; the shim merges kith's args with the SDK's (one appended system prompt, kith's first; the client's permission mode wins). The client's memory keeper runs on plain claude | `bin/kith-acp` (via claude-agent-acp) |
 | `adapters/claude-code/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | JSON | Plugin manifest (option `hq_path`) and this repo as its marketplace | `install.sh` |
 | `kernel/PROTOCOL.md` | md | The core every agent gets after its `agent.md`: memory, what goes where, owner and helpers, and the kernel-skills table | `kith-pkg` (into `prompt.md`), the adapter |
-| `kernel/skills/<name>/SKILL.md` | md | Kernel skills an agent reads when its case comes up (keys, kith-send, kith-call, group rooms, refusals and guests, project files); not filled, they name kernel paths relative to themselves | every agent, on demand |
+| `kernel/skills/<name>/SKILL.md` | md | Kernel skills an agent reads when its case comes up (keys, kith-send, kith-call, group rooms, refusals and guests, project files, pages for the app reader); not filled, they name kernel paths relative to themselves | every agent, on demand |
 | `kernel/services/<name>.json` | JSON | One shared service: kind (mcp, cli, login), how to start it, secret names (never values) | `kith-auth`, `kith-pkg` checks |
 | `install.sh` (top) | bash | Links `~/kith` and `~/.local/bin/kith`, makes `~/.kith/secrets`, installs the plugin, then runs `kith init` with its arguments (`--from <user>`) | you, once per Mac |
 
