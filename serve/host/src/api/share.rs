@@ -363,7 +363,9 @@ pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             id
         }
     };
-    // Grant each agent at its level. A first grant carries the default budget, as an invite's does.
+    // The person's one monthly limit over all their agents, as an invite's person has.
+    crate::limits::default_person_cap(&bin, &person).await.context("setting their monthly limit")?;
+    // Grant each agent at its level.
     let row = hub.store.person(&person).ok_or_else(|| anyhow!("`{person}` isn't someone you invited"))?;
     let (mut mirror, mut made) = (row.agents.clone(), row.made.clone());
     for (agent, level) in &want {

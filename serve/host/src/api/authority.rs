@@ -917,6 +917,10 @@ fn core_form(args: &[&str]) -> Option<(CoreMethod, Value)> {
         }
         // The spending limits and the grants ledger (`limits.rs`, `people.rs`): kith-auth's own reads and writes of them.
         ["bots-cap", amount] => (CoreMethod::BotsCap, json!({"amount": amount})),
+        ["person-cap", person, amount] => (CoreMethod::PersonCap, json!({"person": person, "amount": amount})),
+        ["person-cap", person, amount, "--if-unset"] => {
+            (CoreMethod::PersonCap, json!({"person": person, "amount": amount, "ifUnset": true}))
+        }
         ["budgets", agent, "--json"] => (CoreMethod::Budgets, json!({"agent": agent})),
         ["ledger", "--rm", key] => (CoreMethod::RemoveGrant, json!({"key": key})),
         ["ledger", "--json", rest @ ..] => {
@@ -983,6 +987,7 @@ enum CoreMethod {
     ClearTemp,
     AddPerson,
     BotsCap,
+    PersonCap,
     Budgets,
     Ledger,
     RemoveGrant,
@@ -1006,6 +1011,7 @@ impl CoreMethod {
             Self::ClearTemp => "people.clearTemp",
             Self::AddPerson => "people.addPerson",
             Self::BotsCap => "people.botsCap",
+            Self::PersonCap => "people.personCap",
             Self::Budgets => "people.budgets",
             Self::Ledger => "people.ledger",
             Self::RemoveGrant => "people.removeGrant",
@@ -1035,6 +1041,7 @@ impl CoreMethod {
             | Self::Undo
             | Self::AddPerson
             | Self::BotsCap
+            | Self::PersonCap
             | Self::RemoveGrant
             | Self::Handle
             | Self::Invite
@@ -1214,6 +1221,8 @@ mod gate_tests {
             (&["person", "p", "--clear-temp"], CoreMethod::ClearTemp, false),
             (&["person", "p", "name=P"], CoreMethod::AddPerson, true),
             (&["bots-cap", "5"], CoreMethod::BotsCap, true),
+            (&["person-cap", "sam", "20"], CoreMethod::PersonCap, true),
+            (&["person-cap", "sam", "20", "--if-unset"], CoreMethod::PersonCap, true),
             (&["budgets", "house", "--json"], CoreMethod::Budgets, true),
             (&["ledger", "--json", "--person", "sam"], CoreMethod::Ledger, true),
             (&["ledger", "--rm", "k"], CoreMethod::RemoveGrant, true),

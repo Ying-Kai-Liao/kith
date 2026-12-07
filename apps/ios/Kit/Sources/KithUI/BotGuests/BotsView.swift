@@ -73,7 +73,7 @@ private struct BotsComputerSection: View {
     var body: some View {
         let live = BotGuestStore.live(guests.bots)
         CardSection(store.hostName,
-                    footer: "\(BotGuestRowModel.sentenceCase(store.ownerCalled)) can see what your bots ask, and may need to allow them first.") {
+                    footer: "\(BotGuestRowModel.sentenceCase(store.ownerCalled)) can see what your bots ask, and may need to allow them first.") { // pronoun-ok: about bots, agents or things
             ForEach(live) { bot in
                 BotGuestRow(bot: bot, viewer: .invitee, store: store,
                             open: { target = BotSheetTarget(store: store, kind: .detail($0)) },

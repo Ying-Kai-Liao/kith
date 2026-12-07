@@ -160,7 +160,7 @@ public struct InviteLinkView: View {
                 Label("Share link", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary)
-            CardSection(footer: "The link asks for a sign-in with Google, Apple or GitHub.") {
+            CardSection(footer: "Sign-in uses Google, Apple or GitHub.") {
                 Button {
                     UIPasteboard.general.string = invite.link
                     copied = true

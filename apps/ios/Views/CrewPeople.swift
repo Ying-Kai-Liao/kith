@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor @Observable
 final class CrewPeople {
     private var services: [ComputerID: HostSharingService] = [:]
+    private var agentNames: [ComputerID: [String: String]] = [:]
 
     /// Starts a store for each owned computer and loads the ones that are online.
     func load(_ stores: [BotStore]) async {
@@ -17,6 +18,11 @@ final class CrewPeople {
             let people = PeopleStore(store: store)
             #endif
             services[store.computer.id] = HostSharingService(people: people, agents: { agentsOffered(on: store) })
+        }
+        for store in stores {
+            agentNames[store.computer.id] = Dictionary(store.bots.values.compactMap { bot in
+                bot.hqAgent.flatMap { $0.isEmpty || bot.name.isEmpty ? nil : ($0, bot.name) }
+            }, uniquingKeysWith: { first, _ in first })
         }
         let ids = Set(stores.map(\.computer.id))
         services = services.filter { ids.contains($0.key) }
@@ -33,7 +39,7 @@ final class CrewPeople {
     /// Person rows from every computer that lists people. Pending invites are not rows.
     func rows(shown: Set<ComputerID>) -> [CrewPerson] {
         CrewPerson.rows(services.filter { shown.contains($0.key) && !$0.value.unsupported }
-            .sorted { $0.key < $1.key }.map { ($0.key, $0.value.store.people) })
+            .sorted { $0.key < $1.key }.map { ($0.key, $0.value.store.people) }, agentNames: agentNames)
     }
 }
 

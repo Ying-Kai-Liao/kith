@@ -26,7 +26,7 @@ struct DisplayPage: View {
                                options: AppearancePreference.allCases.map { ($0.rawValue, $0.label) })
                 SettingMenuRow("Text size", icon: "textformat.size", selection: $textSize,
                                options: TextSizePreference.allCases.map { ($0.rawValue, $0.label) })
-                PageFooter("Appearance and text size follow iOS Settings by default. Light, Dark, Small, Large and Extra large replace them inside Kith.")
+                PageFooter("Appearance and text size follow iOS Settings by default. Light, Dark, Small, Large and Extra large replace them inside Kith.") // pronoun-ok: about bots, agents or things
             }
             PageSection("Chats") {
                 SettingMenuRow("Chat order", icon: "person.2", selection: $crewOrder,

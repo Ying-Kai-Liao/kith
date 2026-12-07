@@ -50,7 +50,7 @@ const SCHEMA: i64 = 29;
 /// (`thread_topics`), a PR topic's stops (`topic_prs`), and the topic an entry belongs to (`entries.topic_id`, NULL is
 /// not in Work).
 /// 26: the topic of each person-chat message an agent run is part of (`pc_topic_msgs`).
-/// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1).
+/// 27: the address an invite is for (`invite_addresses`, designs/2026-12-04-guest-onboarding D1). Retired by people share: the table stays, nothing writes or reads it.
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);

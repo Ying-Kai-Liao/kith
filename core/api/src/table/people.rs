@@ -309,6 +309,34 @@ pub(super) const ROWS: &[Method] = &[
         &["people", "bots-cap"],
     ),
     people(
+        "people.personCap",
+        "The most all of one person's agents (their bots' too) may cost together a calendar month; with no amount, what it is now.",
+        &[
+            pos("person", "string", true, "The person."),
+            pos(
+                "amount",
+                "string",
+                false,
+                "Dollars a month (a number above 0), or `off` for no limit.",
+            ),
+            sw(
+                "json",
+                &["--json"],
+                "With no amount: the cap as a number (or null) and every id the person's spend counts under, as `kith-auth person-cap ID --json`.",
+            ),
+            sw(
+                "ifUnset",
+                &["--if-unset"],
+                "Only if the person has no cap yet and the owner has not chosen no limit (the default of a new share or invite).",
+            ),
+            KERNEL,
+            HOME,
+            ENV,
+            VIA,
+        ],
+        &["people", "person-cap"],
+    ),
+    people(
         "people.invite",
         "A one-time `/link` code for a person, to send to the kith bot on any platform.",
         &[
