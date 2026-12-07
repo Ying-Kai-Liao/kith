@@ -2195,6 +2195,19 @@ def preset(auth, name):
     return auth['presets'].get(name) or PRESETS.get(name) or die(f"no preset '{name}' (kith-auth preset {name} mode=..)")
 
 
+def person_cap_of(auth, person):
+    """(cap, ids) for `resolve`: the person's one monthly cap over all their agents and every id its spend counts under
+    (theirs, their old ids, their bots' and theirs), or None when there is no cap or the owner chose `off`."""
+    me = auth['people'].get(person, {})
+    cap = me.get('budget')
+    if not cap or cap == 'off':
+        return None
+    ids = [person] + me.get('was', [])
+    for b in bots_of(auth, person):
+        ids += auth['people'][b].get('was', []) + [b]
+    return cap, list(dict.fromkeys(ids))
+
+
 def resolve(auth, agent, person, via=None, once=False):
     """What a run of agent for person gets: whether it may run, and the person's settings over the agent's. A helper
     reached through the caller's helpers list runs with the caller's membership, so calling one never loosens it."""
@@ -2216,6 +2229,9 @@ def resolve(auth, agent, person, via=None, once=False):
                model=row.get('model', ''), env=row.get('env', {}), helpers=helpers_in(auth, pkg, person, row),
                budget=row.get('budget', ''), budget_agent=agent if row_of(auth, agent, person) is not None else via,
                was=auth['people'].get(person, {}).get('was', []))
+    cap = person_cap_of(auth, person)
+    if cap:
+        out.update(person_budget=cap[0], person_was=cap[1])
     out['trusted'] = bool(row.get('trusted') or p.get('trusted'))
     out.update(with_jobs(auth, pkg, person, access_of(row), agent))
     asked = row.get('mode') or p.get('mode')
@@ -2274,7 +2290,10 @@ def resolve_bot(auth, agent, bot, via, out, once=False):
     out.update(preset='guest', mode='default' if p.get('mode') in FREE_SHELL and not p.get('trusted') else p.get('mode', 'default'),
                deny=list(dict.fromkeys(p.get('deny', []) + row.get('deny', []) + pr.get('deny', []))),
                model=row.get('model') or pr.get('model', ''), env=row.get('env', {}), helpers=helpers,
-               budget=budget, budget_agent=budget_agent, was=list(dict.fromkeys(was)))
+               budget=budget, budget_agent=budget_agent)
+    if not is_owner(auth, parent) and 'person_budget' in pr:
+        out.update(person_budget=pr['person_budget'], person_was=pr['person_was'])
+    out.update(was=list(dict.fromkeys(was)))
     out.update(owner_cut(auth, agent, bot, with_jobs(auth, pkg, bot, access_of(row), agent), via, pr))
     return out
 
