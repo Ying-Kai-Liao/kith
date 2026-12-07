@@ -52,10 +52,13 @@ struct KithApp: App {
                 }
                 .kithSheet(item: Binding(get: { app.addPeople }, set: { if $0 == nil { app.closeAddPeople() } })) { model in
                     // Above RootView like the invite join: a link or a scan can open it from anywhere.
-                    AddPeopleSheet(model: model)
-                        .environment(app)
-                        .environment(app.accounts)
-                        .tint(Palette.accent)
+                    AccountPhotoEnvironment {
+                        AddPeopleSheet(model: model)
+                    }
+                    .environment(app)
+                    .environment(app.accounts)
+                    .environment(app.account)
+                    .tint(Palette.accent)
                 }
                 .kithOverlay(isPresented: Binding(get: { app.linkAdd != nil }, set: { if !$0 { app.closeLinkAdd() } })) { close in
                     // A contact link asks first, on its own over whatever screen was up.
@@ -314,7 +317,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
-                case "people-code", "people-added-banner": app.openAddPeople(tab: .code)
+                case "people-code", "people-code-photo", "people-added-banner": app.openAddPeople(tab: .code)
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)

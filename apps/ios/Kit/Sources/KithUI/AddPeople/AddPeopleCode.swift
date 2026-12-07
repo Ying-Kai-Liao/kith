@@ -8,7 +8,7 @@ struct AddPeopleCode: View {
     @State private var confirmingReset = false
     @Environment(\.colorScheme) private var scheme
 
-    private var face: some View { SkyPatch(id: model.myUserId ?? "me", size: 64, isYou: true) }
+    private var face: some View { YouFace(id: model.myUserId ?? "me", size: 64) }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -43,7 +43,7 @@ struct AddPeopleCode: View {
         if let mine = model.mine {
             QRCodeImage(mine.link)
                 .frame(width: 196, height: 196)
-                .overlay { SkyPatch(id: model.myUserId ?? "me", size: 40, isYou: true).padding(4).background(.white, in: Circle()) }
+                .overlay { YouFace(id: model.myUserId ?? "me", size: 40).padding(4).background(.white, in: Circle()) }
                 .opacity(model.resetting ? 0.3 : 1)
         } else if model.mineFailed {
             Button("Couldn't load your code. Try again") { Task { await model.loadMine() } }
