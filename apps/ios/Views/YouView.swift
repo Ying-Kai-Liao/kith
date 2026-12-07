@@ -176,7 +176,10 @@ struct YouView: View {
         .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
-                KeysAndAccountsView(keys: keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store), hostName: store.hostName)
+                // The one store `load()` made; a store built here would restart its load on every render.
+                if let keys, keysComputer == store.computer.id {
+                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
+                }
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -220,7 +223,7 @@ struct YouView: View {
             .accessibilityHint("Computers, phones and account")
             if !account.isSignedIn {
                 // The same buttons as the Account page.
-                if account.isConfigured { SignInButtons().padding(.top, 16) } else { PageEmptyLine("QR pairing only in this build") }
+                if account.isConfigured { SignInButtons().padding(.top, 16) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -229,7 +232,12 @@ struct YouView: View {
 
     /// "Signed in with Apple · 3 devices"; one device says no count.
     private var signedInLine: String {
-        guard account.isSignedIn else { return "Not signed in" }
+        guard account.isSignedIn else {
+            // A build without accounts can't sign in, so the line counts the Macs instead.
+            guard !account.isConfigured else { return "Not signed in" }
+            let macs = computerCounts.macs
+            return macs == 0 ? "No Macs yet" : "\(macs) \(macs == 1 ? "Mac" : "Macs")"
+        }
         var line = account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
         #if DEBUG
         if DemoScreens.active { line = "Signed in with Apple" }
@@ -352,19 +360,33 @@ struct YouView: View {
 
     private func load() async {
         #if DEBUG
-        if DemoScreens.active { await glance.demo(); deviceCount = 3; return }
+        if DemoScreens.active {
+            deviceCount = 3
+            if let store = ownedStore { prepareKeys(for: store) }
+            await glance.demo()
+            await keys?.load()
+            return
+        }
         #endif
         if inviteeOnly {
             await glance.loadShared(stores: memberStores)
             return
         }
         guard let store = ownedStore else { return }
-        let keys = keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store)
-        self.keys = keys
-        keysComputer = store.computer.id
+        let keys = prepareKeys(for: store)
         async let loadedKeys: Void = keys.load()
         await glance.loadOwned(store: store)
         await loadedKeys
+    }
+
+    /// The Keys store for this computer, kept across renders and rebuilt only when another computer is picked.
+    @discardableResult
+    private func prepareKeys(for store: BotStore) -> KeysStore {
+        if keysComputer == store.computer.id, let keys { return keys }
+        let made = KeysStore(store: store)
+        keys = made
+        keysComputer = store.computer.id
+        return made
     }
 
     private func loadWidgets() async {
