@@ -147,7 +147,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     var computer = Vectors.load(family).computer
     computer.boxKey = nil
     computer.urls = ["http://127.0.0.1:1"]
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
     let a = t.states()
     let b = t.states()
     let updates = t.computerUpdates()
@@ -227,7 +227,11 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
     let (dial, sockets) = fakeDialer()
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    // The default 1.5 s direct budget is a wall clock: on a starved simulator (49 s for this test in CI) it ran out before
+    // the handshake finished, the attempt fell through to the relay and the state was `.failed`, not `.unauthorized`.
+    // It is a safety net here, so only the host's wrong key (not the clock) can end the direct attempt.
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial,
+                             directBudget: .seconds(3600), watchesNetwork: false)
     // Waits on the state stream, not a wall-clock deadline: a starved simulator can only make it slower.
     let states = t.states()
     await t.start()
@@ -272,7 +276,7 @@ func directChannelMultiplexesCallsAndStreams(_ family: LabelFamily) async throws
 
     computer.route = .cloudflareFirst
     let (dial, sockets) = fakeDialer()
-    let first = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let first = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
     await first.start()
     var it = sockets.makeAsyncIterator()
     let socket = try #require(await it.next())
@@ -299,7 +303,7 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     var computer = Vectors.load(family).computer
     computer.urls = []
     computer.cloud = URL(string: "https://cloud.example.dev")
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
     let mailbox = t.mailboxEvents()
     let states = t.states()
     await t.start()
@@ -379,7 +383,7 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     var computer = v.computer
     computer.urls = ["http://127.0.0.1:1"]
     let code = v.str("pairing", "code")
-    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: code, dial: dial, watchesNetwork: false)
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: code, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
     await t.start()
     var it = sockets.makeAsyncIterator()
     let socket = try #require(await it.next())
