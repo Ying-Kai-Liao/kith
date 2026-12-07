@@ -1,3 +1,5 @@
+import type { ShareSystemEvent } from '../../shared/host-contract.gen.ts'
+import type { Sealer } from '../../shared/people-share.ts'
 import type { Kv } from './keystore.ts'
 
 /**
@@ -29,6 +31,12 @@ export interface StoredMessage {
   state: MessageState
   /** Why a failed message failed: `retry` may be tried again, `removed` never can. */
   failure?: 'retry' | 'removed'
+  /** When the cloud took a message written by someone else: share events fold in this order, never the sender's `ts`. */
+  at?: number
+  /** A share event the sealed body carried (agentShared, shareOpened, contactAdded, ...). Whether it is believed is decided when the thread is drawn. */
+  share?: ShareSystemEvent
+  /** Who sealed it: the account, and the computer when the sender key was `computer:<id>`. Needed to believe `share`. */
+  sealer?: Sealer
 }
 
 export interface StoredSystem {
@@ -58,6 +66,8 @@ export interface ContactMeta {
   deleted: boolean
   readThrough: number
   draft: string
+  /** Sign key of each computer of both accounts ever listed -> its id, so a message sealed by a computer says which one. */
+  computers?: Record<string, string>
 }
 
 export const emptyMeta = (now: number): ContactMeta => ({ firstSeenAt: now, seen: [], senderKeys: {}, wasLive: null, endedEpoch: null, deleted: false, readThrough: 0, draft: '' })
