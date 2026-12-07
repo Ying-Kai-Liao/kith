@@ -76,7 +76,7 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
     throw new ApiError("badRequest", "Invalid expiresAt");
   }
   const sealed = sealedOf(b);
-  // The hash of the address the invite was sent to (never the address); absent for an invite made without one.
+  // An old host may still send the hash of an address; it is checked and dropped (nothing reads addr_hash any more).
   const addrHash = b.addrHash ?? null;
   if (addrHash !== null && (typeof addrHash !== "string" || !HEX64.test(addrHash))) throw new ApiError("badRequest", "Invalid addrHash");
   // Invitees join an account's computer; an unclaimed one has no account to invite them into.
@@ -84,10 +84,10 @@ export async function hostCreateInvite(c: Ctx): Promise<Responses["hostCreateInv
   const inserted = await c.env.DB.prepare(
     "INSERT OR IGNORE INTO invites(invite_id, computer_id, token_hash, expires_at, created_at, preview_nonce, preview_ct, addr_hash, for_user, made_base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, addrHash, forUser, madeBase)
+    .bind(inviteId, comp.id, tokenHash, expiresAt, c.now, sealed?.nonce ?? null, sealed?.ct ?? null, null, forUser, madeBase)
     .run();
   if (inserted.meta.changes === 0) {
-    // Re-posting the same invite is a no-op, its preview and addrHash too (the first write wins); the same id with another hash or computer is a clash.
+    // Re-posting the same invite is a no-op, its preview too (the first write wins); the same id with another hash or computer is a clash.
     const row = await c.env.DB.prepare("SELECT * FROM invites WHERE invite_id = ?").bind(inviteId).first<InviteRow>();
     if (!row || row.computer_id !== comp.id || row.token_hash !== tokenHash) throw new ApiError("conflict", "inviteId is taken");
     return { ok: true };

@@ -175,6 +175,7 @@ impl Store {
         let c = self.db.locked();
         c.execute("DELETE FROM invites WHERE invite_id = ?1", [id])?;
         c.execute("DELETE FROM invite_rooms WHERE invite_id = ?1", [id])?;
+        c.execute("DELETE FROM invite_addresses WHERE invite_id = ?1", [id])?;
         Ok(())
     }
 
