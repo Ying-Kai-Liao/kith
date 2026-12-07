@@ -681,7 +681,8 @@ def granted(auth, agent, svc, person=None):
             return None, f"{profile} is not {person}'s own account for {svc}", True
     belongs = owner_of(auth, profile)
     lent = auth['profiles'].get(profile, {}).get('with', [])
-    if belongs and person and belongs != person and canonical(auth, person) not in lent:   # owner runs: never refused
+    # (an own-only run already proved the profile is theirs above, by canonical id)
+    if belongs and person and not own_only and belongs != person and canonical(auth, person) not in lent:   # owner runs: never refused
         return None, (f'{profile} is {belongs}\'s and this run is for {person or "no one"} '
                       f'(kith-auth grant {agent}@{person} {svc} <their profile>)'), True
     return profile, '', False

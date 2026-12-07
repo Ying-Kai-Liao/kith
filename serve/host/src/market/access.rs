@@ -98,7 +98,9 @@ fn canonical(view: &Value, pid: &str) -> String {
     }
     view["people"]
         .as_object()
-        .and_then(|o| o.iter().find(|(_, v)| v["was"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str() == Some(pid)))))
+        .and_then(|o| {
+            o.iter().find(|(_, v)| v["was"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str() == Some(pid))))
+        })
         .map_or_else(|| pid.to_owned(), |(p, _)| p.clone())
 }
 
@@ -152,8 +154,14 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
     // never holds one that is a guest's. A profile with no person, or "*", is the owner's or shared on purpose.
     let belongs = view["profiles"][profile.as_str()]["person"].as_str().unwrap_or_default();
     if owner_run {
-        if !belongs.is_empty() && belongs != "*" && view["people"][canonical(view, belongs).as_str()]["owner"].as_bool() != Some(true) {
-            return Err(format!("the account {profile} is {belongs}'s, not the owner's, so {} can't use it for them", who.agent));
+        if !belongs.is_empty()
+            && belongs != "*"
+            && view["people"][canonical(view, belongs).as_str()]["owner"].as_bool() != Some(true)
+        {
+            return Err(format!(
+                "the account {profile} is {belongs}'s, not the owner's, so {} can't use it for them",
+                who.agent
+            ));
         }
     } else if belongs.is_empty() || canonical(view, belongs) != canonical(view, &who.person) {
         return Err(format!("the account {profile} is not {}'s own, so {who_for} can't use {id} with it", who.person));
@@ -276,7 +284,12 @@ mod tests {
         v["profiles"]["linear/sam"]["person"] = json!("sammy");
         assert!(held(&v).is_ok());
         // a row naming the owner's, a shared, an unowned or another guest's profile: refused
-        for (profile, belongs) in [("linear/kai", json!("kai")), ("linear/work", json!("*")), ("linear/work", Value::Null), ("linear/sam", json!("pat"))] {
+        for (profile, belongs) in [
+            ("linear/kai", json!("kai")),
+            ("linear/work", json!("*")),
+            ("linear/work", Value::Null),
+            ("linear/sam", json!("pat")),
+        ] {
             let mut v = view();
             v["grants"]["scout@sam"] = json!({"linear": profile});
             v["profiles"][profile]["person"] = belongs;

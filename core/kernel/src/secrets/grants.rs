@@ -138,8 +138,9 @@ impl Session<'_> {
         let belongs = self.owner_of(&profile)?;
         let lent = arr(get(get(get(self.auth, "profiles"), &profile), "with"));
         // owner runs: never refused
+        // (an own-only run already proved the profile is theirs above, by canonical id)
         if let Some(belongs) =
-            belongs.filter(|b| !b.is_empty() && !person.is_empty() && *b != person)
+            belongs.filter(|b| !own_only && !b.is_empty() && !person.is_empty() && *b != person)
             && !lent
                 .iter()
                 .any(|l| l.as_str() == Some(canonical(self.auth, &person).as_str()))

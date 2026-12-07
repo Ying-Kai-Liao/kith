@@ -192,9 +192,7 @@ fn someone_else_s_profile_is_left_out_with_why() {
     assert_eq!(made.config, json!({"mcpServers": {}}));
     assert_eq!(
         made.notes,
-        [
-            "kith: echo: svca left out this run: sam has no account of their own for svca on echo"
-        ]
+        ["kith: echo: svca left out this run: sam has no account of their own for svca on echo"]
     );
 }
 
@@ -482,7 +480,10 @@ fn a_guest_s_own_profile_under_an_old_id_is_their_own() {
     t["profiles"]["p2"] = json!({"TOKEN": "env:SVC_TOKEN", "person": "sammy"});
     t["grants"]["echo@sam"] = json!({"svca": "p2"});
     let (config, notes) = guest_config("fence-b", &t);
-    assert!(config["mcpServers"]["svca"].is_object(), "{config} {notes:?}");
+    assert!(
+        config["mcpServers"]["svca"].is_object(),
+        "{config} {notes:?}"
+    );
 }
 
 #[test]
@@ -496,9 +497,15 @@ fn a_service_that_is_no_connector_keeps_the_fallback_for_a_guest() {
     env.insert("KITH_PERSON".to_owned(), "sam".to_owned());
     let mut c = h.ctx();
     c.person = Some("sam".to_owned());
-    let tbl = super::authority::Authority::open(&c).unwrap().tables().unwrap();
+    let tbl = super::authority::Authority::open(&c)
+        .unwrap()
+        .tables()
+        .unwrap();
     let s = super::session::Session::new(&c, &tbl, env);
-    assert_eq!(s.granted("echo", "svcb", None).unwrap().0.as_deref(), Some("p1"));
+    assert_eq!(
+        s.granted("echo", "svcb", None).unwrap().0.as_deref(),
+        Some("p1")
+    );
     // a connector, and a service with no file, are
     assert!(s.granted("echo", "svca", None).unwrap().2);
     assert!(s.granted("echo", "nofile", None).unwrap().2);
