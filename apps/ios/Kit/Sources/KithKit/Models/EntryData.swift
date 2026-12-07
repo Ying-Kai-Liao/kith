@@ -79,6 +79,8 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var task: Bool?
     /// The user's emoji reactions, oldest first.
     public var reactions: [String]?
+    /// agent, a fired follow-up's reply: which follow-up it answers and the promise it quotes. Nil on every other entry.
+    public var followUp: EntryFollowUpMark?
     /// Files sent with a user message.
     public var attachments: [Attachment]?
     /// Immutable files explicitly sent by the bot.
