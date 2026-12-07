@@ -23,6 +23,7 @@ import { CrewSidebar, RosterEmpty } from './crew/CrewSidebar'
 import { ComputerFilterHeader, computerSelection } from './ComputerFilterHeader'
 import { ThreadView } from './thread/ThreadView'
 import { ProjectView } from './project/ProjectView'
+import { AddPeopleSheet } from './people/AddPeopleSheet'
 import { canShareAgent, ShareAgentSheet } from './ShareAgentSheet'
 import { peopleFor } from '../store/people-store'
 import { NewChatView } from './bots/NewChatView'
@@ -203,6 +204,7 @@ function ChatSplitView() {
   const [confirmDelete, setConfirmDelete] = useState<BotTarget | null>(null)
   const [newSessionBot, setNewSessionBot] = useState<BotTarget | null>(null)
   const [sharingBot, setSharingBot] = useState<BotTarget | null>(null)
+  const [addingPeople, setAddingPeople] = useState(false)
   const [, bumpMenu] = useState(0)
   const [marketplace, setMarketplace] = useState<string | null>(null)
   // Settings is its own window: every old entry point opens it on the page it wants.
@@ -288,7 +290,7 @@ function ChatSplitView() {
 
   const newItems = (): MenuItem[] => newChatMenu({
     agent: () => compose(),
-    person: () => setSettings('people'),
+    person: () => setAddingPeople(true),
     bot: () => setSettings('bots'),
     group: () => compose(true),
     // Where the owner's computer has Kith's built-in scratch bot.
@@ -304,7 +306,7 @@ function ChatSplitView() {
   ] : store.isOwner ? [
     { title: bot.pinned ? 'Unpin' : 'Pin', icon: 'pin', action: () => store.setPinned(bot, !bot.pinned) },
     { title: 'Mark as Read', icon: 'bell.badge', action: () => store.markAllRead(bot.id) },
-    ...(canShareAgent(store, bot) ? [{ title: 'Share access…', icon: 'person.crop.circle.badge.plus', action: () => setSharingBot({ bot, store }) }] : []),
+    ...(canShareAgent(store, bot) ? [{ title: 'Share…', icon: 'person.crop.circle.badge.plus', action: () => setSharingBot({ bot, store }) }] : []),
     // Agents only: the colour lives in the profile editor; Sleep stops what the agent is running.
     ...(isGroup(bot) || isFlagged(bot) ? [] : [
       { title: 'Colour…', icon: 'paintpalette', divider: true, action: () => setEditing({ id: crypto.randomUUID(), draft: draftOf(bot), store }) },
@@ -463,6 +465,7 @@ function ChatSplitView() {
         ) : null}
       </Sheet>
       {sharingBot ? <ShareAgentSheet store={sharingBot.store} bot={sharingBot.bot} open onClose={() => setSharingBot(null)} /> : null}
+      <AddPeopleSheet open={addingPeople} onClose={() => setAddingPeople(false)} store={app.local?.isOwner ? app.local : null} />
       <Dialog
         open={newSessionBot !== null}
         title="Start a new session?"

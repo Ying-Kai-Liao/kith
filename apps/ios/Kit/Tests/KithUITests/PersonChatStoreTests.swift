@@ -66,8 +66,18 @@ private struct FakeSealer: PersonChatSealer {
     func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory) throws -> PcSend {
         PcSend(msgId: msgId, epoch: epoch, ct: text, sig: "s", recipients: directory.devices.map { PcRecipient(key: $0.key, epk: "e", wrap: "w") })
     }
+    func seal(text: String, ts: Int64, contactId: String, epoch: Int64, msgId: String, directory: ContactDirectory,
+              share: HostContract.ShareSystemEvent) throws -> PcSend {
+        PcSend(msgId: msgId, epoch: epoch, ct: "share:\(share.event.rawValue):\(share.via ?? ""):\(share.ofUser):\(text)", sig: "s", recipients: [])
+    }
     func open(_ item: PcInboxItem, directory: ContactDirectory?) throws -> PersonChatBody {
         if item.ct == "bad" { throw PersonChatCrypto.Failure.badWrap }
+        // "added:<via>:<ofUser>" is a contactAdded line.
+        if item.ct.hasPrefix("added:") {
+            let parts = item.ct.split(separator: ":").map(String.init)
+            return PersonChatBody(text: "Someone added you", ts: item.createdAt,
+                                  share: HostContract.ShareSystemEvent(event: .contactAdded, ofUser: parts[2], via: parts[1]))
+        }
         return PersonChatBody(text: item.ct, ts: item.createdAt)
     }
 }
@@ -291,4 +301,63 @@ private func make(contacts: [Contact] = [contact()], sealer: FakeSealer = FakeSe
     #expect(PersonChatMatch.contact(for: jas, in: [contact()])?.contactId == "ct_1")
     #expect(PersonChatMatch.contact(for: jas, in: [contact(role: .invitee)]) == nil)
     #expect(PersonChatMatch.contact(for: jas, in: [contact(), contact()]) == nil)
+}
+
+@Test @MainActor func aContactAddedLineOfTheSenderShowsHowItWasAdded() async {
+    let (store, cloud, _, _) = make()
+    cloud.inbox = [row("pm_a", "added:scan:user_jas"), row("pm_b", "added:link:user_jas", at: 2_000)]
+    await store.refresh()
+    let items = store.items("ct_1")
+    #expect(items.map(\.kind) == [.contactAdded, .contactAdded])
+    #expect(items.map(\.text) == ["scan", "link"])
+}
+
+@Test @MainActor func aContactAddedLineOfAnotherAccountIsPlainText() async {
+    let (store, cloud, _, _) = make()
+    // Jasmine's message claiming Kai added her.
+    cloud.inbox = [row("pm_a", "added:scan:user_kai")]
+    await store.refresh()
+    #expect(store.items("ct_1").map(\.kind) == [.theirs])
+}
+
+@Test @MainActor func theAdderSeesNoAddedYouLineOnTheirOtherPhone() async {
+    let (store, cloud, _, _) = make()
+    cloud.inbox = [row("pm_a", "added:scan:user_kai", from: "user_kai")]
+    await store.refresh()
+    #expect(store.items("ct_1").isEmpty)
+}
+
+@Test @MainActor func aBelievedContactAddedLineRaisesTheBannerOnce() async {
+    let (store, cloud, _, _) = make()
+    await store.loadContacts()
+    cloud.inbox = [row("pm_a", "added:scan:user_jas")]
+    await store.collect()
+    #expect(store.addedBanner?.contactId == "ct_1")
+    store.addedBanner = nil
+    // The same row again is not news.
+    store.take(row("pm_a", "added:scan:user_jas"))
+    #expect(store.addedBanner == nil)
+}
+
+@Test @MainActor func anUnbelievedOrOwnOrOldContactAddedLineRaisesNoBanner() async {
+    let (store, _, _, _) = make()
+    store.take(row("pm_a", "added:scan:user_kai"))
+    store.take(row("pm_b", "added:scan:user_kai", from: "user_kai"))
+    store.take(row("pm_c", "added:scan:user_jas", at: -11 * 60_000))
+    #expect(store.addedBanner == nil)
+}
+
+@Test @MainActor func announcingAnAddSealsOneContactAddedMessage() async {
+    let (store, cloud, _, _) = make()
+    await store.announceAdded(contact(), via: .link, myName: "Kai")
+    #expect(cloud.sent.count == 1)
+    #expect(cloud.sent.first?.ct == "share:contactAdded:link:user_kai:Kai added you")
+}
+
+@Test @MainActor func anAnnounceThatMeetsANewDirectoryReSealsOnce() async {
+    let (store, cloud, _, _) = make()
+    cloud.sendAnswers = [PcSent(status: .recipientsChanged, directory: directory), PcSent(status: .ok)]
+    await store.announceAdded(contact(), via: .scan, myName: nil)
+    #expect(cloud.sent.count == 2)
+    #expect(cloud.sent.first?.ct.hasSuffix("Someone added you") == true)
 }

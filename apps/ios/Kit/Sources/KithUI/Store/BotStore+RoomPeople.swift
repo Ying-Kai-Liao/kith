@@ -30,6 +30,15 @@ extension BotStore {
         return RoomPeopleLogic.wontAnswerLine(rows, agents: parts.agents)
     }
 
+    /// The name of a person the room's people list knows, nil before it is read.
+    func knownPersonName(_ id: String) -> String? { roomPeopleList.first { $0.personId == id }?.name }
+
+    /// The people with an open stay in the room, by name: the owner's header lists them. Empty until the list is read.
+    func roomPeopleNames(_ room: String) -> [String] {
+        guard isOwner else { return [] }
+        return (roomStays[room] ?? []).filter { $0.leftGen == nil }.compactMap { knownPersonName($0.person) }
+    }
+
     func personName(_ id: String) -> String { roomPeopleList.first { $0.personId == id }?.name ?? "Someone" }
 }
 

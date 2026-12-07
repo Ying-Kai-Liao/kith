@@ -1738,7 +1738,7 @@ mod tests {
                     person_id: None,
                 })
                 .unwrap();
-            self.hub.store.set_device_proven(&key).unwrap();
+            self.hub.store.set_device_proven(&key, None).unwrap();
             self.hub.cloud_synced.store(true, std::sync::atomic::Ordering::Release);
             self.hub.update_bot(&json!({"id": self.group, "members": ["a", "b", self.bg]})).unwrap();
             Caller::Device { key, scopes: vec![Scope::Control] }

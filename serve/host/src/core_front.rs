@@ -572,6 +572,7 @@ const CORE_CALL_METHODS: &[&str] = &[
     "people.budgets",
     "people.ledger",
     "people.botsCap",
+    "people.personCap",
     "people.secretsView",
     // the card writes `kith-auth` routes here (C-a, C-b), see `ROUTED_WRITES`
     "people.access",
@@ -654,6 +655,7 @@ const ROUTED_READS: &[&str] = &[
     "people.budgets",
     "people.ledger",
     "people.botsCap",
+    "people.personCap",
     "people.secretsView",
 ];
 

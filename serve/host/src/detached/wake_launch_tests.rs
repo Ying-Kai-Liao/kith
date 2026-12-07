@@ -164,7 +164,7 @@ fn a_wake_on_its_own_session_on_its_own_account_resumes_it_through_engine_run_an
     let src = std::fs::read_to_string(&echo).unwrap();
     assert!(src.contains(r#""loadSession": False"#), "the echo agent's capability changed");
     let load = r#"    elif method == "session/load":
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"modes": {"availableModes": [{"id": "read-only"}, {"id": "auto"}, {"id": "full-access"}]}}})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"modes": {"availableModes": [{"id": "read-only"}, {"id": "auto"}, {"id": "full-access"}, {"id": "permission-profile:kith-box"}]}}})
     elif method == "session/prompt":"#;
     let src = src.replace(r#""loadSession": False"#, r#""loadSession": True"#);
     assert!(src.contains("    elif method == \"session/prompt\":"), "the echo agent's prompt branch changed");

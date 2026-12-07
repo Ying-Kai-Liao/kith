@@ -742,6 +742,153 @@ fn the_cap_on_the_owners_bots_is_set_shown_and_removed() {
     assert!(rig.tables().get("owner_bots_budget").is_none());
 }
 
+#[test]
+fn a_persons_one_monthly_cap_is_set_shown_kept_and_removed() {
+    let mut rig = Rig::new(&base());
+    let (line, set) = (
+        |rig: &mut Rig, p: Value| rig.lines("people.personCap", &p).unwrap(),
+        |amount: &str| json!({"person": "sam", "amount": amount}),
+    );
+    assert_eq!(
+        line(&mut rig, json!({"person": "sam"})),
+        ["sam has no monthly cap set"]
+    );
+    assert_eq!(
+        line(&mut rig, set("20")),
+        ["sam, all their agents together: at most $20 a month"]
+    );
+    assert_eq!(rig.tables()["people"]["sam"]["budget"], "20");
+    for bad in ["0", "-5", "lots", ""] {
+        assert_eq!(
+            rig.lines("people.personCap", &set(bad)).unwrap_err(),
+            "person-cap is dollars a month for all of a person's agents together, e.g. person-cap sam 20 (or off)",
+            "{bad:?}"
+        );
+    }
+    // the default of a share or an invite leaves what is there, a number or the owner's "no limit"
+    line(
+        &mut rig,
+        json!({"person": "sam", "amount": "99", "ifUnset": true}),
+    );
+    assert_eq!(rig.tables()["people"]["sam"]["budget"], "20");
+    assert_eq!(line(&mut rig, set("off")), ["sam: no monthly cap"]);
+    line(
+        &mut rig,
+        json!({"person": "sam", "amount": "20", "ifUnset": true}),
+    );
+    assert_eq!(
+        rig.tables()["people"]["sam"]["budget"],
+        "off",
+        "no limit is the owner's choice, never filled in again"
+    );
+    // a person with none yet takes the default
+    line(
+        &mut rig,
+        json!({"person": "amy", "amount": "20", "ifUnset": true}),
+    );
+    assert_eq!(rig.tables()["people"]["amy"]["budget"], "20");
+    // by an old id; the owner, a bot and a stranger have no cap to set
+    assert_eq!(
+        line(&mut rig, json!({"person": "samuel", "amount": "5"})),
+        ["sam, all their agents together: at most $5 a month"]
+    );
+    assert_eq!(
+        rig.lines("people.personCap", &json!({"person": "kai", "amount": "5"}))
+            .unwrap_err(),
+        "the owner has no monthly cap"
+    );
+    assert!(
+        rig.lines(
+            "people.personCap",
+            &json!({"person": "bot-a", "amount": "5"})
+        )
+        .unwrap_err()
+        .starts_with("'bot-a' is a bot")
+    );
+    assert!(
+        rig.lines(
+            "people.personCap",
+            &json!({"person": "nobody", "amount": "5"})
+        )
+        .unwrap_err()
+        .starts_with("no person 'nobody'")
+    );
+    // the per-agent budgets are left alone by a cap, and a cap by them
+    rig.lines(
+        "people.grant",
+        &grant("sam", "house", &json!({"budget": "7"})),
+    )
+    .unwrap();
+    line(&mut rig, set("30"));
+    let t = rig.tables();
+    assert_eq!(t["members"]["house"]["sam"]["budget"], "7");
+    assert_eq!(t["people"]["sam"]["budget"], "30");
+}
+
+#[test]
+fn the_cap_reaches_resolve_survives_a_rename_and_counts_old_ids_and_bots() {
+    let mut rig = Rig::new(&base());
+    rig.lines("people.grant", &grant("sam", "house", &json!({})))
+        .unwrap();
+    rig.lines("people.grant", &grant("bot-a", "house", &json!({})))
+        .unwrap();
+    rig.lines(
+        "people.personCap",
+        &json!({"person": "sam", "amount": "25"}),
+    )
+    .unwrap();
+    let ask = |rig: &Rig, who: &str| {
+        Authority::new(rig.core.conn(), &rig.c)
+            .resolve("house", who, None, false)
+            .unwrap()
+    };
+    let r = ask(&rig, "sam");
+    assert_eq!(r["person_budget"], "25", "{r:?}");
+    assert_eq!(r["person_was"], json!(["sam", "samuel", "bot-a"]));
+    assert_eq!(
+        ask(&rig, "bot-a")["person_budget"],
+        "25",
+        "a bot's is its person's"
+    );
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "anna"}))
+        .unwrap();
+    let r = ask(&rig, "anna");
+    assert_eq!(r["person_budget"], "25", "the cap is on the new id");
+    assert_eq!(r["person_was"], json!(["anna", "samuel", "sam", "bot-a"]));
+    // what the kernel counts: the cap and every id the spend sums over
+    let said = rig
+        .call("people.personCap", &json!({"person": "sam", "json": true}))
+        .unwrap();
+    assert_eq!(said["cap"], json!(25.0));
+    assert_eq!(said["off"], false);
+    assert_eq!(said["ids"], json!(["anna", "samuel", "sam", "bot-a"]));
+    // a cap that is no number is an error, never "no limit"
+    rig.core
+        .conn()
+        .execute("UPDATE people SET budget = 'lots' WHERE id = 'anna'", [])
+        .unwrap();
+    assert!(
+        rig.call("people.personCap", &json!({"person": "anna", "json": true}))
+            .unwrap_err()
+            .contains("no number")
+    );
+}
+
+#[test]
+fn the_cap_round_trips_through_the_tables() {
+    let mut a = base();
+    a["people"]["sam"]["budget"] = json!("25");
+    a["people"]["amy"]["budget"] = json!("off");
+    let mut rig = Rig::new(&a);
+    let t = rig.tables();
+    assert_eq!(t["people"]["sam"]["budget"], "25");
+    assert_eq!(t["people"]["amy"]["budget"], "off");
+    assert!(t["people"]["kai"].get("budget").is_none());
+    // loaded again from what was read back: the same tables
+    let mut again = Rig::new(&t);
+    assert_eq!(again.tables()["people"], t["people"]);
+}
+
 // --- invites ------------------------------------------------------------------------------------------------------
 
 #[test]

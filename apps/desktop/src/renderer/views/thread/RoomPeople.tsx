@@ -7,7 +7,6 @@ import { Icon } from '../../components/Icon'
 import { Text } from '../../components/Text'
 import { VStack } from '../../components/Stack'
 import { useStore } from '../../store/context'
-import { openSettingsWindow } from '../settings/profile-menu'
 import { useRoomFacts } from './room-facts'
 import './room-people.css'
 
@@ -82,7 +81,7 @@ export function RoomPeopleSection({ group, openAdd }: { group: Bot; openAdd: (pr
           ) : (
             <>
               <button className="room-action ink press" disabled={busy} onClick={() => setRemoving(person)}>Remove</button>
-              <button className="room-action press" onClick={() => openSettingsWindow('people')}>Restore…</button>
+              <button className="room-action press" disabled={f.people.busy} onClick={() => void f.people.restorePerson(r.personId)}>Restore</button>
             </>
           )}
         </div>

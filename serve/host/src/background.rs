@@ -26,6 +26,7 @@ pub fn start(hub: &Arc<Hub>) {
     tokio::spawn(crate::delegation::sweep_loop(hub.clone()));
     #[cfg(unix)]
     tokio::spawn(crate::self_sync::run(hub.clone()));
+    tokio::spawn(crate::steps::run(hub.clone()));
     channels::start(hub);
     #[cfg(target_os = "linux")]
     tokio::spawn(screen::supervise_linux_helper(hub.screen.clone()));

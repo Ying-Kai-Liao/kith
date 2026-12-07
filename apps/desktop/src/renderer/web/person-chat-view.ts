@@ -1,4 +1,5 @@
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
+import { addedYouLine, foldShares, youAddedLine, type ShareCard, type ShareLine } from '../../shared/people-share.ts'
 import { isSystem, type StoredItem, type StoredMessage, type StoredSystem } from './person-chat-history.ts'
 
 /**
@@ -91,12 +92,17 @@ const RUN_MS = 2 * 60_000
 export type ThreadEntry =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'system'; key: string; text: string }
+  /** One share, drawn as a card. `mine` is the owner's side (the account that shared it is this one). */
+  | { kind: 'card'; key: string; card: ShareCard; mine: boolean }
   | { kind: 'message'; key: string; message: StoredMessage; tight: boolean; caption: Caption | null }
 
 export type Caption = { kind: 'sending' } | { kind: 'waiting' } | { kind: 'sent' } | { kind: 'failed'; text: string; retry: boolean }
 
-export function threadEntries(items: readonly StoredItem[], c: Contact, now: number): ThreadEntry[] {
+export function threadEntries(items: readonly StoredItem[], c: Contact, now: number, me: string | null = null): ThreadEntry[] {
   const messages = items.filter((i): i is StoredMessage => !isSystem(i))
+  // Share events fold into one card per share; what is not believed stays an ordinary message with its fallback text.
+  const lines: ShareLine[] = messages.flatMap((m) => (m.share && m.sealer ? [{ msgId: m.msgId, ts: m.ts, order: m.at, sealer: m.sealer, event: m.share, text: m.text }] : []))
+  const { cards, items: shared } = foldShares(lines)
   const newest = messages[messages.length - 1]
   const out: ThreadEntry[] = []
   let lastDay = ''
@@ -116,6 +122,19 @@ export function threadEntries(items: readonly StoredItem[], c: Contact, now: num
     }
     if (item.state === 'bad') {
       out.push({ kind: 'system', key: item.msgId, text: "A message couldn't be read" })
+      prev = null
+      continue
+    }
+    const share = shared.get(item.msgId)
+    if (share?.kind === 'folded') continue
+    if (share?.kind === 'card') {
+      const card = cards.get(share.card)!
+      out.push({ kind: 'card', key: item.msgId, card, mine: card.owner === me })
+      prev = null
+      continue
+    }
+    if (share?.kind === 'contactAdded') {
+      out.push({ kind: 'system', key: item.msgId, text: item.mine ? youAddedLine(nameOf(c)) : addedYouLine(nameOf(c), share.via) })
       prev = null
       continue
     }
