@@ -139,7 +139,7 @@ public enum FeedDemo {
             "title": "Jasmine asks to let in Ben", "personName": "Jasmine", "toolKind": "roomInvite", "approver": "owner", "canAnswer": true,
             "detail": "Ben (new person) joins 5 Dec demo \u{00B7} can use video here, up to $10 a month, and nowhere else.",
             "roomInvite": ["room": "demo", "name": "Ben", "contact": "ben@studio.example", "agents": ["video"]],
-            "options": [option("allow", "Let in", "roomInvite"), option("notnow", "Not now", "roomInvite")]])].compactMap { $0 } : [])
+            "options": [option("allow", "Allow", "roomInvite"), option("notnow", "Not now", "roomInvite")]])].compactMap { $0 } : [])
     }
 
     @MainActor

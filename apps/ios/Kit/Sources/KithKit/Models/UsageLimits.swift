@@ -25,7 +25,7 @@ public enum AtLimit: String, Codable, Hashable, Sendable, CaseIterable, Identifi
         switch self {
         case .ask: "A card: allow this run, raise the limit, or stop"
         case .tell: "A line on Board; nothing waits"
-        case .hold: "They wait until next month or until you raise it" // pronoun-ok: about bots, agents or things
+        case .hold: "Runs wait until next month or until you raise it"
         }
     }
 
@@ -348,7 +348,7 @@ public enum Spend {
         guard let l = entry.data.limit else { return nil }
         if l.isBots { return "Your bots reached their \(money(l.limit)) for \(l.month)." } // pronoun-ok: about bots, agents or things
         if !l.isPerson { return "\(l.agent) used its \(money(l.limit)) for \(l.month). One run is waiting." }
-        return "\(entry.data.personName ?? l.person ?? "Someone") reached the \(money(l.limit)) for \(l.month)."
+        return "\(entry.data.personName ?? l.person ?? "Someone") reached the \(money(l.limit)) limit for \(l.month)."
     }
 
     /// The answered card's one line.
