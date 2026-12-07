@@ -207,35 +207,31 @@ PY
 }
 
 failed=()
-# Ready = the first screenshot that is not blank, 3 s after launch (a blank retries every second, then relaunches).
+# Ready = the first screenshot that is not blank, 3 s after launch (a blank retries every second for 16 polls, then relaunches).
 # Measured on CI: waiting for two identical frames never settled on 46% of shots and each poll costs ~2.5 s, so it
 # averaged 12.9 s/shot (15.4 s with 8 polls); the old fixed 5 s sleep plus 3 s blank retries was ~17 s.
 shoot() { # name args appearance
-  local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" prev="$out/.prev.png" attempt waited
+  local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
   local t0=$SECONDS t1 polls=0
   for attempt in 1 2 3; do
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
     t1=$SECONDS
     sleep 3
-    rm -f "$prev"
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
       polls=$((polls + 1))
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
       if [ -f "$file" ] && ! is_blank "$file"; then
-        if [ -f "$prev" ] && cmp -s "$file" "$prev"; then rm -f "$prev"; echo "shot $name $appearance: at ${SECONDS}s, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls, attempt $attempt"; return 0; fi
-        if [ "$waited" -ge 1 ]; then rm -f "$prev"; echo "shot $name $appearance: first non-blank, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"; return 0; fi
-        cp "$file" "$prev"
-      else
-        rm -f "$prev"
+        echo "shot $name $appearance: first non-blank, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"
+        return 0
       fi
       sleep 1
     done
     echo "blank $name ($appearance), attempt $attempt: relaunching" >&2
   done
-  rm -f "$file" "$prev"
+  rm -f "$file"
   echo "::error::blank shot $name ($appearance) after 3 launches" >&2
   failed+=("$name ($appearance)")
 }
