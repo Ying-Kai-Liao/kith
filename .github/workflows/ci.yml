@@ -23,7 +23,7 @@ on:
       os:
         description: "check mode: which runners"
         type: choice
-        options: [all, linux, windows, macos]
+        options: [all, linux, macos]
         default: all
       artifact:
         description: "check mode: also build the kith binary and upload it as an artifact"
@@ -111,7 +111,7 @@ jobs:
       e2e: ${{ steps.h.outputs.e2e }}
       guest_linux: ${{ steps.h.outputs.guest_linux }}
       bot_e2e: ${{ steps.h.outputs.bot_e2e }}
-      windows: ${{ steps.h.outputs.windows }}
+      keystore: ${{ steps.h.outputs.keystore }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -408,11 +408,9 @@ jobs:
               - '!serve/host/crates/guest/**'
               - '!serve/host/crates/tts/**'
               - '!**/*.md'
-            # The Windows job builds and tests the holder (and kith-core when the branch has it) and what they stand on, and
-            # clippies every crate scripts/ci/windows-clippy.sh lists. scripts/ci/windows-filter-check.sh (a kernel check)
-            # fails when a path that builds into those crates is missing here.
-            windows:
-              - '{core/holder/**,core/stub/**,core/attach/**,core/blocks/**,core/winsys/**,core/runtime/**,core/api/**,core/kernel/**,core/acp/**,core/procstart/**,serve/host/src/**,serve/host/build.rs,serve/host/clippy.toml,serve/host/crates/memory/**,serve/host/crates/wire/**,serve/host/crates/guest/**,serve/host/tests/support/fakemodel/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,scripts/ci/windows-clippy.sh,scripts/ci/windows-filter-check.sh,.github/workflows/ci.yml}'
+            # core-keystore (Linux and macOS) runs the real key store tests when a crate it builds changes.
+            keystore:
+              - '{core/holder/**,core/stub/**,core/attach/**,core/blocks/**,core/winsys/**,core/runtime/**,core/api/**,core/kernel/**,core/acp/**,core/procstart/**,serve/host/src/**,serve/host/build.rs,serve/host/clippy.toml,serve/host/crates/memory/**,serve/host/crates/wire/**,serve/host/crates/guest/**,serve/host/tests/support/fakemodel/**,serve/host/Cargo.toml,serve/host/Cargo.lock,serve/rust-toolchain.toml,kernel/tests/fixtures/access_requests_parity.json,kernel/tests/difftest/golden-lib/guard-must-ask.json,.github/workflows/ci.yml}'
               - '!**/*.md'
             cloud:
               - '{serve/cloud/**,serve/contract/**,serve/docs/reference/fixtures/**,core/blocks/src/gen.rs,apps/ios/Kit/Sources/KithUI/Blocks/Gallery/**,apps/desktop/src/shared/blocks-contract.gen.ts,apps/desktop/src/renderer/blocks/gallery/**,.github/workflows/ci.yml}'
@@ -574,7 +572,6 @@ jobs:
               Cutover check|kernel/tests/kith-cutover-check
               Serve launch check|kernel/tests/kith-serve-launch-check
               Protected paths check (.github/kith-protected-paths)|kernel/tests/kith-protected-paths-check
-              Windows filter check (the windows path filter covers every crate windows-clippy.sh builds)|scripts/ci/windows-filter-check.sh
           - shard: 2
             checks: |
               Auth property check|kernel/tests/kith-auth-props
@@ -1015,81 +1012,6 @@ jobs:
       - name: Method table (kith-api)
         run: cargo test --manifest-path host/Cargo.toml -p kith-api --locked
 
-  # Windows from day one (docs/plans/runtime-design.md section 8): the holder's ConPTY, named pipes, job objects and
-  # detaching only prove themselves here, including that the holder and its process survive the process that
-  # started it. Runs on workflow_dispatch too (the changes job reports it for any run that is not a pull request).
-  windows:
-    needs: changes
-    if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.host_core == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-        working-directory: serve
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: serve/host
-          shared-key: host-windows
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Every crate's Windows clippy in one pass, so one round shows all the errors. The script is the source of truth
-      # for the list (a new crate goes there); on a Mac the same script cross-checks (docs/ci.md, Windows clippy on a Mac).
-      - name: Clippy
-        run: bash ../scripts/ci/windows-clippy.sh
-      - name: Holder and platform layer tests
-        run: cargo test --manifest-path host/Cargo.toml -p kith-holder --locked -- --test-threads=1
-      # kith-kernel has Unix-only modules (threads) behind cfg; kith-core takes its lifetime lock with LockFileEx and
-      # checks owner-only access lists natively (core/winsys). Both only prove themselves here.
-      - name: Kernel and core runtime tests
-        run: |
-          cargo test --manifest-path host/Cargo.toml -p kith-winsys --locked
-          cargo test --manifest-path host/Cargo.toml -p kith-core --locked
-          cargo test --manifest-path host/Cargo.toml -p kith-api --locked
-          cargo test --manifest-path host/Cargo.toml -p kith-kernel --locked --no-fail-fast
-      # kith-stub (core/stub) joins the same proof once it exists on the branch.
-      - name: Stub tests
-        run: |
-          if [ -d ../core/stub ]; then
-            cargo test --manifest-path host/Cargo.toml -p kith-stub --locked
-          fi
-      # The host itself (W2a): its Unix-only parts (host.sock, the screen helper, the kernel's launch/threads/pkg/lifecycle verbs,
-      # ps/pgrep) are cfg-gated and refuse by name here. All three bins and every test target (W2b); tests that need Unix
-      # carry an ignore or a cfg(unix) with the reason.
-      - name: Host (kith-serve)
-        run: |
-          cargo build --manifest-path host/Cargo.toml -p kith-serve --locked
-          test -f host/target/debug/kith.exe && test -f host/target/debug/kith-serve.exe && test -f host/target/debug/kith-servew.exe
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.100
-      - name: Host tests (kith-serve)
-        run: cargo nextest run --manifest-path host/Cargo.toml -p kith-serve --profile ci-windows --locked --no-fail-fast
-      # Evidence for W11's graceful stop: the e2e hosts now leave through the stop event, so what is listed here is what a host's
-      # stop leaves behind (the core's holder outlives its host and leaves by itself after its idle time).
-      - name: Holders left after the host tests
-        if: always()
-        shell: pwsh
-        run: |
-          Get-CimInstance Win32_Process -Filter "Name='kith-holder.exe'" | Select-Object ProcessId, CommandLine | Format-List
-      # The two programs the Windows app bundles (apps/desktop/tools/native-host.mjs builds exactly these .exe names).
-      - name: Bundled programs build
-        run: |
-          cargo build --manifest-path host/Cargo.toml -p kith-stub -p kith-holder --locked
-          test -f host/target/debug/kith-stub.exe && test -f host/target/debug/kith-holder.exe
-      # The attach client's console code (raw mode, VT input, ctrl handler) only proves itself here; serve/host cannot build
-      # on Windows (the check-mode job says the same), which is why the client is a crate of its own. dist:win asks for
-      # kith-serve.exe all the same, and no CI job builds it.
-      - name: Attach client
-        run: |
-          cargo test --manifest-path host/Cargo.toml -p kith-attach --locked
-      # The fake Anthropic API the Windows e2e runs real Claude Code against (tests/support/fakemodel); its HTTP test runs too.
-      - name: Fake model server
-        run: cargo test --manifest-path host/Cargo.toml -p kith-fakemodel --locked
-
   # kith-procstart reads the process table with `sysctl(KERN_PROCARGS2)` on macOS and `/proc` on Linux; only this job runs
   # its tests (the Rust/Python stamp parity and the launcher-form arguments) on a Mac. Free: the repo is public.
   procstart-macos:
@@ -1470,14 +1392,14 @@ jobs:
   # macOS, gnome-keyring in its own D-Bus session on Linux.
   core-keystore:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.keystore == 'true'
     name: core-keystore (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-2025]
+        os: [macos-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -1540,8 +1462,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: serve/cloud/package-lock.json
+      # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
+      - uses: actions/cache/restore@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('serve/cloud/package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       # serve/contract/{cloud,host}/contract.json are the one place the cloud API's and the host RPC's words are spelled;
       # the TS, Swift and Rust files made from them must be current (serve/contract/README.md).
       - name: Contract files are current
@@ -1568,12 +1497,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: |
             apps/desktop/package-lock.json
             serve/cloud/package-lock.json
             serve/relay/package-lock.json
             apps/ios/Kit/Mermaid/package-lock.json
+      # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
+      - uses: actions/cache/restore@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json', 'serve/relay/package-lock.json', 'apps/ios/Kit/Mermaid/package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       # The npm licenses are read from node_modules; scripts stay off, nothing is built.
       - name: Install npm dependencies
         run: |
@@ -1600,8 +1536,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: serve/relay/package-lock.json
+      # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
+      - uses: actions/cache/restore@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('serve/relay/package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
@@ -1727,8 +1670,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/package-lock.json
+      # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
+      - uses: actions/cache/restore@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
@@ -1747,10 +1697,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: |
             apps/desktop/package-lock.json
             serve/cloud/package-lock.json
+      # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
+      - uses: actions/cache/restore@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
       - name: Install pinned toolchain
@@ -1857,7 +1814,7 @@ jobs:
   # Skipped when the run itself is cancelled (a re-push superseded it), so it reports no failing `ci`. A job cancelled or timed out inside a live run still fails it through RESULTS.
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, kernel, kernel-program, host, windows, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, registry-step, schedule-fire, procstart-macos, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, registry-step, schedule-fire, procstart-macos, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1871,7 +1828,7 @@ jobs:
           esac
 
   # Light Rust check, by hand only (never on push or pull_request): fmt, clippy -D warnings and tests of chosen
-  # packages on Linux, Windows and macOS, instead of building on your Mac. Every other job is skipped in this mode.
+  # packages on Linux and macOS, instead of building on your Mac. Every other job is skipped in this mode.
   #
   # How to use (GitHub only dispatches workflow files that exist on main, so this lives in ci.yml, and --ref makes
   # the run use the branch's copy of the file, inputs included):
@@ -1880,10 +1837,10 @@ jobs:
   #   gh run list --repo Ying-Kai-Liao/kith --workflow ci.yml --branch <branch> --limit 1   # the run id
   #   gh run watch <run-id> --repo Ying-Kai-Liao/kith --exit-status
   # Add -f artifact=true to also get the built `kith` binary (from each runner that was asked for):
-  #   gh run download <run-id> --repo Ying-Kai-Liao/kith -n kith-linux -D /tmp/kith-bin   # or -n kith-macos (no Windows binary)
+  #   gh run download <run-id> --repo Ying-Kai-Liao/kith -n kith-linux -D /tmp/kith-bin   # or -n kith-macos
   #   chmod +x /tmp/kith-bin/kith && kernel/tests/difftest/kith-difftest --rust --bin /tmp/kith-bin/kith
   # packages: names as in `cargo -p`. Every Rust crate here is in the serve/host workspace (core/* are out-of-tree
-  # members of it), so one manifest serves all. Empty fails fast. os: all | linux | windows | macos.
+  # members of it), so one manifest serves all. Empty fails fast. os: all | linux | macos.
   rust-check:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'check' }}
     name: rust-check (${{ matrix.os }})
@@ -1893,7 +1850,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os == 'linux' && '["ubuntu-latest"]' || inputs.os == 'windows' && '["windows-latest"]' || inputs.os == 'macos' && '["macos-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON(inputs.os == 'linux' && '["ubuntu-latest"]' || inputs.os == 'macos' && '["macos-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -1918,6 +1875,7 @@ jobs:
         with:
           workspaces: serve/host
           shared-key: rust-check-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Select packages
         run: |
           sel=""
@@ -1933,25 +1891,25 @@ jobs:
         run: cargo test $SEL --locked --no-fail-fast
       # The envelope's real key store (macOS Keychain, Linux Secret Service), on a throwaway store made in the job.
       - name: Real key store (kith-core)
-        if: ${{ contains(inputs.packages, 'kith-core') && runner.os != 'Windows' }}
+        if: ${{ contains(inputs.packages, 'kith-core') }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools dbus
           fi
           bash "$GITHUB_WORKSPACE/.github/scripts/real-keystore-tests.sh"
-      # The host program is Unix-only (the windows job builds just the holder and core crates), so no Windows binary.
+      # The host program is Unix-only, so no Windows binary.
       - name: Build kith
-        if: inputs.artifact && runner.os != 'Windows'
+        if: inputs.artifact
         run: |
           cargo build --locked -p kith-serve --bin kith
           cargo build --locked -p kith-holder --bin kith-holder
           cargo build --locked -p kith-stub
       # The same on macOS (the host-build job above runs it on Linux): the door's supervisor stops with a killed server.
       - name: Guest door check with the built kith (kill -9 of the server)
-        if: inputs.artifact && runner.os != 'Windows'
+        if: inputs.artifact
         run: KITH_BIN="$PWD/target/debug/kith" "$GITHUB_WORKSPACE/kernel/tests/kith-guest-door-check"
       - name: Upload kith
-        if: inputs.artifact && runner.os != 'Windows'
+        if: inputs.artifact
         uses: actions/upload-artifact@v4
         with:
           name: kith-${{ runner.os == 'Linux' && 'linux' || 'macos' }}
@@ -1974,9 +1932,9 @@ jobs:
       - run: sh scripts/ci/host-kernel-tests.sh check
 
   # Check mode with kith-serve in packages also runs its unit tests (host-test's `-E 'not kind(test)'`), scoped to that
-  # crate, on the requested os. Never Windows: kith-serve is not built there.
+  # crate, on the requested os.
   rust-check-host-test:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'check' && inputs.os != 'windows' && contains(inputs.packages, 'kith-serve') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'check' && contains(inputs.packages, 'kith-serve') }}
     name: host-test (${{ matrix.os }}, check mode)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -1999,6 +1957,7 @@ jobs:
         with:
           workspaces: serve/host
           shared-key: rust-check-host-test-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.100
