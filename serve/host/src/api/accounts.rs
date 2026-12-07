@@ -32,14 +32,39 @@ use super::backups::{READ_TIMEOUT, WRITE_TIMEOUT, WRITES, kith, refresh_known, v
 use crate::agent::hq;
 use crate::hub::Hub;
 use anyhow::{Result, anyhow, bail};
+use futures::StreamExt;
 use serde_json::{Map, Value, json};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
+static ACCOUNTS: std::sync::LazyLock<crate::swr::Swr> = std::sync::LazyLock::new(|| {
+    crate::swr::Swr::new(std::time::Duration::from_secs(20), std::time::Duration::from_secs(300))
+});
+
+/// Reads the accounts once the host is up (a process per agent: the first You page would wait 30 s). Failures are ignored.
+pub async fn warm() {
+    let Ok(bin) = kith().await else { return };
+    let _ = ACCOUNTS
+        .get("all", true, move || {
+            let bin = bin.clone();
+            async move { read(&bin).await }
+        })
+        .await;
+}
+
 pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<ControlFlow<Value, Value>> {
     Ok(ControlFlow::Break(match method {
-        "accounts" => read(&kith().await?).await?,
+        // Asks every agent's own view (a process each): kept for a few seconds, an older one is read again behind the answer.
+        "accounts" => {
+            let bin = kith().await?;
+            ACCOUNTS
+                .get("all", b["refresh"].as_bool().unwrap_or(false), move || {
+                    let bin = bin.clone();
+                    async move { read(&bin).await }
+                })
+                .await?
+        }
         "accountsSet" => write(hub, set_args(&b)?).await?,
         "accountPolicy" => {
             let policy = b["policy"].as_str().filter(|p| matches!(*p, "fill" | "spread"));
@@ -128,7 +153,9 @@ async fn write(hub: &Hub, args: Vec<String>) -> Result<Value> {
     }
     // Turns started from now on use the new set: the chains are read again (turns go on with the old ones meanwhile).
     refresh_known(hub, &bin).await;
-    read(&bin).await
+    let fresh = read(&bin).await?;
+    ACCOUNTS.put("all", &fresh);
+    Ok(fresh)
 }
 
 fn account_id(b: &Value) -> Result<String> {
@@ -218,10 +245,13 @@ async fn read(bin: &Path) -> Result<Value> {
         json_of(bin, &["account", "list", "--json"]),
         hq::run(bin, &["account", "policy"], None, READ_TIMEOUT),
         hq::run(bin, &["account", "cross-harness"], None, READ_TIMEOUT),
-        futures::future::join_all(agents.into_iter().map(|name| async move {
+        // A process each; all at once they fight for the cores (24 agents took past 30 s with the host busy).
+        futures::stream::iter(agents.into_iter().map(|name| async move {
             let doc = hq::accounts_doc(bin, &name).await;
             (name, doc.ok().map(|d| agent_view(&d)))
-        })),
+        }))
+        .buffer_unordered(6)
+        .collect::<Vec<_>>(),
     );
     let rows = rows?;
     let rows = rows.as_array().ok_or_else(|| anyhow!("`kith account list --json` printed no list"))?;
