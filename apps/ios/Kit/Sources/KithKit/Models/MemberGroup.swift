@@ -189,7 +189,7 @@ public enum MemberGroupLogic {
 
     // MARK: the owner's side of the same pointers
 
-    /// The note under an owner's group room for a pointer that waits on a person ("video asked Jasmine · Jasmine decides") or a
+    /// The note under an owner's group room for a pointer that waits on a person ("video asked Jasmine") or a
     /// hold ("waiting on you"). `person` is the name of whoever it waits on, nil while the room's people are not known. Nil for
     /// every other pointer: the owner's own asks keep their card (`WaitingPointer`).
     /// `agentName`: the agent as the crew shows it, when the pointer's own `agent` is an id.
@@ -201,7 +201,7 @@ public enum MemberGroupLogic {
         if on != "owner" {
             guard let person else { return nil }
             if closed { return GroupNote(kind: .answered, lead: closedLead(agent: name, who: person, you: false, reason: pointer.data.reason, outcome: pointer.data.outcome), waiting: nil) }
-            return GroupNote(kind: .someoneElse, lead: "\(name) asked \(person) \u{00B7} \(person) decides", waiting: "waiting on \(person)")
+            return GroupNote(kind: .someoneElse, lead: "\(name) asked \(person)", waiting: "waiting on \(person)")
         }
         guard pointer.data.reason == "hold" else { return nil }
         if closed { return GroupNote(kind: .answered, lead: closedLead(agent: name, who: "you", you: false, reason: "hold", outcome: pointer.data.outcome), waiting: nil) }

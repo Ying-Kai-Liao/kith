@@ -172,5 +172,5 @@ private func pointer(_ id: String = "n1", agent: String, seq: Int64, waitingOn: 
     #expect(MemberGroupLogic.note(for: pointer(agent: "ghost", seq: 4), entries: [], agents: list, owner: "Kai")?.lead == "ghost asked Kai")
     #expect(MemberGroupLogic.subtitle(owner: "Kai", agents: list) == "Kai, you, Coder, Video")
     // The owner's side resolves the same way when the app knows the bot.
-    #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "remy", seq: 5, waitingOn: "jasmine"), person: "Jasmine", agentName: "Remy")?.lead == "Remy asked Jasmine \u{00B7} Jasmine decides")
+    #expect(MemberGroupLogic.ownerNote(for: pointer(agent: "remy", seq: 5, waitingOn: "jasmine"), person: "Jasmine", agentName: "Remy")?.lead == "Remy asked Jasmine")
 }
