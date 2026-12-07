@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context)
 } })
 
-const { keyRows, onePasswordLine, fromOnePassword } = await import('../../shared/keys-rows.ts')
+const { keyRows, onePasswordLine, fromOnePassword, keychainKeys, keychainLine, onePasswordKeys } = await import('../../shared/keys-rows.ts')
 const { KeysStore } = await import('./keys-store.ts')
 type HostClient = import('../client/host-client').HostClient
 
@@ -49,10 +49,25 @@ test('rows: several accounts list the accounts; holders unread shows Connector',
 test('1Password line counts the keys that come from it', () => {
   const c = [{ id: 'a', name: 'A', kind: 'local', keys: ['K'], keyStatus: [{ name: 'K', set: true, op: true }, { name: 'L', set: true, op: false }] }]
   assert.equal(fromOnePassword(c), 1)
-  assert.equal(onePasswordLine(true, 1), '1Password · Connected · 1 key comes from it')
-  assert.equal(onePasswordLine(true, 3), '1Password · Connected · 3 keys come from it')
+  assert.equal(onePasswordLine(true, 1), 'Connected · 1 key comes from it')
+  assert.equal(onePasswordLine(true, 3), 'Connected · 3 keys come from it')
+  assert.equal(onePasswordLine(true, 0), 'Connected')
   assert.equal(onePasswordLine(false, 0), 'Not connected')
   assert.equal(onePasswordLine(null, 0), '')
+})
+
+test('Keychain lists kith-auth keys and set non-op connector keys, never Composio or 1Password ones', () => {
+  const c = [
+    { id: 'a', name: 'A', kind: 'local', keys: [], keyStatus: [{ name: 'K', set: true, op: true }, { name: 'L', set: true, op: false }, { name: 'M', set: false, op: false }], auth: 'signedOut' },
+    { id: 'z', name: 'Z', kind: 'composio', keys: ['X'] },
+  ]
+  const list = keychainKeys([key('github', 'work', [])], c)
+  assert.deepEqual(list.map((k) => [k.id, k.title, k.subtitle]), [['connector:a', 'A', 'L'], ['service:github', 'GitHub', 'work']])
+  assert.deepEqual(onePasswordKeys(c).map((k) => [k.connector, k.key]), [['A', 'K']])
+  assert.equal(keychainLine(0), 'On this Mac · No keys yet')
+  assert.equal(keychainLine(1), 'On this Mac · 1 key')
+  assert.equal(keychainLine(2), 'On this Mac · 2 keys')
+  assert.equal(keychainLine(null), 'On this Mac')
 })
 
 test('load reads keys, connectors, holders and 1Password; a failing optional read keeps the rest', async () => {
