@@ -29,7 +29,7 @@ struct SheetRow<Trailing: View>: View {
                     Text(detail)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Palette.muted)
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

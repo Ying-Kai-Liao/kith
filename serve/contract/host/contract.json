@@ -929,6 +929,15 @@
       },
       "mayOmit": ["contact"]
     },
+    "PersonLimit": {
+      "doc": "One person's monthly limit over all their agents (their bots' too) and what they have spent this month at API prices, in dollars. budget is a number, or null for a person with no limit (the owner's own choice, or one made before limits were per person); spent is a number. month is the ledger's label for it.",
+      "fields": {
+        "budget": "json",
+        "spent": "json",
+        "month": "string?"
+      },
+      "mayOmit": ["month"]
+    },
     "ListedPeople": {
       "doc": "The invited people on this computer.",
       "fields": { "people": "[ListedPerson]" }
@@ -1301,7 +1310,7 @@
       "result": "PeerTold"
     },
     "createInvite": {
-      "doc": "Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.",
+      "doc": "Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional, ignored) was the email or phone the invite was meant for; an old app may still send it. Since people share it is kept nowhere and never sent to the cloud. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.",
       "who": ["owner"],
       "params": { "agents": "{string}", "name": "string?", "personId": "string?", "rooms": "[string]?", "address": "string?", "note": "string?" },
       "result": "CreatedInvite"
@@ -1509,6 +1518,23 @@
       "who": ["owner"],
       "params": {},
       "result": "ListedPeople"
+    },
+    "setPersonLimit": {
+      "doc": "Sets one person's monthly limit over all their agents: `budget` dollars a month (a number above 0), or null for no limit, which only the owner chooses and no share or invite fills in again. Answers personLimit. Owner only, and not a field of setPersonAccess (that changes grants and sends the share cards): it is on no member, bot or unproven list.",
+      "who": ["owner"],
+      "params": {
+        "personId": "string",
+        "budget": "json"
+      },
+      "result": "PersonLimit"
+    },
+    "personLimit": {
+      "doc": "One person's monthly limit over all their agents and what they have spent this month. Owner only.",
+      "who": ["owner"],
+      "params": {
+        "personId": "string"
+      },
+      "result": "PersonLimit"
     }
   }
 }

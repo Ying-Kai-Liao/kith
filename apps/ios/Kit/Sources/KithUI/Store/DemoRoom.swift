@@ -114,9 +114,9 @@ extension AccountStore {
                 entry("permission", "inv1", ago: 3, data: [
                     "title": "Jasmine asks to let in Ben", "personName": "Jasmine", "toolKind": "roomInvite", "approver": "owner",
                     "canAnswer": true, "status": "pending", "room": id,
-                    "detail": "Ben (new person) joins Launch page \u{00B7} can use Ada here, up to $10 a month, and nowhere else.",
-                    "roomInvite": ["room": id, "name": "Ben", "contact": "ben@studio.example", "agents": ["ada"]],
-                    "options": [["optionId": "allow", "name": "Let them in", "kind": "roomInvite"],
+                    "detail": "Ben (new person) joins Launch page \u{00B7} can use video here, up to $10 a month, and nowhere else.",
+                    "roomInvite": ["room": id, "name": "Ben", "contact": "ben@studio.example", "agents": ["video"]],
+                    "options": [["optionId": "allow", "name": "Let Ben in", "kind": "roomInvite"],
                                 ["optionId": "notnow", "name": "Not now", "kind": "roomInvite"]]]),
                 entry("notice", ago: 3, data: ["text": "Jasmine wants to invite Ben \u{00B7} waiting on Kai", "style": "info", "notice": "roomCardWaiting",
                                                "card": "inv1", "agent": "Ben", "state": "waiting", "waitingOn": "owner", "kind": "roomInvite",

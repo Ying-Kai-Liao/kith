@@ -414,8 +414,8 @@ pub fn launch_answer(
     let grant = resolve_basis(sctx, agent, &basis, room, author)?;
     // The author's own cap: their answer says it (the budget and the agent it is for), and the launch holds the run to
     // the ledger of their runs.
-    let (budget, budget_agent) = if author.is_empty() {
-        (Value::Null, Value::Null)
+    let (budget, budget_agent, person_budget, person_was) = if author.is_empty() {
+        (Value::Null, Value::Null, Value::Null, Value::Null)
     } else {
         let mut c = sctx.clone();
         c.person = Some(author.to_owned());
@@ -431,6 +431,8 @@ pub fn launch_answer(
         (
             a.get("budget").cloned().unwrap_or(Value::Null),
             a.get("budget_agent").cloned().unwrap_or(Value::Null),
+            a.get("person_budget").cloned().unwrap_or(Value::Null),
+            a.get("person_was").cloned().unwrap_or(Value::Null),
         )
     };
     let mut answer = serde_json::json!({
@@ -441,7 +443,12 @@ pub fn launch_answer(
         "jobs": grant.jobs, "doors": grant.doors, "was": [], "rooms": [], "env": {},
     });
     // Absent when there is no cap (a present null would read as the text "None").
-    for (key, value) in [("budget", budget), ("budget_agent", budget_agent)] {
+    for (key, value) in [
+        ("budget", budget),
+        ("budget_agent", budget_agent),
+        ("person_budget", person_budget),
+        ("person_was", person_was),
+    ] {
         if !value.is_null() {
             answer[key] = value;
         }

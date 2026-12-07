@@ -49,14 +49,14 @@ public enum RoomInviteLogic {
     /// "Invite someone" is offered only to someone who holds at least one of the room's agents: the host refuses anyone else.
     public static func canInvite(agents: [GroupAgent]) -> Bool { agents.contains(where: \.isMine) }
 
-    public static func rowSubtitle(owner: String) -> String { "\(owner) lets them in" }
+    public static func rowSubtitle(owner: String) -> String { "\(owner) says yes first" }
 
     /// The name sheet's Send is on once the name has text.
     public static func canSend(name: String) -> Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     public static func footer(owner: String, name: String) -> String {
         let who = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(owner) decides. If \(owner) says yes, \(owner) sends \(who.isEmpty ? "them" : who) the invite."
+        return "\(owner) decides. If it's a yes, \(owner) sends \(who.isEmpty ? "the invite" : "\(who) the invite")."
     }
 
     /// The words of a refusal. A host before `proposeRoomInvite` names no such method; the host's own words stay as they are
@@ -136,7 +136,7 @@ public enum RoomInviteLogic {
         let text = entry.data.detail ?? ""
         var lines = text.isEmpty ? [] : [text]
         if let contact = entry.data.roomInvite?.contact, !contact.isEmpty, !text.contains(contact) {
-            lines.append("\(contact) (from \(entry.data.personName ?? "them"))")
+            lines.append("\(contact) (from \(entry.data.personName ?? "someone"))")
         }
         return lines.joined(separator: "\n")
     }

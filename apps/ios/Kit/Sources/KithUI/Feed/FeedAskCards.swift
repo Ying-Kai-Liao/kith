@@ -123,7 +123,7 @@ public enum FeedAskCards {
             // Bots from outside asking to join: no chat of the owner's either.
             for request in computer.botRequests {
                 out.append(FeedAskCard(id: "\(computer.id)/bot/\(request.botId)", computerId: computer.id, hostName: computer.hostName,
-                                       chat: request.botId, entry: nil, botRequest: request, card: DecisionCardModel(botRequest: request),
+                                       chat: request.botId, entry: nil, botRequest: request, card: DecisionCardModel(botRequest: request, agentName: { AgentName.display($0, in: computer.bots.values) }),
                                        color: "", at: request.createdAt))
             }
             for entry in computer.asks {
