@@ -25,13 +25,16 @@ p1=$2
 p2=$3
 [ "$(git rev-parse "$sha^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || run "merge tree differs from its second parent $p2"
 
-CACHE_INPUTS='(^|/)(Cargo\.lock|Package\.swift|Package\.resolved|package-lock\.json|rust-toolchain\.toml)$'
+# Cargo.toml and .cargo/config* feed rust-cache's key; ci.yml itself changes how the jobs run.
+CACHE_INPUTS='(^|/)(Cargo\.lock|Cargo\.toml|Package\.swift|Package\.resolved|package-lock\.json|rust-toolchain\.toml)$|(^|/)\.cargo/config|^\.github/workflows/ci\.yml$'
 changed=$(git diff --name-only "$p1" "$sha") || run "cannot diff $p1..$sha"
 hit=$(printf '%s\n' "$changed" | grep -E "$CACHE_INPUTS" | head -1)
 [ -z "$hit" ] || run "cache-key input changed ($hit), main saves caches"
 
 out=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$p2&status=completed&per_page=100" \
-  --jq '[.workflow_runs[] | select(.conclusion == "success") | select((.event == "pull_request" and (.head_branch | startswith("flow/batch-"))) or .event == "push") | .html_url] | first // ""' 2>&1) \
-  || run "API error: $out"
+  --jq '[.workflow_runs[] | select(.conclusion == "success") | select((.event == "pull_request" and (.head_branch | startswith("flow/batch-"))) or .event == "push") | .html_url] | first // ""' 2>/dev/null) \
+  || run "API error"
 [ -n "$out" ] || run "no green heavy ci run for $p2"
+# Only a run URL of this repo is proof; anything else (a stray message) is not.
+printf '%s' "$out" | grep -Eq "^https://github\.com/$repo/actions/runs/[0-9]+$" || run "unexpected API answer"
 echo "skip proved by $out (tree identical to $p2)"

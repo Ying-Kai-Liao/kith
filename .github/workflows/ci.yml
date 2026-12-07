@@ -6,6 +6,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # Weekly, so main re-saves the heavy jobs' caches before GitHub evicts them (7 days unused) now that a batch merge can skip
+  # the heavy tier. A schedule run is heavy like any non-PR run.
+  schedule:
+    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
       # mode=check is the cheap by-hand Rust check for workers (the rust-check job at the bottom). mode=model runs
