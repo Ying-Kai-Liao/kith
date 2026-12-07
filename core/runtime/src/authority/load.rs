@@ -47,8 +47,8 @@ pub(super) fn load(conn: &Connection, auth: &Value) {
                 .and_then(|r| r.get("at"))
                 .and_then(Value::as_i64);
             conn.execute(
-                "INSERT INTO people (id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO people (id, name, lang, tz, owner, bot_of, revoked, revoked_at, was, provider, handles, budget) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
                     s(p, "name"),
@@ -61,6 +61,7 @@ pub(super) fn load(conn: &Connection, auth: &Value) {
                     j(p, "was"),
                     s(p, "provider"),
                     j(p, "handles"),
+                    s(p, "budget"),
                 ],
             )
             .expect("insert person");

@@ -36,7 +36,7 @@ public struct BotDetailView: View {
                 ForEach(bot.agents, id: \.self) { agent in
                     HStack(spacing: 12) {
                         agentAvatar(agent)
-                        Text(agent).foregroundStyle(Palette.text)
+                        Text(AgentName.display(agent, in: store.bots.values)).foregroundStyle(Palette.text)
                     }
                 }
             }

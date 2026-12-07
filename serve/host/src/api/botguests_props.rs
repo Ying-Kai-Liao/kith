@@ -766,6 +766,28 @@ impl State {
         let entry = self.r.hub.add_entry(&lane, EntryKind::Permission, 0, &card).expect("the card");
         crate::limits::respond(&self.r.hub, &entry, Some("raise"), "owner").await.unwrap();
         assert_eq!(sam(), json!(40.0), "the card's raise reached the core");
+        // setPersonLimit: set, set again, then the owner's "no limit" (a null), which no default fills in again.
+        let cap = || self.core_ask("people.personCap", json!({"person": "sam", "json": true}));
+        for _ in 0..2 {
+            self.call(&Caller::Local, "setPersonLimit", json!({"personId": "sam", "budget": 40})).await.ok();
+            assert_eq!(cap()["cap"], json!(40.0), "setPersonLimit reached the core");
+        }
+        self.call(&Caller::Local, "setPersonLimit", json!({"personId": "sam", "budget": null})).await.ok();
+        assert_eq!((cap()["cap"].clone(), cap()["off"].clone()), (Value::Null, json!(true)));
+        let bin = crate::remote::account::bin().await.unwrap();
+        crate::limits::default_person_cap(&bin, "sam").await.unwrap();
+        assert_eq!(cap()["off"], json!(true), "the default leaves the owner's choice of no limit");
+        for bad in [json!(0), json!(-5), json!("lots"), json!(1e9)] {
+            let body = json!({"personId": "sam", "budget": bad});
+            assert!(self.call(&Caller::Local, "setPersonLimit", body).await.is_err(), "{bad}");
+        }
+        // The limit card of the person's one cap raises it (and runs the held message again).
+        let card =
+            crate::limits::person_all_card("limit-card", "house", "sam", "Sam", 40.0, 40.0, Some("November"), &[]);
+        let entry = self.r.hub.add_entry(&lane, EntryKind::Permission, 0, &card).expect("the card");
+        crate::limits::respond(&self.r.hub, &entry, Some("raise"), "owner").await.unwrap();
+        assert_eq!(cap()["cap"], json!(80.0), "the card raised the person's cap, not an agent's budget");
+        assert_eq!(sam(), json!(40.0), "the per-agent budget is not touched by it");
         // setBotsCap (what the card's bots raise does too).
         self.call(&Caller::Local, "setBotsCap", json!({"cap": 50})).await.ok();
         let cap = self.core_ask("people.botsCap", json!({}));
@@ -812,6 +834,10 @@ impl State {
             rows["rows"].as_array().unwrap().iter().find(|p| p["id"] == "cy").map(|p| p["kith"].clone())
         };
         assert_eq!(handle(), Some(json!("user_cy")), "the join bound the account in the core");
+        let cy = self.core_ask("people.personCap", json!({"person": "cy", "json": true}));
+        assert_eq!(cy["cap"], json!(20.0), "an invite's person has a finite limit by default: {cy}");
+        let per_agent = self.core_ask("people.budgets", json!({"agent": "house"}));
+        assert_eq!(per_agent["budgets"]["cy"], Value::Null, "and no per-agent budget: {per_agent}");
         all.pop();
         members::apply(&self.r.hub, bin.as_deref(), &all, Some("user_owner")).await.unwrap();
         assert_eq!(handle().unwrap_or(json!("")), json!(""), "the end of access unbound it in the core");

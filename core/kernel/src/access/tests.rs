@@ -487,6 +487,56 @@ fn a_bot_is_a_guest_inside_what_its_owner_gets() {
 }
 
 #[test]
+fn a_member_and_their_bots_carry_the_persons_one_monthly_cap() {
+    let t = Tmp::new("person-cap");
+    let c = ctx(&t);
+    let mut a = people();
+    // no cap, no keys: an old person is unchanged
+    let out = rules(&c, &a).resolve("house", "sam", None, false).unwrap();
+    assert!(!out.contains_key("person_budget") && !out.contains_key("person_was"));
+    a["people"]["sam"]["budget"] = json!("30");
+    // a second bot of theirs, with an old id of its own
+    a["people"]["bot-t"] = json!({"bot_of": "sam", "was": ["bot-tt"]});
+    a["members"]["house"]["bot-t"] = json!({});
+    let r = rules(&c, &a);
+    let sam = r.resolve("house", "sam", None, false).unwrap();
+    assert_eq!(sam["person_budget"], "30");
+    // theirs, their old id, and every bot of theirs with its old ids
+    assert_eq!(
+        sam["person_was"],
+        json!(["sam", "samuel", "bot-old", "bot-s", "bot-tt", "bot-t"])
+    );
+    // a bot spends from its person's cap, counted over the same ids
+    let bot = r.resolve("house", "bot-s", None, false).unwrap();
+    assert_eq!(bot["person_budget"], "30");
+    assert_eq!(bot["person_was"], sam["person_was"]);
+    // the per-agent budget is untouched next to it
+    assert_eq!(
+        (&sam["budget"], &bot["budget"]),
+        (&json!("20"), &json!("20"))
+    );
+    // asked by the old id, the answer is the same person's
+    let by_old = r.resolve("house", "samuel", None, false).unwrap();
+    assert_eq!(by_old["person_budget"], "30");
+    // the owner's explicit "no limit" is no cap, for the person and for their bots
+    a["people"]["sam"]["budget"] = json!("off");
+    let r = rules(&c, &a);
+    for who in ["sam", "bot-s"] {
+        let out = r.resolve("house", who, None, false).unwrap();
+        assert!(!out.contains_key("person_budget"), "{who}");
+    }
+    // the owner and the owner's bots have none
+    for who in ["kai", "bot-k"] {
+        let out = r.resolve("house", who, None, false).unwrap();
+        assert!(!out.contains_key("person_budget"), "{who}");
+    }
+    // a value that is no number goes through as written: the launch stops anyone but the owner on it
+    a["people"]["sam"]["budget"] = json!("lots");
+    let out = rules(&c, &a).resolve("house", "sam", None, false).unwrap();
+    assert_eq!(out["person_budget"], "lots");
+}
+
+#[test]
 fn the_owners_bots_are_capped_by_nothing_but_the_optional_cap() {
     let t = Tmp::new("resolve-bot-owner");
     let c = ctx(&t);
