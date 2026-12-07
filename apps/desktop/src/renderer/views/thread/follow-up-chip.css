@@ -1,0 +1,60 @@
+.follow-up-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.follow-up-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--kith-line);
+  background: none;
+  color: var(--kith-ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.follow-up-name {
+  font-weight: 600;
+}
+.follow-up-chip.fired,
+.follow-up-chip.expired,
+.follow-up-chip.cancelled {
+  color: var(--kith-ink2);
+}
+.follow-up-chip.cancelled .follow-up-time {
+  text-decoration: line-through;
+}
+.follow-up-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--kith-ink2);
+}
+.follow-up-line:disabled {
+  cursor: default;
+}
+.follow-up-quote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--kith-muted);
+}
+.follow-up-flash {
+  animation: follow-up-flash 1.4s ease-out;
+}
+@keyframes follow-up-flash {
+  0% { background: var(--kith-panel); }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .follow-up-flash { animation: none; }
+}
