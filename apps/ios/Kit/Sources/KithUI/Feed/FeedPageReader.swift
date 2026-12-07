@@ -9,12 +9,59 @@ struct FeedPageRoute: Identifiable, Equatable {
     var id: String { post.id }
 }
 
-/// Reads a page live: the html is downloaded from the computer and rendered in a web view that runs its script and
-/// pinch-zooms like Safari. No steps, no transcript: the page, a way back to its chat, and a reply box.
+/// The Feed's reader: a post's page, with a way back to the post's chat and the post's reply box.
 struct FeedPageReader: View {
     let route: FeedPageRoute
     let feed: FeedStore
     let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+
+    private var post: HostContract.Post { route.post }
+    private var agentBot: Bot? { feed.agentBot(post.agent) }
+    private var agentName: String { agentBot?.name ?? post.agent }
+    private var removed: Bool { feed.isChatRemoved(post) }
+
+    var body: some View {
+        PageReader(
+            source: PageReaderSource(
+                id: route.id, title: post.title, fileName: route.file.name, agentBot: agentBot, agent: post.agent,
+                subtitle: "\(agentName) · page · \(RelativeTime.short(Date(timeIntervalSince1970: Double(post.updatedAt) / 1000)))",
+                load: { await feed.pageBytes(for: post, file: route.file) }),
+            fromChat: removed ? nil : PageFromChat(
+                name: feed.chat(post.source.chat)?.name ?? agentName,
+                open: { onOpenChat(post.source.chat, post.source.entry) }),
+            canAsk: !removed
+        ) { closeBar, _ in
+            FeedReplyBar(post: post, feed: feed, onClose: closeBar)
+        }
+    }
+}
+
+/// What a reader shows and reads: a title, who made the page, its file name (for Share) and how its bytes arrive.
+struct PageReaderSource: Identifiable {
+    let id: String
+    let title: String
+    let fileName: String
+    let agentBot: Bot?
+    let agent: String
+    /// The line under the title, after the agent's face.
+    let subtitle: String
+    let load: @MainActor () async -> Data?
+}
+
+/// "from <chat>" under the page, for a reader opened from the Feed.
+struct PageFromChat {
+    let name: String
+    let open: () -> Void
+}
+
+/// Reads a page live: the html is downloaded from the computer and rendered in a web view that runs its script and
+/// pinch-zooms like Safari. No steps, no transcript: the page, optionally a way back to its chat, and a reply box.
+/// `askBar` is the open reply box; it gets a way to fold itself away and a way to close the reader.
+struct PageReader<AskBar: View>: View {
+    let source: PageReaderSource
+    var fromChat: PageFromChat?
+    var canAsk = true
+    @ViewBuilder let askBar: (_ closeBar: @escaping () -> Void, _ closeReader: @escaping () -> Void) -> AskBar
     @Environment(\.dismiss) private var dismiss
     @State private var phase: Phase = .loading
     @State private var asking = false
@@ -26,19 +73,14 @@ struct FeedPageReader: View {
         case failed
     }
 
-    private var post: HostContract.Post { route.post }
-    private var agentBot: Bot? { feed.agentBot(post.agent) }
-    private var agentName: String { agentBot?.name ?? post.agent }
-    private var removed: Bool { feed.isChatRemoved(post) }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 pageBody
-                if !removed { fromChat }
+                if let fromChat { fromChatRow(fromChat) }
             }
             .background(Palette.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !removed { dock } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if canAsk { dock } }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
@@ -54,16 +96,15 @@ struct FeedPageReader: View {
             }
             .navigationBarTitleDisplayMode(.inline)
         }
-        .task(id: route.id) { await load() }
+        .task(id: source.id) { await load() }
     }
 
     private var titleBlock: some View {
         VStack(spacing: 1) {
-            Text(post.title).font(KithText.topBar.font).fontWeight(.bold).foregroundStyle(Palette.ink).lineLimit(1)
+            Text(source.title).font(KithText.topBar.font).fontWeight(.bold).foregroundStyle(Palette.ink).lineLimit(1)
             HStack(spacing: 4) {
-                FeedFace(bot: agentBot, agent: post.agent, size: 14)
-                Text("\(agentName) · page · \(RelativeTime.short(Date(timeIntervalSince1970: Double(post.updatedAt) / 1000)))")
-                    .font(KithText.label.font).foregroundStyle(Palette.muted).lineLimit(1)
+                FeedFace(bot: source.agentBot, agent: source.agent, size: 14)
+                Text(source.subtitle).font(KithText.label.font).foregroundStyle(Palette.muted).lineLimit(1)
             }
         }
     }
@@ -87,11 +128,11 @@ struct FeedPageReader: View {
         }
     }
 
-    private var fromChat: some View {
-        Button { onOpenChat(post.source.chat, post.source.entry) } label: {
+    private func fromChatRow(_ chat: PageFromChat) -> some View {
+        Button(action: chat.open) {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left")
-                Text("from \(chatName)").lineLimit(1)
+                Text("from \(chat.name)").lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption)
             }
@@ -102,14 +143,12 @@ struct FeedPageReader: View {
         .buttonStyle(.plain)
     }
 
-    private var chatName: String { feed.chat(post.source.chat)?.name ?? agentName }
-
     /// The reply box opens on a tap so the keyboard doesn't cover the page on arrival.
     @ViewBuilder
     private var dock: some View {
         Group {
             if asking {
-                FeedReplyBar(post: post, feed: feed, onClose: { withAnimation(Motion.layout) { asking = false } })
+                askBar({ withAnimation(Motion.layout) { asking = false } }, { dismiss() })
             } else {
                 Button { withAnimation(Motion.layout) { asking = true } } label: {
                     Text("Ask about this page…")
@@ -127,7 +166,7 @@ struct FeedPageReader: View {
 
     @MainActor private func load() async {
         phase = .loading
-        guard let data = await feed.pageBytes(for: post, file: route.file),
+        guard let data = await source.load(),
               let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             phase = .failed
             return
@@ -135,7 +174,7 @@ struct FeedPageReader: View {
         phase = .loaded(html)
         // The share sheet wants a real file; the name keeps its extension.
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let url = folder.appending(path: route.file.name)
+        let url = folder.appending(path: source.fileName)
         if (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
            (try? data.write(to: url)) != nil {
             shareURL = url
