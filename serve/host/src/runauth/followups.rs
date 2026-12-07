@@ -7,14 +7,18 @@
 //!
 //! `{"token", "method": "followUp", "at", "reason", "task", "key"?, "topic"?, "urgent"?, "requestedBy"?, "expires"?,
 //! "untilCard"?}` answers `{"ok": true, "id", "jobId", "at", "ownerRequested", "replaced"}` or `{"ok": false, "reason":
-//! "cap"|"horizon"|"past"|"room"|"not-owner"|"schedules-off"|"bad", "detail"}`. `at` and `expires` are ms since the epoch or
+//! "cap"|"horizon"|"past"|"room"|"not-owner"|"schedules-off"|"bad-input", "detail"}`. `at` and `expires` are ms since the epoch or
 //! an RFC 3339 time. `requestedBy: "self"` can only keep the plain rules; it never raises them.
 
-use super::{MAX_ARG_LEN, Response, RunIdentity, TokenScope};
+use super::{Response, RunIdentity, TokenScope};
 use crate::followups::{self, CoreJobs, Request, Who};
 use crate::hub::Hub;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// The longest text of a request, in bytes. Longer than the other methods' limit: the task and reason are capped in characters
+/// (2000, 200) by the judge, and a CJK task of 2000 characters is 6000 bytes.
+const TEXT_MAX: usize = 16 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Call {
@@ -49,14 +53,19 @@ fn time(v: &Value) -> Option<i64> {
 
 /// Checks a follow-up request line. Every refusal here reads as "not authorized" or "bad request", like the other methods'.
 pub fn parse(method: &str, req: &Value, identity: &RunIdentity) -> Result<Call, Response> {
-    if identity.scope != TokenScope::OwnerAsk || identity.room.is_some() {
-        return Err(Response::refused("not authorized"));
+    // One refusal shape for the tool, as the create's own: `{ok: false, reason, detail}`.
+    let refuse = |reason: &str, detail: &str| Response::Line(json!({"ok": false, "reason": reason, "detail": detail}));
+    if identity.scope != TokenScope::OwnerAsk {
+        return Err(refuse("not-owner", "only the owner's own agent can set a follow-up"));
     }
-    let bad = || Response::refused("bad request");
+    if identity.room.is_some() {
+        return Err(refuse("room", "a follow-up can't be set from a group room"));
+    }
+    let bad = || refuse("bad-input", "the request is missing something or has the wrong type");
     let text = |k: &str| -> Result<Option<String>, Response> {
         match &req[k] {
             Value::Null => Ok(None),
-            Value::String(s) if s.len() <= MAX_ARG_LEN => Ok(Some(s.clone())),
+            Value::String(s) if s.len() <= TEXT_MAX => Ok(Some(s.clone())),
             _ => Err(bad()),
         }
     };
@@ -125,7 +134,7 @@ pub async fn answer(hub: &Arc<Hub>, identity: &RunIdentity, call: Call) -> Value
         }
     })
     .await;
-    done.unwrap_or_else(|_| json!({"ok": false, "reason": "bad", "detail": "the follow-up call failed"}))
+    done.unwrap_or_else(|_| json!({"ok": false, "reason": "bad-input", "detail": "the follow-up call failed"}))
 }
 
 fn followups_now() -> i64 {

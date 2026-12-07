@@ -190,6 +190,13 @@ impl Store {
         Ok(())
     }
 
+    /// The owner removed the job: its mark goes with it.
+    pub fn routine_mark_delete(&self, agent: &str, job_id: &str) -> Result<()> {
+        let c = self.db.locked();
+        c.execute("DELETE FROM owner_routine_marks WHERE agent = ?1 AND job_id = ?2", params![agent, job_id])?;
+        Ok(())
+    }
+
     pub fn routine_mark_get(&self, agent: &str, job_id: &str) -> Option<String> {
         let c = self.db.locked();
         super::logged(

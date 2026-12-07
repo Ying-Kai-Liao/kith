@@ -9,7 +9,7 @@
 use super::caps::EXCERPT_MAX;
 use super::create::{Refused, Who};
 use super::jobs::Jobs;
-use crate::store::{Store, is_person_message};
+use crate::store::{EntryKind, Store, is_person_message};
 
 pub struct Origin {
     /// `owner_app`, `terminal`, `routine` or `agent`.
@@ -76,16 +76,24 @@ fn app_chat(store: &Store, chat: &str, thread: Option<&str>) -> Result<Origin, R
     Ok(o)
 }
 
-/// The newest message in the lane that the owner wrote: a user line with no bot sender, no invited person, not host-written.
+/// How long after the owner's line a turn may still be answering it. A card resume or a wake shares the chat's session and
+/// can run hours later; the turn is only the owner's ask when it follows the line closely.
+const ANSWER_WINDOW_MS: i64 = 30 * 60_000;
+
+/// The owner's line this turn answers, or none when the session cannot tell. The lane's newest user line must be the owner's
+/// own (not host-written, not a person's or a bot's), recent, and no agent line from an earlier turn may sit after it: the
+/// turn answering it speaks under the line's own turn number, a wake or a resume after a reply does not.
 fn owner_message(store: &Store, chat: &str, thread: Option<&str>) -> Option<crate::store::Entry> {
     let entries = match thread {
         Some(root) => store.thread(chat, root, 60).ok()?,
         None => store.history(chat, i64::MAX, 60).ok()?,
     };
-    entries
-        .into_iter()
-        .rev()
-        .find(|e| is_person_message(e) && e.data["person"].is_null() && e.data["from"].as_str() != Some("host"))
+    let at = entries.iter().rposition(|e| e.kind == EntryKind::User.as_str())?;
+    let line = &entries[at];
+    let owner = is_person_message(line) && line.data["person"].is_null() && line.data["from"].as_str() != Some("host");
+    let answered = entries[at + 1..].iter().any(|e| e.kind == EntryKind::Agent.as_str() && e.turn != line.turn);
+    let fresh = crate::store::now_ms() - line.created_at <= ANSWER_WINDOW_MS;
+    (owner && !answered && fresh).then(|| line.clone())
 }
 
 /// `schedule:<agent>:<job>:<engine>`: a run of a job. The owner asked only when the owner made the job and its task is the

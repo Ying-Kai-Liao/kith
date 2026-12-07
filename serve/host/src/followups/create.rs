@@ -82,14 +82,14 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
     }
     let (reason, task) = (req.reason.trim(), req.task.trim());
     if reason.is_empty() || reason.chars().count() > caps::REASON_MAX {
-        return Err(Refused::new("bad", format!("the reason is 1 to {} characters", caps::REASON_MAX)));
+        return Err(Refused::new("bad-input", format!("the reason is 1 to {} characters", caps::REASON_MAX)));
     }
     if task.is_empty() || task.chars().count() > caps::TASK_MAX {
-        return Err(Refused::new("bad", format!("the task is 1 to {} characters", caps::TASK_MAX)));
+        return Err(Refused::new("bad-input", format!("the task is 1 to {} characters", caps::TASK_MAX)));
     }
     let key = match req.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         Some(k) if k.len() <= 128 => k.to_owned(),
-        Some(_) => return Err(Refused::new("bad", "the key is at most 128 characters")),
+        Some(_) => return Err(Refused::new("bad-input", "the key is at most 128 characters")),
         None => task_hash(&format!("{reason}\0{task}"))[..16].to_owned(),
     };
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -100,7 +100,8 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
         .fu_pending(who.agent)
         .map_err(|e| db(&e))?
         .iter()
-        .filter(|r| Some(&r.id) != old.as_ref().map(|o| &o.id))
+        // The two classes have caps of their own (design 3): what the agent set does not use up what the owner asked for.
+        .filter(|r| r.owner_requested == owner_requested && Some(&r.id) != old.as_ref().map(|o| &o.id))
         .count();
     let today = store.fu_agent_made_since(who.agent, now - 24 * 3_600_000).map_err(|e| db(&e))?;
     match caps::judge(owner_requested, req.at, now, i64::try_from(pending).unwrap_or(i64::MAX), today) {
@@ -166,7 +167,7 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
 
 fn db(e: &anyhow::Error) -> Refused {
     tracing::warn!(error = format!("{e:#}"), "follow-ups: database");
-    Refused::new("bad", "the follow-up store is unavailable right now")
+    Refused::new("bad-input", "the follow-up store is unavailable right now")
 }
 
 /// The agent's pending follow-ups, as the tool shows them.
@@ -191,7 +192,7 @@ pub fn cancel_by_agent(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, id: &str, 
         .fu_get(id)
         .or_else(|| store.fu_set_for_key(who.agent, id).ok().flatten())
         .filter(|r| r.agent == who.agent && r.state != "ended")
-        .ok_or_else(|| Refused::new("bad", "no pending follow-up of this agent has that id"))?;
+        .ok_or_else(|| Refused::new("bad-input", "no pending follow-up of this agent has that id"))?;
     end_row(store, jobs, &row, "cancelled", &format!("cancelled by {}", who.agent), now)
         .map_err(|why| Refused::new("schedules-off", format!("the job couldn't be removed: {why}")))
 }

@@ -306,6 +306,8 @@ fn a_cancel_by_the_owner_ends_the_row_and_a_crash_before_it_is_repaired_by_the_s
     let row = s.fu_get(&made.id).unwrap();
     assert_eq!((row.ended_kind.as_deref(), row.ended_why.as_deref()), (Some("cancelled"), Some("cancelled by Kai")));
     let other = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k2"), NOW).unwrap();
+    // Another job keeps the list non-empty: an empty list is read as unreadable, not as everything gone.
+    c.put("personal", &json!({"id": "plain", "task": "t", "trigger": {"type": "once", "at": 1}})).unwrap();
     c.drop_job("personal", &other.job_id).unwrap();
     sweep_once(&s, &c, NOW + MIN);
     assert_eq!(s.fu_get(&other.id).unwrap().state, "ended");
@@ -368,4 +370,61 @@ fn the_cancel_of_another_agents_follow_up_is_refused() {
     assert_eq!(s.fu_get(&made.id).unwrap().state, "set");
     assert!(cancel_by_agent(&s, &c, &who(AGENT_RUN), "k", NOW).is_ok(), "by key too");
     assert_eq!(c.ids("personal").len(), 0);
+}
+
+#[test]
+fn an_empty_job_list_is_not_read_as_every_job_gone() {
+    let (s, c) = (store(), Fake::new());
+    let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
+    c.drop_job("personal", &made.job_id).unwrap();
+    sweep_once(&s, &c, NOW + MIN);
+    assert_eq!(s.fu_get(&made.id).unwrap().state, "set", "left for a pass that can read the file");
+}
+
+#[test]
+fn a_job_the_core_ran_ends_as_fired_and_one_it_did_not_as_missed() {
+    let (s, c) = (store(), Fake::new());
+    let ran = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "ran"), NOW).unwrap();
+    let missed = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "missed"), NOW).unwrap();
+    c.edit("personal", &ran.job_id, "last", &json!({"at": "slot", "running": false}));
+    // Not before a few minutes past its time: the launch's own check comes first.
+    sweep_once(&s, &c, NOW + HOUR + MIN);
+    assert_eq!(s.fu_get(&ran.id).unwrap().state, "set");
+    sweep_once(&s, &c, NOW + HOUR + 6 * MIN);
+    let row = s.fu_get(&ran.id).unwrap();
+    assert_eq!((row.ended_kind.as_deref(), row.ended_why.as_deref()), (Some("fired"), Some("fired")));
+    assert_eq!(s.fu_get(&missed.id).unwrap().state, "set", "no run: still waiting out its grace");
+    sweep_once(&s, &c, NOW + 4 * HOUR);
+    assert_eq!(s.fu_get(&missed.id).unwrap().ended_why.as_deref(), Some("missed: its time passed"));
+}
+
+#[test]
+fn a_wake_after_the_owner_line_and_a_reply_is_the_agents_own() {
+    let (s, c) = (store(), Fake::new());
+    let main = Lane::main("b");
+    s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me later"})).unwrap();
+    s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "will do"})).unwrap();
+    // The turn that answers the line speaks under its turn number: the owner's.
+    assert!(create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
+    // A wake hours later: it spoke already in a later turn, or the host wrote the line it runs on. Not the owner's ask.
+    s.insert_entry(&main, EntryKind::Agent, 2, &json!({"text": "waking"})).unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
+    let (s, c) = (store(), Fake::new());
+    s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me later"})).unwrap();
+    s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "will do"})).unwrap();
+    s.insert_entry(&main, EntryKind::User, 2, &json!({"text": "[kith wake r1] time", "from": "host"})).unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "c"), NOW).unwrap().owner_requested);
+}
+
+#[test]
+fn the_two_classes_have_pending_caps_of_their_own() {
+    let (s, c) = (store(), Fake::new());
+    for i in 0..10 {
+        create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
+    }
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k10"), NOW).unwrap_err().reason, "cap");
+    // What the agent set does not use up what the owner asked for.
+    let mut term = who(AGENT_RUN);
+    term.interactive = true;
+    assert!(create(&s, &c, &term, &req(NOW + HOUR, "asked"), NOW).unwrap().owner_requested);
 }

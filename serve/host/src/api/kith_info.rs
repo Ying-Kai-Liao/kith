@@ -104,8 +104,15 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
             let got = hq::schedule(&name, id, op).await?;
             // A removed follow-up ends its host row too, as the owner's doing (the job was dropped first).
             if op == "rm" {
-                crate::followups::cancelled_by_owner(&hub.store, &name, id, now_ms_i64());
+                // The sweep holds the follow-ups lock across calls to the core: take it off the async workers.
+                let (hub, agent, job) = (hub.clone(), name.clone(), id.to_owned());
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::followups::cancelled_by_owner(&hub.store, &agent, &job, now_ms_i64());
+                    let _ = hub.store.routine_mark_delete(&agent, &job);
+                })
+                .await;
             }
+            let got = annotated(hub, &name, got);
             match got.info {
                 Ok(info) => json!({"info": info, "fetchedAt": got.fetched_at}),
                 Err(e) => json!({"info": null, "error": e, "fetchedAt": got.fetched_at}),
@@ -147,6 +154,14 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
         }
         _ => return Ok(ControlFlow::Continue(b)),
     }))
+}
+
+/// `got` with the host's follow-ups joined to its `info` (what `kithInfo` shows), for the answers that read the info back.
+pub(super) fn annotated(hub: &Hub, agent: &str, mut got: hq::InfoRun) -> hq::InfoRun {
+    if let Ok(info) = &mut got.info {
+        crate::followups::annotate(&hub.store, agent, info, now_ms_i64());
+    }
+    got
 }
 
 pub(super) enum Agent {

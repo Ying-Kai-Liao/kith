@@ -16,6 +16,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(10 * 60);
+/// How long after its time a follow-up's finished run counts as it having fired.
+const FIRED_AFTER_MS: i64 = 5 * 60_000;
+
+/// Whether the core ran the job and the run is over (`schedule.jobs` shows the job's last run).
+fn ran(def: &serde_json::Value) -> bool {
+    def["last"].is_object() && def["last"]["running"] != true
+}
+
 /// How far back ended rows are looked at for a job they left behind.
 const LEFTOVER_DAYS: i64 = 3;
 
@@ -136,9 +144,20 @@ pub fn sweep_once(store: &Store, jobs: &dyn Jobs, now: i64) -> usize {
             done += 1;
             continue;
         }
+        // An empty list for an agent that has live rows reads as a jobs file that could not be read, not as every job gone:
+        // wait for the next pass.
+        if defs.is_empty() {
+            continue;
+        }
         let ended = match def {
             None => store.fu_end(&row.id, "expired", "its job is gone", now).is_ok(),
             Some(d) if !matches(row, d) => store.fu_end(&row.id, "expired", "its job was edited", now).is_ok(),
+            // The core ran the job (its last run is there and over): fired, whether or not the launch marked it. Given a few
+            // minutes past the time, so the launch's own check, which follows the core's claim, is never ended under.
+            Some(d) if ran(d) && now >= row.at_ms + FIRED_AFTER_MS => {
+                // The job stays an hour more (its run may still be using its conversation); the ended-row pass below drops it.
+                store.fu_end(&row.id, "fired", "fired", now).is_ok()
+            }
             Some(_) => match gone(store, row, now) {
                 Some((kind, why)) => end_row(store, jobs, row, kind, why, now).is_ok(),
                 None => false,

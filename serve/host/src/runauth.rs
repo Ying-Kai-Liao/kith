@@ -1781,7 +1781,16 @@ mod tests {
             assert!(authorize(&t, l.to_string().as_bytes(), peer(5)).is_ok(), "{method}");
         }
         let bad = json!({"token": token, "method": "followUp", "at": "soon", "reason": "r", "task": "t"});
-        assert_eq!(authorize(&t, bad.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        let shape = || match authorize(&t, bad.to_string().as_bytes(), peer(5)) {
+            Err(Response::Line(v)) => {
+                (v["ok"].clone(), v["reason"].as_str().map(str::to_owned), v["detail"].is_string())
+            }
+            other => panic!("not a refusal line: {other:?}"),
+        };
+        assert_eq!(shape(), (json!(false), Some("bad-input".into()), true));
+        // A CJK task of 2000 characters is 6000 bytes: the character cap decides, not the byte limit of the other methods.
+        let cjk = json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "字".repeat(2000)});
+        assert!(authorize(&t, cjk.to_string().as_bytes(), peer(5)).is_ok());
         // A guest's token (an invited person's or a bot guest's), a room person's and a room-named owner token: refused.
         let mut room_owner = ask_identity("echo", "s2", None);
         room_owner.room = Some("grp1".into());
@@ -1792,14 +1801,17 @@ mod tests {
             RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
                 .unwrap();
         room.bind_local(7);
-        for (tok, pid) in [(g.token.as_str(), 6), (room.token.as_str(), 7), (room_owner.as_str(), 8)] {
+        for (tok, pid, why) in [
+            (g.token.as_str(), 6, "not-owner"),
+            (room.token.as_str(), 7, "not-owner"),
+            (room_owner.as_str(), 8, "room"),
+        ] {
             for method in ["followUp", "followUps", "followUpCancel"] {
                 let l = json!({"token": tok, "method": method, "at": 1_900_000_000_000_i64, "reason": "r", "task": "t", "id": "x"});
-                assert_eq!(
-                    authorize(&t, l.to_string().as_bytes(), peer(pid)),
-                    Err(Response::refused("not authorized")),
-                    "{method}"
-                );
+                let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
+                    panic!("{method} was not refused as a line")
+                };
+                assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some(why)), "{method}");
             }
         }
     }
