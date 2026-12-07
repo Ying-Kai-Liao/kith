@@ -115,6 +115,10 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     if let (Some(_), Some(copy)) = (&put, snapshot.as_mut()) {
         copy.commit();
     }
+    // An owner run's post points at its turn's reply, which does not exist yet: the turn's end fills it in.
+    if let (Some(p), false, None) = (&put, room_run, &w.source.entry) {
+        hub.post_fills.add(&p.source_chat, p.source_thread.as_deref(), &p.id, now_ms());
+    }
     Ok(match put {
         Some(p) => format!("Posted to the Feed: {} ({})", p.title, p.id),
         None => "Already on the Feed: nothing changed.".to_owned(),

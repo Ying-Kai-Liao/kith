@@ -151,3 +151,68 @@ async fn a_file_is_copied_into_the_chats_files_and_html_is_a_page() {
     assert_eq!(f.post("acp:mine:", json!({"kind": "file", "title": "t", "file": "report.html"})).await["ok"], false);
     assert_eq!(f.post("acp:mine:", args(&f.dir.join("missing.pdf"))).await["ok"], false);
 }
+
+fn reply(f: &Fixture, lane: &crate::store::Lane) -> String {
+    f.hub.add_entry(lane, crate::store::EntryKind::Agent, 1, &json!({"text": "done", "final": true})).unwrap().id
+}
+
+#[tokio::test]
+async fn a_run_post_points_at_the_turns_reply_once_it_exists_and_the_event_says_so() {
+    let f = Fixture::new();
+    let lane = crate::store::Lane::in_thread("mine", "thr1");
+    let mut events = f.hub.events.subscribe();
+    let start = now_ms();
+    assert_eq!(f.post("acp:mine:thr1", card("Done")).await["ok"], true);
+    assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry, None, "no reply yet");
+    let entry = reply(&f, &lane);
+    crate::feed::point_at_reply(&f.hub, "mine", Some("thr1"), start, Some(&entry));
+    let p = &f.hub.store.posts_page(None, 1).unwrap()[0];
+    assert_eq!(p.source_entry.as_deref(), Some(entry.as_str()));
+    let mut last = None;
+    while let Ok(e) = events.try_recv() {
+        if e["type"] == "post" {
+            last = Some(e);
+        }
+    }
+    let last = last.expect("a post event");
+    assert_eq!(last["post"]["source"]["entry"], entry.as_str());
+    assert_eq!(last["rev"], p.rev);
+}
+
+#[tokio::test]
+async fn a_post_folded_in_place_by_a_later_run_points_at_the_newest_message() {
+    let f = Fixture::new();
+    let lane = crate::store::Lane::main("mine");
+    let mut args = card("Status");
+    args["fold"] = "status".into();
+    f.post("run", args.clone()).await;
+    let first = reply(&f, &lane);
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&first));
+    args["title"] = "Status 2".into();
+    f.post("run", args).await;
+    let posts = f.hub.store.posts_page(None, 10).unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].source_entry, None, "the rewrite has no message yet, never the old run's");
+    let second = reply(&f, &lane);
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&second));
+    assert_eq!(f.hub.store.posts_page(None, 10).unwrap()[0].source_entry.as_deref(), Some(second.as_str()));
+}
+
+#[tokio::test]
+async fn no_message_a_foreign_message_or_an_old_post_leaves_the_entry_alone() {
+    let f = Fixture::new();
+    f.post("run", card("A")).await;
+    let other = reply(&f, &crate::store::Lane::main("others"));
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&other));
+    assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry, None, "another chat's message is no target");
+    // The turn ended without a message: the waiting post is let go, so a later turn's reply is not taken for its own.
+    f.post("run", card("B")).await;
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, None);
+    let later = reply(&f, &crate::store::Lane::main("mine"));
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&later));
+    assert!(f.hub.store.posts_page(None, 10).unwrap().iter().all(|p| p.source_entry.is_none()));
+    // A post made before the turn began is not that turn's.
+    f.post("run", card("C")).await;
+    crate::feed::point_at_reply(&f.hub, "mine", None, now_ms() + 10_000, Some(&later));
+    assert!(f.hub.store.posts_page(None, 10).unwrap().iter().all(|p| p.source_entry.is_none()));
+}
