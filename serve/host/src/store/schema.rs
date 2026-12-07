@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 28;
+const SCHEMA: i64 = 29;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -102,12 +102,31 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_25(c)?;
     migrate_26(c)?;
     migrate_27(c)?;
-    migrate_28(c, version)
+    migrate_28(c, version)?;
+    migrate_29(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 29: people share (design 2026-12-06-people-share 5.2). A person made for one account (`for_user`, with the base of
+/// that account's contact when the person was made), and an invite bound to one account (`for_user`, `made_base`).
+/// `token` is kept for a bound invite only (the card carries it), and cleared when the invite is used, revoked or
+/// expired; it is never logged. Rows from before are NULL: unbound, as they always were, so there is nothing to backfill.
+fn migrate_29(c: &Connection) -> Result<()> {
+    add_column(c, "people", "for_user", "TEXT")?;
+    add_column(c, "people", "contact_base", "INTEGER")?;
+    for table in ["invites", "suspended_invites"] {
+        add_column(c, table, "for_user", "TEXT")?;
+        add_column(c, table, "made_base", "INTEGER")?;
+        add_column(c, table, "token", "TEXT")?;
+    }
+    // Who ended a contact (`owner`, `other`, `system`): an undo is the owner's only for what the owner ended.
+    add_column(c, "pc_contacts", "ender", "TEXT")?;
+    c.execute_batch("INSERT INTO kv(k, v) VALUES('schema', '29') ON CONFLICT(k) DO UPDATE SET v = '29';")?;
+    Ok(())
+}
 
 /// 28: when a membership was first seated (guest onboarding D2-lite): the account showed the invite's token on a device.
 fn migrate_28(c: &Connection, version: i64) -> Result<()> {
@@ -665,7 +684,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -686,7 +705,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -709,7 +728,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -729,7 +748,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -758,13 +777,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -799,7 +818,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
@@ -820,7 +839,7 @@ mod tests {
             c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         drop(s);
         let c = Connection::open(&db).unwrap();
         let tables: i64 = c
@@ -863,7 +882,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
         assert!(s.membership_seated("ben", "i3"), "a member with no device is still a member");
         drop(s);
@@ -876,7 +895,7 @@ mod tests {
         // The step run again (the version set back) keeps what it set: seated_at is the join day, not now.
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("28"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("29"));
         assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
         assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
     }

@@ -24,8 +24,8 @@ use std::sync::Arc;
 
 use kith_kernel::GUESTS_NOT_ON_WINDOWS;
 
-/// An invite's link stays good this long.
-const INVITE_MS: i64 = 24 * 60 * 60 * 1000;
+/// An invite's link stays good this long (the cloud allows 7 days for an unbound one; people share 6.2).
+const INVITE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Dollars a month an invited person's runs of one agent may cost, until the owner changes it.
 const BUDGET: &str = "20";
 
@@ -68,6 +68,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let mode = if b["mode"] == "remove" { PersonRevokeMode::Remove } else { PersonRevokeMode::Pause };
             revoke_person(hub, str_arg(&b, "personId")?, true, mode).await?
         }
+        // The owner lifting their own row on a contact that has no person here (a fresh start forgot them): by account.
+        "unrevokePerson" if b["personId"].is_null() && b["userId"].is_string() => {
+            super::share::lift_row(hub, str_arg(&b, "userId")?).await?
+        }
+        "shareAgent" => super::share::share_agent(hub, &b).await?,
         "unrevokePerson" => revoke_person(hub, str_arg(&b, "personId")?, false, PersonRevokeMode::Pause).await?,
         "accessLedger" => json!({"grants": access_ledger(&b).await?}),
         "removeGrant" => remove_grant(str_arg(&b, "kind")?, str_arg(&b, "key")?).await?,
@@ -128,16 +133,16 @@ pub(super) async fn auth_bin() -> Result<std::path::PathBuf> {
     account::bin().await.ok_or_else(|| anyhow!("kith-auth wasn't found on this computer, so people can't be invited."))
 }
 
-async fn person_exists(bin: &Path, id: &str) -> bool {
+pub(super) async fn person_exists(bin: &Path, id: &str) -> bool {
     super::authority::run_auth(bin, &["people", id]).await.is_ok()
 }
 
 /// A removed person's id (or someone's old one): a new person never takes it, so never their memory, files or logins.
-async fn retired(bin: &Path, id: &str) -> bool {
+pub(super) async fn retired(bin: &Path, id: &str) -> bool {
     super::authority::run_auth(bin, &["retired", id]).await.is_ok()
 }
 
-async fn grant(bin: &Path, person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
+pub(super) async fn grant(bin: &Path, person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
     let preset = format!("preset={role}");
     let mut args = vec!["member", agent, person, preset.as_str()];
     // A first grant carries the default budget; a changed role keeps whatever budget the owner set since.
@@ -223,7 +228,12 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let agents = roles_of(&b["agents"])?;
     let rooms = invite_rooms_of(hub, &b["rooms"])?;
     // Refused before anything is made, so junk leaves nothing to undo.
-    let address = invite_address::parse(b["address"].as_str())?;
+    // People share: "Someone new" carries no address, and a link is the one way in. An address a caller still sends is
+    // dropped (the D1 code that kept it goes with package I), so it can't bind an invite to anyone.
+    if b["address"].as_str().is_some_and(|a| !a.trim().is_empty()) {
+        tracing::info!("createInvite: an address was sent and is ignored");
+    }
+    let address: Option<invite_address::Address> = None;
     // Refused here, before anything is made; `make_invite` reads it again from `b`.
     invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
@@ -284,7 +294,17 @@ async fn make_invite(
             hub.store.put_person(&id, name)?;
             id
         }
-        _ => bail!("Give the person's `name`, or the `personId` of someone kith already knows."),
+        // No name (Someone new): the person is `guest-<6 hex>`, named from the membership's `name` when it lands.
+        _ => {
+            let mut id = format!("guest-{}", hex(&crypto::random::<3>()));
+            while retired(bin, &id).await || person_exists(bin, &id).await {
+                id = format!("guest-{}", hex(&crypto::random::<3>()));
+            }
+            super::authority::run_auth(bin, &["person", &id]).await?;
+            undo.person = Some(id.clone());
+            hub.store.put_person(&id, &id)?;
+            id
+        }
     };
     // A room part joins only through this invite's own proof, and an account that already joined here is not accepted
     // again (`members::apply`), so rooms on such an invite would never join.
@@ -511,7 +531,9 @@ async fn people(hub: &Arc<Hub>) -> Result<Value> {
                 "personId": a.id, "name": name,
                 "agents": roles("own"), "everyoneAgents": roles("everyone"),
                 "projects": host.map(|p| p.projects.clone()).unwrap_or_default(),
-                "joined": joined.is_some(), "userId": joined.map(|m| m.user_id.clone()),
+                // A pending person (shared with a contact who hasn't opened it yet) names the account they are for.
+                "joined": joined.is_some(),
+                "userId": joined.map(|m| m.user_id.clone()).or_else(|| hub.store.person_binding(&a.id).0),
                 "membershipId": joined.map(|m| m.membership_id.clone()),
                 "openInvites": waiting, "devices": devices, "createdAt": host.map(|p| p.created_at),
                 "autoBots": host.is_some_and(|p| p.auto_bots),
@@ -665,6 +687,8 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     }
     if changed_agents {
         enforce_person_access(hub, id, lost_agent).await;
+        // The cards of what was shared hear the change (shareChanged, shareStopped), and an invite nobody can use goes.
+        super::share::after_access_change(hub, id).await;
     }
     for w in &warnings {
         tracing::warn!(person = id, "{w}");
@@ -760,16 +784,23 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
 /// before 4a, with no mode, which the cloud reads as a pause that can't end a contact. So is a person who invited the
 /// owner first: that contact is hers, the owner's Remove must never be sent as an end of it (the cloud would run a remove
 /// of someone else's contact as a pause), and its undo is not the owner's to name an epoch for.
-fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
+pub(super) fn contact_request(hub: &Hub, user_id: &str, revoke: bool, mode: PersonRevokeMode) -> PersonRevoke {
     let plain = PersonRevoke { user_id: user_id.to_owned(), ..Default::default() };
-    let Some(c) = hub.store.contact_of_user(user_id).filter(|c| c.mine) else { return plain };
-    // A pause of a contact this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
-    let remove = if revoke { mode == PersonRevokeMode::Remove || !c.live } else { !c.live };
-    if remove {
-        PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain }
-    } else {
-        PersonRevoke { mode: Some(PersonRevokeMode::Pause), pgen: Some(c.pgen), ..plain }
+    let Some(c) = hub.store.contact_of_user(user_id) else { return plain };
+    let removal = PersonRevoke { mode: Some(PersonRevokeMode::Remove), epoch: Some(c.epoch), ..plain.clone() };
+    // Who ended it, as the cloud said; a legacy contact (no ender) is the owner's when the owner invited it.
+    let ended_by_owner = c.ender.as_deref().map_or(c.mine, |e| e == "owner");
+    if revoke {
+        // Remove ends ANY contact, one the other account made too (people share: either side ends). A pause of a contact
+        // this Mac knows is ended is a remove of that epoch: the cloud answers alreadyEnded, which counts.
+        if mode == PersonRevokeMode::Remove || !c.live {
+            return removal;
+        }
+    } else if !c.live {
+        // An undo is the owner's only for what the owner ended; the other side's end is theirs to undo.
+        return if ended_by_owner { removal } else { plain };
     }
+    if c.mine { PersonRevoke { mode: Some(PersonRevokeMode::Pause), pgen: Some(c.pgen), ..plain } } else { plain }
 }
 
 /// Reads the cloud's answer to [`contact_request`]. A change it refused because the contact moved on (`staleEpoch`,

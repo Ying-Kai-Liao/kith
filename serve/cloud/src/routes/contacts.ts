@@ -56,7 +56,12 @@ export interface ContactRow {
   made_via: string | null;
   /** Who ended it; null while live and after an account deletion. */
   ender_user_id: string | null;
+  /** When base last moved (ms; 0 = before it was recorded). A lift or resume restores no cut stamped before it. */
+  base_at: number;
 }
+
+/** The stamp a lift or resume may restore: a cut from before the current start began is never restored (finding P8). */
+export const restorable = (k: ContactRow | null, stamp: number | undefined): number => (stamp !== undefined && stamp >= (k?.base_at ?? 0) ? stamp : 0);
 
 const other = (k: ContactRow, me: string) => (k.user_lo === me ? k.user_hi : k.user_lo);
 
@@ -771,7 +776,7 @@ export async function resumeContact(c: Ctx, k: ContactRow, pgen: number | null, 
     .first<{ revoked_at: number }>();
   const op = randomId("op_");
   const guard = "EXISTS (SELECT 1 FROM contacts WHERE contact_id = ?1 AND op = ?8)";
-  const P = [k.contact_id, c.now, owner, them, revoked?.revoked_at ?? 0, pgen, actor, op];
+  const P = [k.contact_id, c.now, owner, them, restorable(k, revoked?.revoked_at), pgen, actor, op];
   const run = (sql: string, _n?: number) => c.env.DB.prepare(sql).bind(...P);
   const mine = "(SELECT id FROM computers WHERE owner_user_id = ?3)";
   const [bumped] = await c.env.DB.batch([

@@ -4,11 +4,17 @@ import Foundation
 public enum InviteeCrew {
     /// The owner's display name: the name a group room carries, else the inviter's contact name, else the computer's name.
     public static func owner(roomOwner: String?, inviter: String?, computerName: String) -> String {
+        ownerName(roomOwner: roomOwner, inviter: inviter) ?? computerName
+    }
+
+    /// The owner's name when something carries it; nil otherwise. For text that must not call a person by their
+    /// computer's name ("Studio Mac's keys and browsers").
+    public static func ownerName(roomOwner: String?, inviter: String?) -> String? {
         for candidate in [roomOwner, inviter] {
             let name = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !name.isEmpty { return name }
         }
-        return computerName
+        return nil
     }
 
     /// "Kai's"; a name ending in s takes only the apostrophe ("James'").
