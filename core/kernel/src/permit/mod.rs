@@ -40,6 +40,7 @@ mod host;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.
 pub use host::call_host_ask;
 mod issue;
+pub use issue::revoke_ask_token;
 mod mcp;
 #[cfg(all(test, unix))]
 mod mcp_tests;

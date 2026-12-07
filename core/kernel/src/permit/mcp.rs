@@ -144,6 +144,16 @@ fn door_def() -> Value {
     )
 }
 
+/// The tools this server entry is limited to (`KITH_PERMIT_TOOLS`, comma separated), `None` when it is not limited.
+fn only_tools(env: &Env) -> Option<Vec<&str>> {
+    env.get("KITH_PERMIT_TOOLS").map(|l| {
+        l.split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect()
+    })
+}
+
 fn text(t: &str) -> Value {
     json!({"content": [{"type": "text", "text": t}]})
 }
@@ -187,6 +197,10 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
                 }
                 tools.push(door_def());
             }
+            // an entry that lists its tools (KITH_PERMIT_TOOLS, exec.rs `other_engine`) offers only those
+            if let Some(only) = only_tools(env) {
+                tools.retain(|t| t["name"].as_str().is_some_and(|n| only.contains(&n)));
+            }
             json!({"tools": tools})
         }
         Some("ping") => json!({}),
@@ -207,6 +221,11 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         _ => Value::Object(Map::new()),
     };
     let name = p.get("name").and_then(Value::as_str);
+    if let Some(only) = only_tools(env) {
+        if !name.is_some_and(|n| only.contains(&n)) {
+            return Ok(text("This tool is not offered to this run."));
+        }
+    }
     // every tool but a malformed approve reads its arguments with `.get`
     let args = |f: fn(&Map<String, Value>, &Env, &Path) -> String| -> Result<Value, Crash> {
         match &a {

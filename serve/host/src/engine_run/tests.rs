@@ -114,6 +114,26 @@ fn mcp_files_merge_and_a_later_one_wins() {
 }
 
 #[test]
+fn the_feed_entry_is_read_into_the_servers_and_gone_before_the_engine_starts() {
+    let dir = std::env::temp_dir().join(format!("kith-engine-run-feed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, feed) = (dir.join("1.mcp.json"), dir.join("1.permit.mcp.json"));
+    std::fs::write(&a, r#"{"mcpServers": {"steps": {"command": "s"}}}"#).unwrap();
+    std::fs::write(&feed, r#"{"mcpServers": {"kithpermit": {"command": "k", "env": {"KITH_ASK_TOKEN": "t"}}}}"#).unwrap();
+    let merged = merge_mcp(&format!("{}\n{}", a.display(), feed.display()));
+    let (a_left, feed_left) = (a.exists(), feed.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(merged["kithpermit"]["env"]["KITH_ASK_TOKEN"], "t");
+    assert_eq!(merged["steps"]["command"], "s", "the step broker's entry stays next to it");
+    assert!(a_left, "only the token file is taken");
+    assert!(!feed_left, "the token's file is gone once read");
+    // the ACP list the engine is handed carries the token as the entry's env, which is how the server gets it
+    let list = kith_acp::mcp_servers(&json!({ "mcpServers": merged }));
+    let entry = list.as_array().unwrap().iter().find(|e| e["name"] == "kithpermit").unwrap();
+    assert_eq!(entry["env"], json!([{"name": "KITH_ASK_TOKEN", "value": "t"}]));
+}
+
+#[test]
 fn dirs_are_real_paths_once_each() {
     let dir = std::env::temp_dir().join(format!("kith-engine-run-dirs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -148,3 +148,38 @@ fn the_verb_posts_and_prints_the_answer_or_its_json() {
     assert_eq!(none.code, 1);
     assert!(none.stdout.starts_with("No Feed for this run"));
 }
+
+fn names(out: &str) -> Vec<String> {
+    let r: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    r["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_entry_limited_to_feed_post_lists_it_alone_and_refuses_any_other_call() {
+    let root = world("limited");
+    let sock = root.join("ask.sock");
+    let mut env = owner(&sock);
+    env.set("KITH_PERMIT_TOOLS", "feed_post");
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let out = run(&env, &root, &[], &mut format!("{list}\n").as_bytes());
+    assert_eq!(names(&out.stdout), ["feed_post"]);
+    // unlimited, the same token lists the rest
+    let out = run(
+        &owner(&sock),
+        &root,
+        &[],
+        &mut format!("{list}\n").as_bytes(),
+    );
+    assert!(names(&out.stdout).len() > 1);
+    // a call of another tool never reaches the host (no listener: it would fail)
+    let other = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "report_bug", "arguments": {"title": "x"}}})
+    .to_string();
+    let out = run(&env, &root, &[], &mut format!("{other}\n").as_bytes());
+    assert_eq!(said(&out.stdout), "This tool is not offered to this run.");
+}
