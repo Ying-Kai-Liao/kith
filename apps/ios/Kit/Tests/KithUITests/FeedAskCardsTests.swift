@@ -153,6 +153,6 @@ private func computer(_ id: String = "mac", bots: [Bot] = [], asks: [Entry]) -> 
     #expect(escape.heading == "Runs on Studio Mac")
     // An older host sends no barTitle: today's card.
     let older = try model(barTitle: nil)
-    #expect(older.question == "Wants to use a tool")
+    #expect(older.question == "Wants to run a command")
     #expect(!older.detailIsProse)
 }
