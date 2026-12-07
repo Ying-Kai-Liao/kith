@@ -147,7 +147,7 @@ private let ben = AddPeopleModel.Person(userId: "user_ben", name: "Ben")
 
 private func freshSuite() -> String { "AddPeopleTests.\(UUID().uuidString)" }
 
-private func cachedModel(_ cloud: FakePeopleCloud, _ store: SharedStore.Context) -> AddPeopleModel {
+@MainActor private func cachedModel(_ cloud: FakePeopleCloud, _ store: SharedStore.Context) -> AddPeopleModel {
     AddPeopleModel(cloud: cloud, myUserId: "user_kai", myName: "Kai", chats: nil, store: store) { _ in }
 }
 

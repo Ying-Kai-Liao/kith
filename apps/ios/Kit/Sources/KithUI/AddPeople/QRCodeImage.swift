@@ -19,8 +19,8 @@ public struct QRCodeImage: View {
     }
 
     // One context and a cache by text: `body` runs on every redraw and a CIContext is costly to make.
-    private static let context = CIContext()
-    private static let cache = NSCache<NSString, UIImage>()
+    nonisolated(unsafe) private static let context = CIContext()
+    nonisolated(unsafe) private static let cache = NSCache<NSString, UIImage>()
 
     static func render(_ text: String) -> UIImage? {
         if let hit = cache.object(forKey: text as NSString) { return hit }
