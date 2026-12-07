@@ -629,7 +629,7 @@ Old cards map onto blocks: Info → `facts`, News → `rows`, Numbers → `metri
   apart, ranked by the host. The Work list shows the same asks as Your turn rows, never as cards.
 - **Later** (drawn on the board, not built): chat and room (text + up to 3 blocks, at most one `choice` or `form`,
   last; blocks sit under the bubble at the column's width, 9 apart) and Feed (one attachment: `image`, `metric`,
-  `chart`, `rows` with 3 shown, `choice` or `link`; never `form`, `facts` or `progress`, so Feed stays posts).
+  `chart`, `rows` with 3 shown, `choice` or `link`; never `form`, `facts` or `progress`, so Feed stays posts). Feed topic posts may carry a small block stack (one-attachment rule bent for topic posts only): see docs/plans/proactive-feed.md.
 
 ### States
 - **Loading:** a skeleton shaped like the block (Page style, Loading), only while the host fetches a file or a
