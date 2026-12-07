@@ -459,6 +459,9 @@ final class AppStore {
         let storage = SharedStore.Context(accountID: userID)
         guard storage.id != contextID else { return }
         accounts.retire()
+        // One account's You numbers must never show under another's.
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
         SharedStore.activeAccountID = userID
@@ -490,6 +493,7 @@ final class AppStore {
         switchAccount(to: account.userID)
         SharedStore.Context(accountID: userID).erase()
         PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
+        ChatDonation.forgetAll()
     }
 
     /// Settings → Start over: signs out of every account and forgets every computer, key and cache
@@ -498,8 +502,11 @@ final class AppStore {
         let userIDs = account.accounts.map(\.id)
         await account.signOutAll()
         accounts.retire()
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
+        ChatDonation.forgetAll()
         for id in userIDs {
             SharedStore.Context(accountID: id).erase()
             PersonChatFile.erase(contextID: SharedStore.Context(accountID: id).id)

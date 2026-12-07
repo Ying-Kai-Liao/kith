@@ -2,7 +2,7 @@
 
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { DECRYPT_SRC, GET_KITH_URL, INVITE_SCRIPT } from "../src/routes/pages";
+import { DECRYPT_SRC, GET_KITH_URL, INVITE_SCRIPT, LIFE_SRC } from "../src/routes/pages";
 import { env, ORIGIN } from "./helpers";
 
 const get = (path: string) => SELF.fetch(`${ORIGIN}${path}`);
@@ -83,6 +83,26 @@ describe("GET /i/:cid/:iid", () => {
     expect(call).toContain('credentials:"omit"');
     // The token only goes to the local key derivation.
     expect(INVITE_SCRIPT).toContain("decrypt(t,d.c,d.i,a.preview)");
+  });
+
+  it("states the invite's real lifetime from its own expiresAt, and none without one", () => {
+    const life = new Function(`${LIFE_SRC}; return life;`)() as (x: unknown, now: number) => string;
+    const now = 1_800_000_000_000;
+    const H = 3_600_000;
+    expect(life(now + 7 * 24 * H, now)).toBe("The link works once, for 7 days, and for one person. Keep it to yourself until you have used it.");
+    expect(life(now + 30 * 24 * H, now)).toContain("for 30 days,");
+    expect(life(now + 47 * H, now)).toContain("for 47 hours,");
+    expect(life(now + 20 * 60_000, now)).toContain("for 1 hour,");
+    for (const x of [0, undefined, null, "9", NaN, now - H]) {
+      expect(life(x, now)).toBe("The link works once and for one person. Keep it to yourself until you have used it.");
+    }
+    expect(INVITE_SCRIPT).toContain("life(v.expiresAt,Date.now())");
+  });
+
+  it("names no duration in the static page", async () => {
+    const html = await (await get("/i/cmp_abc-1/inv_XYZ_2")).text();
+    expect(html).toContain("The link works once and for one person.");
+    expect(html).not.toMatch(/\d+ (hours?|days?)/);
   });
 
   it("puts the owner's words on the page as text, never as markup", () => {

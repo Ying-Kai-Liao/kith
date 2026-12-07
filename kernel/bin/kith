@@ -254,6 +254,11 @@ case $1 in
                       . "$KITH/lib/kith-core.sh"
                       kith_core_exec page --kernel "$KITH" "${@:---help}" || true
                       echo "kith page: this Mac has no kith program that lists the pages module (update kith)" >&2; exit 1 ;;
+  self)               shift
+                      # An agent changes its own package (no Python twin): only a program that lists the `self-edit` module answers.
+                      . "$KITH/lib/kith-core.sh"
+                      kith_core_exec self --kernel "$KITH" "${@:---help}" || true
+                      echo "kith self: this Mac has no kith program that lists the self-edit module (update kith)" >&2; exit 1 ;;
   remote)             shift; exec "$KITH/bin/kith-remote" "${@:---help}" ;;
   recall)             shift; exec "$KITH/bin/kith-recall" "${@:---help}" ;;
   summarise|forget)   exec "$KITH/bin/kith-recall" "$@" ;;
