@@ -1227,6 +1227,7 @@ async fn an_old_person_with_no_limit_gets_the_default_when_given_another_agent()
     let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
     assert_eq!(cap["cap"].as_f64(), Some(20.0));
     assert!(r.allowed("sam", "money"));
+}
 
 /// The failing-step card (steps.rs) sits in the owner's chat: an invitee granted the agent gets neither the entry nor a way
 /// to answer it, and the owner's "Got it" closes it.
