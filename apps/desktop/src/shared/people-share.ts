@@ -135,9 +135,9 @@ export function believed(event: ShareSystemEvent, sender: Sealer, card: CardFact
 
 export const levelName = (level: ShareLevel) => (level === 'work' ? 'Can work' : 'Can ask')
 /** The owner's side: what the level lets <name> do. */
-export const levelMeaning = (level: ShareLevel, name: string) => (level === 'work' ? `Does the work ${name} asks for, on your Mac.` : 'Answers. Asks you before changing anything.')
+export const levelMeaning = (level: ShareLevel, name: string) => (level === 'work' ? `Does the work ${name} asks for, on your Mac.` : 'Answers questions. Asks you before changing anything.')
 /** The receiver's side: what the level lets you do with the owner's agent. */
-export const levelMeaningFor = (level: ShareLevel, owner: string) => (level === 'work' ? `Does the work you ask for, on ${owner}'s Mac.` : `Answers. Asks ${owner} before changing anything.`)
+export const levelMeaningFor = (level: ShareLevel, owner: string) => (level === 'work' ? `Does the work you ask for, on ${owner}'s Mac.` : `Answers questions. Asks ${owner} before changing anything.`)
 
 /** One agent of a card, with what the share events since did to it. */
 export interface CardAgent extends ShareEventAgent {
@@ -298,7 +298,7 @@ export function removedRefusal(error: unknown): { name: string } | null {
   return m ? { name: m[1]! } : null
 }
 
-export const removedLine = (name: string) => `You removed ${name}.`
+export const removedLine = (name: string) => `You removed ${name}`
 export const addBackLabel = (name: string) => `Add ${name} back`
 
 /** Signed in as <email>, until the first share. A privaterelay address says only how it was made. */

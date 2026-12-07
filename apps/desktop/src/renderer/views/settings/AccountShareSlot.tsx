@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ownersOwn } from '@shared/bot-guests'
 import type { Contact } from '@shared/cloud-contract.gen'
 import type { Person } from '@shared/people'
-import { Button, CardSection } from '../../components/Controls'
+import { CardSection } from '../../components/Controls'
 import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Sheet } from '../../components/Overlay'
 import { VStack } from '../../components/Stack'
@@ -13,6 +13,7 @@ import { botGuestsFor } from '../../store/bot-guests-store'
 import { useApp } from '../../store/context'
 import { peopleCloud } from '../../store/people-cloud'
 import { peopleFor } from '../../store/people-store'
+import { InkButton } from '../people/Ink'
 import { AddPeopleSheet } from '../people/AddPeopleSheet'
 import { PersonSheet } from '../people/PersonSheet'
 import { SharePopover } from '../people/SharePanel'
@@ -49,7 +50,7 @@ export function PeopleCard({ rows, error, onAdd }: { rows: PeopleRow[]; error?: 
         </button>
       ))}
       <div className="settings-row">
-        <Button onClick={onAdd}>Add people</Button>
+        <InkButton onClick={onAdd}>Add people</InkButton>
       </div>
     </CardSection>
   )

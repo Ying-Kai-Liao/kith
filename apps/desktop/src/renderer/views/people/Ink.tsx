@@ -16,12 +16,11 @@ export function Tick({ on }: { on: boolean }) {
   return <span className={`people-tick${on ? ' on' : ''}`} aria-hidden>{on ? <Icon name="checkmark" size={12} weight="semibold" /> : null}</span>
 }
 
-/** The level line: "Can ask" with its meaning under it and a popup to change it. Disabled while a share is sending. */
+/** The level line: its meaning and a popup that names the level (shown once) to change it. Disabled while a share is sending. */
 export function LevelLine({ level, meaning, onChange, disabled }: { level: 'ask' | 'work'; meaning: string; onChange: (l: 'ask' | 'work') => void; disabled?: boolean }) {
   return (
     <div className="people-level-line">
       <div className="people-level-text">
-        <span className="people-level-name">{level === 'work' ? 'Can work' : 'Can ask'}</span>
         <span className="people-level-meaning">{meaning}</span>
       </div>
       <select className="people-level-select" value={level} disabled={disabled} aria-label="Level" onChange={(e) => onChange(e.target.value as 'ask' | 'work')}>

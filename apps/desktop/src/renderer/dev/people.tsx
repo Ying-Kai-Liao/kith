@@ -23,6 +23,7 @@ import { SharePanel } from '../views/people/SharePanel'
 import { FacesRow, HasRows, ShareToContact, SomeoneNewLink, facesFor } from '../views/ShareAgentSheet'
 import { PeopleCard } from '../views/settings/AccountShareSlot'
 import { ShareCardView } from '../web/PersonChatViews'
+import { ShareOpener } from '../web/share-open'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
 const contact = (userId: string, name: string, over: Partial<Contact> = {}): Contact => ({ contactId: `ct_${userId}`, other: { userId, name }, role: 'inviter', epoch: 1, base: 1, live: true, ...over })
@@ -65,6 +66,9 @@ const shareDeps: ShareDeps = {
   undoEnd: async () => ({}),
 }
 const refusing: ShareDeps = { ...shareDeps, shareAgent: async () => { throw { status: 400, message: 'You removed Leo. Undo to share again.' } } }
+
+/** Open shows enabled in the gallery; nothing is pressed there. */
+const galleryOpener = new ShareOpener({ isMember: () => true, startChat: async () => true, join: async () => ({ ok: true }), send: async () => true, now: Date.now })
 
 const card = (over: Partial<ShareCard> = {}): ShareCard => ({
   card: 'sc_1', msgId: 'm1', at: 1, owner: 'u-kai', computerId: 'mac-1',
@@ -144,7 +148,7 @@ function Gallery() {
         </Frame>
         <div id="cards" data-shot="cards" style={{ ...sheet, padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <ShareCardView card={owner} mine name="Ben" opener={null} now={Date.now()} />
-          <ShareCardView card={card()} mine={false} name="Kai" opener={null} now={Date.now()} />
+          <ShareCardView card={card()} mine={false} name="Kai" opener={galleryOpener} now={Date.now()} />
           <ShareCardView card={card({ agents: [{ agent: 'designer', name: 'Designer', level: 'ask', line: null, stopped: true }] })} mine={false} name="Kai" opener={null} now={Date.now()} />
         </div>
       </div>

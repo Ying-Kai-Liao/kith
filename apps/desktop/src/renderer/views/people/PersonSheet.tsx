@@ -53,7 +53,7 @@ export function PersonSheetBody({ store, opened, userId, email, onDone }: { stor
     { label: levelName('work'), selected: held === 'member', action: () => void people.setAccess(person.personId, { ...person.agents, [agent]: 'member' }) },
     { label: 'Stop sharing', destructive: true, action: () => void people.removeAgent(person, agent) },
   ]
-  const added = person.createdAt ? `Added ${new Date(person.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : null
+  const added = person.createdAt ? `Added ${new Date(person.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(new Date(person.createdAt).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }) })}` : null
   return (
     <SheetPage>
       <ModalHeader
