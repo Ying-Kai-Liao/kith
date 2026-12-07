@@ -1709,6 +1709,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           # The runner's toolchain has only its own target; release.yml builds the universal app.
           KITH_HOST_NATIVE_ONLY: "1"
+          # The release profile's thin LTO + one codegen unit was 25 of the job's 31 minutes. dev-app is the same
+          # optimization level without LTO (serve/host/Cargo.toml); release.yml still builds the release profile.
+          KITH_HOST_PROFILE: dev-app
         run: npm run dist:mac -- --arm64 --publish never -c.mac.notarize=false
       - name: Show the result
         run: ls -la dist
