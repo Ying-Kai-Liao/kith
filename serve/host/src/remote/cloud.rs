@@ -688,7 +688,13 @@ pub fn apply_grants(hub: &Hub, grants: &[HostGrant], owner_uid: Option<&str>) ->
             hub.revoke_device(&d.key)?;
         }
     }
-    for (g, _) in grants.iter().zip(known).filter(|(_, k)| !k) {
+    // A device paired by QR on this computer is known without a grant: the cloud's grant for its key only mirrors it, so
+    // the row is left as it is (no grant id set, no access changed) and the grant is not warned about on every pull.
+    let local = hub.store.devices()?;
+    for (i, g) in grants.iter().enumerate() {
+        if known[i] || local.iter().any(|d| d.source == DeviceSource::Local && d.key == g.device_key) {
+            continue;
+        }
         tracing::warn!(grant_id = g.grant_id, "unknown grant from cloud ignored");
     }
     Ok(())
@@ -1530,6 +1536,39 @@ mod tests {
             last_seen_at: None,
             person_id: None,
         }
+    }
+
+    #[test]
+    fn a_grant_for_a_device_paired_by_qr_leaves_it_unchanged() {
+        let hub = temp_hub();
+        let qr = Device {
+            key: "phone-key".into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+            source: DeviceSource::Local,
+            grant_id: None,
+            scopes: vec![Scope::Control, Scope::Screen],
+            lease_until: None,
+            created_at: now_ms(),
+            last_seen_at: None,
+            person_id: None,
+        };
+        hub.store.put_device(&qr).unwrap();
+        let grant = |key: &str| kith_wire::cloud::HostGrant {
+            grant_id: "grt_phone".into(),
+            device_key: key.into(),
+            user_id: Some("user_owner".into()),
+            ..kith_wire::cloud::HostGrant::default()
+        };
+        apply_grants(&hub, &[grant("phone-key")], Some("user_owner")).unwrap();
+        let after = hub.store.device("phone-key").expect("the QR row stays");
+        assert_eq!(after.source, DeviceSource::Local);
+        assert_eq!(after.grant_id, None, "no grant id is attached to the QR row");
+        assert_eq!(after.scopes, qr.scopes, "its access is unchanged");
+        assert!(pending_revokes(&hub.store).is_empty(), "nothing is revoked");
+        apply_grants(&hub, &[grant("unrelated-key")], Some("user_owner")).unwrap();
+        assert!(hub.store.device("phone-key").is_some(), "an unrelated grant does not touch it");
+        assert_eq!(hub.store.device("phone-key").unwrap().source, DeviceSource::Local);
     }
 
     #[test]
