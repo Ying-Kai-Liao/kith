@@ -24,6 +24,12 @@ use super::secret_closing::{give_inc, inc_of, refuse_closing, rev_of, service_of
 use super::secret_writes::{grant_list, grant_value, is_label, peek, plain, top};
 use super::write::{R, die, entry, is_bot, need_person, people, table, truthy, usage};
 
+/// The accounts the host treats as the connector's own (`host`, and `default`, which `oauth.rs` `place_of` falls back to
+/// the connector row's own tokens for): never a person's own account name.
+pub(super) fn reserved(account: &str) -> bool {
+    matches!(account, "host" | "default")
+}
+
 /// A profile a person connected themselves.
 pub(super) fn is_by_person(auth: &Value, profile: &str) -> bool {
     peek(auth, "profiles")
@@ -152,6 +158,14 @@ pub(crate) fn own_accounts_set(
     if !plain(agent) {
         return usage("a name may not be empty or hold a control character");
     }
+    // Off only takes access away, so it answers ok for a person who is unshared or gone (nothing is left to delete then).
+    if !on {
+        let canon = secrets::canonical(auth, person);
+        let dropped = switch_off(auth, agent, &canon);
+        return Ok(
+            json!({ "ok": true, "person": canon, "ownAccounts": false, "dropped": dropped }),
+        );
+    }
     let canon = guest(auth, person)?;
     if share_row(auth, agent, &canon).is_none() {
         return die(format!("{agent} is not shared with {canon}"));
@@ -174,14 +188,14 @@ pub(crate) fn own_profile_create(
     c: &Ctx,
     person: &str,
     profile: &str,
-    start: Option<&str>,
+    start: &str,
     inc: Option<&str>,
 ) -> R<Value> {
     super::secret_writes::owner_only(c, auth)?;
     let Some((svc, account)) = profile.split_once('/') else {
         return usage("an account is named <service>/<account>, e.g. googledrive/g-1a2b");
     };
-    if !is_label(svc) || !is_label(account) || account == "host" {
+    if !is_label(svc) || !is_label(account) || reserved(account) {
         return usage("an account is named <service>/<account>, e.g. googledrive/g-1a2b");
     }
     let canon = guest(auth, person)?;
@@ -190,9 +204,11 @@ pub(crate) fn own_profile_create(
             "{canon} is revoked or suspended: no account is made for them"
         ));
     }
-    if let Some(start) = start
-        && secrets::first_id(auth, &canon) != start
-    {
+    // `start` is required: a finish without it would be unfenced. It is the first id the person went by, a start marker
+    // only because an id is never reused: a removed person's id is retired and a new person gets another. The one way an
+    // id comes free is `person --rm --unused` (revoke.rs `person_remove_unused`), which refuses anything the person has
+    // and is reachable only before an invite link went out, so no sign-in can have begun under it.
+    if secrets::first_id(auth, &canon) != start {
         return die(format!(
             "{person} is not in the start this sign-in began in (removed and added again since)"
         ));
@@ -236,6 +252,11 @@ pub(crate) fn own_use(
     super::secret_writes::owner_only(c, auth)?;
     if !plain(agent) || !plain(profile) || !profile.contains('/') {
         return usage("an account is named <service>/<account>, e.g. googledrive/g-1a2b");
+    }
+    if reserved(profile.split_once('/').map_or("", |(_, a)| a)) {
+        return die(format!(
+            "{profile} is the connector's own account, never a person's"
+        ));
     }
     let canon = guest(auth, person)?;
     if secrets::cut_off(auth, &canon) {
@@ -351,6 +372,11 @@ pub(super) fn check_owner_grant(auth: &Value, key: &str, profile: &str) -> R<()>
     if !is_by_person(auth, profile) {
         return Ok(());
     }
+    if reserved(profile.split_once('/').map_or("", |(_, a)| a)) {
+        return die(format!(
+            "{profile} is the connector's own account, never a person's"
+        ));
+    }
     let owner_of = peek(auth, "profiles")
         .and_then(|p| p.get(profile))
         .and_then(|p| p.get("person"))
@@ -370,4 +396,63 @@ pub(super) fn check_owner_grant(auth: &Value, key: &str, profile: &str) -> R<()>
         ));
     }
     Ok(())
+}
+
+/// An owner command that would move, share, re-point or grant a person's own account somewhere `check_owner_grant` would
+/// refuse it (an agent's own row, another person, a shared lend) is refused: a person's own account stays that person's.
+pub(super) fn refuse_own(auth: &Value, profile: &str, what: &str) -> R<()> {
+    if is_by_person(auth, profile) {
+        return die(format!(
+            "{profile} is a person's own account: it is not {what} by the owner"
+        ));
+    }
+    Ok(())
+}
+
+/// The owner closes `profile` (`secretClose`): if it is a person's own account, the switches of that person's shares go
+/// off in the same write, or their next `own_use` would find a closed account refused and the rest still allowed.
+pub(super) fn closed(auth: &mut Value, profile: &str) {
+    if !is_by_person(auth, profile) {
+        return;
+    }
+    let Some(person) = peek(auth, "profiles")
+        .and_then(|p| p.get(profile))
+        .and_then(|p| p.get("person"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let canon = secrets::canonical(auth, &person);
+    let agents: Vec<String> = auth
+        .get("members")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, rows)| rows.get(&canon).is_some())
+        .map(|(a, _)| a.clone())
+        .collect();
+    for agent in agents {
+        switch_off(auth, &agent, &canon);
+    }
+}
+
+/// A removed person's own accounts are marked closing, in the removal's write, so their tokens are deleted whatever order
+/// the host and the core finish in (P4).
+pub(super) fn close_all_of(auth: &mut Value, ids: &[String]) {
+    let own: Vec<String> = peek(auth, "profiles")
+        .into_iter()
+        .flatten()
+        .filter(|(_, p)| {
+            truthy(p.get("by_person"))
+                && p.get("person")
+                    .and_then(Value::as_str)
+                    .is_some_and(|x| ids.iter().any(|i| i == x))
+        })
+        .map(|(n, _)| n.clone())
+        .collect();
+    for p in own {
+        let inc = inc_of(auth, &p);
+        top(auth, "closing_profiles").insert(p, Value::String(inc));
+    }
 }

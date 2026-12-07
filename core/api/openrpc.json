@@ -9907,8 +9907,8 @@
         },
         {
           "name": "start",
-          "summary": "The person's first id when the sign-in began.",
-          "required": false,
+          "summary": "The person's first id when the sign-in began; a person who is not in that start any more (removed and added again) is refused.",
+          "required": true,
           "schema": {
             "type": "string"
           }
@@ -9992,10 +9992,7 @@
             "kind": "positional"
           },
           "start": {
-            "kind": "flag",
-            "spellings": [
-              "--start"
-            ]
+            "kind": "positional"
           },
           "inc": {
             "kind": "caller"

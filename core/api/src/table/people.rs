@@ -1027,11 +1027,11 @@ pub(super) const ROWS: &[Method] = &[
                 true,
                 "The account, `<connector>/<account>`.",
             ),
-            flag(
+            pos(
                 "start",
                 "string",
-                &["--start"],
-                "The person's first id when the sign-in began.",
+                true,
+                "The person's first id when the sign-in began; a person who is not in that start any more (removed and added again) is refused.",
             ),
             caller(
                 "inc",

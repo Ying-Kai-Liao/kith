@@ -274,6 +274,10 @@ pub(crate) fn secret_set(
     if grant.is_some_and(|g| !is_agent(g)) {
         return usage("refused: not an agent name; nothing stored");
     }
+    // `--grant` puts the account on the agent's own row (G6): never a person's own
+    if grant.is_some() {
+        super::own_accounts::refuse_own(auth, profile, "granted to an agent's own row")?;
+    }
     if vars.is_empty() && ops.is_empty() {
         return usage("refused: stdin must be one JSON object of VAR: value; nothing stored");
     }
@@ -566,6 +570,18 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
     }
     let list = profiles;
+    // a guest's own account this write replaces counts as the owner taking it off: the switch goes off with it (G8)
+    for agent in a.agents {
+        let replaced: Vec<String> = grant_list(
+            peek(auth, "grants")
+                .and_then(|g| g.get(*agent))
+                .and_then(|g| g.get(svc)),
+        )
+        .into_iter()
+        .filter(|p| !list.contains(p))
+        .collect();
+        super::own_accounts::owner_cut(auth, agent, &replaced);
+    }
     for agent in a.agents {
         entry(top(auth, "grants"), agent).insert(svc.to_owned(), grant_value(&list));
     }
@@ -593,13 +609,14 @@ pub(crate) fn secret_revoke(
         ));
     }
     // the owner taking a guest's own account off their row turns the switch off in the same write (G8)
+    let on_row = grant_list(
+        peek(auth, "grants")
+            .and_then(|g| g.get(agent))
+            .and_then(|g| g.get(svc)),
+    );
     let named: Vec<String> = match profile {
-        Some(p) => vec![p.to_owned()],
-        None => grant_list(
-            peek(auth, "grants")
-                .and_then(|g| g.get(agent))
-                .and_then(|g| g.get(svc)),
-        ),
+        Some(p) => on_row.into_iter().filter(|x| x == p).collect(),
+        None => on_row,
     };
     super::own_accounts::owner_cut(auth, agent, &named);
     let grants = top(auth, "grants");
@@ -710,6 +727,7 @@ pub(crate) fn secret_owner(
     if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return die(format!("no profile '{profile}'"));
     }
+    super::own_accounts::refuse_own(auth, profile, "handed to someone else")?;
     let set = match person {
         "-" => Some("*".to_owned()),
         "default" => {
@@ -750,6 +768,7 @@ pub(crate) fn secret_share(
     if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return die(format!("no profile '{profile}'"));
     }
+    super::own_accounts::refuse_own(auth, profile, "lent")?;
     for id in ids {
         need_person(auth, id)?;
     }

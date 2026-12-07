@@ -39,7 +39,7 @@ fn off(rig: &mut Rig, agent: &str, person: &str) -> Value {
 fn make(rig: &mut Rig, person: &str, profile: &str) -> Value {
     rig.call(
         "people.ownProfileCreate",
-        &via(json!({"person": person, "profile": profile})),
+        &via(json!({"person": person, "profile": profile, "start": person})),
     )
     .unwrap()
 }
@@ -139,17 +139,33 @@ fn a_profile_is_the_persons_marked_by_person_and_the_same_call_again_answers_the
     let ans = rig
         .call(
             "people.ownProfileCreate",
-            &via(json!({"person": "ann", "profile": "googledrive/g-1"})),
+            &via(json!({"person": "ann", "profile": "googledrive/g-1", "start": "ann"})),
         )
         .unwrap();
     assert!(refused(&ans).contains("exists already"), "{ans}");
     let ans = rig
         .call(
             "people.ownProfileCreate",
-            &via(json!({"person": "sam", "profile": "googledrive/host"})),
+            &via(json!({"person": "sam", "profile": "googledrive/host", "start": "sam"})),
         )
         .unwrap();
     assert_eq!(died(&ans).1, 2);
+    // `default` is the connector's own account too (the host and oauth treat it like `host`)
+    let ans = rig
+        .call(
+            "people.ownProfileCreate",
+            &via(json!({"person": "sam", "profile": "googledrive/default", "start": "sam"})),
+        )
+        .unwrap();
+    assert_eq!(died(&ans).1, 2);
+    // a finish with no start is refused: it would be unfenced
+    let ans = rig
+        .call(
+            "people.ownProfileCreate",
+            &via(json!({"person": "sam", "profile": "googledrive/g-7"})),
+        )
+        .unwrap();
+    assert_eq!(died(&ans).1, 2, "{ans}");
 }
 
 #[test]
@@ -163,7 +179,7 @@ fn a_profile_is_refused_for_a_person_cut_off_unknown_the_owner_or_in_another_sta
         ("kai", json!({}), "is the owner"),
         ("sam", json!({"start": "samuel"}), "not in the start"),
     ] {
-        let mut p = json!({"person": person, "profile": "googledrive/g-9"});
+        let mut p = json!({"person": person, "profile": "googledrive/g-9", "start": person});
         for (k, v) in extra.as_object().unwrap() {
             p[k] = v.clone();
         }
@@ -207,7 +223,7 @@ fn a_profile_that_is_being_deleted_is_not_made_again() {
     let ans = rig
         .call(
             "people.ownProfileCreate",
-            &via(json!({"person": "sam", "profile": "googledrive/g-1"})),
+            &via(json!({"person": "sam", "profile": "googledrive/g-1", "start": "sam"})),
         )
         .unwrap();
     assert!(refused(&ans).contains("being deleted"), "{ans}");
@@ -535,4 +551,118 @@ fn a_removal_drops_the_row_with_the_person_and_keeps_the_profile_for_the_tokens_
     assert!(refused(&ans).contains("no person"), "{ans}");
     let ans = use_it(&mut rig, "house", "sam", "googledrive/g-1");
     assert!(refused(&ans).contains("no person"), "{ans}");
+}
+
+#[test]
+fn use_and_the_owners_grant_refuse_the_connectors_own_account_names() {
+    // a hand-made profile named `default` or `host` marked by_person (an older row) is still never used or granted
+    let mut rig = rig();
+    on(&mut rig, "house", "sam");
+    for name in ["googledrive/default", "googledrive/host"] {
+        let ans = use_it(&mut rig, "house", "sam", name);
+        assert!(refused(&ans).contains("connector's own account"), "{ans}");
+    }
+}
+
+#[test]
+fn the_owners_other_commands_cannot_place_move_lend_or_close_a_persons_own_account() {
+    let mut rig = connected();
+    rig.call("people.addPerson", &json!({"id": "carol"}))
+        .unwrap();
+    let before = rig.tables();
+    let set = rig
+        .call(
+            "people.secretSet",
+            &via(json!({"profile": "googledrive/g-1", "vars": ["TOKEN"], "grant": "house"})),
+        )
+        .unwrap();
+    assert!(refused(&set).contains("own account"), "{set}");
+    let owner = rig
+        .call(
+            "people.secretOwner",
+            &via(json!({"profile": "googledrive/g-1", "person": "carol"})),
+        )
+        .unwrap();
+    assert!(refused(&owner).contains("own account"), "{owner}");
+    let share = rig
+        .call(
+            "people.secretShare",
+            &via(json!({"profile": "googledrive/g-1", "ids": ["carol"]})),
+        )
+        .unwrap();
+    assert!(refused(&share).contains("own account"), "{share}");
+    let repoint = rig
+        .call(
+            "people.secretRepoint",
+            &via(json!({"service": "googledrive", "from": "googledrive/host", "to": "googledrive/g-1", "toInc": "0"})),
+        )
+        .unwrap();
+    assert!(refused(&repoint).contains("own account"), "{repoint}");
+    assert_eq!(rig.tables(), before, "each refusal writes nothing");
+}
+
+#[test]
+fn the_owner_replacing_or_closing_their_row_turns_the_switch_off() {
+    // G8 on the owner's other paths
+    let mut rig = connected();
+    rig.call(
+        "people.secretGrant",
+        &via(json!({"agents": ["house@sam"], "service": "googledrive", "profiles": ["googledrive/mine"]})),
+    )
+    .unwrap();
+    assert!(
+        rig.tables()["members"]["house"]["sam"]
+            .get("own_accounts")
+            .is_none()
+    );
+
+    let mut rig = connected();
+    rig.call(
+        "people.secretClose",
+        &via(json!({"profile": "googledrive/g-1"})),
+    )
+    .unwrap();
+    assert!(
+        rig.tables()["members"]["house"]["sam"]
+            .get("own_accounts")
+            .is_none()
+    );
+    assert!(rig.tables()["grants"].get("house@sam").is_none());
+}
+
+#[test]
+fn a_revoke_of_a_profile_that_is_not_on_the_row_leaves_the_switch() {
+    let mut rig = connected();
+    rig.call(
+        "people.secretRevoke",
+        &via(
+            json!({"agent": "house@sam", "service": "googledrive", "profile": "googledrive/other"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        rig.tables()["members"]["house"]["sam"]["own_accounts"],
+        true
+    );
+    assert!(rig.tables()["grants"].get("house@sam").is_some());
+}
+
+#[test]
+fn switching_off_for_an_unshared_or_removed_person_answers_ok() {
+    let mut rig = rig();
+    assert_eq!(off(&mut rig, "garden", "sam")["ok"], true);
+    assert_eq!(off(&mut rig, "house", "nobody")["ok"], true);
+}
+
+#[test]
+fn a_removal_marks_the_persons_own_accounts_closing_under_every_id_they_went_by() {
+    let mut rig = connected();
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "anna"}))
+        .unwrap();
+    make(&mut rig, "sam", "slack2/a-1");
+    rig.call("people.removePerson", &json!({"id": "anna"}))
+        .unwrap();
+    let t = rig.tables();
+    assert!(t["closing_profiles"].get("googledrive/g-1").is_some());
+    assert!(t["closing_profiles"].get("slack2/a-1").is_some());
 }

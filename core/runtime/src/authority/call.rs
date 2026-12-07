@@ -1313,7 +1313,7 @@ pub(super) fn write_in(
             c,
             need(params, "person")?,
             need(params, "profile")?,
-            word(params, "start"),
+            need(params, "start")?,
             word(params, "inc"),
         ),
         "people.ownAccountUse" => own_accounts::own_use(
