@@ -62,7 +62,7 @@ public final class ScreenSession {
         } catch {
             guard phase != .closed else { return }
             close()
-            phase = .failed(error.localizedDescription)
+            phase = .failed(ScreenFailure.reason(for: error))
         }
     }
 
@@ -203,7 +203,7 @@ public final class ScreenSession {
                     attempt += 1
                     if attempt >= 3 {
                         self.close()
-                        self.phase = .failed(error.localizedDescription)
+                        self.phase = .failed(ScreenFailure.reason(for: error))
                         return
                     }
                     try? await Task.sleep(for: .seconds(min(Double(attempt) * 2, 10)))

@@ -359,6 +359,7 @@ extension BotStore {
     }
 
     public func setHidden(_ bot: Bot, _ hidden: Bool) {
+        if hidden { ChatDonation.forget(botId: bot.id, computerId: computer.id) }
         setting(bot, "hidden", hidden, \.hidden)
     }
 
