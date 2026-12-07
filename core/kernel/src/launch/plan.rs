@@ -894,7 +894,7 @@ pub fn plan_in(
         harness = bget(&be, "backup_harness");
         acct = bget(&be, "backup_account");
         account_id = made.split('@').next().unwrap_or_default().to_owned();
-    } else if harness == own {
+    } else if harness == own || matches!(harness.as_str(), "claude" | "codex") {
         // A run in a terminal (owner's) starts on the first account that is not out, and on the session's own when it is one
         // of them; a launch for a program, or a guest's run, on the static main (the host picks per turn itself).
         let state = exec.is_some() && p_owner;
@@ -902,6 +902,8 @@ pub fn plan_in(
             state,
             record,
             prefer: (state && !made.is_empty()).then_some(made.as_str()),
+            // A run on another harness than the agent's own (a job's) picks for that harness, not the daemon's login.
+            harness: (harness != own).then_some(harness.as_str()),
         };
         match accounts::main_env(&actx, agent, &agent_md, opts) {
             Ok(t) => be = assignments(&t),
