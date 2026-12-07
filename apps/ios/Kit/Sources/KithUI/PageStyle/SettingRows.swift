@@ -72,22 +72,24 @@ public struct SettingMenuRow<ID: Hashable>: View {
     }
 }
 
-/// A row with an on/off switch.
+/// A row with an on/off switch. The switch is ink, not green (Kai, 2026-12-08).
 public struct SettingToggleRow: View {
     let title: String
+    var subtitle: String?
     let icon: String
     let isOn: Binding<Bool>
 
-    public init(_ title: String, icon: String, isOn: Binding<Bool>) {
+    public init(_ title: String, subtitle: String? = nil, icon: String, isOn: Binding<Bool>) {
         self.title = title
+        self.subtitle = subtitle
         self.icon = icon
         self.isOn = isOn
     }
 
     public var body: some View {
-        SettingRow(title, icon: icon) {
+        SettingRow(title, subtitle: subtitle, icon: icon) {
             Toggle(isOn: isOn) { EmptyView() }
-                .toggleStyle(.kithGreen)
+                .toggleStyle(.kithInk)
                 .labelsHidden()
                 .accessibilityLabel(title)
         }

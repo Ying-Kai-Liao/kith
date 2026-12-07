@@ -29,11 +29,14 @@ extension EnvironmentValues {
 /// The page: a scroll view on the app ground with one column of blocks, 28 apart.
 public struct PageScroll<Content: View>: View {
     let ground: Color?
+    let top: CGFloat
     @ViewBuilder let content: Content
 
     /// `ground` is the page's backdrop; nil leaves it clear for a page that draws its own (the Work tab's sky).
-    public init(ground: Color? = Palette.background, @ViewBuilder content: () -> Content) {
+    /// `top` is the space above the first block: 20 for a page with no bar of its own, 16 under `InnerPage`'s bar.
+    public init(ground: Color? = Palette.background, top: CGFloat = 20, @ViewBuilder content: () -> Content) {
         self.ground = ground
+        self.top = top
         self.content = content()
     }
 
@@ -43,7 +46,8 @@ public struct PageScroll<Content: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) { content }
                     .padding(.horizontal, gutter)
-                    .padding(.vertical, 20)
+                    .padding(.top, top)
+                    .padding(.bottom, 20)
                     .frame(maxWidth: PageLayout.maxContentWidth + gutter * 2, alignment: .leading)
                     .frame(maxWidth: .infinity)
                     .environment(\.pageGutter, gutter)
@@ -56,6 +60,8 @@ public struct PageScroll<Content: View>: View {
 /// A section's titled block: no container, no hairline. The optional accessory sits on the title's baseline.
 public struct PageSection<Accessory: View, Content: View>: View {
     let title: String
+    /// A 26 pt face before the title (a routine's agent), 8 pt from it.
+    var picture: AnyView?
     @ViewBuilder let accessory: Accessory
     @ViewBuilder let content: Content
 
@@ -65,10 +71,24 @@ public struct PageSection<Accessory: View, Content: View>: View {
         self.content = content()
     }
 
+    public init<Picture: View>(title: String, @ViewBuilder picture: () -> Picture, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.picture = AnyView(picture().frame(width: 26, height: 26))
+        self.accessory = accessory()
+        self.content = content()
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.headline).foregroundStyle(Palette.text)
+            HStack(alignment: picture == nil ? .firstTextBaseline : .center) {
+                if let picture {
+                    HStack(spacing: 8) {
+                        picture
+                        Text(title).font(.headline).foregroundStyle(Palette.text)
+                    }
+                } else {
+                    Text(title).font(.headline).foregroundStyle(Palette.text)
+                }
                 Spacer(minLength: 8)
                 accessory
             }
@@ -91,6 +111,16 @@ extension PageSection {
         self.title = title
         self.accessory = accessory()
         self.content = content()
+    }
+
+    public init<Picture: View>(_ title: String, @ViewBuilder picture: () -> Picture, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+        self.init(title: title, picture: picture, accessory: accessory, content: content)
+    }
+}
+
+extension PageSection where Accessory == EmptyView {
+    public init<Picture: View>(_ title: String, @ViewBuilder picture: () -> Picture, @ViewBuilder content: () -> Content) {
+        self.init(title: title, picture: picture, accessory: { EmptyView() }, content: content)
     }
 }
 
@@ -125,12 +155,23 @@ public struct PageSeeAll: View {
 }
 
 /// One secondary sentence for an empty section ("No connectors match “x”.").
+/// `hint` adds a `.footnote` tertiary line under it ("Agents you hide show up here.").
 public struct PageEmptyLine: View {
     let text: String
-    public init(_ text: String) { self.text = text }
+    var hint: String?
+
+    public init(_ text: String, hint: String? = nil) {
+        self.text = text
+        self.hint = hint
+    }
 
     public var body: some View {
-        Text(text).font(.subheadline).foregroundStyle(Palette.secondary).padding(.leading, 4)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text).font(.subheadline).foregroundStyle(Palette.secondary)
+            if let hint { Text(hint).font(.footnote).foregroundStyle(Palette.tertiary) }
+        }
+        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -171,6 +212,27 @@ public struct PageErrorLine: View {
             if let retry {
                 Button("Try again", action: retry).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).buttonStyle(PressScale())
             }
+        }
+        .padding(.leading, 4)
+    }
+}
+
+/// A whole page that failed to load: one `.callout` secondary line and an ink "Try again" pill at the right.
+/// `PageErrorLine` stays for an error inside one section.
+public struct PageErrorState: View {
+    let text: String
+    let retry: () -> Void
+
+    public init(_ text: String, retry: @escaping () -> Void) {
+        self.text = text
+        self.retry = retry
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            Text(text).font(.callout).foregroundStyle(Palette.secondary)
+            Spacer(minLength: 8)
+            PagePill(title: "Try again", action: retry)
         }
         .padding(.leading, 4)
     }

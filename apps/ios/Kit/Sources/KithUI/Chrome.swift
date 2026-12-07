@@ -135,14 +135,89 @@ public struct ScreenHeader<Leading: View, Title: View, Trailing: View>: View {
     }
 }
 
-/// The back button for a pushed screen.
+/// The back button for a pushed screen. With a `label` (the previous page's name) it reads "‹ You"; when the label
+/// does not fit the bar it falls back to "Back". Without one it is the bare chevron every older caller uses.
 public struct BackButton: View {
+    var label: String?
     let action: () -> Void
 
-    public init(action: @escaping () -> Void) { self.action = action }
+    public init(label: String? = nil, action: @escaping () -> Void) {
+        self.label = label
+        self.action = action
+    }
 
     public var body: some View {
-        IconButton("Back", systemImage: "chevron.left", action: action)
+        if let label {
+            Button(action: action) {
+                // The bar stays 52 pt at any type size: the label truncates, it never wraps or grows the bar.
+                ViewThatFits(in: .horizontal) {
+                    content(label).fixedSize(horizontal: true, vertical: false)
+                    content("Back").fixedSize(horizontal: true, vertical: false)
+                    content("Back")
+                }
+                .frame(maxWidth: 220, alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScale())
+            .accessibilityLabel("Back to \(label)")
+            .help("Back to \(label)")
+        } else {
+            IconButton("Back", systemImage: "chevron.left", action: action)
+        }
+    }
+
+    private func content(_ text: String) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+            Text(text).font(.body).lineLimit(1)
+        }
+        .foregroundStyle(Palette.text)
+        .padding(.leading, 4)
+    }
+}
+
+/// The glyph of a `BarButton`: a 32 pt panel circle in a 44 pt hit area. Used on its own as a `Menu` label.
+public struct BarButtonLabel: View {
+    let systemImage: String
+    var prominent = true
+
+    public init(systemImage: String, prominent: Bool = true) {
+        self.systemImage = systemImage
+        self.prominent = prominent
+    }
+
+    public var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(prominent ? Palette.text : Palette.secondary)
+            .frame(width: 32, height: 32)
+            .background(Palette.bubbleAgent, in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The one right-hand bar button of an inner page (+, Edit, ⋯, Close): a 32 pt panel circle, ink glyph, or a
+/// muted glyph when `prominent` is false (Close).
+public struct BarButton: View {
+    let title: String
+    let systemImage: String
+    var prominent = true
+    let action: () -> Void
+
+    public init(_ title: String, systemImage: String, prominent: Bool = true, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.prominent = prominent
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) { BarButtonLabel(systemImage: systemImage, prominent: prominent) }
+            .buttonStyle(PressScale())
+            .accessibilityLabel(title)
+            .help(title)
     }
 }
 
