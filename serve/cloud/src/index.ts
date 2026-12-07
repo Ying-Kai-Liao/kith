@@ -102,7 +102,6 @@ const handlers: Handlers = {
   hostUnrevokePerson: api.hostUnrevokePerson,
   acceptInvite: api.acceptInvite,
   invitePreview: api.invitePreview,
-  claimInviteByEmail: api.claimInviteByEmail,
   listContacts: api.listContacts,
   getMyCode: api.getMyCode,
   resetMyCode: api.resetMyCode,
@@ -176,6 +175,17 @@ function withCors(res: Response, origin: string | null): Response {
   return out;
 }
 
+/** Headers every answer carries. HSTS has no includeSubDomains: the zone's other hostnames are not all ours to pin to
+ *  https. The pages set their own Referrer-Policy and nosniff; these fill in what a route did not (the JSON answers). */
+function withSecurityHeaders(res: Response): Response {
+  if (res.status === 101) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("Strict-Transport-Security", "max-age=31536000");
+  if (!out.headers.has("X-Content-Type-Options")) out.headers.set("X-Content-Type-Options", "nosniff");
+  if (!out.headers.has("Referrer-Policy")) out.headers.set("Referrer-Policy", "no-referrer");
+  return out;
+}
+
 async function handle(req: Request, env: Env, exec: ExecutionContext): Promise<Response> {
   const requestId = req.headers.get("cf-ray") ?? crypto.randomUUID();
   try {
@@ -194,6 +204,9 @@ async function handle(req: Request, env: Env, exec: ExecutionContext): Promise<R
       }
       return out instanceof Response ? out : Response.json(out);
     }
+    // A link cut off in a message (/i/<one segment>, a trailing slash, extra segments) is opened by a person in a
+    // browser (the AASA file claims /i/*), so it gets a page and not the JSON error.
+    if (req.method === "GET" && /^\/i\/.+/.test(url.pathname)) return pages.incompleteInvitePage();
     throw new ApiError("notFound");
   } catch (e) {
     const err = e instanceof ApiError ? e : new ApiError("internal");
@@ -217,7 +230,7 @@ export default {
         },
       });
     }
-    return withCors(await handle(req, env, exec), origin);
+    return withSecurityHeaders(withCors(await handle(req, env, exec), origin));
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {

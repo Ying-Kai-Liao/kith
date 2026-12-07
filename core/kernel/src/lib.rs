@@ -49,6 +49,9 @@ pub mod secrets;
 #[path = "secrets_win.rs"]
 pub mod secrets;
 pub mod settings;
+// `kernel steps`: the role-declared programs that run with a service's secret outside any sandbox. Parsing and the package
+// check are portable (pkg's problems() reads them); the runner is Unix only (fork, process groups, flock).
+pub mod steps;
 // On Windows (W12-4) the claims, the registry and their locks (LockFileEx through `fs2`; liveness through procstart). `run`, the
 // wrapper that forks claude and passes signals on, stays Unix only: it is the terminal launch (W12-5, W12-6), and
 // `threads::RUN_NOT_ON_WINDOWS` is what a caller says until then.
@@ -77,6 +80,11 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         // `kernel ask`: `kith ask` as a client of the core's ask rows (the ledger). A token of its own, not a wider `asks`: `kith-ask`
         // forwards here only on a program that lists it and a Mac whose `asks` module is switched.
         "ask-ledger",
+        // An owner's codex run of a reader or step-declaring agent runs in a box (`KITH_RUN_BOX`): its role, `~/.kith`, the kernel,
+        // the store and other agents are read-only and the files that hold secrets unreadable. Launch, engine-run (one-shot
+        // and terminal) and `lib/codex-network` agree on it; the host starts its warm codex sessions in the box only on a
+        // program that lists it.
+        "codex-box-v2",
         "cost",
         "cost-ledger",
         "delegation",
@@ -117,6 +125,11 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "self-edit",
         "self-sync",
         "settings",
+        // `kernel steps run|status`: a role's declared steps, run by the host's timer and (later) the broker.
+        "steps",
+        // `kernel steps serve --agent A`: the MCP broker the owner's launch adds to a codex run of an agent that declares steps or
+        // calls (it holds no secret; each call reads the grant). The launch adds it only for a program that lists this.
+        "steps-broker-v1",
         "threads",
         // `kernel threads run AGENT -- CMD...`: the wrapper an interactive `kith AGENT` ends in (`kith-sessions run`); the router
         // uses it only on a program that lists it, else the Python `run` stays.
@@ -183,7 +196,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","steps","steps-broker-v1","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }

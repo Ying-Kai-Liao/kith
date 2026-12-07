@@ -458,6 +458,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 let by = b["asPerson"].as_str().unwrap_or("owner");
                 return Ok(ControlFlow::Break(crate::delegation::respond(hub, &e, option_id.as_deref(), by).await?));
             }
+            // A failing service step's card (steps.rs) has no process either: "Got it" closes it.
+            if e.data["steps"].is_object() {
+                return Ok(ControlFlow::Break(crate::steps::respond(hub, &e, option_id.as_deref())));
+            }
             // A room hold (a person's @ of an agent they were not given) holds messages, not a process: allow or not now.
             if e.data["roomAllow"].is_object() {
                 let by = b["asPerson"].as_str().unwrap_or("owner");

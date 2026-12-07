@@ -43,12 +43,12 @@ extension AccountStore {
             (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
         }
         accounts.demoMarkMember(store.computer.id)
-        let shared: [(id: String, name: String, role: String, avatar: String, line: String)] = [
-            ("designer", "Designer", "member", "crew:designer", "Designs screens and pages"),
-            ("product-lead", "Product lead", "member", "crew:house", "Keeps the product plan and backlog"),
-            ("sound", "Sound", "member", "crew:image", "Music, sound effects and voice"),
-            ("video", "Video", "member", "crew:image", "Makes and edits videos"),
-            ("whos-kai", "Who's Kai", "guest", "crew:house", "Answers questions about Kai"),
+        let shared: [(id: String, name: String, role: String, avatar: String, line: String, color: String?)] = [
+            ("designer", "Designer", "member", "crew:designer", "Designs screens and pages", nil),
+            ("product-lead", "Product lead", "member", "crew:house", "Keeps the product plan and backlog", nil),
+            ("sound", "Sound", "member", "crew:image", "Music, sound effects and voice", nil),
+            ("video", "Video", "member", "crew:video", "Makes and edits videos", "kith:cyan"),
+            ("whos-kai", "Who's Kai", "guest", "crew:house", "Answers questions about Kai", nil),
         ]
         store.hello = decode([
             "hostId": "kai-mac", "name": "Kai's Mac", "version": "0.1.0", "os": "macOS", "rev": 1,
@@ -56,10 +56,11 @@ extension AccountStore {
         ])
         store.bots = [:]
         for (i, agent) in shared.enumerated() {
-            let json: [String: Any] = [
+            var json: [String: Any] = [
                 "id": agent.id, "name": agent.name, "kind": "agent", "rev": 1, "status": "idle", "unread": 0, "members": [String](),
                 "pinned": false, "lastAt": now - Int64(i + 1) * 3_600_000, "avatarSource": agent.avatar, "hqAgent": agent.id, "description": agent.line,
             ]
+            if let color = agent.color { json["avatarColor"] = color }
             if let bot: Bot = decode(json) { store.bots[agent.id] = bot }
         }
         let group: [String: Any] = [

@@ -5,10 +5,10 @@ import SwiftUI
 public struct JoinedWork {
     let stores: [BotStore]
     let owner: (BotStore) -> String
-    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void
+    let onOpen: (_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) -> Void
 
     public init(stores: [BotStore], owner: @escaping (BotStore) -> String,
-                onOpen: @escaping (_ store: BotStore, _ source: HostContract.MemberWorkOpen) -> Void) {
+                onOpen: @escaping (_ store: BotStore, _ source: HostContract.MemberWorkOpen, _ lastLineId: String?) -> Void) {
         self.stores = stores
         self.owner = owner
         self.onOpen = onOpen

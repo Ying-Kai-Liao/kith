@@ -526,7 +526,7 @@ describe("invite preview", () => {
 });
 
 describe("invite address hash", () => {
-  // The same vector as the Mac's test (serve/host/src/api/invite_address.rs): sha256("kith-invite-addr|ben@example.com").
+  // An old Mac sends sha256("kith-invite-addr|ben@example.com"); the cloud checks its shape and keeps nothing.
   const VECTOR = "0008ced2ecd13885fefab39b7ef1850756999b952f912e5910754b026cc8cf51";
   const post = (host: TestHost, inviteId: string, extra: Json) =>
     call("POST", "/v1/host/invites", { key: host.sign, body: { inviteId, tokenHash: hex(sha256(ref.enc.encode(inviteId))), expiresAt: Date.now() + 3600_000, ...extra } });
@@ -537,12 +537,12 @@ describe("invite address hash", () => {
     expect(hex(sha256(ref.enc.encode("kith-invite-addr|ben@example.com")))).toBe(VECTOR);
   });
 
-  it("stores addrHash, keeps the first write, and an invite without one has none", async () => {
+  it("accepts an addrHash but stores none, so an invite never has one", async () => {
     const { host } = await setup();
     expect((await post(host, "inv_addr", { addrHash: VECTOR })).status).toBe(200);
-    expect(await stored("inv_addr")).toBe(VECTOR);
+    expect(await stored("inv_addr")).toBeNull();
     expect((await post(host, "inv_addr", { addrHash: "f".repeat(64) })).status).toBe(200);
-    expect(await stored("inv_addr")).toBe(VECTOR);
+    expect(await stored("inv_addr")).toBeNull();
     expect((await post(host, "inv_plain", {})).status).toBe(200);
     expect(await stored("inv_plain")).toBeNull();
   });

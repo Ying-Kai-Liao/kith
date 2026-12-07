@@ -332,6 +332,7 @@ pub const EMBEDDED_READS: &[&str] = &[
     "people.budgets",
     "people.ledger",
     "people.botsCap",
+    "people.personCap",
     "people.secretsView",
 ];
 

@@ -140,7 +140,7 @@ extension AccountStore {
         accounts.setActive(false)
         if DemoScreens.showsProblems {
             accounts.store(for: air.id)?.connection = .computerOffline(lastSeen: Date().addingTimeInterval(-3 * 3600))
-            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed.")
+            accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -150,10 +150,10 @@ extension AccountStore {
         }
         func bot(_ id: String, _ name: String, kind: String = "agent", status: String = "idle", unread: Int = 0,
                  last: String? = nil, minutesAgo: Int64 = 5, members: [String] = [], pinned: Bool = false,
-                 avatar: String = "auto", lanes: [String] = []) -> Bot? {
+                 avatar: String = "auto", lanes: [String] = [], hidden: Bool = false) -> Bot? {
             var json: [String: Any] = [
                 "id": id, "name": name, "kind": kind, "rev": 1, "status": status, "unread": unread,
-                "members": members, "pinned": pinned, "lastAt": now - minutesAgo * 60_000, "avatarSource": avatar,
+                "members": members, "pinned": pinned, "hidden": hidden, "lastAt": now - minutesAgo * 60_000, "avatarSource": avatar,
             ]
             if kind == "agent" { json["hqAgent"] = id }
             if !lanes.isEmpty { json["workingLanes"] = lanes.map { ["chat": id, "thread": $0] } }
@@ -167,6 +167,8 @@ extension AccountStore {
                 lanes: DemoScreens.name == "board" ? ["r1", "r2"] : []),
             bot("nova", "Nova", last: "Left off: run kith doctor next", minutesAgo: 180, avatar: "crew:image"),
             bot("pip", "Pip", unread: 1, last: "Draft is in the shared folder", minutesAgo: 45, avatar: "crew:house"),
+            // Only the `you-hidden` demo has a hidden agent, so the other shots keep their roster.
+            DemoScreens.name == "you-hidden" ? bot("sage", "Sage", last: "Archived the old notes", minutesAgo: 600, avatar: "crew:image", hidden: true) : nil,
             bot("team", "Release crew", kind: "group", unread: 2, last: "Ada: the build is green", minutesAgo: 12, members: ["ada", "remy", "pip"]),
         ].compactMap { $0 }
         for b in bots { store.bots[b.id] = b }
@@ -474,9 +476,14 @@ private struct DemoPeopleHost: PeopleHost {
     var paused = false
 
     func people() async throws -> [HostPerson] {
-        [HostPerson(personId: "maya", name: "Maya", agents: ["ada": .guest], joined: true),
-         HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member, "remy": .guest], joined: true, revoked: paused),
-         HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
+        var people = [HostPerson(personId: "maya", name: "Maya", agents: ["ada": .guest], joined: true),
+                      HostPerson(personId: "sam", name: "Sam", agents: ["ada": .member, "remy": .guest], joined: true, revoked: paused),
+                      HostPerson(personId: "lee", name: "Lee", agents: ["ada": .guest], joined: false, openInvites: 1)]
+        // The people-share shots: Ben is a contact (the chat's `ben`) who has Ada at Can ask and Remy at Can work.
+        if DemoScreens.isPeopleShare || DemoScreens.name == "people-share-person" {
+            people.append(HostPerson(personId: "ben", name: "Ben", agents: ["ada": .guest, "remy": .member], joined: true, userId: "ben"))
+        }
+        return people
     }
     func invites() async throws -> [HostInvite] {
         let soon = Int64((Date().timeIntervalSince1970 + 20 * 3600) * 1000)

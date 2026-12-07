@@ -51,3 +51,20 @@
     grid-template-columns: 1fr;
   }
 }
+.keys-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.keys-intro {
+  display: block;
+  max-width: 60ch;
+}
+/* The pane's one action is the ink button (white in dark), not the accent. */
+.keys-pane .op-form .styled-button.primary {
+  background: var(--kith-ink);
+  color: var(--kith-ground);
+}
+.keys-pane .op-form .styled-button.primary:disabled {
+  opacity: 0.4;
+}

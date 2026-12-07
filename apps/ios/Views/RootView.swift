@@ -17,7 +17,7 @@ struct RootView: View {
     /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
-        if let name = DemoScreens.name, ["feed", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
+        if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
                                          "asks-invitee", "asks-key-keyboard"].contains(name) { return .feed }
         if ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
                                          "invitee-work", "invitee-work-empty", "invitee-work-unreachable"].contains(DemoScreens.name ?? "") { return .work }
@@ -127,7 +127,7 @@ struct RootView: View {
         .kithSheet(isPresented: Bindable(app).showUsage) { UsageSheet() }
         .kithSheet(item: roomInviteShare) { share in
             // The owner let a person into a group: the invite link to pass on, once. It is cleared when this closes.
-            InviteLinkView(invite: share.invite, name: share.name, joins: "\(share.name) joins the group when they accept.")
+            InviteLinkView(invite: share.invite, name: share.name, joins: "\(share.name) joins the group after accepting.")
             .background(Palette.background)
             .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Invite ready") }
         }
@@ -487,7 +487,8 @@ struct AccessBanners: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // A member's device shows its code too: in Code mode the computer's owner compares it before letting it in.
+            // The code to compare on the computer. A first-time invitee's device is let in by itself (the token proves it), but
+            // a member's new device has no token: the owner compares its code, so it shows too.
             ForEach(Array(accounts.pendingAccess.values).sorted { $0.requestId < $1.requestId }) { ticket in
                 let name = accounts.cloudComputers.first { $0.computerId == ticket.computerId }?.name ?? "Your computer"
                 let member = accounts.role(for: ticket.computerId) == .member

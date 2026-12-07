@@ -10,6 +10,7 @@ mod m0013_agent_access;
 mod m0014_open_removals;
 mod m0015_person_handles;
 mod m0016_helper_since;
+mod m0017_person_budget;
 
 pub(super) const STEPS: &[Migration] = &[
     m0010_authority_read::MIGRATION,
@@ -19,4 +20,5 @@ pub(super) const STEPS: &[Migration] = &[
     m0014_open_removals::MIGRATION,
     m0015_person_handles::MIGRATION,
     m0016_helper_since::MIGRATION,
+    m0017_person_budget::MIGRATION,
 ];

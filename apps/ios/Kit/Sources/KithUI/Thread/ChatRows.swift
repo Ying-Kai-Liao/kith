@@ -149,6 +149,9 @@ struct ChatRow: View {
                 MemberPointerRow(entry: entry).padding(.top, 8)
             } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry) {
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
+                // A question that waits on a person in the room, or a hold that waits on the owner.
+                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
                 WaitingPointer(entry: entry, agent: agent).padding(.top, 8)
             } else {
@@ -363,6 +366,9 @@ struct AgentBubble: View {
     @Environment(BotStore.self) private var model
 
     var body: some View {
+        // Artifact links in the text stand in as cards under it; the text drops or retitles them.
+        let page = (entry.data.files ?? []).isEmpty ? ArtifactLinks.process(entry.data.text ?? "", complete: entry.data.status != "streaming") : nil
+        let text = page?.text ?? entry.data.text ?? ""
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 if let files = entry.data.files, !files.isEmpty {
@@ -377,15 +383,17 @@ struct AgentBubble: View {
                     } else {
                         ForEach(files) { file in SharedFileView(entry: entry, file: file) }
                     }
+                } else if let page, page.text.isEmpty, !page.links.isEmpty {
+                    EmptyView()
                 } else if late {
                     LateBubble(quote: lateQuote) {
-                        MarkdownText(entry.data.text ?? "", cached: entry.data.status != "streaming").equatable().fixedSize(horizontal: false, vertical: true)
+                        MarkdownText(text, cached: entry.data.status != "streaming").equatable().fixedSize(horizontal: false, vertical: true)
                     }
                 } else if case let .gist(gist)? = fold, !opened {
                     GistBubble(gist: gist, open: toggleFold)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        MarkdownText(entry.data.text ?? "", cached: entry.data.status != "streaming").equatable()
+                        MarkdownText(text, cached: entry.data.status != "streaming").equatable()
                             // A reply is never cut: take the height the text needs, whatever the row proposes.
                             .fixedSize(horizontal: false, vertical: true)
                         if fold != nil { GistToggle(title: "See less", hint: "Shows only the first sentence", action: toggleFold) }
@@ -406,6 +414,7 @@ struct AgentBubble: View {
                     return items
                 }
                 .kithSheet(isPresented: $selecting) { SelectTextSheet(text: MarkdownText.plain(entry.data.text ?? "")) }
+            if let links = page?.links, !links.isEmpty { ArtifactCards(links: links).padding(.top, 4) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 40)

@@ -318,7 +318,7 @@ struct BotSettingsForm: View {
                 }
             }
 
-            Text("This agent's tools and skills are kept by Kith. Change them with kith on the Mac or in the Mac app.")
+            Text("This agent's tools and skills are kept by Kith. Change them with kith on the Mac or in the Mac app.") // pronoun-ok: about bots, agents or things
                 .font(.footnote).foregroundStyle(Palette.secondary)
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Palette.danger)

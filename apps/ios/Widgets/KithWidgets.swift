@@ -70,7 +70,7 @@ struct BotsWidget: Widget {
                 .containerBackground(WidgetStyle.ground, for: .widget)
         }
         .configurationDisplayName("Bots")
-        .description("Bots that need you, running tasks, and their current activity.")
+        .description("Bots that need you, running tasks, and their current activity.") // pronoun-ok: about bots, agents or things
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }

@@ -21,8 +21,8 @@ private func bot(_ state: BotGuestState, id: String = "bg", owner: String? = "sa
     #expect(line(bot(.pending)) == "Waiting for you")
     #expect(line(bot(.pending, created: nowMs - 2 * 86_400_000)) == "Waiting for you · 2 days")
     #expect(line(bot(.pending), .invitee) == "Waiting for Kai to allow it")
-    #expect(line(bot(.active, connected: true)) == "Asks house, notes · online now")
-    #expect(line(bot(.active, lastSeen: nowMs - 2 * 3_600_000)) == "Asks house, notes · last asked 2 hours ago")
+    #expect(line(bot(.active, connected: true)) == "Asks House, Notes · online now")
+    #expect(line(bot(.active, lastSeen: nowMs - 2 * 3_600_000)) == "Asks House, Notes · last asked 2 hours ago")
     #expect(line(bot(.denied)) == "You said no")
     #expect(line(bot(.denied), .invitee) == "Kai said no")
     #expect(line(bot(.revoked, revoked: nowMs - 3_600_000)) == "Removed 1 hour ago")
@@ -44,7 +44,7 @@ private func bot(_ state: BotGuestState, id: String = "bg", owner: String? = "sa
 @Test func requestCardTextAndButtons() {
     let card = DecisionCardModel(botRequest: bot(.pending, agents: ["house", "notes", "finance", "x"]))
     #expect(card.heading == "Sam's bot · Grok")
-    #expect(card.question == "Rex wants to ask house, notes and 2 more")
+    #expect(card.question == "Rex wants to ask House, Notes and 2 more")
     #expect(card.options.map(\.id) == ["allow", "deny", "always"])
     #expect(card.options.last?.title == "Always allow Sam's bots")
     // Kai's own bot has nobody to always allow.
@@ -101,4 +101,10 @@ private struct FakeHost: BotGuestHost {
     let old = BotGuestStore(host: { FakeHost(calls: calls, unknown: true) }, isOwner: { true })
     await old.refresh()
     #expect(old.unsupported && old.error == nil)
+}
+
+@Test func rowLineUsesAgentDisplayNames() {
+    let model = BotGuestRowModel(bot(.active, connected: true), viewer: .owner, ownerName: "Kai",
+                                 agentName: { $0 == "house" ? "Ada" : $0 }, now: now)
+    #expect(model.line == "Asks Ada, notes · online now")
 }

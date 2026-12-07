@@ -13,6 +13,15 @@
 # addresses are blocked by the proxy too. The proxy itself is the feature `network_proxy`, which has to come in
 # CODEX_CONFIG (engine_run.rs sets it): codex-acp's own session config has a `features` table that wins over a flag here.
 # Without it in CODEX_CONFIG the profile would be plain network, so codex starts as it is and the run has none.
+# A reader's or step agent's owner run (KITH_RUN_BOX, design 2026-12-07-sandboxed-service-steps) comes with a profile of its own
+# in KITH_CODEX_PROFILE (a TOML table, built by the launcher's `engines::CodexBox`) under KITH_CODEX_PROFILE_NAME: the run's
+# writable folders, the role, `~/.kith`, the kernel, the store and other agents read-only under them, and the files that hold
+# secrets unreadable. It has network only through the managed proxy too, and only when the name is `kith-network`.
+if [ -n "${KITH_CODEX_PROFILE:-}" ] && [ -n "${KITH_CODEX_PROFILE_NAME:-}" ]; then
+  exec codex "$@" \
+    -c "permissions.${KITH_CODEX_PROFILE_NAME}=${KITH_CODEX_PROFILE}" \
+    -c "default_permissions=\"${KITH_CODEX_PROFILE_NAME}\""
+fi
 case "${CODEX_CONFIG:-}" in
   *'"network_proxy":true'* | *'"network_proxy": true'*) ;;
   *) exec codex "$@" ;;

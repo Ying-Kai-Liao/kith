@@ -139,6 +139,9 @@ public struct EntryData: Codable, Hashable, Sendable {
     public var ownerName: String?
     public var state: String?
     public var ask: RoomAsk?
+    /// notice `roomCardWaiting`: why it waits (`hold`: her @ of an agent not shared with her; `ask`: an agent's question) and, on a
+    /// closed one, how it ended in `outcome` (`allowed`, `declined`, `expired`, `closed`; the live event only). Absent from an older host.
+    public var reason: String?
     /// notice `roomCardWaiting` for a proposal to let someone in: `kind` is `roomInvite`, `proposer` is who asked and `invitee`
     /// the name asked for (serve/host/src/chat/room_invite.rs). Nil on every other pointer, and from an older host.
     public var kind: String?
