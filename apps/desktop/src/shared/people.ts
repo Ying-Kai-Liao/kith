@@ -15,6 +15,8 @@ export interface PersonDevice {
 export interface Person {
   personId: string
   name: string
+  /** The account bound to this person, or the contact's account for a person made by a share before the first Open. Absent from a host before shares. */
+  userId?: string | null
   /** Agents on the person's own membership rows: the ones Edit access changes. */
   agents: Record<string, Role>
   /** Agents everyone holds (the `*` row). Shown, never edited per person, never sent back as theirs. */
@@ -76,6 +78,7 @@ export function parsePeople(raw: unknown): Person[] {
     return {
       personId: str(r.personId),
       name: str(r.name) || str(r.personId),
+      userId: str(r.userId) || null,
       agents: roles(r.agents),
       everyoneAgents: roles(r.everyoneAgents),
       createdAt: num(r.createdAt),

@@ -6,7 +6,7 @@
 //! and learns of memberships back through `remote::members`.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
-use super::{invite_address, invite_preview, roles, str_arg};
+use super::{invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::chat::{invite_rooms, room_people};
@@ -26,9 +26,6 @@ use kith_kernel::GUESTS_NOT_ON_WINDOWS;
 
 /// An invite's link stays good this long (the cloud allows 7 days for an unbound one; people share 6.2).
 const INVITE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Dollars a month an invited person's runs of one agent may cost, until the owner changes it.
-const BUDGET: &str = "20";
-
 /// kith-auth rewrites auth.json whole on every change: one writer at a time.
 pub(crate) static AUTH_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -142,23 +139,16 @@ pub(super) async fn retired(bin: &Path, id: &str) -> bool {
     super::authority::run_auth(bin, &["retired", id]).await.is_ok()
 }
 
-pub(super) async fn grant(bin: &Path, person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
+/// A grant carries no per-agent budget any more (`_fresh`, whether it is the first of this agent, is kept for the
+/// callers): the person's one monthly limit over all their agents is set where the person is made.
+pub(super) async fn grant(bin: &Path, person: &str, agent: &str, role: &str, _fresh: bool) -> Result<()> {
     let preset = format!("preset={role}");
-    let mut args = vec!["member", agent, person, preset.as_str()];
-    // A first grant carries the default budget; a changed role keeps whatever budget the owner set since.
-    let budget = format!("budget={BUDGET}");
-    if fresh {
-        args.push(&budget);
-    }
-    super::authority::run_auth(bin, &args).await.map(drop)
+    super::authority::run_auth(bin, &["member", agent, person, preset.as_str()]).await.map(drop)
 }
 
 /// [`grant`] through the core: `people.grant`, with the settings `kith-auth member` gets.
-async fn core_grant(person: &str, agent: &str, role: &str, fresh: bool) -> Result<()> {
-    let mut params = json!({"person": person, "agent": agent, "preset": role});
-    if fresh {
-        params["budget"] = BUDGET.into();
-    }
+async fn core_grant(person: &str, agent: &str, role: &str, _fresh: bool) -> Result<()> {
+    let params = json!({"person": person, "agent": agent, "preset": role});
     super::authority::owner_call("people.grant", params, false).await.map(drop)
 }
 
@@ -228,12 +218,11 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let agents = roles_of(&b["agents"])?;
     let rooms = invite_rooms_of(hub, &b["rooms"])?;
     // Refused before anything is made, so junk leaves nothing to undo.
-    // People share: "Someone new" carries no address, and a link is the one way in. An address a caller still sends is
-    // dropped (the D1 code that kept it goes with package I), so it can't bind an invite to anyone.
+    // People share: "Someone new" carries no address, and a link is the one way in. An address an old app still sends
+    // is logged and dropped, so it can't bind an invite to anyone.
     if b["address"].as_str().is_some_and(|a| !a.trim().is_empty()) {
         tracing::info!("createInvite: an address was sent and is ignored");
     }
-    let address: Option<invite_address::Address> = None;
     // Refused here, before anything is made; `make_invite` reads it again from `b`.
     invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
@@ -241,7 +230,7 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let _w = AUTH_WRITES.lock().await;
 
     let mut undo = Undo::default();
-    let outcome = make_invite(hub, &bin, b, &agents, &rooms, address.as_ref(), &mut undo).await;
+    let outcome = make_invite(hub, &bin, b, &agents, &rooms, &mut undo).await;
     if outcome.is_err() {
         undo.run(hub, &bin).await;
     }
@@ -254,7 +243,6 @@ async fn make_invite(
     b: &Value,
     agents: &BTreeMap<String, String>,
     rooms: &[String],
-    address: Option<&invite_address::Address>,
     undo: &mut Undo,
 ) -> Result<Value> {
     // An owner-supplied id obeys kith-auth's rule: no leading dash, nothing that could pass for a flag.
@@ -306,6 +294,8 @@ async fn make_invite(
             id
         }
     };
+    // The person's one monthly limit over all their agents, unless they have one or the owner chose none.
+    crate::limits::default_person_cap(bin, &person).await.context("setting their monthly limit")?;
     // A room part joins only through this invite's own proof, and an account that already joined here is not accepted
     // again (`members::apply`), so rooms on such an invite would never join.
     if !rooms.is_empty() && hub.store.memberships()?.iter().any(|m| m.person_id == person) {
@@ -348,9 +338,6 @@ async fn make_invite(
     hub.store.put_invite(&invite)?;
     undo.invite = Some(invite_id.clone());
     hub.store.put_invite_rooms(&invite_id, rooms)?;
-    if let Some(a) = address {
-        hub.store.put_invite_address(&invite_id, a.kind.as_str(), &a.value)?;
-    }
     // Sealed with the token, so only the link opens it; one that can't be made leaves the invite with the generic text.
     let note = invite_preview::parse_note(b["note"].as_str())?;
     let content = invite_preview::build(hub, agents, rooms, note.as_deref(), invite.expires_at).await;
@@ -360,7 +347,7 @@ async fn make_invite(
         token_hash: hex(&crypto::sha256(&[proof.as_bytes()])),
         expires_at: invite.expires_at,
         preview,
-        addr_hash: address.map(invite_address::hash),
+        addr_hash: None,
         for_user: None,
         made_base: None,
     };
@@ -640,6 +627,9 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // logged: the file has the change, and the gate only closes until `core-migrate` imports it.
             // A switched host wrote the core already (`run_auth`): no second copy to make.
             let on_core = super::authority::mirrors_to_core() && !super::authority::switched_now();
+            // A grant carries no per-agent budget: an old person with no limit over all their agents gets the default
+            // before they get another agent, so a new agent never runs uncapped.
+            crate::limits::default_person_cap(&bin, id).await.context("setting their monthly limit")?;
             for (agent, role) in &want {
                 let had = roles::may_use(id, agent).await;
                 grant(&bin, id, agent, role, !had).await.with_context(|| format!("giving {id} {agent}"))?;

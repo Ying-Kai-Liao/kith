@@ -404,14 +404,10 @@
     "ContactEpoch": { "doc": "Body of an end or an undo: the epoch the caller saw.", "fields": { "epoch": "int" } },
     "ContactChanged": { "fields": { "status": "ContactChange", "epoch": "int", "live": "bool", "pgen": "int?" } },
     "AcceptInvite": {
-      "doc": "Exactly one proof: token is h1 (the invite link's proof), never the token itself; or byAddress true, the invite was sent to a verified address of the signed-in account (the cloud reads the addresses from Clerk again, never from the client). Both or neither: 400.",
-      "fields": { "token": "string?", "byAddress": "bool?" }
+      "doc": "The proof: token is h1 (the invite link's proof), never the token itself. Without it: 400.",
+      "fields": { "token": "string?" }
     },
     "InviteAccepted": { "fields": { "computerId": "string", "membershipId": "string?" } },
-    "InviteClaimed": {
-      "doc": "Answer to claiming by address: the one live invite sent to a verified address of the signed-in account. Only these ids and the owner's display name (omitted when the cloud has none); never the agents, the note, other invites or any hash. No invite for the address (none, expired, used or cancelled alike) is one 404 notFound answer, so the answer can't tell them apart.",
-      "fields": { "computerId": "string", "inviteId": "string", "ownerName": "string?" }
-    },
     "AcceptBotInvite": { "fields": { "token": "string", "name": "string", "provider": "string?" } },
     "BotInviteAccepted": { "fields": { "computerId": "string", "botDeviceId": "string" } }
   },
@@ -529,10 +525,6 @@
 
     "acceptInvite": {
       "method": "POST", "path": "v1/invites/{inviteId}/accept", "auth": "user", "request": "AcceptInvite", "response": "InviteAccepted"
-    },
-    "claimInviteByEmail": {
-      "doc": "Signed in, no body, rate-limited per account: finds the live invite sent to one of the account's verified email addresses (taken from Clerk, never from the client). Read-only: it seats nobody and marks nothing used; accepting stays acceptInvite / proveInvite. No match: 404 notFound.",
-      "method": "POST", "path": "v1/invites/claim", "auth": "user", "response": "InviteClaimed"
     },
     "invitePreview": {
       "doc": "Unauthenticated, rate-limited by IP: what the /i/ page and the app show before sign-in. Unknown invite: 404.",

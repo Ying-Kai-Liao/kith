@@ -123,9 +123,9 @@ public struct RoomEndLine: Hashable, Sendable {
     public var text: String
     public var offersMore: Bool
 
-    /// "Give them 10 more": sends "Keep going" with this many turns.
+    /// "10 more turns": sends "Keep going" with this many turns.
     public static let moreTurns = Turns.standard
-    public static var moreLabel: String { "Give them \(moreTurns) more" }
+    public static var moreLabel: String { "\(moreTurns) more turns" }
     public static let moreText = "Keep going"
 }
 

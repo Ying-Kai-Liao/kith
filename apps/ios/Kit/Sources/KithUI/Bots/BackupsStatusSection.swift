@@ -63,7 +63,7 @@ public struct BackupsComputerSection: View {
 
     private var title: String { labeled ? "Backups on \(store.hostName)" : "Backups" }
     private var footer: String {
-        "Turns start on the main account. When it runs out of usage, they move down this list until the limit lifts. Change both on the computer."
+        "Turns start on the main account. When it runs out of usage, they move down this list until the limit lifts. Change both on the computer." // pronoun-ok: about bots, agents or things
     }
 
     private func load() async {

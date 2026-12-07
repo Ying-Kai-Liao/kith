@@ -40,7 +40,7 @@ struct RoutineWebhookPanel: View {
         }
         .task(id: routineId) { await load(rotate: false) }
         .kithDialog("Replace the key?", isPresented: $confirmRotate,
-                      message: "Senders using the current key stop working until they get the new one.") {
+                      message: "Senders using the current key stop working until they get the new one.") { // pronoun-ok: about bots, agents or things
             [DialogAction("Replace key", destructive: true) { Task { await load(rotate: true) } }]
         }
     }
@@ -50,7 +50,7 @@ struct RoutineWebhookPanel: View {
             return "The Kith cloud is off, so only this computer can send to it."
         }
         return "POST with Authorization: Bearer <key>. For GitHub, use content type application/json and the key as the secret. "
-            + "Deliveries wait up to 72 hours while this computer is off. They pass through the Kith cloud, which can read them."
+            + "Deliveries wait up to 72 hours while this computer is off. They pass through the Kith cloud, which can read them." // pronoun-ok: about bots, agents or things
     }
 
     /// A selectable monospaced value with a copy button, plus any extra buttons.

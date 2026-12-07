@@ -154,28 +154,6 @@ public struct CloudClient: Sendable {
         return try await request("POST", CloudPath.acceptInvite(inviteId), body: AcceptInvite(token: proof))
     }
 
-    /// Joins the computer an invite was sent to by address, with no link: the cloud checks the invite against the
-    /// account's verified email addresses itself. Same answer and repeat behavior as `acceptInvite(_:proof:)`.
-    public func acceptInviteByAddress(computerId: String, inviteId: String) async throws -> InviteAccepted {
-        guard InviteLink.isID(inviteId) else {
-            throw CloudError(status: 0, code: "badInvite", message: "This invite isn't valid.")
-        }
-        return try await request("POST", CloudPath.acceptInvite(inviteId), body: AcceptInvite(byAddress: true))
-    }
-
-    /// The invite the cloud holds for this account's verified email address (a fresh install with no link), or nil when
-    /// there is none. The cloud answers one 404 for every kind of miss; read-only, it accepts nothing: the caller
-    /// continues with the returned ids.
-    public func claimInviteByEmail() async throws -> InviteClaimed? {
-        do {
-            return try await request("POST", CloudPath.claimInviteByEmail)
-        } catch let e as CloudError where e.status == 404 && e.code == CloudErrorCode.notFound.rawValue {
-            return nil
-        }
-    }
-
-    // MARK: claims (§4.2 A)
-
     // MARK: plumbing
 
     struct NoBody: Encodable {}

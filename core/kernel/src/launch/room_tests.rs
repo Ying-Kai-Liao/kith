@@ -467,6 +467,26 @@ fn her_own_turn_is_found_by_the_id_she_is_seated_under_after_a_rename() {
     );
 }
 
+// The real kith-auth resolve behind `Renamed` does not run on the windows runner.
+#[cfg(unix)]
+#[test]
+fn a_room_author_carries_their_one_monthly_cap_and_the_ids_it_counts_under() {
+    // Her cap is on her row (kept through the rename), and the room's answer hands it to the launch with her old id.
+    let home = Renamed::new("person-cap", Some(json!({"budget": "5"})));
+    let path = home.0.join("auth.json");
+    let mut auth: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    auth["people"]["jasmine"]["budget"] = json!("30");
+    std::fs::write(&path, auth.to_string()).unwrap();
+    let a = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "jas").unwrap();
+    assert_eq!(a["person_budget"], "30");
+    assert_eq!(a["person_was"], json!(["jasmine", "jas"]));
+    // the owner's choice of no limit, or none at all, leaves the keys out (a present null would read as a cap)
+    auth["people"]["jasmine"]["budget"] = json!("off");
+    std::fs::write(&path, auth.to_string()).unwrap();
+    let a = launch_answer(&home.ctx(), "scout", "room-g-1", "g", "jas", "jas").unwrap();
+    assert!(a.get("person_budget").is_none() && a.get("person_was").is_none());
+}
+
 #[test]
 fn revoked_held_and_unreadable_people_still_refuse_the_room() {
     let mut revoked = lacking("jas", false);
