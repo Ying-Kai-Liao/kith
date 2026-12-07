@@ -185,11 +185,11 @@ async fn a_post_folded_in_place_by_a_later_run_points_at_the_newest_message() {
     let lane = crate::store::Lane::main("mine");
     let mut args = card("Status");
     args["fold"] = "status".into();
-    f.post("run", args.clone()).await;
+    f.post("acp:mine:", args.clone()).await;
     let first = reply(&f, &lane);
     crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&first));
     args["title"] = "Status 2".into();
-    f.post("run", args).await;
+    f.post("acp:mine:", args).await;
     let posts = f.hub.store.posts_page(None, 10).unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].source_entry, None, "the rewrite has no message yet, never the old run's");
@@ -201,18 +201,34 @@ async fn a_post_folded_in_place_by_a_later_run_points_at_the_newest_message() {
 #[tokio::test]
 async fn no_message_a_foreign_message_or_an_old_post_leaves_the_entry_alone() {
     let f = Fixture::new();
-    f.post("run", card("A")).await;
+    f.post("acp:mine:", card("A")).await;
     let other = reply(&f, &crate::store::Lane::main("others"));
     crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&other));
     assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry, None, "another chat's message is no target");
     // The turn ended without a message: the waiting post is let go, so a later turn's reply is not taken for its own.
-    f.post("run", card("B")).await;
+    f.post("acp:mine:", card("B")).await;
     crate::feed::point_at_reply(&f.hub, "mine", None, 0, None);
     let later = reply(&f, &crate::store::Lane::main("mine"));
     crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&later));
     assert!(f.hub.store.posts_page(None, 10).unwrap().iter().all(|p| p.source_entry.is_none()));
     // A post made before the turn began is not that turn's.
-    f.post("run", card("C")).await;
+    f.post("acp:mine:", card("C")).await;
     crate::feed::point_at_reply(&f.hub, "mine", None, now_ms() + 10_000, Some(&later));
     assert!(f.hub.store.posts_page(None, 10).unwrap().iter().all(|p| p.source_entry.is_none()));
+}
+
+#[tokio::test]
+async fn a_scheduled_runs_post_points_at_the_message_its_outbox_lands() {
+    let f = Fixture::new();
+    // A job the core fired is no chat turn: its session is not an app chat's.
+    assert_eq!(f.post("schedule:ops:daily", card("Brief")).await["ok"], true);
+    let landed = reply(&f, &crate::store::Lane::main("mine"));
+    crate::feed::point_detached(&f.hub, "mine", "ops", now_ms(), &landed);
+    assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry.as_deref(), Some(landed.as_str()));
+    // Another agent's message, or one much later than the post, takes nothing; a chat turn's end takes no job's post.
+    f.post("schedule:ops:daily", card("Later")).await;
+    crate::feed::point_at_reply(&f.hub, "mine", None, 0, Some(&landed));
+    crate::feed::point_detached(&f.hub, "mine", "other", now_ms(), &landed);
+    crate::feed::point_detached(&f.hub, "mine", "ops", now_ms() + 3_600_000, &landed);
+    assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry, None);
 }
