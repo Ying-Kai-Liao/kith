@@ -1697,7 +1697,7 @@ jobs:
         with:
           workspaces: serve/host
           shared-key: desktop-macos-dev-app
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
       - name: Native pieces
         run: |
           mkdir -p build/native
