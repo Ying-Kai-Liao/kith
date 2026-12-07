@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "0bd065ba7339daa3b066ffada67497c51bab11fe85b17b27ab8a2327232620e1";
+pub const CONTRACT_SHA256: &str = "3f6643a090fe9dbf2d5892f41842d1d6ce91e5ceb361bb0ef019bcef0787b36e";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -3100,7 +3100,7 @@ pub mod method {
     pub const PEER_STOP: &str = "peerStop";
     /// Mac link: a `--to` follow-up to the ask the paired computer sent under `key`, as a turn of its session. The same words are one message.
     pub const PEER_TO: &str = "peerTo";
-    /// Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional) is the email or phone the invite is meant for: an email is trimmed and lowercased, a phone is kept as +digits (E.164), anything else is refused. The Mac keeps it with the invite and tells the cloud only a hash of it; a phone address never proves anything by itself. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
+    /// Makes an invite for a new person (`name`, optional: a new person without one is `guest-<6 hex>` and takes the name of the account that joins) or one kith already knows (`personId`), with the agents offered (agent -> member|guest). `rooms` (rooms with people) names group rooms the person is put in once a device of theirs has proved the invite, or at the next host start if the host stopped between; a room the person left or Kai took them out of is never joined again by the invite. The cloud's invite is the same with or without rooms. `address` (optional, ignored) was the email or phone the invite was meant for; an old app may still send it. Since people share it is kept nowhere and never sent to the cloud. `note` (optional) is the inviter's own words, trimmed, at most 280 characters, no control characters (refused otherwise); it is kept only inside the sealed preview the invite posts, never as plain text. Refused with rooms while the host setting is off, for a room that takes no people, for an agent in the room the person is not granted, and for a person who has already joined here.
     pub const CREATE_INVITE: &str = "createInvite";
     /// Rooms with people: lets a person into a group room, one step with one new gen. Refused while the host setting is off, for the owner, for a room with no Kith agent or with an outside bot, and for a person not granted any agent in it (asked live).
     pub const ADD_ROOM_PERSON: &str = "addRoomPerson";

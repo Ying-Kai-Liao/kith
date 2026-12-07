@@ -6,7 +6,7 @@
 //! and learns of memberships back through `remote::members`.
 
 use super::devices::{Caller, NotAllowed, Principal, principal};
-use super::{invite_address, invite_preview, roles, str_arg};
+use super::{invite_preview, roles, str_arg};
 use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::chat::{invite_rooms, room_people};
@@ -228,12 +228,11 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let agents = roles_of(&b["agents"])?;
     let rooms = invite_rooms_of(hub, &b["rooms"])?;
     // Refused before anything is made, so junk leaves nothing to undo.
-    // People share: "Someone new" carries no address, and a link is the one way in. An address a caller still sends is
-    // dropped (the D1 code that kept it goes with package I), so it can't bind an invite to anyone.
+    // People share: "Someone new" carries no address, and a link is the one way in. An address an old app still sends
+    // is logged and dropped, so it can't bind an invite to anyone.
     if b["address"].as_str().is_some_and(|a| !a.trim().is_empty()) {
         tracing::info!("createInvite: an address was sent and is ignored");
     }
-    let address: Option<invite_address::Address> = None;
     // Refused here, before anything is made; `make_invite` reads it again from `b`.
     invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
@@ -241,7 +240,7 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let _w = AUTH_WRITES.lock().await;
 
     let mut undo = Undo::default();
-    let outcome = make_invite(hub, &bin, b, &agents, &rooms, address.as_ref(), &mut undo).await;
+    let outcome = make_invite(hub, &bin, b, &agents, &rooms, &mut undo).await;
     if outcome.is_err() {
         undo.run(hub, &bin).await;
     }
@@ -254,7 +253,6 @@ async fn make_invite(
     b: &Value,
     agents: &BTreeMap<String, String>,
     rooms: &[String],
-    address: Option<&invite_address::Address>,
     undo: &mut Undo,
 ) -> Result<Value> {
     // An owner-supplied id obeys kith-auth's rule: no leading dash, nothing that could pass for a flag.
@@ -348,9 +346,6 @@ async fn make_invite(
     hub.store.put_invite(&invite)?;
     undo.invite = Some(invite_id.clone());
     hub.store.put_invite_rooms(&invite_id, rooms)?;
-    if let Some(a) = address {
-        hub.store.put_invite_address(&invite_id, a.kind.as_str(), &a.value)?;
-    }
     // Sealed with the token, so only the link opens it; one that can't be made leaves the invite with the generic text.
     let note = invite_preview::parse_note(b["note"].as_str())?;
     let content = invite_preview::build(hub, agents, rooms, note.as_deref(), invite.expires_at).await;
@@ -360,7 +355,7 @@ async fn make_invite(
         token_hash: hex(&crypto::sha256(&[proof.as_bytes()])),
         expires_at: invite.expires_at,
         preview,
-        addr_hash: address.map(invite_address::hash),
+        addr_hash: None,
         for_user: None,
         made_base: None,
     };

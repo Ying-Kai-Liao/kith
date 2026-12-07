@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CODE_HINT, type JoinStep } from '@shared/invite-join'
 import type { InviteLink } from '@shared/invite'
 import type { RelayState } from '@shared/relay'
@@ -20,6 +20,7 @@ import { InvitePreviewCard, useInvitePreview } from './InvitePreview'
 import { pickDoneTarget } from './invite-preview-logic'
 import { emptyAccountText, noticeFor } from './notice'
 import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatViews'
+import { ShareOpener } from './share-open'
 import { webSession } from './session'
 import { SharedWithYou } from './SharedWithYou'
 import './web.css'
@@ -214,6 +215,35 @@ function MemberApp() {
   usePersonChatSync(personChat)
   const [personOpen, setPersonOpen] = useState<string | null>(null)
   const [confirmOut, setConfirmOut] = useState(false)
+  // Open on a share card in the person chat: join if this browser isn't on that computer yet, start the chat, tell the owner.
+  // The opener keeps its state across renders, so it reads the latest list through a ref.
+  const macsRef = useRef(macs)
+  macsRef.current = macs
+  const opener = useMemo(() => {
+    if (!personChat || !personOpen) return null
+    const contactId = personOpen
+    return new ShareOpener({
+      isMember: (computerId) => macsRef.current.computers.some((c) => c.computerId === computerId && c.role === 'member'),
+      startChat: async (computerId, agent) => {
+        const bot = app.store(computerId)?.roster.find((b) => b.hqAgent === agent)
+        if (bot) app.select({ computerId, botId: bot.id })
+        return !!bot
+      },
+      join: async (link) => {
+        inviteJoin.link = link
+        await inviteJoin.run()
+        const end = inviteJoin.state
+        // Waiting for the computer is not joined: nothing is opened, nothing is told to the owner.
+        if (end?.step === 'done') {
+          inviteJoin.dismiss()
+          return { ok: true }
+        }
+        return { ok: false, text: end?.step === 'waiting' ? 'Waiting for the computer. Try again in a moment.' : (end?.message ?? "Couldn't join. Try again.") }
+      },
+      send: (event, card, text) => personChat.sendEvent(contactId, text, { event, ofUser: personChat.me ?? '', card }),
+      now: Date.now,
+    })
+  }, [app, personChat, personOpen])
 
   useEffect(() => window.kith.relay.onState((id, s) => setStates((prev) => ({ ...prev, [id]: s }))), [])
 
@@ -355,7 +385,7 @@ function MemberApp() {
         </nav>
         <section className="web-thread" aria-label="Conversation">
           {personShown && personChat && personOpen ? (
-            <PersonChatView key={personOpen} chat={personChat} contactId={personOpen} />
+            <PersonChatView key={personOpen} chat={personChat} contactId={personOpen} opener={opener} />
           ) : showAgentThread && selected && selectedStore ? (
             <StoreContext.Provider value={selectedStore}>
               <ThreadView key={refKey(selected)} botId={selected.botId} />

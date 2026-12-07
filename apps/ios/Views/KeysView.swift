@@ -16,7 +16,7 @@ struct KeysSection: View {
     }
 
     var body: some View {
-        CardSection("Keys and accounts", footer: "Service keys your agents use, kept in the Keychain on \(store.hostName). Agents never see them.") {
+        CardSection("Keys and accounts", footer: "Service keys your agents use, kept in the Keychain on \(store.hostName). Agents never see them.") { // pronoun-ok: about bots, agents or things
             Button { showing = true } label: {
                 LinkRow { Label("Keys and accounts", systemImage: "key") }
             }

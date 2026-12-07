@@ -19,7 +19,7 @@ private struct DeleteBotConfirmation: ViewModifier {
         content.kithDialog(
             "Delete \(bot?.name ?? "agent")?",
             isPresented: Binding(get: { bot != nil }, set: { if !$0 { bot = nil } }),
-            message: bot?.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are."
+            message: bot?.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are." // pronoun-ok: about bots, agents or things
         ) {
             // Captured now: the dialog clears `bot` before running the action.
             let target = bot

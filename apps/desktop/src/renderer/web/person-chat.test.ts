@@ -32,7 +32,7 @@ const theirs = signerFromSeed(new Uint8Array(32).fill(2))
 const CONTACT = 'ct_AAECAwQFBgcICQoLDA0ODw'
 const MSG = 'pm_AAAAAAAAAAAAAAAAAAAAAA'
 
-async function setup(contactPatch: Partial<Contact> = {}, putHook?: (key: string) => void, withSender = true) {
+async function setup(contactPatch: Partial<Contact> = {}, putHook?: (key: string) => void, withSender = true, bodyExtra: Record<string, unknown> = {}, computerOf: string | null = null) {
   const pair = (await subtle.generateKey({ name: 'X25519' }, false, ['deriveBits'])) as CryptoKeyPair
   const boxPub = new Uint8Array(await subtle.exportKey('raw', pair.publicKey))
   const myKey = b64url(mine.publicKey)
@@ -44,11 +44,11 @@ async function setup(contactPatch: Partial<Contact> = {}, putHook?: (key: string
         { userId: ME, key: myKey, boxKey: b64url(boxPub), boxSig: b64url(await makeBoxSig(mine, ME, boxPub)), platform: 'web', name: 'x', addedAt: 1 },
         ...(withSender ? [{ userId: THEM, key: theirKey, boxKey: 'x', boxSig: 'x', platform: 'ios', name: 'y', addedAt: 1 }] : []),
       ],
-      computers: [],
+      computers: computerOf ? [{ userId: THEM, computerId: computerOf, signKey: theirKey, boxKey: 'x' }] : [],
     },
     ...contactPatch,
   }
-  const env = await seal({ signer: theirs, contactId: CONTACT, epoch: 1, msgId: MSG, plaintext: text(JSON.stringify({ v: 1, text: 'hi', ts: 1_000 })), recipients: [{ r: myKey, boxPub }] })
+  const env = await seal({ signer: theirs, contactId: CONTACT, epoch: 1, msgId: MSG, plaintext: text(JSON.stringify({ v: 1, text: 'hi', ts: 1_000, ...bodyExtra })), recipients: [{ r: myKey, boxPub }] })
   const item: PcInboxItem = {
     msgId: MSG, contactId: CONTACT, epoch: 1, senderUserId: THEM, senderKey: theirKey, ct: b64url(env.ct), sig: b64url(env.sig),
     epk: b64url(env.recipients[0]!.epk), wrap: b64url(env.recipients[0]!.wrap), recipientsHash: b64url(env.rhash), createdAt: 2_000,
@@ -119,4 +119,21 @@ test('the counter shows from 3,800 characters', () => {
   assert.equal(counterText(3799), null)
   assert.equal(counterText(3800), '200 left')
   assert.equal(counterText(4000), '0 left')
+})
+
+test('a sealed share event is kept with the computer that sealed it, so the thread can believe it', async () => {
+  const system = { event: 'agentShared', ofUser: THEM, card: 'sc_1', computerId: 'mac-1', agents: [{ agent: 'designer', name: 'Designer', level: 'ask' }] }
+  const { chat } = await setup({}, undefined, false, { system }, 'mac-1')
+  await chat.sync()
+  const entries = threadEntries(chat.thread(CONTACT), chat.contact(CONTACT)!, Date.now(), ME)
+  assert.ok(entries.some((e) => e.kind === 'card' && e.card.card === 'sc_1' && !e.mine))
+})
+
+test('the same event from a key that is not that computer shows its words, not a card', async () => {
+  const system = { event: 'agentShared', ofUser: THEM, card: 'sc_1', computerId: 'mac-OTHER', agents: [{ agent: 'designer', name: 'Designer', level: 'ask' }] }
+  const { chat } = await setup({}, undefined, false, { system }, 'mac-1')
+  await chat.sync()
+  const entries = threadEntries(chat.thread(CONTACT), chat.contact(CONTACT)!, Date.now(), ME)
+  assert.equal(entries.some((e) => e.kind === 'card'), false)
+  assert.ok(entries.some((e) => e.kind === 'message' && e.message.text === 'hi'))
 })

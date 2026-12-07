@@ -30,7 +30,7 @@ import Testing
         #expect(other.title == "Open in Mia's terminal")
         #expect(other.sentence == "On Mac mini.")
         #expect(other.button == nil)
-        #expect(WriterBannerModel.of(phase: .idle, mac: "x", mine: false).title == "Open in their terminal")
+        #expect(WriterBannerModel.of(phase: .idle, mac: "x", mine: false).title == "Open in someone else's terminal")
         #expect(WriterBannerModel.of(phase: .failed, mac: "x", mine: false).button == nil)
     }
 
