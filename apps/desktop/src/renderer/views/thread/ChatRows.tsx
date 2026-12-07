@@ -1,5 +1,5 @@
 import { SharedFileView } from './SharedImage'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isGroup, isWorking, needsInput, type Bot, type Entry } from '@shared/models'
 import { BotAvatar } from '../../components/Avatar'
 import { BotAvatar as KithBot } from '../../components/kith'
@@ -49,6 +49,8 @@ import { usePresence } from '../../components/Overlay'
 import { ownFold } from './own-fold'
 import { plainFirstLine } from '@shared/topics'
 import './others-fold.css'
+import { artifactLinks } from './artifact-links'
+import { ArtifactCards } from './ArtifactCards'
 
 /** The first line of the message that opened the run a reply belongs to, for a late reply to quote; null when unknown. */
 export function lateQuoteOf(store: BotStore, entry: Entry): string | null {
@@ -431,6 +433,7 @@ export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void
   const [hovering, setHovering] = useState(false)
   const [line, setLine] = useState(false)
   const copy = () => entry.data.text && window.kith.app.copy(entry.data.text)
+  const artifacts = useMemo(() => artifactLinks(entry.data.text ?? ''), [entry.data.text])
   // Scrolling the chat takes the line away again.
   useEffect(() => {
     if (!line) return
@@ -456,8 +459,9 @@ export function AgentBubble({ entry, reply }: { entry: Entry; reply?: () => void
             ...topicMenuItems(store, entry),
           ]}
         >
-          {entry.data.files?.length ? <div className="file-message-cards">{entry.data.files.map((file) => <SharedFileView key={file.id} entry={entry} file={file} />)}</div> : <MarkdownText text={entry.data.text ?? ''} />}
+          {entry.data.files?.length ? <div className="file-message-cards">{entry.data.files.map((file) => <SharedFileView key={file.id} entry={entry} file={file} />)}</div> : <MarkdownText text={artifacts.text} />}
         </Bubble>
+        {entry.data.files?.length ? null : <ArtifactCards links={artifacts.links} />}
         {line ? <ContextLine entry={entry} /> : null}
         <MessageActions className="trailing" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
       </div>
