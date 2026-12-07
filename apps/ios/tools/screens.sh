@@ -47,6 +47,7 @@ modes=(
   "demo-invitee-you-sharer|-kithDemoScreens invitee-you-sharer"
   "demo-page-kit|-kithDemoScreens page-kit"
   "demo-usage|-kithDemoScreens usage"
+  "demo-done-marks|-kithDemoScreens done-marks"
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"

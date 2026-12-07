@@ -13,7 +13,7 @@ extension RichCard {
 }
 
 /// A card folded to one line: a changed or removed job, or a card after its day (tap opens it in place).
-private struct FoldedRichCard: View {
+struct FoldedRichCard: View {
     let fold: ScheduleCardModel.Fold
     let open: () -> Void
 
