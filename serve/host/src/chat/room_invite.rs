@@ -81,6 +81,7 @@ fn card(
     room_gen: i64,
     proposer_name: &str,
 ) -> Value {
+    let allow_name = if name.trim().is_empty() { "Let in".to_owned() } else { format!("Let {} in", name.trim()) };
     let new = if known.is_some() { "one of your people" } else { "new person" };
     let gives = if known.is_some() {
         "they already have their own access".to_owned()
@@ -96,7 +97,7 @@ fn card(
         ),
         "toolKind": "roomInvite", "status": "pending",
         "options": [
-            {"optionId": "allow", "name": "Let them in", "kind": "roomInvite"},
+            {"optionId": "allow", "name": allow_name, "kind": "roomInvite"},
             {"optionId": "notnow", "name": "Not now", "kind": "roomInvite"},
         ],
         "roomInvite": {"room": room, "person": proposer, "name": name, "contact": contact, "known": known, "agents": agents, "gen": room_gen},

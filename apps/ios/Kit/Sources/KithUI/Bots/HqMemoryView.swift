@@ -44,7 +44,7 @@ struct HqMemoryCard: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Palette.accent)
                     }
-                    CardSection("Forget a fact", footer: forgotten.map { "No agent will write “\($0)” to memory again. Lines already written stay until you edit them." }
+                    CardSection("Forget a fact", footer: forgotten.map { "No agent will write “\($0)” to memory again. Lines already written stay until you edit them." } // pronoun-ok: about bots, agents or things
                                     ?? "Keeps a fact out of every agent's memory from now on.") {
                         forgetRow(store)
                     }
@@ -105,7 +105,7 @@ struct HqMemoryCard: View {
         if let list = store.list {
             let entries = shared ? list.shared : list.agent
             if entries.isEmpty {
-                SheetNote(text: shared ? "Nothing shared yet." : "No memory files yet. They appear as this agent learns.")
+                SheetNote(text: shared ? "Nothing shared yet." : "No memory files yet. They appear as this agent learns.") // pronoun-ok: about bots, agents or things
             }
             ForEach(entries) { file in
                 Button { withAnimation(Motion.layout) { target = HqMemoryTarget(shared: file.shared, name: file.name) } } label: {
