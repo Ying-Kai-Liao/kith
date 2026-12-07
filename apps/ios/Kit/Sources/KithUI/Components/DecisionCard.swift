@@ -62,7 +62,7 @@ public struct DecisionCardModel: Equatable, Sendable {
             DecisionOption(id: "deny", title: "Deny", role: .destructive),
         ]
         if bot.ownerPerson != nil {
-            let who = bot.ownerName?.isEmpty == false ? "\(bot.ownerName!)'s" : "their"
+            let who = bot.ownerName?.isEmpty == false ? "\(bot.ownerName!)'s" : "the owner's"
             options.append(DecisionOption(id: "always", title: "Always allow \(who) bots"))
         }
         self.init(heading: bot.requestHeading, question: bot.requestQuestion, options: options)

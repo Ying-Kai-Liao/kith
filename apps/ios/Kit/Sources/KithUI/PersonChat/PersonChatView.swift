@@ -72,7 +72,7 @@ public struct PersonChatView: View {
         }
         .kithSheet(item: $agentSheet) { target in agentSheetView(target) }
         .kithDialog("Add \(name) back?", isPresented: $confirmUndo,
-                    message: "\(name) gets back the agents and rooms they had, and you can message each other again.") {
+                    message: "\(name) gets back the agents and rooms from before, and you can message each other again.") {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
@@ -161,7 +161,7 @@ public struct PersonChatView: View {
             PersonFace(name: name, id: contactId, size: 64)
             Text("You and \(name) haven't talked in Kith yet").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
-            Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.")
+            Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.") // pronoun-ok: about bots, agents or things
                 .kithText(.secondary).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
         }
         .padding(.top, 60).padding(.horizontal, 24)

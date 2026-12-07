@@ -112,7 +112,7 @@ public struct BotDetailView: View {
     private func removeMessage(_ bot: BotGuest) -> String {
         var text = "\(bot.name) can't ask your agents any more, and anything it's running stops. Its conversations stay here."
         if viewer == .owner, bot.ownerPerson != nil {
-            text += bot.ownerName.map { " \($0) keeps their own access." } ?? " They keep their own access."
+            text += bot.ownerName.map { " \($0) keeps own access." } ?? " Own access stays."
         }
         return text
     }

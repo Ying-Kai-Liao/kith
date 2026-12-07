@@ -62,8 +62,8 @@ public struct PersonChatAgentSheet: View {
                 }
                 CardSection {
                     Button { confirmShare = true } label: {
-                        SheetRow(icon: "person.badge.plus", title: "Let \(contactName) use it on her own",
-                                 detail: shared == nil ? "It joins her Crew" : "In her Crew already")
+                        SheetRow(icon: "person.badge.plus", title: "Let \(contactName) use it alone",
+                                 detail: shared == nil ? "It joins \(contactName)'s Crew" : "In \(contactName)'s Crew already")
                     }
                     .buttonStyle(.plain)
                     .disabled(shared != nil)
@@ -94,9 +94,9 @@ public struct PersonChatAgentSheet: View {
                 }
             }
         }
-        .kithDialog("Let \(contactName) use \(agentName) on her own?", isPresented: $confirmShare,
+        .kithDialog("Let \(contactName) use \(agentName) alone?", isPresented: $confirmShare,
                     message: "\(agentName) joins \(contactName)'s Crew as a \(sharedLevel == .work ? "member who can work" : "guest who can ask"), "
-                        + "and she can use it outside this chat.") {
+                        + "and \(contactName) can use it outside this chat.") {
             [DialogAction("Let \(contactName) use it") { share() }]
         }
         .kithDialog("Remove \(agentName) from this chat?", isPresented: $confirmRemove,

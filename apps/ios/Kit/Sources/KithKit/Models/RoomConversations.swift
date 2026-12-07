@@ -125,7 +125,7 @@ public struct RoomEndLine: Hashable, Sendable {
 
     /// "Give them 10 more": sends "Keep going" with this many turns.
     public static let moreTurns = Turns.standard
-    public static var moreLabel: String { "Give them \(moreTurns) more" }
+    public static var moreLabel: String { "Give them \(moreTurns) more" } // pronoun-ok: about bots, agents or things
     public static let moreText = "Keep going"
 }
 

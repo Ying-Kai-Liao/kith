@@ -25,7 +25,7 @@ public enum AtLimit: String, Codable, Hashable, Sendable, CaseIterable, Identifi
         switch self {
         case .ask: "A card: allow this run, raise the limit, or stop"
         case .tell: "A line on Board; nothing waits"
-        case .hold: "They wait until next month or until you raise it"
+        case .hold: "They wait until next month or until you raise it" // pronoun-ok: about bots, agents or things
         }
     }
 
@@ -218,13 +218,13 @@ public struct LimitCardModel: Equatable, Sendable {
         fullness = Spend.fullness(l.spent, l.limit)
         if l.isBots {
             heading = "Your bots · monthly cap"
-            title = d.title ?? "Your bots reached their cap."
+            title = d.title ?? "Your bots reached their cap." // pronoun-ok: about bots, agents or things
             left = "\(l.month), all agents, at API prices"
             footer = nil
         } else if l.isPerson {
             let name = personName ?? d.personName ?? l.person ?? "Someone"
             heading = "\(name) · limit on \(l.agent)"
-            title = d.title ?? "\(name) reached their limit."
+            title = d.title ?? "\(name) reached the limit."
             left = "\(l.month) at API prices"
             footer = nil
         } else {
@@ -346,9 +346,9 @@ public enum Spend {
     /// Board's line for a waiting limit card.
     public static func question(_ entry: Entry) -> String? {
         guard let l = entry.data.limit else { return nil }
-        if l.isBots { return "Your bots reached their \(money(l.limit)) for \(l.month)." }
+        if l.isBots { return "Your bots reached their \(money(l.limit)) for \(l.month)." } // pronoun-ok: about bots, agents or things
         if !l.isPerson { return "\(l.agent) used its \(money(l.limit)) for \(l.month). One run is waiting." }
-        return "\(entry.data.personName ?? l.person ?? "Someone") reached their \(money(l.limit)) for \(l.month)."
+        return "\(entry.data.personName ?? l.person ?? "Someone") reached the \(money(l.limit)) for \(l.month)."
     }
 
     /// The answered card's one line.

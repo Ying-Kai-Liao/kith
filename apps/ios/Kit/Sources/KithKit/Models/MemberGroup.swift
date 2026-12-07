@@ -97,8 +97,8 @@ public enum MemberGroupLogic {
         let theirs = agents.filter { !$0.isMine }.map(\.name)
         let hers = agents.filter(\.isMine).map(\.name)
         var clauses: [String] = []
-        if !theirs.isEmpty { clauses.append("\(RoomPeopleLogic.joined(theirs)) \(theirs.count == 1 ? "is" : "are") \(InviteeCrew.possessive(owner))") }
-        if !hers.isEmpty { clauses.append("\(RoomPeopleLogic.joined(hers)) \(hers.count == 1 ? "is" : "are") shared with you") }
+        if !theirs.isEmpty { clauses.append("\(RoomPeopleLogic.joined(theirs)) \(theirs.count == 1 ? "is" : "are") \(InviteeCrew.possessive(owner))") } // pronoun-ok: variable names, not text
+        if !hers.isEmpty { clauses.append("\(RoomPeopleLogic.joined(hers)) \(hers.count == 1 ? "is" : "are") shared with you") } // pronoun-ok: variable names, not text
         guard !clauses.isEmpty else { return nil }
         let body = clauses.joined(separator: ", ")
         return startedFromChat ? "\(owner) started this from your chat · \(body)" : body
@@ -150,7 +150,7 @@ public enum MemberGroupLogic {
         }
         if on != "owner" {
             if pointer.data.card != nil { return nil }
-            return GroupNote(kind: .someoneElse, lead: "\(name) asked someone in the room", waiting: "waiting on them")
+            return GroupNote(kind: .someoneElse, lead: "\(name) asked someone in the room", waiting: "waiting on the answer")
         }
         if isHold(pointer, entries: entries, agents: agents, name: name) {
             return GroupNote(kind: .hold, lead: "\(name) isn't shared with you, so \(who) is asked once before it answers you here", waiting: "waiting on \(who)")

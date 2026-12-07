@@ -127,7 +127,7 @@ struct AccountSwitcherView: View {
         .task { await accounts.refreshCloud() }
         // One dialog even on a double tap: it is a single bool.
         .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                      message: "This iPhone forgets the account's computers. Your bots stay on them.") {
+                      message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
             [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
         }
     }

@@ -52,14 +52,14 @@ private func answer(_ json: String) throws -> RoomInviteAnswer {
     let none = agentsFor([GrantedAgent(agent: "designer", name: "designer", role: .member)])
     #expect(!RoomInviteLogic.canInvite(agents: none))
     #expect(!RoomInviteLogic.canInvite(agents: []))
-    #expect(RoomInviteLogic.rowSubtitle(owner: "Kai") == "Kai lets them in")
+    #expect(RoomInviteLogic.rowSubtitle(owner: "Kai") == "Kai decides")
 }
 
 @Test func sendNeedsAName() {
     #expect(!RoomInviteLogic.canSend(name: ""))
     #expect(!RoomInviteLogic.canSend(name: "  \n"))
     #expect(RoomInviteLogic.canSend(name: " Ben "))
-    #expect(RoomInviteLogic.footer(owner: "Kai", name: "") == "Kai decides. If Kai says yes, Kai sends them the invite.")
+    #expect(RoomInviteLogic.footer(owner: "Kai", name: "") == "Kai decides. If Kai says yes, Kai sends the invite.")
     #expect(RoomInviteLogic.footer(owner: "Kai", name: " Ben ") == "Kai decides. If Kai says yes, Kai sends Ben the invite.")
 }
 

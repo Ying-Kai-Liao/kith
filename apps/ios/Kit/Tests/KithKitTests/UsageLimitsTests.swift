@@ -84,7 +84,7 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 10, day:
     #expect(m.heading == "Mia · limit on video")
     #expect(m.options.map(\.label) == ["Add $10", "Raise to $40", "Leave it"])
     #expect(m.footer == nil)
-    #expect(Spend.question(e) == "Mia reached their $20 for October.")
+    #expect(Spend.question(e) == "Mia reached the $20 for October.")
 }
 
 @Test func theOwnersBotsCardSpeaksForAllOfThem() throws {

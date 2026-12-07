@@ -109,7 +109,7 @@ struct AccessTabView: View {
         case .loading: CardSection("People") { SheetNote(text: "Loading…") }
         case .failed(let message): CardSection("People") { SheetNote(text: "Couldn't read who may use this agent: \(message)", danger: true) }
         case .loaded(let grants):
-            CardSection("People", footer: grants.isEmpty ? nil : "Kept until removed. A removed one is gone from their next run.") {
+            CardSection("People", footer: grants.isEmpty ? nil : "Kept until removed. A removed one is gone from the next run.") {
                 if grants.isEmpty {
                     SheetNote(text: "Only you use this agent")
                 } else {

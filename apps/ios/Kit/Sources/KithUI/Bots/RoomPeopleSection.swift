@@ -69,18 +69,18 @@ struct RoomPeopleSection: View {
             .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                Text("People see what's said from when they join. Agents answer them only when @'d. Every card comes to you.")
+                Text("People see what's said from when each joins. Agents answer only when @'d. Every card comes to you.")
                     .kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
             }
             if let error = store.error { Text(error).kithText(.secondary).foregroundStyle(Palette.danger).padding(.horizontal, 4) }
         }
         .kithDialog("Remove \(removing?.name ?? "this person") from \(group.name)?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                    message: "\(removing?.name ?? "They") stops seeing \(group.name) now. If you add \(removing?.name ?? "them") again, they see only what's said after that.") {
+                    message: "\(removing?.name ?? "This person") stops seeing \(group.name) now. If you add \(removing?.name ?? "the person") again, only what's said after that shows.") {
             let target = removing
             return [DialogAction("Remove", destructive: true) { if let target { Task { _ = await store.remove(target.personId) } } }]
         }
         .kithDialog("Cancel \(cancelling?.name ?? "the")'s invite?", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
-                    message: "The link stops working. \(cancelling?.name ?? "They") won't join \(group.name).", cancel: "Keep") {
+                    message: "The link stops working. \(cancelling?.name ?? "This person") won't join \(group.name).", cancel: "Keep") {
             let target = cancelling
             return [DialogAction("Cancel invite", destructive: true) { if let target { Task { await store.people.revokeInvite(target.invite.inviteId); await store.load() } } }]
         }
@@ -279,7 +279,7 @@ struct AddPersonSheet: View {
             if missing.isEmpty {
                 Text("\(person.name) joins \(group.name).").kithText(.topBar).foregroundStyle(Palette.ink)
                 fact("eye", "\(person.name) sees what's said from now on, not before.")
-                fact("at", "\(RoomPeopleLogic.joined(agents.map(\.name))) answer \(person.name) only when \(person.name) @'s them. Every card comes to you.")
+                fact("at", "\(RoomPeopleLogic.joined(agents.map(\.name))) answer \(person.name) only when \(person.name) @'s them. Every card comes to you.") // pronoun-ok: about bots, agents or things
             } else {
                 Text(giveOnly ? "Give \(person.name) \(names)." : "Give \(person.name) \(names) to add \(person.name).").kithText(.topBar).foregroundStyle(Palette.ink)
                 ForEach(missing) { agent in

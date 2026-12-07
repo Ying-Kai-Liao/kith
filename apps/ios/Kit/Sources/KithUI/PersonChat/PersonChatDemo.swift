@@ -80,7 +80,7 @@ extension DemoScreens {
         }
         let architect = PersonChatItem.Agent(agent: "architect", name: "architect")
         let coder = PersonChatItem.Agent(agent: "coder", name: "coder")
-        let ask = "The expo went well. Three HR buyers asked the same thing: can the monthly report come out as a PDF for their welfare committee?"
+        let ask = "The expo went well. Three HR buyers asked the same thing: can the monthly report come out as a PDF for the welfare committee?"
         let plan = "Small. The monthly report already exists on the dashboard; a PDF is one new route and a button. Groups under 3 people stay hidden, as on screen. About a day with tests."
         // What the owner's account sealed (me on Kai's phone, them on Jasmine's) and what Jasmine sealed.
         let kai: PersonChatItem.Kind = owner ? .mine : .theirs

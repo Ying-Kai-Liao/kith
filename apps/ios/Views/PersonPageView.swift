@@ -83,7 +83,7 @@ struct PersonPageView: View {
             [DialogAction("Remove", destructive: true) { run { await remove() } }]
         }
         .kithDialog("Add \(displayName) back?", isPresented: bound(.undo),
-                    message: "\(displayName) gets back the agents and rooms they had, and you can message each other again.") {
+                    message: "\(displayName) gets back the agents and rooms from before, and you can message each other again.") {
             [DialogAction("Add Back") { run { if let contact { _ = await chats?.undo(contact.contactId) }; await people.load() } }]
         }
     }
@@ -96,7 +96,7 @@ struct PersonPageView: View {
     }
 
     private var removeMessage: String {
-        guard contact != nil else { return "Removes their access. You can undo this. " + (effect(of: person) ?? "") }
+        guard contact != nil else { return "Removes access. You can undo this. " + (effect(of: person) ?? "") }
         let lead = "\(displayName) can't use your agents or message you. Messages already on \(displayName)'s devices stay there. You can undo this."
         return [lead, person.flatMap { RoomPeopleLogic.revokeLine(person: $0.name, rooms: store.rooms(of: $0.personId).map(\.name)) }]
             .compactMap { $0 }.joined(separator: " ")
@@ -128,7 +128,7 @@ struct PersonPageView: View {
     /// Pausing also cuts off their bots and room seats; the confirm says so.
     private func effect(of person: HostPerson?) -> String? {
         guard let person else { return nil }
-        return ["They lose access to this computer, with their bots and room seats. Their chats and memory stay.",
+        return ["Access to this computer ends, with the bots and room seats. Chats and memory stay.",
                 RoomPeopleLogic.revokeLine(person: person.name, rooms: store.rooms(of: person.personId).map(\.name))]
             .compactMap { $0 }.joined(separator: " ")
     }
@@ -162,7 +162,7 @@ struct PersonPageView: View {
     }
 
     private var invited: some View {
-        PageFooter("They have not accepted yet. Cancel their link from Sharing if you changed your mind.")
+        PageFooter("Not accepted yet. Cancel the link from Sharing if you changed your mind.")
     }
 
     /// Who they hold, with what each agent remembers about them; a row opens those notes.
@@ -200,9 +200,9 @@ struct PersonPageView: View {
         let blocked = contact == nil ? disabled : working
         let paused = person.map { PersonState($0) == .paused } ?? false
         let canPause = person.map { PersonState($0) == .active } ?? false
-        let footer = paused ? "\(name) can't use this computer, and neither can their bots. Their chats and memory stay. Remove ends their access; you can undo it."
-            : canPause ? "Pause stops their access, their bots and room seats; Resume brings it back. Remove ends it; you can undo that."
-            : contact == nil ? "Removes their access. You can undo this."
+        let footer = paused ? "\(name) can't use this computer, and neither can the bots. Chats and memory stay. Remove ends access; you can undo it."
+            : canPause ? "Pause stops access, bots and room seats; Resume brings it back. Remove ends it; you can undo that."
+            : contact == nil ? "Removes access. You can undo this."
             : "\(name) loses your agents and can't message you. You can undo this."
         return CardSection(footer: footer) {
             if paused {
