@@ -24,6 +24,7 @@ fn run(
         effort: effort.to_owned(),
         bypass,
         network: false,
+        codex_box: None,
         global_skills,
     }
 }
@@ -347,4 +348,57 @@ fn other_engines_have_no_terminal_session() {
     for e in ["opencode", "qwen", "pi", "agy", "claude", "nope"] {
         assert!(tui_argv(e, &RunInputs::default()).is_none(), "{e}");
     }
+}
+
+#[test]
+fn a_box_run_is_a_profile_with_the_role_read_only_and_secrets_unreadable_with_or_without_network() {
+    let boxed = CodexBox {
+        read: vec!["/a/role".into(), "/k".into()],
+        deny: vec!["/h/.hermes".into()],
+    };
+    for network in [false, true] {
+        let r = RunInputs {
+            network,
+            codex_box: Some(boxed.clone()),
+            ..run(
+                &["/a", "/a/role/skills/learned"],
+                &json!({}),
+                "",
+                "",
+                false,
+                false,
+            )
+        };
+        let t = tui_argv("codex", &r).unwrap();
+        let name = if network { "kith-network" } else { "kith-box" };
+        let net = if network {
+            ", \"network\" = {\"enabled\" = true, \"domains\" = {\"*\" = \"allow\"}}"
+        } else {
+            ""
+        };
+        let want = format!(
+            "permissions.{name}={{\"extends\" = \":workspace\", \"filesystem\" = {{\"/a\" = \"write\", \
+             \"/a/role/skills/learned\" = \"write\", \"/a/role\" = \"read\", \"/k\" = \"read\", \
+             \"/h/.hermes\" = \"none\"}}{net}}}"
+        );
+        assert!(t.argv.contains(&want), "{network}: {:#?}", t.argv);
+        assert!(t.argv.contains(&format!("default_permissions=\"{name}\"")));
+        assert_eq!(
+            t.argv.iter().any(|a| a == "features.network_proxy=true"),
+            network
+        );
+        // Never the plain sandbox, which can't hold a path under a writable folder read-only.
+        assert!(
+            !t.argv
+                .iter()
+                .any(|a| a.starts_with("sandbox_") || a.contains("network_access"))
+        );
+    }
+    // A bypass run has no sandbox, box or not.
+    let r = RunInputs {
+        codex_box: Some(boxed),
+        ..run(&["/a"], &json!({}), "", "", true, false)
+    };
+    let t = tui_argv("codex", &r).unwrap();
+    assert!(!t.argv.iter().any(|a| a.contains("permissions")));
 }

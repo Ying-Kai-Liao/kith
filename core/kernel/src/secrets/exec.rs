@@ -81,15 +81,18 @@ pub(super) fn run(c: &Ctx, args: &[String]) -> R<Outcome> {
     start_process(&start)
 }
 
-/// Everything `exec` does before it starts CMD, except writing the audit line.
-pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String]) -> R<Start> {
-    let tables = Authority::open(c)?.tables()?;
-    let mut s = Session::new(c, &tables, env);
-    let profile = s.grant_for(agent, svc)?;
+/// The service's own variables for a granted profile: `(the environment as it was before settings() edited it, the settings and
+/// secrets, the secret values alone)`. The one place `exec` and a step read them, so a refusal reads the same in both.
+fn service_vars(
+    s: &mut Session,
+    agent: &str,
+    svc: &str,
+    profile: &str,
+) -> R<(Env, Env, Vec<String>)> {
     // os.environ as it was before `settings()` edited it: that is what CMD inherits
-    let mut env = s.env.clone();
+    let env = s.env.clone();
     let settings = s.settings(agent, svc)?;
-    let secrets = s.secrets(svc, &profile, agent, true)?;
+    let secrets = s.secrets(svc, profile, agent, true)?;
     let mut own = Env::new();
     for (var, value) in settings {
         let Value::String(v) = value else {
@@ -97,7 +100,64 @@ pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String])
         };
         own.insert(var, v);
     }
+    let values = secrets.iter().map(|(_, v)| v.clone()).collect();
     own.extend(secrets);
+    Ok((env, own, values))
+}
+
+/// What a step starts with: the grant's profile, the service's own variables (settings, then secrets) and the secret values
+/// alone, for the redaction of what the step prints.
+#[derive(Debug)]
+pub struct StepGrant {
+    pub profile: String,
+    pub own: Env,
+    pub secrets: Vec<String>,
+}
+
+/// Why a step does not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StepRefusal {
+    /// No grant for the service (or the person's access was cut off): nothing is read.
+    NotGranted(String),
+    /// Granted, but the start failed (a secret that does not resolve, an unknown service, the tables).
+    Failed(String),
+}
+
+/// A step's grant and secrets, by the logic `exec` uses, with `env` as the run's whole environment: the caller passes a fixed
+/// one, never its own. The step runs for the owner only (a person's run is refused), and one auth.log line says a secret was
+/// handed out. Nothing is read for a service that is not granted.
+pub fn step_grant(c: &Ctx, env: Env, agent: &str, svc: &str) -> Result<StepGrant, StepRefusal> {
+    let failed = |d: Die| StepRefusal::Failed(d.msg);
+    let tables = Authority::open(c)
+        .and_then(|a| a.tables())
+        .map_err(failed)?;
+    let mut s = Session::new(c, &tables, env);
+    let person = s.acting();
+    // "-" is the owner inside a guest's sandbox: no step starts from there either
+    if person == "-" || !is_owner(&tables, &person) {
+        return Err(StepRefusal::NotGranted(
+            "a step runs for the owner only".to_owned(),
+        ));
+    }
+    let profile = match s.granted(agent, svc, None).map_err(failed)? {
+        (Some(p), _, _) => p,
+        (None, why, _) => return Err(StepRefusal::NotGranted(why)),
+    };
+    let (_, own, secrets) = service_vars(&mut s, agent, svc, &profile).map_err(failed)?;
+    write_audit(c, &audit_line("step", &s.env, agent, svc, &profile));
+    Ok(StepGrant {
+        profile,
+        own,
+        secrets,
+    })
+}
+
+/// Everything `exec` does before it starts CMD, except writing the audit line.
+pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String]) -> R<Start> {
+    let tables = Authority::open(c)?.tables()?;
+    let mut s = Session::new(c, &tables, env);
+    let profile = s.grant_for(agent, svc)?;
+    let (mut env, own, _) = service_vars(&mut s, agent, svc, &profile)?;
     let mut cmd = cmd.to_vec();
     for a in cmd.iter_mut().skip(1) {
         *a = expand_args(svc, a, &own)?;
@@ -130,7 +190,7 @@ pub(super) fn prepare(c: &Ctx, env: Env, agent: &str, svc: &str, cmd: &[String])
     }
     // a name, never a value: a proxy says which account it runs as
     env.insert("KITH_CONNECTOR_PROFILE".to_owned(), profile.clone());
-    let audit = audit_line(&s.env, agent, svc, &profile);
+    let audit = audit_line("exec", &s.env, agent, svc, &profile);
     Ok(Start {
         cmd,
         env,
@@ -191,9 +251,9 @@ fn write_folders(c: &Ctx, tables: &Value, agent: &str, person: &str) -> Vec<Stri
 
 /// The line of auth.log for a secret handed out: when, how, to whom, and who was really running. `env` is `os.environ` after
 /// `settings()`, so `run=` is the agent it named.
-fn audit_line(env: &Env, agent: &str, svc: &str, profile: &str) -> String {
+fn audit_line(how: &str, env: &Env, agent: &str, svc: &str, profile: &str) -> String {
     format!(
-        "{}\texec\t{svc}\t{profile}\tfor={agent}\trun={}\tppid={}\tperson={}\n",
+        "{}\t{how}\t{svc}\t{profile}\tfor={agent}\trun={}\tppid={}\tperson={}\n",
         chrono::Local::now().format("%Y-%m-%dT%H:%M:%S"),
         env.get("KITH_AGENT").map_or("-", String::as_str),
         parent_pid(),

@@ -1,0 +1,684 @@
+#![allow(clippy::unwrap_used)]
+
+use std::collections::{BTreeSet, HashMap};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::run::{self, Ctx, Opts};
+use super::status::{self, Outcome};
+use super::{Declared, declared, problems};
+use crate::lifecycle::proc;
+use crate::pkg;
+use crate::secrets::{self, Packages, Sandbox, ServeDir};
+use crate::threads::os;
+
+const SECRET: &str = "not-a-secret";
+
+/// A throwaway Kith: one agent, `echo`, whose package is snapshotted in the store and pinned, a service `svca` that needs one
+/// secret, and the tables granting it.
+struct Lab {
+    dir: PathBuf,
+    ctx: Ctx,
+}
+
+impl Lab {
+    fn new(name: &str) -> Lab {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("kith-steps-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(dir).unwrap();
+        let lab = Lab {
+            ctx: Ctx {
+                pkg: pkg::Ctx {
+                    kernel: dir.join("kernel"),
+                    agents: dir.join("agents"),
+                    state: dir.join("state"),
+                    store: dir.join("store"),
+                    github: String::new(),
+                },
+                secrets: secrets::Ctx {
+                    auth: dir.join("secrets/auth.json"),
+                    agents: dir.join("agents"),
+                    kernel: dir.join("kernel"),
+                    person: None,
+                    now_ms: 1_800_000_000_000.0,
+                    sandbox: Sandbox::Fixed(false),
+                    serve: ServeDir::Fixed(dir.join("serve")),
+                    packages: Packages::Disk,
+                },
+                home: dir.join("home"),
+                env: HashMap::from([
+                    ("HOME".to_owned(), path(&dir.join("home"))),
+                    ("KITH_STATE".to_owned(), path(&dir.join("state"))),
+                    ("KITH_AGENTS".to_owned(), path(&dir.join("agents"))),
+                    ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+                ]),
+                user: "tester".to_owned(),
+                lang: "C".to_owned(),
+            },
+            dir,
+        };
+        lab.write(
+            "kernel/services/svca.json",
+            &json!({
+                "kind": "mcp",
+                "secrets": ["TOKEN"],
+                "mcp": {"command": "x", "env": {"WHO": "agent-$KITH_AGENT"}}
+            })
+            .to_string(),
+        );
+        lab.write("home/.keep", "");
+        lab.write("secrets/token.env", &format!("TOKEN={SECRET}\n"));
+        lab.tables(true);
+        lab.write("agents/echo/role/agent.md", "---\nname: echo\n---\n");
+        lab.write("agents/echo/data/.keep", "");
+        lab.package("needs: [svca]\nsteps: {svca: tools/touch}\n");
+        lab.tool("touch", "#!/bin/sh\necho ran > \"$KITH_HOME/ran\"\n");
+        lab.tool("printenv", "#!/bin/sh\nexec /usr/bin/env\n");
+        lab.tool(
+            "noisy",
+            "#!/bin/sh\necho \"token is $TOKEN\"\necho \"$TOKEN\" >&2\n",
+        );
+        lab.tool("fail", "#!/bin/sh\necho oops\nexit 7\n");
+        lab.tool(
+            "sleeper",
+            "#!/bin/sh\nsleep 300 &\necho $! > \"$KITH_HOME/gc.pid\"\nwait\n",
+        );
+        lab
+    }
+
+    fn write(&self, rel: &str, text: &str) -> PathBuf {
+        let f = self.dir.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, text).unwrap();
+        f
+    }
+
+    /// The tables: `echo` is granted `svca` (profile p1, its secret in a file) or not.
+    fn tables(&self, granted: bool) {
+        let grants = if granted {
+            json!({"echo": {"svca": "p1"}})
+        } else {
+            json!({})
+        };
+        let tables = json!({
+            "profiles": {"p1": {"TOKEN": format!("env-file:{}#TOKEN", path(&self.dir.join("secrets/token.env")))}},
+            "grants": grants,
+            "env": {}, "presets": {}, "members": {}, "invites": {}, "retired": {}, "once": {},
+            "people": {"kai": {"owner": true, "name": "Kai"}},
+        });
+        self.write("secrets/auth.json", &tables.to_string());
+    }
+
+    /// The pinned snapshot's capabilities.yaml (the working copy's is the same, as after a resolve).
+    fn package(&self, caps: &str) {
+        self.write("store/echo@v1/capabilities.yaml", caps);
+        self.write("store/echo@v1/agent.md", "---\nname: echo\n---\n");
+        self.write("agents/echo/role/capabilities.yaml", caps);
+        self.write("store/.pointers/echo.pin", "v1\n");
+    }
+
+    fn tool(&self, name: &str, body: &str) {
+        for rel in [
+            format!("store/echo@v1/tools/{name}"),
+            format!("agents/echo/role/tools/{name}"),
+        ] {
+            let f = self.write(&rel, body);
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn steps(&self, line: &str) {
+        self.package(&format!("needs: [svca]\nsteps: {{{line}}}\n"));
+    }
+
+    fn ran(&self) -> bool {
+        self.dir.join("agents/echo/ran").exists()
+    }
+
+    #[allow(clippy::unused_self)]
+    fn fast(&self) -> Opts {
+        Opts {
+            deadline: Duration::from_secs(20),
+            grace: Duration::from_millis(300),
+            min_gap: None,
+        }
+    }
+
+    /// A pass, once the lock is free. Another test's fork, in this same process, holds every descriptor open for a moment until it
+    /// execs; the verb itself is single threaded, so only the tests need to wait.
+    fn run(&self, opts: &Opts) -> Vec<status::Row> {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let rows = self.pass(opts);
+            if rows[0].outcome != Outcome::Busy || Instant::now() > end {
+                return rows;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A pass now, whatever holds the lock.
+    fn pass(&self, opts: &Opts) -> Vec<status::Row> {
+        run::run_agent(&self.ctx, "echo", None, opts)
+    }
+
+    fn state(&self) -> PathBuf {
+        self.dir.join("state")
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        // a step a test left running goes too
+        if let Some(r) = status::read_running(&self.state(), "echo") {
+            os::signal_group(r.pgid, os::SIGKILL);
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn path(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// ---- the declaration
+
+#[test]
+fn a_one_line_map_of_steps_is_read() {
+    let d = declared(
+        "needs: [notion, treg]\nsteps: {notion: tools/links.py sync --quick, treg: tools/t.sh}\nother: x\n",
+    );
+    assert_eq!(d.errors, Vec::<String>::new());
+    assert_eq!(d.steps.len(), 2);
+    assert_eq!(
+        (
+            d.steps[0].service.as_str(),
+            d.steps[0].program.as_str(),
+            d.steps[0].args.clone()
+        ),
+        (
+            "notion",
+            "tools/links.py",
+            vec!["sync".to_owned(), "--quick".to_owned()]
+        )
+    );
+    assert_eq!(
+        declared("needs: [a]\n"),
+        Declared::default(),
+        "no key, no steps"
+    );
+    assert_eq!(declared("steps: {}\n"), Declared::default());
+}
+
+#[test]
+fn what_a_step_may_not_be_is_an_error_not_a_guess() {
+    let bad = |text: &str| declared(text).errors.join("|");
+    assert!(bad("steps: {a: skills/x.py}").contains("under the package's tools/"));
+    assert!(bad("steps: {a: /bin/sh}").contains("under the package's tools/"));
+    assert!(bad("steps: {a: tools/../x}").contains("under the package's tools/"));
+    assert!(bad("steps: {a: tools}").contains("under the package's tools/"));
+    assert!(bad("steps: {a: tools/x ${TOKEN}}").contains("not a literal"));
+    assert!(bad("steps: {a: tools/x $TOKEN}").contains("not a literal"));
+    assert!(bad("steps: {a: tools/x \"q\"}").contains("not a literal"));
+    assert!(bad("steps: {a: tools/x go;}").contains("not a literal"));
+    assert!(bad("steps: {a: tools/x, a: tools/y}").contains("declared twice"));
+    assert!(bad("steps: {tools/x}").contains("SERVICE"));
+    assert!(bad("steps:\n  a: tools/x\n").contains("one-line map"));
+    assert!(bad("steps: a: tools/x").contains("one-line map"));
+}
+
+#[test]
+fn the_package_check_refuses_what_the_runner_would() {
+    let dir = std::env::temp_dir().join(format!("kith-steps-pkg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tools")).unwrap();
+    std::fs::write(dir.join("tools/ok.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::write(dir.join("outside"), "x").unwrap();
+    std::os::unix::fs::symlink("../outside", dir.join("tools/link")).unwrap();
+    let check = |caps: &str, needs: &[&str]| {
+        std::fs::write(dir.join("capabilities.yaml"), caps).unwrap();
+        let needs: Vec<String> = needs.iter().map(|s| (*s).to_owned()).collect();
+        problems(&dir, &needs)
+    };
+    assert_eq!(
+        check("needs: [a]\nsteps: {a: tools/ok.sh go}\n", &["a"]),
+        Vec::<String>::new()
+    );
+    assert!(
+        check("needs: [a]\n", &["a"]).is_empty(),
+        "an agent with no steps"
+    );
+    assert_eq!(
+        check("needs: [a]\nsteps: {b: tools/ok.sh}\n", &["a"]),
+        ["capabilities.yaml steps: b is not in needs:"]
+    );
+    let gone = check("needs: [a]\nsteps: {a: tools/nope.sh}\n", &["a"]);
+    assert_eq!(
+        gone,
+        ["capabilities.yaml steps: tools/nope.sh is not a file under tools/"]
+    );
+    let out = check("needs: [a]\nsteps: {a: tools/link}\n", &["a"]);
+    assert_eq!(
+        out,
+        ["capabilities.yaml steps: tools/link is not a file under tools/"],
+        "a link out of tools/"
+    );
+    assert_ne!(
+        check("needs: [a]\nsteps: {a: skills/x ${T}}\n", &["a"]),
+        Vec::<String>::new()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the runner
+
+#[test]
+fn a_granted_step_runs_from_the_snapshot_and_leaves_a_result() {
+    let lab = Lab::new("ok");
+    let rows = lab.run(&lab.fast());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, Outcome::Ok, "{:?}", rows[0]);
+    assert_eq!(rows[0].version, "v1");
+    assert!(
+        lab.ran(),
+        "the program ran, with the agent's life folder as KITH_HOME"
+    );
+    let seen = status::report(&lab.state(), Some("echo"), &|_| false);
+    assert_eq!(seen["steps"][0]["outcome"], "ok");
+    assert_eq!(seen["steps"][0]["service"], "svca");
+    assert_eq!(seen["running"], json!([]));
+    // gc keeps what a run names; the marker of this pass is gone with it
+    assert!(
+        !std::fs::read_dir(lab.dir.join("store/echo@v1/.runs"))
+            .unwrap()
+            .any(|_| true)
+    );
+}
+
+#[test]
+fn the_child_gets_the_fixed_env_and_the_service_s_vars_only() {
+    let lab = Lab::new("env");
+    lab.steps("svca: tools/printenv");
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Ok, "{row:?}");
+    // /bin/sh adds a few of its own on the way to the program
+    let shell: BTreeSet<&str> = ["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"].into();
+    let keys: BTreeSet<String> = row
+        .tail
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, _)| k.to_owned())
+        .filter(|k| !shell.contains(k.as_str()))
+        .collect();
+    let want: BTreeSet<String> = [
+        "HOME",
+        "USER",
+        "LANG",
+        "PATH",
+        "TMPDIR",
+        "KITH_AGENT",
+        "KITH_HOME",
+        "KITH_STEP",
+        "PYTHONNOUSERSITE",
+        "PYTHONDONTWRITEBYTECODE",
+        "TOKEN",
+        "WHO",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    assert_eq!(keys, want, "{}", row.tail);
+    assert!(row.tail.contains("KITH_STEP=svca"));
+    assert!(row.tail.contains("WHO=agent-echo"));
+    assert!(row.tail.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin"));
+    assert!(
+        row.tail.contains("TOKEN=[redacted]"),
+        "the secret is redacted from the tail: {}",
+        row.tail
+    );
+}
+
+#[test]
+fn no_secret_value_is_in_the_tail_the_file_or_the_status() {
+    let lab = Lab::new("redact");
+    lab.steps("svca: tools/noisy");
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Ok);
+    assert!(row.tail.contains("token is [redacted]"), "{}", row.tail);
+    let file = std::fs::read_to_string(lab.dir.join("state/steps/echo/svca.json")).unwrap();
+    assert!(!file.contains(SECRET), "{file}");
+    let status = status::report(&lab.state(), None, &|_| true).to_string();
+    assert!(!status.contains(SECRET), "{status}");
+    // the run record has no argv or env either
+    std::fs::read_dir(lab.dir.join("state/steps"))
+        .unwrap()
+        .flatten()
+        .for_each(|e| {
+            if let Ok(t) = std::fs::read_to_string(e.path()) {
+                assert!(!t.contains(SECRET));
+            }
+        });
+    let audit = std::fs::read_to_string(lab.dir.join("secrets/auth.log")).unwrap();
+    assert!(
+        audit.contains("\tstep\tsvca\tp1\tfor=echo\t") && !audit.contains(SECRET),
+        "{audit}"
+    );
+}
+
+#[test]
+fn not_granted_is_no_start_and_a_revoke_between_two_passes_stops_the_second() {
+    let lab = Lab::new("grant");
+    assert_eq!(lab.run(&lab.fast())[0].outcome, Outcome::Ok);
+    std::fs::remove_file(lab.dir.join("agents/echo/ran")).unwrap();
+    lab.tables(false);
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::NotGranted, "{row:?}");
+    assert!(row.tail.contains("no grant for svca"), "{}", row.tail);
+    assert!(!lab.ran(), "the program did not start");
+    // the refusal is the step's last result
+    let seen = status::report(&lab.state(), Some("echo"), &|_| false);
+    assert_eq!(seen["steps"][0]["outcome"], "not-granted");
+}
+
+#[test]
+fn a_failing_step_is_failed_with_its_exit_and_what_it_said() {
+    let lab = Lab::new("fail");
+    lab.steps("svca: tools/fail");
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!((row.outcome, row.exit), (Outcome::Failed, Some(7)));
+    assert!(row.tail.contains("oops"));
+}
+
+#[test]
+fn the_deadline_kills_the_whole_group_grandchildren_too() {
+    let lab = Lab::new("deadline");
+    lab.steps("svca: tools/sleeper");
+    let opts = Opts {
+        deadline: Duration::from_secs(4),
+        grace: Duration::from_millis(300),
+        min_gap: None,
+    };
+    let row = lab.run(&opts).remove(0);
+    assert_eq!(row.outcome, Outcome::Timeout, "{row:?}");
+    let gc: i64 = std::fs::read_to_string(lab.dir.join("agents/echo/gc.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    wait_until("the grandchild to be gone", || {
+        !os::pid_probe(gc) || zombie(gc)
+    });
+    // and the lock is free again
+    assert!(run::take_lock(&lab.state(), "echo").unwrap().is_some());
+    assert!(status::read_running(&lab.state(), "echo").is_none());
+}
+
+/// `ps` says a process is a zombie: dead, only not collected yet (its parent was the group's killed shell).
+fn zombie(pid: i64) -> bool {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().starts_with('Z')
+}
+
+#[test]
+fn a_second_pass_while_one_runs_skips() {
+    let lab = Lab::new("busy");
+    // a pass holds the lock
+    let held = run::take_lock(&lab.state(), "echo").unwrap().unwrap();
+    let row = lab.pass(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Busy);
+    assert!(!lab.ran());
+    drop(held);
+    assert_eq!(lab.run(&lab.fast())[0].outcome, Outcome::Ok);
+}
+
+/// Builds the job a step is started with, as `run_step` does, so a test can stop between the halves of the start.
+fn job<'a>(lab: &'a Lab, snap: &'a Path, tool: &str, opts: &'a Opts) -> run::Job<'a> {
+    let grant = secrets::step_grant(&lab.ctx.secrets, lab.ctx.env.clone(), "echo", "svca").unwrap();
+    run::Job {
+        ctx: &lab.ctx,
+        agent: "echo",
+        service: "svca",
+        version: "v1",
+        snap,
+        argv: vec![snap.join("tools").join(tool).into_os_string()],
+        env: run::child_env(&lab.ctx, "echo", "svca", &grant.own),
+        secrets: grant.secrets,
+        opts,
+    }
+}
+
+#[test]
+fn a_verb_killed_between_the_fork_and_the_go_byte_leaves_no_running_child() {
+    let lab = Lab::new("forkdie");
+    let opts = lab.fast();
+    let snap = lab.dir.join("store/echo@v1");
+    let lock = run::take_lock(&lab.state(), "echo").unwrap().unwrap();
+    let started = run::spawn_parked(&job(&lab, &snap, "touch", &opts), &lock).unwrap();
+    // recorded before the child may start
+    let r =
+        status::read_running(&lab.state(), "echo").expect("run.json is written before the go byte");
+    assert_eq!(r.pgid, i64::from(started.parked.pid));
+    wait_until("the child to lead its group", || os::pid_probe(-r.pgid));
+    assert!(!lab.ran(), "and has not exec'd");
+    // the verb dies: its descriptors close, the go pipe among them
+    proc::close(started.parked.go);
+    proc::close(started.parked.err);
+    proc::close(started.capture_fd);
+    wait_until("the parked child to exit", || {
+        !os::pid_probe(-r.pgid) || procstart_gone(started.parked.pid)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!lab.ran(), "it exited without exec'ing");
+    proc::reap(started.parked.pid, None, true);
+    assert!(!os::pid_probe(-r.pgid), "no process of the group is left");
+}
+
+fn procstart_gone(pid: i32) -> bool {
+    crate::procstart::probe(u32::try_from(pid).unwrap()) == crate::procstart::Probe::Gone
+}
+
+#[test]
+fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_deadline() {
+    let lab = Lab::new("middie");
+    let opts = lab.fast();
+    let snap = lab.dir.join("store/echo@v1");
+    let lock = run::take_lock(&lab.state(), "echo").unwrap().unwrap();
+    let started = run::spawn_parked(&job(&lab, &snap, "sleeper", &opts), &lock).unwrap();
+    proc::write_byte(started.parked.go, b'1');
+    proc::close(started.parked.go);
+    let said = proc::read_to_end(started.parked.err);
+    proc::close(started.parked.err);
+    assert!(said.is_empty(), "the exec worked");
+    let pgid = started.record.pgid;
+    wait_until("the step to start its grandchild", || {
+        lab.dir.join("agents/echo/gc.pid").exists()
+    });
+    // the verb dies: it closes everything it had, the lock among it. The group holds the lock.
+    drop(lock);
+    proc::close(started.capture_fd);
+    // a pass before the deadline skips and leaves the group
+    let row = lab.pass(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Busy);
+    assert!(
+        os::pid_probe(-pgid),
+        "the group is not past its deadline: it stays"
+    );
+    // the deadline passes
+    let mut r = status::read_running(&lab.state(), "echo").unwrap();
+    r.deadline = status::now() - 1.0;
+    status::write_running(&lab.state(), &r).unwrap();
+    let row = lab.pass(&lab.fast()).remove(0);
+    assert_eq!(
+        row.outcome,
+        Outcome::Busy,
+        "this pass skips too, after killing"
+    );
+    wait_until("the group to be killed", || {
+        !os::pid_probe(-pgid) || group_is_zombies(pgid)
+    });
+    // and the next pass runs
+    proc::reap(started.parked.pid, None, true);
+    wait_until("the lock to be free", || {
+        run::take_lock(&lab.state(), "echo").unwrap().is_some()
+    });
+}
+
+fn group_is_zombies(pgid: i64) -> bool {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-g", &pgid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .all(|l| l.trim().starts_with('Z'))
+}
+
+#[test]
+fn a_stale_record_from_a_verb_that_died_is_cleared_when_the_lock_is_free() {
+    let lab = Lab::new("stale");
+    let stale = status::Running {
+        agent: "echo".into(),
+        service: "svca".into(),
+        pgid: 999_999,
+        stamp: "e1".into(),
+        started: 1.0,
+        deadline: 2.0,
+        version: "v1".into(),
+    };
+    status::write_running(&lab.state(), &stale).unwrap();
+    assert!(
+        !run::running_now(&stale),
+        "a record from before this boot names nothing"
+    );
+    assert_eq!(lab.run(&lab.fast())[0].outcome, Outcome::Ok);
+    assert!(status::read_running(&lab.state(), "echo").is_none());
+}
+
+#[test]
+fn what_is_missing_is_a_row_not_a_start() {
+    let lab = Lab::new("missing");
+    // no pin and no good version
+    std::fs::remove_file(lab.dir.join("store/.pointers/echo.pin")).unwrap();
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Failed);
+    assert!(
+        row.tail.contains("no pinned or good version"),
+        "{}",
+        row.tail
+    );
+    // the good version when there is no pin
+    lab.write("store/.pointers/echo.good", "v1\n");
+    assert_eq!(lab.run(&lab.fast())[0].outcome, Outcome::Ok);
+    // a version that failed its checks never runs
+    lab.write("store/echo@v1/.unchecked", "bad\n");
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(
+        (row.outcome, row.tail.contains("not passed its checks")),
+        (Outcome::Failed, true)
+    );
+    std::fs::remove_file(lab.dir.join("store/echo@v1/.unchecked")).unwrap();
+    // an agent that is not installed
+    let row = run::run_agent(&lab.ctx, "ghost", None, &lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Gone);
+    // a step the package does not declare
+    let row = run::run_agent(&lab.ctx, "echo", Some("nope"), &lab.fast()).remove(0);
+    assert!(row.tail.contains("declares no step nope"), "{}", row.tail);
+    // a declaration the runner would refuse (the snapshot may predate the check)
+    let _ = std::fs::remove_file(lab.dir.join("agents/echo/ran"));
+    lab.package("needs: [svca]\nsteps: {svca: skills/x.sh}\n");
+    let row = lab.run(&lab.fast()).remove(0);
+    assert_eq!(row.outcome, Outcome::Failed);
+    assert!(!lab.ran());
+}
+
+#[test]
+fn an_agent_with_no_steps_is_not_in_a_pass_and_a_recent_step_waits() {
+    let lab = Lab::new("all");
+    let gap = Opts {
+        min_gap: Some(Duration::from_secs(60)),
+        ..lab.fast()
+    };
+    let all = || {
+        wait_until("the lock to be free", || {
+            run::take_lock(&lab.state(), "echo").unwrap().is_some()
+        });
+        run::run_all(&lab.ctx, &gap)
+    };
+    let rows = all();
+    assert_eq!(
+        rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+        [Outcome::Ok]
+    );
+    // the timer's next pass, a moment later
+    let rows = all();
+    assert_eq!(
+        rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+        [Outcome::Recent]
+    );
+    // a named step runs whatever its last start
+    wait_until("the lock to be free", || {
+        run::take_lock(&lab.state(), "echo").unwrap().is_some()
+    });
+    assert_eq!(
+        run::step_now(&lab.ctx, "echo", "svca", &gap).outcome,
+        Outcome::Ok
+    );
+    // nothing declared: no row at all
+    lab.package("needs: [svca]\n");
+    assert!(run::run_all(&lab.ctx, &gap).is_empty());
+}
+
+#[test]
+fn the_verb_refuses_inside_a_run() {
+    let lab = Lab::new("cli");
+    for var in [
+        "KITH_RUN_TOKEN",
+        "CODEX_SANDBOX",
+        "KITH_PERSON",
+        "KITH_TURN_CLAIM",
+    ] {
+        let env = |k: &str| (k == var).then(|| "x".to_owned());
+        let out = super::cli::run(&lab.ctx, &env, &["run".to_owned(), "--all".to_owned()]);
+        assert_eq!(out.code, 1, "{var}");
+        assert!(out.stderr.contains(var), "{}", out.stderr);
+    }
+    assert!(!lab.ran());
+    // an empty variable is not a run
+    let env = |k: &str| (k == "KITH_RUN_TOKEN").then(String::new);
+    let out = super::cli::run(
+        &lab.ctx,
+        &env,
+        &["run".to_owned(), "echo".to_owned(), "--json".to_owned()],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let rows: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(rows[0]["outcome"], "ok");
+    // status reads, anywhere
+    let any = |_: &str| Some("x".to_owned());
+    let out = super::cli::run(&lab.ctx, &any, &["status".to_owned()]);
+    assert_eq!(out.code, 0);
+    let seen: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(seen["steps"][0]["agent"], "echo");
+    assert_eq!(
+        super::cli::run(&lab.ctx, &any, &["bogus".to_owned()]).code,
+        2
+    );
+}
