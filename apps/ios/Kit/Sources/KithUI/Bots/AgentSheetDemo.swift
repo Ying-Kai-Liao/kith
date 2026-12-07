@@ -23,7 +23,7 @@ public enum DemoAgent {
         switch screen {
         case "agent-advanced": .advanced
         case "agent-permissions": .permissions
-        case "agent-keys": .keys
+        case "agent-keys", "agent-keys-give", "agent-keys-new": .keys
         default: nil
         }
     }

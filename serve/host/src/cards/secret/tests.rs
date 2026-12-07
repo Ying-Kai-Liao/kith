@@ -720,7 +720,7 @@ async fn only_the_owner_provides_lists_or_revokes() {
     *TEST_BIN.lock().unwrap() = stub;
     let guest_card = id.clone();
     for (who, label) in [(member, "member")] {
-        for method in ["provideSecret", "listKeys", "revokeKey", "respondPermission"] {
+        for method in ["provideSecret", "listKeys", "revokeKey", "grantKey", "respondPermission"] {
             let e = dispatch(&r.hub, &who, method, json!({"entryId": guest_card, "optionId": "deny", "agent": "house", "service": "github", "profile": "github/work", "values": {"GITHUB_TOKEN": m}}))
                 .await
                 .unwrap_err();
@@ -728,7 +728,7 @@ async fn only_the_owner_provides_lists_or_revokes() {
         }
     }
     let pairing = Caller::Pairing { key: "p".into() };
-    for method in ["provideSecret", "listKeys", "revokeKey"] {
+    for method in ["provideSecret", "listKeys", "revokeKey", "grantKey"] {
         assert!(dispatch(&r.hub, &pairing, method, body.clone()).await.is_err(), "{method}");
     }
     assert!(!roles::member_may("provideSecret") && !roles::bot_may("provideSecret"));
@@ -752,6 +752,39 @@ async fn only_the_owner_provides_lists_or_revokes() {
 }
 
 #[tokio::test]
+async fn grant_key_adds_to_what_the_agent_holds_and_takes_only_known_names() {
+    let f = Fake::new().await;
+    std::fs::write(
+        f.dir.join("keys.json"),
+        r#"[{"service":"github","profile":"github/work","agents":["house"]},
+            {"service":"github","profile":"github/home","agents":[]},
+            {"service":"notion","profile":"notion/sam","agents":["house"]}]"#,
+    )
+    .unwrap();
+    let phone = f.r.device("owner-phone", None);
+    let done = dispatch(
+        &f.r.hub,
+        &phone,
+        "grantKey",
+        json!({"agent": "house", "service": "github", "profile": "github/home"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done, json!({"ok": true}));
+    // The grant replaces per service, so the account it already holds goes in the same call.
+    assert_eq!(f.log("calls.log").trim(), r#"["grant", "house", "github", "github/work,github/home", "--json"]"#);
+    for bad in [
+        ("-x", "github", "github/home"),
+        ("house@sam", "github", "github/home"),
+        ("house", "github", "slack/work"),
+        ("house", "github", "github/nope"),
+    ] {
+        assert!(grant_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
+    }
+    assert_eq!(f.log("calls.log").lines().count(), 1, "a refused name reached kith-auth");
+}
+
+#[tokio::test]
 async fn an_old_screen_only_device_cannot_provide() {
     let f = Fake::new().await;
     let screen_only = Caller::Device { key: "k".into(), scopes: vec![crate::store::Scope::Screen] };
@@ -760,6 +793,7 @@ async fn an_old_screen_only_device_cannot_provide() {
     assert!(crate::api::devices::permit(&control, "provideSecret").is_ok());
     assert!(crate::api::devices::permit(&control, "listKeys").is_ok());
     assert!(crate::api::devices::permit(&control, "revokeKey").is_ok());
+    assert!(crate::api::devices::permit(&control, "grantKey").is_ok());
     drop(f);
 }
 
@@ -880,7 +914,7 @@ async fn the_key_is_in_the_keychain_call_alone_and_nowhere_the_host_kept_or_sent
 
 #[test]
 fn the_analytics_hook_has_no_arm_for_a_key() {
-    for method in ["provideSecret", "listKeys", "revokeKey", "requestSecret"] {
+    for method in ["provideSecret", "listKeys", "revokeKey", "grantKey", "requestSecret"] {
         assert!(
             crate::analytics::observe(&Caller::Local, method, &json!({"values": {"A": "b"}, "account": "x"})).is_none(),
             "{method}"

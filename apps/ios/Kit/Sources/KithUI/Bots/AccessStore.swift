@@ -37,6 +37,11 @@ final class AccessStore {
         return true
     }
 
+    var keysHidden: Bool {
+        if case .hidden = keys { return true }
+        return false
+    }
+
     var held: [KeyRecord] {
         if case .loaded(let all) = keys { return AccessTab.keys(all, for: agent) }
         return []
@@ -125,6 +130,55 @@ final class AccessStore {
         }
     }
 
+    /// Saved keys this agent doesn't hold yet: what "Give it a key" offers.
+    var giveable: [KeyRecord] {
+        guard case .loaded(let all) = keys else { return [] }
+        let mine = Set(held.map(\.profile))
+        return all.filter { !mine.contains($0.profile) }
+    }
+
+    /// "Not given: ..." for the Keys page; cleared when a grant starts.
+    private(set) var giveError: String?
+
+    func clearGiveError() { giveError = nil }
+
+    /// Gives this agent a saved key, then reloads so the list and the Access tab are fresh. Returns whether it worked.
+    func give(_ key: KeyRecord) async -> Bool {
+        let token = "give/" + key.profile
+        guard removing.insert(token).inserted else { return false }
+        giveError = nil
+        defer { removing.remove(token) }
+        #if DEBUG
+        if DemoAccess.active(agent) { return true }
+        #endif
+        do {
+            try await client().grantKey(agent: agent, service: key.service, profile: key.profile)
+            await loadKeys()
+            return true
+        } catch {
+            giveError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Opens a Key card for this agent in its chat. Only names go; the key is typed into the card.
+    func openKeyCard(service: String, account: String) async -> Bool {
+        let token = "give/new"
+        guard removing.insert(token).inserted else { return false }
+        giveError = nil
+        defer { removing.remove(token) }
+        #if DEBUG
+        if DemoAccess.active(agent) { return true }
+        #endif
+        do {
+            try await client().openKeyCard(service: service, profile: service + "/" + account, grant: agent)
+            return true
+        } catch {
+            giveError = error.localizedDescription
+            return false
+        }
+    }
+
     func remove(_ grant: AccessGrant) async {
         let token = "grant/" + grant.key
         guard removing.insert(token).inserted else { return }
@@ -147,6 +201,9 @@ enum DemoAccess {
         KeyRecord(profile: "github/work", service: "github", account: "work", vars: ["GITHUB_TOKEN"], agents: ["coder"],
                   lastUsed: ISO8601DateFormatter().string(from: .now.addingTimeInterval(-3 * 3600))),
         KeyRecord(profile: "notion/sam", service: "notion", account: "sam", vars: ["NOTION_TOKEN"], agents: ["coder", "designer"], lastUsed: nil),
+        // Saved but not this agent's: what "Give it a key" offers.
+        KeyRecord(profile: "github/home", service: "github", account: "home", vars: ["GITHUB_TOKEN"], agents: ["designer"], lastUsed: nil),
+        KeyRecord(profile: "stripe/shop", service: "stripe", account: "shop", vars: ["STRIPE_KEY"], agents: [], lastUsed: nil),
     ]
     static let grants = [
         AccessGrant(key: "g1", kind: "read", agent: "coder", person: "sam", name: "Sam", target: "~/docs", since: 1_760_000_000_000),

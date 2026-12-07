@@ -124,10 +124,12 @@ struct AgentAdvancedPage: View {
     }
 }
 
-/// The agent's Keys page (mock agkeys:): only the keys this agent holds, with Remove. The global Keys page is unchanged.
+/// The agent's Keys page (mock agkeys:): only the keys this agent holds, with Remove, and "Give it a key" at the end
+/// (owner only). The global Keys page is unchanged.
 struct AgentKeysPage: View {
     let store: AccessStore
     @Environment(BotStore.self) private var model
+    @State private var giving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -153,9 +155,30 @@ struct AgentKeysPage: View {
                     }
                 }
             }
+            if model.isOwner, !store.keysHidden {
+                CardSection {
+                    Button { giving = true } label: {
+                        SheetRow(icon: "plus", title: "Give it a key", chevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isOffline)
+                }
+            }
             if let error = store.removeError {
                 Text("Not removed: \(error)").font(.footnote).foregroundStyle(Palette.danger)
             }
         }
+        .sheet(isPresented: $giving) { GiveKeySheet(store: store, adding: demoAdding) }
+        #if DEBUG
+        .onAppear { if DemoScreens.name == "agent-keys-give" || DemoScreens.name == "agent-keys-new" { giving = true } }
+        #endif
+    }
+
+    private var demoAdding: Bool {
+        #if DEBUG
+        return DemoScreens.name == "agent-keys-new"
+        #else
+        return false
+        #endif
     }
 }
