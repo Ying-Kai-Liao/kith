@@ -6,6 +6,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # Weekly, so main re-saves the heavy jobs' caches before GitHub evicts them (7 days unused) now that a batch merge can skip
+  # the heavy tier. A schedule run is heavy like any non-PR run.
+  schedule:
+    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
       # mode=check is the cheap by-hand Rust check for workers (the rust-check job at the bottom). mode=model runs
@@ -63,13 +67,20 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # scripts/ci/main-proved.sh asks for the batch PR's ci run.
+      actions: read
     outputs:
       # The heavy tier (macOS builds, all e2e, guest-linux) runs on everything but a pull request. A pull request
       # runs it when it is ready (non-draft) and carries the ci:full label. Ordinary drafts stay cheap-only.
       # The flow reviewer's batch PR (head ref flow/batch-<sha>) is heavy on its own `ci` run, whatever its label or draft
       # state, so the batch is checked by that one run and needs no workflow_dispatch beside it. Other flow/ branches stay light.
       # pull_request is empty on other events, so it is only read for pull requests.
-      heavy: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'flow/batch-') || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+      # A push to main whose merge commit added nothing to the batch PR it merged (same tree as its second parent) skips it
+      # when that PR's ci run already passed heavy (step `proved`): the batch PR is the check that guards main, and the
+      # push would re-run the same tree for ~55 macOS minutes while the next batch queues behind it. A merge that
+      # changed a cache-key input (lockfiles, Package.swift, rust-toolchain) stays heavy so main saves the caches pull
+      # requests restore. The light jobs still run on main. Every other case, and any doubt, keeps heavy as it was.
+      heavy: ${{ steps.proved.outputs.skip != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'flow/batch-') || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'ci:full'))) }}
       kernel: ${{ steps.f.outputs.kernel }}
       kernel_host: ${{ steps.f.outputs.kernel_host }}
       host: ${{ steps.h.outputs.host }}
@@ -116,6 +127,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Batch already proved this tree
+        id: proved
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          line=$(scripts/ci/main-proved.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" || echo "run main-proved.sh failed")
+          echo "$line"
+          case "$line" in skip*) echo "skip=true" >> "$GITHUB_OUTPUT" ;; esac
       # On push to main dorny compares with the previous commit, so main only runs what changed.
       # A workflow_dispatch run has no base, so dorny compares with the default branch (main). The batch run of a
       # rust-rebuild batch is such a run on a branch that left main long ago, which would make every filter true.
@@ -123,8 +143,14 @@ jobs:
       # compare with rust-rebuild instead. Anything else (a PR, a push, a main batch) keeps dorny's own base.
       - name: Filter base
         id: base
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
         run: |
+          # The weekly schedule run exists to re-save every heavy job's caches, so it compares with the root commit: every
+          # filter is true and every job runs. The model jobs still run their full rows only when no pass marker is saved.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "base=$(git rev-list --max-parents=0 HEAD | tail -1)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if git rev-parse --verify -q origin/rust-rebuild >/dev/null; then
             rr=$(git merge-base origin/rust-rebuild HEAD || true)
             mn=$(git merge-base origin/main HEAD || true)
