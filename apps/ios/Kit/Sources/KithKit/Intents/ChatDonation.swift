@@ -1,17 +1,21 @@
 import Intents
-import KithKit
 
 /// Outgoing message donations: each message the owner sends to one of their agents is donated as an
 /// `INSendMessageIntent`, so iOS can suggest the agent as a conversation in the share sheet's top row. The ids match the
 /// incoming donations the notification extension makes (`<computerId>/<botId>`), which is what the share extension reads.
-enum ChatDonation {
+/// Lives in KithKit so the share extension can donate too, from the cached face, when a share is queued.
+public enum ChatDonation {
     /// The conversation id, shared with NotificationService's incoming donations.
-    static func conversation(computerId: String, botId: String) -> String { "\(computerId)/\(botId)" }
+    public static func conversation(computerId: String, botId: String) -> String { "\(computerId)/\(botId)" }
 
-    /// Only the owner's own, shown agents. A guest, a hidden or missing chat and the demo screens never donate.
-    static func shouldDonate(bot: Bot?, isOwner: Bool, demo: Bool) -> Bool {
-        guard isOwner, !demo, let bot else { return false }
-        return !bot.hidden
+    /// Only the owner's own, shown agents. Never a guest account, a hidden or missing chat, an agent shared from someone
+    /// else's Mac, a bot guest, a person's chat or the demo screens. A room only when every member is one of the owner's
+    /// own shown agents and no invited person sits in it (`withPeople`).
+    public static func shouldDonate(bot: Bot?, members: [Bot?] = [], isOwner: Bool, demo: Bool, withPeople: Bool = false) -> Bool {
+        guard isOwner, !demo, let bot, !bot.hidden, bot.botGuest == nil, bot.welcome == nil else { return false }
+        guard bot.isGroup else { return true }
+        guard !withPeople, !bot.members.isEmpty, members.count == bot.members.count else { return false }
+        return members.allSatisfy { $0.map { !$0.hidden && !$0.isGroup && $0.botGuest == nil && $0.welcome == nil } ?? false }
     }
 
     static func person(_ bot: Bot, computerId: String, image: INImage? = nil) -> INPerson {
@@ -36,11 +40,11 @@ enum ChatDonation {
                                    conversationIdentifier: id, serviceName: nil, sender: nil, attachments: nil)
     }
 
-    /// Renders the face and donates after the caller's own work, so a send's local echo never waits on it. Failures are ignored.
-    @MainActor static func donate(chat: Bot, members: [Bot], computerId: String) {
-        Task { @MainActor in
-            await Task.yield()
-            let face = ChatFace.image(chat, members: chat.isGroup ? members : [])
+    /// Donates the chat as an outgoing message (the caller has checked `shouldDonate`). Off the caller's path: the face
+    /// comes from the App Group cache, drawn once per face. Failures are ignored. Callable from the app and the share extension.
+    public static func donate(chat: Bot, members: [Bot], computerId: String) {
+        Task.detached(priority: .utility) {
+            let face = ChatFace.cachedImage(chat, members: chat.isGroup ? members : [], computerId: computerId)
             let interaction = INInteraction(intent: intent(chat: chat, members: members, computerId: computerId, face: face), response: nil)
             interaction.direction = .outgoing
             interaction.groupIdentifier = conversation(computerId: computerId, botId: chat.id)
@@ -48,8 +52,13 @@ enum ChatDonation {
         }
     }
 
-    /// A deleted chat stops being suggested.
-    static func forget(botId: String, computerId: String) {
+    /// A deleted, archived or hidden chat stops being suggested.
+    public static func forget(botId: String, computerId: String) {
         INInteraction.delete(with: conversation(computerId: computerId, botId: botId)) { _ in }
+    }
+
+    /// Signing out or starting over: nothing of this phone's chats is suggested any more.
+    public static func forgetAll() {
+        INInteraction.deleteAll { _ in }
     }
 }

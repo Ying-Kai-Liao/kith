@@ -33,8 +33,12 @@ extension BotStore {
     /// Tells iOS the owner just wrote to this agent, so it can suggest it in the share sheet. Never for a guest, a hidden
     /// chat or the demo screens.
     private func donateSend(to botId: String) {
-        guard let bot = bots[botId], ChatDonation.shouldDonate(bot: bot, isOwner: isOwner, demo: DemoScreens.active) else { return }
-        ChatDonation.donate(chat: bot, members: bot.members.compactMap { bots[$0] }, computerId: computer.id)
+        guard let bot = bots[botId] else { return }
+        let members = bot.members.map { bots[$0] }
+        let withPeople = roomPeopleEnabled[botId] == true || (roomStays[botId] ?? []).contains { $0.leftGen == nil }
+        guard ChatDonation.shouldDonate(bot: bot, members: members, isOwner: isOwner, demo: DemoScreens.active, withPeople: withPeople)
+        else { return }
+        ChatDonation.donate(chat: bot, members: members.compactMap { $0 }, computerId: computer.id)
     }
 
     func removeComposerDrafts(for botId: String) {

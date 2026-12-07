@@ -45,3 +45,13 @@ private func encode(_ ids: [String]) throws -> String {
     #expect(intent.speakableGroupName?.spokenPhrase == "Name g")
     #expect(intent.recipients?.map(\.customIdentifier) == ["a", "b"])
 }
+
+@Test func aRoomDonatesOnlyWhenEveryMemberIsTheOwnersOwnAgent() throws {
+    let group = try bot("g", kind: "group", members: ["a", "b"])
+    let a = try bot("a"), b = try bot("b")
+    #expect(ChatDonation.shouldDonate(bot: group, members: [a, b], isOwner: true, demo: false))
+    #expect(!ChatDonation.shouldDonate(bot: group, members: [a, nil], isOwner: true, demo: false))
+    #expect(!ChatDonation.shouldDonate(bot: group, members: [a, try bot("h", hidden: true)], isOwner: true, demo: false))
+    #expect(!ChatDonation.shouldDonate(bot: group, members: [a, b], isOwner: true, demo: false, withPeople: true))
+    #expect(!ChatDonation.shouldDonate(bot: try bot("e", kind: "group"), members: [], isOwner: true, demo: false))
+}
