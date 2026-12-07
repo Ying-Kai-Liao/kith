@@ -1208,3 +1208,23 @@ fn a_persons_monthly_limit_is_the_owners_not_a_members_or_a_bots() {
         assert!(!roles::UNPROVEN_METHODS.contains(&m), "{m} is not for an unproven device");
     }
 }
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_old_person_with_no_limit_gets_the_default_when_given_another_agent() {
+    let r = Rig::new().await;
+    let (_sam, _) = joined(&r, json!({"house": "guest"})).await;
+    // Make Sam an old person: a per-agent budget on house and no limit over all their agents.
+    r.auth(&["member", "house", "sam", "budget=5"]);
+    let path = r.dir.join("auth.json");
+    let mut auth: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    auth["people"]["sam"].as_object_mut().unwrap().remove("budget");
+    std::fs::write(&path, auth.to_string()).unwrap();
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
+    assert_eq!(cap["cap"], Value::Null);
+    let body = json!({"personId": "sam", "agents": {"house": "guest", "money": "guest"}});
+    call(&r, &Caller::Local, "setPersonAccess", body).await.unwrap();
+    let cap: Value = serde_json::from_str(&r.auth(&["person-cap", "sam", "--json"])).unwrap();
+    assert_eq!(cap["cap"].as_f64(), Some(20.0));
+    assert!(r.allowed("sam", "money"));
+}

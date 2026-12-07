@@ -632,6 +632,9 @@ async fn set_person_access(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
             // logged: the file has the change, and the gate only closes until `core-migrate` imports it.
             // A switched host wrote the core already (`run_auth`): no second copy to make.
             let on_core = super::authority::mirrors_to_core() && !super::authority::switched_now();
+            // A grant carries no per-agent budget: an old person with no limit over all their agents gets the default
+            // before they get another agent, so a new agent never runs uncapped.
+            crate::limits::default_person_cap(&bin, id).await.context("setting their monthly limit")?;
             for (agent, role) in &want {
                 let had = roles::may_use(id, agent).await;
                 grant(&bin, id, agent, role, !had).await.with_context(|| format!("giving {id} {agent}"))?;
