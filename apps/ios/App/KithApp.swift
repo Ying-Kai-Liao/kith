@@ -317,7 +317,7 @@ private struct DebugHooks: ViewModifier {
                 case "person-agents-owner", "person-agents-invitee":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.personAgentsContactId)
                 case "people-scan": app.openAddPeople(tab: .scan)
-                case "people-code", "people-added-banner": app.openAddPeople(tab: .code)
+                case "people-code", "people-code-photo", "people-added-banner": app.openAddPeople(tab: .code)
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)

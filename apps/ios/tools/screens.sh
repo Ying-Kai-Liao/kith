@@ -130,6 +130,7 @@ modes=(
   "demo-people-menu|-kithDemoScreens people-menu"
   "demo-people-scan|-kithDemoScreens people-scan"
   "demo-people-code|-kithDemoScreens people-code"
+  "demo-people-code-photo|-kithDemoScreens people-code-photo"
   "demo-people-confirm|-kithDemoScreens people-confirm"
   "demo-people-added-chat|-kithDemoScreens people-added-chat"
   "demo-people-added-banner|-kithDemoScreens people-added-banner"
