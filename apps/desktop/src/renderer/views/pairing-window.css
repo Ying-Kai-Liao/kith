@@ -10,17 +10,16 @@
 }
 /* The window is a fixed 360×480; the error and loading states sit in the middle of it. */
 .pairing-error,
-.pairing-loading {
-  justify-content: center;
-  min-height: 100%;
-  gap: 8px;
-}
 /* White in both schemes, so cameras read the code. */
 .pairing-qr {
   padding: 12px;
   background: #fff;
   border-radius: 14px;
   border: 1px solid var(--border);
+}
+.pairing-qr-empty {
+  width: 184px;
+  height: 184px;
 }
 .pairing-qr img {
   display: block;
