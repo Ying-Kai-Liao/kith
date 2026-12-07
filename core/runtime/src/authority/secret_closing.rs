@@ -127,7 +127,7 @@ pub(super) fn check_inc(auth: &Value, profile: &str, inc: Option<&str>) -> R<()>
 }
 
 /// Removes `profile` from every grant it is in (all agents, one service), by the way `revoke --profile` does one.
-fn drop_grants_where(auth: &mut Value, svc: &str, gone: impl Fn(&str) -> bool) {
+pub(super) fn drop_grants_where(auth: &mut Value, svc: &str, gone: impl Fn(&str) -> bool) {
     let Some(grants) = auth.get_mut("grants").and_then(Value::as_object_mut) else {
         return;
     };

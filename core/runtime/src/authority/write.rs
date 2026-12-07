@@ -417,6 +417,10 @@ pub(crate) fn member(
             if !truthy(members.get(agent)) {
                 members.remove(agent);
             }
+            // their own accounts on this agent go with the share, in this same write
+            if pid != EVERYONE {
+                super::own_accounts::unshare(auth, agent, pid);
+            }
             out.push(format!(
                 "{pid} may no longer use {agent}{}",
                 if n > 0 {
@@ -1056,6 +1060,10 @@ pub(crate) fn list(auth: &Value, c: &Ctx, agent: Option<&str>, person: Option<&s
                 "via".into(),
                 if who == EVERYONE { "everyone" } else { "own" }.into(),
             );
+            // only when on: the file's `people list --json` has no such key, so an off switch prints as it always did
+            if truthy(row.get("own_accounts")) {
+                e.insert("own_accounts".into(), true.into());
+            }
             let seen: R<Map<String, Value>> = if who == EVERYONE {
                 let name = str_of(row, "preset").unwrap_or("guest");
                 preset(auth, name).map(|p| {
@@ -1439,6 +1447,10 @@ pub(crate) fn remove_grant(auth: &mut Value, c: &Ctx, key: &str) -> R<Vec<String
     }
     if !gone {
         return die(format!("the ledger has no {key} (removed already?)"));
+    }
+    // the owner taking a guest's own account off the row turns their switch off in the same write (G8)
+    if kind == "service" {
+        super::own_accounts::owner_cut(auth, &format!("{agent}@{pid}"), &[target.to_owned()]);
     }
     Ok(vec![format!(
         "{pid} no longer has {kind} {target} for {agent}"

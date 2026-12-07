@@ -24,7 +24,7 @@ use super::secret_closing::{check_inc, give_inc, inc_of, refuse_closing, retired
 use super::write::{self, R, die, entry, need_person, truthy, usage};
 
 /// The keys of a profile that are not variables.
-const PROFILE_KEYS: [&str; 3] = ["person", "with", "browser"];
+const PROFILE_KEYS: [&str; 4] = ["person", "with", "browser", "by_person"];
 
 /// `HOST_STORE`: the mark of a host connector's profile, whose secrets (if any) the host keeps.
 fn host_mark() -> Map<String, Value> {
@@ -61,7 +61,7 @@ pub(super) fn plain(s: &str) -> bool {
 }
 
 /// `^[a-z0-9][a-z0-9._-]{0,39}$`: `SERVICE_RE` and `ACCOUNT_RE` are the same.
-fn is_label(s: &str) -> bool {
+pub(super) fn is_label(s: &str) -> bool {
     let mut cs = s.chars();
     cs.next()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -555,6 +555,12 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    // a guest's own account goes only onto their own row, and only while the owner's switch is on
+    for n in a.agents {
+        for p in &profiles {
+            super::own_accounts::check_owner_grant(auth, n, p)?;
+        }
+    }
     let first = a.agents.first().map(|n| base(n));
     for p in &profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
@@ -586,6 +592,16 @@ pub(crate) fn secret_revoke(
             "{agent}'s {svc} grant changed while this ran; look again and retry"
         ));
     }
+    // the owner taking a guest's own account off their row turns the switch off in the same write (G8)
+    let named: Vec<String> = match profile {
+        Some(p) => vec![p.to_owned()],
+        None => grant_list(
+            peek(auth, "grants")
+                .and_then(|g| g.get(agent))
+                .and_then(|g| g.get(svc)),
+        ),
+    };
+    super::own_accounts::owner_cut(auth, agent, &named);
     let grants = top(auth, "grants");
     if let Some(p) = profile {
         let by_service = entry(grants, agent);
