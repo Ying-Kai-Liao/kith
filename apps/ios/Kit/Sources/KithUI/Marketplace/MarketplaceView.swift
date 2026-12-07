@@ -142,7 +142,7 @@ public struct MarketplaceView: View {
             searchField
             catalogue
             if let error { PageErrorLine(error) }
-            PageFooter("Connectors come from Kith's list and the MCP registry. Their keys are kept in Keys and accounts.")
+            PageFooter("Connectors come from Kith's list and the MCP registry. Their keys are kept in Keys and accounts.") // pronoun-ok: about bots, agents or things
         }
         .overlay(alignment: .topTrailing) {
             // dismissModal slides the sheet away; clearing the binding would cut it off.

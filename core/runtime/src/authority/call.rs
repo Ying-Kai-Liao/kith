@@ -38,6 +38,7 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.addBot"
             | "people.removeBot"
             | "people.botsCap"
+            | "people.personCap"
             | "people.budgets"
             | "people.ledger"
             | "people.removeGrant"
@@ -332,7 +333,8 @@ pub(crate) fn is_read(method: &str, params: &Value) -> bool {
             | "people.ledger"
             | "people.retired"
             | "people.revision"
-    ) || (method == "people.botsCap" && word(params, "amount").is_none())
+    ) || (matches!(method, "people.botsCap" | "people.personCap")
+        && word(params, "amount").is_none())
 }
 
 fn switch(params: &Value, key: &str) -> bool {
@@ -825,6 +827,20 @@ fn call_in_deferred(
         "people.botsCap" if word(params, "amount").is_none() => {
             store::read(core, |a| lines(vec![write::bots_cap_line(a)]))
         }
+        // `person-cap ID --json` (kith-cost person): the cap as written and every id the person's spend counts under.
+        "people.personCap" if word(params, "amount").is_none() => {
+            let id = need(params, "person").map_err(|d| store::refusal(&d))?;
+            if switch(params, "json") {
+                store::read(core, |a| {
+                    write::person_cap_json(a, &secrets::canonical(a, id))
+                })?
+                .map_err(|d| store::refusal(&d))
+            } else {
+                store::read(core, |a| {
+                    lines(vec![write::person_cap_line(a, &secrets::canonical(a, id))])
+                })
+            }
+        }
         "people.retired" => store::read(core, |a| {
             revoke::retired_line(a, life, word(params, "id").unwrap_or_default())
                 .map(|said| json!({ "retired": !said.is_empty(), "lines": said }))
@@ -1299,6 +1315,15 @@ pub(super) fn write_in(
             )?))
         }
         "people.botsCap" => Ok(lines(write::bots_cap(a, need(params, "amount")?)?)),
+        "people.personCap" => {
+            let id = secrets::canonical(a, need(params, "person")?);
+            Ok(lines(write::person_cap(
+                a,
+                &id,
+                need(params, "amount")?,
+                switch(params, "ifUnset"),
+            )?))
+        }
         "people.invite" => {
             let said = write::invite_create(
                 a,

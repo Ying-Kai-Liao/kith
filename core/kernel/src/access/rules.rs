@@ -28,6 +28,28 @@ fn bots_of(auth: &Value, person: &str) -> Vec<String> {
     out
 }
 
+/// The cap on one person's spend over all their agents (`people.<id>.budget`), with every id it counts under: theirs,
+/// their old ones and their bots' (old ones too). None when they have no cap, or the owner chose no limit (`off`). A
+/// value that is no number is returned as it is: the launch stops anyone but the owner on a cap it cannot read.
+fn person_cap(auth: &Value, person: &str) -> Option<(Value, Vec<Value>)> {
+    let me = get(get(auth, "people"), person);
+    let cap = get(me, "budget");
+    if !truthy(cap) || cap.as_str() == Some("off") {
+        return None;
+    }
+    let mut ids: Vec<Value> = vec![Value::String(person.to_owned())];
+    ids.extend(arr(get(me, "was")).iter().cloned());
+    for b in bots_of(auth, person) {
+        ids.extend(
+            arr(get(get(get(auth, "people"), &b), "was"))
+                .iter()
+                .cloned(),
+        );
+        ids.push(Value::String(b));
+    }
+    Some((cap.clone(), dedupe(ids)))
+}
+
 /// A row of a membership table, or none for a JSON null.
 fn not_null(v: &Value) -> Option<&Value> {
     (!v.is_null()).then_some(v)
@@ -425,6 +447,12 @@ impl<'a> Rules<'a> {
             "was".to_owned(),
             get_or(me, "was", Value::Array(Vec::new())),
         );
+        // Package J: the one monthly cap over all of the person's agents. Absent when there is none (as for `budget`
+        // before it, a present empty value would be a cap of nothing).
+        if let Some((cap, ids)) = person_cap(self.auth, person) {
+            out.insert("person_budget".to_owned(), cap);
+            out.insert("person_was".to_owned(), Value::Array(ids));
+        }
         out.insert(
             "trusted".to_owned(),
             (truthy(get(row, "trusted")) || truthy(get(&p, "trusted"))).into(),
@@ -531,6 +559,14 @@ impl<'a> Rules<'a> {
         out.insert("helpers".to_owned(), Value::Array(helpers));
         out.insert("budget".to_owned(), budget);
         out.insert("budget_agent".to_owned(), budget_agent);
+        // A bot spends from its person's one monthly cap too, counted over everything that person's line holds.
+        if !owner_parent {
+            for k in ["person_budget", "person_was"] {
+                if let Some(v) = pr.get(k) {
+                    out.insert(k.to_owned(), v.clone());
+                }
+            }
+        }
         out.insert("was".to_owned(), Value::Array(dedupe(was)));
         let grants = self.with_jobs(pkg, bot, access_of(row), agent);
         out.extend(self.owner_cut(agent, bot, grants, via, Some(&pr))?);

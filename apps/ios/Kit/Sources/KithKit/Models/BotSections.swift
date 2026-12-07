@@ -106,7 +106,7 @@ public struct HqSetting: Equatable, Sendable {
                       editable: info != nil,
                       hint: "The model that answers when you talk to this agent in a voice call. Typed messages use the agent's own model."),
             HqSetting(key: .harness, label: "Engine", value: info.map { $0.harness ?? "claude" } ?? "…", editable: info != nil,
-                      hint: "The program that runs this agent on this computer. Switching drops a model the new engine can't run."),
+                      hint: "Switching drops a model the new engine can't run."),
             HqSetting(key: .model, label: "Model", value: info.map { $0.model ?? "default" } ?? "…", editable: info != nil,
                       hint: "Kept by Kith for this agent. Every chat of this agent uses it from its next turn."),
             HqSetting(key: .effort, label: "Effort", value: info.map { $0.effort ?? "default" } ?? "…", editable: info != nil,

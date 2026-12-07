@@ -50,6 +50,7 @@ mod tests;
 
 pub use authority::{Authority, install_core};
 pub use cmd::run_command_with_timeout;
+pub use exec::{StepGrant, StepRefusal, step_grant};
 pub use mcp::{McpConfig, Starter, exec_program, mcp_config};
 pub use service_env::{ServiceEnv, apply as apply_service_env, service_env};
 // The access rules, every name they had here (the private ones for the children of this module).

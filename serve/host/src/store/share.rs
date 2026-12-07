@@ -20,11 +20,17 @@ pub struct Bound {
 
 impl Store {
     /// Marks an invite already stored as bound to `for_user`, under `made_base`, with its token.
-    pub fn put_bound_invite(&self, invite: &str, for_user: &str, made_base: i64, token: &str) -> Result<()> {
+    pub fn put_bound_invite(&self, invite: &str, for_user: &str, made_base: i64) -> Result<()> {
         self.db.locked().execute(
-            "UPDATE invites SET for_user = ?2, made_base = ?3, token = ?4 WHERE invite_id = ?1",
-            params![invite, for_user, made_base, token],
+            "UPDATE invites SET for_user = ?2, made_base = ?3 WHERE invite_id = ?1",
+            params![invite, for_user, made_base],
         )?;
+        Ok(())
+    }
+
+    /// Keeps the token of a bound invite, once the cloud has taken it: until then the row is never offered for reuse.
+    pub fn put_invite_token(&self, invite: &str, token: &str) -> Result<()> {
+        self.db.locked().execute("UPDATE invites SET token = ?2 WHERE invite_id = ?1", params![invite, token])?;
         Ok(())
     }
 

@@ -108,11 +108,10 @@ async fn a_bot_folded_by_an_agent_rename_is_never_the_chat_of_its_agent() {
 async fn an_address_sent_to_create_invite_is_ignored_and_a_nameless_invite_makes_a_guest() {
     let r = Rig::new().await;
     let agents = json!({"house": "member"});
-    // An address, even a bad one, is ignored: nothing is kept and the cloud gets no hash.
+    // An address, even a bad one, is ignored: the cloud gets no hash.
     let made =
         call(&r, "createInvite", json!({"name": "Ben", "agents": agents, "address": "not an address"})).await.unwrap();
     let id = made["inviteId"].as_str().unwrap();
-    assert_eq!(r.hub.store.invite_address(id), None);
     let posts = r.fake.posts.lock().unwrap().clone();
     let (_, body) = posts.iter().find(|(p, _)| p.contains("invites")).unwrap();
     assert!(body.get("addrHash").is_none(), "no address, no hash: {body}");

@@ -22,7 +22,7 @@ import { threadWriterCode, threadWriterMessage, type TakeOverResult, type Thread
 import type { QuickEngine } from '@shared/quick-chat'
 import { parseKernelStatus, parseNewAgentResult, type KernelStatus, type NewAgentResult } from '@shared/new-agent'
 import type { PlaceFolder, PlaceSelection, ProjectInfo, RecentFolder, StartingFolder } from '@shared/place-folders'
-import { METHODS, receive, type MethodName, type SendFrom, type Params, type Received, type Results } from '@shared/host-contract.gen'
+import { METHODS, receive, type MethodName, type SendFrom, type Params, type Received, type Results, type ShareAgentParams } from '@shared/host-contract.gen'
 import {
   asEntry,
   normalizeBot,
@@ -630,6 +630,21 @@ export class HostClient {
 
   leaveRoom(room: string) {
     return this.callHost('leaveRoom', { room })
+  }
+
+  /** Someone new (design people-share 6): one agent at Can ask, no name, note, address or rooms. The host names them when they join. */
+  async createSomeoneNewInvite(agent: string): Promise<CreatedInvite> {
+    return parseCreatedInvite(await this.call('createInvite', { agents: { [agent]: 'ask' } }, 60_000))
+  }
+
+  /** Shares agents with a contact's account (owner only). The same `requestId` is the same share, so a retry sends the card once. */
+  shareAgent(params: ShareAgentParams) {
+    return this.callHost('shareAgent', params, 60_000)
+  }
+
+  /** Lifts the removal of a contact who is live again, by the account: the share's way back. `unrevokePerson` by person id is the old call. */
+  liftRemoval(userId: string) {
+    return this.call('unrevokePerson', { userId }, 60_000)
   }
 
   revokeInvite(inviteId: string) {

@@ -59,7 +59,7 @@ struct FeedAttachmentView: View {
     /// page that has its file opens the reader; one without a file falls through to the card (the chat).
     @ViewBuilder
     private func page(file: SharedFile?, shot: SharedFile?) -> some View {
-        let card = VStack(spacing: 0) {
+        let card = PageCardShell {
             if let shot, feed.shotState(shot) != .failed {
                 FeedShotImage(post: post, shot: shot, feed: feed)
                 Rectangle().fill(Palette.line).frame(height: 1)
@@ -68,10 +68,6 @@ struct FeedAttachmentView: View {
                 flat
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.background)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line))
         .padding(.top, 10)
         if let file, let onOpenPage {
             card.contentShape(Rectangle()).onTapGesture { onOpenPage(FeedPageRoute(post: post, file: file)) }
@@ -84,9 +80,7 @@ struct FeedAttachmentView: View {
     /// No picture yet (or none will come): a tile and the same caption.
     private var flat: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "doc.text").font(.system(size: 18)).foregroundStyle(Palette.muted)
-                .frame(width: 34, height: 40)
-                .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            PageDocTile()
             caption
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -128,14 +122,7 @@ private struct FeedShotImage: View {
     let feed: FeedStore
 
     var body: some View {
-        Palette.panel
-            .aspectRatio(720.0 / 420.0, contentMode: .fit)
-            .overlay(alignment: .top) {
-                if case let .loaded(data) = feed.shotState(shot), let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                }
-            }
-            .clipped()
+        PageShotFrame(data: { if case let .loaded(data) = feed.shotState(shot) { data } else { nil } }())
             .task(id: "\(shot.sha256)-\(feed.shotRetry)") { await feed.loadShot(for: post, file: shot) }
     }
 }

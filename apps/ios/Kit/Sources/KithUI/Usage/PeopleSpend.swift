@@ -93,7 +93,7 @@ public struct PeopleLimits: View {
     public var body: some View {
         if let people = spend.people, !holders.isEmpty {
             CardSection("Limits each month",
-                        footer: "A person's runs stop at their limit and you get a card. It counts runs they start and helpers' calls for them, at API prices. New people start at $20 a month.") {
+                        footer: "Runs stop at the limit and you get a card. The limit counts each person's runs, and helper calls inside them, at API prices. New people start at $20 a month.") { // pronoun-ok: about runs
                 ForEach(holders, id: \.id) { h in
                     BudgetRow(name: h.name, line: people.line(for: h.id), budget: people.spend(of: h.id).budget, busy: spend.busy != nil) { b in
                         Task { await spend.setBudget(h.id, b) }

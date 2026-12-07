@@ -1,0 +1,326 @@
+/* Add people, Share with <name>, and Share <agent> (the designer's people-share board, Mac). */
+.people-body {
+  padding: 4px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.people-card {
+  position: relative;
+  align-self: center;
+  width: 100%;
+  max-width: 300px;
+  padding: 40px 18px 18px;
+  margin-top: 22px;
+  border-radius: 22px;
+  background: var(--background);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.people-card-face {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--background);
+  line-height: 0;
+}
+.people-qr {
+  position: relative;
+  display: inline-block;
+  background: #fff;
+  border-radius: 10px;
+  padding: 0;
+  line-height: 0;
+}
+.people-qr img {
+  border-radius: 10px;
+}
+.people-qr-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px;
+  border-radius: 50%;
+  background: #fff;
+  line-height: 0;
+}
+.people-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.people-link-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.people-line {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.people-faces {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+}
+.people-face {
+  flex: none;
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.people-face[aria-pressed='true'] {
+  background: none;
+}
+.people-actions {
+  width: 100%;
+}
+.people-actions .people-ink {
+  flex: 1;
+}
+.people-face-name {
+  max-width: 72px;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.people-face-note {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.people-someone {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--secondary);
+  color: var(--secondary);
+}
+.people-level {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.people-note {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill-secondary, rgba(128, 128, 128, 0.12));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.people-note > span {
+  flex: 1;
+}
+
+/* The board's ink: full-width buttons, round ticks, one level line, no accent pills. */
+.people-ink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--kith-ink, #14161b);
+  color: var(--kith-ground, #fff);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.people-ink:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.people-text-button {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+.people-text-button.destructive {
+  color: var(--danger, #c93450);
+}
+.people-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+  background: var(--background);
+}
+.people-tick {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--secondary);
+  display: grid;
+  place-items: center;
+}
+.people-tick.on {
+  background: var(--kith-ink, #14161b);
+  border-color: var(--kith-ink, #14161b);
+  color: var(--kith-ground, #fff);
+}
+.people-agent-face {
+  display: inline-flex;
+  flex: none;
+}
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.people-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.people-row-name {
+  font-weight: 600;
+}
+.people-row-sub {
+  font-size: 12px;
+  color: var(--secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-row-level {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.people-level-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--fill-secondary, rgba(128, 128, 128, 0.12));
+}
+.people-level-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.people-level-name {
+  font-weight: 600;
+}
+.people-level-meaning {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.people-level-select {
+  font: inherit;
+  font-size: 13px;
+  border: 0;
+  background: none;
+  color: var(--secondary);
+}
+.people-choice-title {
+  padding: 14px 16px 6px;
+}
+.people-choices {
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+}
+.people-choice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.people-choice:hover {
+  background: var(--fill-secondary, rgba(128, 128, 128, 0.12));
+}
+.people-choice.destructive {
+  color: var(--danger, #c93450);
+}
+.people-ring {
+  box-shadow: 0 0 0 2px var(--kith-ink, #14161b);
+  border-radius: 50%;
+  position: relative;
+  line-height: 0;
+}
+.people-ring-tick {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--kith-ink, #14161b);
+  color: var(--kith-ground, #fff);
+  display: grid;
+  place-items: center;
+}
+.people-more {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--kith-line, rgba(128, 128, 128, 0.3));
+  display: grid;
+  place-items: center;
+}
+.people-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.people-two {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+}
+.people-two > * {
+  flex: 1;
+  min-width: 0;
+}

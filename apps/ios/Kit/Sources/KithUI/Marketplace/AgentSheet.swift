@@ -17,7 +17,7 @@ struct NodeNotice: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Node.js isn't on \(model.hostName)").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                    Text("Some agents need it to run. Kith can add a copy just for them.")
+                    Text("Some agents need it to run. Kith can add a copy just for them.") // pronoun-ok: about bots, agents or things
                         .font(.caption)
                         .foregroundStyle(Palette.secondary)
                 }

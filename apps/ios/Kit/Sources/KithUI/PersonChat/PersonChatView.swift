@@ -14,12 +14,15 @@ public struct PersonChatView: View {
     var focusComposer = false
     /// The owner's way to let the person use an agent on her own; nil for the invited person.
     var agentAccess: PersonChatAgentAccess?
+    /// The invited person's Open on a share card; nil where nothing can be opened (previews).
+    var shareOpening: ShareOpening?
     @FocusState private var focused: Bool
     @State private var draft = ""
     @State private var failed: PersonChatItem?
     @State private var confirmUndo = false
     @State private var confirmDelete = false
     @State private var agentSheet: AgentTarget?
+    @State private var showShare = false
 
     /// An agent whose face or name was tapped.
     private struct AgentTarget: Identifiable {
@@ -29,12 +32,14 @@ public struct PersonChatView: View {
     }
 
     public init(store: PersonChatStore, contactId: String, subline: String? = nil, focusComposer: Bool = false,
-                agentAccess: PersonChatAgentAccess? = nil, openPage: @escaping () -> Void, back: @escaping () -> Void) {
+                agentAccess: PersonChatAgentAccess? = nil, shareOpening: ShareOpening? = nil,
+                openPage: @escaping () -> Void, back: @escaping () -> Void) {
         self.store = store
         self.contactId = contactId
         self.subline = subline
         self.focusComposer = focusComposer
         self.agentAccess = agentAccess
+        self.shareOpening = shareOpening
         self.openPage = openPage
         self.back = back
     }
@@ -71,8 +76,11 @@ public struct PersonChatView: View {
             }
         }
         .kithSheet(item: $agentSheet) { target in agentSheetView(target) }
+        .kithSheet(isPresented: $showShare) {
+            ShareWithPersonSheet(store: store, contactId: contactId, agents: store.shareable, host: nil)
+        }
         .kithDialog("Add \(name) back?", isPresented: $confirmUndo,
-                    message: "\(name) gets back the agents and rooms they had, and you can message each other again.") {
+                    message: "\(name) gets back the agents and rooms from before, and you can message each other again.") {
             [DialogAction("Add Back") { Task { _ = await store.undo(contactId) } }]
         }
         .kithDialog("Delete this chat?", isPresented: $confirmDelete,
@@ -140,6 +148,11 @@ public struct PersonChatView: View {
                         row(item, previous: previous, next: next)
                             .id(item.id)
                     }
+                    ForEach(store.outbox(contactId)) { row in
+                        ShareOutboxCardView(row: row, sending: store.isSendingShare(row.requestId), name: name, addBack: {
+                            Task { _ = await store.addBack([], with: contactId) }
+                        }).padding(.top, 10).id(row.id)
+                    }
                     Color.clear.frame(height: 8).id("end")
                 }
                 .padding(.horizontal, KithSpacing.gutter)
@@ -153,6 +166,7 @@ public struct PersonChatView: View {
                 store.focus = nil
                 if items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
             }
+            .onChange(of: store.outbox(contactId).count) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
         }
     }
 
@@ -161,7 +175,7 @@ public struct PersonChatView: View {
             PersonFace(name: name, id: contactId, size: 64)
             Text("You and \(name) haven't talked in Kith yet").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
-            Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.")
+            Text("Messages here are encrypted end to end. The cloud passes them on but can't read them.") // pronoun-ok: about bots, agents or things
                 .kithText(.secondary).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
         }
         .padding(.top, 60).padding(.horizontal, 24)
@@ -179,16 +193,13 @@ public struct PersonChatView: View {
         case .unreadable:
             systemLine("A message couldn't be read")
         case .addedByMe:
-            VStack(spacing: 4) {
-                systemLine("You added \(name) · \(Date.now.timeIntervalSince1970 * 1000 - Double(item.at) < 3_600_000 ? "now" : PersonChatTime.dayLabel(for: item.at))")
-                // Nothing said yet: the one next thing, on the person's page where agents are shared.
-                if !items.contains(where: \.isMessage), contact?.live == true {
-                    Button(action: openPage) {
-                        Text("Share an agent with \(name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                            .padding(.horizontal, 14).frame(height: 36).overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
+            systemLine("You added \(name) · \(Date.now.timeIntervalSince1970 * 1000 - Double(item.at) < 3_600_000 ? "now" : PersonChatTime.dayLabel(for: item.at))")
+        case .shareCard:
+            if let card = item.share {
+                ShareCardView(card: card, ownerName: name, otherName: name, at: item.at, note: shareOpening?.note(card.card)) { agent in
+                    shareOpening?.open(card, agent)
                 }
+                .padding(.top, 10)
             }
         case .contactAdded: systemLine("\(name) added you · \(item.text == "scan" ? "From your code" : "From your link")")
         case .removedByMe: systemLine("You removed \(name)")
@@ -336,12 +347,31 @@ public struct PersonChatView: View {
 
     // MARK: footer
 
+    /// Above the box until the first share goes out: the one next thing to do with someone just added.
+    private var shareChip: some View {
+        HStack {
+            Button { showShare = true } label: {
+                Text("Share an agent with \(name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(Palette.background, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, KithSpacing.gutter)
+    }
+
     @ViewBuilder private var footer: some View {
         if let contact {
             switch PersonChatFooter.of(contact) {
             case .composer:
+                if iAmInviter, !store.hasShared(contactId) {
+                    shareChip
+                }
                 PersonChatComposer(text: $draft, placeholder: "Message \(name)", focus: $focused,
-                                   agents: iAmInviter ? store.mentionable : []) {
+                                   agents: iAmInviter ? store.mentionable : [],
+                                   shareTitle: iAmInviter ? "Share an agent with \(name)" : nil, onShare: { showShare = true }) {
                     let text = draft
                     draft = ""
                     Task { await store.send(text, to: contactId) }

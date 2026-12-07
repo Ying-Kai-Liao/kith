@@ -29,6 +29,8 @@ async function waitForServer() {
 const pages = [
   { name: 'tokens', path: '/tokens.html', widths: { wide: 1280 } },
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
+  // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
+  { name: 'people', path: '/people.html', widths: { wide: 1400 } },
 ]
 
 try {
@@ -45,6 +47,12 @@ try {
         const height = await page.evaluate(() => document.getElementById('root')?.firstElementChild?.scrollHeight ?? 900)
         await page.setViewportSize({ width, height: Math.min(Math.max(height, 900), 16000) })
         await page.screenshot({ path: `${out}/desktop-${p.name}-${label}-${scheme}.png` })
+        // The people gallery also gives each scene its own shot (every `data-shot` element).
+        if (p.name === 'people') {
+          for (const el of await page.locator('[data-shot]').all()) {
+            await el.screenshot({ path: `${out}/desktop-people-${await el.getAttribute('data-shot')}-${scheme}.png` })
+          }
+        }
         await ctx.close()
       }
     }
