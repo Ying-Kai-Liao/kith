@@ -1327,7 +1327,23 @@ pub fn plan_in(
         say(&e);
         1
     })?;
-    let mcp_servers = merged["mcpServers"].clone();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut mcp_servers = merged["mcpServers"].clone();
+    // The step broker (design 2026-12-07-sandboxed-service-steps, B2): a codex run of an agent whose pinned package declares
+    // `steps:` or `calls:` reaches those services' secrets only through this server, which codex starts outside its box. The
+    // owner's own top-level run alone (S5): never a guest's, a bot guest's, a room's or a helper's (a nested launch).
+    #[cfg(unix)]
+    if crate::steps::serve::wanted(p_owner, nested, claude, &pkg)
+        && let Some(program) = kith_bin
+            .as_deref()
+            .filter(|b| knows_module(Path::new(b), crate::steps::serve::MODULE))
+        && let Some(servers) = mcp_servers.as_object_mut()
+    {
+        servers.insert(
+            crate::steps::serve::SERVER.to_owned(),
+            crate::steps::serve::mcp_entry(program, agent, &|k| env.get(k).cloned()),
+        );
+    }
     let mcp_arg = if p_owner {
         pyjson::dumps(&json!({"mcpServers": mcp_servers}))
     } else {

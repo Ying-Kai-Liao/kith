@@ -43,7 +43,7 @@ pub const GRACE: Duration = Duration::from_secs(5);
 /// a few seconds early is not a skipped one).
 pub const MIN_GAP: Duration = Duration::from_secs(9 * 60);
 /// The service-less PATH of a step.
-const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+pub(super) const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// Where things are for a run of steps.
 pub struct Ctx {
@@ -142,13 +142,13 @@ pub fn step_now(ctx: &Ctx, agent: &str, service: &str, opts: &Opts) -> Row {
         .unwrap_or_else(|| Row::refused(agent, service, Outcome::Failed, "", "no result"))
 }
 
-fn declared_in(snap: &Path) -> super::Declared {
+pub(super) fn declared_in(snap: &Path) -> super::Declared {
     let text = std::fs::read_to_string(snap.join("capabilities.yaml")).unwrap_or_default();
     declared(&text)
 }
 
 /// The folder a step runs from, and its version: the pinned one, else the good one; never one that failed its checks.
-fn snapshot_of(ctx: &Ctx, agent: &str) -> Result<(PathBuf, String), String> {
+pub(super) fn snapshot_of(ctx: &Ctx, agent: &str) -> Result<(PathBuf, String), String> {
     let pointers = ctx.pkg.store.join(".pointers");
     let named = |ext: &str| {
         std::fs::read_to_string(pointers.join(format!("{agent}.{ext}")))

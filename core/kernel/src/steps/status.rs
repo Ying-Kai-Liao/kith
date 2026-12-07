@@ -177,6 +177,11 @@ pub fn last_started(state: &Path, agent: &str, service: &str) -> Option<f64> {
         .as_f64()
 }
 
+/// The step's last recorded result as written (redacted when it was written), for the broker's answer to a step that is busy.
+pub fn last_row(state: &Path, agent: &str, service: &str) -> Option<Value> {
+    read_json(&result_file(state, agent, service))
+}
+
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
