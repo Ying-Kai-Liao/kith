@@ -445,20 +445,8 @@ fn owe(hub: &Hub, persons: &[String], only_denied: bool, why: String) -> Swept {
     Swept::Owed(why)
 }
 
-/// A notice in the owner's own chat and an alert on their devices, the way the host tells them of anything that needs them.
 fn tell_owner(hub: &Hub, text: &str) {
-    let chat = crate::cards::chat_for(hub, "", "kith");
-    let lane = crate::store::Lane::main(&chat.id);
-    let turn = hub.store.max_turn(&lane.chat);
-    hub.add_entry(&lane, crate::store::EntryKind::Notice, turn, &json!({"text": text, "style": "divider"}));
-    crate::remote::push::notify(
-        hub,
-        &chat,
-        Some(&chat.id),
-        "A revoke is not finished",
-        text,
-        crate::remote::push::AlertKind::Failed,
-    );
+    crate::cards::tell_owner(hub, "A revoke is not finished", text, crate::remote::push::AlertKind::Failed);
 }
 
 fn owed(hub: &Hub) -> Vec<Value> {

@@ -185,6 +185,16 @@ pub(crate) fn chat_for(hub: &Hub, person: &str, agent: &str) -> crate::store::Bo
     rows.iter().filter(of_agent).find(|c| c.person.is_none()).cloned().unwrap_or_else(|| lane_of(agent))
 }
 
+/// A notice in the owner's own chat and an alert on their devices, the way the host tells them of anything that needs them
+/// and no run is there to ask: `title` is the push's heading, `text` the notice.
+pub(crate) fn tell_owner(hub: &Hub, title: &str, text: &str, kind: crate::remote::push::AlertKind) {
+    let chat = chat_for(hub, "", "kith");
+    let lane = Lane::main(&chat.id);
+    let turn = hub.store.max_turn(&lane.chat);
+    hub.add_entry(&lane, EntryKind::Notice, turn, &json!({"text": text, "style": "divider"}));
+    crate::remote::push::notify(hub, &chat, Some(&chat.id), title, text, kind);
+}
+
 /// The chat `id` names in an entry's `author`: a bot's, or an agent's card lane.
 fn chat_of(hub: &Hub, id: &str) -> Option<crate::store::BotConfig> {
     match id.strip_prefix(LANE) {

@@ -144,7 +144,10 @@ impl Detached {
     /// cheap socket call a second, so treating one as done for the minute would only hide it. The core's own rules, not
     /// this cadence, keep a slot from being lost or fired twice: one fire per slot (its `sched_fires` row), and the
     /// catch-up window after a late tick. The cadence only changes how late a fire is.
-    pub(super) fn forward_tick(&self, minute: i64) {
+    ///
+    /// Answers whether the owner is to be told now: the first answered tick of a streak in which the agents folder is not
+    /// there (see [`Self::unmounted_streak`]).
+    pub(super) fn forward_tick(&self, minute: i64) -> Told {
         // Released on a panic too (inside the link, or the blocking task dying), or no tick would ever run again.
         let _claim = Claim(&self.core_ticking);
         let link = self.link.locked().clone();
@@ -159,12 +162,34 @@ impl Detached {
                         "routines: the core answers schedule ticks again"
                     );
                 }
+                return self.unmounted_streak(&v);
             }
             Answer::Refused(why) => self.tick_failed(&why, "the core refused a schedule tick; retrying"),
             Answer::Down { why, .. } => {
                 self.tick_failed(&why, "could not reach the core for a schedule tick; retrying");
             }
         }
+        Told::Nothing
+    }
+
+    /// The core holds its watermark while the agents folder is not there (a disk that mounts after the daemon starts) and
+    /// says `held` when a job has fired before, so slots are being missed that it will catch up once the folder is back.
+    /// Logged and told once per streak; the end of the streak is logged.
+    fn unmounted_streak(&self, tick: &Value) -> Told {
+        let held = tick.get("held").and_then(Value::as_bool) == Some(true);
+        // An older core's answer has no `mounted`: it is mounted.
+        let mounted = tick.get("mounted").and_then(Value::as_bool) != Some(false);
+        let mut was = self.unmounted.locked();
+        if held && !*was {
+            *was = true;
+            tracing::warn!("routines: the agents folder is not mounted; the core holds the schedules until it is");
+            return Told::Unmounted;
+        }
+        if mounted && *was {
+            *was = false;
+            tracing::info!("routines: the agents folder is mounted; the core catches up the slots it held");
+        }
+        Told::Nothing
     }
 
     /// Warn on the first failure of a streak, then only debug: the retry is every second.
@@ -178,6 +203,14 @@ impl Detached {
             tracing::debug!(why, failed = *count, "routines: {what}");
         }
     }
+}
+
+/// What an answered tick asks of the runner.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Told {
+    Nothing,
+    /// The agents folder is not mounted and slots are being held: tell the owner, once.
+    Unmounted,
 }
 
 /// Clears the core tick claim when dropped.
