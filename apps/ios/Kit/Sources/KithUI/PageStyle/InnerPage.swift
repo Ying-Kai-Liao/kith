@@ -35,7 +35,7 @@ public struct InnerPage<Picture: View, Context: View, Actions: View, Trailing: V
 
     public var body: some View {
         PageScroll {
-            IdentityHeader(name: title) { picture } context: { context } actions: { actions }
+            IdentityHeader(name: title, top: 0) { picture } context: { context } actions: { actions }
             content
         }
         .safeAreaInset(edge: .top, spacing: 0) {
