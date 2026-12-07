@@ -1332,6 +1332,8 @@ pub fn plan_in(
     // The step broker (design 2026-12-07-sandboxed-service-steps, B2): a codex run of an agent whose pinned package declares
     // `steps:` or `calls:` reaches those services' secrets only through this server, which codex starts outside its box. The
     // owner's own top-level run alone (S5): never a guest's, a bot guest's, a room's or a helper's (a nested launch).
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut broker: Option<(String, Value)> = None;
     #[cfg(unix)]
     if crate::steps::serve::wanted(p_owner, nested, claude, &pkg)
         && let Some(program) = kith_bin
@@ -1339,10 +1341,10 @@ pub fn plan_in(
             .filter(|b| knows_module(Path::new(b), crate::steps::serve::MODULE))
         && let Some(servers) = mcp_servers.as_object_mut()
     {
-        servers.insert(
-            crate::steps::serve::SERVER.to_owned(),
-            crate::steps::serve::mcp_entry(program, agent, &|k| env.get(k).cloned()),
-        );
+        let entry = crate::steps::serve::mcp_entry(program, agent, &|k| env.get(k).cloned());
+        let name = crate::steps::serve::SERVER.to_owned();
+        servers.insert(name.clone(), entry.clone());
+        broker = Some((name, entry));
     }
     let mcp_arg = if p_owner {
         pyjson::dumps(&json!({"mcpServers": mcp_servers}))
@@ -1398,7 +1400,7 @@ pub fn plan_in(
         resume,
         out_format,
         permit_mcp: guest_mcp_arg(permit_bin.as_deref(), kernel),
-        granted: granted.unwrap_or_else(|| json!({"mcpServers": {}})),
+        granted: with_broker(granted, broker),
     })
 }
 
@@ -1447,6 +1449,17 @@ fn parent_pid() -> String {
     std::process::id().to_string()
 }
 
+/// The granted servers a non-Claude run is handed as its MCP file (`KITH_RUN_MCP`, exec.rs `other_engine`), with the step
+/// broker among them when the launch added one. `mcp_arg` alone carried it before, and only Claude reads that, so a codex
+/// run (terminal, scheduled) never saw `kith-steps`; the broker is never wanted for a Claude run, so the file stays the same there.
+fn with_broker(granted: Option<Value>, broker: Option<(String, Value)>) -> Value {
+    let mut granted = granted.unwrap_or_else(|| json!({"mcpServers": {}}));
+    if let (Some((name, entry)), Some(servers)) = (broker, granted["mcpServers"].as_object_mut()) {
+        servers.insert(name, entry);
+    }
+    granted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1492,5 +1505,19 @@ mod tests {
             !t(&opts(false, false, true), false, true, false, "chat"),
             "the host's turns"
         );
+    }
+
+    #[test]
+    fn the_broker_reaches_the_file_a_non_claude_run_reads() {
+        let granted = json!({"mcpServers": {"web": {"url": "http://h/mcp"}}});
+        let entry = json!({"command": "kith", "args": ["kernel", "steps", "serve"]});
+        let with = with_broker(
+            Some(granted.clone()),
+            Some(("kith-steps".to_owned(), entry.clone())),
+        );
+        assert_eq!(with["mcpServers"]["kith-steps"], entry);
+        assert_eq!(with["mcpServers"]["web"], granted["mcpServers"]["web"]);
+        assert_eq!(with_broker(Some(granted.clone()), None), granted);
+        assert_eq!(with_broker(None, None), json!({"mcpServers": {}}));
     }
 }

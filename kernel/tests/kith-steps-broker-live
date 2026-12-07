@@ -315,6 +315,27 @@ def analyse(label, sc, seen, world):
     check(f"{label}: the 41st call is refused", "40 calls" in last and "TREG_TOKEN_SET" not in last, last[:200])
 
 
+def real_run(kith, env, world, claimed):
+    """`kith personal "hi"` for real (the terminal one-shot, and what the schedule's turn runs): the engine is a fake ACP agent
+    that logs its session/new. kith-steps must be among that run's MCP servers, as the plan's --launch-json has it (#1701
+    proved only the entry by hand, and a one-shot dropped it: the granted file the run reads never held it)."""
+    log = os.path.join(world["parent"], "acp.log")
+    # the command line is split on blanks, and a checkout's path may hold one: run a copy from the throwaway world
+    fake = os.path.join(world["parent"], "fake-acp-agent")
+    shutil.copy(os.path.join(HERE, "fakes", "fake-acp-agent"), fake)
+    os.chmod(fake, 0o755)
+    e = dict(env, KITH_BIN=kith, KITH_KERNEL=KERNEL, FAKE_ACP_LOG=log, FAKE_ACP_MODES="agent,workspace-write",
+             KITH_RUN_ONCE_ACP_COMMAND=fake)
+    r = subprocess.run([kith, "personal", "hi"], env=e, cwd=env["HOME"], capture_output=True, text=True, timeout=120)
+    try:
+        news = [json.loads(l) for l in open(log) if '"session/new"' in l]
+        names = [m["name"] for m in news[0]["params"]["mcpServers"]]
+    except (OSError, IndexError, ValueError, KeyError):
+        names = None
+    check("real run: `kith personal hi` hands the engine the same MCP servers as --launch-json (kith-steps among them)",
+          names is not None and "kith-steps" in names and set(claimed) <= set(names), (names, claimed, r.stderr[-300:], os.path.exists(log)))
+
+
 def broker_entry(launch_json):
     return launch_json["mcp_servers"].get("kith-steps")
 
@@ -407,7 +428,7 @@ def main():
     ap.add_argument("--bin", required=True, help="a built kith")
     ap.add_argument("--codex", default="codex")
     ap.add_argument("--acp", default="codex-acp")
-    ap.add_argument("--only", choices=["launch", "one-shot", "terminal"])
+    ap.add_argument("--only", choices=["launch", "real-run", "one-shot", "terminal"])
     a = ap.parse_args()
     parent = os.path.realpath(tempfile.mkdtemp(prefix=".kith-steps-live-", dir=os.path.expanduser("~")))
     try:
@@ -423,6 +444,8 @@ def main():
             check("launch: the entry's env holds locations only (no token, no person, no run)",
                   not any(re.search("TOKEN|KEY|SECRET|PERSON|RUN", k) for k in entry["env"]) and TOKEN not in json.dumps(entry),
                   entry["env"])
+        if owner and a.only in (None, "launch", "real-run"):
+            real_run(a.bin, env, world, [n for n in owner["mcp_servers"]])
         subprocess.run([os.path.join(KERNEL, "bin/kith-auth"), "member", "cl", "sam", "mode=default"], env=env,
                        capture_output=True)
         rc, guest, err = launch(a.bin, env, "cl", {"KITH_PERSON": "sam"})
