@@ -1700,12 +1700,12 @@ jobs:
       - name: Cache size
         run: du -sh build/xcode-cc build/dd/SourcePackages || true
       - uses: actions/cache/save@v4
-        if: always() && steps.spm.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         with:
           path: build/dd/SourcePackages
           key: ${{ steps.spm.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
-        if: success() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        if: success() && github.ref == 'refs/heads/main'
         with:
           path: build/xcode-cc
           key: ${{ steps.cc.outputs.cache-primary-key }}
