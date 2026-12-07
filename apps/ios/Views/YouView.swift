@@ -152,14 +152,17 @@ struct YouView: View {
                 .disabled(account.isBusy)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            IconButton("Close", systemImage: "xmark") { dismissModal() }
-                .keyboardShortcut(.cancelAction)
-                .padding(8)
-        }
-        .overlay(alignment: .topLeading) {
-            // The share entry point the people-share work fills; it takes no room until it has something to show.
-            AccountShareSlot().padding(8)
+        // A bar of its own, so scrolled rows end under it instead of drawing beneath the share and close buttons.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(alignment: .top) {
+                // The share entry point the people-share work fills; it takes no room until it has something to show.
+                AccountShareSlot()
+                Spacer(minLength: 0)
+                IconButton("Close", systemImage: "xmark") { dismissModal() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(8)
+            .background(Palette.background)
         }
         .hidesSystemNavigationBar()
         .task(id: loadKey) { await load() }

@@ -370,7 +370,8 @@ private struct ScanPage: View {
             }
             if let done { PairedCover(summary: done, reduceMotion: reduceMotion) }
         }
-        .aspectRatio(1, contentMode: .fit)
+        // Wider while an error row shows, so the page still fits above the pinned Skip button.
+        .aspectRatio(error == nil ? 1 : 1.5, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .animation(Motion.fade, value: pairing)
     }

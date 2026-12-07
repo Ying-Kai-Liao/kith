@@ -47,6 +47,8 @@ struct FeedDock: View {
             accessory
         }
         .padding(.bottom, 4)
+        // Opaque, so posts scrolling beneath never read through the box and the chips.
+        .background(Palette.background.ignoresSafeArea(edges: .bottom))
         // Swallow taps in the dock's gaps so they never reach a post scrolling beneath it.
         .background(Color.clear.contentShape(Rectangle()).onTapGesture {})
         .onDisappear { dictation.stop() }

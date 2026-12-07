@@ -109,13 +109,15 @@ struct AccountSwitcherView: View {
                     if account.isBusy { ThinkingOrb(state: .connecting, size: 20).accessibilityLabel("Signing in") }
                 }
                 .background(Palette.background)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if !pushed {
-                IconButton("Close", systemImage: "xmark") { dismissModal() }
-                    .keyboardShortcut(.cancelAction)
-                    .padding(8)
+            } else {
+                // A bar of its own, so scrolled rows end under it instead of drawing beneath the close button.
+                HStack {
+                    Spacer(minLength: 0)
+                    IconButton("Close", systemImage: "xmark") { dismissModal() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(8)
+                .background(Palette.background)
             }
         }
         .animation(Motion.fade, value: account.isBusy)
