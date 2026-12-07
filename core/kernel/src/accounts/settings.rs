@@ -139,7 +139,7 @@ pub fn read_settings(machine: &Path) -> Map {
     read_valid(machine).unwrap_or_default()
 }
 
-fn strings(v: Option<&Value>) -> Vec<String> {
+pub(super) fn strings(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
         .map(|a| {
             a.iter()

@@ -1355,3 +1355,82 @@ fn a_limit_message_marks_the_account_out_until_its_reset_and_the_chain_skips_its
         "the twin was never tried: {st}"
     );
 }
+
+#[test]
+fn a_run_on_another_harness_takes_the_sets_accounts_of_that_family() {
+    // a codex agent whose own list is codex only: its claude job picks from the global set, not the bare login or a stray folder
+    let h = Home::new("cross-run");
+    let md = h.agent("personal", "codex");
+    let main = h.account("claude", "main");
+    h.account("claude", "school");
+    h.settings(
+        r#"{"accounts": ["claude:main", "codex"], "agents": {"personal": {"accounts": ["codex"]}}}"#,
+    );
+    let s = read(&h);
+    assert_eq!(layout(&s, "personal", "claude").own, ["claude:main"]);
+    assert_eq!(static_order(&s, "personal", "codex").0, ["codex"]);
+    let mut fake = Fake::new();
+    fake.login(std::slice::from_ref(&main));
+    let ctx = h.ctx(&fake);
+    let p = pick::pick_on(
+        &ctx,
+        &s,
+        "personal",
+        Some(&md),
+        Some("claude"),
+        true,
+        1.0,
+        &Map::new(),
+    );
+    assert_eq!(p.harness, "claude");
+    assert_eq!(p.candidates, ["claude:main"]);
+    assert!(!p.all_out);
+    let by_state = MainOpts {
+        state: true,
+        harness: Some("claude"),
+        ..MainOpts::default()
+    };
+    let out = main_env(&ctx, "personal", &md, by_state).unwrap();
+    assert!(out.starts_with("main_id=claude:main "), "{out}");
+    assert!(out.contains("backup_cfg_var=CLAUDE_CONFIG_DIR"), "{out}");
+    assert!(out.contains(&q(&main)), "{out}");
+    // the agent's own harness is untouched
+    assert_eq!(main_id(&ctx, "personal", Some(&md), None), "codex");
+}
+
+#[test]
+fn the_default_login_serves_only_when_the_set_has_none_of_the_family() {
+    let h = Home::new("cross-run-bare");
+    let md = h.agent("personal", "codex");
+    h.settings(r#"{"accounts": ["codex"], "agents": {"personal": {"accounts": ["codex"]}}}"#);
+    let s = read(&h);
+    assert_eq!(layout(&s, "personal", "claude").own, ["claude"]);
+    let fake = Fake::new();
+    let ctx = h.ctx(&fake);
+    assert_eq!(
+        main_id(&ctx, "personal", Some(&md), Some("claude")),
+        "claude"
+    );
+    // all out: the first of the static order is the set's account, not the bare login
+    let h2 = Home::new("cross-run-out");
+    let md2 = h2.agent("personal", "codex");
+    h2.account("claude", "main");
+    h2.settings(
+        r#"{"accounts": ["claude:main", "codex"], "agents": {"personal": {"accounts": ["codex"]}}}"#,
+    );
+    let s2 = read(&h2);
+    let f2 = Fake::new();
+    let ctx2 = h2.ctx(&f2);
+    let p = pick::pick_on(
+        &ctx2,
+        &s2,
+        "personal",
+        Some(&md2),
+        Some("claude"),
+        true,
+        1.0,
+        &Map::new(),
+    );
+    assert!(p.all_out);
+    assert_eq!(p.candidates, ["claude:main"]);
+}
