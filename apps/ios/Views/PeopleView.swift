@@ -214,9 +214,9 @@ private struct PersonRow: View {
         }
     }
 
-    /// "teammate · Launch, Ship room": their role, then the rooms shared with them.
+    /// "Teammate · Launch, Ship room": their role, then the rooms shared with them.
     private var roomsLine: String {
-        let role = person.agents.values.contains(.member) ? "teammate" : "guest"
+        let role = person.agents.values.contains(.member) ? "Teammate" : "Guest"
         return person.projects.isEmpty ? role : "\(role) · \(person.projects.joined(separator: ", "))"
     }
 

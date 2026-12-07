@@ -65,7 +65,7 @@ public struct InviteSheet: View {
 
     private var form: some View {
         CardForm {
-            CardSection("To", footer: "They sign in to Kith with their own Google, Apple or GitHub account.") {
+            CardSection("To", footer: "Sign-in to Kith uses a Google, Apple or GitHub account.") {
                 if lockedPerson {
                     Text(model.who).foregroundStyle(Palette.text)
                 } else {
@@ -206,7 +206,7 @@ public struct InviteLinkView: View {
                 Label("Share link", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary)
-            CardSection(footer: "They sign in with Google, Apple or GitHub.") {
+            CardSection(footer: "Sign-in uses Google, Apple or GitHub.") {
                 Button {
                     UIPasteboard.general.string = invite.link
                     copied = true

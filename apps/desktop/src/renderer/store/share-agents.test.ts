@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Contact } from '../../shared/cloud-contract.gen.ts'
+import type { ShareAgentParams } from '../../shared/host-contract.gen.ts'
+import { ShareModel, type ShareDeps } from './share-agents.ts'
+
+const refusal = { status: 400, message: 'You removed Ben. Undo to share again.' }
+const ended = (over: Partial<Contact> = {}): Contact => ({ contactId: 'ct_1', other: { userId: 'user_ben', name: 'Ben' }, role: 'inviter', epoch: 3, base: 1, live: false, mayUndo: true, ...over })
+
+function rig(script: (n: number, p: ShareAgentParams) => unknown, contacts: Contact[] = [ended()]) {
+  const calls: string[] = []
+  const sent: ShareAgentParams[] = []
+  let ids = 0
+  const deps: ShareDeps = {
+    shareAgent: async (p) => {
+      sent.push(p)
+      const out = script(sent.length, p)
+      if (out instanceof Error || (out && typeof out === 'object' && 'status' in out)) throw out
+      return { personId: 'ben', card: 'sc_x', sent: true }
+    },
+    unrevokePerson: async (u) => void calls.push(`unrevoke ${u}`),
+    contacts: async () => contacts,
+    undoEnd: async (id, epoch) => void calls.push(`undo ${id} ${epoch}`),
+    newRequestId: () => `req-${++ids}`,
+  }
+  return { model: new ShareModel(deps, 'user_ben', ['designer']), calls, sent }
+}
+
+test('Share sends the ticked agents at the level, with a request id', async () => {
+  const { model, sent } = rig(() => null)
+  model.toggle('coder')
+  model.setLevel('work')
+  await model.share()
+  assert.deepEqual(sent, [{ userId: 'user_ben', agents: [{ agent: 'designer', level: 'work' }, { agent: 'coder', level: 'work' }], requestId: 'req-1' }])
+  assert.equal(model.phase.kind, 'shared')
+})
+
+test('the level starts at Can ask', async () => {
+  const { model, sent } = rig(() => null)
+  await model.share()
+  assert.equal(sent[0]?.agents[0]?.level, 'ask')
+})
+
+test('a double click is one share; a retry after a failure reuses the request id; a change makes a new one', async () => {
+  const { model, sent } = rig((n) => (n === 1 ? new Error('offline') : null))
+  const both = Promise.all([model.share(), model.share()])
+  await both
+  assert.equal(sent.length, 1, 'the second press did nothing')
+  assert.equal(model.phase.kind, 'failed')
+  await model.share()
+  assert.deepEqual(sent.map((s) => s.requestId), ['req-1', 'req-1'])
+  model.setLevel('work')
+  await model.share()
+  assert.equal(sent[2]?.requestId, 'req-2', 'a different share is a different request')
+})
+
+test('the host refusing a removed person keeps the popover open and is not an error line', async () => {
+  const { model } = rig(() => refusal)
+  await model.share()
+  assert.deepEqual(model.phase, { kind: 'removed', canAddBack: true, working: false })
+})
+
+test('Add back with an ended contact the owner may undo: undo in the cloud, then the same share again', async () => {
+  const { model, calls, sent } = rig((n) => (n === 1 ? refusal : null))
+  await model.share()
+  await model.addBack()
+  assert.deepEqual(calls, ['undo ct_1 3'])
+  assert.deepEqual(sent.map((s) => s.requestId), ['req-1', 'req-1'])
+  assert.equal(model.phase.kind, 'shared')
+})
+
+test('Add back with a contact that is live: the host lifts the removal, then the same share again', async () => {
+  const { model, calls, sent } = rig((n) => (n === 1 ? refusal : null), [ended({ live: true })])
+  await model.share()
+  await model.addBack()
+  assert.deepEqual(calls, ['unrevoke user_ben'])
+  assert.equal(sent.length, 2)
+  assert.equal(model.phase.kind, 'shared')
+})
+
+test('a second refusal after Add back does not loop: one undo, one more share, then the button waits for the person', async () => {
+  const { model, calls, sent } = rig(() => refusal)
+  await model.share()
+  await model.addBack()
+  assert.deepEqual(calls, ['undo ct_1 3'])
+  assert.equal(sent.length, 2)
+  assert.deepEqual(model.phase, { kind: 'removed', canAddBack: true, working: false })
+})
+
+test('an ended contact the owner may not undo (the other side ended it) offers no way back', async () => {
+  const { model, calls, sent } = rig(() => refusal, [ended({ mayUndo: false })])
+  await model.share()
+  await model.addBack()
+  assert.deepEqual(calls, [])
+  assert.equal(sent.length, 1)
+  assert.deepEqual(model.phase, { kind: 'removed', canAddBack: false, working: false })
+})
+
+test('with nothing ticked, Share sends nothing', async () => {
+  const { model, sent } = rig(() => null)
+  model.toggle('designer')
+  await model.share()
+  assert.equal(sent.length, 0)
+})

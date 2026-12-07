@@ -240,6 +240,16 @@ pub fn run(p: &Paths, env: &Env, args: &[String]) -> Out {
             }
             Err(e) => Err(e),
         },
+        "person" if json && a.len() > 2 => match views::person_json(&c, p, &now, a[1]) {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => {
+                return Out::fail(
+                    "kith-cost: kith-auth person-cap did not answer\n".to_owned(),
+                    1,
+                );
+            }
+            Err(e) => Err(e),
+        },
         "spent" if a.len() > 1 => views::spent(&c, &now, a[1], a.get(2).copied(), &env.person_was),
         _ => return Out::usage(),
     };
@@ -256,6 +266,7 @@ fn needs_kith_auth(a: &[&str]) -> Option<&'static str> {
         "people" => Some("cost by person"),
         "members" if a.len() > 1 => Some("cost by member"),
         "bots" if a.contains(&"--json") => Some("cost of bots"),
+        "person" if a.contains(&"--json") => Some("cost of a person"),
         _ => None,
     }
 }

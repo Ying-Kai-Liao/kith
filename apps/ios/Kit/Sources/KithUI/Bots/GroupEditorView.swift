@@ -75,7 +75,7 @@ public struct GroupEditorView: View {
                             .fieldBox(fill: Palette.surface)
                             .textInputAutocapitalization(.never)
                             .accessibilityLabel("Labels")
-                        Text("Up to 5, separated by commas. They filter the room list.")
+                        Text("Up to 5, separated by commas. They filter the room list.") // pronoun-ok: about bots, agents or things
                             .font(.caption)
                             .foregroundStyle(Palette.tertiary)
                             .padding(.top, 6)

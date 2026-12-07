@@ -241,7 +241,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
                   title="More"
                   items={() => [
                     { title: 'Conversation details', icon: 'info.circle', action: toggleDetails },
-                    ...(canShare ? [{ title: 'Share access…', icon: 'person.crop.circle.badge.plus', action: () => setSharing(true) }] : []),
+                    ...(canShare ? [{ title: 'Share…', icon: 'person.crop.circle.badge.plus', action: () => setSharing(true) }] : []),
                     ...(computerItem ? [{ title: 'Show the computer', icon: 'display', action: showComputer }] : []),
                   ]}
                 >
