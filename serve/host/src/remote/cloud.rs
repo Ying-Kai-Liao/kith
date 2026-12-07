@@ -500,12 +500,31 @@ pub async fn register(hub: &Hub, base: &str) -> Result<()> {
 /// Short-lived media credentials, issued only after the host checks screen authorization.
 pub async fn screen_ice(hub: &Hub, device_key: &str) -> Result<IceConfig> {
     let body = ScreenIceRequest { device_key: device_key.to_owned() };
-    let config: IceConfig =
-        send(hub, &base(hub)?, path::HOST_SCREEN_ICE, &body).await.context("invalid screen relay configuration")?;
+    let config: IceConfig = match send(hub, &base(hub)?, path::HOST_SCREEN_ICE, &body).await {
+        Ok(config) => config,
+        // The phone shows this text as it is: say what to do, not which HTTP status the cloud answered.
+        Err(e) => bail!(screen_relay_reason(&e)),
+    };
     if config.ice_servers.is_empty() || config.expires_at <= now_ms() + 60_000 {
         bail!("the screen relay returned expired or empty credentials");
     }
     Ok(config)
+}
+
+/// Why the screen can't be viewed from outside this computer's network, in words for the person holding the phone.
+fn screen_relay_reason(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<CloudError>() {
+        Some(c) if c.code == "screenRelayUnavailable" => {
+            "Viewing the screen away from the Mac's network isn't available yet. Join the same Wi-Fi as the Mac to view it."
+        }
+        Some(c) if c.code == "forbidden" => "Sign in to Kith on the Mac to view its screen from anywhere.",
+        Some(c) if c.code == "rateLimited" => "Too many screen connections. Try again in a minute.",
+        None if e.to_string().contains("unreachable") => {
+            "The Mac can't reach Kith right now. Join the same Wi-Fi as the Mac to view its screen."
+        }
+        _ => "Couldn't open the screen from here. Try again, or join the same Wi-Fi as the Mac.",
+    }
+    .to_owned()
 }
 
 // MARK: state (§4.3)
@@ -1515,6 +1534,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::remote::identity::Identity;
+
+    #[test]
+    fn screen_relay_reasons_tell_the_person_what_to_do() {
+        let refused =
+            |code: &str| anyhow::Error::from(CloudError { status: 503, code: code.into(), message: "x".into() });
+        let not_set_up = screen_relay_reason(&refused("screenRelayUnavailable"));
+        assert!(not_set_up.contains("isn't available yet") && not_set_up.contains("same Wi-Fi"), "{not_set_up}");
+        assert!(screen_relay_reason(&refused("forbidden")).contains("Sign in"));
+        assert!(screen_relay_reason(&refused("rateLimited")).contains("Try again"));
+        let offline = screen_relay_reason(&anyhow!("the Kith cloud is unreachable"));
+        assert!(offline.contains("can't reach") && offline.contains("same Wi-Fi"), "{offline}");
+    }
 
     fn temp_hub() -> Arc<Hub> {
         let dir = std::env::temp_dir().join(format!("kith-cloud-{}", uuid::Uuid::new_v4()));
