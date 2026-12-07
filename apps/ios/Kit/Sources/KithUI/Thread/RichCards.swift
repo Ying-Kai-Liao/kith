@@ -29,9 +29,10 @@ private struct FoldedRichCard: View {
         let parts = fold.text.split(separator: " · ", maxSplits: 1).map(String.init)
         return HStack(spacing: 6) {
             if fold.done {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.positive)
+                DoneMark().kithText(.secondary)
+            } else {
+                Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(Palette.muted)
             }
-            Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(Palette.muted)
             HStack(spacing: 0) {
                 Text(parts.first ?? "").fontWeight(.semibold).foregroundStyle(Palette.ink)
                 if parts.count > 1 { Text(" · \(parts[1])").foregroundStyle(Palette.muted) }

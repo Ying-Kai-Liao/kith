@@ -111,8 +111,9 @@ struct ComposioConnectSheet: View {
     @ViewBuilder private var state: some View {
         if connected {
             CardSection {
-                Label(agentName != nil && note == nil ? "Connected. \(agentName ?? "") can use it now." : "Connected", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.added)
+                Label {
+                    Text(agentName != nil && note == nil ? "Connected. \(agentName ?? "") can use it now." : "Connected").foregroundStyle(Palette.ink)
+                } icon: { DoneMark() }
                 if let note {
                     Text(note).foregroundStyle(Palette.danger)
                     Button(retrying ? "Trying…" : "Try again") { retryFinish() }
