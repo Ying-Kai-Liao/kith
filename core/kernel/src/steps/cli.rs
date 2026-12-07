@@ -4,6 +4,7 @@
 //! run <agent> [<step>] [--json]   the agent's declared steps (or the one named) now, one at a time
 //! run --all [--json]              every agent's, as the host's timer does (a step that started under nine minutes ago waits)
 //! status [--agent A]              JSON: the last result of every step and the steps running now
+//! serve --agent A                 the broker: an MCP server on stdio for a sandboxed run (see `serve`)
 //! ```
 //!
 //! `run` is the owner's, outside any run: it refuses when `KITH_RUN_TOKEN`, `CODEX_SANDBOX`, a person or a turn claim is in its
@@ -24,7 +25,7 @@ pub struct Out {
     pub code: i32,
 }
 
-const USAGE: &str = "usage: kith kernel steps run <agent> [<step>] [--json] | run --all [--json] | status [--agent A]";
+const USAGE: &str = "usage: kith kernel steps run <agent> [<step>] [--json] | run --all [--json] | status [--agent A] | serve --agent A";
 
 /// The variables that mean this is a run (or a person), where no step may start.
 const IN_A_RUN: [&str; 4] = [
@@ -61,6 +62,7 @@ pub fn run(ctx: &Ctx, env: &dyn Fn(&str) -> Option<String>, args: &[String]) -> 
         },
         "run" => run_verb(ctx, env, rest),
         "status" => status_verb(ctx, rest),
+        "serve" => serve_verb(ctx, env, rest),
         other => usage(&format!("{other} is not a verb")),
     }
 }
@@ -117,6 +119,26 @@ fn render(rows: &[Row], as_json: bool) -> String {
         let _ = writeln!(out, "{} {} {}{exit}", r.agent, r.service, r.outcome.word());
     }
     out
+}
+
+/// `serve --agent A`: the broker on this process's stdin and stdout, until the input ends. It never prints to stdout itself
+/// (that is the protocol's), so a refusal is on stderr.
+fn serve_verb(ctx: &Ctx, env: &dyn Fn(&str) -> Option<String>, args: &[String]) -> Out {
+    let agent = match args {
+        [flag, agent] if flag == "--agent" => agent,
+        _ => return usage("serve takes --agent A"),
+    };
+    if let Some(why) = super::serve::refusal(env) {
+        return Out {
+            stderr: format!("{why}\n"),
+            code: 1,
+            ..Out::default()
+        };
+    }
+    Out {
+        code: super::serve::serve_stdio(ctx, agent),
+        ..Out::default()
+    }
 }
 
 fn status_verb(ctx: &Ctx, args: &[String]) -> Out {

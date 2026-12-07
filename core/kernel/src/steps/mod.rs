@@ -17,6 +17,8 @@ use std::path::{Component, Path};
 pub mod cli;
 #[cfg(unix)]
 pub mod run;
+#[cfg(unix)]
+pub mod serve;
 pub mod status;
 #[cfg(unix)]
 mod sys;
@@ -33,22 +35,36 @@ pub struct Step {
     pub args: Vec<String>,
 }
 
-/// What `steps:` of a capabilities.yaml says: the steps that read, and one line for each that did not.
+/// What `steps:` and `calls:` of a capabilities.yaml say: the steps that run by themselves, the calls a sandboxed run may ask the
+/// broker for ([`serve`]), and one line for each entry that is neither.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Declared {
     pub steps: Vec<Step>,
+    /// Same shape as a step; the run's own arguments follow a literal `--` after the declared ones.
+    pub calls: Vec<Step>,
     pub errors: Vec<String>,
 }
 
-const FORM: &str =
-    "capabilities.yaml: write steps as a one-line map, steps: {service: tools/program arg ...}";
-
-/// `steps: {SERVICE: tools/PROGRAM ARG...}` of a capabilities.yaml (one entry per service, entries split on commas). The key at
-/// the start of a line; a file without it declares nothing, and keys it does not know are not read.
+/// `steps: {SERVICE: tools/PROGRAM ARG...}` and `calls: {...}` of a capabilities.yaml (one entry per service, entries split on
+/// commas). The key at the start of a line; a file without it declares nothing, and keys it does not know are not read.
 pub fn declared(text: &str) -> Declared {
-    let mut out = Declared::default();
-    let Some(rest) = text.lines().find_map(|l| l.strip_prefix("steps:")) else {
-        return out;
+    let mut errors = Vec::new();
+    let steps = map_of(text, "steps", &mut errors);
+    let calls = map_of(text, "calls", &mut errors);
+    Declared {
+        steps,
+        calls,
+        errors,
+    }
+}
+
+fn map_of(text: &str, key: &str, errors: &mut Vec<String>) -> Vec<Step> {
+    let mut found: Vec<Step> = Vec::new();
+    let Some(rest) = text
+        .lines()
+        .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(':')))
+    else {
+        return found;
     };
     let body = rest
         .trim()
@@ -56,22 +72,24 @@ pub fn declared(text: &str) -> Declared {
         .and_then(|r| r.split_once('}'))
         .map(|(b, _)| b);
     let Some(body) = body else {
-        out.errors.push(FORM.to_owned());
-        return out;
+        errors.push(format!(
+            "capabilities.yaml: write {key} as a one-line map, {key}: {{service: tools/program arg ...}}"
+        ));
+        return found;
     };
     for entry in body.split(',').map(str::trim).filter(|e| !e.is_empty()) {
         match entry_of(entry) {
-            Ok(step) if out.steps.iter().any(|s| s.service == step.service) => {
-                out.errors.push(format!(
-                    "capabilities.yaml steps: {} is declared twice",
+            Ok(step) if found.iter().any(|s| s.service == step.service) => {
+                errors.push(format!(
+                    "capabilities.yaml {key}: {} is declared twice",
                     step.service
                 ));
             }
-            Ok(step) => out.steps.push(step),
-            Err(why) => out.errors.push(format!("capabilities.yaml steps: {why}")),
+            Ok(step) => found.push(step),
+            Err(why) => errors.push(format!("capabilities.yaml {key}: {why}")),
         }
     }
-    out
+    found
 }
 
 fn entry_of(entry: &str) -> Result<Step, String> {
@@ -138,19 +156,25 @@ pub fn problems(home: &Path, needs: &[String]) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(home.join("capabilities.yaml")) else {
         return vec![];
     };
-    let Declared { steps, mut errors } = declared(&text);
-    for s in &steps {
-        if !needs.contains(&s.service) {
-            errors.push(format!(
-                "capabilities.yaml steps: {} is not in needs:",
-                s.service
-            ));
-        }
-        if program_in(home, &s.program).is_none() {
-            errors.push(format!(
-                "capabilities.yaml steps: {} is not a file under tools/",
-                s.program
-            ));
+    let Declared {
+        steps,
+        calls,
+        mut errors,
+    } = declared(&text);
+    for (key, list) in [("steps", &steps), ("calls", &calls)] {
+        for s in list {
+            if !needs.contains(&s.service) {
+                errors.push(format!(
+                    "capabilities.yaml {key}: {} is not in needs:",
+                    s.service
+                ));
+            }
+            if program_in(home, &s.program).is_none() {
+                errors.push(format!(
+                    "capabilities.yaml {key}: {} is not a file under tools/",
+                    s.program
+                ));
+            }
         }
     }
     errors
