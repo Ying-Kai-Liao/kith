@@ -64,139 +64,236 @@ struct ComputerTile: View {
     }
 }
 
-/// One computer's page: everything its long-press menu holds, as rows, plus order, Reconnect and Remove.
+/// One Mac's page (board v5, "One Mac"): the thing header and its state, the two pills, any problem as an alert,
+/// then what the Mac is doing right now (or who is waiting while it is off) and this iPhone's settings for it.
+/// Reconnect, Move up and down and Remove sit in the ••• menu; the red end button revokes this iPhone's access.
 struct ComputerPage: View {
     let store: BotStore
     /// Set when this iPhone's access to the computer can be revoked.
     let revokeTarget: CloudComputer?
     let openScreen: () -> Void
-    let openMarketplace: () -> Void
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismiss) private var pop
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var voice = false
-    @State private var confirmRevoke = false
     @State private var confirmRemove = false
+    @State private var pairing = false
+    /// Whether the first read of the Mac's health has finished: until then "Right now" is a skeleton.
+    @State private var polled = false
 
     private var id: ComputerID { store.computer.id }
     private var online: Bool { store.connection == .online }
     private var owned: Bool { accounts.role(for: id) != .member }
     private var stale: Bool { accounts.isStale(id) }
     private var index: Int? { accounts.computers.firstIndex { $0.id == id } }
+    private var problems: [ComputerProblem] { ComputerProblem.list(store: store, isStale: stale, hasPage: true) }
+    private var agents: [Bot] { store.roster.filter { !$0.isGroup } }
+
+    /// "Online", "Busy · 3 waiting" or why the Mac is out of reach, with the dot that goes with it.
+    private var status: (text: String, dot: PageStatusDot) {
+        switch store.connection {
+        case .online where store.mismatch != nil: return ("Needs update", .attention)
+        case .online:
+            if owned, !stale, let busy = MachineHealth.rowStatus(store.machineHealth) { return (busy.text, .attention) }
+            return ("Online", .ok)
+        case .connecting, .computerOffline: return (accounts.statusText(store), .off)
+        case .offline, .unauthorized, .unpaired: return (accounts.statusText(store), .attention)
+        }
+    }
 
     var body: some View {
+        #if DEBUG
+        ScrollViewReader { proxy in
+            built().task {
+                // The scrolled shot: This iPhone's settings and Revoke, below the first screen.
+                if DemoScreens.name == "computer-one-bottom" {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    proxy.scrollTo("revoke", anchor: .bottom)
+                }
+            }
+        }
+        #else
+        built()
+        #endif
+    }
+
+    /// Built apart from `body` because the alert and the pills are only there when the Mac needs or can do them.
+    private func built() -> some View {
         let selection = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers)
-        CardForm {
-            CardSection {
-                HStack(spacing: 12) {
-                    ComputerTile(store.computer, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(store.hostName) · \(accounts.access(for: id).title)")
-                            .font(.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Text(online ? "Online" : accounts.statusText(store))
-                            if online { RouteIcon(route: store.hostRoute) }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(store.isOffline ? Palette.warning : Palette.secondary)
+        var page = InnerPage(store.hostName, back: "Computers", thing: true) {
+            ComputerTile(store.computer, size: 64)
+        } context: {
+            PageStatus(status.text, dot: status.dot)
+        } content: {
+            if showsRightNow { rightNow }
+            if showsOnIt { onIt }
+            PageSection("On this iPhone") {
+                PageGrid {
+                    SettingToggleRow("Show in Chat", icon: "bubble.left.and.bubble.right", isOn: Binding(
+                        get: { selection.shown.contains(id) },
+                        set: { _ in withAnimation(Motion.layout) { hiddenComputers = selection.toggling(id) } }))
+                    SettingMenuRow("Colour", icon: "paintpalette", selection: colour, options: colourOptions)
+                    if !stale {
+                        SettingMenuRow("Route", icon: "wifi", selection: route,
+                                       options: ConnectionRoute.allCases.map { ($0, $0.shortTitle) })
                     }
                 }
             }
-
-            // Owner only: a computer joined by invite has no health to show.
-            if owned { MachineNow(store: store, stale: stale) }
-
-            CardSection("Show in Chat", footer: "Rooms from every shown computer appear together in Chat. This only changes this iPhone.") {
-                Toggle(isOn: Binding(get: { selection.shown.contains(id) },
-                                     set: { _ in withAnimation(Motion.layout) { hiddenComputers = selection.toggling(id) } })) {
-                    Text("Show in Chat")
+            if let revokeTarget {
+                PageEndButton("Revoke this iPhone's access", role: .destructive,
+                              confirm: (title: "Revoke this iPhone's access?",
+                                        message: "\(store.hostName)'s agents leave this iPhone. You can ask for access again.",
+                                        action: "Revoke")) {
+                    Task { await app.revokeAccess(revokeTarget.computerId) }
                 }
-                .toggleStyle(.kithGreen)
-                if let index, accounts.computers.count > 1 {
-                    ValueRow("Order", detail: "Position in the list of computers on this iPhone.") {
-                        HStack(spacing: 4) {
-                            IconButton("Move up", systemImage: "chevron.up") {
-                                withAnimation(Motion.layout) { accounts.move(id, to: accounts.computers[index - 1].id) }
-                            }
-                            .disabled(index == 0)
-                            IconButton("Move down", systemImage: "chevron.down") {
-                                withAnimation(Motion.layout) { accounts.move(id, to: accounts.computers[index + 1].id) }
-                            }
-                            .disabled(index == accounts.computers.count - 1)
-                        }
-                    }
-                }
-            }
-
-            CardSection("Colour") {
-                SwatchPanel(selected: store.computer.color) { accounts.setColor(id, $0) }
-            }
-
-            if !stale {
-                CardSection("Route", footer: "Which way this iPhone reaches the computer, and whether Cloudflare is a fallback at all.") {
-                    MenuRow("Route", systemImage: "wifi",
-                            selection: Binding(get: { store.computer.route ?? .automatic }, set: { accounts.setRoute(id, $0) }),
-                            options: ConnectionRoute.allCases.map { ($0, $0.title) })
-                    Button { store.restartStream() } label: {
-                        Label("Reconnect", systemImage: "arrow.clockwise")
-                            .foregroundStyle(Palette.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if online {
-                CardSection {
-                    Button(action: openMarketplace) { LinkRow { Label("Extensions", systemImage: "square.grid.2x2") } }
-                        .buttonStyle(.plain)
-                    Button { voice = true } label: { LinkRow { Label("Voice chat", systemImage: "waveform") } }
-                        .buttonStyle(.plain)
-                    if store.screen != nil {
-                        Button(action: openScreen) { LinkRow { Label("Show screen", systemImage: "display") } }
-                            .buttonStyle(.plain)
-                    }
-                }
-                if owned { HarnessAccountsSection(store: store, labeled: false) }
-            }
-
-            CardSection {
-                if revokeTarget != nil {
-                    Button { confirmRevoke = true } label: {
-                        Label("Revoke this iPhone's access", systemImage: "lock.slash")
-                            .foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button { confirmRemove = true } label: {
-                    Label(stale ? "Remove this older copy" : "Remove", systemImage: "trash")
-                        .foregroundStyle(Palette.danger)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                .id("revoke")
             }
         }
-        .machineHealthPolling(every: .seconds(5)) { if owned { await store.refreshMachineHealth() } }
-        .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
-        .kithDialog("Revoke this iPhone's access to \(revokeTarget?.name ?? "the computer")?", isPresented: $confirmRevoke,
-                    message: "You can ask for access again; the computer will show a new code to confirm.") {
-            [DialogAction("Revoke", destructive: true) {
-                if let c = revokeTarget { Task { await app.revokeAccess(c.computerId) } }
-            }]
+        if !problems.isEmpty {
+            page = page.alert {
+                VStack(spacing: 10) {
+                    ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
+                        MacProblemAlert(problem: problem, agents: agents.count,
+                                        reconnect: { store.restartStream() }, pairAgain: { pairing = true })
+                    }
+                }
+            }
         }
-        .kithDialog("Remove \(store.hostName)?", isPresented: $confirmRemove,
-                    message: "Its bots and conversations stay on that computer. You can pair again any time.") {
-            [DialogAction("Remove", destructive: true) {
-                accounts.forget(id)
-                pop()
-            }]
+        if online, owned, !stale {
+            page = page.actions { pills }
         }
-        .page(store.hostName, pushed: true)
+        return page
+            .menu { menuItems }
+            .machineHealthPolling(every: .seconds(5)) {
+                if owned { await store.refreshMachineHealth() }
+                polled = true
+            }
+            .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
+            .kithSheet(isPresented: $pairing) { AddMacSheet() }
+            .kithDialog("Remove \(store.hostName)?", isPresented: $confirmRemove,
+                        message: "Its bots and conversations stay on that computer. You can pair again any time.") {
+                [DialogAction("Remove", destructive: true) {
+                    accounts.forget(id)
+                    pop()
+                }]
+            }
+    }
+
+    // MARK: header
+
+    @ViewBuilder private var pills: some View {
+        if store.screen != nil {
+            PagePillPair(primary: .init("Show screen", systemImage: "display", action: openScreen),
+                         secondary: .init("Voice chat", systemImage: "waveform") { voice = true })
+        } else {
+            PagePill(title: "Voice chat", systemImage: "waveform") { voice = true }
+        }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        if !stale { Button("Reconnect", systemImage: "arrow.clockwise") { store.restartStream() } }
+        if let index, accounts.computers.count > 1 {
+            if index > 0 {
+                Button("Move up", systemImage: "chevron.up") {
+                    withAnimation(Motion.layout) { accounts.move(id, to: accounts.computers[index - 1].id) }
+                }
+            }
+            if index < accounts.computers.count - 1 {
+                Button("Move down", systemImage: "chevron.down") {
+                    withAnimation(Motion.layout) { accounts.move(id, to: accounts.computers[index + 1].id) }
+                }
+            }
+        }
+        Button(stale ? "Remove this older copy" : "Remove", systemImage: "trash", role: .destructive) { confirmRemove = true }
+    }
+
+    // MARK: sections
+
+    /// Owner only, and only while the Mac answers: an offline Mac's numbers would be old.
+    private var showsRightNow: Bool { owned && online && store.mismatch == nil && !stale }
+
+    /// While the Mac is off, the agents that wait for it.
+    private var showsOnIt: Bool {
+        guard store.mismatch == nil, !stale, !agents.isEmpty else { return false }
+        if case .computerOffline = store.connection { return true }
+        return false
+    }
+
+    @ViewBuilder private var rightNow: some View {
+        if let health = store.machineHealth {
+            if MachineHealth.isUnknown(health) {
+                PageSection("Right now") { PageEmptyLine("Update Kith on this Mac to see how it's doing.") }
+            } else {
+                PageSection("Right now", accessory: { updated }) {
+                    PageGrid {
+                        ForEach(Array(MachineHealth.nowRows(health).enumerated()), id: \.offset) { _, row in nowRow(row) }
+                    }
+                }
+            }
+        } else if !polled {
+            PageSection("Right now") { PageSkeleton(rows: 3) }
+        }
+    }
+
+    @ViewBuilder private func nowRow(_ row: MachineHealth.NowRow) -> some View {
+        if let fraction = row.fraction {
+            PageMeterRow(title: row.title, value: row.value, fraction: fraction, detail: row.detail, attention: row.strained) {
+                TileIcon(systemName: row.icon)
+            }
+        } else if row.title == "Agents" {
+            // "4 running of 4 · 3 waiting" is a sentence, so it sits under the title.
+            SettingRow(row.title, subtitle: row.value, icon: row.icon) { EmptyView() }
+        } else {
+            SettingRow(row.title, icon: row.icon) { Text(row.value).font(.subheadline).foregroundStyle(Palette.secondary) }
+        }
+    }
+
+    @ViewBuilder private var updated: some View {
+        if let at = store.machineHealthAt {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                PageSectionCount(text: MachineHealth.ago(max(0, Int(context.date.timeIntervalSince(at)))))
+            }
+        }
+    }
+
+    private var onIt: some View {
+        PageSection("On it") {
+            PageGrid {
+                ForEach(agents, id: \.id) { bot in
+                    PageRow(title: bot.name, subtitle: "") {
+                        BotAvatar(portrait: CrewAvatar.asset(for: bot), id: bot.id, size: 46, showsBadge: false)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: this iPhone's settings
+
+    /// A Mac with no colour yet reads "Default"; picking one never goes back to it.
+    private var colour: Binding<String> {
+        Binding(get: { store.computer.color ?? "" }, set: { if !$0.isEmpty { accounts.setColor(id, $0) } })
+    }
+
+    private var colourOptions: [(String, String)] {
+        let swatches = AvatarPalette.colors.map { ($0.id, $0.label) }
+        return store.computer.color == nil ? [("", "Default")] + swatches : swatches
+    }
+
+    private var route: Binding<ConnectionRoute> {
+        Binding(get: { store.computer.route ?? .automatic }, set: { accounts.setRoute(id, $0) })
+    }
+}
+
+extension ConnectionRoute {
+    /// The Route row's value; `title` is the long version for places with room.
+    var shortTitle: String {
+        switch self {
+        case .automatic: "Wi-Fi first"
+        case .cloudflareFirst: "Cloudflare first"
+        case .directOnly: "Wi-Fi only"
+        }
     }
 }
 

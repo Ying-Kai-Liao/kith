@@ -3,19 +3,16 @@ import KithUI
 import SwiftUI
 import VisionKit
 
-/// Add a computer running Kith: scan its code first, with install one row away.
+/// First-run pairing: scan a computer's code first, with install one row away. Adding another Mac later is `AddMacSheet`.
 struct PairingView<Leading: View>: View {
-    /// Adding another computer from the computers sheet: has a close button; closes once paired.
-    var inModal = false
-    /// Finish onboarding without pairing; modal pairing simply closes when skipped.
+    /// Finish onboarding without pairing.
     var onSkip: (() -> Void)? = nil
-    /// Top-left on the scan page (back to the welcome, the account switcher).
+    /// Top-left on the scan page (back to the welcome).
     @ViewBuilder var leading: Leading
 
     private enum Step { case install, scan }
     @State private var step = PairingView.firstStep
     @State private var os = ComputerOS.mac
-    @Environment(\.dismissModal) private var dismissModal
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -28,7 +25,7 @@ struct PairingView<Leading: View>: View {
                     .foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
             } trailing: {
-                if inModal { IconButton("Close", systemImage: "xmark") { dismissModal() } }
+                EmptyView()
             }
 
             ZStack {
@@ -37,7 +34,7 @@ struct PairingView<Leading: View>: View {
                     InstallPage(os: $os) { go(.scan) }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 case .scan:
-                    ScanPage(os: os, inModal: inModal, install: { go(.install) }) { if inModal { dismissModal() } }
+                    ScanPage(os: os, sheet: false, install: { go(.install) }) {}
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }
@@ -45,14 +42,14 @@ struct PairingView<Leading: View>: View {
             .clipped()
             // Skip is pinned over a fade; the page scrolls under it and ends above it (ScanPage's bottom padding).
             .overlay(alignment: .bottom) {
-                if step == .scan && !inModal {
+                if step == .scan {
                     Button {
                         withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { onSkip?() }
                     } label: {
                         Text("Skip for now").kithText(.topBar).frame(maxWidth: .infinity, minHeight: 50)
                     }
                     .buttonStyle(.line)
-                    .accessibilityHint("Add a Mac later from Settings, Account.")
+                    .accessibilityHint("Add a Mac later from You, Computers.")
                     .padding(.horizontal, 24)
                     .padding(.top, 32)
                     .padding(.bottom, 12)
@@ -82,8 +79,56 @@ struct PairingView<Leading: View>: View {
     }
 }
 
-extension PairingView where Leading == EmptyView {
-    init(inModal: Bool) { self.init(inModal: inModal) { EmptyView() } }
+/// Add a Mac (board v5): a sheet. Cancel and the title in the bar, the camera, two steps, and "Paste a link instead".
+/// It closes itself once the Mac is paired. Installing Kith on the Mac is one row away and swaps the page in place.
+struct AddMacSheet: View {
+    private enum Step { case install, scan }
+    @State private var step = Step.scan
+    @State private var os = ComputerOS.mac
+    @Environment(\.dismissModal) private var dismissModal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHeader {
+                if step == .install {
+                    BackButton { go(.scan) }
+                } else {
+                    Button("Cancel") { dismissModal() }
+                        .font(.body)
+                        .foregroundStyle(Palette.text)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .keyboardShortcut(.cancelAction)
+                }
+            } title: {
+                Text(step == .install ? "Install Kith" : "Add a Mac")
+                    .font(.headline)
+                    .foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+            } trailing: {
+                EmptyView()
+            }
+
+            ZStack {
+                switch step {
+                case .install:
+                    InstallPage(os: $os) { go(.scan) }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                case .scan:
+                    ScanPage(os: os, sheet: true, install: { go(.install) }) { dismissModal() }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .clipped()
+        }
+        .background(Palette.background)
+    }
+
+    private func go(_ next: Step) {
+        withAnimation(Motion.reduced(.spring(duration: 0.45, bounce: 0), reduceMotion)) { step = next }
+    }
 }
 
 private enum ComputerOS: Hashable { case mac, linux }
@@ -198,6 +243,25 @@ private struct InstallStep: View {
     }
 }
 
+/// One numbered line of the Add a Mac sheet.
+private struct StepLine: View {
+    let number: Int
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(number)")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Palette.background)
+                .frame(width: 22, height: 22)
+                .background(Palette.text, in: Circle())
+                .accessibilityHidden(true)
+            Text(text).font(.body).foregroundStyle(Palette.text)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A terminal command with a copy button.
 private struct CommandBlock: View {
     let command: String
@@ -244,7 +308,8 @@ private struct PairedSummary {
 
 private struct ScanPage: View {
     let os: ComputerOS
-    let inModal: Bool
+    /// The Add a Mac sheet's page; false is the first-run page on the sky.
+    let sheet: Bool
     let install: () -> Void
     let paired: () -> Void
     @Environment(AppStore.self) private var app
@@ -259,8 +324,94 @@ private struct ScanPage: View {
     /// Bumped after a failed pair so the scanner starts looking again.
     @State private var attempt = 0
     @State private var tailscaleOn = Tailscale.isConnected
+    /// "Paste a link instead" opened its field.
+    @State private var pasting = false
 
     var body: some View {
+        Group { if sheet { sheetBody } else { firstRunBody } }
+            .scrollDismissesKeyboard(.interactively)
+            // Coming back from the Tailscale app: show whether it's connected now.
+            .onChange(of: scenePhase) { _, phase in if phase == .active { tailscaleOn = Tailscale.isConnected } }
+            #if DEBUG
+            .task {
+                // CI shots: `-kithDemoScreens pairing-success` / `pairing-error`, and the sheet's own pair of them.
+                switch DemoScreens.name {
+                case "pairing-success", "add-mac-success":
+                    done = PairedSummary(name: "Studio Mac", agents: 3, portraits: ["crew-builder", "crew-designer", "crew-lab"])
+                case "pairing-error", "add-mac-error":
+                    error = "That pairing code has expired or was already used."
+                case "add-mac-paste":
+                    pasting = true
+                default: break
+                }
+            }
+            #endif
+    }
+
+    /// Board v5: the camera, the two steps, then the quiet ways around them. No sky behind it, no skip.
+    private var sheetBody: some View {
+        PageScroll(top: 8) {
+            VStack(alignment: .leading, spacing: 20) {
+                viewfinder
+                VStack(alignment: .leading, spacing: 12) {
+                    StepLine(number: 1, text: "Open Kith on the Mac")
+                    StepLine(number: 2, text: "Point at the code it shows")
+                }
+                .padding(.horizontal, 4)
+                if let error {
+                    PageAlert(title: error, detail: "Check that this iPhone and the Mac are on the same Wi-Fi or both on Tailscale, or that “Reach from anywhere” is on in Kith on the Mac.")
+                        .transition(.opacity)
+                }
+            }
+            PageGrid {
+                PageRow(title: "Paste a link instead", subtitle: "", open: { withAnimation(Motion.layout) { pasting.toggle() } }) {
+                    TileIcon(systemName: "link")
+                }
+                if pasting { pasteField }
+                PageRow(title: "Kith isn't on the Mac yet", subtitle: "Install it, then come back", trailing: .chevron, open: install) {
+                    TileIcon(systemName: "laptopcomputer.and.arrow.down")
+                }
+            }
+            routeNotes
+        }
+    }
+
+    private var pasteField: some View {
+        HStack {
+            TextField("Paste a \(AppEnvironment.current.urlScheme)://pair link", text: $pasted)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.callout.monospaced())
+                .onSubmit { pair(pasted) }
+            IconButton("Pair", systemImage: "arrow.right") { pair(pasted) }
+                .disabled(pasted.isEmpty || pairing)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 12)
+    }
+
+    /// How it connects is never a choice here: every paired computer gets every route.
+    private var routeNotes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Connects on Wi-Fi, over Tailscale, or from anywhere through Cloudflare, on its own. End-to-end encrypted.",
+                  systemImage: "lock.fill")
+            if tailscaleOn {
+                Label("Tailscale is on: Kith connects over it directly.", systemImage: "checkmark.circle.fill")
+            } else {
+                Button { openURL(Tailscale.downloadURL) } label: {
+                    Label("Use Tailscale? Direct and faster away from home.", systemImage: "arrow.up.right")
+                }
+                .buttonStyle(PressScale())
+            }
+        }
+        .kithText(.secondary)
+        .foregroundStyle(Palette.tertiary)
+    }
+
+    private var firstRunBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 10) {
@@ -311,7 +462,7 @@ private struct ScanPage: View {
                         systemImage: "laptopcomputer.and.arrow.down", action: install)
 
                 // Signed in, account computers show up and ask for access themselves.
-                if !inModal && account.isConfigured && !account.isSignedIn {
+                if account.isConfigured && !account.isSignedIn {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Or sign in").font(.footnote.weight(.semibold)).foregroundStyle(Palette.mutedOnSky).textCase(.uppercase)
                         SignInButtons()
@@ -321,41 +472,12 @@ private struct ScanPage: View {
                     }
                 }
 
-                // How it connects is never a choice here: every paired computer gets every route.
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Connects on Wi-Fi, over Tailscale, or from anywhere through Cloudflare, on its own. End-to-end encrypted.",
-                          systemImage: "lock.fill")
-                    if tailscaleOn {
-                        Label("Tailscale is on: Kith connects over it directly.", systemImage: "checkmark.circle.fill")
-                    } else {
-                        Button { openURL(Tailscale.downloadURL) } label: {
-                            Label("Use Tailscale? Direct and faster away from home.", systemImage: "arrow.up.right")
-                        }
-                        .buttonStyle(PressScale())
-                    }
-                }
-                .kithText(.secondary)
-                .foregroundStyle(Palette.tertiary)
+                routeNotes
             }
             .padding(.horizontal, 24)
             // Room for the pinned Skip button, so the last row scrolls up clear of it.
-            .padding(.bottom, inModal ? 24 : 120)
+            .padding(.bottom, 120)
         }
-        .scrollDismissesKeyboard(.interactively)
-        // Coming back from the Tailscale app: show whether it's connected now.
-        .onChange(of: scenePhase) { _, phase in if phase == .active { tailscaleOn = Tailscale.isConnected } }
-        #if DEBUG
-        .task {
-            // CI shots: `-kithDemoScreens pairing-success` / `pairing-error`.
-            switch DemoScreens.name {
-            case "pairing-success":
-                done = PairedSummary(name: "Studio Mac", agents: 3, portraits: ["crew-builder", "crew-designer", "crew-lab"])
-            case "pairing-error":
-                error = "That pairing code has expired or was already used."
-            default: break
-            }
-        }
-        #endif
     }
 
     /// The camera, right on the page: no extra sheet between the instruction and the scan.

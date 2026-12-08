@@ -247,6 +247,13 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "notif-preprompt" {
                 NotificationsPrePromptView(owner: "Kai", agent: "Ada", turnOn: {}, notNow: {}).background(Palette.background)
             }
+            // Add a Mac, as the sheet over Computers: `add-mac`, `add-mac-paste`, `add-mac-error`, `add-mac-success`.
+            if DemoScreens.name?.hasPrefix("add-mac") == true {
+                AddMacSheet()
+                    .environment(app)
+                    .environment(app.account)
+                    .background(Palette.background)
+            }
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
                 Group {
                     if screen == "pairing-welcome" { WelcomeView {} } else { PairingView(onSkip: {}) { BackButton {} } }
@@ -276,7 +283,8 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": youScreen = "you"
-                case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices", "machine",
+                     "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":

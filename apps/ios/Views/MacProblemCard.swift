@@ -50,11 +50,19 @@ struct MacProblemCard: View {
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
     }
 
-    private var isAccess: Bool { if case .unauthorized = problem.kind { true } else { false } }
-    private var action: String { isAccess ? "Pair again" : "Reconnect" }
+    private var isAccess: Bool { problem.isAccess }
+    private var action: String { problem.actionTitle }
+    private var icon: String { problem.icon }
+    private var title: String { problem.title }
+    private var detail: String { problem.detail }
+}
 
-    private var icon: String {
-        switch problem.kind {
+extension ComputerProblem {
+    var isAccess: Bool { if case .unauthorized = kind { true } else { false } }
+    var actionTitle: String { isAccess ? "Pair again" : "Reconnect" }
+
+    var icon: String {
+        switch kind {
         case .offline: "desktopcomputer.trianglebadge.exclamationmark"
         case .unreachable: "wifi.slash"
         case .unauthorized: "lock.slash"
@@ -63,19 +71,19 @@ struct MacProblemCard: View {
         }
     }
 
-    private var title: String {
-        switch problem.kind {
-        case .offline: "\(problem.name) is offline"
-        case .unreachable: "Can't reach \(problem.name)"
-        case .unauthorized: "\(problem.name) stopped letting this iPhone in"
-        case .overloaded: "\(problem.name) is overloaded"
-        case .shortOnMemory: "\(problem.name) is short on memory"
-        case .lowSpace: "\(problem.name) is almost out of space"
+    var title: String {
+        switch kind {
+        case .offline: "\(name) is offline"
+        case .unreachable: "Can't reach \(name)"
+        case .unauthorized: "\(name) stopped letting this iPhone in"
+        case .overloaded: "\(name) is overloaded"
+        case .shortOnMemory: "\(name) is short on memory"
+        case .lowSpace: "\(name) is almost out of space"
         }
     }
 
-    private var detail: String {
-        switch problem.kind {
+    var detail: String {
+        switch kind {
         case let .offline(lastSeen):
             let back = "Its agents pick up again when it's back."
             return lastSeen.map { "Last seen \(RelativeTime.day($0)). \(back)" } ?? back
@@ -92,6 +100,38 @@ struct MacProblemCard: View {
         case let .lowSpace(disk, freeBytes, holdsAgents):
             return "\(MachineHealth.size(freeBytes)) left on \(disk), \(holdsAgents ? "where your agents keep their work" : "where Kith runs")."
         }
+    }
+}
+
+/// The Mac page's problem block (board v5): a `PageAlert` with the one action the problem has. A Mac that is off is
+/// "asleep or off" and says how many agents wait; a held run or low space has no action here (the host only reports it).
+struct MacProblemAlert: View {
+    let problem: ComputerProblem
+    /// The agents on the Mac, for the offline line.
+    var agents = 0
+    let reconnect: () -> Void
+    let pairAgain: () -> Void
+
+    var body: some View {
+        PageAlert(systemImage: symbol, title: title, detail: detail, action: action)
+    }
+
+    private var isOffline: Bool { if case .offline = problem.kind { true } else { false } }
+
+    private var symbol: String { isOffline ? "moon.fill" : "exclamationmark.triangle.fill" }
+
+    private var title: String { isOffline ? "\(problem.name) is asleep or off" : problem.title }
+
+    private var detail: String {
+        guard isOffline else { return problem.detail }
+        let who = agents == 0 ? "Its agents" : agents == 1 ? "Its 1 agent" : "Its \(agents) agents"
+        return "\(who) and their routines wait until it's back."
+    }
+
+    private var action: PageAlert.Action? {
+        if problem.isHealth { return nil }
+        // A sleeping Mac comes back by itself, so its Reconnect is the quiet one.
+        return .init(problem.actionTitle, prominent: !isOffline, run: problem.isAccess ? pairAgain : reconnect)
     }
 }
 

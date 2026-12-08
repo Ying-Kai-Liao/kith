@@ -173,6 +173,14 @@ modes=(
   "demo-you-hidden|-kithDemoScreens you-hidden"
   "demo-you-about|-kithDemoScreens you-about"
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
+  "demo-computer-one|-kithDemoScreens computer-one"
+  "demo-computer-one-bottom|-kithDemoScreens computer-one-bottom"
+  "demo-computer-busy|-kithDemoScreens computer-busy"
+  "demo-computer-offline|-kithDemoScreens computer-offline"
+  "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-add-mac|-kithDemoScreens add-mac"
+  "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
+  "demo-add-mac-error|-kithDemoScreens add-mac-error"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
