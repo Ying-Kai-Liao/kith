@@ -53,6 +53,8 @@ public struct PageRow<Picture: View>: View {
     var warning = false
     /// A paused or off item: the subtitle goes tertiary.
     var dimmed = false
+    /// The title is struck through (a cancelled follow-up).
+    var struck = false
     /// A state dot before the subtitle (Computers: online, needs you, off).
     var dot: PageStatusDot?
     /// What the subtitle does when no variant fits: `.hide` for descriptions (whole phrase or nothing), `.truncate` otherwise.
@@ -61,13 +63,14 @@ public struct PageRow<Picture: View>: View {
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, dimmed: Bool = false, dot: PageStatusDot? = nil, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, dimmed: Bool = false, struck: Bool = false, dot: PageStatusDot? = nil, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.shorter = shorter
         self.trailing = trailing
         self.warning = warning
         self.dimmed = dimmed
+        self.struck = struck
         self.dot = dot
         self.whenNothingFits = whenNothingFits
         self.open = open
@@ -96,7 +99,7 @@ public struct PageRow<Picture: View>: View {
             picture.frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 0) {
                 // One line at normal sizes (titles are written to fit); from AX1 up it may wrap, never cut mid-word.
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(large ? 2 : 1)
+                Text(title).font(.body.weight(.medium)).strikethrough(struck).foregroundStyle(Palette.text).lineLimit(large ? 2 : 1)
                 if let dot {
                     HStack(spacing: 6) {
                         Circle().fill(dot.color).frame(width: 8, height: 8).padding(.top, 2).accessibilityHidden(true)
