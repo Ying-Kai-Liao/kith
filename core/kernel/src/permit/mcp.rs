@@ -92,8 +92,7 @@ fn feed_def() -> Value {
         "feed_post",
         "Put one card on the owner's Feed: something they would want to look at (a result, a number that moved, a page or video you \
          made, a link). One line of what and why, not a log. Give at most one of file, url or number. `fold` names a card of yours \
-         that this replaces (a later post with the same fold updates it instead of adding another); you may start a few new cards a \
-         day. Use kind `merges` with `pr` for a PR you merged.",
+         that this replaces (a later post with the same fold updates it instead of adding another). Use kind `merges` with `pr` for a PR you merged.",
         json!({"kind": {"type": "string", "description": "a short word: file, number, page, video, link, failing, ..."},
                "title": {"type": "string", "description": "one line, at most 80 characters"},
                "line": {"type": "string", "description": "one more line, at most 200 characters"},

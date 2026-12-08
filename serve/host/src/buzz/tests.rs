@@ -103,20 +103,12 @@ fn a_topic_notifies_twice_a_day_and_anything_due_soon_on_top() {
 }
 
 #[test]
-fn an_agent_notifies_four_times_a_day() {
+fn an_agent_has_no_daily_notification_cap() {
     let (s, r) = (store(), row("a", false, None));
     let now = at(0, 12, 0);
-    for _ in 0..4 {
+    for _ in 0..20 {
         assert_eq!(judge(&s, &r, None, None, now), Verdict::Allow);
     }
-    assert_eq!(judge(&s, &r, None, None, now), Verdict::Capped { count: 4 });
-    assert_eq!(
-        judge(&s, &r, None, Some(now + HOUR), now),
-        Verdict::Capped { count: 4 },
-        "due soon does not lift the agent's cap"
-    );
-    let other = FollowUp { agent: "money".into(), ..row("b", false, None) };
-    assert_eq!(judge(&s, &other, None, None, now), Verdict::Allow, "the cap is the agent's own");
 }
 
 #[test]
@@ -145,7 +137,9 @@ fn the_rules_come_from_kv_with_defaults_in_code() {
     assert_eq!(Rules::load(&s), Rules::default());
     s.kv_set(RULES_KEY, r#"{"topicCap": 1, "quietStart": 23}"#).unwrap();
     let rules = Rules::load(&s);
-    assert_eq!((rules.topic_cap, rules.quiet_start, rules.agent_cap, rules.quiet_end), (1, 23, 4, 7));
+    assert_eq!((rules.topic_cap, rules.quiet_start, rules.early_before, rules.quiet_end), (1, 23, 9, 7));
+    s.kv_set(RULES_KEY, r#"{"agentCap": 4, "topicCap": 3}"#).unwrap();
+    assert_eq!(Rules::load(&s).topic_cap, 3, "an old stored agentCap is ignored");
     s.kv_set(RULES_KEY, "not json").unwrap();
     assert_eq!(Rules::load(&s), Rules::default());
     let r = row("a", false, Some("t"));
@@ -215,6 +209,11 @@ fn a_post_records_its_outcome_on_the_row_and_a_call_is_held_for_the_agents_own()
     assert_eq!(outcome(&s, "o").unwrap(), json!({"kind": "sent"}));
 
     assert!(quiet_call(&s, "house", own, at(0, 15, 0)).unwrap().contains("Feed"));
+    let urgent = FollowUp { urgent: true, at_ms: at(0, 15, 30), ..row("u", false, Some("t")) };
+    s.fu_insert(&urgent).unwrap();
+    let urgent_run = "run:o:schedule:house:fu-u:claude";
+    assert_eq!(quiet_call(&s, "house", urgent_run, at(0, 15, 0)), None, "urgent and due within the hour rings");
+    assert!(quiet_call(&s, "house", urgent_run, at(0, 14, 0)).is_some(), "urgent but due later than the hour");
     assert_eq!(quiet_call(&s, "house", asked, at(0, 15, 0)), None, "the owner asked: rings as today");
     assert_eq!(quiet_call(&s, "house", "run:o:acp:x:", at(0, 15, 0)), None, "not a follow-up's call");
 }

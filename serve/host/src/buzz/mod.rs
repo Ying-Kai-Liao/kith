@@ -27,6 +27,7 @@ mod tests;
 const HOUR: i64 = 3_600_000;
 const MIN: i64 = 60_000;
 /// How long a Feed post must have gone unseen before a call for its follow-up may ring.
+#[allow(dead_code)] // for `call_may`, until the host keeps seen state
 pub const UNSEEN_BEFORE_RING_MS: i64 = 15 * MIN;
 /// A call for a follow-up the agent set itself rings only when it is due within this long.
 pub const RING_DUE_WITHIN_MS: i64 = HOUR;
@@ -34,7 +35,8 @@ pub const RING_DUE_WITHIN_MS: i64 = HOUR;
 const RULES_KEY: &str = "notify.rules";
 const COUNTS_KEY: &str = "notify.counts";
 
-/// The settings of the gate; any field missing from `notify.rules` keeps its default.
+/// The settings of the gate; any field missing from `notify.rules` keeps its default, and one it no longer has (the old
+/// per-agent `agentCap`) is ignored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Rules {
@@ -44,21 +46,13 @@ pub struct Rules {
     /// A thing due before this local hour (09:00) is worth waking quiet hours for.
     pub early_before: u32,
     pub topic_cap: u32,
-    pub agent_cap: u32,
     /// Anything due within this many minutes (3 h) notifies whatever the topic has had.
     pub due_soon_min: i64,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Self {
-            quiet_start: 22,
-            quiet_end: 7,
-            early_before: 9,
-            topic_cap: 2,
-            agent_cap: crate::followups::caps::NOTIFY_PER_AGENT_DAY,
-            due_soon_min: 180,
-        }
+        Self { quiet_start: 22, quiet_end: 7, early_before: 9, topic_cap: 2, due_soon_min: 180 }
     }
 }
 
@@ -148,8 +142,8 @@ pub fn may_in<Tz: TimeZone>(
     let soon = due.is_some_and(|d| d <= now + rules.due_soon_min * MIN);
     let verdict = if let Some(until) = quiet_until(tz, rules, now).filter(|_| !early) {
         Verdict::Quiet { until }
-    } else if used_agent >= rules.agent_cap || (!soon && topic_key.is_some() && used_topic >= rules.topic_cap) {
-        // The agent's own count is what the row says: "4 today already".
+    } else if !soon && topic_key.is_some() && used_topic >= rules.topic_cap {
+        // The agent's own count is what the row says: "3 today already".
         Verdict::Capped { count: used_agent }
     } else {
         Verdict::Allow
@@ -170,6 +164,7 @@ pub fn may_in<Tz: TimeZone>(
 
 /// Whether a call for an agent-set follow-up may ring: due within the hour, and its Feed post unseen for 15 minutes.
 /// `unseen_for` is how long the post has gone unseen, `None` when it is not known (the host keeps no seen state yet).
+#[allow(dead_code)] // `quiet_call` rings urgent ones on due time alone until the host keeps seen state
 pub fn call_may(due: Option<i64>, unseen_for: Option<i64>, now: i64) -> bool {
     due.is_some_and(|d| d <= now + RING_DUE_WITHIN_MS) && unseen_for.is_some_and(|u| u >= UNSEEN_BEFORE_RING_MS)
 }
@@ -236,11 +231,12 @@ pub fn outcome(store: &Store, row_id: &str) -> Option<Value> {
 /// and calls that do not come from a follow-up are not held.
 pub fn quiet_call(store: &Store, agent: &str, session: &str, now: i64) -> Option<&'static str> {
     let row = origin_of(store, agent, session)?;
-    // The host keeps no seen state for Feed posts yet: none is known, so an agent's own follow-up does not ring.
-    if row.owner_requested || call_may(Some(row.at_ms), None, now) {
+    // The host keeps no seen state for Feed posts yet, so the unseen test cannot run: until it does, an urgent follow-up due
+    // within the hour rings; a non-urgent agent-set one stays quiet.
+    if row.owner_requested || (row.urgent && row.at_ms <= now + RING_DUE_WITHIN_MS) {
         return None;
     }
     Some(
-        "Not ringing: this follow-up was set by the agent. A call is only for something due within the hour whose Feed post went unseen for 15 minutes. Post to the Feed instead.",
+        "Not ringing: this follow-up was set by the agent and is not urgent and due within the hour. Post to the Feed instead.",
     )
 }
