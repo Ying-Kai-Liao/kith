@@ -194,7 +194,7 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
-            case "invitee-you-sharer": route = sharers.first.map(YouRoute.sharer)
+            case "invitee-you-sharer", "invitee-accounts-you": route = sharers.first.map(YouRoute.sharer)
             default: break
             }
         }

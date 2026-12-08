@@ -1,0 +1,432 @@
+import KithKit
+import Foundation
+import Observation
+
+// A guest's own accounts (docs/plans/guest-own-connectors.md, P3): the models behind the agent page's "Your accounts",
+// the connect sheet, the account page and You > Kai. The host answers `myAccounts`, `myAccountConnect`, `myAccountUse`
+// and `myAccountDisconnect`; the owner's side (`guestAccounts`, `setGuestAccounts`) is `GuestAccountsModel`.
+
+/// What the guest screens ask of the computer. `HostClient` answers it; tests and the demo use their own.
+public protocol OwnAccountsHost: Sendable {
+    func myAccounts() async throws -> HostContract.MyAccounts
+    func myAccountConnect(connector: String) async throws -> HostContract.MyAccountLink
+    func myAccountUse(agent: String, connector: String, on: Bool) async throws
+    func myAccountDisconnect(connector: String) async throws
+}
+
+/// What the owner's screens ask of the computer.
+public protocol GuestAccountsHost: Sendable {
+    func guestAccounts(agent: String?, person: String?) async throws -> HostContract.GuestAccounts
+    func setGuestAccounts(agent: String, person: String, on: Bool) async throws -> HostContract.GuestAccountsSet
+}
+
+/// Stands in where no computer can answer: every call is "unknown method", so the screens stay away.
+public struct NoGuestAccountsHost: GuestAccountsHost {
+    public init() {}
+    public func guestAccounts(agent: String?, person: String?) async throws -> HostContract.GuestAccounts { throw HostError.http(404, "unknown method") }
+    public func setGuestAccounts(agent: String, person: String, on: Bool) async throws -> HostContract.GuestAccountsSet { throw HostError.http(404, "unknown method") }
+}
+
+extension HostClient: OwnAccountsHost, GuestAccountsHost {
+    public func myAccounts() async throws -> HostContract.MyAccounts {
+        try await call(.myAccounts, HostContract.MyAccountsParams())
+    }
+
+    public func myAccountConnect(connector: String) async throws -> HostContract.MyAccountLink {
+        try await call(.myAccountConnect, HostContract.MyAccountConnectParams(connector: connector))
+    }
+
+    public func myAccountUse(agent: String, connector: String, on: Bool) async throws {
+        let _: HostContract.MyAccountDone = try await call(.myAccountUse, HostContract.MyAccountUseParams(agent: agent, connector: connector, on: on))
+    }
+
+    public func myAccountDisconnect(connector: String) async throws {
+        let _: HostContract.MyAccountDone = try await call(.myAccountDisconnect, HostContract.MyAccountDisconnectParams(connector: connector))
+    }
+
+    public func guestAccounts(agent: String?, person: String?) async throws -> HostContract.GuestAccounts {
+        try await call(.guestAccounts, HostContract.GuestAccountsParams(agent: agent, person: person))
+    }
+
+    public func setGuestAccounts(agent: String, person: String, on: Bool) async throws -> HostContract.GuestAccountsSet {
+        try await call(.setGuestAccounts, HostContract.SetGuestAccountsParams(agent: agent, person: person, on: on))
+    }
+}
+
+/// An app a guest can connect. Google Drive is the only one the host connects read only today.
+public struct OwnService: Hashable, Sendable {
+    public var connector: String
+    public var name: String
+    public var website: String
+    /// What the app's sign-in page is at, for "Remove access at Google".
+    public var manageURL: String
+    /// "files" in "can find and read files".
+    public var noun: String
+
+    public static let googleDrive = OwnService(connector: "composio-googledrive", name: "Google Drive", website: "https://drive.google.com",
+                                               manageURL: "https://myaccount.google.com/connections", noun: "Drive")
+    public static let all = [googleDrive]
+
+    public static func named(_ connector: String) -> OwnService {
+        all.first { $0.connector == connector } ?? OwnService(connector: connector, name: connector, website: "", manageURL: "", noun: connector)
+    }
+}
+
+/// How one service shows on one agent's page.
+public enum OwnAccountRowState: Equatable, Sendable {
+    case notConnected
+    case connecting
+    case connected(email: String?, using: Bool)
+    case signedOut
+    /// Kai's switch is off for this agent while the guest still has the account.
+    case turnedOff
+    /// A sign-in that didn't finish.
+    case failed
+}
+
+/// The guest's side: the host's answer, per agent and per service.
+@MainActor
+@Observable
+public final class OwnAccountsModel {
+    public private(set) var accounts: [HostContract.OwnAccount] = []
+    public private(set) var agents: [HostContract.OwnAccountAgent] = []
+    public private(set) var loaded = false
+    /// An older host has no `myAccounts`: every screen stays away.
+    public private(set) var unsupported = false
+    public var error: String?
+    /// "agent/connector" pairs with a Use change in flight: a quick second tap waits for the first.
+    public private(set) var busy: Set<String> = []
+
+    private let host: any OwnAccountsHost
+
+    public init(host: any OwnAccountsHost) { self.host = host }
+
+    /// For previews and the demo: a fixed answer, no host.
+    public init(host: any OwnAccountsHost, accounts: [HostContract.OwnAccount], agents: [HostContract.OwnAccountAgent]) {
+        self.host = host
+        self.accounts = accounts
+        self.agents = agents
+        loaded = true
+    }
+
+    /// `myAccounts` also finishes a sign-in that has completed, so a refresh is how the page learns of one.
+    public func load() async {
+        do {
+            let mine = try await host.myAccounts()
+            accounts = mine.accounts
+            agents = mine.agents
+            unsupported = false
+        } catch {
+            if KithScheduleListing.isUnknownMethod(error) { unsupported = true } else { self.error = Self.say(error) }
+        }
+        loaded = true
+    }
+
+    static func say(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "Couldn't reach the computer. Try again."
+    }
+
+    /// The section is hidden until Kai's switch is on for the agent, or the guest already has an account here.
+    public func shows(agent: String) -> Bool { !unsupported && agents.contains { $0.agent == agent } }
+
+    public func allowed(agent: String) -> Bool { agents.first { $0.agent == agent }?.allowed ?? false }
+
+    /// The agents Kai lets use accounts now.
+    public var allowedAgents: [String] { agents.filter(\.allowed).map(\.agent) }
+
+    public func account(_ connector: String) -> HostContract.OwnAccount? { accounts.first { $0.connector == connector } }
+
+    /// Kai's switch decides first, then what the account itself says.
+    public func state(agent: String, connector: String) -> OwnAccountRowState {
+        guard let account = account(connector) else { return allowed(agent: agent) ? .notConnected : .turnedOff }
+        if !allowed(agent: agent) { return .turnedOff }
+        switch account.state {
+        case .connected: return .connected(email: account.email, using: account.usedBy.contains(agent))
+        case .connecting: return .connecting
+        case .signedOut: return .signedOut
+        case .failed: return .failed
+        }
+    }
+
+    /// The services to list: the known ones, plus any other app the guest connected.
+    public var services: [OwnService] {
+        var found = OwnService.all
+        for account in accounts where !found.contains(where: { $0.connector == account.connector }) { found.append(.named(account.connector)) }
+        return found
+    }
+
+    /// "Use with <agent>" switched. The row moves at once and goes back when the computer refuses.
+    public func setUse(agent: String, connector: String, on: Bool) async {
+        let key = "\(agent)/\(connector)"
+        guard !busy.contains(key), let i = accounts.firstIndex(where: { $0.connector == connector }) else { return }
+        busy.insert(key)
+        defer { busy.remove(key) }
+        let before = accounts[i]
+        accounts[i].usedBy.removeAll { $0 == agent }
+        if on { accounts[i].usedBy.append(agent) }
+        do {
+            try await host.myAccountUse(agent: agent, connector: connector, on: on)
+            error = nil
+        } catch {
+            if let j = accounts.firstIndex(where: { $0.connector == connector }) { accounts[j] = before }
+            self.error = Self.say(error)
+            // The refusal may be Kai's switch: read it again so the row says so.
+            await load()
+        }
+    }
+
+    /// Disconnect: the sign-in is deleted on Kai's side. True when it went through.
+    @discardableResult
+    public func disconnect(_ connector: String) async -> Bool {
+        do {
+            try await host.myAccountDisconnect(connector: connector)
+            accounts.removeAll { $0.connector == connector }
+            error = nil
+            await load()
+            return true
+        } catch {
+            self.error = Self.say(error)
+            return false
+        }
+    }
+
+    /// The agents named for the account page's "Used by" line and You > Kai: "Used by designer", or "Used by no agent".
+    public func usedLine(_ connector: String, name: (String) -> String) -> String {
+        let used = (account(connector)?.usedBy ?? []).map(name)
+        return used.isEmpty ? "Used by no agent" : "Used by \(OwnAccountWords.list(used))"
+    }
+}
+
+/// The connect sheet: three promises, "Use with", then Google in the browser while the sheet waits.
+@MainActor
+@Observable
+public final class OwnAccountConnectModel {
+    public enum Phase: Equatable, Sendable {
+        case intro
+        /// The host is making the sign-in page.
+        case starting
+        case waiting(URL)
+        case tooLong(URL)
+        /// `refused`: agents Kai turned off while the guest signed in; they can't use the account.
+        case done(email: String?, refused: [String])
+        case failed
+    }
+
+    public let service: OwnService
+    /// The agents Kai allows, each with its Use with switch (on from the start).
+    public let agents: [String]
+    public var use: [String: Bool]
+    public private(set) var phase: Phase = .intro
+    /// The host's own sentence when it refused the start (the hourly limit).
+    public private(set) var refusal: String?
+
+    private let host: any OwnAccountsHost
+    private let pause: @Sendable () async -> Void
+    private let maxPolls: Int
+
+    public init(host: any OwnAccountsHost, service: OwnService = .googleDrive, agents: [String], maxPolls: Int = 90,
+                pause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) {
+        self.host = host
+        self.service = service
+        self.agents = agents
+        self.maxPolls = maxPolls
+        self.pause = pause
+        use = Dictionary(uniqueKeysWithValues: agents.map { ($0, true) })
+    }
+
+    public var chosen: [String] { agents.filter { use[$0] == true } }
+
+    #if DEBUG
+    /// The screenshots show a phase without a host to reach it.
+    func demoSet(_ phase: Phase) { self.phase = phase }
+    #endif
+
+    /// "Continue to Google" (and Try again): asks for the sign-in page, hands it to `open`, then waits for the host to see it finish.
+    public func start(open: @MainActor (URL) -> Void) async {
+        guard phase == .intro || phase == .failed || isTooLong else { return }
+        refusal = nil
+        phase = .starting
+        let link: HostContract.MyAccountLink
+        do {
+            link = try await host.myAccountConnect(connector: service.connector)
+        } catch {
+            refusal = OwnAccountsModel.say(error)
+            phase = .intro
+            return
+        }
+        guard let url = URL(string: link.url) else { phase = .failed; return }
+        open(url)
+        phase = .waiting(url)
+        await wait(url)
+    }
+
+    private var isTooLong: Bool { if case .tooLong = phase { true } else { false } }
+
+    /// Polls `myAccounts` (which finishes a completed sign-in) until the account is connected, failed, or it has been long enough.
+    private func wait(_ url: URL) async {
+        for _ in 0..<maxPolls {
+            await pause()
+            if Task.isCancelled { return }
+            guard let mine = try? await host.myAccounts(), let account = mine.accounts.first(where: { $0.connector == service.connector }) else { continue }
+            switch account.state {
+            case .connected:
+                await finish(email: account.email)
+                return
+            case .failed:
+                phase = .failed
+                return
+            case .connecting, .signedOut:
+                continue
+            }
+        }
+        phase = .tooLong(url)
+    }
+
+    /// One `myAccountUse` per agent the guest left on. Kai's switch can have gone off meanwhile: that agent is refused and said so.
+    private func finish(email: String?) async {
+        var refused: [String] = []
+        for agent in chosen {
+            do { try await host.myAccountUse(agent: agent, connector: service.connector, on: true) } catch { refused.append(agent) }
+        }
+        phase = .done(email: email, refused: refused)
+    }
+}
+
+/// The owner's side of the switch: one person's shares of one computer, read from `guestAccounts`.
+@MainActor
+@Observable
+public final class GuestAccountsModel {
+    public private(set) var shares: [HostContract.GuestShare] = []
+    public private(set) var loaded = false
+    public private(set) var unsupported = false
+    public var error: String?
+    public private(set) var busy = false
+
+    private let host: any GuestAccountsHost
+
+    public init(host: any GuestAccountsHost) { self.host = host }
+
+    public init(host: any GuestAccountsHost, shares: [HostContract.GuestShare]) {
+        self.host = host
+        self.shares = shares
+        loaded = true
+    }
+
+    public func load(person: String? = nil) async {
+        do {
+            shares = try await host.guestAccounts(agent: nil, person: person).shares
+            unsupported = false
+        } catch {
+            if KithScheduleListing.isUnknownMethod(error) { unsupported = true } else { self.error = OwnAccountsModel.say(error) }
+        }
+        loaded = true
+    }
+
+    public func share(agent: String, person: String) -> HostContract.GuestShare? {
+        shares.first { $0.agent == agent && $0.person == person }
+    }
+
+    public func isOn(agent: String, person: String) -> Bool { share(agent: agent, person: person)?.ownAccounts ?? false }
+
+    /// The apps the guest chose for this agent (names only; the host never says an email).
+    public func services(agent: String, person: String) -> [OwnService] {
+        (share(agent: agent, person: person)?.services ?? []).map(OwnService.named)
+    }
+
+    /// Turning it off asks first, but only while the guest is using an account.
+    public func asksBeforeOff(agent: String, person: String) -> Bool {
+        isOn(agent: agent, person: person) && !services(agent: agent, person: person).isEmpty
+    }
+
+    /// Sets the switch. True when the host took it; the row follows the host's answer.
+    @discardableResult
+    public func set(_ on: Bool, agent: String, person: String) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            let said = try await host.setGuestAccounts(agent: agent, person: person, on: on)
+            if let i = shares.firstIndex(where: { $0.agent == agent && $0.person == person }) {
+                shares[i].ownAccounts = said.ownAccounts
+                if !said.ownAccounts { shares[i].services = [] }
+            }
+            error = nil
+            return true
+        } catch {
+            self.error = OwnAccountsModel.say(error)
+            return false
+        }
+    }
+}
+
+/// The words of the guest-accounts screens, in one place (docs spec: guest-accounts/design.md). No pronouns.
+public enum OwnAccountWords {
+    public static func list(_ names: [String]) -> String {
+        switch names.count {
+        case 0: ""
+        case 1: names[0]
+        default: names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        }
+    }
+
+    public static func possessive(_ name: String) -> String { InviteeCrew.possessive(name) }
+
+    public static func switchTitle(_ person: String) -> String { "Can use \(possessive(person)) accounts" }
+    public static let switchSubtitle = "Like Google Drive, read only"
+
+    /// Under the switch while it is on.
+    public static func privacy(person: String, agent: String, computer: String) -> String {
+        "\(person) signs in on \(possessive(person)) own device, read only. The sign-in is kept in your Composio account; what \(agent) reads for \(person) is saved on \(computer). \(agent) uses it in \(possessive(person)) chats only."
+    }
+
+    public static func turnOffTitle(person: String, agent: String) -> String { "Stop \(agent) using \(possessive(person)) accounts?" }
+    public static func turnOffMessage(person: String, agent: String, service: String) -> String {
+        "\(agent) stops reading \(possessive(person)) \(service) now. \(person) stays connected and sees it's off."
+    }
+
+    /// "Added 6 Dec" from a time in milliseconds.
+    public static func added(atMs: Int64, locale: Locale = .current) -> String {
+        let f = DateFormatter()
+        f.locale = locale
+        f.dateFormat = "d MMM"
+        return "Added \(f.string(from: Date(timeIntervalSince1970: Double(atMs) / 1000)))"
+    }
+
+    public static func chose(service: String, person: String, agent: String) -> String { "\(service) · \(person) chose it for \(agent)" }
+
+    public static func agentFooter(agent: String) -> String { "\(agent) uses these only in your chats with it." }
+    public static func ownerDecides(owner: String) -> String { "\(owner) decides which agents can use your accounts." }
+    public static func askOwnerDraft(agent: String, service: String) -> String { "Could \(agent) use my \(service) again?" }
+
+    /// The connect sheet names the one agent that is switched on, or Kai's agents when it is none or several; it follows the switches.
+    public static func connectTitle(agents: [String], owner: String, service: String) -> String {
+        agents.count == 1 ? "Let \(agents[0]) read your \(service)" : "Let \(possessive(owner)) agents read your \(service)"
+    }
+    /// "designer" for one agent switched on, "Kai's agents" for none or several (no pronoun: the scan test holds the line).
+    static func subject(_ agents: [String], owner: String) -> String { agents.count == 1 ? agents[0] : "\(possessive(owner)) agents" }
+
+    public static func readOnlyLine(agents: [String], owner: String) -> String {
+        "\(subject(agents, owner: owner)) can find and read files. Nothing gets changed, shared or deleted."
+    }
+    public static func chatsOnly(owner: String) -> String { "Not in \(possessive(owner)) chats, rooms or anyone else's." }
+    public static func keptLine(agents: [String], owner: String, computer: String) -> String {
+        "What \(subject(agents, owner: owner)) \(agents.count == 1 ? "reads" : "read") is saved on \(computer). The sign-in sits in \(possessive(owner)) Composio account, so \(owner) could open your Drive too."
+    }
+    public static let fineprint = "Google will ask you to allow Composio, the service Kith signs in with. Take it back any time, here or at Google."
+
+    public static func accountFooter(owner: String) -> String { "\(owner) could open your Drive through Composio. Disconnect any time." }
+    public static func disconnectTitle(service: String) -> String { "Disconnect \(service)?" }
+    public static func disconnectMessage(owner: String) -> String {
+        "\(possessive(owner)) agents stop reading it now, and the sign-in is deleted from \(possessive(owner)) side."
+    }
+    public static let disconnected = "Disconnected. The sign-in is deleted."
+
+    /// The chat line when the owner stops sharing, and the leave sheet.
+    public static func removedLine(owner: String, service: String) -> String {
+        "\(owner) stopped sharing agents with you. Your \(service) sign-in was deleted from \(possessive(owner)) side."
+    }
+    public static func leaveTitle(owner: String) -> String { "Leave \(possessive(owner)) agents?" }
+    public static func leaveMessage(agents: [String], owner: String, service: String) -> String {
+        "\(list(agents)) leave your Kith, and your \(service) sign-in is deleted from \(possessive(owner)) side. Your chat with \(owner) stays."
+    }
+}

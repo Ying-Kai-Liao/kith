@@ -11,7 +11,9 @@ extension DemoScreens {
 
 extension DemoScreens {
     /// The `people-share-*` shots, and the agent page's `share-sheet` and `share-link`, which list the people added.
-    public static var isPeopleShare: Bool { name?.hasPrefix("people-share-") == true || name == "share-sheet" || name == "share-link" }
+    public static var isPeopleShare: Bool {
+        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name == "person-accounts" || name == "share-sheet" || name == "share-link"
+    }
     public static let peopleShareContactId = "ben"
     /// The two shots seen from the other account: Kai's chat with the share card to open, and the stopped one.
     static var peopleShareReceiver: Bool { name == "people-share-receiver" || name == "people-share-stopped" }
@@ -195,7 +197,7 @@ extension DemoScreens {
                                            at: now - 5_000, refusal: name == "people-share-outbox-removed" ? "removed" : nil)]
         default:
             // The person page reads "Added 6 Dec"; the other shots just added Ben.
-            let added = name == "people-share-person" ? Int64(1_796_551_200_000) : now - 5_000
+            let added = name == "people-share-person" || name == "person-accounts" ? Int64(1_796_551_200_000) : now - 5_000
             state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: added, epoch: 1)]
         }
         var snapshot = PersonChatSnapshot()
