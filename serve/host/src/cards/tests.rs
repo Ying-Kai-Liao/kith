@@ -29,6 +29,7 @@ pub(super) fn guest_run(person: &str, room: &str) -> RunIdentity {
         interactive: false,
         schedule: None,
         owner_channel: false,
+        team: None,
     }
 }
 

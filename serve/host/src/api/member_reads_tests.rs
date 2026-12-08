@@ -348,6 +348,7 @@ fn room_run(room: &str, trigger: Option<&Entry>) -> crate::runauth::RunIdentity 
         interactive: false,
         schedule: None,
         owner_channel: false,
+        team: None,
     }
 }
 
