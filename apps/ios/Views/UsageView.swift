@@ -89,7 +89,9 @@ struct UsageView: View {
             if account.provider.windows.isEmpty {
                 return [PlanRow(id: account.id, title: account.title, value: "No limit", fraction: 0, detail: nil, provider: account.provider)]
             }
-            return account.provider.windows.map { w in
+            // Weekly above the session, as on the board.
+            let windows = account.provider.windows.sorted { ($0.label == "Weekly" ? 0 : 1) < ($1.label == "Weekly" ? 0 : 1) }
+            return windows.map { w in
                 let pct = w.percent.rounded()
                 return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(windowName(w.label))", value: "\(Int(pct))%",
                                fraction: pct / 100, detail: detail(pct, resetLine(w)), provider: account.provider)
@@ -117,7 +119,7 @@ struct UsageView: View {
     }
 
     private func mascot(_ provider: UsageProvider) -> some View {
-        ProviderMascot(provider, size: 40, style: UsageIconStyle(rawValue: usageIconStyle) ?? .character)
+        ProviderMascot(provider, size: 40, style: UsageIconStyle(rawValue: usageIconStyle) ?? .character, alert: false)
     }
 
     /// Attention always comes with a word (DESIGN.md): from 90% the line says the plan is nearly used up.
