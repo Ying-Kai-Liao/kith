@@ -53,12 +53,12 @@ struct ComputerTile: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(computer?.color.map(AvatarPalette.color) ?? Palette.accent)
+            .fill(computer?.color.map(AvatarPalette.color) ?? Palette.bubbleAgent)
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: "display")
                     .font(.system(size: size * 0.5, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(computer?.color == nil ? Palette.text : .white)
             }
             .accessibilityHidden(true)
     }
@@ -140,7 +140,17 @@ struct ComputerPage: View {
                     }
                 }
             }
-            if let revokeTarget {
+            if case .unauthorized = store.connection {
+                // The Mac already shut this iPhone out, so there is no access left to revoke.
+                PageEndButton("Remove \(store.hostName)", role: .destructive,
+                              confirm: (title: "Remove \(store.hostName)?",
+                                        message: "Its bots and conversations stay on that computer. You can pair again any time.",
+                                        action: "Remove")) {
+                    accounts.forget(id)
+                    pop()
+                }
+                .id("remove")
+            } else if let revokeTarget {
                 PageEndButton("Revoke this iPhone's access", role: .destructive,
                               confirm: (title: "Revoke this iPhone's access?",
                                         message: "\(store.hostName)'s agents leave this iPhone. You can ask for access again.",
@@ -238,8 +248,13 @@ struct ComputerPage: View {
 
     @ViewBuilder private func nowRow(_ row: MachineHealth.NowRow) -> some View {
         if let fraction = row.fraction {
-            PageMeterRow(title: row.title, value: row.value, fraction: fraction, detail: row.detail, attention: row.strained) {
-                TileIcon(systemName: row.icon)
+            if row.title == "Memory" {
+                // A Mac's memory sits above 80% when it is healthy: only memory pressure turns this one amber.
+                MemoryMeterRow(row: row, fraction: fraction)
+            } else {
+                PageMeterRow(title: row.title, value: row.value, fraction: fraction, detail: row.detail, attention: row.strained) {
+                    TileIcon(systemName: row.icon)
+                }
             }
         } else if row.title == "Agents" {
             // "4 running of 4 · 3 waiting" is a sentence, so it sits under the title.
@@ -300,4 +315,42 @@ extension ConnectionRoute {
 private extension String {
     /// "Yesterday" starts a sentence only when it is alone; mid-line it reads "seen yesterday".
     var lowercasedYesterday: String { self == String(localized: "Yesterday") ? lowercased() : self }
+}
+
+/// `PageMeterRow` with the bar and detail amber only when the caller says so, not from 80% full.
+private struct MemoryMeterRow: View {
+    let row: MachineHealth.NowRow
+    let fraction: Double
+
+    var body: some View {
+        let tint = row.strained ? Palette.attention : Palette.text
+        HStack(spacing: 14) {
+            TileIcon(systemName: row.icon).frame(width: 46, height: 46)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(row.value).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.secondary).lineLimit(1)
+                }
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Palette.line)
+                        Capsule().fill(tint).frame(width: proxy.size.width * min(max(fraction, 0), 1))
+                    }
+                }
+                .frame(height: 6)
+                .padding(.top, 6)
+                if let detail = row.detail {
+                    Text(detail).font(.footnote).foregroundStyle(row.strained ? Palette.attention : Palette.secondary).lineLimit(1)
+                        .padding(.top, 3)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.title)
+        .accessibilityValue([row.value, row.detail].compactMap { $0 }.joined(separator: ", "))
+    }
 }

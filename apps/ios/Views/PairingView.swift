@@ -339,7 +339,7 @@ private struct ScanPage: View {
                 case "pairing-success", "add-mac-success":
                     done = PairedSummary(name: "Studio Mac", agents: 3, portraits: ["crew-builder", "crew-designer", "crew-lab"])
                 case "pairing-error", "add-mac-error":
-                    error = "That pairing code has expired or was already used."
+                    error = "That pairing code has expired or was already used"
                 case "add-mac-paste":
                     pasting = true
                 default: break
@@ -359,7 +359,7 @@ private struct ScanPage: View {
                 }
                 .padding(.horizontal, 4)
                 if let error {
-                    PageAlert(title: error, detail: "Check that this iPhone and the Mac are on the same Wi-Fi or both on Tailscale, or that “Reach from anywhere” is on in Kith on the Mac.")
+                    PageAlert(title: error, detail: "Show a new code on the Mac and scan again.")
                         .transition(.opacity)
                 }
             }
@@ -372,16 +372,15 @@ private struct ScanPage: View {
                     TileIcon(systemName: "laptopcomputer.and.arrow.down")
                 }
             }
-            routeNotes
         }
     }
 
     private var pasteField: some View {
         HStack {
-            TextField("Paste a \(AppEnvironment.current.urlScheme)://pair link", text: $pasted)
+            TextField("Paste the link", text: $pasted)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .font(.callout.monospaced())
+                .font(.callout)
                 .onSubmit { pair(pasted) }
             IconButton("Pair", systemImage: "arrow.right") { pair(pasted) }
                 .disabled(pasted.isEmpty || pairing)

@@ -89,8 +89,8 @@ extension ComputerProblem {
             return lastSeen.map { "Last seen \(RelativeTime.day($0)). \(back)" } ?? back
         case .unreachable:
             return "This iPhone can't connect to it right now."
-        case let .unauthorized(message):
-            return message.isEmpty ? "Access was removed on the Mac." : message
+        case .unauthorized:
+            return "Pair again to use its agents from this iPhone."
         case let .overloaded(processes, waiting):
             let agents = "\(waiting) \(MachineHealth.plural(waiting, "agent is", "agents are")) waiting to start."
             guard let processes else { return "Too many agents are running, so \(agents)" }
