@@ -103,8 +103,9 @@ pub async fn live_seat_held(store: &Store, person: &str, held: &Held, room: &str
 
 /// Whether the core lets `person` run at least one of `agents` (the room's agents now) in `room`: given it, or allowed it
 /// in this room by the owner (`room_access::standing`). Asks about every agent, and records which ones were `Allowed`
-/// for the synchronous check ([`super::room_access::allowed_now`]).
+/// for the synchronous check ([`super::room_access::allowed_now`]), unless a take-back or removal landed while it asked.
 async fn may_run_one(person: &str, ids: &[String], room: &str, agents: &[String]) -> bool {
+    let taken = super::room_access::epoch(room);
     let mut may = false;
     let mut allowed = BTreeSet::new();
     for agent in agents {
@@ -117,7 +118,7 @@ async fn may_run_one(person: &str, ids: &[String], room: &str, agents: &[String]
             Some(super::room_access::Standing::Reader) | None => {}
         }
     }
-    super::room_access::note_allowed(room, ids, &allowed);
+    super::room_access::note_allowed(room, ids, &allowed, taken);
     may
 }
 

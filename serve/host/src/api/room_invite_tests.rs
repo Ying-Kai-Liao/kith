@@ -271,4 +271,14 @@ async fn a_seat_by_an_allow_goes_when_the_allowed_agent_leaves_the_room() {
     let both = json!([r.owner_bot("house"), r.owner_bot("coder")]);
     call(&r, &Caller::Local, "updateBot", json!({"id": room, "members": both})).await.unwrap();
     assert!(crate::chat::room_people::live_seat(&r.hub.store, &ben, &room).await.is_some());
+    // A live check that read the core before the owner takes the allow back can't write it back (its epoch moved).
+    let taken = room_access::epoch(&room);
+    let remove = json!({"room": room, "person": ben, "agent": "house", "remove": true});
+    call(&r, &Caller::Local, "roomGrants", remove).await.unwrap();
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none(), "taken back");
+    let house: std::collections::BTreeSet<String> = ["house".to_owned()].into();
+    room_access::note_allowed(&room, &ids, &house, taken);
+    let agents = vec!["house".to_owned(), "coder".to_owned()];
+    assert!(!room_access::allowed_now(&ids, &room, &agents), "a stale check wrote the allow back");
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none());
 }

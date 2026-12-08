@@ -78,19 +78,38 @@ fn edit(store: &Store, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
 /// only, so a host start knows none and the synchronous check fails closed until a live check has run.
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
-/// (room, person id) -> the agents found `Allowed`.
-type Seen = HashMap<(String, String), BTreeSet<String>>;
+#[derive(Default)]
+struct Seen {
+    /// (room, person id) -> the agents found `Allowed`.
+    allowed: HashMap<(String, String), BTreeSet<String>>,
+    /// Moved by every take-back in the room ([`disallow`]).
+    rooms: HashMap<String, u64>,
+    /// Moved by every [`forget_person`] (it knows the person's ids, not their rooms).
+    people: u64,
+}
 
 fn seen<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
     let mut g = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    f(g.get_or_insert_with(HashMap::new))
+    f(g.get_or_insert_with(Seen::default))
 }
 
-/// Records what a live check of every agent of `room` found: `allowed` replaces what was known for each of `ids`.
-pub fn note_allowed(room: &str, ids: &[String], allowed: &BTreeSet<String>) {
+/// The record's epoch for `room`, taken by a live check before its first core call. Both counters only grow, so the sum
+/// is unchanged exactly when neither moved.
+pub fn epoch(room: &str) -> u64 {
+    seen(|m| m.rooms.get(room).copied().unwrap_or(0) + m.people)
+}
+
+/// Records what a live check of every agent of `room` found: `allowed` replaces what was known for each of `ids`. Only
+/// when the room's [`epoch`] is still `taken`: a take-back or a removal since the check read the core makes what it read
+/// stale, and writing it would seat her on an allow the owner took back (verification/rooms RoomSeat.tla, seat-noepoch).
+/// A dropped write leaves the record as the take-back left it: fails closed until her next live check.
+pub fn note_allowed(room: &str, ids: &[String], allowed: &BTreeSet<String>, taken: u64) {
     seen(|m| {
+        if m.rooms.get(room).copied().unwrap_or(0) + m.people != taken {
+            return;
+        }
         for id in ids {
-            m.insert((room.to_owned(), id.clone()), allowed.clone());
+            m.allowed.insert((room.to_owned(), id.clone()), allowed.clone());
         }
     });
 }
@@ -100,7 +119,7 @@ pub fn note_allowed(room: &str, ids: &[String], allowed: &BTreeSet<String>) {
 pub fn allowed_now(ids: &[String], room: &str, agents: &[String]) -> bool {
     seen(|m| {
         ids.iter()
-            .filter_map(|id| m.get(&(room.to_owned(), id.clone())))
+            .filter_map(|id| m.allowed.get(&(room.to_owned(), id.clone())))
             .any(|allowed| agents.iter().any(|a| allowed.contains(a)))
     })
 }
@@ -131,7 +150,7 @@ pub async fn allow(hub: &Hub, room: &str, person: &str, agent: &str, budget: f64
     let params =
         json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
-    seen(|m| m.entry((room.to_owned(), person.to_owned())).or_default().insert(agent.to_owned()));
+    seen(|m| m.allowed.entry((room.to_owned(), person.to_owned())).or_default().insert(agent.to_owned()));
     edit(&hub.store, |all| {
         all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
         all.push(
@@ -147,9 +166,11 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
     }
     let params = json!({"agent": agent, "person": person, "room": room, "remove": true, "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
-    // Under every id of anyone in the room: fail closed until the next live check reads the core again.
+    // Under every id of anyone in the room: fail closed until the next live check reads the core again. The epoch moves in
+    // the same step, so a check that read the core before the --rm can't write the allow back.
     seen(|m| {
-        for ((r, _), allowed) in m.iter_mut() {
+        *m.rooms.entry(room.to_owned()).or_default() += 1;
+        for ((r, _), allowed) in &mut m.allowed {
             if r == room {
                 allowed.remove(agent);
             }
@@ -167,7 +188,10 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
 /// The allows of `person` (under any of `ids`) are forgotten here; the core forgets them on a removal itself and keeps them
 /// across a revoke.
 pub fn forget_person(store: &Store, ids: &[String]) {
-    seen(|m| m.retain(|(_, id), _| !ids.contains(id)));
+    seen(|m| {
+        m.people += 1;
+        m.allowed.retain(|(_, id), _| !ids.contains(id));
+    });
     let _ = edit(store, |all| all.retain(|g| !ids.iter().any(|id| g["person"] == id.as_str())));
 }
 
