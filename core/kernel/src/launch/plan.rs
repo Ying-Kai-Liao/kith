@@ -1481,7 +1481,7 @@ fn allow_guest_servers(servers: &Value, allowed: &mut Vec<String>, settings: Opt
     if rules.is_empty() {
         return;
     }
-    let mut add = |list: &mut Vec<String>| {
+    let add = |list: &mut Vec<String>| {
         for r in &rules {
             if !list.contains(r) {
                 list.push(r.clone());
@@ -1518,7 +1518,7 @@ mod guest_connector_tests {
         // permit alone adds nothing
         let mut none = vec![];
         allow_guest_servers(&json!({"kithpermit": {}}), &mut none, None);
-        assert!(none.is_empty());
+        assert_eq!(none, Vec::<String>::new());
     }
 
     #[test]
