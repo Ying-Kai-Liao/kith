@@ -39,7 +39,6 @@ struct AgentPageView: View {
     @State private var editingInstructions = false
     @State private var showingUsage = false
     @State private var editingLimit = false
-    @State private var template: EditorRequest?
     @State private var sharing = false
     @State private var deleting: Bot?
     @State private var browsingExtensions = false
@@ -125,7 +124,6 @@ struct AgentPageView: View {
         // A card approval or an install elsewhere changes what the agent holds; read it again.
         .task(id: model.installedConnectors.map(\.id)) { await tools.refresh(model) }
         .onChange(of: browsingExtensions) { _, open in if !open { Task { await tools.refresh(model) } } }
-        .kithSheet(item: $template) { BotTemplateView(draft: $0.draft) }
         .kithSheet(isPresented: $sharing) { InviteSheet(store: model, prefill: .agent(agent)) }
         .deleteBotConfirmation($deleting) { dismiss() }
     }
@@ -308,8 +306,7 @@ struct AgentPageView: View {
                                   rules: AgentAdvancedRules(
                                       asksBefore: AgentPermissions.askLabel(kith?.info) ?? "…", limit: limitValue,
                                       limitEnabled: !offline && usage != nil, rolePrompt: shown.instructions ? nil : kith?.info?.role?.prompt,
-                                      editInstructions: { editingInstructions = true }, editLimit: { editingLimit = true },
-                                      makeTemplate: { if let bot { template = EditorRequest(BotDraft(bot)) } })
+                                      editInstructions: { editingInstructions = true }, editLimit: { editingLimit = true })
                 )
             }
         case .keys:

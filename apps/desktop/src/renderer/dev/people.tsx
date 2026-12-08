@@ -19,6 +19,7 @@ import { peopleFor } from '../store/people-store'
 import { ShareModel, type ShareDeps } from '../store/share-agents'
 import { AddPeopleBody } from '../views/people/AddPeopleSheet'
 import { PersonSheetBody } from '../views/people/PersonSheet'
+import { PersonLimitPage } from '../views/people/PersonLimitPage'
 import { SharePanel } from '../views/people/SharePanel'
 import { FacesRow, HasRows, ShareToContact, SomeoneNewLink, facesFor } from '../views/ShareAgentSheet'
 import { PeopleCard } from '../views/settings/AccountShareSlot'
@@ -48,6 +49,7 @@ const store = {
 const model = peopleFor(store)
 model.people = people
 model.supported = true
+model.limits = { ben: { budget: 20, spent: 4.12, month: 'December' } }
 
 const addDeps = (over: Partial<AddPeopleDeps> = {}): AddPeopleDeps => ({
   myCode: async () => ({ code: CODE, link: `https://kithbot.app/p/${CODE}` }),
@@ -109,8 +111,8 @@ function Gallery() {
     <div style={{ background: 'var(--kith-ground)', color: 'var(--kith-ink)', padding: '24px var(--kith-gutter) 1px', display: 'flex', flexWrap: 'wrap', gap: '0 32px', alignItems: 'flex-start' }}>
       <div>
         <Frame id="my-code" title="Add people · My code"><AddPeopleBody store={null} deps={addDeps()} onDone={() => {}} /></Frame>
-        {confirm ? <Frame id="paste-confirm" title="Add people · Paste a link, confirm"><AddPeopleBody store={null} model={confirm} initialTab="paste" onDone={() => {}} /></Frame> : null}
-        {added ? <Frame id="paste-added" title="Add people · After the add"><AddPeopleBody store={store} model={added} initialTab="paste" onDone={() => {}} /></Frame> : null}
+        {confirm ? <Frame id="paste-confirm" title="Add people · Paste a link, confirm"><AddPeopleBody store={null} model={confirm} onDone={() => {}} /></Frame> : null}
+        {added ? <Frame id="paste-added" title="Add people · After the add"><AddPeopleBody store={store} model={added} onDone={() => {}} /></Frame> : null}
       </div>
       <div>
         <Frame id="share-popover" title="Share with Ben"><SharePanel store={store} userId="u-ben" name="Ben" email="ben@example.com" preset={['designer']} firstShare deps={shareDeps} onDone={() => {}} /></Frame>
@@ -135,6 +137,7 @@ function Gallery() {
       </div>
       <div>
         <Frame id="person-view" title="Person view"><PersonSheetBody store={store} opened={people[0]!} userId="u-ben" email="ben@example.com" onDone={() => {}} /></Frame>
+        <Frame id="person-limit" title="Person view · Monthly limit"><PersonLimitPage store={store} personId="ben" name="Ben" cap={model.limits.ben!} onBack={() => {}} /></Frame>
         <Frame id="account-people" title="Account pane · People" width={520}>
           <div style={{ padding: 16 }}>
             <PeopleCard

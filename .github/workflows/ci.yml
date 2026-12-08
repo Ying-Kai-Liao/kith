@@ -202,6 +202,7 @@ jobs:
               - 'scripts/notices/**'
               - 'apps/ios/Kit/Sources/KithKit/Resources/ThirdPartyNotices/**'
               - 'apps/ios/Kit/Sources/KithUI/Resources/Mermaid/**'
+              - 'apps/shared/page-host/**'
               - '.github/workflows/ci.yml'
             # The TLA+ model of one writer per thread and the code it covers (the list in the thread-writers skill).
             threads:
@@ -1589,17 +1590,18 @@ jobs:
             serve/cloud/package-lock.json
             serve/relay/package-lock.json
             apps/ios/Kit/Mermaid/package-lock.json
+            apps/shared/page-host/package-lock.json
       # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
       - uses: actions/cache/restore@v4
         if: github.ref != 'refs/heads/main'
         with:
           path: ~/.npm
-          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json', 'serve/relay/package-lock.json', 'apps/ios/Kit/Mermaid/package-lock.json') }}
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json', 'serve/relay/package-lock.json', 'apps/ios/Kit/Mermaid/package-lock.json', 'apps/shared/page-host/package-lock.json') }}
           restore-keys: node-cache-${{ runner.os }}-x64-npm-
       # The npm licenses are read from node_modules; scripts stay off, nothing is built.
       - name: Install npm dependencies
         run: |
-          for d in apps/desktop serve/cloud serve/relay apps/ios/Kit/Mermaid; do
+          for d in apps/desktop serve/cloud serve/relay apps/ios/Kit/Mermaid apps/shared/page-host; do
             npm ci --prefix "$d" --ignore-scripts --no-audit --no-fund
           done
       - name: Notices generator tests
@@ -1608,6 +1610,13 @@ jobs:
         run: node scripts/notices/generate.mjs --check
       - name: The iOS app's mermaid.js is the pinned package's
         run: cmp apps/ios/Kit/Mermaid/node_modules/mermaid/dist/mermaid.min.js apps/ios/Kit/Sources/KithUI/Resources/Mermaid/mermaid.min.js
+      - name: The page host's vendored files are the pinned packages' (and one mermaid everywhere)
+        run: |
+          d=apps/shared/page-host
+          cmp $d/node_modules/mermaid/dist/mermaid.min.js $d/vendor/mermaid.min.js
+          cmp $d/node_modules/marked/lib/marked.umd.js $d/vendor/marked.min.js
+          cmp $d/node_modules/@highlightjs/cdn-assets/highlight.min.js $d/vendor/highlight.min.js
+          cmp $d/vendor/mermaid.min.js apps/ios/Kit/Sources/KithUI/Resources/Mermaid/mermaid.min.js
 
   relay:
     needs: changes

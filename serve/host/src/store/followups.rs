@@ -109,6 +109,12 @@ impl Store {
         list(&c, "WHERE job_id = ?1 AND state = 'set'", [job_id]).ok()?.pop()
     }
 
+    /// The newest row of a job id in any state: the launch's answer for a job whose live row is gone.
+    pub fn fu_last_for_job(&self, job_id: &str) -> Option<FollowUp> {
+        let c = self.db.locked();
+        list(&c, "WHERE job_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1", [job_id]).ok()?.pop()
+    }
+
     /// The live row of `(agent, key)`.
     pub fn fu_set_for_key(&self, agent: &str, key: &str) -> Result<Option<FollowUp>> {
         let c = self.db.locked();

@@ -347,7 +347,11 @@ public final class BotStore {
 
     /// A catch-up full of thread replies can leave only a few main-chat entries, or none.
     public func canLoadOlder(_ botId: String) -> Bool {
-        !historyComplete.contains(botId) && allEntries(botId).contains { $0.seq > 0 && $0.seq != Int64.max }
+        #if DEBUG
+        // The screenshot demo has no computer to ask, so its "earlier messages" dot would pulse forever.
+        if DemoScreens.active { return false }
+        #endif
+        return !historyComplete.contains(botId) && allEntries(botId).contains { $0.seq > 0 && $0.seq != Int64.max }
     }
 
     /// The replies in the thread on `root`, oldest first.

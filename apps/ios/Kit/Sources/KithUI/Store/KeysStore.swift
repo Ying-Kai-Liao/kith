@@ -1,3 +1,4 @@
+import Foundation
 import KithKit
 import Observation
 
@@ -10,6 +11,10 @@ public final class KeysStore {
     public private(set) var keys: [KeyRecord] = []
     public private(set) var loaded = false
     public var error: String?
+    /// A read is on its way; a second Retry while it runs does nothing.
+    public private(set) var loading = false
+    /// How long the key list may take before the page says it can't reach the computer.
+    var listTimeout: Duration = .seconds(15)
     /// "<profile>/<agent>" pairs whose removal is on its way.
     public private(set) var removing: Set<String> = []
     /// `kithConnectorsAvailable`: which agents hold each connector. Nil until read; a failed read keeps the last one.
@@ -69,7 +74,9 @@ public final class KeysStore {
         #if DEBUG
         if DemoScreens.active {
             if !loaded {
-                keys = Self.demoKeys
+                // The empty and error shots show the two states a Mac with no keys can be in.
+                keys = DemoScreens.name == "keys-empty" || DemoScreens.name == "keys-error" ? [] : Self.demoKeys
+                if DemoScreens.name == "keys-error" { error = "It didn't answer." }
                 if ConnectorsDemo.on {
                     ConnectorsDemo.seed(store)
                     available = ConnectorsDemo.available
@@ -82,14 +89,19 @@ public final class KeysStore {
             return
         }
         #endif
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
         async let plugins: Void = store.refreshPlugins()
         do {
-            keys = try await store.withLink { try await $0.listKeys() }
+            keys = try await Self.withTimeout(listTimeout) { [store] in try await store.withLink { try await $0.listKeys() } }
             error = nil
         } catch {
             // The list from before stays; the page says why it may be old.
             self.error = error.localizedDescription
         }
+        // The page is usable (or says why not) as soon as the list has answered; the rest fills in after.
+        loaded = true
         if let client = try? await store.ready() {
             if let rows = try? await client.kithConnectorsAvailable() { available = rows }
             if let status = try? await client.credentialStatus() { onePassword = status.onePasswordConnected }
@@ -97,7 +109,16 @@ public final class KeysStore {
             if let rows = try? await client.accounts() { modelAccounts = rows.accounts }
         }
         await plugins
-        loaded = true
+    }
+
+    /// Runs `op`, giving up with `KeysTimeout` when it takes longer than `limit`.
+    static func withTimeout<T: Sendable>(_ limit: Duration, _ op: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await op() }
+            group.addTask { try await Task.sleep(for: limit); throw KeysTimeout() }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
     }
 
     public func remove(agent: String, from key: KeyRecord) async {
@@ -189,4 +210,8 @@ public final class KeysStore {
                   lastUsed: "2026-10-23T17:40:00Z"),
     ]
     #endif
+}
+
+struct KeysTimeout: LocalizedError {
+    var errorDescription: String? { "It didn't answer." }
 }

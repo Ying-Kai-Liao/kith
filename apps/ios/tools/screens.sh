@@ -105,6 +105,8 @@ modes=(
   "demo-keys-states|-kithDemoScreens keys-states"
   "demo-keys-board|-kithDemoScreens keys-board"
   "demo-keys-list|-kithDemoScreens keys-list"
+  "demo-keys-empty|-kithDemoScreens keys-empty"
+  "demo-keys-error|-kithDemoScreens keys-error"
   "demo-keys-accounts|-kithDemoScreens keys-accounts"
   "demo-keys-connector|-kithDemoScreens keys-connector"
   "demo-keys-connector-signedout|-kithDemoScreens keys-connector-signedout"

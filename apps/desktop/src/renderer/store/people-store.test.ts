@@ -104,3 +104,53 @@ test('a failed load is an error to retry, not an empty list', async () => {
   assert.equal(model.loadFailed, false)
   assert.equal(model.error, null)
 })
+
+test('a person\'s limit is read, saved once on a double click, and null means no limit', async () => {
+  const { PeopleModel } = await import('./people-store.ts')
+  const sent: (number | null)[] = []
+  const client = {
+    personLimit: async () => ({ budget: 20, spent: 4.12, month: 'December' }),
+    setPersonLimit: async (_id: string, budget: number | null) => {
+      sent.push(budget)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return { budget, spent: 4.12, month: 'December' }
+    },
+  }
+  const model = new PeopleModel({ connection: { kind: 'online' }, client, ready: async () => client } as unknown as BotStore)
+  await model.loadLimit('sam')
+  assert.equal(model.limits.sam!.budget, 20)
+  const [first, second] = await Promise.all([model.setLimit('sam', null), model.setLimit('sam', null)])
+  assert.deepEqual([first, second], [true, false])
+  assert.deepEqual(sent, [null])
+  assert.equal(model.limits.sam!.budget, null)
+})
+
+test('a failed limit save keeps the old limit and shows the host reason', async () => {
+  const { PeopleModel } = await import('./people-store.ts')
+  const client = {
+    personLimit: async () => ({ budget: 20, spent: 0, month: null }),
+    setPersonLimit: async () => { throw new Error('`budget` is dollars a month, or null for no limit') },
+  }
+  const model = new PeopleModel({ connection: { kind: 'online' }, client, ready: async () => client } as unknown as BotStore)
+  await model.loadLimit('sam')
+  assert.equal(await model.setLimit('sam', 5), false)
+  assert.equal(model.limits.sam!.budget, 20)
+  assert.match(model.error ?? '', /dollars a month/)
+})
+
+test('a host without personLimit leaves the row out', async () => {
+  const { PeopleModel } = await import('./people-store.ts')
+  const client = { personLimit: async () => { throw new Error('unknown method') } }
+  const model = new PeopleModel({ connection: { kind: 'online' }, client } as unknown as BotStore)
+  await model.loadLimit('sam')
+  assert.equal(model.limits.sam, undefined)
+})
+
+test('the limit row words: no limit, a dollar amount, and the parse of a bad answer', async () => {
+  const { parsePersonCap, personCapLine, personCapUsed } = await import('@shared/usage-limits')
+  assert.equal(personCapLine(parsePersonCap({ budget: null, spent: 0 })), 'No limit')
+  assert.equal(personCapLine(parsePersonCap({ budget: 20, spent: 4.12, month: 'December' })), '$20')
+  assert.equal(personCapLine(null), '')
+  assert.equal(parsePersonCap({ budget: 'x', spent: 'y' }).budget, null)
+  assert.equal(personCapUsed(parsePersonCap({ budget: 20, spent: 4.12, month: 'December' })), '$4.12 used in December, at API prices')
+})
