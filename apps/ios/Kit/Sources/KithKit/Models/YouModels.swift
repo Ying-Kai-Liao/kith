@@ -113,7 +113,7 @@ public struct PlanMeters: Hashable, Sendable {
         }
     }
 
-    static func providerName(_ harness: String) -> String {
+    public static func providerName(_ harness: String) -> String {
         switch harness {
         case "claude": "Claude"
         case "codex": "Codex"
@@ -122,7 +122,7 @@ public struct PlanMeters: Hashable, Sendable {
     }
 
     /// The host names a window by id; the page shows what the plan calls it.
-    static func windowLabel(_ name: String) -> String {
+    public static func windowLabel(_ name: String) -> String {
         switch name {
         case "five_hour": "5-hour"
         case "seven_day": "Weekly"
