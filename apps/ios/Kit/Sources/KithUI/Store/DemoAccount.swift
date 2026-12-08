@@ -69,6 +69,19 @@ public enum DemoScreens {
         return (try? JSONDecoder().decode([HarnessAccount].self, from: Data(json.utf8)))
     }
 
+    /// The `usage` demo's month: a total, agents (one with a limit near its end) and your own sessions.
+    public static var usageReport: UsageReport? {
+        guard active else { return nil }
+        let json = """
+        {"period":"month","label":"December","total":42,"agents":36,"own":6,"rows":[
+          {"agent":"ada","cost":18,"runs":60,"perRun":0.3,"limit":20,"at":"ask","month":18},
+          {"agent":"remy","cost":9,"runs":22,"perRun":0.41},
+          {"agent":"pip","cost":6,"runs":31,"perRun":0.19},
+          {"agent":"zed","cost":3,"runs":8,"perRun":0.38}]}
+        """
+        return try? JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
+    }
+
     /// Routines of the demo agents: one running, one paused, one never run, one done, one agent whose routines can't be read.
     public static var routines: KithScheduleListing? {
         guard active else { return nil }
@@ -101,6 +114,7 @@ public enum DemoScreens {
     }
     #else
     public static var meterAccounts: [HarnessAccount]? { nil }
+    public static var usageReport: UsageReport? { nil }
     public static func open(_ what: String) -> String? { nil }
     public static var active: Bool { false }
     public static let chatBotId = "coder"
