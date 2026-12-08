@@ -77,14 +77,14 @@ struct WidgetGalleryView: View {
             }
             PageSection("On this iPhone") {
                 PageGrid {
-                    SettingRow("Widgets", subtitle: checkDetail, icon: installed?.isEmpty == false ? "checkmark" : "square.grid.2x2") {
+                    SettingRow("Added", subtitle: checkDetail, icon: installed?.isEmpty == false ? "checkmark" : "square.grid.2x2") {
                         if widgetCheckFailed { PagePill(title: "Check again") { checkWidgets() } }
                     }
-                    PageRow(title: "On the Home Screen", subtitle: "Touch and hold, Edit, Add widget", trailing: .chevron,
+                    PageRow(title: "Add to the Home Screen", trailing: .chevron,
                             open: { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { showDemo.toggle() } }) {
                         TileIcon(systemName: "sparkles")
                     }
-                    PageRow(title: "On the Lock Screen", subtitle: "Customize, then the widget area", trailing: .chevron,
+                    PageRow(title: "Add to the Lock Screen", trailing: .chevron,
                             open: { page = .lockScreen }) { TileIcon(systemName: "lock.rectangle") }
                     SettingToggleRow("Notifications", icon: "bell",
                                      isOn: Binding(get: { notificationsAllowed == true }, set: { _ in turnOnNotifications() }))
@@ -136,9 +136,9 @@ struct WidgetGalleryView: View {
     private enum Page: Hashable { case lockScreen, liveActivity, island }
 
     private var checkDetail: String {
-        if widgetCheckFailed { return "Couldn't check your widgets. You can still add one from the Home Screen." }
-        guard let installed else { return "Checking your widgets…" }
-        return installed.isEmpty ? "None added yet" : "\(installed.count) added · \(installed.joined(separator: ", "))"
+        if widgetCheckFailed { return "Couldn't check" }
+        guard let installed else { return "…" }
+        return installed.isEmpty ? "None yet" : "\(installed.count) added · \(installed.joined(separator: ", "))"
     }
 
     /// The widget on a soft wallpaper, as it would sit on the Home Screen.

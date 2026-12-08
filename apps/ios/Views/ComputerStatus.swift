@@ -182,7 +182,7 @@ struct ComputerPage: View {
             }
         }
         .machineHealthPolling(every: .seconds(5)) { if owned { await store.refreshMachineHealth() } }
-        .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
+        .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true, back: store.hostName).environment(store) }
         .kithDialog("Revoke this iPhone's access to \(revokeTarget?.name ?? "the computer")?", isPresented: $confirmRevoke,
                     message: "You can ask for access again; the computer will show a new code to confirm.") {
             [DialogAction("Revoke", destructive: true) {

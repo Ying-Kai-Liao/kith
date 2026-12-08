@@ -64,7 +64,7 @@ private struct VoiceChatSettingsBody: View {
         // One column: the page's own stack spaces its blocks, and `.id` wraps this body as one view.
         VStack(alignment: .leading, spacing: 28) {
             if let provider, let key = keys.first(where: { $0.provider == provider }) {
-                ProviderCallSections(provider: provider, key: key, engineRow: engineRow, pauseRow: pauseRow).id(provider)
+                ProviderCallSections(provider: provider, key: key, engineRow: engineRow, pauseRow: pauseRow, addKey: { open = .key(provider) }).id(provider)
             } else {
                 PageSection("Voice") {
                     PageGrid {
@@ -85,16 +85,15 @@ private struct VoiceChatSettingsBody: View {
             if engine == VoiceSettings.kithEngine {
                 KithVoiceSection(model: kith)
             }
-            PageSection("API keys") {
-                PageGrid {
-                    if let provider, let key = keys.first(where: { $0.provider == provider }) {
-                        PageRow(title: "\(provider.name) key", subtitle: key.detail, trailing: .chevron, open: { open = .key(provider) }) {
-                            TileIcon(systemName: "key")
-                        }
-                    } else {
-                        PageRow(title: "API keys", subtitle: VoiceProvider.allCases.map(\.name).joined(separator: ", "), trailing: .chevron,
-                                open: { open = .list }) { TileIcon(systemName: "key") }
+            // No section title: the row's own title says it.
+            PageGrid {
+                if let provider, let key = keys.first(where: { $0.provider == provider }) {
+                    PageRow(title: "\(provider.name) key", subtitle: key.detail, trailing: .chevron, open: { open = .key(provider) }) {
+                        TileIcon(systemName: "key")
                     }
+                } else {
+                    PageRow(title: "API keys", subtitle: VoiceProvider.allCases.map(\.name).joined(separator: ", "), trailing: .chevron,
+                            open: { open = .list }) { TileIcon(systemName: "key") }
                 }
             }
         }
@@ -261,7 +260,7 @@ private final class VoiceKeyModel {
     var detail: String {
         switch saved {
         case nil: return "Checking…"
-        case false: return "not set"
+        case false: return "Not set"
         case true:
             guard let testedAt else { return "Saved on \(store.hostName)" }
             let when = Calendar.current.isDateInToday(testedAt) ? "today" : "\(RelativeTime.short(testedAt)) ago"
@@ -447,6 +446,7 @@ private struct ProviderCallSections: View {
     let key: VoiceKeyModel
     let engineRow: SettingMenuRow<String>
     let pauseRow: PauseRow
+    let addKey: () -> Void
     @Environment(BotStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage private var mode: String
@@ -456,11 +456,12 @@ private struct ProviderCallSections: View {
     @State private var speechModel = ""
     @State private var models = VoiceModels(models: [], transcribe: [], speech: [])
 
-    init(provider: VoiceProvider, key: VoiceKeyModel, engineRow: SettingMenuRow<String>, pauseRow: PauseRow) {
+    init(provider: VoiceProvider, key: VoiceKeyModel, engineRow: SettingMenuRow<String>, pauseRow: PauseRow, addKey: @escaping () -> Void) {
         self.provider = provider
         self.key = key
         self.engineRow = engineRow
         self.pauseRow = pauseRow
+        self.addKey = addKey
         _mode = AppStorage(wrappedValue: "realtime", VoiceSettings.modeKey(provider))
     }
 
@@ -469,6 +470,10 @@ private struct ProviderCallSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
+            if !hasKey {
+                PageAlert(title: "No \(provider.name) key", detail: "Calls on \(provider.name) can't start until you add one.",
+                          action: .init("Add key", run: addKey))
+            }
             PageSection("How a call works") {
                 HStack(spacing: 10) {
                     CallModeCard(icon: "waveform", title: "Live", detail: "Talk over replies, like a call", on: !speechMode) { choose("realtime") }
@@ -478,7 +483,7 @@ private struct ProviderCallSections: View {
             PageSection("Voice") {
                 PageGrid {
                     engineRow
-                    Group {
+                    if hasKey {
                         if speechMode {
                             SettingMenuRow("Speech to text", icon: "mic", selection: $transcribeModel, options: options($transcribeModel, models.transcribe))
                             SettingMenuRow("Text to speech", icon: "speaker.wave.2", selection: $speechModel, options: options($speechModel, models.speech))
@@ -487,14 +492,11 @@ private struct ProviderCallSections: View {
                         }
                         SettingMenuRow("Voice", icon: "mic", selection: $voice, options: provider.voices.map { ($0, $0) })
                     }
-                    .disabled(!hasKey)
-                    .opacity(hasKey ? 1 : 0.55)
                     if speechMode { pauseRow }
                     SettingRow("This month", icon: "calendar") {
                         Text("≈ \(VoiceUsage.minutes(for: provider)) min").font(.subheadline).foregroundStyle(Palette.secondary)
                     }
                 }
-                if !hasKey { PageFooter("Add a key to choose from \(provider.name)'s models.") }
             }
         }
         .task(id: hasKey) { await load() }
