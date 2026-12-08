@@ -158,7 +158,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         config.dataDetectorTypes = []
         config.userContentController.add(rules)
         config.userContentController.addUserScript(
-            WKUserScript(source: mermaid + "\n" + pageHost + "\n" + Self.driver, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            WKUserScript(source: [mermaid, pageHost, Self.driver].joined(separator: ";\n"), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
