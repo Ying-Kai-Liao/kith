@@ -234,6 +234,13 @@ private struct DebugHooks: ViewModifier {
             if ProcessInfo.processInfo.arguments.contains("-kithTokenGallery") { KithTokenGallery() }
             if ProcessInfo.processInfo.arguments.contains("-kithComponentGallery") { KithComponentGallery() }
             if DemoScreens.name == "page-kit" { PageKitGallery() }
+            if let screen = DemoScreens.name, screen.hasPrefix("page-host-") { PageHostDemo(name: screen) }
+            if DemoScreens.name == "inner-page" { InnerPageGallery() }
+            if DemoScreens.name == "inner-page-root" { InnerPageGallery(.root) }
+            if DemoScreens.name == "inner-page-one" { InnerPageGallery(computers: 1) }
+            if DemoScreens.name == "inner-page-thing" { InnerPageGallery(.thing) }
+            if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
+            if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
             if DemoScreens.name == "people-menu" { DemoComposeMenu() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
@@ -671,7 +678,7 @@ final class AppStore {
         #if DEBUG
         if DemoScreens.active { name = DemoPeopleCloud.myName }
         #endif
-        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab) { [weak self] contactId in
+        return AddPeopleModel(cloud: people, myUserId: account.userID, myName: name, chats: personChats, tab: tab, store: storage) { [weak self] contactId in
             self?.accounts.selection = PersonChatRoute.ref(contactId)
         }
     }
@@ -736,6 +743,8 @@ final class AppStore {
             LiveActivities.shared.sent(ref, bot: bot, progress: progress, store: store)
         }
         if let cloud {
+            // The Add people QR would wait on this code: fetch it once now into the account's cache.
+            if storage.myCode == nil { Task { if let code = try? await cloud.myCode() { storage.myCode = code } } }
             // Signed in: make this iPhone known to the account, then list its computers.
             Task { [weak accounts] in
                 do {

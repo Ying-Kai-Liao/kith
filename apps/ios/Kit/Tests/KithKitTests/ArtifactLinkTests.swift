@@ -65,5 +65,8 @@ struct ArtifactLinkTests {
         #expect(ArtifactLinks.pageTitle(fileName: "weekly-review.html") == "weekly-review")
         #expect(ArtifactLinks.pageTitle(fileName: "x.HTM") == "x")
         #expect(ArtifactLinks.pageTitle(fileName: ".html") == ".html")
+        #expect(ArtifactLinks.pageTitle(fileName: "notes.md") == "notes")
+        #expect(ArtifactLinks.isMarkdownFile("Notes.MD") && ArtifactLinks.isPageFile("a.md") && ArtifactLinks.isPageFile("a.htm"))
+        #expect(!ArtifactLinks.isPageFile("a.txt"))
     }
 }
