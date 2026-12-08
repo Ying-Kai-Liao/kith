@@ -1,17 +1,22 @@
 //! `hostHealth`: this computer's cpu load, memory pressure and swap, and free space per mounted volume, for the
 //! owner's app. What resource-manager's watch measures, read here without calling its scripts. Each platform has a
-//! reader (`mac`, `linux`); where a number can't be read the field is null, never a failure. The answer is cached
-//! for a few seconds, so an app polling it costs the host one read per window.
+//! reader (`mac`, `linux`); where a number can't be read the field is null, never a failure. The run gate's own
+//! reading, the count of Claude processes, which volumes hold Kith and one `state` word (`state.rs`) ride along. The
+//! answer is cached for a few seconds, so an app polling it costs the host one read per window.
 
+use crate::agent::gate::Gate;
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+mod procs;
+mod state;
 #[cfg(target_os = "linux")]
 use linux as sys;
 #[cfg(target_os = "macos")]
@@ -52,25 +57,87 @@ struct Disk {
 static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 /// The answer to `hostHealth`. The read blocks (a short cpu sample, system calls), so it runs off the async runtime.
-pub async fn answer() -> Result<Value> {
+pub async fn answer(gate: Arc<Gate>) -> Result<Value> {
     if let Some((at, v)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
         && at.elapsed() < CACHE_FOR
     {
         return Ok(v.clone());
     }
-    let v = tokio::task::spawn_blocking(collect).await?;
+    let v = tokio::task::spawn_blocking(move || collect(Some(&gate))).await?;
     *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), v.clone()));
     Ok(v)
 }
 
-fn collect() -> Value {
+/// The 1-minute load average.
+#[cfg(unix)]
+fn load1() -> Option<f64> {
+    let mut avg = [0.0_f64; 1];
+    // SAFETY: room for the one sample asked for.
+    (unsafe { libc::getloadavg(avg.as_mut_ptr(), 1) } == 1).then_some(avg[0])
+}
+
+#[cfg(not(unix))]
+fn load1() -> Option<f64> {
+    None
+}
+
+/// What of Kith lives on each volume (parallel to `mounts`): "machine" for this computer's own state folder and
+/// "agents" for the agents folder, each on the volume that holds it once symlinks are resolved.
+fn kith_tags(mounts: &[&str]) -> Vec<Vec<&'static str>> {
+    let mut tags = vec![Vec::new(); mounts.len()];
+    let home = crate::service::home();
+    let folders = crate::kernel::folders(&home);
+    for (what, dir) in [("machine", &folders.machine), ("agents", &folders.agents)] {
+        if let Some(i) = state::volume_of(Path::new(dir), mounts) {
+            tags[i].push(what);
+        }
+    }
+    tags
+}
+
+/// The gate's `status()` as the contract's `HostGate`, and whether it is holding runs back.
+fn gate_view(gate: &Gate) -> (Value, bool) {
+    let g = gate.status();
+    let (waiting, blocked) = (g["waiting"].as_u64().unwrap_or(0), g["blocked"].clone());
+    let view = json!({
+        "running": g["running"],
+        "waiting": waiting,
+        "blocked": blocked,
+        "maxRunning": g["maxRunning"],
+        "freePercent": g["memory"]["freePercent"],
+        "swapUsedGb": g["memory"]["swapUsedGb"],
+    });
+    (view, !blocked.is_null() && waiting > 0)
+}
+
+fn collect(gate: Option<&Gate>) -> Value {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
     let cores = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
-    let cpu = sys::cpu_percent().map(|p| json!({"percent": (p * 10.0).round() / 10.0, "cores": cores}));
+    let load1 = load1().map(|l| (l * 100.0).round() / 100.0);
+    let cpu = sys::cpu_percent().map(|p| {
+        let mut cpu = json!({"percent": (p * 10.0).round() / 10.0, "cores": cores});
+        if let Some(l) = load1 {
+            cpu["load1"] = json!(l);
+        }
+        cpu
+    });
     let m = sys::memory();
-    let disks: Vec<Value> = sys::disks()
-        .into_iter()
-        .map(|d| json!({"mount": d.mount, "name": d.name, "totalBytes": d.total, "freeBytes": d.free}))
+    let (gate, holding) = gate.map_or((Value::Null, false), gate_view);
+    let found = sys::disks();
+    let tags = kith_tags(&found.iter().map(|d| d.mount.as_str()).collect::<Vec<_>>());
+    let kith_disks: Vec<(u64, u64)> =
+        found.iter().zip(&tags).filter(|(_, t)| !t.is_empty()).map(|(d, _)| (d.total, d.free)).collect();
+    let state = state::state(&state::Readings { load1, cores, pressure: m.pressure, holding, kith_disks: &kith_disks });
+    let disks: Vec<Value> = found
+        .iter()
+        .zip(tags)
+        .map(|(d, t)| {
+            let mut v = json!({"mount": d.mount, "name": d.name, "totalBytes": d.total, "freeBytes": d.free});
+            if !t.is_empty() {
+                v["kith"] = json!(t);
+            }
+            v
+        })
         .collect();
     json!({
         "at": at,
@@ -83,6 +150,10 @@ fn collect() -> Value {
             "swapTotalBytes": m.swap_total,
         },
         "disks": disks,
+        "gate": gate,
+        "claudeProcesses": procs::claude_count(),
+        "state": state,
+        "holding": holding,
     })
 }
 
@@ -105,13 +176,15 @@ mod tests {
 
     #[test]
     fn the_answer_has_every_key_of_the_contract() {
-        let v = super::collect();
-        for k in ["at", "cpu", "memory", "disks"] {
+        let v = super::collect(None);
+        for k in ["at", "cpu", "memory", "disks", "gate", "claudeProcesses", "state", "holding"] {
             assert!(v.get(k).is_some(), "{k}");
         }
         for k in ["pressure", "usedBytes", "totalBytes", "swapUsedBytes", "swapTotalBytes"] {
             assert!(v["memory"].get(k).is_some(), "{k}");
         }
         assert!(v["disks"].is_array());
+        assert!(["ok", "busy", "lowDisk"].contains(&v["state"].as_str().unwrap()));
+        assert_eq!(v["holding"], false);
     }
 }

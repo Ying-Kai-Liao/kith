@@ -149,6 +149,35 @@ impl Store {
         Ok(Some(p))
     }
 
+    /// Points post `id` at `entry`, a message of `chat`, when the post still comes from that chat and thread (a fold of
+    /// a later run may have moved it) and does not point there yet. A new rev; the order of the Feed stays. `None`
+    /// when nothing changed.
+    pub fn set_post_entry(&self, id: &str, chat: &str, thread: Option<&str>, entry: &str) -> Result<Option<Post>> {
+        let c = self.db.locked();
+        let tx = c.unchecked_transaction()?;
+        let Some(mut p) =
+            tx.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE id = ?1"), [id], row_post).optional()?
+        else {
+            return Ok(None);
+        };
+        let in_chat = tx
+            .query_row("SELECT 1 FROM entries WHERE id = ?1 AND bot_id = ?2", params![entry, chat], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !in_chat
+            || p.source_chat != chat
+            || p.source_thread.as_deref() != thread
+            || p.source_entry.as_deref() == Some(entry)
+        {
+            return Ok(None);
+        }
+        p.rev = next_rev(&tx)?;
+        p.source_entry = Some(entry.to_owned());
+        tx.execute("UPDATE posts SET rev = ?2, source_entry = ?3 WHERE id = ?1", params![p.id, p.rev, entry])?;
+        tx.commit()?;
+        Ok(Some(p))
+    }
+
     #[allow(dead_code, reason = "the likes package (F4) reads a post by id; tests use it now")]
     pub fn post(&self, id: &str) -> Result<Option<Post>> {
         let c = self.db.locked();

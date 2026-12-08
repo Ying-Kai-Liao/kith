@@ -9,6 +9,8 @@ public enum AnalyticsEvent: String, Sendable {
     case signedIn = "signed_in"
     case signedOut = "signed_out"
     case voiceCallStarted = "voice_call_started"
+    /// A VoIP call push and what became of it (`outcome`: received, reported, report_failed, duplicate, unreadable, late).
+    case callPush = "call_push"
 }
 
 /// Product analytics: batches events to PostHog, on unless turned off in Settings.

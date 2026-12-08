@@ -315,3 +315,132 @@ fn a_launch_that_lost_the_attach_cannot_overwrite_the_winners_header() {
     assert!(text.starts_with("# header of the winner\n"), "the winner's header is intact: {text}");
     assert!(text.ends_with("nothing ran\n"), "{text}");
 }
+
+// A follow-up's fire (design 2026-12-08-follow-ups, P3).
+
+/// The core's jobs, as a list in memory: no test reaches a real core.
+struct Core(Vec<Value>);
+
+impl crate::followups::jobs::Jobs for Core {
+    fn on(&self) -> bool {
+        true
+    }
+    fn list(&self, _: &str) -> Result<Option<Vec<Value>>, String> {
+        Ok(Some(self.0.clone()))
+    }
+    fn put(&self, _: &str, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+    fn drop_job(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const FU: &str = "fu-0123456789ab";
+
+/// A live row for `FU` due at `at`, and the job the core has for it.
+fn follow_up(hub: &crate::hub::Hub, at: i64, expires_at: i64) -> Core {
+    let trigger = json!({"type": "once", "at": at});
+    hub.store
+        .fu_insert(&crate::store::FollowUp {
+            id: "f1".into(),
+            agent: "house".into(),
+            key: "k".into(),
+            job_id: FU.into(),
+            trigger_json: trigger.to_string(),
+            task_hash: crate::followups::task_hash("check the oven"),
+            state: "set".into(),
+            set_by_kind: "owner_app".into(),
+            set_by_run: None,
+            owner_requested: true,
+            urgent: false,
+            reason: "the bread needs a look".into(),
+            topic: None,
+            source_chat: None,
+            source_thread: None,
+            source_entry: None,
+            source_excerpt: Some("remind me about the bread".into()),
+            at_ms: at,
+            expires_at,
+            until_card: None,
+            created_at: at - 3_600_000,
+            set_at: Some(at - 3_600_000),
+            ended_at: None,
+            ended_kind: None,
+            ended_why: None,
+            reply_chat: None,
+            reply_entry: None,
+        })
+        .unwrap();
+    Core(vec![json!({"id": FU, "trigger": trigger, "task": "check the oven"})])
+}
+
+fn build_for(lab: &Lab, hub: &crate::hub::Hub, jobs: &Core, job: &str) -> Result<super::Built, String> {
+    let which = super::Which { agent: "house", job, person: None, turn: 7, claim: 9 };
+    super::build_with(
+        hub,
+        jobs,
+        &lab.folders,
+        std::path::Path::new("/p/kith"),
+        std::path::Path::new("/k"),
+        &fired("kai", true),
+        &which,
+    )
+}
+
+#[test]
+fn a_valid_follow_up_launches_with_its_context_before_the_task() {
+    let lab = Lab::new();
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let jobs = follow_up(&hub, now + 3_600_000, now + 3 * 3_600_000);
+    let built = build_for(&lab, &hub, &jobs, FU).unwrap();
+    let prompt = built.spec["prompt"].as_str().unwrap();
+    assert!(prompt.contains("the bread needs a look"), "{prompt}");
+    assert!(prompt.contains("> remind me about the bread"), "{prompt}");
+    assert!(prompt.contains("feed_post") && !prompt.contains("call_person"), "{prompt}");
+    assert!(prompt.ends_with("do it"), "the task follows the context: {prompt}");
+    assert_eq!(hub.store.fu_get("f1").unwrap().state, "set", "the run marks it fired when it ends, not the launch");
+}
+
+#[test]
+fn a_follow_up_that_is_no_longer_needed_is_refused_before_a_log_or_an_engine_exists_and_its_row_ends() {
+    let lab = Lab::new();
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let jobs = follow_up(&hub, now - 5 * 3_600_000, now - 3_600_000);
+    let Err(why) = build_for(&lab, &hub, &jobs, FU) else { panic!("a stale follow-up launched") };
+    assert!(why.contains("not needed any more"), "{why}");
+    let row = hub.store.fu_get("f1").unwrap();
+    assert_eq!((row.state.as_str(), row.ended_kind.as_deref()), ("ended", Some("expired")));
+    assert!(!lab.folders.logs.join("sched").exists(), "no log, so no run was prepared");
+    // A second turn for the same job (a restart) is refused too, not run plain.
+    assert!(build_for(&lab, &hub, &jobs, FU).is_err());
+}
+
+#[test]
+fn a_refused_follow_up_turn_is_cancelled_with_its_reason_and_the_program_never_runs() {
+    let lab = Lab::new();
+    lab.program("\"sched-turn\"", &format!("echo ran > {}/argv", lab.dir.display()));
+    let hub = hub();
+    let now = crate::store::now_ms();
+    // Stale: the check decides from the row alone, so it never asks a core.
+    follow_up(&hub, now - 5 * 3_600_000, now - 3_600_000);
+    let started = Live(lab.writer()).cron(&hub, &fired("kai", true), FU);
+    let Started::Cancelled(why) = started else { panic!("{started:?}") };
+    assert!(why.contains("not needed any more"), "{why}");
+    assert_eq!(lab.calls("hostclaim.cancel").len(), 1);
+    assert_eq!(lab.read("argv"), "");
+}
+
+#[test]
+fn plain_jobs_and_a_fu_job_with_no_row_are_unchanged() {
+    let lab = Lab::new();
+    let hub = hub();
+    let jobs = Core(vec![]);
+    for job in ["daily", "fu-nothing", "wake-personal"] {
+        let built = build_for(&lab, &hub, &jobs, job).unwrap();
+        assert_eq!(built.spec["prompt"], "do it", "{job}");
+        assert!(built.fired.is_none());
+    }
+}

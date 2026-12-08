@@ -102,6 +102,9 @@ public final class BotStore {
     /// Where each thread works, by `threadFolderKey`; filled by `loadThread` and `setPlaceFolder`.
     public internal(set) var threadFolders: [String: PlaceFolder] = [:]
     public internal(set) var usage: Usage
+    /// The owner's last `hostHealth` answer and when it arrived (this phone's clock). Never persisted; a failed call keeps it.
+    public internal(set) var machineHealth: HostContract.HostHealth?
+    public internal(set) var machineHealthAt: Date?
     /// The computer's remote screen (`nil`: the host predates it).
     public internal(set) var screen: ScreenState?
     /// Members' new devices waiting for the owner's OK (see `decideAccessRequest`); always empty for a member.
@@ -344,7 +347,11 @@ public final class BotStore {
 
     /// A catch-up full of thread replies can leave only a few main-chat entries, or none.
     public func canLoadOlder(_ botId: String) -> Bool {
-        !historyComplete.contains(botId) && allEntries(botId).contains { $0.seq > 0 && $0.seq != Int64.max }
+        #if DEBUG
+        // The screenshot demo has no computer to ask, so its "earlier messages" dot would pulse forever.
+        if DemoScreens.active { return false }
+        #endif
+        return !historyComplete.contains(botId) && allEntries(botId).contains { $0.seq > 0 && $0.seq != Int64.max }
     }
 
     /// The replies in the thread on `root`, oldest first.

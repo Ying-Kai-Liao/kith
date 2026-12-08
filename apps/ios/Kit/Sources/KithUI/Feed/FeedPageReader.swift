@@ -1,6 +1,5 @@
 import KithKit
 import SwiftUI
-import WebKit
 
 /// The page a Feed post points at: the post and its html file. One value per post, so a double tap presents once.
 struct FeedPageRoute: Identifiable, Equatable {
@@ -28,6 +27,7 @@ struct FeedPageReader: View {
                 load: { await feed.pageBytes(for: post, file: route.file) }),
             fromChat: removed ? nil : PageFromChat(
                 name: feed.chat(post.source.chat)?.name ?? agentName,
+                // TODO(#1761): switch to BotStore.focusEntry (a centred, flashed jump) once feed-taps lands it.
                 open: { onOpenChat(post.source.chat, post.source.entry) }),
             canAsk: !removed
         ) { closeBar, _ in
@@ -48,14 +48,15 @@ struct PageReaderSource: Identifiable {
     let load: @MainActor () async -> Data?
 }
 
-/// "from <chat>" under the page, for a reader opened from the Feed.
+/// The way back to the message a page came from, for a reader opened from the Feed: the agent line under the title.
 struct PageFromChat {
     let name: String
     let open: () -> Void
 }
 
-/// Reads a page live: the html is downloaded from the computer and rendered in a web view that runs its script and
-/// pinch-zooms like Safari. No steps, no transcript: the page, optionally a way back to its chat, and a reply box.
+/// Reads a page live: the html or markdown is downloaded from the computer and shown by the page host (PageWebView),
+/// a web view that runs its script, draws its diagrams and pinch-zooms like Safari. No steps, no transcript: the
+/// page, optionally a way back to its message (the agent line), and a reply box.
 /// `askBar` is the open reply box; it gets a way to fold itself away and a way to close the reader.
 struct PageReader<AskBar: View>: View {
     let source: PageReaderSource
@@ -66,20 +67,18 @@ struct PageReader<AskBar: View>: View {
     @State private var phase: Phase = .loading
     @State private var asking = false
     @State private var shareURL: URL?
+    @State private var diagram: PageDiagram?
+    @State private var link: PageLink?
 
     private enum Phase: Equatable {
         case loading
-        case loaded(String)
+        case loaded(PageHostPage)
         case failed
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                pageBody
-                if let fromChat { fromChatRow(fromChat) }
-            }
-            .background(Palette.background)
+            pageBody.background(Palette.background)
             .safeAreaInset(edge: .bottom, spacing: 0) { if canAsk { dock } }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -96,16 +95,32 @@ struct PageReader<AskBar: View>: View {
             }
             .navigationBarTitleDisplayMode(.inline)
         }
+        .fullScreenCover(item: $diagram) { PageDiagramViewer(diagram: $0) }
+        .sheet(item: $link) { SafariView(url: $0.url).ignoresSafeArea() }
         .task(id: source.id) { await load() }
     }
 
     private var titleBlock: some View {
         VStack(spacing: 1) {
             Text(source.title).font(KithText.topBar.font).fontWeight(.bold).foregroundStyle(Palette.ink).lineLimit(1)
-            HStack(spacing: 4) {
-                FeedFace(bot: source.agentBot, agent: source.agent, size: 14)
-                Text(source.subtitle).font(KithText.label.font).foregroundStyle(Palette.muted).lineLimit(1)
-            }
+            agentLine
+        }
+    }
+
+    /// "architect · page · 2h". With a source message it is the tap that opens it, marked by a small chevron.
+    @ViewBuilder
+    private var agentLine: some View {
+        let line = HStack(spacing: 4) {
+            FeedFace(bot: source.agentBot, agent: source.agent, size: 14)
+            Text(source.subtitle).font(KithText.label.font).foregroundStyle(Palette.muted).lineLimit(1)
+            if fromChat != nil { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.muted) }
+        }
+        if let fromChat {
+            Button(action: fromChat.open) { line.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(source.subtitle), open the message")
+        } else {
+            line
         }
     }
 
@@ -117,30 +132,16 @@ struct PageReader<AskBar: View>: View {
         case .failed:
             VStack(spacing: 10) {
                 Text("This page didn't load.").font(KithText.secondary.font).foregroundStyle(Palette.muted)
-                Button("Retry") { Task { await load() } }.font(KithText.secondary.font).foregroundStyle(Palette.accent)
+                Button("Retry") { Task { await load() } }.font(KithText.secondary.font).foregroundStyle(Palette.ink)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case let .loaded(html):
-            FeedPageWebView(html: html)
+        case let .loaded(page):
+            PageWebView(page: page, onOpenLink: { link = PageLink(url: $0) }, onOpenDiagram: { diagram = $0 })
+                .id(page.id)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous))
                 .overlay(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous).stroke(Palette.line))
                 .padding(.horizontal, 10)
         }
-    }
-
-    private func fromChatRow(_ chat: PageFromChat) -> some View {
-        Button(action: chat.open) {
-            HStack(spacing: 6) {
-                Image(systemName: "bubble.left")
-                Text("from \(chat.name)").lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption)
-            }
-            .font(KithText.secondary.font)
-            .foregroundStyle(Palette.accent)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-        }
-        .buttonStyle(.plain)
     }
 
     /// The reply box opens on a tap so the keyboard doesn't cover the page on arrival.
@@ -166,66 +167,18 @@ struct PageReader<AskBar: View>: View {
 
     @MainActor private func load() async {
         phase = .loading
-        guard let data = await source.load(),
-              let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+        guard let data = await source.load(), let text = PageHostPrelude.text(from: data) else {
             phase = .failed
             return
         }
-        phase = .loaded(html)
+        // The host serves UTF-8 whatever the file was, so a Latin-1 page is converted once here.
+        phase = .loaded(PageHostPage(fileName: source.fileName, bytes: Data(text.utf8)))
         // The share sheet wants a real file; the name keeps its extension.
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let url = folder.appending(path: source.fileName)
         if (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
            (try? data.write(to: url)) != nil {
             shareURL = url
-        }
-    }
-}
-
-/// The page itself. Script runs; the data store is not kept; pinch zoom ignores a page's own scale limits.
-private struct FeedPageWebView: UIViewRepresentable {
-    let html: String
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.ignoresViewportScaleLimits = true
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        view.uiDelegate = context.coordinator
-        view.scrollView.minimumZoomScale = 1
-        view.scrollView.maximumZoomScale = 5
-        view.scrollView.bouncesZoom = true
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loaded != html else { return }
-        context.coordinator.loaded = html
-        view.loadHTMLString(html, baseURL: nil)
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var loaded: String?
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            Self.allows(action.request.url) ? .allow : .cancel
-        }
-
-        /// A link meant for a new window opens in the same view.
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if action.targetFrame == nil, Self.allows(action.request.url) { webView.load(action.request) }
-            return nil
-        }
-
-        static func allows(_ url: URL?) -> Bool {
-            guard let scheme = url?.scheme?.lowercased() else { return false }
-            return ["http", "https", "about"].contains(scheme)
         }
     }
 }

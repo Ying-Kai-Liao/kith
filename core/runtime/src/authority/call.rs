@@ -10,6 +10,7 @@ use kith_kernel::secrets::{self, Ctx, Die, Rules, Sandbox, ServeDir};
 use serde_json::{Map, Value, json};
 
 use super::card;
+use super::own_accounts;
 use super::people_json;
 use super::requests;
 use super::revoke::{self, Life};
@@ -77,6 +78,11 @@ pub(crate) fn serves(method: &str) -> bool {
             | "people.secretDrop"
             | "people.secretReopen"
             | "people.secretRepoint"
+            | "people.ownAccounts"
+            | "people.ownProfileCreate"
+            | "people.ownAccountUse"
+            | "people.ownAccountUnuse"
+            | "people.ownAccountDisconnect"
             | "people.link"
             | "people.revision"
     )
@@ -103,6 +109,11 @@ fn routed_write(method: &str) -> bool {
             | "people.secretDrop"
             | "people.secretReopen"
             | "people.secretRepoint"
+            | "people.ownAccounts"
+            | "people.ownProfileCreate"
+            | "people.ownAccountUse"
+            | "people.ownAccountUnuse"
+            | "people.ownAccountDisconnect"
     )
 }
 
@@ -1291,6 +1302,39 @@ pub(super) fn write_in(
             need(params, "profile")?,
             word(params, "browser"),
         ),
+        "people.ownAccounts" => own_accounts::own_accounts_set(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            !switch(params, "off"),
+        ),
+        "people.ownProfileCreate" => own_accounts::own_profile_create(
+            a,
+            c,
+            need(params, "person")?,
+            need(params, "profile")?,
+            need(params, "start")?,
+            word(params, "inc"),
+        ),
+        "people.ownAccountUse" => own_accounts::own_use(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            need(params, "profile")?,
+            params.get("ifRev").and_then(Value::as_u64),
+        ),
+        "people.ownAccountUnuse" => own_accounts::own_unuse(
+            a,
+            c,
+            need(params, "agent")?,
+            need(params, "person")?,
+            need(params, "service")?,
+        ),
+        "people.ownAccountDisconnect" => {
+            own_accounts::own_disconnect(a, c, need(params, "person")?, need(params, "profile")?)
+        }
         "people.link" => {
             let said = write::link(
                 a,

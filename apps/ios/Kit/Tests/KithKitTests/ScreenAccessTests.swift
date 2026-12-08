@@ -27,4 +27,14 @@ struct ScreenAccessTests {
         state.computerUse = true
         #expect(state.controlReady)
     }
+
+    @Test func relayRefusalsFromOlderHostsBecomeAdvice() {
+        struct Raw: LocalizedError { var errorDescription: String? }
+        let raw = Raw(errorDescription: "the Kith cloud refused (503 screenRelayUnavailable): Remote screen relay is not configured on this cloud.")
+        let text = ScreenFailure.reason(for: raw)
+        #expect(text.contains("same Wi-Fi"))
+        #expect(!text.contains("503"))
+        let off = Raw(errorDescription: "Remote screen is turned off on this computer.")
+        #expect(ScreenFailure.reason(for: off) == "Remote screen is turned off on this computer.")
+    }
 }

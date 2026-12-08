@@ -16,15 +16,22 @@ import UIKit
 public struct KithSwitch: ToggleStyle {
     /// Track colour when on; nil keeps the accent. Settings uses iOS green.
     let onTint: Color?
-    public init(onTint: Color? = nil) { self.onTint = onTint }
+    /// Knob colour when on and `onTint` is set; nil keeps white. The ink switch needs the page ground, or the knob
+    /// vanishes on a white track in dark mode.
+    let onKnob: Color?
+    public init(onTint: Color? = nil, onKnob: Color? = nil) {
+        self.onTint = onTint
+        self.onKnob = onKnob
+    }
 
     public func makeBody(configuration: Configuration) -> some View {
-        SwitchBody(configuration: configuration, onTint: onTint)
+        SwitchBody(configuration: configuration, onTint: onTint, onKnob: onKnob)
     }
 
     private struct SwitchBody: View {
         let configuration: Configuration
         let onTint: Color?
+        let onKnob: Color?
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.isEnabled) private var isEnabled
 
@@ -40,7 +47,7 @@ public struct KithSwitch: ToggleStyle {
                         .frame(width: 34, height: 20)
                         .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                             // Black and white: the knob takes the opposite ink of an on track.
-                            Circle().fill(configuration.isOn && onTint == nil ? Palette.onAccent : .white).padding(2)
+                            Circle().fill(configuration.isOn ? (onTint == nil ? Palette.onAccent : onKnob ?? .white) : .white).padding(2)
                         }
                 }
                 // A 44 pt hit area; the negative padding keeps the row's layout unchanged.
@@ -59,6 +66,8 @@ public extension ToggleStyle where Self == KithSwitch {
     static var kith: KithSwitch { KithSwitch() }
     /// iOS-green on track, for Settings and Computers.
     static var kithGreen: KithSwitch { KithSwitch(onTint: Color(red: 0.204, green: 0.78, blue: 0.349)) }
+    /// Ink on track (white at night) with a ground-coloured knob: the inner pages' switch (DESIGN.md, "Inner pages").
+    static var kithInk: KithSwitch { KithSwitch(onTint: Palette.text, onKnob: Palette.background) }
 }
 
 // MARK: - Buttons

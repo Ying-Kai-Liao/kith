@@ -24,7 +24,7 @@ use super::secret_closing::{check_inc, give_inc, inc_of, refuse_closing, retired
 use super::write::{self, R, die, entry, need_person, truthy, usage};
 
 /// The keys of a profile that are not variables.
-const PROFILE_KEYS: [&str; 3] = ["person", "with", "browser"];
+const PROFILE_KEYS: [&str; 4] = ["person", "with", "browser", "by_person"];
 
 /// `HOST_STORE`: the mark of a host connector's profile, whose secrets (if any) the host keeps.
 fn host_mark() -> Map<String, Value> {
@@ -61,7 +61,7 @@ pub(super) fn plain(s: &str) -> bool {
 }
 
 /// `^[a-z0-9][a-z0-9._-]{0,39}$`: `SERVICE_RE` and `ACCOUNT_RE` are the same.
-fn is_label(s: &str) -> bool {
+pub(super) fn is_label(s: &str) -> bool {
     let mut cs = s.chars();
     cs.next()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -273,6 +273,10 @@ pub(crate) fn secret_set(
     }
     if grant.is_some_and(|g| !is_agent(g)) {
         return usage("refused: not an agent name; nothing stored");
+    }
+    // `--grant` puts the account on the agent's own row (G6): never a person's own
+    if grant.is_some() {
+        super::own_accounts::refuse_own(auth, profile, "granted to an agent's own row")?;
     }
     if vars.is_empty() && ops.is_empty() {
         return usage("refused: stdin must be one JSON object of VAR: value; nothing stored");
@@ -565,25 +569,51 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
     {
         return die(format!("{p} does not exist; nothing was granted"));
     }
+    // A write that takes a guest's own account off a row (which turns their switch off, G8) cannot also put one on it: the
+    // check below would read the switch before it went off. Refused before anything changes. An add takes nothing off.
+    for n in a.agents.iter().filter(|_| !a.add) {
+        let takes_own = grant_list(
+            peek(auth, "grants")
+                .and_then(|g| g.get(*n))
+                .and_then(|g| g.get(svc)),
+        )
+        .iter()
+        .any(|p| !profiles.contains(p) && super::own_accounts::is_by_person(auth, p));
+        if takes_own
+            && profiles
+                .iter()
+                .any(|p| super::own_accounts::is_by_person(auth, p))
+        {
+            return die(format!(
+                "{n}'s {svc} grant holds a person's own account: take it off first, then grant"
+            ));
+        }
+    }
+    // a guest's own account goes only onto their own row, and only while the owner's switch is on
+    for n in a.agents {
+        for p in &profiles {
+            super::own_accounts::check_owner_grant(auth, n, p)?;
+        }
+    }
     let first = a.agents.first().map(|n| base(n));
     for p in &profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
     }
     for agent in a.agents {
-        let mut list = if a.add {
-            grant_list(
-                peek(auth, "grants")
-                    .and_then(|g| g.get(*agent))
-                    .and_then(|g| g.get(svc)),
-            )
-        } else {
-            Vec::new()
-        };
+        let held = grant_list(
+            peek(auth, "grants")
+                .and_then(|g| g.get(*agent))
+                .and_then(|g| g.get(svc)),
+        );
+        let mut list = if a.add { held.clone() } else { Vec::new() };
         for p in &profiles {
             if !list.contains(p) {
                 list.push(p.clone());
             }
         }
+        // a guest's own account this write replaces counts as the owner taking it off: the switch goes off with it (G8)
+        let replaced: Vec<String> = held.into_iter().filter(|p| !list.contains(p)).collect();
+        super::own_accounts::owner_cut(auth, agent, &replaced);
         entry(top(auth, "grants"), agent).insert(svc.to_owned(), grant_value(&list));
     }
     Ok(json!({ "ok": true }))
@@ -609,6 +639,17 @@ pub(crate) fn secret_revoke(
             "{agent}'s {svc} grant changed while this ran; look again and retry"
         ));
     }
+    // the owner taking a guest's own account off their row turns the switch off in the same write (G8)
+    let on_row = grant_list(
+        peek(auth, "grants")
+            .and_then(|g| g.get(agent))
+            .and_then(|g| g.get(svc)),
+    );
+    let named: Vec<String> = match profile {
+        Some(p) => on_row.into_iter().filter(|x| x == p).collect(),
+        None => on_row,
+    };
+    super::own_accounts::owner_cut(auth, agent, &named);
     let grants = top(auth, "grants");
     if let Some(p) = profile {
         let by_service = entry(grants, agent);
@@ -717,6 +758,7 @@ pub(crate) fn secret_owner(
     if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return die(format!("no profile '{profile}'"));
     }
+    super::own_accounts::refuse_own(auth, profile, "handed to someone else")?;
     let set = match person {
         "-" => Some("*".to_owned()),
         "default" => {
@@ -757,6 +799,7 @@ pub(crate) fn secret_share(
     if !peek(auth, "profiles").is_some_and(|p| p.contains_key(profile)) {
         return die(format!("no profile '{profile}'"));
     }
+    super::own_accounts::refuse_own(auth, profile, "lent")?;
     for id in ids {
         need_person(auth, id)?;
     }

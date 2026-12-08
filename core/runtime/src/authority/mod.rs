@@ -32,6 +32,7 @@ pub(crate) mod call;
 mod card;
 #[cfg(test)]
 mod load;
+mod own_accounts;
 mod people_json;
 mod requests;
 pub(crate) mod revoke;
@@ -263,7 +264,7 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
     {
         let mut q = tx.prepare(
             "SELECT agent, person, preset, mode, trusted, deny, model, env, helpers, budget, access, jobs, helper_once, \
-             access_by, access_since, helper_since FROM memberships ORDER BY agent, person",
+             access_by, access_since, helper_since, own_accounts FROM memberships ORDER BY agent, person",
         )?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
@@ -294,6 +295,7 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
                 "helper_since",
                 json(r, 15, "memberships.helper_since")?,
             );
+            set(&mut row, "own_accounts", flag(r, 16)?);
             let agent: String = r.get(0)?;
             let rows = members
                 .entry(agent)
@@ -502,14 +504,16 @@ fn read_tables(tx: &Connection, between: &mut dyn FnMut()) -> Result<Value> {
 /// variable's source (`secret_vars`; a reference such as `keychain:..`, never a value).
 fn read_profiles(tx: &Connection) -> Result<Map<String, Value>> {
     let mut out = Map::new();
-    let mut q =
-        tx.prepare("SELECT profile, person, lent, browser FROM secret_profiles ORDER BY profile")?;
+    let mut q = tx.prepare(
+        "SELECT profile, person, lent, browser, by_person FROM secret_profiles ORDER BY profile",
+    )?;
     let mut rows = q.query([])?;
     while let Some(r) = rows.next()? {
         let mut p = Map::new();
         set(&mut p, "person", text(r, 1)?.map(Value::String));
         set(&mut p, "with", json(r, 2, "secret_profiles.lent")?);
         set(&mut p, "browser", text(r, 3)?.map(Value::String));
+        set(&mut p, "by_person", flag(r, 4)?);
         out.insert(r.get::<_, String>(0)?, Value::Object(p));
     }
     let mut q = tx.prepare("SELECT profile, var, source FROM secret_vars ORDER BY profile, var")?;

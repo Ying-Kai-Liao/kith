@@ -18,6 +18,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             if !crate::calls::key_ok(hub, chat, b["key"].as_str()) {
                 return Ok(ControlFlow::Break(json!({"status": "not-allowed"})));
             }
+            if let Some(quiet) = crate::calls::held(hub, b["ask"].as_str()) {
+                return Ok(ControlFlow::Break(quiet));
+            }
             crate::calls::ring_and_wait_with(
                 hub,
                 chat,

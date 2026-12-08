@@ -10,7 +10,6 @@ struct AgentAdvancedRules {
     let rolePrompt: String?
     let editInstructions: () -> Void
     let editLimit: () -> Void
-    let makeTemplate: () -> Void
 }
 
 /// The agent page's Advanced page (mock agadv:): how it thinks, where it works, accounts and keys, routines, and what it
@@ -76,7 +75,7 @@ struct AgentAdvancedPage: View {
         }
     }
 
-    /// Instructions, asks before and limit, the switches, and the template: all of it reachable from here.
+    /// Instructions, asks before and limit, and the switches: all of it reachable from here.
     @ViewBuilder private var limits: some View {
         CardSection {
             if let prompt = rules.rolePrompt {
@@ -108,12 +107,6 @@ struct AgentAdvancedPage: View {
                               : "Let it see the screen and use the mouse and keyboard.",
                           isOn: Binding(get: { draft.computer ?? false }, set: { draft.computer = $0 }))
             }
-        }
-        CardSection {
-            Button(action: rules.makeTemplate) {
-                SheetRow(icon: "square.on.square", title: "Create template", chevron: true)
-            }
-            .buttonStyle(.plain)
         }
     }
 

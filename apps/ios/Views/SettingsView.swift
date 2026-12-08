@@ -162,6 +162,7 @@ struct SettingsView: View {
                       message: "Signs out of every account and forgets every computer on this iPhone, then shows the welcome again. Your computers keep their bots and chats; pair again to use them.") { // pronoun-ok: about bots, agents or things
             [DialogAction("Start over", destructive: true) { Task { await app.startOver() } }]
         }
+        .machineHealthPolling(every: .seconds(60)) { await accounts.refreshMachineHealth() }
         .page("Settings", pushed: pushed)
         .kithSheet(isPresented: $pairing) { PairingView(inModal: true) }
         .kithSheet(isPresented: $aboutAnalytics) { AnalyticsSheet() }

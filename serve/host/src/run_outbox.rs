@@ -36,6 +36,19 @@ struct Meta {
     via: String,
     job: Option<String>,
     cron: Option<String>,
+    /// The thread of the person's chat a fired follow-up answers in (the root entry's id). Written by the starter, never by the run.
+    #[serde(default)]
+    thread: Option<String>,
+    /// Set for a fired follow-up's run: its row, so the reply says what it is and the row learns where the reply landed.
+    #[serde(default, rename = "followUp")]
+    follow_up: Option<FollowUpMeta>,
+}
+
+#[derive(Deserialize)]
+struct FollowUpMeta {
+    id: String,
+    job: String,
+    quote: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +87,14 @@ pub fn for_chat(agent: &str, person: Option<&str>) -> Result<PathBuf> {
 
 /// The outbox of one scheduled run (`<machine>/outbox/sched-AGENT-JOB-NS/`), as `kith-sched`'s `run_outbox` made it: the run
 /// leaves what it sends with `kith-send` here and who it is for is in `<run>.json` beside it, out of the run's reach.
-pub fn for_schedule(agent: &str, job: &Value, person: Option<&str>) -> Result<PathBuf> {
+///
+/// A fired follow-up's run (`follow`) also has the thread it answers in and the follow-up's id and quote there.
+pub fn for_schedule(
+    agent: &str,
+    job: &Value,
+    person: Option<&str>,
+    follow: Option<&crate::store::FollowUp>,
+) -> Result<PathBuf> {
     let root = root().context("no home folder")?;
     let id = job["id"].as_str().unwrap_or_default();
     let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -82,11 +102,29 @@ pub fn for_schedule(agent: &str, job: &Value, person: Option<&str>) -> Result<Pa
     let dir = root.join(&run);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let meta = json!({"agent": agent, "person": person, "via": "schedule", "job": id, "cron": job["cron"], "at": at});
+    let meta = schedule_meta(agent, job, person, follow, at);
     let tmp = root.join(format!(".{run}.json.tmp"));
     std::fs::write(&tmp, meta.to_string())?;
     std::fs::rename(&tmp, root.join(format!("{run}.json")))?;
     Ok(dir)
+}
+
+/// The `<run>.json` of a scheduled run. A follow-up's adds `thread` (its source thread, `null` for none) and `followUp`.
+fn schedule_meta(
+    agent: &str,
+    job: &Value,
+    person: Option<&str>,
+    follow: Option<&crate::store::FollowUp>,
+    at: u64,
+) -> Value {
+    let id = job["id"].as_str().unwrap_or_default();
+    let mut meta =
+        json!({"agent": agent, "person": person, "via": "schedule", "job": id, "cron": job["cron"], "at": at});
+    if let Some(f) = follow {
+        meta["thread"] = json!(f.source_thread);
+        meta["followUp"] = json!({"id": f.id, "job": f.job_id, "quote": f.source_excerpt});
+    }
+    meta
 }
 
 fn make(root: &Path, agent: &str, person: Option<&str>) -> Result<PathBuf> {
@@ -290,17 +328,35 @@ fn post(
                 "final": true,
                 "outbox": outbox(meta, &item.sender),
             });
+            if let Some(f) = &meta.follow_up {
+                data["followUp"] = json!({"id": f.id, "job": f.job, "quote": f.quote});
+            }
             if !snapshots.is_empty() {
                 data["files"] = Value::from(snapshots.iter().map(|s| json!(s.meta)).collect::<Vec<_>>());
             } else if meta.via == "schedule"
+                && meta.follow_up.is_none()
                 && let Some(job) = &meta.job
                 && let Some(card) = rich_card::news::card(&text, &meta.agent, job, meta.cron.as_deref())
             {
                 data["richCard"] = card;
             }
-            let (entry, added) = hub.add_entry_once(&id, &Lane::main(chat), EntryKind::Agent, &data)?;
+            let lane = lane_of(hub, chat, meta);
+            let (entry, added) = hub.add_entry_once(&id, &lane, EntryKind::Agent, &data)?;
             snapshots.iter_mut().for_each(files::Snapshot::commit);
+            // Told every time, not only when added: a restart between the entry and the mark must still leave the row its reply.
+            if let Some(f) = &meta.follow_up {
+                crate::followups::sweep::mark_fired(
+                    &hub.store,
+                    &f.job,
+                    Some((chat, &entry.id)),
+                    crate::store::now_ms(),
+                );
+            }
             if added {
+                if meta.via == "schedule" {
+                    let thread = lane.thread.as_deref();
+                    crate::feed::point_detached_in(hub, chat, thread, &meta.agent, entry.created_at, &entry.id);
+                }
                 feed_posts(hub, chat, meta, &entry, &id, &text, &data, &snapshots);
             }
         }
@@ -363,6 +419,14 @@ fn feed_posts(
         );
     }
     crate::feed::host::page_posts(hub, chat, person, Some(&meta.agent), &entry.id, &shared);
+}
+
+/// Where an item lands: the thread the starter named when it is a thread of this very chat, else the chat's main lane.
+fn lane_of(hub: &Hub, chat: &str, meta: &Meta) -> Lane {
+    match meta.thread.as_deref() {
+        Some(root) if hub.store.entry(root).is_some_and(|e| e.bot_id == chat) => Lane::in_thread(chat, root),
+        _ => Lane::main(chat),
+    }
 }
 
 fn outbox(meta: &Meta, sender: &str) -> Value {

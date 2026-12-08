@@ -47,7 +47,7 @@ public enum DemoScreens {
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" || isComputers }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers }
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
@@ -140,9 +140,15 @@ extension AccountStore {
         accounts.setActive(false)
         if DemoScreens.showsProblems {
             accounts.store(for: air.id)?.connection = .computerOffline(lastSeen: Date().addingTimeInterval(-3 * 3600))
+            // The machine demo: the Air is online and nearly out of space, the Studio Mac holds runs (set below).
+            if DemoScreens.name == "machine" {
+                accounts.store(for: air.id)?.connection = .online
+                accounts.store(for: air.id)?.machineHealth = demoHealth(state: .lowDisk, holding: false, free: 4_000_000_000)
+            }
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
+        if DemoScreens.name == "machine" { store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000) }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if DemoScreens.isInvitee {
             seedInvitee(accounts, store, now: now)
@@ -500,6 +506,19 @@ private struct DemoPeopleHost: PeopleHost {
     func unrevokePerson(_ personId: String) async throws {}
     func audit(since: Date?, personId: String?) async throws -> [AuditRow] { [] }
     func projectList() async throws -> [HQProject] { [] }
+}
+
+/// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.
+@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64) -> HostContract.HostHealth {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(92), "cores": .int(10), "load1": .double(104)])
+    return HostContract.HostHealth(
+        at: Int64(Date().timeIntervalSince1970 * 1000), cpu: cpu,
+        memory: HostContract.HostMemory(pressure: holding ? .warn : .normal, usedBytes: 13_000_000_000, totalBytes: 16_000_000_000,
+                                        swapUsedBytes: 3_000_000_000, swapTotalBytes: 4_000_000_000),
+        disks: [HostContract.HostDisk(mount: "/System/Volumes/Data", name: "Data", totalBytes: 500_000_000_000, freeBytes: free,
+                                      kith: ["machine", "agents"])],
+        gate: HostContract.HostGate(running: 3, waiting: holding ? 3 : 0, blocked: holding ? .slots : nil, maxRunning: 4),
+        claudeProcesses: holding ? 62 : 4, state: state, holding: holding)
 }
 
 #endif
