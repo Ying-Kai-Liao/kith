@@ -218,7 +218,7 @@ public struct KeysAndAccountsView: View {
     private var onePasswordLine: String {
         guard keys.onePassword == true else { return "Not connected" }
         let n = keys.connectorRows.reduce(0) { $0 + $1.keyList.filter(\.op).count }
-        return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key comes" : "keys come") from it"
+        return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key" : "keys")"
     }
 
     /// A letter tile: "C" on coral for Claude, "X" on ink for ChatGPT.

@@ -25,8 +25,6 @@ struct KeychainDetail: View {
                 } context: {
                     PageContextLine("On \(hostName)")
                 }
-                Text("Kith keeps keys on \(hostName), encrypted with a key held in its Keychain. Agents use the keys without ever seeing the values.")
-                    .font(.subheadline).foregroundStyle(Palette.secondary)
                 PageSection("Keys", accessory: { if !entries.isEmpty { PageSectionCount(text: "\(entries.count)") } }) {
                     if entries.isEmpty {
                         PageEmptyLine("No keys yet.")
@@ -35,7 +33,7 @@ struct KeychainDetail: View {
                         PageGrid {
                             ForEach(entries) { entry in
                                 PageRow(title: entry.title, subtitle: entry.subtitle, trailing: .chevron, open: { go(entry.route) }) {
-                                    TileIcon(systemName: "key")
+                                    logo(for: entry.route)
                                 }
                             }
                         }
@@ -45,5 +43,25 @@ struct KeychainDetail: View {
             }
         }
         .background(Palette.background)
+    }
+
+    /// The same logo the Services row of that key shows.
+    @ViewBuilder private func logo(for route: KeysRoute) -> some View {
+        switch route {
+        case .connector(let id):
+            if let c = keys.connector(id) {
+                if c.kind == "composio" {
+                    AppLogo(url: c.logo, name: c.name, size: 46)
+                } else {
+                    ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 46)
+                }
+            } else {
+                TileIcon(systemName: "key")
+            }
+        case .service(let service):
+            ServiceLogo(website: nil, site: KeysStore.serviceSite(service), name: KeysStore.serviceName(service))
+        default:
+            TileIcon(systemName: "key")
+        }
     }
 }

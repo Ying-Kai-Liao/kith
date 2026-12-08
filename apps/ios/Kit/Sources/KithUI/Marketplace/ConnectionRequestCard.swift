@@ -200,7 +200,11 @@ struct OnePasswordView: View {
         .textFieldStyle(.plain)
         .task {
             #if DEBUG
-            if DemoScreens.active { return }
+            if DemoScreens.active {
+                // The shot opens from a "Connected" row, so the page shows the connected state too.
+                status = try? JSONDecoder().decode(CredentialStatus.self, from: Data(#"{"provider":"1password","onePasswordConnected":true}"#.utf8))
+                return
+            }
             #endif
             do { status = try await model.client?.credentialStatus() }
             catch { self.error = error.localizedDescription }

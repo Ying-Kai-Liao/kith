@@ -54,7 +54,7 @@ public final class KeysStore {
         var rows: [KeychainEntry] = []
         for c in connectorRows {
             for k in c.keyList where k.set && !k.op {
-                rows.append(KeychainEntry(id: c.id + ":" + k.name, title: c.name, subtitle: k.name, route: .connector(c.id)))
+                rows.append(KeychainEntry(id: c.id + ":" + k.name, title: c.name, subtitle: Self.keyLabel(k.name, connector: c.name), route: .connector(c.id)))
             }
         }
         for group in groups {
@@ -63,6 +63,14 @@ public final class KeysStore {
             }
         }
         return rows
+    }
+
+    /// A key's variable name as plain words: "NOTION_TOKEN" on Notion reads "Token".
+    static func keyLabel(_ name: String, connector: String) -> String {
+        var words = name.lowercased().split(separator: "_").map(String.init)
+        if words.count > 1, words.first == connector.lowercased() { words.removeFirst() }
+        let text = words.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     public func connector(_ id: String) -> InstalledConnector? { store.installedConnectors.first { $0.id == id } }
