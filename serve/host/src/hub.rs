@@ -69,6 +69,8 @@ pub struct Hub {
     pub events: broadcast::Sender<Value>,
     /// Held across "mutate store + broadcast" so events leave in rev order.
     pub(crate) emit_lock: Mutex<()>,
+    /// Feed posts of runs whose turn has not ended: they get the reply's entry then (`feed::point_at_reply`).
+    pub(crate) post_fills: crate::feed::Fills,
     /// Bot id -> its actors, one per place it talks (see `actors`).
     bots: Mutex<HashMap<String, actors::BotActors>>,
     /// Actor key (see `agent::bot::actor_key`) -> what that actor is doing.
@@ -201,6 +203,7 @@ impl Hub {
             port,
             events,
             emit_lock: Mutex::new(()),
+            post_fills: crate::feed::Fills::default(),
             bots: Mutex::default(),
             runtime: Mutex::default(),
             phone_clients: Mutex::default(),
@@ -257,6 +260,7 @@ impl Hub {
         crate::analytics::start(self);
         hq::start(self);
         crate::feed::like::start(self);
+        crate::followups::start(self);
         crate::feed::shot::backfill(self);
         crate::terminal::start(self);
         Ok(())
@@ -1037,7 +1041,10 @@ impl Hub {
 
     /// A phone app of `person` (`None` is the owner) connected: it counts until `phone_left`.
     pub fn phone_joined(&self, person: Option<&str>) {
-        *self.phone_clients.locked().entry(person.map(str::to_owned)).or_default() += 1;
+        let mut clients = self.phone_clients.locked();
+        let n = clients.entry(person.map(str::to_owned)).or_default();
+        *n += 1;
+        tracing::info!(person = person.unwrap_or("owner"), count = *n, "phone joined");
     }
 
     pub fn phone_left(&self, person: Option<&str>) {
@@ -1045,6 +1052,7 @@ impl Hub {
         let key = person.map(str::to_owned);
         if let Some(n) = clients.get_mut(&key) {
             *n -= 1;
+            tracing::info!(person = person.unwrap_or("owner"), count = *n, "phone left");
             if *n == 0 {
                 clients.remove(&key);
             }

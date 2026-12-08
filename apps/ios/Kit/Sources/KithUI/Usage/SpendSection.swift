@@ -30,11 +30,39 @@ public struct SpendSection: View {
     @State private var open: AgentPick?
     @State private var reload = 0
 
-    public init(store: BotStore) { self.store = store }
+    /// The last report per computer, kept after this section leaves the screen so coming back shows it at once while
+    /// the new one loads.
+    @MainActor public final class Reports {
+        var byKey: [String: UsageReport] = [:]
+        public init() {}
+        /// Drops the kept reports: a different account must start empty.
+        public func forgetAll() { byKey = [:] }
+    }
+
+    /// The app's reports; only an account switch or sign-out clears them.
+    @MainActor public static let app = Reports()
+
+    private static func reportKey(_ store: BotStore, _ period: SpendPeriod) -> String { "\(store.computer.id)/\(period)" }
+
+    @MainActor public static func forgetAll() { app.forgetAll() }
+
+    public init(store: BotStore) {
+        self.store = store
+        _report = State(initialValue: Self.app.byKey[Self.reportKey(store, .month)])
+    }
+
+    /// The screenshot demo has no computer to read the month's spend from, so its spinner would pulse forever.
+    private static var demoWithoutSpend: Bool {
+        #if DEBUG
+        DemoScreens.active && DemoScreens.open("SPEND") == nil
+        #else
+        false
+        #endif
+    }
 
     public var body: some View {
         Group {
-            if store.isOwner, !unsupported {
+            if store.isOwner, !unsupported, !Self.demoWithoutSpend {
                 VStack(alignment: .leading, spacing: 14) {
                     if let report {
                         totals(report)
@@ -59,7 +87,7 @@ public struct SpendSection: View {
         guard store.isOwner else { return }
         do {
             let r = try await store.ready().usageReport(period)
-            if !Task.isCancelled { report = r; error = nil }
+            if !Task.isCancelled { report = r; error = nil; Self.app.byKey[Self.reportKey(store, period)] = r }
             if open == nil, let agent = DemoScreens.open("SPEND")?.split(separator: "/").first { open = AgentPick(agent: String(agent)) }
         } catch where isUnknownMethod(error) {
             unsupported = true

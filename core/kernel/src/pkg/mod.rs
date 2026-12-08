@@ -29,6 +29,7 @@ mod git;
 mod problems;
 mod py;
 mod resolve;
+pub mod selfedit;
 mod sha1;
 mod store;
 mod text;

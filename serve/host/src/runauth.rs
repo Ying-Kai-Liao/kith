@@ -107,6 +107,14 @@ pub struct RunIdentity {
     /// A room person's run: the room message the turn answers (`feed_post` points the post at it), fixed when the token
     /// is minted, never taken from a request. `None` for everyone else's.
     pub trigger: Option<String>,
+    /// An owner run of an interactive terminal session (the kernel says so when it issues the token, only for a tty launch):
+    /// one of the signals the host takes for "the owner asked" (`followups`). Fixed when the token is issued, never from a
+    /// request; false for everything else.
+    pub interactive: bool,
+    /// An owner run that is a turn of a job: `<agent>:<job>:<engine>`, the core's conversation `schedule:...` without its
+    /// prefix. Said by the kernel when it issues the token, fixed there, never from a request. The token's `session` stays the
+    /// run's own (a card's resume reads it as a Claude session), so the follow-ups' routine signal reads this instead.
+    pub schedule: Option<String>,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -210,6 +218,8 @@ impl TokenTable {
                         "agent": e.identity.agent,
                         "session": e.identity.session,
                         "runId": e.identity.run_id,
+                        "interactive": e.identity.interactive,
+                        "schedule": e.identity.schedule,
                         "replyTo": reply.map(|r| &r.to),
                         "askedBy": reply.and_then(|r| r.asked_by.as_ref()),
                     })
@@ -329,6 +339,17 @@ impl TokenTable {
         self.entries.locked().len()
     }
 
+    /// The agent and session a live token stands for, without the peer check: for an answer that only holds something back
+    /// (a held call), where an unknown token is the same as none.
+    pub fn session_of(&self, token: &str) -> Option<(String, String)> {
+        let entries = self.entries.locked();
+        let e = entries.get(&digest(token))?;
+        if e.expires.is_some_and(|t| t <= Instant::now()) {
+            return None;
+        }
+        Some((e.identity.agent.clone(), e.identity.session.clone()))
+    }
+
     /// The one place a token becomes an identity: the token must be live and the peer must be the run's own process
     /// or below it. Unknown, revoked, unbound and foreign peers are all `None`.
     pub fn resolve(&self, token: &str, peer: PeerInfo) -> Option<RunIdentity> {
@@ -394,6 +415,8 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             reply,
             members: Vec::new(),
             trigger: None,
+            interactive: r["interactive"].as_bool() == Some(true),
+            schedule: field("schedule"),
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -622,6 +645,8 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         reply,
         members: Vec::new(),
         trigger: None,
+        interactive: false,
+        schedule: None,
     }
 }
 
@@ -787,6 +812,8 @@ pub enum AccessCall {
     /// An owner run asks for the card history (`kith cards history`): answered only for an agent whose package says
     /// `cards: read`, `cards::history`.
     History(usize),
+    /// An owner run's follow-up call (`followUp`, `followUps`, `followUpCancel`): see `followups.rs`.
+    FollowUp(followups::Call),
     /// The `PreToolUse` hook asks to use up the yes of an auto-mode card for this call (`consumeOnce`): the key of the call,
     /// `None` for an input that gets no yes.
     ConsumeOnce(Option<String>),
@@ -951,6 +978,10 @@ pub fn authorize_with(
             let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 500) as usize;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::History(limit)) })
         }
+        "followUp" | "followUps" | "followUpCancel" => {
+            let call = followups::parse(method, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::FollowUp(call)) })
+        }
         _ => Err(Response::refused("unknown method")),
     }
 }
@@ -1035,6 +1066,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
             (Some(hub), AccessCall::History(limit)) => {
                 Response::Line(crate::cards::history::list(&hub, &identity, limit).await)
             }
+            (Some(hub), AccessCall::FollowUp(call)) => Response::Line(followups::answer(&hub, &identity, call).await),
             (None, _) => Response::refused("Approvals aren't available right now."),
         },
         // `authorize_with` makes no other kind of job: a method either asks for a card or makes an access call.
@@ -1256,6 +1288,8 @@ mod tests {
             reply: None,
             members: Vec::new(),
             trigger: None,
+            interactive: false,
+            schedule: None,
         }
     }
 
@@ -1721,6 +1755,8 @@ mod tests {
             room: Some("grp1".into()),
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             trigger: Some("e-1".into()),
+            interactive: false,
+            schedule: None,
             ..id(person)
         };
         let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
@@ -1751,12 +1787,64 @@ mod tests {
     }
 
     #[test]
+    fn follow_up_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
+        let t = open_table();
+        let token = t.insert_ask(ask_identity("echo", "s1", None), 5, Duration::from_secs(60)).unwrap();
+        let line = json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "look", "task": "t",
+                          "agent": "other", "chat": "c9", "ownerRequested": true, "requestedBy": "owner"});
+        let job = authorize(&t, line.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.identity.agent, "echo", "the agent is the token's");
+        let Some(AccessCall::FollowUp(followups::Call::Create(args))) = job.access else { panic!("not a create") };
+        assert!(!args.self_only && args.at == 1_900_000_000_000, "nothing of agent, chat or ownerRequested is read");
+        for method in ["followUps", "followUpCancel"] {
+            let l = json!({"token": token, "method": method, "id": "x"});
+            assert!(authorize(&t, l.to_string().as_bytes(), peer(5)).is_ok(), "{method}");
+        }
+        let bad = json!({"token": token, "method": "followUp", "at": "soon", "reason": "r", "task": "t"});
+        let shape = || match authorize(&t, bad.to_string().as_bytes(), peer(5)) {
+            Err(Response::Line(v)) => {
+                (v["ok"].clone(), v["reason"].as_str().map(str::to_owned), v["detail"].is_string())
+            }
+            other => panic!("not a refusal line: {other:?}"),
+        };
+        assert_eq!(shape(), (json!(false), Some("bad-input".into()), true));
+        // A CJK task of 2000 characters is 6000 bytes: the character cap decides, not the byte limit of the other methods.
+        let cjk = json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "字".repeat(2000)});
+        assert!(authorize(&t, cjk.to_string().as_bytes(), peer(5)).is_ok());
+        // A guest's token (an invited person's or a bot guest's), a room person's and a room-named owner token: refused.
+        let mut room_owner = ask_identity("echo", "s2", None);
+        room_owner.room = Some("grp1".into());
+        let room_owner = t.insert_ask(room_owner, 8, Duration::from_secs(60)).unwrap();
+        let g = RunGrant::issue(&t, id("sam")).unwrap();
+        g.bind_local(6);
+        let room =
+            RunGrant::issue(&t, RunIdentity { room: Some("grp1".into()), run_id: "rr".into(), ..id("room-grp1-9") })
+                .unwrap();
+        room.bind_local(7);
+        for (tok, pid, why) in [
+            (g.token.as_str(), 6, "not-owner"),
+            (room.token.as_str(), 7, "not-owner"),
+            (room_owner.as_str(), 8, "room"),
+        ] {
+            for method in ["followUp", "followUps", "followUpCancel"] {
+                let l = json!({"token": tok, "method": method, "at": 1_900_000_000_000_i64, "reason": "r", "task": "t", "id": "x"});
+                let Err(Response::Line(got)) = authorize(&t, l.to_string().as_bytes(), peer(pid)) else {
+                    panic!("{method} was not refused as a line")
+                };
+                assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some(why)), "{method}");
+            }
+        }
+    }
+
+    #[test]
     fn a_room_person_run_gets_no_other_owner_method() {
         let t = open_table();
         let who = RunIdentity {
             room: Some("grp1".into()),
             members: vec!["ann".into()],
             trigger: Some("e-1".into()),
+            interactive: false,
+            schedule: None,
             ..id("room-grp1-9")
         };
         let g = RunGrant::issue(&t, who).unwrap();
@@ -1859,6 +1947,7 @@ mod tests {
     }
 }
 
+mod followups;
 pub(crate) mod room;
 
 // Property tests (method in the file); a child of this module so they reach `with_ancestry`.

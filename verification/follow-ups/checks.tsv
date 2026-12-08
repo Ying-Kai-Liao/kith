@@ -1,0 +1,20 @@
+# variant	kind	property	expected
+# --- the design: every property holds ---
+fixed	INVARIANT	TypeOK	pass
+fixed	INVARIANT	OnlyOwnerCreates	pass
+fixed	INVARIANT	OwnerReqFromHost	pass
+fixed	INVARIANT	NoEngineForEnded	pass
+fixed	INVARIANT	PowersOnlyWhileMatch	pass
+fixed	INVARIANT	NoLiveJobUnderEndedRow	pass
+fixed	PROPERTY	SettlesSetting	pass
+fixed	PROPERTY	EndedJobGoes	pass
+# --- each guard is needed: take one away and its property breaks ---
+any-caller	INVARIANT	OnlyOwnerCreates	fail
+trust-claim	INVARIANT	OwnerReqFromHost	fail
+no-match	INVARIANT	PowersOnlyWhileMatch	fail
+end-first	INVARIANT	NoLiveJobUnderEndedRow	fail
+no-launch-check	INVARIANT	NoEngineForEnded	fail
+# the powers test alone (the row's own match) already keeps an edited job's run plain
+no-launch-check	INVARIANT	PowersOnlyWhileMatch	pass
+no-settle	PROPERTY	SettlesSetting	fail
+no-ended-sweep	PROPERTY	EndedJobGoes	fail

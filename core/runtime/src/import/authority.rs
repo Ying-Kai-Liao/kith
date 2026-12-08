@@ -73,6 +73,7 @@ const MEMBER_KEYS: &[&str] = &[
     "access_by",
     "access_since",
     "helper_since",
+    "own_accounts",
 ];
 const TOP_KEYS: &[&str] = &[
     "people",
@@ -89,7 +90,7 @@ const TOP_KEYS: &[&str] = &[
 /// Top-level tables left behind by design.
 const LEFT_TOP: &[&str] = &["once"];
 /// The keys of a profile that are not variables.
-const PROFILE_KEYS: &[&str] = &["person", "with", "browser"];
+const PROFILE_KEYS: &[&str] = &["person", "with", "browser", "by_person"];
 
 /// Where the service specs are, in `kith-auth`'s order: the kernel's `services/`, then this Mac's.
 pub(crate) struct Services(Vec<std::path::PathBuf>);
@@ -215,6 +216,7 @@ struct ProfileRow {
     person: Option<String>,
     lent: Option<String>,
     browser: Option<String>,
+    by_person: Option<i64>,
     vars: Vec<(String, String)>,
 }
 
@@ -278,6 +280,7 @@ fn parse_profiles(auth: &Value, services: &Services) -> Result<Vec<ProfileRow>> 
             person,
             lent,
             browser: text(&row, "browser", &what)?,
+            by_person: flag(&row, "by_person", &what)?,
             vars,
         });
     }
@@ -445,8 +448,8 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
             object(r, &what)?;
             conn.execute(
                 "INSERT INTO memberships (agent, person, preset, mode, trusted, deny, model, env, helpers, budget, \
-                 access, jobs, helper_once, access_by, access_since, helper_since) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 access, jobs, helper_once, access_by, access_since, helper_since, own_accounts) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     agent,
                     person,
@@ -464,6 +467,7 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
                     json(r, "access_by"),
                     json(r, "access_since"),
                     json(r, "helper_since"),
+                    flag(r, "own_accounts", &what)?,
                 ],
             )?;
         }
@@ -533,8 +537,8 @@ pub(super) fn insert_all(conn: &Connection, auth: &Value, services: &Services) -
     }
     for p in parse_profiles(auth, services)? {
         conn.execute(
-            "INSERT INTO secret_profiles (profile, person, lent, browser) VALUES (?1, ?2, ?3, ?4)",
-            params![p.name, p.person, p.lent, p.browser],
+            "INSERT INTO secret_profiles (profile, person, lent, browser, by_person) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![p.name, p.person, p.lent, p.browser, p.by_person],
         )?;
         for (var, source) in p.vars {
             conn.execute(

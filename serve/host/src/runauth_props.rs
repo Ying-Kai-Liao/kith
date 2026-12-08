@@ -74,6 +74,8 @@ fn build(specs: &[(usize, usize, usize)], bind: bool) -> (Arc<TokenTable>, Vec<L
                 reply: None,
                 members: Vec::new(),
                 trigger: None,
+                interactive: false,
+                schedule: None,
             };
             let grant = RunGrant::issue(&table, identity.clone()).unwrap();
             let pid = BASE + u32::try_from(i).unwrap() * SPACING;

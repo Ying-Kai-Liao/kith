@@ -211,6 +211,28 @@ pub struct Output {
     pub warnings: Vec<String>,
 }
 
+/// The run's own outbox: `KITH_RUN_OUTBOX` when it is an existing folder directly in `<machine>/outbox` (real paths
+/// compared) and not a dot folder; else empty. Never `<machine>/outbox` itself or anything outside it.
+fn run_outbox_dir(p: &Paths, machine: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
+    let Some(ob) = env("KITH_RUN_OUTBOX").filter(|o| is_dir(o)) else {
+        return String::new();
+    };
+    if !is_dir(&format!("{machine}/outbox")) {
+        return String::new();
+    }
+    let ob = realpath(Path::new(&ob));
+    let outbox = realpath(&p.machine.join("outbox"));
+    if ob.parent() == Some(outbox.as_path())
+        && !ob
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+    {
+        s(&ob)
+    } else {
+        String::new()
+    }
+}
+
 // ---- the folders of a run
 
 /// Where the run's own folders are.
@@ -635,21 +657,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
         ]
     };
     // The run's outbox: anyone but the owner writes that one folder of <machine>/outbox and nothing else in it.
-    let mut run_outbox = String::new();
-    if !owner
-        && let Some(ob) = env("KITH_RUN_OUTBOX").filter(|o| is_dir(o))
-        && is_dir(&format!("{machine}/outbox"))
-    {
-        let ob = realpath(Path::new(&ob));
-        let outbox = realpath(&p.machine.join("outbox"));
-        if ob.parent() == Some(outbox.as_path())
-            && !ob
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
-            run_outbox = s(&ob);
-        }
-    }
+    let run_outbox = if owner {
+        String::new()
+    } else {
+        run_outbox_dir(p, &machine, &env)
+    };
     if !run_outbox.is_empty() {
         writable.push(run_outbox.clone());
     }
@@ -798,6 +810,11 @@ pub fn build(i: &Input<'_>) -> R<Output> {
                 cwd: &cwd,
             });
             dirs = b.dirs;
+            // The run's own outbox is the one thing of `<machine>` it writes (kith-send leaves its message there).
+            let ob = run_outbox_dir(p, &machine, &env);
+            if !ob.is_empty() && !dirs.contains(&ob) {
+                dirs.push(ob);
+            }
             if let Some(c) = b.cwd {
                 warnings.push(format!(
                     "kith: working directory {cwd} is outside {}'s own folders; working in {c}",

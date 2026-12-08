@@ -345,6 +345,8 @@ fn room_run(room: &str, trigger: Option<&Entry>) -> crate::runauth::RunIdentity 
         reply: None,
         members: vec!["sam".into()],
         trigger: trigger.map(|e| e.id.clone()),
+        interactive: false,
+        schedule: None,
     }
 }
 

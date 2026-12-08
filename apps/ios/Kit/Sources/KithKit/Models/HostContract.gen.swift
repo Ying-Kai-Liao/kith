@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "56f1dfa71b01431b94ec2d4ab603476e439cbc305384ec2c3fb2194dd150acb6"
+    public static let sha256 = "99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d"
 }
 
 extension HostContract {
@@ -149,6 +149,33 @@ extension HostContract {
         /// A value this version doesn't know is `.normal`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .normal
+        }
+    }
+
+    /// Why the run gate holds new agent runs: every slot is taken, or memory is short.
+    public enum HostGateBlock: String, Codable, Hashable, Sendable {
+        case slots
+        case memory
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    /// How strained this computer is, for one quiet status: ok, busy (load, memory pressure or a held gate) or lowDisk (a volume with Kith on it is nearly full; wins over busy). A word this version doesn't know is its own state.
+    public enum HostState: String, Codable, Hashable, Sendable {
+        case ok
+        case busy
+        case lowDisk
+        /// A value this version doesn't know.
+        case unknown
+
+        /// A value this version doesn't know is `.unknown`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
         }
     }
 
@@ -1251,33 +1278,62 @@ extension HostContract {
         }
     }
 
-    /// One mounted volume of this computer.
+    /// One mounted volume of this computer. kith lists what of Kith lives on it: "machine" (this computer's own state folder) and "agents" (the agents folder); absent where nothing is read or nothing of Kith is there.
     public struct HostDisk: Codable, Hashable, Sendable {
         public var mount: String
         public var name: String
         public var totalBytes: Int64
         public var freeBytes: Int64
+        public var kith: [String]?
 
-        public init(mount: String, name: String, totalBytes: Int64, freeBytes: Int64) {
+        public init(mount: String, name: String, totalBytes: Int64, freeBytes: Int64, kith: [String]? = nil) {
             self.mount = mount
             self.name = name
             self.totalBytes = totalBytes
             self.freeBytes = freeBytes
+            self.kith = kith
         }
     }
 
-    /// This computer's load now: cpu is {percent: number, cores: int} (json: the contract has no number type), null where unread.
+    /// The run gate that admits agent runs, as the host reads it: running and waiting runs, why it holds (null when it does not), its slot limit, and its own memory reading (freePercent a whole percent, swapUsedGb in GB: json, the contract has no number type; each null where unread).
+    public struct HostGate: Codable, Hashable, Sendable {
+        public var running: Int64
+        public var waiting: Int64
+        public var blocked: HostGateBlock?
+        public var maxRunning: Int64
+        public var freePercent: Int64?
+        public var swapUsedGb: JSONValue?
+
+        public init(running: Int64, waiting: Int64, blocked: HostGateBlock? = nil, maxRunning: Int64, freePercent: Int64? = nil, swapUsedGb: JSONValue? = nil) {
+            self.running = running
+            self.waiting = waiting
+            self.blocked = blocked
+            self.maxRunning = maxRunning
+            self.freePercent = freePercent
+            self.swapUsedGb = swapUsedGb
+        }
+    }
+
+    /// This computer's load now: cpu is {percent: number, cores: int, load1: number} (json: the contract has no number type; load1 is the 1-minute load average, absent where unread), null where unread. gate, claudeProcesses, state and holding are absent from an older host; treat a missing state as unknown. claudeProcesses counts running processes named claude. holding is true while the gate is blocked with runs waiting.
     public struct HostHealth: Codable, Hashable, Sendable {
         public var at: Int64
         public var cpu: JSONValue?
         public var memory: HostMemory
         public var disks: [HostDisk]
+        public var gate: HostGate?
+        public var claudeProcesses: Int64?
+        public var state: HostState?
+        public var holding: Bool?
 
-        public init(at: Int64, cpu: JSONValue? = nil, memory: HostMemory, disks: [HostDisk]) {
+        public init(at: Int64, cpu: JSONValue? = nil, memory: HostMemory, disks: [HostDisk], gate: HostGate? = nil, claudeProcesses: Int64? = nil, state: HostState? = nil, holding: Bool? = nil) {
             self.at = at
             self.cpu = cpu
             self.memory = memory
             self.disks = disks
+            self.gate = gate
+            self.claudeProcesses = claudeProcesses
+            self.state = state
+            self.holding = holding
         }
     }
 
@@ -3658,6 +3714,7 @@ extension HostContract {
         case "RoomPeople": _ = try d.decode(RoomPeople.self, from: data)
         case "HostMemory": _ = try d.decode(HostMemory.self, from: data)
         case "HostDisk": _ = try d.decode(HostDisk.self, from: data)
+        case "HostGate": _ = try d.decode(HostGate.self, from: data)
         case "HostHealth": _ = try d.decode(HostHealth.self, from: data)
         case "AgentRule": _ = try d.decode(AgentRule.self, from: data)
         case "AgentRules": _ = try d.decode(AgentRules.self, from: data)

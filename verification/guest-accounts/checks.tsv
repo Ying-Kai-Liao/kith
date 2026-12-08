@@ -1,0 +1,28 @@
+# cfg	expected	(what it shows; the properties are in the cfg)
+# the design: every property holds (design-ren2 is the slow row: 7.25M states, about 12 minutes)
+design	pass
+design1	pass
+design-ren1	pass
+design-ren2	pass
+# (design-ren2x2, two guests and two renames, was not run by the architect and is not listed)
+# the host per-call check alone stops a guest run started on the owner's account (NoFallback off)
+fallback-hostfence	pass
+# a launch keyed by an old id finds no row and fails closed (LookupCanon off)
+lookup-raw	pass
+# broken variants, each must fail the property it names
+brk-nofence	fail
+brk-split	fail
+brk-fallback-keystdio	fail
+brk-nopercall	fail
+brk-keeptokens	fail
+brk-rename-split	fail
+brk-rename-split-g5	fail
+brk-late-finish	fail
+brk-late-grant	fail
+brk-late-grant-g5	fail
+brk-reuse	fail
+brk-reuse-g1	fail
+brk-owner-cut	fail
+# AccountGrants.tla (connectors design): with ownOnly a guest's x@p never starts a server (about 8.5 minutes each)
+ownonly_key_run	pass
+ownonly_pbc_TTTT	pass

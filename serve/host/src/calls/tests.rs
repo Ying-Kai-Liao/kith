@@ -408,7 +408,7 @@ fn rung_for(id: &str) -> Vec<(String, bool)> {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_ringing_call_is_pushed_to_its_persons_devices_only_and_not_while_the_phone_is_open() {
+async fn a_ringing_call_is_pushed_to_its_persons_devices_only_and_even_while_the_phone_is_open() {
     let r = Rig::new().await;
     let mine = r.owner_bot("house");
     let (_, theirs) = sam(&r).await;
@@ -423,12 +423,14 @@ async fn a_ringing_call_is_pushed_to_its_persons_devices_only_and_not_while_the_
     let kept = r.hub.store.push_tickets().into_iter().find(|t| t.device_key == "owner-phone").unwrap();
     assert_eq!(kept.voip_ticket.as_deref(), Some("owner-voip"));
 
-    // The phone app is open: nothing goes out.
+    // The phone app is open: the push still goes out (the app de-duplicates; a suspended phone may count as open).
     r.hub.phone_joined(None);
     let open = ring_for(&r, &mine, "app open");
     r.hub.phone_left(None);
     let open_id = open["id"].as_str().unwrap().to_owned();
-    assert_eq!(rung_for(&open_id), Vec::<(String, bool)>::new());
+    let mut open_got = rung_for(&open_id);
+    open_got.sort();
+    assert_eq!(open_got, [("owner-ipad".to_owned(), false), ("owner-phone".to_owned(), true)]);
     decline_now(&r, &open_id);
 
     r.hub.calls.inner.locked().rung.clear();
@@ -471,9 +473,24 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     assert_eq!(rung_for(&id), [("owner-phone".to_owned(), true)]);
     decline_now(&r, &id);
 
-    // ...and Sam's own open app does hold Sam's call.
+    // ...and Sam's own open app no longer holds Sam's call.
     r.hub.calls.inner.locked().rung.clear();
     let held = ring_for(&r, &theirs, "app open")["id"].as_str().unwrap().to_owned();
-    assert_eq!(rung_for(&held), Vec::<(String, bool)>::new());
+    assert_eq!(rung_for(&held), [("sam-phone".to_owned(), false)]);
     r.hub.phone_left(Some("sam"));
+}
+
+/// The follow-up gate holds only what it names: a call with no run token is not held, and the 10 minute gap still applies.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_follow_up_gate_leaves_the_call_limits_alone() {
+    let r = Rig::new().await;
+    let bot = r.owner_bot("house");
+    assert!(held(&r.hub, None).is_none());
+    assert!(held(&r.hub, Some("no-such-token")).is_none());
+    let first = ring_for(&r, &bot, "first");
+    assert_eq!(first["status"], "ringing");
+    // Answered, so the person is free: what stops the next ring is the gap, not a call in progress.
+    rpc(&r, &Caller::Local, "callDecline", json!({"id": first["id"]})).await.unwrap();
+    assert_eq!(ring_for(&r, &bot, "second")["status"], "rate-limited");
 }

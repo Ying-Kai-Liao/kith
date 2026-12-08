@@ -106,6 +106,14 @@ check "commit with nothing to commit: changed false, exit 0" "[ \"\$(jv '(d[\"ok
 printf 'edit\n' >> "$A/agent.md"
 OUT=$("$KITH" commit echo -m "my edit" --json)
 check "commit dirty tree: changed true, committed with the message" "[ \"\$(jv 'd[\"agents\"][0][\"changed\"]')\" = True ] && git -C '$A' log -1 --format=%s | grep -q 'my edit'"
+# an agent installed from someone (origin is their server, not Kai's GitHub account) is never marked as his own by update or
+# push: sync would fast-forward their code into the role unreviewed
+mkagent theirs
+OUT=$("$KITH" update theirs --json)
+OUT=$("$KITH" push theirs --json); rc=$?
+check "update and push leave a non-GitHub origin unmarked, and push refuses it as not this install's own" "[ -z \"\$(git -C '$KITH_HOME/agents/theirs/role' config --get kith.sync)\" ] && [ $rc != 0 ] && [ \"\$(jv 'd[\"ok\"]')\" = False ] && jv 'd[\"error\"]' | grep -q \"isn't marked as this install's own\""
+# Kai marks an origin that isn't on his GitHub account himself
+git -C "$A" config kith.sync origin
 OUT=$("$KITH" push echo --json); rc=$?
 check "push --json: pushed true to origin" "[ $rc = 0 ] && [ \"\$(jv '(d[\"ok\"], d[\"agents\"][0][\"pushed\"], d[\"agents\"][0][\"remote\"])')\" = \"(True, True, 'origin')\" ] && [ \"\$(git -C '$T/up-echo.git' rev-parse main)\" = \"\$(git -C '$A' rev-parse HEAD)\" ]"
 # someone else pushes to upstream; update pulls it

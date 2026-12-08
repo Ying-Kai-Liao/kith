@@ -269,7 +269,7 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": youScreen = "you"
-                case "computers", "computers-bottom", "account", "account-devices": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
@@ -288,7 +288,7 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "keys-list": youScreen = "you-keys"
+                case "keys-list", "keys-empty", "keys-error": youScreen = "you-keys"
                 case "keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
@@ -459,6 +459,9 @@ final class AppStore {
         let storage = SharedStore.Context(accountID: userID)
         guard storage.id != contextID else { return }
         accounts.retire()
+        // One account's You numbers must never show under another's.
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
         SharedStore.activeAccountID = userID
@@ -490,6 +493,7 @@ final class AppStore {
         switchAccount(to: account.userID)
         SharedStore.Context(accountID: userID).erase()
         PersonChatFile.erase(contextID: SharedStore.Context(accountID: userID).id)
+        ChatDonation.forgetAll()
     }
 
     /// Settings → Start over: signs out of every account and forgets every computer, key and cache
@@ -498,8 +502,11 @@ final class AppStore {
         let userIDs = account.accounts.map(\.id)
         await account.signOutAll()
         accounts.retire()
+        YouSummary.forgetAll()
+        SpendSection.forgetAll()
         PushRegistrar.shared.deactivate()
         LiveActivities.shared.endAll()
+        ChatDonation.forgetAll()
         for id in userIDs {
             SharedStore.Context(accountID: id).erase()
             PersonChatFile.erase(contextID: SharedStore.Context(accountID: id).id)

@@ -806,8 +806,22 @@ async fn an_hq_agent_shares_an_image_with_the_tool_it_is_given() {
     std::fs::write(s.home.join("pic.png"), b"\x89PNG\r\n\x1a\nnot really").unwrap();
     s.host.reply(&id, "send me the picture").await;
 
-    let results: Value =
-        serde_json::from_str(&std::fs::read_to_string(s.home.join("file-results.json")).unwrap()).unwrap();
+    // The agent writes this before it answers, but the answer is all `reply` waits for: poll for the file instead of
+    // reading it once (it was not there yet on a loaded runner).
+    let path = s.home.join("file-results.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let text = loop {
+        match std::fs::read_to_string(&path) {
+            // A write in progress reads as empty or cut off: parsed below only once it is whole.
+            Ok(text) if serde_json::from_str::<Value>(&text).is_ok() => break text,
+            _ if Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(50)).await,
+            _ => {
+                let history = s.host.call("history", json!({"botId": id})).await;
+                panic!("the agent never wrote {}; chat {history}", path.display());
+            }
+        }
+    };
+    let results: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         results["tools"],
         json!(["send_file", "call_person", "request_secret"]),

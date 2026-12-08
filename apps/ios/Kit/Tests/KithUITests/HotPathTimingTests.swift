@@ -69,33 +69,39 @@ func slowdown() -> Double {
     return max(1, best / idleMs)
 }
 
-/// One sample of `body`, in milliseconds.
+/// CPU time this thread has used so far, in milliseconds. Unlike the wall clock it does not count the time a loaded
+/// runner takes the thread off its core, which is most of the noise in a timing on a shared simulator.
+func threadCPUMs() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
+
+/// One sample of `body`, in CPU milliseconds.
 func sampleMs(_ body: () -> Void) -> Double {
-    let t = ContinuousClock().measure(body)
-    return Double(t.components.attoseconds) / 1e15 + Double(t.components.seconds) * 1e3
+    let start = threadCPUMs()
+    body()
+    return threadCPUMs() - start
 }
 
 /// Cost per entry of building `long` over building `short`, from one run. The two sides are sampled in interleaved
-/// rounds, the short side as several builds per sample so a sample lasts tens of milliseconds, and each side keeps its
-/// best round. A slow window on the runner hits both sides close together, and the min drops the rounds it hit.
-/// Linear gives about 1; a quadratic build gives about `long.count / short.count` (16.7 for 5000 over 300).
-func perEntryGrowth(short: [Entry], long: [Entry], rounds: Int = 5, shortBuilds: Int = 4) -> Double {
+/// rounds in CPU time, the short side as enough builds per sample to last about as long as one long build (a 6 ms
+/// sample was where the noise came from), and each side keeps its best round. Linear gives about 1; a quadratic
+/// build gives about `long.count / short.count` (26.7 for 8000 over 300).
+func perEntryGrowth(short: [Entry], long: [Entry], rounds: Int = 7, shortBuilds: Int = 24) -> Double {
     var bestShort = Double.infinity, bestLong = Double.infinity
     for _ in 0..<rounds {
         let s = sampleMs { for _ in 0..<shortBuilds { _ = ChatItem.build(short, groupingExchanges: true) } }
         bestShort = min(bestShort, s / Double(shortBuilds))
         bestLong = min(bestLong, sampleMs { _ = ChatItem.build(long, groupingExchanges: true) })
     }
-    logTiming("ChatItem.build \(short.count) entries (interleaved best per build)", bestShort)
-    logTiming("ChatItem.build \(long.count) entries (interleaved best)", bestLong)
+    logTiming("ChatItem.build \(short.count) entries (interleaved best per build, cpu)", bestShort)
+    logTiming("ChatItem.build \(long.count) entries (interleaved best, cpu)", bestLong)
     return (bestLong / Double(long.count)) / (bestShort / Double(short.count))
 }
 
-/// Growth, not speed. Threshold 4: linear is about 1 (4x of headroom), a quadratic build is about 16.7 (4.2x above
-/// the threshold), so it fails for a quadratic build and passes for linear on any runner speed.
+/// Growth, not speed. Threshold 8: linear is about 1 (8x of headroom, CI's noisiest wall-clock runs read 4.8 to 7.2),
+/// a quadratic build is about 26.7 (3x above the threshold), so it fails for a quadratic build and passes for linear
+/// on any runner speed.
 @Test func buildingTheRowsOfALongChatIsFast() {
-    let growth = perEntryGrowth(short: longChat(300), long: longChat(5000))
-    #expect(growth < 4)
+    let growth = perEntryGrowth(short: longChat(300), long: longChat(8000))
+    #expect(growth < 8)
 }
 
 // MARK: list and formatters

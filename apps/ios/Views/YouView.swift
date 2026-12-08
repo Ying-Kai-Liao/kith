@@ -22,7 +22,6 @@ struct YouView: View {
     @State private var confirmSignOut = false
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
-    @State private var glance = YouSummary()
     @State private var keys: KeysStore?
     /// The computer `keys` was built for: another owned computer gets its own store.
     @State private var keysComputer: ComputerID?
@@ -46,6 +45,10 @@ struct YouView: View {
     /// The computer the owner-only parts read: one this account owns, never `app.currentStore` (a member computer for an
     /// invitee who also owns a Mac, where usage and keys are owner-only).
     private var ownedStore: BotStore? { youOwnedStore(app: app, accounts: accounts) }
+
+    /// Kept per computer outside this page (rebuilt on every open), so coming back shows the last numbers at once and
+    /// another computer's numbers never show under this one.
+    private var glance: YouSummary { YouSummary.cached(for: inviteeOnly ? "shared" : ownedStore?.computer.id ?? "none") }
 
     /// The stores of the computers other people shared agents on.
     private var memberStores: [BotStore] {
@@ -152,14 +155,17 @@ struct YouView: View {
                 .disabled(account.isBusy)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            IconButton("Close", systemImage: "xmark") { dismissModal() }
-                .keyboardShortcut(.cancelAction)
-                .padding(8)
-        }
-        .overlay(alignment: .topLeading) {
-            // The share entry point the people-share work fills; it takes no room until it has something to show.
-            AccountShareSlot().padding(8)
+        // A bar of its own, so scrolled rows end under it instead of drawing beneath the share and close buttons.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(alignment: .top) {
+                // The share entry point the people-share work fills; it takes no room until it has something to show.
+                AccountShareSlot()
+                Spacer(minLength: 0)
+                IconButton("Close", systemImage: "xmark") { dismissModal() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(8)
+            .background(Palette.background)
         }
         .hidesSystemNavigationBar()
         .task(id: loadKey) { await load() }
@@ -170,7 +176,10 @@ struct YouView: View {
         .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
-                KeysAndAccountsView(keys: keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store), hostName: store.hostName)
+                // The one store `load()` made; a store built here would restart its load on every render.
+                if let keys, keysComputer == store.computer.id {
+                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
+                }
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -214,7 +223,7 @@ struct YouView: View {
             .accessibilityHint("Computers, phones and account")
             if !account.isSignedIn {
                 // The same buttons as the Account page.
-                if account.isConfigured { SignInButtons().padding(.top, 16) } else { PageEmptyLine("QR pairing only in this build") }
+                if account.isConfigured { SignInButtons().padding(.top, 16) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -223,7 +232,12 @@ struct YouView: View {
 
     /// "Signed in with Apple · 3 devices"; one device says no count.
     private var signedInLine: String {
-        guard account.isSignedIn else { return "Not signed in" }
+        guard account.isSignedIn else {
+            // A build without accounts can't sign in, so the line counts the Macs instead.
+            guard !account.isConfigured else { return "Not signed in" }
+            let macs = computerCounts.macs
+            return macs == 0 ? "No Macs yet" : "\(macs) \(macs == 1 ? "Mac" : "Macs")"
+        }
         var line = account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
         #if DEBUG
         if DemoScreens.active { line = "Signed in with Apple" }
@@ -346,19 +360,33 @@ struct YouView: View {
 
     private func load() async {
         #if DEBUG
-        if DemoScreens.active { await glance.demo(); deviceCount = 3; return }
+        if DemoScreens.active {
+            deviceCount = 3
+            if let store = ownedStore { prepareKeys(for: store) }
+            await glance.demo()
+            await keys?.load()
+            return
+        }
         #endif
         if inviteeOnly {
             await glance.loadShared(stores: memberStores)
             return
         }
         guard let store = ownedStore else { return }
-        let keys = keysComputer == store.computer.id ? keys ?? KeysStore(store: store) : KeysStore(store: store)
-        self.keys = keys
-        keysComputer = store.computer.id
+        let keys = prepareKeys(for: store)
         async let loadedKeys: Void = keys.load()
         await glance.loadOwned(store: store)
         await loadedKeys
+    }
+
+    /// The Keys store for this computer, kept across renders and rebuilt only when another computer is picked.
+    @discardableResult
+    private func prepareKeys(for store: BotStore) -> KeysStore {
+        if keysComputer == store.computer.id, let keys { return keys }
+        let made = KeysStore(store: store)
+        keys = made
+        keysComputer = store.computer.id
+        return made
     }
 
     private func loadWidgets() async {
@@ -446,68 +474,6 @@ private struct YouPicture: View {
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.5))
     }
-}
-
-/// What the glance cards and the section rows say, read from the owner's computer (or the sharers').
-@MainActor @Observable
-final class YouSummary {
-    var people: PeopleStore?
-    var spend: Double?
-    var spendFailed = false
-    var routines: (count: Int, agents: Int)?
-    /// An invited person's own use this month, per agent, from every computer that shares agents with them.
-    var shared: [HostContract.MyUsageAgent]?
-    var sharedFailed = false
-
-    var routinesLine: String {
-        guard let routines else { return "Scheduled work for your agents" }
-        if routines.count == 0 { return "None yet" }
-        return "\(routines.count) on \(routines.agents) agent\(routines.agents == 1 ? "" : "s")"
-    }
-
-    func loadOwned(store: BotStore) async {
-        // A failed read must not leave the last computer's counts on screen.
-        spend = nil
-        spendFailed = false
-        routines = nil
-        let people = PeopleStore(store: store)
-        self.people = people
-        async let loadedPeople: Void = people.load()
-        async let plugins: Void = store.refreshPlugins()
-        if let client = store.client {
-            if let listing = try? await client.kithSchedules(refresh: false) {
-                routines = (listing.schedules.count, Set(listing.schedules.map { $0.botId ?? $0.agent ?? $0.id }).count)
-            }
-            do { spend = try await client.usageReport(.month).total } catch { spendFailed = true }
-        } else {
-            spendFailed = true
-        }
-        await loadedPeople
-        await plugins
-    }
-
-    func loadShared(stores: [BotStore]) async {
-        var all: [HostContract.MyUsageAgent] = []
-        var failed = false
-        for store in stores {
-            guard let client = store.client else { failed = true; continue }
-            do { all += try await client.myUsage().agents } catch { failed = true }
-        }
-        // A sharer's Mac that did not answer leaves a sum that is not theirs to show: none of it is.
-        sharedFailed = failed
-        shared = failed ? nil : all
-    }
-
-    #if DEBUG
-    func demo() async {
-        let demoPeople = PeopleStore.demo()
-        people = demoPeople
-        await demoPeople.load()
-        spend = 42
-        routines = (12, 5)
-        shared = [.init(agent: "designer", name: "Designer", spentCents: 400, limitCents: 1000), .init(agent: "coder", name: "Coder", spentCents: 200, limitCents: 1000)]
-    }
-    #endif
 }
 
 /// The top of an owner's You: who they share with and this month's spend, two glance cards. People and spend are the

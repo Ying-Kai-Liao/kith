@@ -26,6 +26,8 @@ mod card;
 mod cards;
 mod gaps;
 mod guest;
+#[cfg(unix)]
+mod own_accounts;
 mod packages;
 mod requests;
 mod revoke;
