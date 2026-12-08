@@ -12,7 +12,7 @@
 #   kernel/tests/kith-sched-run-turn-check
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sched-run-turn.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-sched-run-turn.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 PIDS=()
 trap 'for p in "${PIDS[@]:-}"; do [[ -n $p ]] && kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 export PYTHONPYCACHEPREFIX=$T/pycache PYTHONDONTWRITEBYTECODE=1

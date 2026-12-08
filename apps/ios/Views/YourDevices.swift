@@ -27,6 +27,8 @@ struct YourDevicesSection: View {
     var title = "Macs"
     /// You shows only the Macs; the Computers page also lists the phones and browsers.
     var showsPhones = true
+    /// The Computers page opens Add a Mac from the "+" in its bar: it passes the flag, and the section drops its own row.
+    var addTrigger: Binding<Bool>?
     @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismissModal) private var dismissModal
@@ -68,8 +70,10 @@ struct YourDevicesSection: View {
                             }
                         }
                     }
-                    PageRow(title: "Add a computer", subtitle: "Scan or paste its link", open: { pairing = true }) {
-                        TileIcon(systemName: "plus")
+                    if addTrigger == nil {
+                        PageRow(title: "Add a computer", subtitle: "Scan or paste its link", open: { pairing = true }) {
+                            TileIcon(systemName: "plus")
+                        }
                     }
                 }
             }
@@ -88,10 +92,22 @@ struct YourDevicesSection: View {
         .onChange(of: macCount, initial: true) { _, _ in counts = ComputerCounts(macs: macCount, phones: signedIn ? devices.count : 0) }
         .onChange(of: devices.count) { _, n in counts = ComputerCounts(macs: macCount, phones: signedIn ? n : 0) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
+        #if DEBUG
+        // The one-Mac demos open that Mac's page: the online Mac, the offline one (the Air) or the one that turned the phone away.
+        .task {
+            let order = accounts.computers.map(\.id)
+            switch DemoScreens.name {
+            case "computer-one", "computer-one-bottom", "computer-busy": computerPage = order.first
+            case "computer-offline": computerPage = order.dropFirst().first
+            case "computer-denied": computerPage = order.dropFirst(2).first
+            default: break
+            }
+        }
+        #endif
         .navigationDestination(item: $voicePage) { id in
             if let store = accounts.store(for: id) { VoiceChatSettingsView(pushed: true).environment(store) }
         }
-        .kithSheet(isPresented: $pairing) { PairingView(inModal: true) }
+        .kithSheet(isPresented: addTrigger ?? $pairing) { AddMacSheet() }
         .kithSheet(item: $newChat) { target in NewChatSheet(store: target.store).environment(accounts) }
         .kithSheet(item: $access) { target in
             AccessRequestView(computer: target.computer, pending: accounts.pendingAccess[target.id] != nil)
@@ -187,7 +203,6 @@ struct YourDevicesSection: View {
         } else {
             items.append(MenuItem("Colour", icon: "paintpalette") { coloring = id })
             if store.connection == .online {
-                items.append(MenuItem("Extensions", icon: "square.grid.2x2") { closeSheets { app.marketplace = id } })
                 items.append(MenuItem("Voice chat", icon: "waveform") { voicePage = id })
                 if store.screen != nil { items.append(MenuItem("Show screen", icon: "display") { closeSheets { store.screenRequest = ScreenRequest() } }) }
             }
@@ -254,19 +269,30 @@ struct YourDevicesSection: View {
 /// One computer's page, pushed from a device row or from a problem card's Details.
 struct ComputerPageDestination: View {
     let id: ComputerID
-    @Environment(AppStore.self) private var app
     @Environment(AccountStore.self) private var accounts
+    @Environment(\.dismiss) private var pop
     @Environment(\.dismissModal) private var dismissModal
 
     var body: some View {
         if let store = accounts.store(for: id) {
-            let cloud = accounts.cloudComputers.first { $0.computerId == id }
-            ComputerPage(store: store, revokeTarget: cloud.flatMap { $0.access == .granted ? $0 : nil },
-                         openScreen: { closeSheets { store.screenRequest = ScreenRequest() } },
-                         openMarketplace: { closeSheets { app.marketplace = store.computer.id } })
+            ComputerPage(store: store, revokeTarget: revokeTarget(store),
+                         openScreen: { closeSheets { store.screenRequest = ScreenRequest() } })
+        } else {
+            // Revoked or removed from here: nothing is left to show, so the page steps back.
+            Color.clear.onAppear { pop() }
         }
     }
 
+    /// The account's record of this Mac when this iPhone's access to it can be revoked.
+    private func revokeTarget(_ store: BotStore) -> CloudComputer? {
+        #if DEBUG
+        // The demo account has no cloud list: the one-Mac shots still show the Revoke button.
+        if DemoScreens.isComputerPage { return CloudComputer(computerId: id, name: store.hostName, signKey: "", access: .granted) }
+        #endif
+        return accounts.cloudComputers.first { $0.computerId == id && $0.access == .granted }
+    }
+
+    /// The screen viewer is presented from the app's root, so the sheet this page sits in slides away first.
     private func closeSheets(then open: @escaping @MainActor () -> Void) {
         dismissModal()
         Task {
@@ -275,7 +301,6 @@ struct ComputerPageDestination: View {
         }
     }
 }
-
 
 /// A Mac this iPhone can use, as a page-kit row: name, state on the second line (a problem in the warning colour).
 /// Tap opens `open` (the Mac's page); long-press shows `menu`. Reusable wherever a Mac is listed.
@@ -288,7 +313,7 @@ struct ComputerRow: View {
     @Environment(AccountStore.self) private var accounts
 
     var body: some View {
-        PageRow(title: store.hostName, subtitle: subtitle, trailing: open == nil ? .none : .chevron, warning: isWarning, open: open) {
+        PageRow(title: store.hostName, subtitle: subtitle, trailing: open == nil ? .none : .chevron, warning: isWarning, dot: dot, open: open) {
             TileIcon(systemName: "display")
         }
         .contextActions { menu?() ?? [] }
@@ -314,6 +339,17 @@ struct ComputerRow: View {
             return true
         }
         return health?.warning == true
+    }
+
+    /// Green when it answers, amber when it needs a look (out of reach, turned the phone away, busy with held runs or low on space),
+    /// grey when it is off or still connecting.
+    private var dot: PageStatusDot {
+        if let kind = connectionKind {
+            if case .offline = kind { return .off }
+            return .attention
+        }
+        if store.connection == .online { return health?.warning == true ? .attention : .ok }
+        return .off
     }
 
     /// "Online · 6 agents", or why the Mac is out of reach; a member says so, and a hidden Mac says it too.

@@ -75,3 +75,4 @@ src/detached/core_ask_launch_tests.rs	detached::core_ask_launch_tests::
 src/market/mirror.rs	market::mirror::tests::
 src/market/migrate_tests.rs	market::migrate::tests::
 src/api/migrate_core_tests.rs	api::migrate_core_tests::
+src/api/my_accounts_tests.rs	api::my_accounts_tests::

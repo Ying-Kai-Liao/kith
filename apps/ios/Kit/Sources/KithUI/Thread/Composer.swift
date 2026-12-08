@@ -261,7 +261,7 @@ struct Composer: View {
     /// The @tag over the field: who the message goes to when it @'s no one.
     private func memberTagChip(_ tag: GroupAgent) -> some View {
         HStack(spacing: 5) {
-            PersonChatAgentFace(agent: tag.id, name: tag.name, size: 16)
+            PersonChatAgentFace(agent: tag.id, name: tag.name, size: 16, color: model.bots[tag.id]?.avatarColor ?? "")
             Text("@\(tag.name)").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.ink)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)

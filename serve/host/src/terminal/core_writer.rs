@@ -17,7 +17,7 @@
 //! (`WriterLock4` "holder holds warm locks itself"). The stub outlives the host, so the lock does too, and the next host start
 //! ([`CoreWriter::adopt`]) ends what the old one left.
 //!
-//! Rules this keeps (Claims4, `.claude/skills/writer-lock`):
+//! Rules this keeps (`verification/writer-lock/Claims4.tla`):
 //! - **A refused turn is not leaked.** A revoked, exhausted or failed claim is cancelled by the caller (`c4-fencecancel`,
 //!   `c4-epochcancel`); `held`, `waiting` and `busy` park or stay queued, unlike Shadow mode.
 //! - **Never `take` after `release` for the same claim**, and never release a lock whose redeem is unknown: a redeem whose reply

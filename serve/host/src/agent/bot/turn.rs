@@ -28,6 +28,11 @@ impl Actor {
     /// The prompt for `text`: what the agent should hear first (its recall, a project change) and after.
     async fn compose(&mut self, text: &str) -> Result<String> {
         let recalled = self.first_message_recall(text).await;
+        let lane = self.lane.clone();
+        let recalled = match (self.team_turn(&lane), recalled) {
+            (Some(t), Some(r)) => Some(format!("{t}\n\n{r}")),
+            (t, r) => t.or(r),
+        };
         let moved = self.project_context().await;
         let recalled = match (moved, recalled) {
             (Some(m), Some(r)) => Some(format!("{m}\n\n{r}")),
@@ -422,6 +427,7 @@ impl Actor {
 
     /// The turn is over, however it ended: its topic must not stamp a later turn's lines.
     pub(super) fn end_turn_topic(&mut self) {
+        self.end_team_turn();
         self.next_topic = None;
         if let Some(lane) = self.topic_lane.take() {
             self.hub.set_turn_topic(&lane, None, false);

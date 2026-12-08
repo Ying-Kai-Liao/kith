@@ -41,7 +41,7 @@ impl Session<'_> {
 
     /// Whether a service is a connector: an MCP server (the host's mirror writes these with `"kind": "mcp"` and a `connector`
     /// block). A service with no file counts as one too: a non-owner run can't tell it from a connector, so it fails closed.
-    fn connector(&self, svc: &str, agent: &str) -> R<bool> {
+    pub(super) fn connector(&self, svc: &str, agent: &str) -> R<bool> {
         let Some(f) = self.service_file(svc, Some(agent)) else {
             return Ok(true);
         };
@@ -88,7 +88,14 @@ impl Session<'_> {
         let mut found = if person.is_empty() {
             None
         } else {
-            pick(get(get(grants, &format!("{agent}@{person}")), svc))
+            // the row is the person's current id's: after a rename a run may still carry the first one
+            pick(get(
+                get(
+                    grants,
+                    &format!("{agent}@{}", canonical(self.auth, &person)),
+                ),
+                svc,
+            ))
         }
         .or_else(|| {
             if own_only {
@@ -131,6 +138,23 @@ impl Session<'_> {
                 return Ok((
                     None,
                     format!("{profile} is not {person}'s own account for {svc}"),
+                    true,
+                ));
+            }
+        }
+        // G6: an owner run never holds an account that is a guest's (not empty, not the owner's, not shared "*")
+        if !own_only && is_owner(self.auth, &person) {
+            let theirs = get(get(get(self.auth, "profiles"), &profile), "person")
+                .as_str()
+                .filter(|p| !p.is_empty() && *p != SHARED)
+                .map(|p| canonical(self.auth, p))
+                .filter(|p| !is_owner(self.auth, p));
+            if let Some(theirs) = theirs {
+                return Ok((
+                    None,
+                    format!(
+                        "{profile} is {theirs}'s account, not the owner's, so {agent} can't use it for {svc} in an owner run"
+                    ),
                     true,
                 ));
             }

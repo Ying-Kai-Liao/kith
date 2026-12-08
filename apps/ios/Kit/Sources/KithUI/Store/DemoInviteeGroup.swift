@@ -21,6 +21,9 @@ extension AccountStore {
             agentList: [HostContract.MyRoomAgent(id: "coder", name: "Coder"), HostContract.MyRoomAgent(id: "video", name: "Video", addedBy: "you")],
             ownerName: "Kai", stay: 1,
             members: [HostContract.MyRoomMember(name: "Kai", owner: true, you: false), HostContract.MyRoomMember(name: "Jasmine", owner: false, you: true)])
+        // Her bots hold only what is shared with her, and no colour is set on them: give the group's agents the colours Feed
+        // and Work draw (Video cyan). Coder is Kai's, so it is not added to her list.
+        for (agent, color) in [("coder", "kith:sky"), ("video", "kith:cyan")] where store.bots[agent] != nil { store.bots[agent]?.avatarColor = color }
         var seq: Int64 = 0
         func entry(_ kind: String, ago: Int64, data: [String: Any]) -> Entry? {
             seq += 1

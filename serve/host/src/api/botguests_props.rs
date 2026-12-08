@@ -2,7 +2,7 @@
 //! holds right now, never reaches a method off its short list, and never touches another bot or another owner's
 //! bots. The real handlers (`dispatch`) run against a real kith-auth in a temp folder, a temp store and a fake cloud
 //! (the `Rig` the bot guest tests use). The sequences are generated; the oracle is a small model of who holds what.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test botguests_props`.
+//! Run only these: `cargo test botguests_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

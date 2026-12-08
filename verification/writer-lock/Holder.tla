@@ -26,7 +26,7 @@ CONSTANTS MaxClaim, MaxInst, MaxPid, MaxGen,
           WriterLock,          \* the M3 stub: holds the conversation's lock for the engine's life; busy = exit
           RedeemChecksClaim,   \* the M3 stub's redeem refuses a claim that is not core.db's current one (with WriterLock)
           HolderCrash,         \* the holder may crash (one restart per instance bound)
-          \* M3-2 (core/runtime/src/conversations/claims.rs). RedeemWrite on = the rules of the skill's "Open finding": the
+          \* M3-2 (core/runtime/src/conversations/claims.rs). RedeemWrite on = the open finding's rules: the
           \* redeem is a core.db CAS that records the redeemer's pid, a release on a new instance is a CAS, and a running
           \* claim is never released until the recorded pid is gone. Off = the omniscient core of the architect's model
           \* (the claim is only "done or not"), which fails DoneTruth after a holder crash.

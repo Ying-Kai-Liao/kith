@@ -49,8 +49,8 @@ drift() {
       0) echo "$m: no covered file differs from SYNC ${sync:0:9}"
          printf '### %s\nNo covered file differs from SYNC `%s`.\n\n' "$m" "${sync:0:9}" >>"$summary" ;;
       1) hit=$(grep -Fxf <(drift_files "$m") <<<"$touched" | paste -sd, - | sed 's/,/, /g' || true)
-         echo "::warning title=model drift::$m: covered code changed since SYNC ${sync:0:9}; re-read the model and bump SYNC (skill $skill). This change touched: ${hit:-none of them}"
-         printf '### %s\nCovered code changed since SYNC `%s` (skill %s). This change touched: %s\n\n```\n%s\n```\n\n' \
+         echo "::warning title=model drift::$m: covered code changed since SYNC ${sync:0:9}; re-read the model and bump SYNC (CI job $skill). This change touched: ${hit:-none of them}"
+         printf '### %s\nCovered code changed since SYNC `%s` (CI job %s). This change touched: %s\n\n```\n%s\n```\n\n' \
            "$m" "${sync:0:9}" "$skill" "${hit:-none of them}" "$out" >>"$summary"
          echo "$out" ;;
       *) echo "::error title=model drift::$m: drift.sh could not run (exit $code): $out"; bad=1 ;;
