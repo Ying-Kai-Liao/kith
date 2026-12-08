@@ -373,10 +373,9 @@ jobs:
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
-            # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in the guest-accounts skill).
+            # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in drift.sh).
             guest_accounts:
               - 'verification/guest-accounts/**'
-              - '.claude/skills/guest-accounts/**'
               - 'core/kernel/src/secrets/grants.rs'
               - 'core/kernel/src/secrets/mcp.rs'
               - 'core/kernel/src/launch/mcp.rs'

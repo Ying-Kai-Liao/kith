@@ -85,7 +85,7 @@ kernel/bin/project-id
 kernel/lib/kith_runsocket.py
 kernel/lib/kith_recall.py
 serve/host/src/runauth_props.rs
-# invitee-access
+# invitee access (roles_props, botguests_props)
 serve/host/src/agent/folder.rs
 serve/host/src/api/mod.rs
 serve/host/src/api/events.rs
