@@ -71,10 +71,12 @@ struct CallPushTests {
         #expect(ledger.beginAnswer(uuid) == nil, "a double tap")
     }
 
-    @Test func aPushPastItsDeadlineIsNotRung() throws {
+    @Test func aPushPastItsDeadlineStillRingsForAShortFloor() throws {
         var ledger = CallLedger()
         let push = try #require(CallPush.parse(payload(deadline: 999_000), now: now))
-        #expect(ledger.add(push, now: now) == .rejected)
+        guard case let .new(uuid) = ledger.add(push, now: now) else { Issue.record("a pushed call must ring"); return }
+        #expect(ledger.entry(uuid)?.push.deadline == now.addingTimeInterval(CallPush.minRing))
+        #expect(ledger.add(push, now: now) == .rejected, "a repeat is still a duplicate")
     }
 
     @Test func aSettledEventEndsARingingCallButNotOneWeAnswered() throws {
