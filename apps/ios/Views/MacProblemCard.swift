@@ -125,7 +125,7 @@ struct MacProblemAlert: View {
     private var detail: String {
         guard isOffline else { return problem.detail }
         let who = agents == 0 ? "Its agents" : agents == 1 ? "Its 1 agent" : "Its \(agents) agents"
-        return "\(who) and their routines wait until it's back."
+        return "\(who) and routines wait until it's back."
     }
 
     private var action: PageAlert.Action? {
