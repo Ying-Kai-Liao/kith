@@ -5,8 +5,7 @@ const MIN: i64 = 60_000;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
-/// Notifications one agent may make a day without the owner having asked (P4's gate reads this; the owner's own bypass it).
-#[allow(dead_code)] // P4's buzz gate reads it
+/// Notifications one agent may make a day without the owner having asked (`buzz` reads this; the owner's own bypass it).
 pub const NOTIFY_PER_AGENT_DAY: u32 = 4;
 
 pub const TASK_MAX: usize = 2000;

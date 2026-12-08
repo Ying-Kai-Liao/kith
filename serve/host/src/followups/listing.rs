@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const QUOTE_MAX: usize = 160;
 
 /// The object for one row. `state`: `coming`, `fired`, `expired` or `cancelled`.
-pub fn object(r: &FollowUp) -> Value {
+pub fn object(store: &Store, r: &FollowUp) -> Value {
     let state = match (r.state.as_str(), r.ended_kind.as_deref()) {
         ("ended", Some("fired")) => "fired",
         ("ended", Some("cancelled")) => "cancelled",
@@ -26,6 +26,11 @@ pub fn object(r: &FollowUp) -> Value {
         "expiresAt": r.expires_at,
         "quote": r.source_excerpt.as_ref().map(|t| t.chars().take(QUOTE_MAX).collect::<String>()),
     });
+    // What the notification gate made of its post (`buzz`): `sent`, `silent` (over a cap) or `held` (quiet hours). Nothing
+    // until a post of its run went through the gate.
+    if let Some(n) = crate::buzz::outcome(store, &r.id) {
+        o["notify"] = n;
+    }
     if r.state == "ended" {
         o["endedAt"] = json!(r.ended_at);
         o["endedWhy"] = json!(r.ended_why);
@@ -58,7 +63,7 @@ pub fn annotate(store: &Store, agent: &str, info: &mut Value, now: i64) {
             let hit =
                 live.iter().find(|r| r.state == "set" && obj.get("id").and_then(Value::as_str) == Some(&r.job_id));
             if let Some(r) = hit.filter(|r| matches(r, &Value::Object(obj.clone()))) {
-                obj.insert("followUp".into(), object(r));
+                obj.insert("followUp".into(), object(store, r));
             }
         }
     }
@@ -67,7 +72,7 @@ pub fn annotate(store: &Store, agent: &str, info: &mut Value, now: i64) {
         .unwrap_or_default()
         .iter()
         .filter(|r| r.agent == agent && !matches!(r.ended_kind.as_deref(), Some("replaced" | "failed")))
-        .map(object)
+        .map(|r| object(store, r))
         .collect();
     if let Some(o) = info.as_object_mut() {
         o.remove("followUpsEnded");

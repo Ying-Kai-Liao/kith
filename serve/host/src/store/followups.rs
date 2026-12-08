@@ -115,6 +115,12 @@ impl Store {
         list(&c, "WHERE job_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1", [job_id]).ok()?.pop()
     }
 
+    /// The newest row of a job id in any state: a post or call of a run judges by its stored origin, the row may have ended since.
+    pub fn fu_for_job(&self, job_id: &str) -> Option<FollowUp> {
+        let c = self.db.locked();
+        list(&c, "WHERE job_id = ?1 ORDER BY created_at DESC, id LIMIT 1", [job_id]).ok()?.pop()
+    }
+
     /// The live row of `(agent, key)`.
     pub fn fu_set_for_key(&self, agent: &str, key: &str) -> Result<Option<FollowUp>> {
         let c = self.db.locked();
