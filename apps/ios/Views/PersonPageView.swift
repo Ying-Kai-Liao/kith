@@ -18,6 +18,8 @@ struct PersonPageView: View {
     @State private var confirm: Confirm?
     @State private var working = false
     @State private var showShare = false
+    @State private var showActivity = false
+    @State private var botSheet: BotSheetTarget?
     /// The agent whose one-share page is open (Can do, the accounts switch, Stop sharing).
     @State private var page: String?
     @State private var guest = GuestAccountsModel(host: NoGuestAccountsHost())
@@ -57,11 +59,16 @@ struct PersonPageView: View {
             if let error = people.error ?? chats?.error { PageErrorLine(error) }
             if let contact, !contact.live {
                 removedCard(contact)
+            } else if let person, person.revoked {
+                // Removed through the Mac (no cloud chat to undo it from): Add back is the way out.
+                hostRemovedCard(person)
             } else {
                 if let person, !person.agents.isEmpty {
                     canUse(person)
                     limits(person)
                 }
+                botsSection
+                if person != nil { activityRow }
                 removeSection
             }
         }
@@ -72,12 +79,15 @@ struct PersonPageView: View {
         // Reload on appear: another device may have changed them.
         .task {
             await people.load()
+            await store.botGuests.refresh()
             #if DEBUG
             if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
             #endif
             if let client = store.client { guest = GuestAccountsModel(host: client) }
             await guest.load()
         }
+        .botSheets($botSheet, viewer: .owner)
+        .kithSheet(isPresented: $showActivity) { ActivitySheet(people: people, personId: personId) }
         .kithSheet(isPresented: $showShare) {
             if let chats, let contact {
                 ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
@@ -120,6 +130,32 @@ struct PersonPageView: View {
                     Button("Undo") { confirm = .undo }
                         .fontWeight(.semibold).foregroundStyle(Palette.text)
                         .disabled(working)
+                }
+            }
+        }
+    }
+
+    private func hostRemovedCard(_ person: HostPerson) -> some View {
+        CardSection {
+            HStack {
+                Text("Removed").foregroundStyle(Palette.text)
+                Spacer()
+                Button("Add \(displayName) back") { run { await people.restore(person.personId) } }
+                    .fontWeight(.semibold).foregroundStyle(Palette.text)
+                    .disabled(disabled)
+            }
+        }
+    }
+
+    /// The bots this person invited, each opening its sheet where the owner can end it.
+    @ViewBuilder private var botsSection: some View {
+        let bots = store.botGuests.bots(of: personId).filter { !$0.state.isEnded }
+        if !bots.isEmpty {
+            PageSection("\(displayName)'s bots") {
+                ForEach(bots) { bot in
+                    BotGuestRow(bot: bot, viewer: .owner, store: store,
+                                open: { botSheet = BotSheetTarget(store: store, kind: .detail($0)) },
+                                newLink: { bot in Task { if let next = await BotSheetTarget.newLink(for: bot, on: store) { botSheet = next } } })
                 }
             }
         }
@@ -212,6 +248,16 @@ struct PersonPageView: View {
         var agents = person.agents
         agents[agent] = role
         Task { _ = await people.setAccess(person.personId, agents: agents, projects: person.projects) }
+    }
+
+    /// What this person asked the computer to do, kept 90 days.
+    private var activityRow: some View {
+        CardSection {
+            Button { showActivity = true } label: {
+                LinkRow { Label("Activity", systemImage: "list.bullet.rectangle") }
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var removeSection: some View {

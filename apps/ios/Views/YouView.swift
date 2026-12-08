@@ -15,6 +15,8 @@ struct YouView: View {
     @State private var route: YouRoute?
     @State private var showKeys = false
     @State private var showBots = false
+    /// The computer's people, for the names on a device waiting to connect.
+    @State private var names: PeopleStore?
     /// What a debug hook or screenshot opens the page on.
     private let opening: YouOpening?
     @State private var widgetsOnScreen: Int?
@@ -79,6 +81,8 @@ struct YouView: View {
         PageScroll {
             header
             if ownerThings, let store = ownedStore {
+                // A member's new device waiting for the owner's OK; nothing shows when none ask.
+                AccessRequestsSection(store: store, name: { names?.person($0)?.name })
                 YouGlance(summary: glance, chats: chats, openPeople: openPeople, openUsage: { route = .usage })
             } else if inviteeOnly {
                 YouInviteeGlance(sharers: sharers, agents: sharedAgents, summary: glance, openUsage: { if let first = sharers.first { route = .sharer(first) } })
@@ -170,10 +174,23 @@ struct YouView: View {
         .hidesSystemNavigationBar()
         .task(id: loadKey) { await load() }
         .task(id: account.isSignedIn) { await loadDevices() }
+        .task(id: ownedStore?.computer.id) {
+            guard ownerThings, let store = ownedStore else { return }
+            let people = PeopleStore(store: store)
+            names = people
+            await people.load()
+        }
         .task { await loadWidgets() }
         .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $route) { route in destination(route) }
-        .kithSheet(isPresented: $showBots) { BotsView(stores: botStores) }
+        .kithSheet(isPresented: $showBots) {
+            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
+            if ownerThings, let store = ownedStore {
+                YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
+            } else {
+                BotsView(stores: botStores)
+            }
+        }
         .kithSheet(isPresented: $showKeys) {
             if let store = ownedStore {
                 // The one store `load()` made; a store built here would restart its load on every render.
@@ -303,8 +320,14 @@ struct YouView: View {
 
     /// The People card: Crew, on its People chip.
     private func openPeople() {
-        app.crewFilter = .people
         dismissModal()
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            app.showPeopleChat = true
+            // A computer with no people to list never shows the chip; the ask must not wait for a later one.
+            try? await Task.sleep(for: .seconds(6))
+            app.showPeopleChat = false
+        }
     }
 
     private func extensionsLine(_ store: BotStore) -> String {

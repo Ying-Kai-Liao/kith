@@ -21,7 +21,6 @@ struct BotListView: View {
     @State private var editingGroup: GroupTarget?
     @State private var confirmDelete: RosterItem?
     @State private var newChat: ChatTarget?
-    @State private var inviting: ChatTarget?
     @State private var botSheet: BotSheetTarget?
     @State private var sharingAgent: ShareAgentTarget?
     fileprivate struct ShareAgentTarget: Identifiable {
@@ -291,7 +290,11 @@ struct BotListView: View {
         }
         .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
-        .onChange(of: peopleChip) { _, shown in if !shown, filter == .people { filter = .all } }
+        .onChange(of: app.showPeopleChat, initial: true) { _, on in showPeopleIfAsked(on) }
+        .onChange(of: peopleChip) { _, shown in
+            if !shown, filter == .people { filter = .all }
+            showPeopleIfAsked(shown && app.showPeopleChat)
+        }
         .onChange(of: computedOrder, initial: true) { _, _ in syncOrder() }
         .onChange(of: frozen) { _, _ in syncOrder() }
         .onChange(of: query) { _, new in
@@ -301,7 +304,7 @@ struct BotListView: View {
         .onChange(of: sleepProbe) { _, _ in observeSleepers() }
         .modifier(HomeSheets(
             editing: $editing, editingGroup: $editingGroup, confirmDelete: $confirmDelete, newChat: $newChat,
-            inviting: $inviting, botSheet: $botSheet, sharingAgent: $sharingAgent, personTarget: $personTarget, crewPeople: crewPeople,
+            botSheet: $botSheet, sharingAgent: $sharingAgent, personTarget: $personTarget, crewPeople: crewPeople,
             crewShown: tab == .crew, allStores: allStores, query: $query, files: $files, picking: $picking, calling: $calling,
             pickingPhotos: $pickingPhotos, photoItems: $photoItems, pickingFiles: $pickingFiles, pickingCamera: $pickingCamera,
             pickChoices: pickChoices(for:), addPhotos: addPhotos, addFiles: addFiles, addCamera: { append(HomeAttachments.photos([$0])) }))
@@ -312,6 +315,14 @@ struct BotListView: View {
 
     /// A guest account (joined by invite only) owns no computer, so it has no people store and no People chip.
     /// The one who invited an invitee is a person in Crew too, so the chip shows for them without a people store.
+    /// The You page's People card asked for the People chip. The ask waits until the chip exists (the people lists load
+    /// after launch), then clears.
+    private func showPeopleIfAsked(_ asked: Bool) {
+        guard asked, peopleChip else { return }
+        filter = .people
+        app.showPeopleChat = false
+    }
+
     private var peopleChip: Bool {
         InviteeCrew.showsPeopleChip(ownsComputer: !allStores.isEmpty, peopleAvailable: crewPeople.available,
                                     hasInviterChat: unmatchedChats.contains { $0.pinned })
@@ -331,7 +342,7 @@ struct BotListView: View {
                                     create: newBot, showComputers: { app.showComputers = true })
                     }
                     needsYourOK
-                    if filter == .all || filter == .people { ForEach(unmatchedChats) { chatListRow($0) } }
+                    if filter.showsContactChats { ForEach(unmatchedChats) { chatListRow($0) } }
                 }
                 if !searching && !all.isEmpty && shown.isEmpty {
                     Text(filter == .people ? "Nobody here yet." : "Nothing here yet.")
@@ -969,7 +980,6 @@ private struct HomeSheets: ViewModifier {
     @Binding var editingGroup: GroupTarget?
     @Binding var confirmDelete: RosterItem?
     @Binding var newChat: BotListView.ChatTarget?
-    @Binding var inviting: BotListView.ChatTarget?
     @Binding var botSheet: BotSheetTarget?
     @Binding var sharingAgent: BotListView.ShareAgentTarget?
     @Binding var personTarget: CrewPersonTarget?
@@ -1009,9 +1019,6 @@ private struct HomeSheets: ViewModifier {
             }
             .kithSheet(item: $newChat) { target in
                 NewChatSheet(store: target.store).environment(accounts)
-            }
-            .kithSheet(item: $inviting) { target in
-                InviteSheet(store: target.store)
             }
             .botSheets($botSheet, viewer: .owner)
             .kithSheet(item: $sharingAgent) { target in

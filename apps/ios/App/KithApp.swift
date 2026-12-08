@@ -26,6 +26,7 @@ struct KithApp: App {
                 .environment(app)
                 .environment(app.accounts)
                 .environment(app.account)
+                .environment(\.agentShareSheet, AgentShareSheet { store, agent, name in AnyView(ShareAgentSheet(store: store, agent: agent, name: name)) })
                 .tint(Palette.accent)
                 .appTextSize()
                 .appAppearance()
@@ -120,11 +121,9 @@ private struct DebugHooks: ViewModifier {
     @State private var shareScreen: String?
     /// The share extension's composer over the app (`share-ext-<opening>-<content>`, see ShareDemo).
     @State private var shareExtScreen: String?
-    /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
-    @State private var inviteScreen: String?
     /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
     @State private var inviteeJoinScreen: String?
-    /// The bot guest demo shots (`bots-people`, `bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
+    /// The bot guest demo shots (`bots-edit`, `bots-invite`, `bots-result`, `bots-detail`, `bots-remove`).
     @State private var botScreen: String?
     /// The person page demo shots (`person`, `person-paused`).
     @State private var personScreen: String?
@@ -195,12 +194,6 @@ private struct DebugHooks: ViewModifier {
                     .environment(app.account)
             }
         }
-        .kithSheet(isPresented: Binding(get: { inviteScreen != nil }, set: { if !$0 { inviteScreen = nil } })) {
-            if let screen = inviteScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                InviteSheet(store: store, people: PeopleStore.demo(), prefill: screen == "invite-agent" ? .agent("ada") : InvitePrefill(),
-                            created: screen == "invite-link" ? DemoScreens.demoInvite : nil)
-            }
-        }
         .kithSheet(isPresented: $peopleShareSheet) {
             if let chats = app.personChats {
                 ShareWithPersonSheet(store: chats, contactId: DemoScreens.peopleShareContactId, agents: chats.shareable)
@@ -212,7 +205,7 @@ private struct DebugHooks: ViewModifier {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
                 } else {
-                    DemoPersonPage(store: store, paused: screen == "person-paused").environment(app.accounts)
+                    DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed").environment(app.accounts)
                 }
             }
         }
@@ -334,11 +327,10 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
-                case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "people-share-person", "person-accounts": personScreen = screen
+                case "person", "person-paused", "person-removed", "people-share-person", "person-accounts": personScreen = screen
                 case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
@@ -381,7 +373,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
                 case "bots-share": shareScreen = "share-sheet"
-                case "bots-people", "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
+                case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
@@ -421,6 +413,8 @@ final class AppStore {
     var crewFilter = DemoScreens.name == "crew-people" ? CrewFilter.people : CrewFilter.all
     /// The usage limits sheet (profile menu, `kith://usage`).
     var showUsage = false
+    /// Set by the You page's People card: the Chat list switches to its People chip, then clears it.
+    var showPeopleChat = false
     /// The computer whose marketplace is open.
     var marketplace: ComputerID?
     /// A guest's permission request opened from its push, shown as a sheet on the computer it belongs to.
@@ -478,6 +472,7 @@ final class AppStore {
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
+            if DemoScreens.name == "crew-people" { personChats = DemoScreens.crewPeopleStore() }
             if DemoScreens.name == "reply-person-sent" { personChats = DemoScreens.replyPersonStore() }
             if DemoScreens.name == "reply-person-composer" { personChats = DemoScreens.replyPersonStore(composer: true) }
             return
