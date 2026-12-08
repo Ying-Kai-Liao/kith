@@ -258,6 +258,33 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(card?.allStopped == false)
 }
 
+@Test func theAccountRemovedLineShowsOnlyWhenEveryAgentOnTheReceiversCardIsStopped() {
+    let video = HostContract.ShareEventAgent(agent: "video", name: "Video", level: .ask)
+    var card = ShareCard(card: "sc_x", ownerSide: false, agents: [ask, video])
+    #expect(!card.showsAccountRemovedLine)
+    card.stoppedAgents = ["designer"]
+    #expect(!card.showsAccountRemovedLine)
+    card.stoppedAgents = ["designer", "video"]
+    #expect(card.showsAccountRemovedLine)
+    // The owner's own card says "You stopped sharing", never the guest's line.
+    card.ownerSide = true
+    #expect(!card.showsAccountRemovedLine)
+}
+
+@Test @MainActor func aRepeatedStopShowsTheAccountLineOnce() async {
+    let (store, cloud) = make(ownerSide: false, bodies: [
+        "a": body(.agentShared, agents: [ask]),
+        "s": body(.shareStopped, agents: [ask]),
+        "t": body(.shareStopped, agents: [ask]),
+    ])
+    await store.loadContacts()
+    cloud.inbox = [row("a", from: owner, key: "key_mac", at: 1_000), row("s", from: owner, key: "key_mac", at: 2_000), row("t", from: owner, key: "key_mac", at: 3_000)]
+    await store.collect()
+    #expect(items(store).count == 1)
+    #expect(items(store)[0].share?.stoppedAgents == ["designer"])
+    #expect(items(store)[0].share?.showsAccountRemovedLine == true)
+}
+
 @Test @MainActor func anUnknownSystemEventShowsItsText() async {
     let (store, cloud) = make(ownerSide: false, bodies: ["u": body(.unknown)])
     await store.loadContacts()

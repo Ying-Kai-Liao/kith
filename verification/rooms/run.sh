@@ -10,7 +10,7 @@
 #   verification/rooms/run.sh --show VARIANT   one row, with TLC's full output (the counterexample)
 #
 # Exit 0 only when every row came out as checks.tsv expects. A row that changes means the code's rule and the model
-# differ: read the invitee-access and revoke-access skills, do not edit the table.
+# differ: read checks.tsv and the model, do not edit the table.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

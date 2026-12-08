@@ -10,7 +10,7 @@ set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 BIN=${KITH_BIN:-${CARGO_TARGET_DIR:-$KERNEL/../serve/host/target}/debug/kith}
 [ -x "$BIN" ] || { echo "kith-summary-check: no kith program at $BIN (cargo build --bin kith in serve/host, or set KITH_BIN)" >&2; exit 2; }
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-summary-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-summary-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_BIN=$BIN KITH_SERVE_DB=$T/serve.db KITH_KERNEL=$KERNEL KITH_SERVE_DIR=$T/serve KITH_SERVE_PORT=1

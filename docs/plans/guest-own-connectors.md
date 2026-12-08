@@ -155,11 +155,11 @@ Phases:
 - **P5 (later)**: Kith OAuth for remote MCP connectors via the cloud bounce. Option C stays parked.
 
 Checks to extend (how is coder's):
-- **invitee-access**: the four member methods. A member cannot name another person's profile, an unshared agent, or
+- **invitee access** (`roles_props.rs`, `botguests_props.rs`): the four member methods. A member cannot name another person's profile, an unshared agent, or
   a room.
 - **revoke-access**: a call after suspend is refused, undo restores, and remove/leave delete the rows and tokens;
   `run.sh` stays green.
-- **run-tokens**: unchanged unless the SHOULD above lands.
+- **run tokens** (`runauth_props.rs`): unchanged unless the SHOULD above lands.
 - **AccountGrants.tla**: fold `GuestAccounts.tla`'s G1-G5 in, or keep it beside. Add renames before P2 merges.
 - The difftest goldens `secrets-connector-mcp-config-person-*`: add a guest launch row.
 

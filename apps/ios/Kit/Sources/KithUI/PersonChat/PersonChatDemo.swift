@@ -11,7 +11,9 @@ extension DemoScreens {
 
 extension DemoScreens {
     /// The `people-share-*` shots, and the agent page's `share-sheet` and `share-link`, which list the people added.
-    public static var isPeopleShare: Bool { name?.hasPrefix("people-share-") == true || name == "share-sheet" || name == "share-link" }
+    public static var isPeopleShare: Bool {
+        name?.hasPrefix("people-share-") == true || name?.hasPrefix("share-accounts-") == true || name == "person-accounts" || name == "share-sheet" || name == "share-link"
+    }
     public static let peopleShareContactId = "ben"
     /// The two shots seen from the other account: Kai's chat with the share card to open, and the stopped one.
     static var peopleShareReceiver: Bool { name == "people-share-receiver" || name == "people-share-stopped" }
@@ -69,6 +71,31 @@ extension DemoScreens {
         store.seedDemo(contacts: [contact])
         // people-added-banner: Ben has just added Kai, who is looking at his own code.
         if name == "people-added-banner" { store.addedBanner = .init(contactId: id, name: "Ben") }
+        return store
+    }
+
+    /// The `reply-person-sent` demo: Kai's chat with Ben, where Ben's last message is a quoted reply as `ReplyQuote.compose` sends it.
+    /// Person chats have no Reply menu, so this is only what such a message looks like when it arrives.
+    @MainActor
+    public static func replyPersonStore() -> PersonChatStore {
+        let id = "ben"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
+        let mine = "Almost there. I am fixing the last chart."
+        var state = PersonChatState()
+        state.items = [
+            PersonChatItem(id: "m1", contactId: id, kind: .theirs, text: "Are the slides ready for Friday?", at: now - 300_000, epoch: 1),
+            PersonChatItem(id: "m2", contactId: id, kind: .mine, text: mine, at: now - 240_000, epoch: 1, delivery: .sent),
+            PersonChatItem(id: "m3", contactId: id, kind: .theirs, text: ReplyQuote.compose(quote: mine, text: "Great. Send the slides over once the chart is done."),
+                           at: now - 60_000, epoch: 1),
+        ]
+        state.lastEpoch = 1
+        state.lastLive = true
+        state.readThrough = now
+        var snapshot = PersonChatSnapshot()
+        snapshot.contacts[id] = state
+        let store = PersonChatStore(cloud: DemoCloud(contacts: [contact]), sealer: DemoSealer(), disk: DemoDisk(snapshot: snapshot))
+        store.seedDemo(contacts: [contact])
         return store
     }
 
@@ -184,7 +211,7 @@ extension DemoScreens {
                                            at: now - 5_000, refusal: name == "people-share-outbox-removed" ? "removed" : nil)]
         default:
             // The person page reads "Added 6 Dec"; the other shots just added Ben.
-            let added = name == "people-share-person" ? Int64(1_796_551_200_000) : now - 5_000
+            let added = name == "people-share-person" || name == "person-accounts" ? Int64(1_796_551_200_000) : now - 5_000
             state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: added, epoch: 1)]
         }
         var snapshot = PersonChatSnapshot()

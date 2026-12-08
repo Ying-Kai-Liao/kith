@@ -144,6 +144,30 @@ impl Store {
         Ok(out)
     }
 
+    /// Every person who has a membership here, live or set aside.
+    pub fn membership_people(&self) -> Result<std::collections::HashSet<String>> {
+        let c = self.db.locked();
+        let mut st =
+            c.prepare("SELECT person_id FROM memberships UNION SELECT person_id FROM suspended_memberships")?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// People whose account's contact has ended (a Remove, a leave from either side, a cloud removal), by their own row or a
+    /// membership of theirs (live or set aside). A paused person's contact is live, so they are not listed.
+    pub fn ended_people(&self) -> Result<Vec<String>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(
+            "SELECT p.person_id FROM people p JOIN pc_contacts c ON c.user_id = p.for_user WHERE c.live = 0
+             UNION
+             SELECT m.person_id FROM memberships m JOIN pc_contacts c ON c.user_id = m.user_id WHERE c.live = 0
+             UNION
+             SELECT m.person_id FROM suspended_memberships m JOIN pc_contacts c ON c.user_id = m.user_id WHERE c.live = 0",
+        )?;
+        let mut out: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        out.sort();
+        Ok(out)
+    }
+
     /// Removes a person's own row and every invite, membership and set-aside row they have: what a forget keeps nothing of.
     /// Returns the open invites it removed, which the caller revokes in the cloud.
     pub fn forget_person_rows(&self, person: &str) -> Result<Vec<String>> {
@@ -170,6 +194,25 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }
         tx.execute("DELETE FROM people WHERE person_id = ?1", [person])?;
+        // A guest's open sign-ins (their own accounts). Each one's account at Composio is owed a delete before the row goes,
+        // so nothing is forgotten while it still holds a token; one that finishes after this lands nowhere, because the
+        // finish re-reads its row under the lock this runs under (`market::own_accounts::finish`).
+        let pending = format!("{}{person}@", crate::market::composio::guest::PENDING);
+        let rows: Vec<String> = {
+            let mut st = tx.prepare("SELECT v FROM kv WHERE substr(k, 1, length(?1)) = ?1")?;
+            st.query_map([&pending], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in rows {
+            let Some(v) = serde_json::from_str::<serde_json::Value>(&raw).ok() else { continue };
+            if let Some(account) = v["accountId"].as_str() {
+                let owed = format!("{}{account}", crate::market::composio::guest::OWED);
+                let row = serde_json::json!({"accountId": account, "keyFp": v["keyFp"].as_str().unwrap_or_default()});
+                tx.execute("INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2)", [&owed, &row.to_string()])?;
+            }
+        }
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;
+        let rate = format!("{}{person}@", crate::market::composio::guest::RATE);
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [rate])?;
         tx.commit()?;
         Ok(open)
     }

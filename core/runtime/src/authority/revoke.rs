@@ -649,6 +649,12 @@ impl KeptNote {
 pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<String>, Vec<String>)> {
     check_id(pid)?;
     tables(auth);
+    // An old id names no one to remove: the person is under the id they have now, and a removal under the old one would
+    // delete nothing yet say it had.
+    let now = secrets::canonical(auth, pid);
+    if now != pid && !people(auth).contains_key(pid) {
+        return die(format!("'{pid}' was renamed to {now}"));
+    }
     // their bots go with them: a bot is never more than its owner's, so without one it has no access anyway
     let mut gone = vec![pid.to_owned()];
     let mut i = 0;
@@ -677,7 +683,14 @@ pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<Stri
         // shift_remove: a person leaving must not move the others (the first match of `canonical` and `owner` wins)
         table(auth, "people").shift_remove(x);
     }
-    let ids: Vec<&str> = gone.iter().map(String::as_str).collect();
+    // Their `agent@<id>` grants (their own accounts' rows too) go under every id they went by, in this same write.
+    let mut ids: Vec<&str> = gone.iter().map(String::as_str).collect();
+    ids.extend(
+        went_by
+            .iter()
+            .map(String::as_str)
+            .filter(|w| !gone.contains(&(*w).to_owned())),
+    );
     forget(auth, &ids);
     super::rooms::forget(
         auth,
@@ -691,7 +704,7 @@ pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<Stri
     if gone.len() > 1 {
         msg = format!("{msg} and bots ({})", gone[1..].join(", "));
     }
-    msg.push_str(" (profiles they own are kept); the id is retired, a new person gets another");
+    msg.push_str(" (accounts they connected themselves are deleted, other profiles they own are kept); the id is retired, a new person gets another");
     Ok((vec![msg], gone))
 }
 

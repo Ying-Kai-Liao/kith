@@ -184,6 +184,12 @@ struct DemoBotScreen: View {
             name: "Rex", provider: "grok"))
         case "bots-detail", "bots-remove", "botguest-detail":
             if let bot = store.botGuests.bot("bg_act") { BotDetailView(bot: bot, viewer: .owner, store: store, askRemove: screen == "bots-remove") }
+        case "bots-settings", "bots-empty":
+            // Your bots as P1 pushes it from You: pushed (`root: false`), so the "+" shows (a sheet root has Close there).
+            NavigationStack { BotsView(stores: [store], root: false) }
+        case "bots-page":
+            // The invitee's page for a bot, pushed from Your bots (Back "Your bots").
+            if let bot = store.botGuests.bot("bg_act") { NavigationStack { BotDetailView(bot: bot, viewer: .invitee, store: store, root: false) } }
         default: EmptyView()
         }
     }

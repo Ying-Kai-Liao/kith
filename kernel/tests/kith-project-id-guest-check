@@ -17,7 +17,7 @@ if [ ! -f "$KERNEL/bin/project-id" ]; then echo "skip: no project-id"; exit 0; f
 if ! grep -q '^import ' "$KERNEL/bin/project-id" && [ -z "${KITH_BIN:-}" ]; then
   echo "skip: no Rust program (KITH_BIN or KITH_DIFFTEST_BIN)"; exit 0
 fi
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-pid-guest.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-pid-guest.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home TZ=UTC
