@@ -227,9 +227,16 @@ private struct ConversationCollection: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.parent?.focused?()
                 self?.view.layoutIfNeeded()
-                guard let cell = self?.view.cellForItem(at: path) else { return }
-                cell.contentView.flash()
-                UIAccessibility.post(notification: .layoutChanged, argument: cell)
+                // Rows were laid out at estimated heights when the first scroll ran (a chat just opened): centre again
+                // now that they have their real ones, or the message lands off its place, even at the top.
+                if let path = self?.dataSource.indexPath(for: id) { self?.view.scrollToItem(at: path, at: .centeredVertically, animated: false) }
+                // The owner's `focused` re-renders the row (a reply it opens); a wash put on the cell before that is
+                // wiped with the old content (the chat's shot showed none), so it goes on once the row has settled.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    guard let self, let path = self.dataSource.indexPath(for: id), let cell = self.view.cellForItem(at: path) else { return }
+                    cell.contentView.flash()
+                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
+                }
             }
         }
 

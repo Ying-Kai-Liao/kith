@@ -8,7 +8,7 @@ struct FeedReplyBar: View {
     let feed: FeedStore
     /// The page reader shows the same bar without these: it says "Sent" and Open is left out.
     var agentName: String?
-    var onOpenChat: ((_ chat: String, _ entry: String?) -> Void)?
+    var onOpenChat: FeedOpenChat?
     let onClose: () -> Void
     @State private var text = ""
     @State private var sent = false
@@ -23,7 +23,7 @@ struct FeedReplyBar: View {
                 Image(systemName: "bubble.left").foregroundStyle(Palette.muted)
                 Text(agentName.map { "Sent to \($0)" } ?? "Sent").foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
-                if let onOpenChat { Button("Open ›") { onOpenChat(post.source.chat, nil) }.foregroundStyle(Palette.ink) }
+                if let onOpenChat { Button("Open ›") { onOpenChat(post.source.chat, nil, post.source.thread, nil) }.foregroundStyle(Palette.ink) }
             }
             .font(KithText.secondary.font)
             .task {
