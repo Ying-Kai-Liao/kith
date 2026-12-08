@@ -23,6 +23,7 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 10, day:
     #expect(Spend.money(6667.2) == "$6,667")
     #expect(Spend.money(2.92) == "$2.92")
     #expect(Spend.money(289.01, cents: true) == "$289.01")
+    #expect(Spend.money(9) == "$9" && Spend.money(72, cents: true) == "$72")
     #expect(Spend.of(300.4, 300, cents: true) == "$300.40 of $300")
     #expect(Spend.runs(99, perRun: 2.92) == "99 runs · $2.92 a run")
     #expect(Spend.fullness(450, 300) == 1 && Spend.fullness(10, nil) == 0)

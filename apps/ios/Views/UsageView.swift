@@ -91,10 +91,29 @@ struct UsageView: View {
             }
             return account.provider.windows.map { w in
                 let pct = w.percent.rounded()
-                return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(w.label)", value: "\(Int(pct))%",
-                               fraction: pct / 100, detail: detail(pct, w.resetsShort()), provider: account.provider)
+                return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(windowName(w.label))", value: "\(Int(pct))%",
+                               fraction: pct / 100, detail: detail(pct, resetLine(w)), provider: account.provider)
             }
         }
+    }
+
+    /// The board's window names: "this week", "this session".
+    private func windowName(_ label: String) -> String {
+        switch label {
+        case "Weekly": "this week"
+        case "5-hour": "this session"
+        default: label
+        }
+    }
+
+    /// "Resets Thursday at 10:00", or "Resets at 15:00" when it is today: day spelled out, 24-hour time.
+    private func resetLine(_ w: UsageWindow) -> String? {
+        guard let d = w.resetDate else { return w.resetsShort() }
+        guard d > .now else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = Calendar.current.isDateInToday(d) ? "'at' HH:mm" : "EEEE 'at' HH:mm"
+        return "resets " + f.string(from: d)
     }
 
     private func mascot(_ provider: UsageProvider) -> some View {
