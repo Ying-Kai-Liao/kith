@@ -1,6 +1,6 @@
 ---
 name: team-agents
-description: Model-checks (TLA+/TLC) team agents, a lead agent working a goal in a room with other agents. Use when a change touches serve/host/src/team/ (the goal row, hand, the sweep's read, commit and rekick, delivery, done, Stop/drop, the quiet bound), the paused/join hook in serve/host/src/chat/room_people.rs (a person joining pauses a room's goals, leaving reopens them), the team token mint in serve/host/src/agent/bot/hq.rs, or the goal-thread responders in serve/host/src/chat/group.rs (the lead's lane, the in-memory kick). Re-run it whenever a change touches the sweep, delivery or done. Also use to answer "can a team result be lost, delivered twice, or a goal stall silently?", "can the sweep act while a person is in the room?" and "can Stop leave an item running?".
+description: Model-checks (TLA+/TLC) team agents, a lead working a goal in a room with other agents. Use when a change touches serve/host/src/team/, the join hook in chat/room_people.rs, the team token in agent/bot/hq.rs or the goal-thread responders in chat/group.rs; re-run it when the sweep, delivery or done change. Answers "can a team result be lost or delivered twice?".
 ---
 
 # Team agents: no lost result, no silent stall
@@ -33,10 +33,10 @@ variant is shown to fail the property it is there for.
 
 ## Sync commit
 
-**Last confirmed to describe the code: `7d0161aac9ab9c2b65e6fedd7257b64047f066ee`** (origin/main when the model landed,
-2026-12-08, before `serve/host/src/team/` existed). Keep it equal to `SYNC=` in `verification/team/drift.sh`. `drift.sh` lists
+**Last confirmed commit: the `SYNC=` line in `verification/team/drift.sh`** (the only place it is written; origin/main when the model landed,
+2026-12-08, before `serve/host/src/team/` existed). `drift.sh` lists
 the covered files that differ from it. Move it on only after you read the changes, updated `Team.tla` or a cfg if the code
-differs from the model, and `run.sh` is as expected; then change both places.
+differs from the model, and `run.sh` is as expected; then change `SYNC=`.
 
 ## What it checks
 

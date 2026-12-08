@@ -5,7 +5,7 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated Team.tla / the cfgs if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/team-agents/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below: origin/main when the model landed (2026-12-08),
