@@ -723,7 +723,12 @@ pub async fn list_keys() -> anyhow::Result<Value> {
 
 /// `revokeKey {agent, service, profile}`: takes one agent's access to one account away.
 pub async fn revoke_key(agent: &str, service: &str, profile: &str) -> anyhow::Result<Value> {
-    if !agent_ok(agent) || !label_ok(service) || split_profile(profile).is_none_or(|(s, _)| s != service) {
+    if !agent_ok(agent)
+        || agent.contains(',')
+        || !label_ok(service)
+        || split_profile(profile).is_none_or(|(s, _)| s != service)
+    {
+        // kith-auth splits a name on commas, so one call would remove several agents' access.
         return Err(UserError("That key can't be removed".into()).into());
     }
     let ran = kith_auth(&["revoke", agent, service, "--profile", profile], None).await;
