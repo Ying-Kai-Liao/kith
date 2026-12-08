@@ -39,10 +39,18 @@ check "an agent's own service is grant-bound too" "[ \"\$(H garden ask mcp__trac
 check "a server that is no kith service passes" "[ \"\$(H garden deny mcp__kithpermit__request_access)\" = pass ] && [ \"\$(H garden deny mcp__kith__invoke)\" = pass ]"
 check "a tool that is no MCP tool passes" "[ \"\$(H garden deny Bash)\" = pass ]"
 check "a guest's session: a helper without the grant is denied" "[ \"\$(KITH_PERSON=mia H garden deny mcp__jev-browser__navigate)\" = deny ]"
-check "a guest's session: a shared profile granted to the helper passes" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = pass ]"
+check "a guest's session: a shared profile granted to the helper is refused (connectors are the guest's own account only)" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = deny ]"
+python3 - "$KITH_AUTH" <<'EOF2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['profiles']['jev-browser/mia'] = {'person': 'mia'}
+d['grants']['house@mia'] = {'jev-browser': 'jev-browser/mia'}
+json.dump(d, open(sys.argv[1], 'w'))
+EOF2
+check "a guest's session: the helper's grant row for the guest, naming the guest's own profile, passes" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = pass ] && [ \"\$(KITH_PERSON=mia H garden deny mcp__jev-browser__navigate)\" = deny ]"
 python3 - "$KITH_AUTH" <<'EOF'
 import json, sys
-d = json.load(open(sys.argv[1])); d['profiles']['jev-browser/main']['person'] = 'kai'; json.dump(d, open(sys.argv[1], 'w'))
+d = json.load(open(sys.argv[1])); d['profiles']['jev-browser/main']['person'] = 'kai'; d['grants'].pop('house@mia'); json.dump(d, open(sys.argv[1], 'w'))
 EOF
 check "a guest's session: the owner's own profile is never theirs" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = deny ]"
 check "the owner's session still has it" "[ \"\$(H house ask mcp__jev-browser__navigate)\" = pass ]"

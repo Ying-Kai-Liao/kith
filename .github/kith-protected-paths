@@ -166,3 +166,10 @@ kernel/lib/kith-core.sh
 serve/host/src/core_front.rs
 serve/host/src/launch_cmd.rs
 serve/host/src/detached/run_door.rs
+
+# guest connectors: whose account a run uses
+core/kernel/src/launch/mcp.rs
+core/kernel/src/secrets/grants.rs
+core/kernel/src/secrets/mcp.rs
+serve/host/src/market/access.rs
+serve/host/src/market/composio.rs

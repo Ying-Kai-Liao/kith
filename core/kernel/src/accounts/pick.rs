@@ -163,11 +163,27 @@ pub fn pick_from(
     now: f64,
     src: &dyn StateSource,
 ) -> Pick {
-    pick(
+    pick_from_on(ctx, s, agent, agent_md, None, deep, now, src)
+}
+
+/// [`pick_from`] for a run on `harness` (a job's or `KITH_HARNESS`) instead of the one the agent.md names.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_from_on(
+    ctx: &Ctx<'_>,
+    s: &Map,
+    agent: &str,
+    agent_md: Option<&Path>,
+    harness: Option<&str>,
+    deep: bool,
+    now: f64,
+    src: &dyn StateSource,
+) -> Pick {
+    pick_on(
         ctx,
         s,
         agent,
         agent_md,
+        harness,
         deep,
         now,
         &src.accounts(&ctx.machine),
@@ -204,9 +220,27 @@ pub fn pick(
     now: f64,
     state: &Map,
 ) -> Pick {
-    let harness = match agent_md {
-        Some(p) if !p.as_os_str().is_empty() => agent_harness(Some(p)),
-        _ => agent_harness(agent_md_of(ctx, agent).as_deref()),
+    pick_on(ctx, s, agent, agent_md, None, deep, now, state)
+}
+
+/// [`pick`] for a run on `harness` when given, else the one the agent.md names.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_on(
+    ctx: &Ctx<'_>,
+    s: &Map,
+    agent: &str,
+    agent_md: Option<&Path>,
+    harness: Option<&str>,
+    deep: bool,
+    now: f64,
+    state: &Map,
+) -> Pick {
+    let harness = match harness {
+        Some(h) if !h.is_empty() => h.to_owned(),
+        _ => match agent_md {
+            Some(p) if !p.as_os_str().is_empty() => agent_harness(Some(p)),
+            _ => agent_harness(agent_md_of(ctx, agent).as_deref()),
+        },
     };
     let out = super::state::out_marks(&ctx.machine, state, now);
     let (order, _) = static_order(s, agent, &harness);

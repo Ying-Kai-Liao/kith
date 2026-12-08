@@ -243,7 +243,7 @@ kith ask --end [--session S]... [--person P]... | delegations --json | --cap [N|
 /// Whether this process is inside the OS sandbox `kernel/bin/kith` puts around the run of anyone but the owner: that sandbox
 /// closes the home folder to reads and nothing of the owner's ever does (`kith_paths.guest_sandbox`). Any doubt is a guest.
 #[cfg(unix)]
-fn guest_sandbox() -> bool {
+pub(crate) fn guest_sandbox() -> bool {
     match crate::threads::os::passwd_home() {
         Some(home) => std::fs::read_dir(home).is_err(),
         None => true,
@@ -252,7 +252,7 @@ fn guest_sandbox() -> bool {
 
 /// Nothing marks a guest's sandbox on Windows yet (its runs come with the Windows launch); the owner's shell is the only one.
 #[cfg(not(unix))]
-fn guest_sandbox() -> bool {
+pub(crate) fn guest_sandbox() -> bool {
     false
 }
 

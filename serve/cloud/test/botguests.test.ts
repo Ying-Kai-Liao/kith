@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { sweep } from "../src/api";
 import { parseAcl } from "../src/relay";
-import { call, devicePath, env, hostSocket, newHost, socket, upgrade, type Json, type TestHost } from "./helpers";
+import { call, devicePath, env, freshRateWindow, hostSocket, newHost, socket, upgrade, type Json, type TestHost } from "./helpers";
 import * as ref from "./ref";
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -248,6 +248,7 @@ describe("accepting a bot invite", () => {
   it("limits accepts per IP", async () => {
     const { inviteId, proof } = await setup();
     const ip = "192.0.2.77";
+    await freshRateWindow();
     const statuses = [];
     for (let i = 0; i < 11; i++) statuses.push((await accept(ref.signKey(), inviteId, proof, { ip })).status);
     expect(statuses.slice(0, 10).every((s) => s !== 429)).toBe(true);

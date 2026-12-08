@@ -238,3 +238,101 @@ fn a_scheduled_brief_comes_as_a_news_card_and_a_chats_reply_does_not() {
     assert_eq!(card["snapshot"]["rows"][1]["domain"], "github.com");
     assert!(got[1].get("richCard").is_none());
 }
+
+fn follow_row(job: &str, thread: Option<&str>) -> crate::store::FollowUp {
+    crate::store::FollowUp {
+        id: "f1".into(),
+        agent: "echo".into(),
+        key: "k".into(),
+        job_id: job.into(),
+        trigger_json: "{}".into(),
+        task_hash: "h".into(),
+        state: "set".into(),
+        set_by_kind: "owner_app".into(),
+        set_by_run: None,
+        owner_requested: false,
+        urgent: false,
+        reason: "look again".into(),
+        topic: None,
+        source_chat: Some("own".into()),
+        source_thread: thread.map(str::to_owned),
+        source_entry: None,
+        source_excerpt: Some("check the backup".into()),
+        at_ms: 1,
+        expires_at: 2,
+        until_card: None,
+        created_at: 0,
+        set_at: Some(0),
+        ended_at: None,
+        ended_kind: None,
+        ended_why: None,
+        reply_chat: None,
+        reply_entry: None,
+    }
+}
+
+/// A fired follow-up's box, as the starter leaves it, with one item in it.
+fn fired_box(r: &Rig, run: &str, row: &crate::store::FollowUp) {
+    r.hub.store.fu_insert(row).unwrap();
+    std::fs::create_dir_all(r.root.join(run)).unwrap();
+    let job = json!({"id": row.job_id});
+    std::fs::write(r.root.join(format!("{run}.json")), schedule_meta("echo", &job, None, Some(row), 1).to_string())
+        .unwrap();
+    item(&r.root.join(run), "1", &json!({"as": "echo", "text": "the backup ran"}));
+}
+
+#[test]
+fn a_follow_ups_reply_lands_in_its_source_thread_with_its_meta_and_the_row_learns_where() {
+    let r = rig();
+    let root =
+        r.hub.store.insert_entry(&Lane::main("own"), EntryKind::User, 1, &json!({"text": "check the backup"})).unwrap();
+    fired_box(&r, "sched-echo-fu-a-1", &follow_row("fu-a", Some(&root.id)));
+    drain(&r.hub, &r.root, &no_jobs);
+    let reply = r.hub.store.entry("outbox-sched-echo-fu-a-1-1").expect("the reply");
+    assert_eq!((reply.bot_id.as_str(), reply.thread_id.as_deref()), ("own", Some(root.id.as_str())));
+    assert_eq!(reply.data["followUp"], json!({"id": "f1", "job": "fu-a", "quote": "check the backup"}));
+    assert!(reply.data.get("richCard").is_none());
+    let row = r.hub.store.fu_get("f1").unwrap();
+    assert_eq!((row.state.as_str(), row.ended_kind.as_deref()), ("ended", Some("fired")));
+    assert_eq!((row.reply_chat.as_deref(), row.reply_entry.as_deref()), (Some("own"), Some(reply.id.as_str())));
+}
+
+#[test]
+fn a_follow_ups_reply_without_a_thread_or_with_a_thread_of_another_chat_lands_in_the_main_chat() {
+    let r = rig();
+    fired_box(&r, "sched-echo-fu-b-1", &follow_row("fu-b", None));
+    let foreign = r.hub.store.insert_entry(&Lane::main("sam"), EntryKind::User, 1, &json!({"text": "x"})).unwrap();
+    let mut other = follow_row("fu-c", Some(&foreign.id));
+    other.id = "f2".into();
+    other.key = "k2".into();
+    fired_box(&r, "sched-echo-fu-c-1", &other);
+    drain(&r.hub, &r.root, &no_jobs);
+    for run in ["sched-echo-fu-b-1", "sched-echo-fu-c-1"] {
+        let reply = r.hub.store.entry(&format!("outbox-{run}-1")).unwrap();
+        assert_eq!((reply.bot_id.as_str(), reply.thread_id), ("own", None), "{run}");
+    }
+}
+
+#[test]
+fn a_reply_after_the_runs_end_was_marked_still_attaches_and_a_repeat_changes_nothing() {
+    use crate::followups::sweep::mark_fired;
+    let r = rig();
+    fired_box(&r, "sched-echo-fu-d-1", &follow_row("fu-d", None));
+    // The waiter saw the run end first, with no reply known.
+    mark_fired(&r.hub.store, "fu-d", None, 5);
+    assert!(r.hub.store.fu_get("f1").unwrap().reply_entry.is_none());
+    drain(&r.hub, &r.root, &no_jobs);
+    let first = r.hub.store.fu_get("f1").unwrap();
+    assert_eq!(first.ended_kind.as_deref(), Some("fired"));
+    assert!(first.reply_entry.is_some());
+    // A restart repeats both: the first reply stays.
+    mark_fired(&r.hub.store, "fu-d", None, 9);
+    mark_fired(&r.hub.store, "fu-d", Some(("own", "other")), 9);
+    assert_eq!(r.hub.store.fu_get("f1").unwrap().reply_entry, first.reply_entry);
+}
+
+#[test]
+fn a_plain_schedule_meta_has_no_follow_up_keys() {
+    let m = schedule_meta("echo", &json!({"id": "news"}), None, None, 1);
+    assert!(m.get("thread").is_none() && m.get("followUp").is_none());
+}

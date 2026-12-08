@@ -6,7 +6,8 @@ export type Block =
   | { kind: 'heading'; text: string; level: number }
   | { kind: 'bullet'; text: string; marker: string; depth: number }
   | { kind: 'quote'; text: string }
-  | { kind: 'code'; text: string; language: string }
+  // `open`: the closing fence hasn't come yet (a reply still streaming).
+  | { kind: 'code'; text: string; language: string; open?: true }
   | { kind: 'table'; header: string[]; rows: string[][] }
   | { kind: 'rule' }
 
@@ -80,7 +81,7 @@ export function parseMarkdown(source: string): Block[] {
       blocks.push({ kind: 'quote', text: line.slice(1).trim() })
     } else paragraph.push(raw)
   }
-  if (code) blocks.push({ kind: 'code', text: (code as string[]).join('\n'), language })
+  if (code) blocks.push({ kind: 'code', text: (code as string[]).join('\n'), language, open: true })
   flush()
   return blocks
 }

@@ -146,6 +146,28 @@ export function parseBotsCap(raw: unknown): BotsCap {
   return { month: str(d.month), cap: numOrNull(d.cap), spent: num(d.spent) }
 }
 
+/**
+ * One person's monthly limit over all their agents (the host's personLimit): `budget` null is no limit (the owner chose
+ * none, or the person predates per-person limits; a new person gets the host's $20 when they are made), `spent` is this
+ * month at API prices.
+ */
+export interface PersonCap {
+  budget: number | null
+  spent: number
+  month: string | null
+}
+
+export function parsePersonCap(raw: unknown): PersonCap {
+  const d = obj(raw)
+  return { budget: numOrNull(d.budget), spent: num(d.spent), month: typeof d.month === 'string' ? d.month : null }
+}
+
+/** The Monthly limit row's value: "$20", or "No limit". */
+export const personCapLine = (cap: PersonCap | null) => (cap === null ? '' : cap.budget === null ? 'No limit' : money(cap.budget))
+
+/** "$4.12 used in December", under the limit sheet's title. */
+export const personCapUsed = (cap: PersonCap) => `${money(cap.spent, true)} used${cap.month ? ` in ${cap.month}` : ' this month'}, at API prices`
+
 /** "$6,667" from $10 up, "$2.92" below, or with `cents` always ("$289.01"). */
 export function money(x: number, cents = false): string {
   if (!cents && Math.abs(x) >= 10) return `$${Math.round(x).toLocaleString('en-US')}`

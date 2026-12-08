@@ -15,7 +15,7 @@ Local voice (kith-tts) uses Phonon, Gradium's on-device text to speech: the ptts
 model and voices (https://huggingface.co/gradium/phonon-31m-en and /gradium/phonon-voices, Apache-2.0,
 Copyright Gradium). The model files are downloaded on first use and are not part of this repository.
 
-Kith includes 720 third-party packages and vendored files under the licenses below.
+Kith includes 760 third-party packages and vendored files under the licenses below.
 
 ## 0BSD
 
@@ -77,6 +77,9 @@ PERFORMANCE OF THIS SOFTWARE.
   git://github.com/Chevrotain/chevrotain
   Copyright Shahar Soel
 - dompurify 3.4.17 (npm)
+  git://github.com/cure53/DOMPurify
+  Copyright Dr.-Ing. Mario Heiderich, Cure53 <mario@cure53.de> (https://cure53.de/)
+- dompurify 3.5.1 (npm)
   git://github.com/cure53/DOMPurify
   Copyright Dr.-Ing. Mario Heiderich, Cure53 <mario@cure53.de> (https://cure53.de/)
 - swift-argument-parser 1.8.2 (swiftpm)
@@ -1766,12 +1769,19 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek
   Copyright (c) 2017-2021 isis agora lovecruft. All rights reserved.
   Copyright (c) 2019-2021 DebugSteven. All rights reserved.
+- @highlightjs/cdn-assets 11.12.0 (npm)
+  git://github.com/highlightjs/highlight.js
+  Copyright (c) 2006, Ivan Sagalaev.
 - d3-array 2.12.1 (npm)
   https://github.com/d3/d3-array
   Copyright 2010-2020 Mike Bostock
 - d3-ease 3.0.1 (npm)
   https://github.com/d3/d3-ease
   Copyright 2010-2021 Mike Bostock
+  Copyright 2001 Robert Penner
+- d3-ease 3.0.2 (npm)
+  https://github.com/d3/d3-ease
+  Copyright 2010-2026 Mike Bostock
   Copyright 2001 Robert Penner
 - d3-path 1.0.9 (npm)
   https://github.com/d3/d3-path
@@ -1788,6 +1798,38 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - webrtc 153.0.0 (swiftpm)
   https://github.com/stasel/WebRTC
   Copyright (c) 2011, The WebRTC project authors. All rights reserved.
+
+~~~~~
+BSD 3-Clause License
+
+Copyright (c) the holders named for each package above
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~~~
 
 ~~~~~
 BSD 3-Clause License
@@ -2089,96 +2131,189 @@ insights.
 - d3-array 3.2.4 (npm)
   https://github.com/d3/d3-array
   Copyright 2010-2023 Mike Bostock
+- d3-array 3.2.5 (npm)
+  https://github.com/d3/d3-array
+  Copyright 2010-2026 Mike Bostock
 - d3-axis 3.0.0 (npm)
   https://github.com/d3/d3-axis
   Copyright 2010-2021 Mike Bostock
+- d3-axis 3.0.1 (npm)
+  https://github.com/d3/d3-axis
+  Copyright 2010-2026 Mike Bostock
 - d3-brush 3.0.0 (npm)
   https://github.com/d3/d3-brush
   Copyright 2010-2021 Mike Bostock
+- d3-brush 3.0.1 (npm)
+  https://github.com/d3/d3-brush
+  Copyright 2010-2026 Mike Bostock
 - d3-chord 3.0.1 (npm)
   https://github.com/d3/d3-chord
   Copyright 2010-2021 Mike Bostock
+- d3-chord 3.0.2 (npm)
+  https://github.com/d3/d3-chord
+  Copyright 2010-2026 Mike Bostock
 - d3-color 3.1.0 (npm)
   https://github.com/d3/d3-color
   Copyright 2010-2022 Mike Bostock
+- d3-color 3.1.1 (npm)
+  https://github.com/d3/d3-color
+  Copyright 2010-2026 Mike Bostock
 - d3-contour 4.0.2 (npm)
   https://github.com/d3/d3-contour
   Copyright 2012-2023 Mike Bostock
+- d3-contour 4.0.3 (npm)
+  https://github.com/d3/d3-contour
+  Copyright 2012-2026 Mike Bostock
 - d3-delaunay 6.0.4 (npm)
   https://github.com/d3/d3-delaunay
   Copyright 2018-2021 Observable, Inc.
   Copyright 2021 Mapbox
+- d3-delaunay 6.0.6 (npm)
+  https://github.com/d3/d3-delaunay
+  Copyright 2018-2026 Observable, Inc.
+  Copyright 2021 Mapbox
 - d3-dispatch 3.0.1 (npm)
   https://github.com/d3/d3-dispatch
   Copyright 2010-2021 Mike Bostock
+- d3-dispatch 3.0.2 (npm)
+  https://github.com/d3/d3-dispatch
+  Copyright 2010-2026 Mike Bostock
 - d3-drag 3.0.0 (npm)
   https://github.com/d3/d3-drag
   Copyright 2010-2021 Mike Bostock
+- d3-drag 3.0.1 (npm)
+  https://github.com/d3/d3-drag
+  Copyright 2010-2026 Mike Bostock
 - d3-dsv 3.0.1 (npm)
   https://github.com/d3/d3-dsv
   Copyright 2013-2021 Mike Bostock
+- d3-dsv 3.0.2 (npm)
+  https://github.com/d3/d3-dsv
+  Copyright 2013-2026 Mike Bostock
 - d3-fetch 3.0.1 (npm)
   https://github.com/d3/d3-fetch
   Copyright 2016-2021 Mike Bostock
+- d3-fetch 3.0.2 (npm)
+  https://github.com/d3/d3-fetch
+  Copyright 2016-2026 Mike Bostock
 - d3-force 3.0.0 (npm)
   https://github.com/d3/d3-force
   Copyright 2010-2021 Mike Bostock
+- d3-force 3.0.1 (npm)
+  https://github.com/d3/d3-force
+  Copyright 2010-2026 Mike Bostock
 - d3-format 3.1.2 (npm)
+  https://github.com/d3/d3-format
+  Copyright 2010-2026 Mike Bostock
+- d3-format 3.1.3 (npm)
   https://github.com/d3/d3-format
   Copyright 2010-2026 Mike Bostock
 - d3-geo 3.1.1 (npm)
   https://github.com/d3/d3-geo
   Copyright 2010-2024 Mike Bostock
   Copyright 2008-2012 Charles Karney
+- d3-geo 3.1.2 (npm)
+  https://github.com/d3/d3-geo
+  Copyright 2010-2026 Mike Bostock
+  Copyright 2008-2012 Charles Karney
 - d3-hierarchy 3.1.2 (npm)
   https://github.com/d3/d3-hierarchy
   Copyright 2010-2021 Mike Bostock
+- d3-hierarchy 3.1.3 (npm)
+  https://github.com/d3/d3-hierarchy
+  Copyright 2010-2026 Mike Bostock
 - d3-interpolate 3.0.1 (npm)
   https://github.com/d3/d3-interpolate
   Copyright 2010-2021 Mike Bostock
+- d3-interpolate 3.0.2 (npm)
+  https://github.com/d3/d3-interpolate
+  Copyright 2010-2026 Mike Bostock
 - d3-path 3.1.0 (npm)
   https://github.com/d3/d3-path
   Copyright 2015-2022 Mike Bostock
+- d3-path 3.1.1 (npm)
+  https://github.com/d3/d3-path
+  Copyright 2015-2026 Mike Bostock
 - d3-polygon 3.0.1 (npm)
   https://github.com/d3/d3-polygon
   Copyright 2010-2021 Mike Bostock
+- d3-polygon 3.0.2 (npm)
+  https://github.com/d3/d3-polygon
+  Copyright 2010-2026 Mike Bostock
 - d3-quadtree 3.0.1 (npm)
   https://github.com/d3/d3-quadtree
   Copyright 2010-2021 Mike Bostock
+- d3-quadtree 3.0.2 (npm)
+  https://github.com/d3/d3-quadtree
+  Copyright 2010-2026 Mike Bostock
 - d3-random 3.0.1 (npm)
   https://github.com/d3/d3-random
   Copyright 2010-2021 Mike Bostock
+- d3-random 3.0.2 (npm)
+  https://github.com/d3/d3-random
+  Copyright 2010-2026 Mike Bostock
 - d3-scale-chromatic 3.1.0 (npm)
   https://github.com/d3/d3-scale-chromatic
   Copyright 2010-2024 Mike Bostock
   Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University
+- d3-scale-chromatic 3.1.1 (npm)
+  https://github.com/d3/d3-scale-chromatic
+  Copyright 2010-2026 Mike Bostock
+  Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University
 - d3-scale 4.0.2 (npm)
   https://github.com/d3/d3-scale
   Copyright 2010-2021 Mike Bostock
+- d3-scale 4.0.3 (npm)
+  https://github.com/d3/d3-scale
+  Copyright 2010-2026 Mike Bostock
 - d3-selection 3.0.0 (npm)
   https://github.com/d3/d3-selection
   Copyright 2010-2021 Mike Bostock
+- d3-selection 3.0.1 (npm)
+  https://github.com/d3/d3-selection
+  Copyright 2010-2026 Mike Bostock
 - d3-shape 3.2.0 (npm)
   https://github.com/d3/d3-shape
   Copyright 2010-2022 Mike Bostock
+- d3-shape 3.2.1 (npm)
+  https://github.com/d3/d3-shape
+  Copyright 2010-2026 Mike Bostock
 - d3-time-format 4.1.0 (npm)
   https://github.com/d3/d3-time-format
   Copyright 2010-2021 Mike Bostock
+- d3-time-format 4.1.1 (npm)
+  https://github.com/d3/d3-time-format
+  Copyright 2010-2026 Mike Bostock
 - d3-time 3.1.0 (npm)
   https://github.com/d3/d3-time
   Copyright 2010-2022 Mike Bostock
+- d3-time 3.1.1 (npm)
+  https://github.com/d3/d3-time
+  Copyright 2010-2026 Mike Bostock
 - d3-timer 3.0.1 (npm)
   https://github.com/d3/d3-timer
   Copyright 2010-2021 Mike Bostock
+- d3-timer 3.0.2 (npm)
+  https://github.com/d3/d3-timer
+  Copyright 2010-2026 Mike Bostock
 - d3-transition 3.0.1 (npm)
   https://github.com/d3/d3-transition
   Copyright 2010-2021 Mike Bostock
+- d3-transition 3.0.2 (npm)
+  https://github.com/d3/d3-transition
+  Copyright 2010-2026 Mike Bostock
 - d3-zoom 3.0.0 (npm)
   https://github.com/d3/d3-zoom
   Copyright 2010-2021 Mike Bostock
+- d3-zoom 3.0.1 (npm)
+  https://github.com/d3/d3-zoom
+  Copyright 2010-2026 Mike Bostock
 - d3 7.9.0 (npm)
   https://github.com/d3/d3
   Copyright 2010-2023 Mike Bostock
+- d3 7.9.2 (npm)
+  https://github.com/d3/d3
+  Copyright 2010-2026 Mike Bostock
 - delaunator 5.1.0 (npm)
   https://github.com/mapbox/delaunator
   Copyright (c) 2026, Mapbox
@@ -4485,6 +4620,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - @iconify/utils 3.1.7 (npm)
   https://github.com/iconify/iconify
   Copyright (c) 2021-PRESENT Vjacheslav Trushkin
+- @iconify/utils 3.1.8 (npm)
+  https://github.com/iconify/iconify
+  Copyright (c) 2021-PRESENT Vjacheslav Trushkin
 - @mermaid-js/parser 1.2.1 (npm)
   https://github.com/mermaid-js/mermaid
   Copyright (c) 2023 Yokozuna59
@@ -4579,6 +4717,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - @types/d3-selection 3.0.12 (npm)
   https://github.com/DefinitelyTyped/DefinitelyTyped
   Copyright (c) Microsoft Corporation.
+- @types/d3-selection 3.0.14 (npm)
+  https://github.com/DefinitelyTyped/DefinitelyTyped
+  Copyright (c) Microsoft Corporation.
 - @types/d3-shape 3.2.0 (npm)
   https://github.com/DefinitelyTyped/DefinitelyTyped
   Copyright (c) Microsoft Corporation.
@@ -4660,6 +4801,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - cytoscape 3.34.4 (npm)
   https://github.com/cytoscape/cytoscape.js
   Copyright (c) 2016-2026, The Cytoscape Consortium.
+- cytoscape 3.35.0 (npm)
+  https://github.com/cytoscape/cytoscape.js
+  Copyright (c) 2016-2026, The Cytoscape Consortium.
 - dagre-d3-es 7.0.14 (npm)
   https://github.com/tbo47/dagre-es
   Copyright (c) 2022-2024 Thibaut Lassalle, David Newell, Alois Klink, Sidharth Vinod and dagre-es contributors
@@ -4686,6 +4830,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   https://github.com/mathiasbynens/emoji-regex
   Copyright Mathias Bynens <https://mathiasbynens.be/>
 - es-toolkit 1.53.0 (npm)
+  https://github.com/toss/es-toolkit
+  Copyright (c) 2024 Viva Republica, Inc.
+  es-toolkit
+  Parts of the test suite and compatibility layer in es-toolkit/compat are
+  derived from Lodash (https://github.com/lodash/lodash).
+  Lodash copyright notice and MIT permission notice:
+  Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+  Based on Underscore.js, copyright Jeremy Ashkenas,
+  DocumentCloud and Investigative Reporters & Editors <http://underscorejs.org/>
+  This software consists of voluntary contributions made by many
+  individuals. For exact contribution history, see the revision history
+  available at https://github.com/lodash/lodash
+  The following license applies to all parts of this software except as
+  documented below:
+  ====
+  Permission is hereby granted, free of charge, to any person obtaining
+  a copy of this software and associated documentation files (the
+  "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to
+  the following conditions:
+  The above copyright notice and this permission notice shall be
+  included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+  EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+  LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+  OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+  WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- es-toolkit 1.53.2 (npm)
   https://github.com/toss/es-toolkit
   Copyright (c) 2024 Viva Republica, Inc.
   es-toolkit
@@ -4784,6 +4960,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
   Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
   Copyright © 2004, John Gruber
+- marked 18.4.0 (npm)
+  https://github.com/markedjs/marked
+  Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
+  Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
+  Copyright © 2004, John Gruber
 - mermaid 11.17.2 (npm)
   https://github.com/mermaid-js/mermaid
   Copyright (c) 2014 - 2022 Knut Sveidqvist
@@ -4799,6 +4980,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - p-try 2.2.0 (npm)
   sindresorhus/p-try
   Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+- package-manager-detector 1.10.0 (npm)
+  https://github.com/made-in-common/package-manager-detector
+  Copyright (c) 2020-PRESENT Anthony Fu <https://github.com/antfu>
 - package-manager-detector 1.9.0 (npm)
   https://github.com/antfu-collective/package-manager-detector
   Copyright (c) 2020-PRESENT Anthony Fu <https://github.com/antfu>
@@ -4859,6 +5043,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   https://github.com/binier/tiny-typed-emitter
   Copyright (c) 2020 Zurab Benashvili (binier) <zura.bena@gmail.com>
 - tinyexec 1.3.1 (npm)
+  https://github.com/tinylibs/tinyexec
+  Copyright (c) 2024 Tinylibs
+- tinyexec 1.5.1 (npm)
   https://github.com/tinylibs/tinyexec
   Copyright (c) 2024 Tinylibs
 - ts-dedent 2.3.0 (npm)

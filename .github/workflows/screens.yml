@@ -1,5 +1,5 @@
 # Screenshots of the redesigned screens, uploaded as artifacts (screens-ios, screens-desktop).
-# The iOS shots are built once (ios-build) and taken in 3 parallel shards (ios), then merged into screens-ios.
+# The iOS shots are built and taken on one macOS runner (ios, after a free ubuntu `yield` wait), then merged into screens-ios.
 # Separate from apps.yml/ci.yml on purpose: never a required check, so it cannot block a merge.
 #
 # Adding a screen to the iOS shots:
@@ -8,9 +8,15 @@
 #   2. In apps/ios/tools/screens.sh, add one line to `modes`: "demo-<name>|-kithDemoScreens <name>" (shards pick modes by index, nothing else to do).
 #   3. Optionally map its file to a mock in `mock_for` in scripts/screens-summary.sh.
 #
-# Screens runs only when asked (it is ~75 macOS minutes a run, and the free plan has 5 macOS slots for the account):
-#   - on a PR:      gh pr edit <n> --add-label screens   (runs now, and again on every later push while the label is on)
-#   - on a branch:  gh workflow run screens.yml -f ref=<branch>
+# How to ask for shots (Screens runs only when asked, and only the screens named: the full set is 126+ shots per
+# appearance on one macOS runner, and the free plan has 5 macOS slots for the account):
+#   - on a branch:  gh workflow run screens.yml -f ref=<branch> -f screens="demo-feed demo-crew-typing" -f appearance=both
+#       screens    mode names from `modes` in apps/ios/tools/screens.sh, space or comma separated, "demo-" prefix optional;
+#                  empty fails the run; the literal `all` = every mode (avoid). An unknown name fails and lists the valid ones.
+#       appearance light (default) | dark | both
+#   - on a PR:      put a line `screens: demo-feed demo-crew-typing` (and optionally `appearance: both`) in the PR body,
+#                   then gh pr edit <n> --add-label screens. It runs ONCE for that label; a push starts nothing, and
+#                   the label with no `screens:` line starts no macOS job. To shoot again, remove and re-add the label.
 # A plain push, another label, or a flow/batch-* PR starts no macOS job.
 name: Screens
 
@@ -21,16 +27,25 @@ on:
         description: 'Branch, tag or sha to screenshot (default: the selected ref)'
         required: false
         default: ''
+      screens:
+        description: 'iOS modes to shoot, e.g. "demo-feed demo-crew-typing" (empty fails; the literal all = every mode)'
+        required: false
+        default: ''
+      appearance:
+        description: 'light | dark | both'
+        required: false
+        default: 'light'
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [labeled, reopened]
 
-# A run that is not asked for (e.g. some other label) must not cancel a real one: it gets its own group.
+# Runs for the same branch/ref cancel the older one; different refs run side by side (unasked runs get their own group).
 concurrency:
-  group: screens-${{ (github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'screens') && !startsWith(github.head_ref, 'flow/batch-') && (github.event.action != 'labeled' || github.event.label.name == 'screens'))) && github.ref || github.run_id }}
+  group: screens-${{ (github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'screens') && !startsWith(github.head_ref, 'flow/batch-') && (github.event.action != 'labeled' || github.event.label.name == 'screens'))) && (inputs.ref || github.head_ref || github.ref) || github.run_id }}
   cancel-in-progress: true
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   # One place for the "was it asked for" rule; every other job needs it, so an unasked run is all skipped (no macOS job).
@@ -42,15 +57,80 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'screens'))
     runs-on: ubuntu-latest
     timeout-minutes: 1
+    outputs:
+      run: ${{ steps.pick.outputs.run }}
+      screens: ${{ steps.pick.outputs.screens }}
+      appearance: ${{ steps.pick.outputs.appearance }}
+    env:
+      EVENT: ${{ github.event_name }}
+      IN_SCREENS: ${{ inputs.screens }}
+      IN_APPEARANCE: ${{ inputs.appearance }}
+      PR_BODY: ${{ github.event.pull_request.body }}
     steps:
-      - run: echo "Screens asked for"
+      # Dispatch: the inputs. PR label: the `screens:` / `appearance:` lines of the PR body; no `screens:` line = nothing to
+      # shoot, so no macOS job (mapping changed files to screens is not cheap: no file-to-mode convention exists).
+      - id: pick
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            screens="$IN_SCREENS"; appearance="${IN_APPEARANCE:-light}"; run=true
+            if [ -z "$(echo "$screens" | tr -d ' ,')" ]; then
+              echo "::error::screens is empty. Name the screens (e.g. \"demo-feed demo-crew-typing\") or pass the literal all for every mode."
+              exit 1
+            fi
+          else
+            screens=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Ss]creens:[[:space:]]*//p' | head -n 1)
+            appearance=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Aa]ppearance:[[:space:]]*//p' | head -n 1)
+            appearance="${appearance:-light}"
+            if [ -n "$screens" ]; then run=true; else run=false; echo "No 'screens: <modes>' line in the PR body: nothing to shoot."; fi
+          fi
+          # The literal `all` is the full set; screens.sh reads an empty list as every mode.
+          [ "$(echo "$screens" | tr -d ' ,')" = all ] && screens=""
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "screens=$screens" >> "$GITHUB_OUTPUT"
+          echo "appearance=$appearance" >> "$GITHUB_OUTPUT"
+          echo "run=$run screens='$screens' appearance=$appearance"
 
-  # Measured (runs 47065595342..47148750469): build 4-8 min, boot 1-2 min, ~158 shots at 7-17 s each = 21-36 min
-  # in one job, which hit the old 45 min cap. Build once, shoot in 3 shards of ~10-12 min.
-  ios-build:
+  # Screens must not sit in the account's 5 macOS slots while a batch (or main) run still waits for its own: GitHub hands
+  # runners out roughly first-come, so a Screens job created earlier gets ahead of the batch's. This ubuntu job (free)
+  # waits while a ci.yml run on flow/batch-* or main has a macOS job queued, up to 45 min, then lets Screens go anyway.
+  yield:
     needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Wait while a batch or main run has a macOS job queued
+        run: |
+          waiting_macos() {
+            # prints "<run id> <branch> <job name>" for each ci.yml run on a batch branch or main with a queued macOS job
+            for status in queued in_progress; do
+              gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?status=$status&per_page=30" \
+                --jq '.workflow_runs[] | select(.head_branch == "main" or (.head_branch | startswith("flow/batch-"))) | "\(.id) \(.head_branch)"'
+            done | sort -u | while read -r id branch; do
+              gh api "repos/$GH_REPO/actions/runs/$id/jobs?filter=latest&per_page=100" \
+                --jq ".jobs[] | select(.status == \"queued\" and (.labels | map(ascii_downcase | contains(\"macos\")) | any)) | \"$id $branch \(.name)\""
+            done
+          }
+          deadline=$(( $(date +%s) + 45 * 60 ))
+          while :; do
+            hits=$(waiting_macos || true)
+            if [ -z "$hits" ]; then echo "No batch/main macOS job is queued: going ahead."; break; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then echo "Waited 45 min; going ahead anyway."; break; fi
+            echo "Waiting (macOS job queued in a batch/main ci run, Screens yields):"; echo "$hits"
+            sleep 60
+          done
+
+  # One macOS runner for the whole run: build, boot once, shoot every mode in sequence. Before: 4 runners (build + 3
+  # shards at ~24 min each, ~80 macOS-min). screens.sh now waits for a stable frame instead of a fixed sleep.
+  # The shot set is the same; the artifact keeps the name screens-ios-0 so ios-merge and the summary are unchanged.
+  ios:
+    needs: [gate, yield]
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,40 +150,16 @@ jobs:
           -derivedDataPath build/dd
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
-      # tar keeps symlinks and permissions that upload-artifact would drop.
-      - name: Pack the app
-        run: tar -C build/dd -cf ios-app.tar Build/Products/DevDebug-iphonesimulator
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-app
-          path: ios-app.tar
-          retention-days: 1
-          overwrite: true
-
-  # screens.sh retakes blank shots and exits non-zero naming any that stay blank; the upload below still runs (if: always()).
-  ios:
-    needs: [gate, ios-build]
-    runs-on: macos-26
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: ios-app
-      - name: Unpack the app
-        run: mkdir -p build/dd && tar -C build/dd -xf ios-app.tar
+      # screens.sh retakes blank shots and exits non-zero naming any that stay blank; the upload below still runs (if: always()).
       - name: Screenshots
-        run: bash apps/ios/tools/screens.sh build/dd screens ${{ matrix.shard }} 3
+        env:
+          SCREENS: ${{ needs.gate.outputs.screens }}
+          APPEARANCE: ${{ needs.gate.outputs.appearance }}
+        run: bash apps/ios/tools/screens.sh build/dd screens 0 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens-ios-${{ matrix.shard }}
+          name: screens-ios-0
           path: screens/*.png
           retention-days: 14
           if-no-files-found: warn
@@ -111,14 +167,30 @@ jobs:
 
   ios-merge:
     needs: [gate, ios]
-    if: always() && needs.gate.result == 'success'
+    # !cancelled() instead of always(): a cancelled run or a failed ios-build (shards skipped) must skip
+    # this job, not fail it. A failed shard still merges, since it may have uploaded partial shots.
+    if: >-
+      !cancelled() && needs.gate.result == 'success'
+      && (needs.ios.result == 'success' || needs.ios.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: Count iOS shot artifacts
+        id: shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts --paginate --jq '[.artifacts[].name|select(startswith("screens-ios-"))]|length' | awk '{s+=$1} END{print s+0}')
+          echo "count=${n:-0}" >> "$GITHUB_OUTPUT"
+          if [ "${n:-0}" -eq 0 ]; then echo "no iOS shots to merge"; fi
       - uses: actions/upload-artifact/merge@v4
+        if: steps.shots.outputs.count > 0
         with:
           name: screens-ios
           pattern: screens-ios-*
@@ -128,15 +200,17 @@ jobs:
           retention-days: 14
           separate-directories: false
       - uses: actions/download-artifact@v4
+        if: steps.shots.outputs.count > 0
         with:
           name: screens-ios
           path: screens
       - name: Summary
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && steps.shots.outputs.count > 0
         run: bash scripts/screens-summary.sh ios screens >> "$GITHUB_STEP_SUMMARY"
 
   desktop:
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

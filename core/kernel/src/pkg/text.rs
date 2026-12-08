@@ -5,7 +5,7 @@
 use super::py::{is_space, is_word, strip};
 
 /// `re.match(r'^---\n(.*?)\n---\n?', text, re.S)`: `(the frontmatter, the rest)`.
-fn split(text: &str) -> Option<(&str, &str)> {
+pub(super) fn split(text: &str) -> Option<(&str, &str)> {
     let rest = text.strip_prefix("---\n")?;
     let j = rest.find("\n---")?;
     let after = &rest[j + 4..];

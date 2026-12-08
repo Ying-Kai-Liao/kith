@@ -2285,7 +2285,8 @@ fn service_keys_go_through_a_real_daemon_to_the_owner_alone() {
     let conn = rusqlite::Connection::open(&Layout::new(&m).db).expect("core.db");
     conn.busy_timeout(Duration::from_secs(5)).expect("timeout");
     conn.execute_batch(
-        "INSERT INTO secret_profiles (profile, person) VALUES ('github/work', 'kai');
+        "INSERT INTO people (id, owner) VALUES ('kai', 1);
+         INSERT INTO secret_profiles (profile, person) VALUES ('github/work', 'kai');
          INSERT INTO secret_vars (profile, var, source) VALUES ('github/work', 'GITHUB_TOKEN', 'keychain:kith-github#work');
          INSERT INTO secret_grants (agent, service, profile, seq) VALUES ('coder', 'github', 'github/work', 0);",
     )

@@ -85,6 +85,14 @@ Available memory is `kern.memorystatus_level` on macOS (the "free percentage" `m
 prints) and `MemAvailable` on Linux; a platform or read error counts as room. `GET /health` has a
 `gate` object with the running and waiting counts, the limits and the latest reading.
 
+The owner's `hostHealth` RPC says how strained this computer is: `cpu.load1` (1-minute load average), `gate`
+(`running`, `waiting`, `blocked`, `maxRunning` and the gate's own `freePercent` and `swapUsedGb`, the same reading
+as above), `claudeProcesses` (processes named `claude`, read from libproc or `/proc`, no `ps`), a `kith` list on each
+disk (`machine`, `agents`: what of Kith lives on that volume) and one `state`: `lowDisk` when a volume with Kith on it
+has under 10% or 20 GB free, else `busy` when load per core is 1.5 or more, memory pressure is warn or critical, or
+the gate is blocked with runs waiting (`holding`), else `ok`. An older host lacks these fields: read a missing
+`state` as unknown. The answer is cached for 5 seconds.
+
 ## Chat channels (Discord, Telegram, Slack)
 
 The host runs kith's chat bots (`src/channels/`): people, `@agent`, threads and

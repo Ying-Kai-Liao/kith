@@ -151,3 +151,77 @@ async fn an_invite_posts_a_preview_only_its_link_opens_and_the_note_stays_out_of
     let text = String::from_utf8(plain).unwrap();
     assert!(!text.contains("\"ben\"") && !text.contains(id), "no person id or invite id inside: {text}");
 }
+
+/// Starts `createInvite` with the cloud's invite post held; returns the task, once the post has arrived, and the release.
+async fn invite_held(
+    r: &Rig,
+    b: Value,
+) -> (tokio::task::JoinHandle<anyhow::Result<Value>>, std::sync::Arc<tokio::sync::Notify>) {
+    let (arrived, release) =
+        (std::sync::Arc::new(tokio::sync::Notify::new()), std::sync::Arc::new(tokio::sync::Notify::new()));
+    *r.fake.stall_invites.lock().unwrap() = Some((arrived.clone(), release.clone()));
+    let hub = r.hub.clone();
+    let task = tokio::spawn(async move { dispatch(&hub, &Caller::Local, "createInvite", b).await });
+    tokio::time::timeout(std::time::Duration::from_secs(20), arrived.notified()).await.expect("the post arrived");
+    (task, release)
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_refused_invite_post_puts_back_the_person_grants_and_invite() {
+    let r = Rig::new().await;
+    r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
+    let e = call(&r, "createInvite", json!({"name": "Ben", "agents": {"house": "member"}})).await.unwrap_err();
+    assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().is_empty(), "no invite row");
+    assert!(r.hub.store.people().unwrap().is_empty(), "no person");
+    assert!(!r.allowed("ben", "house"), "no grant");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_auth_write_completes_while_an_invites_cloud_post_is_held() {
+    let r = Rig::new().await;
+    let (task, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
+    let other = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        call(&r, "setPersonAccess", json!({"personId": "ben", "agents": {"house": "member", "money": "member"}})),
+    )
+    .await
+    .expect("not stalled behind the invite's cloud post");
+    other.unwrap();
+    release.notify_one();
+    let out = task.await.unwrap().unwrap();
+    *r.fake.stall_invites.lock().unwrap() = None;
+    assert_eq!(out["personId"], "ben");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_revoke_during_the_invite_post_leaves_no_live_invite() {
+    let r = Rig::new().await;
+    let (task, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
+    let id = r.hub.store.invites().unwrap().remove(0).invite_id;
+    call(&r, "revokeInvite", json!({"inviteId": id})).await.unwrap();
+    release.notify_one();
+    let e = task.await.unwrap().unwrap_err();
+    *r.fake.stall_invites.lock().unwrap() = None;
+    assert!(format!("{e:#}").contains("Try again in a moment"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().iter().all(|i| !i.open(now_ms())), "no open invite");
+    let posts = r.fake.posts.lock().unwrap().clone();
+    assert!(posts.iter().filter(|(p, _)| p.contains(&id)).count() >= 1, "the cloud's copy was revoked");
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn removing_the_person_during_the_invite_post_leaves_no_live_invite() {
+    let r = Rig::new().await;
+    let (task, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
+    call(&r, "revokePerson", json!({"personId": "ben"})).await.unwrap();
+    release.notify_one();
+    let e = task.await.unwrap().unwrap_err();
+    *r.fake.stall_invites.lock().unwrap() = None;
+    assert!(format!("{e:#}").contains("Try again in a moment"), "{e:#}");
+    assert!(r.hub.store.invites().unwrap().iter().all(|i| !i.open(now_ms())), "no open invite");
+    assert!(!r.allowed("ben", "house"));
+}

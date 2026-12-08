@@ -1,0 +1,28 @@
+.machine-status {
+  color: var(--secondary);
+}
+.machine-status.warning {
+  color: var(--attention);
+}
+.machine-line {
+  display: block;
+}
+.machine-line-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.machine-meter {
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--kith-ink, currentColor) 10%, transparent);
+  overflow: hidden;
+}
+.machine-meter > div {
+  height: 100%;
+  background: color-mix(in srgb, var(--kith-ink, currentColor) 45%, transparent);
+}
+.machine-meter.strained > div {
+  background: var(--attention);
+}
