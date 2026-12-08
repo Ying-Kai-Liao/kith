@@ -28,6 +28,7 @@ import { registerIncomingCall } from './incoming-call'
 import { fromRenderer } from './ipc-guard'
 import { isPageContents, refusePageSenders, registerPageHost, registerPageScheme } from './page-host'
 import { isRendererURL, isSafeExternalURL } from '../shared/navigation'
+import { stopDiagramFrame } from '../shared/diagram-frame'
 import { registerCrashDumps, registerErrorReports } from './error-reports'
 import { openSettingsWindow, registerProfileMenu } from './settings-window'
 import type { SettingsPage } from '../shared/settings-pages'
@@ -209,6 +210,7 @@ function registerIPC(tray: Tray) {
     }
   })
   ipcMain.handle('app:linkPreview', fromRenderer((_e, url: unknown) => linkPreview(url)))
+  ipcMain.handle('app:stopDiagramFrame', fromRenderer((e) => stopDiagramFrame(e.sender.mainFrame)))
   ipcMain.on('app:openSettings', (_e, url: string) => {
     if (url.startsWith('x-apple.systempreferences:')) void shell.openExternal(url)
   })

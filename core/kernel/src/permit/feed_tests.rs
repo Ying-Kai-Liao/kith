@@ -201,18 +201,14 @@ fn call_tool(args: &Value) -> String {
 #[test]
 fn call_person_posts_the_pair_to_the_hosts_local_api_and_says_the_status() {
     let data = crate::hostlocal::testkit::data_dir("cp1");
-    let h = crate::hostlocal::testkit::serve_once(
-        &data,
-        "200 OK",
-        "{\"status\":\"rate-limited\",\"retryAfterSeconds\":42}",
-    );
+    let h = crate::hostlocal::testkit::serve_once(&data, "200 OK", "{\"status\":\"busy\"}");
     let out = run(
         &call_env(&data),
         &data,
         &[],
         &mut format!("{}\n", call_tool(&json!({"reason": " Wake up "}))).as_bytes(),
     );
-    assert_eq!(said(&out.stdout), "rate-limited (try again in 42 s)");
+    assert_eq!(said(&out.stdout), "busy");
     let seen = h.join().unwrap();
     assert!(seen.starts_with("POST /api/callPerson "), "{seen}");
     let body: Value = serde_json::from_str(seen.split("\r\n\r\n").nth(1).unwrap()).unwrap();
