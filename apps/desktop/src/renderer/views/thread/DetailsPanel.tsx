@@ -13,6 +13,7 @@ import { KithDetails, KithHeader } from '../bots/kith/KithDetails'
 import { useKithInfo } from '../bots/kith/use-kith'
 import { MemoryCard } from '../bots/MemoryView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
+import { FollowUpsSection } from '../routines/FollowUpsSection'
 import { RoutinesView } from '../routines/RoutinesView'
 import { MacChatButton } from './MacChatButton'
 import { BotGuestAvatar } from '../../components/kith'
@@ -38,7 +39,7 @@ const TABS: { id: DetailsTab; label: string }[] = [
 ]
 
 /** The inspector beside a conversation (Grok Bot's): who the bot is, then its details, memory and settings. */
-export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTab, editGroup, addMember, addPerson, share, close }: {
+export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTab, editGroup, addMember, addPerson, close }: {
   botId: string
   routineId: string | null
   /** Why a call can't start now (offline, no voice); null when it can. */
@@ -52,7 +53,6 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
   addMember: () => void
   /** Opens the Add person sheet for this room (SPEC §2). */
   addPerson: (preset?: PersonPreset) => void
-  share: () => void
   close: () => void
 }) {
   const store = useStore()
@@ -67,11 +67,6 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
     <div className="details-panel">
       <div className="details-drag" />
       <div className="details-actions">
-        {bot && !group && !isFlagged(bot) ? (
-          <button className="details-template press" title="Create template" onClick={share}>
-            <Icon name="square.and.arrow.up" size={12} weight="medium" /> Create template
-          </button>
-        ) : <span />}
         <MacChatButton className="ringed" title="Close details" icon="xmark" onClick={close} />
       </div>
       <div className="details-scroll">
@@ -113,7 +108,7 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
 /** Details: about, cost, schedules and routines, projects, harness, skills. An hq bot's Kith details lead; without them the form's About card and the routines stand alone. */
 function DetailsBody({ botId, routineId, kith }: { botId: string; routineId: string | null; kith: KithInfoStore | null }) {
   // One list of routines: the Kith schedules rows KithDetails offers as `extra` would repeat them.
-  const routines = () => <RoutinesView botId={botId} initialId={routineId} />
+  const routines = () => <><FollowUpsSection botId={botId} /><RoutinesView botId={botId} initialId={routineId} /></>
   if (kith && !kith.unsupported && kith.info) {
     return <KithDetails kith={kith} about={<BotSettingsPanel botId={botId} part="often" bare />} routines={routines} />
   }
