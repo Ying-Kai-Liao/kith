@@ -84,3 +84,11 @@
 .md-rule {
   margin: 4px 0;
 }
+
+/* A ```mermaid diagram at its natural size; a wide one scrolls sideways (MermaidBlock). */
+.md-diagram img {
+  display: block;
+  padding: 10px;
+  box-sizing: content-box;
+  max-width: none;
+}
