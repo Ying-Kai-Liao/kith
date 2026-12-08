@@ -306,6 +306,7 @@ jobs:
               - 'serve/host/src/cards/mod.rs'
               - 'serve/host/src/api/authority.rs'
               - 'serve/host/src/run_outbox.rs'
+              - 'serve/host/src/market/access.rs'
               - 'core/runtime/src/revoke_order.rs'
               - 'core/runtime/src/import/authority.rs'
               - 'core/kernel/src/secrets/authority.rs'
