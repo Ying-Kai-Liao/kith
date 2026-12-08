@@ -74,6 +74,8 @@ struct Composer: View {
     private var memberAgents: [GroupAgent] { model.myRooms[botId] != nil && thread == nil ? model.groupAgents(botId) : [] }
     private var memberTag: GroupAgent? {
         guard !memberAgents.isEmpty, !memberAgents.contains(where: { MemberRoomLogic.mentions(draft, agent: $0.name) }) else { return nil }
+        // Replying to an agent's message tags that agent; a typed @ (above) still wins.
+        if let replied = model.replyQuotes[botId], replied.kind == "agent", let hit = memberAgents.first(where: { $0.id == replied.data.author }) { return hit }
         return MemberGroupLogic.defaultTag(entries: model.chat(botId), agents: memberAgents)
     }
 
@@ -243,18 +245,26 @@ struct Composer: View {
         return items
     }
 
-    /// Above the field, inside the dock: the quoted message and the files going out.
-    private var accessory: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let quote {
-                quoteChip(quote).transition(.move(edge: .bottom).combined(with: .opacity))
+    /// Above the field, inside the dock: the quoted message, who the message goes to and the files going out. One 10 pt inset
+    /// for all three; the stack alone carries the top padding.
+    @ViewBuilder private var accessory: some View {
+        if quote != nil || memberTag != nil || !files.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote, let replied = model.replyQuotes[botId] {
+                    ReplyQuoteCard(quote: quote, name: model.replyName(of: replied), mine: replied.kind == "user") {
+                        model.replyQuotes[botId] = nil
+                    }
+                    .padding(.horizontal, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let tag = memberTag {
+                    memberTagChip(tag).transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if !files.isEmpty {
+                    fileChips.transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-            if let tag = memberTag {
-                memberTagChip(tag).transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if !files.isEmpty {
-                fileChips.transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            .padding(.top, 8)
         }
     }
 
@@ -266,8 +276,7 @@ struct Composer: View {
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Palette.panel, in: Capsule())
-        .padding(.leading, 14)
-        .padding(.top, 8)
+        .padding(.horizontal, 10)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Sending to \(tag.name)")
     }
@@ -297,18 +306,6 @@ struct Composer: View {
     /// The line being replied to (main chat only; a thread has its own box).
     private var quote: String? { thread == nil ? model.replyQuotes[botId].flatMap(ReplyQuote.line(of:)) : nil }
 
-    /// Over the box while replying to a message; its x drops the quote.
-    private func quoteChip(_ line: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrowshape.turn.up.left").font(.caption).foregroundStyle(Palette.muted)
-            Text(line).kithText(.secondary).foregroundStyle(Palette.ink).lineLimit(1)
-            Spacer(minLength: 0)
-            IconButton("Cancel reply", systemImage: "xmark") { model.replyQuotes[botId] = nil }
-        }
-        .padding(.leading, 14)
-        .padding(.top, 8)
-    }
-
     private var fileChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -321,7 +318,6 @@ struct Composer: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, 8)
         }
     }
 

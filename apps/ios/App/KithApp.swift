@@ -353,14 +353,14 @@ private struct DebugHooks: ViewModifier {
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
-                case "reply-agent-composer", "reply-agent-sent", "reply-group-composer", "reply-group-sent",
+                case "reply-agent-composer", "reply-agent-sent", "reply-agent-sent-long", "reply-group-composer", "reply-group-sent",
                      "reply-member-group-composer", "reply-member-group-sent":
                     let chat = screen.hasPrefix("reply-member-group") ? DemoScreens.inviteeGroupId
                         : screen.hasPrefix("reply-group") ? DemoScreens.replyGroupId : DemoScreens.chatBotId
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: chat)
                     }
-                case "reply-person-sent": app.accounts.selection = PersonChatRoute.ref("ben")
+                case "reply-person-sent", "reply-person-composer": app.accounts.selection = PersonChatRoute.ref("ben")
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
@@ -479,6 +479,7 @@ final class AppStore {
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
             if DemoScreens.name == "reply-person-sent" { personChats = DemoScreens.replyPersonStore() }
+            if DemoScreens.name == "reply-person-composer" { personChats = DemoScreens.replyPersonStore(composer: true) }
             return
         }
         #endif
