@@ -164,7 +164,7 @@ struct SettingsView: View {
         }
         .machineHealthPolling(every: .seconds(60)) { await accounts.refreshMachineHealth() }
         .page("Settings", pushed: pushed)
-        .kithSheet(isPresented: $pairing) { PairingView(inModal: true) }
+        .kithSheet(isPresented: $pairing) { AddMacSheet() }
         .kithSheet(isPresented: $aboutAnalytics) { AnalyticsSheet() }
         .kithSheet(isPresented: $showLicenses) { LicensesSheet() }
         .task { if app.openWidgets { app.openWidgets = false; widgets = true } }
