@@ -362,7 +362,7 @@ private struct DebugHooks: ViewModifier {
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings": youScreen = "you-bots"
                 case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }

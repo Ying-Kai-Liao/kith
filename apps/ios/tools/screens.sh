@@ -117,6 +117,7 @@ modes=(
   "demo-agent-advanced|-kithDemoScreens agent-advanced"
   "demo-agent-permissions|-kithDemoScreens agent-permissions"
   "demo-agent-keys|-kithDemoScreens agent-keys"
+  "demo-agent-topics|-kithDemoScreens agent-topics"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
   "demo-keys-replace|-kithDemoScreens keys-replace"
