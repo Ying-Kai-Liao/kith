@@ -21,6 +21,13 @@ FILES=(
   serve/host/src/market/composio/guest.rs  # the guest slot, read-only config, guest call
   serve/host/src/market/own_accounts.rs    # finish, disconnect and the closing sweep
   core/runtime/src/authority/revoke.rs  # remove/leave delete a guest's own profiles
+  core/runtime/src/authority/own_accounts.rs  # the own-account writes, close_all_of
+  core/runtime/src/authority/write.rs   # forget, member --rm by the current id
+  core/runtime/src/authority/agents.rs  # the rename merge keeps G5 (settle_merged)
+  serve/host/src/remote/forget.rs       # forget_whole: the End first, then the host's rows, the core's removal last
+  serve/host/src/store/share.rs         # forget_person_rows, ended_people
+  serve/host/src/remote/members.rs      # end_access: the last membership gone ends their accounts
+  serve/host/src/api/people.rs          # revoke_person: a Remove ends their accounts
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

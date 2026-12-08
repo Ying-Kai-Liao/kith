@@ -737,9 +737,9 @@ fn a_removal_deletes_their_agent_rows_under_every_id_they_went_by_and_closes_the
 }
 
 #[test]
-fn a_removal_or_a_leave_cannot_be_undone_into_the_guests_own_accounts() {
-    // The leave is the same core write as the removal (`forget_whole` -> `person --rm`): rows gone, accounts closing,
-    // and an undo finds no person to restore anything for.
+fn a_removal_cannot_be_undone_into_the_guests_own_accounts() {
+    // The core's removal (the host's `forget_whole`, a fresh start): rows gone, accounts closing, and an undo finds no
+    // person to restore anything for. The host's End (Remove, leave) is the host sweep's `end_marks` (tests in guest_tests).
     let mut rig = connected();
     rig.call("people.removePerson", &json!({"id": "sam"}))
         .unwrap();
@@ -814,4 +814,17 @@ fn a_suspended_guest_is_refused_new_use_and_the_undo_finds_the_rows_and_tokens_a
         use_it(&mut rig, "house", "sam", "googledrive/g-2")["ok"],
         true
     );
+}
+
+#[test]
+fn a_removal_by_an_old_id_is_refused_and_changes_nothing() {
+    let mut rig = connected();
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "anna"}))
+        .unwrap();
+    let before = rig.tables();
+    let e = rig
+        .call("people.removePerson", &json!({"id": "sam"}))
+        .unwrap_err();
+    assert!(e.contains("renamed to anna"), "{e}");
+    assert_eq!(rig.tables(), before);
 }

@@ -649,6 +649,12 @@ impl KeptNote {
 pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<String>, Vec<String>)> {
     check_id(pid)?;
     tables(auth);
+    // An old id names no one to remove: the person is under the id they have now, and a removal under the old one would
+    // delete nothing yet say it had.
+    let now = secrets::canonical(auth, pid);
+    if now != pid && !people(auth).contains_key(pid) {
+        return die(format!("'{pid}' was renamed to {now}"));
+    }
     // their bots go with them: a bot is never more than its owner's, so without one it has no access anyway
     let mut gone = vec![pid.to_owned()];
     let mut i = 0;

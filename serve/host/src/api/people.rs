@@ -802,6 +802,18 @@ async fn revoke_person(hub: &Arc<Hub>, id: &str, revoke: bool, mode: PersonRevok
     if let Some(pending) = pending {
         out["revokePending"] = pending.into();
     }
+    // A Remove ends their own connector accounts now (a pause keeps them). A failure is the sweep's to finish, since the
+    // contact it ended is read on every pass.
+    if revoke && mode == PersonRevokeMode::Remove {
+        use crate::market::own_accounts::{RealCore, end_person};
+        if let Err(e) = end_person(&hub.store, &RealCore, id).await {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                person = id,
+                "couldn't end a removed person's own accounts yet; the sweep will"
+            );
+        }
+    }
     Ok(out)
 }
 
