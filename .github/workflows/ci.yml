@@ -1652,6 +1652,12 @@ jobs:
       - name: Test
         run: npm test
 
+  # Three parts, three runners at once, so the job takes as long as the slowest part (the Release archive, ~9 minutes)
+  # instead of their sum (~25). The compilation cache cannot shorten a serial run on a batch: it hits the SDK's clang
+  # modules and the third-party packages, but every first-party module (KithKit, KithUI, the app, the extensions)
+  # misses whenever the batch touched iOS sources, and the three builds use different flags (Debug with testability,
+  # DevDebug, Release -O whole-module), so one build's results do not serve the next. The `ci` gate needs `ios`, which
+  # waits for every part.
   ios:
     needs: changes
     # Heavy runs do all of it. A light pull request that changes iOS code runs only the Kit tests (macOS runners are
@@ -1659,6 +1665,12 @@ jobs:
     if: (needs.changes.outputs.ios == 'true' && needs.changes.outputs.heavy == 'true') || (github.event_name == 'pull_request' && needs.changes.outputs.ios_kit == 'true')
     runs-on: macos-26
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # A light pull request that changes iOS code starts only the kit leg, so no dev or release runner sits idle.
+        part: ${{ fromJSON(needs.changes.outputs.heavy == 'true' && '["kit","dev","release"]' || '["kit"]') }}
+    name: ios (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v4
       # Restored on every run, saved only on main (a PR ref's cache is unreadable by other refs, and each save is a new
@@ -1670,7 +1682,8 @@ jobs:
           path: build/dd/SourcePackages
           key: ${{ runner.os }}-ios-packages-${{ hashFiles('apps/ios/Kit/Package.swift', 'apps/Kith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       # Xcode 26 compilation caching: a module whose sources, flags and compiler are unchanged is not compiled again,
-      # across the three builds and across runs. Keyed by the Xcode build, so a new runner image starts clean.
+      # across runs. Keyed by the part (each part has its own flags, so its own entries, and the three saves together
+      # are the size of the one save before) and by the Xcode build, so a new runner image starts clean.
       - name: Xcode version
         id: xcode
         run: echo "build=$(xcodebuild -version | tr -d '\n ')" >> "$GITHUB_OUTPUT"
@@ -1678,10 +1691,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/xcode-cc
-          key: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
+          key: ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-${{ github.sha }}
+          # The second prefix is the single cache every part shared before the split; it seeds each part until main saves its own.
+          restore-keys: |
+            ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-
+            ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
       # The Kit package's unit tests (KithKitTests, KithUITests) need a simulator, so xcodebuild, not swift test.
       - name: Test the Kit package on the simulator
+        if: matrix.part == 'kit'
         working-directory: apps/ios/Kit
         # xcodebuild hands TEST_RUNNER_* to the test process without the prefix: MermaidRendererTests reads it to skip
         # the pixel check, because this headless simulator returns blank web view snapshots.
@@ -1720,7 +1737,7 @@ jobs:
       # A test host that dies leaves only "Restarting after unexpected exit" in the log; the result bundle and the
       # crash reports hold the stack.
       - name: Upload the Kit test results and crash reports
-        if: always()
+        if: always() && matrix.part == 'kit'
         uses: actions/upload-artifact@v4
         with:
           name: ios-kit-test-results
@@ -1730,8 +1747,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # The project is committed (xcodegen output), so there is nothing to generate.
+      # arm64 only: the runners and every simulator in use are Apple silicon, and the default for this generic
+      # destination also compiled an x86_64 slice, which doubled the Swift compile.
       - name: Build iOS Dev for the simulator
-        if: needs.changes.outputs.heavy == 'true'
+        if: matrix.part == 'dev'
         run: >-
           xcodebuild build
           -project apps/Kith.xcodeproj
@@ -1739,13 +1758,15 @@ jobs:
           -configuration DevDebug
           -derivedDataPath build/dd
           -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64
+          ONLY_ACTIVE_ARCH=NO
           CODE_SIGNING_ALLOWED=NO
           COMPILATION_CACHE_ENABLE_CACHING=YES
           COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
       # DEBUG-only code compiles in DevDebug, so only a Release build catches it (TestFlight failed after #1300).
       # Same scheme and configuration as the TestFlight archive (project.yml: iOS, archive config Release).
       - name: Archive iOS Release for a device (unsigned), as TestFlight does
-        if: needs.changes.outputs.heavy == 'true'
+        if: matrix.part == 'release'
         run: >-
           xcodebuild archive
           -project apps/Kith.xcodeproj
@@ -1761,7 +1782,7 @@ jobs:
         if: needs.changes.outputs.heavy == 'true'
         run: du -sh build/xcode-cc build/dd/SourcePackages || true
       - uses: actions/cache/save@v4
-        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && matrix.part == 'kit'
         with:
           path: build/dd/SourcePackages
           key: ${{ steps.spm.outputs.cache-primary-key }}
