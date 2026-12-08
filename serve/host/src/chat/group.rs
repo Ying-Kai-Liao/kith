@@ -32,6 +32,10 @@ use crate::store::{
     BotConfig, BotGuest, BotKind, BotState, Charge, ConvState, Conversation, EndedWhy, Entry, EntryKind, Lane, Stay,
     Store, is_person_message, now_ms,
 };
+mod responders;
+
+pub(crate) use responders::responders;
+
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -891,22 +895,6 @@ fn since_last_user_message(hub: &Hub, conv: &Conversation) -> Result<Vec<Entry>>
     });
     let start = recent.iter().rposition(is_person_message).unwrap_or(0);
     Ok(recent[start..].to_vec())
-}
-
-/// Who answers: the members @-mentioned since the user's last message, or everyone
-/// when nobody (or `@all` / `@everyone`) is.
-///
-/// In a room with people (`with_people`) only a member somebody @-mentions answers, never everyone: no mention starts
-/// nothing, and `@all` is not a mention (rule 6; the author is not asked to pay for a whole room).
-pub(crate) fn responders<'a>(members: &'a [BotConfig], messages: &[Entry], with_people: bool) -> Vec<&'a BotConfig> {
-    let texts: Vec<&str> = messages.iter().filter_map(|e| e.data["text"].as_str()).collect();
-    let named: Vec<&BotConfig> =
-        members.iter().filter(|m| texts.iter().any(|t| handles(&m.name).iter().any(|h| mentions(t, h)))).collect();
-    if with_people {
-        return named;
-    }
-    let everyone = texts.iter().any(|t| mentions(t, "all") || mentions(t, "everyone"));
-    if everyone || named.is_empty() { members.iter().collect() } else { named }
 }
 
 /// Ways to @-mention a bot: its full name, without spaces, or its first word (lowercased).
