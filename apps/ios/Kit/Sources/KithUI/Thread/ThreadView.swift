@@ -231,7 +231,7 @@ public struct ThreadView: View {
 
     func isOpen(_ group: TopicGroup) -> Bool {
         expandedTopics.contains(group.id)
-            || model.focusEntry.map { $0.chat == botId && group.contains($0.entry) } == true
+            || model.focusEntry.map { $0.chat == botId && $0.entry.map(group.contains) == true } == true
     }
 
     func toggleTopic(_ id: String) {
@@ -578,8 +578,13 @@ extension ThreadView {
                 guard let pending, pending.chat == botId else { return }
                 model.pendingThread = nil
                 // The same path as a search result: the list waits for the row, scrolls to it and flashes it once.
+                // A jump already asked for in this chat (a Feed post inside a thread) keeps its own target.
+                guard model.focusEntry?.chat != botId else { return }
                 model.focusEntry = BotStore.FocusEntry(chat: botId, entry: pending.root)
             }
+            .focusJump(chat: botId, model: model, entries: { model.allEntries(botId) }, canLoadOlder: { model.canLoadOlder(botId) },
+                       loadOlder: { await model.loadOlder(botId) }, loadThread: { await model.loadThread(botId, root: $0) },
+                       onGone: { following = true })
             // The threads the reader has unread replies in are on screen too: read them.
             .background {
                 ForEach(readThreads, id: \.self) { Color.clear.readingConversation(botId, thread: $0) }
@@ -682,8 +687,8 @@ extension ThreadView {
 
     /// The search result was shown: what held it stays open once the focus is gone (its reply, its run).
     private func settleFocus(in items: [ChatItem]) {
-        if let f = model.focusEntry, f.chat == botId {
-            gistOpened.insert(f.entry)
+        if let f = model.focusEntry, f.chat == botId, let entry = f.entry {
+            gistOpened.insert(entry)
         }
         model.focusEntry = nil
     }

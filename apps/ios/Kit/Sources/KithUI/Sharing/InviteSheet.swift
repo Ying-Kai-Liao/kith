@@ -35,8 +35,9 @@ public struct InviteSheet: View {
             if let done = model.updated {
                 CardForm {
                     CardSection {
-                        Label("Added \(model.people.person(done)?.name ?? model.who).", systemImage: "checkmark.circle")
-                            .foregroundStyle(Palette.text)
+                        Label {
+                            Text("Added \(model.people.person(done)?.name ?? model.who).").foregroundStyle(Palette.text)
+                        } icon: { DoneMark() }
                     }
                 }
             } else if let made = model.created {
