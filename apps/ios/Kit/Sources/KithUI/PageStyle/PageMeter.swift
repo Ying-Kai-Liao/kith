@@ -79,7 +79,9 @@ public struct TimeTile: View {
                 .foregroundStyle(dimmed ? Palette.tertiary : Palette.text)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
+        .minimumScaleFactor(0.6)
+        // Room at the sides so a long day ("MON-FRI") shrinks instead of touching the tile's edge.
+        .padding(.horizontal, size * 0.1)
         .frame(width: size, height: size)
         .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
         .accessibilityElement(children: .ignore)

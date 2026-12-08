@@ -114,6 +114,8 @@ public struct SummaryRow<Faces: View>: View {
     var warning: String?
     var secondary: String?
     var action: (() -> Void)?
+    /// False with no faces, so the text sits on the page's text edge instead of 10 pt in.
+    var hasFaces = true
     @ViewBuilder let faces: Faces
 
     public init(primary: String, warning: String? = nil, secondary: String? = nil, action: (() -> Void)? = nil, @ViewBuilder faces: () -> Faces) {
@@ -134,8 +136,8 @@ public struct SummaryRow<Faces: View>: View {
     }
 
     private func row(chevron: Bool) -> some View {
-        HStack(spacing: 10) {
-            HStack(spacing: -8) { faces }
+        HStack(spacing: hasFaces ? 10 : 0) {
+            if hasFaces { HStack(spacing: -8) { faces } }
             VStack(alignment: .leading, spacing: 1) {
                 firstLine.lineLimit(1)
                 if let secondary { Text(secondary).font(.footnote).foregroundStyle(Palette.secondary).lineLimit(1) }
@@ -154,6 +156,13 @@ public struct SummaryRow<Faces: View>: View {
         let lead = Text(primary).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
         guard let warning else { return lead }
         return lead + Text(" · \(warning)").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.attention)
+    }
+}
+
+extension SummaryRow where Faces == EmptyView {
+    public init(primary: String, warning: String? = nil, secondary: String? = nil, action: (() -> Void)? = nil) {
+        self.init(primary: primary, warning: warning, secondary: secondary, action: action, faces: { EmptyView() })
+        hasFaces = false
     }
 }
 

@@ -117,7 +117,7 @@ public struct InnerPageGallery: View {
                 }
             }
         }
-        .summary { SummaryRow(primary: "3 routines", warning: "1 failed", secondary: "Next at 9:00", faces: { EmptyView() }) }
+        .summary { SummaryRow(primary: "3 routines", warning: "1 failed", secondary: "Next at 9:00") }
     }
 
     private var thingPage: some View {
