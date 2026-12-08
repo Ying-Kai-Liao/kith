@@ -24,25 +24,27 @@ struct HiddenAgentsPage: View {
     }
 
     var body: some View {
-        PageScroll {
-            // No section title: the page's own title already says it.
-            VStack(alignment: .leading, spacing: 12) {
-                if hiddenBots.isEmpty {
-                    PageEmptyLine("No hidden agents.")
-                } else {
+        InnerPage("Hidden agents", back: "You") {
+            TileIcon(systemName: "eye.slash").frame(width: 36, height: 36)
+        } context: {
+            EmptyView()
+        } content: {
+            // No section title or count line: the page's own title already says it.
+            if hiddenBots.isEmpty {
+                PageEmptyLine("No hidden agents.", hint: "Hide one from its page in Crew.")
+            } else {
+                PageGrid {
                     ForEach(hiddenBots) { item in
                         let store = item.store, bot = item.bot
-                        SettingRow(bot.name, subtitle: store.hostName, picture: {
+                        // A second tap is harmless: it sets the same value, and the row is gone after the first.
+                        PageRow(title: bot.name, subtitle: "", trailing: .pill("Unhide") {
+                            withAnimation(Motion.layout) { store.setHidden(bot, false) }
+                        }) {
                             CharacterAvatar(bot: bot, size: 46, animated: false)
-                        }, trailing: {
-                            PagePill(title: "Unhide") {
-                                withAnimation(Motion.layout) { store.setHidden(bot, false) }
-                            }
-                        })
+                        }
                     }
                 }
             }
         }
-        .page("Hidden agents", pushed: true)
     }
 }
