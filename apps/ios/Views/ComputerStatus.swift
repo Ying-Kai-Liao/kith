@@ -127,6 +127,7 @@ struct ComputerPage: View {
             PageStatus(status.text, dot: status.dot)
         } content: {
             if showsRightNow { rightNow }
+            if showsRightNow { PlansSection(store: store) }
             if showsOnIt { onIt }
             PageSection("On this iPhone") {
                 PageGrid {
@@ -352,5 +353,53 @@ private struct MemoryMeterRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.title)
         .accessibilityValue([row.value, row.detail].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// Owner's plan usage on the One Mac page: one meter per harness account window, read the way Accounts reads them.
+/// Shows nothing when the read fails or no account reports a window; a skeleton until the read answers.
+private struct PlansSection: View {
+    let store: BotStore
+    @State private var accounts: [HarnessAccount]?
+    @State private var failed = false
+
+    var body: some View {
+        let rows = (accounts ?? []).flatMap { account in
+            account.windows.sorted { $0.name == "seven_day" && $1.name != "seven_day" }.compactMap { window in window.percent.map { (account, window, $0) } }
+        }
+        Group {
+            if !rows.isEmpty {
+                PageSection("Plans") {
+                    PageGrid {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            let (account, window, percent) = row
+                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.windowLabel(window.name))",
+                                         value: "\(Int(percent.rounded()))%",
+                                         fraction: percent / 100,
+                                         detail: window.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" }) {
+                                TileIcon(systemName: "gauge")
+                            }
+                        }
+                    }
+                }
+            } else if accounts == nil && !failed {
+                PageSection("Plans") { PageSkeleton(rows: 2) }
+            }
+        }
+        .task(id: store.computer.id) { await load() }
+    }
+
+    /// The demo meters stand in for the read, as on the Usage page.
+    private func load() async {
+        if let demo = DemoScreens.meterAccounts {
+            accounts = demo
+            return
+        }
+        guard let client = store.client else { return }
+        do {
+            accounts = try await client.accounts().accounts
+        } catch {
+            failed = true
+        }
     }
 }
