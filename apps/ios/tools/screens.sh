@@ -3,6 +3,8 @@
 # CI only (.github/workflows/screens.yml); run from the repo root after the build.
 # Usage: apps/ios/tools/screens.sh <derived-data-dir> <out-dir> [shard] [shards]
 # A mode is shot when its index in `modes` % shards == shard (default 0 of 1: every mode).
+# Env: SCREENS = mode names (space or comma separated, "demo-" prefix optional; empty = every mode),
+#      APPEARANCE = light (default) | dark | both.
 set -euo pipefail
 
 dd="${1:?derived data dir}"
@@ -162,6 +164,30 @@ modes=(
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
 )
 
+# Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
+want=" "
+for tok in $(echo "${SCREENS:-}" | tr ',' ' '); do
+  found=""
+  for m in "${modes[@]}"; do
+    n="${m%%|*}"
+    if [ "$n" = "$tok" ] || [ "$n" = "demo-$tok" ]; then found="$n"; break; fi
+  done
+  if [ -z "$found" ]; then
+    echo "::error::unknown screen '$tok'. Valid names:" >&2
+    for m in "${modes[@]}"; do echo "  ${m%%|*}" >&2; done
+    exit 1
+  fi
+  want="$want$found "
+done
+selected() { [ "$want" = " " ] || [[ "$want" == *" $1 "* ]]; }
+
+case "${APPEARANCE:-light}" in
+  light) appearances=(light) ;;
+  dark) appearances=(dark) ;;
+  both) appearances=(light dark) ;;
+  *) echo "::error::APPEARANCE must be light, dark or both" >&2; exit 1 ;;
+esac
+
 mine=0
 for i in "${!modes[@]}"; do [ $((i % shards)) -eq "$shard" ] && mine=$((mine + 1)); done
 echo "shard $shard of $shards: $mine of ${#modes[@]} modes"
@@ -242,13 +268,14 @@ shoot() { # name args appearance
 xcrun simctl launch "$udid" "$bundle" >/dev/null || true
 sleep 8
 
-for appearance in light dark; do
+for appearance in "${appearances[@]}"; do
   xcrun simctl ui "$udid" appearance "$appearance"
   # Let the switch settle: the first launch right after it can come up white.
   sleep 3
   for i in "${!modes[@]}"; do
     [ $((i % shards)) -eq "$shard" ] || continue
     mode="${modes[$i]}"
+    selected "${mode%%|*}" || continue
     shoot "${mode%%|*}" "${mode#*|}" "$appearance"
   done
 done
