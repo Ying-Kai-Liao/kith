@@ -73,9 +73,6 @@ struct WelcomeView: View {
                 if notAnInvite {
                     Text("That isn't a Kith link").font(.footnote).foregroundStyle(Palette.danger)
                 }
-                Text("Or tap the link in Messages again")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.secondary)
                 if let message = account.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(Palette.danger)
                         .transition(.opacity)

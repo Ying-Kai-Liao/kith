@@ -13,6 +13,7 @@
 
 pub mod caps;
 mod create;
+pub mod fire;
 pub mod jobs;
 mod listing;
 mod source;

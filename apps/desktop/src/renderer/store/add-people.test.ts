@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Contact } from '../../shared/cloud-contract.gen.ts'
 import { AddPeopleModel, type AddPeopleDeps } from './add-people.ts'
+import { cacheMyCode, cachedMyCode, clearMyCodeCache } from './my-code-cache.ts'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUv'
 const MINE = 'ZyXwVuTsRqPoNmLkJiHgFe'
@@ -109,4 +110,35 @@ test('Reset my code swaps the code, once at a time', async () => {
   await Promise.all([model.reset(), model.reset()])
   assert.equal(resets, 1)
   assert.equal(model.mine?.code, 'NewCodeNewCodeNewCode12')
+})
+
+test('My code: a cached code is there at once, the refresh replaces it, and a failed refresh keeps it', async () => {
+  clearMyCodeCache()
+  cacheMyCode('user_me', { code: 'OldOldOldOldOldOldOld12', link: link('OldOldOldOldOldOldOld12') })
+  const { model } = rig()
+  assert.equal(model.mine?.code, 'OldOldOldOldOldOldOld12')
+  await model.loadMine()
+  assert.equal(model.mine?.code, MINE)
+  assert.equal(cachedMyCode('user_me')?.code, MINE)
+  const failing = rig({ myCode: async () => Promise.reject(new Error('offline')) })
+  assert.equal(failing.model.mine?.code, MINE)
+  await failing.model.loadMine()
+  assert.equal(failing.model.mine?.code, MINE)
+  assert.equal(failing.model.mineFailed, false)
+})
+
+test('My code: with nothing cached a failed load says so, and reset writes the new code to the cache', async () => {
+  clearMyCodeCache()
+  const failing = rig({ myCode: async () => Promise.reject(new Error('offline')) })
+  await failing.model.loadMine()
+  assert.equal(failing.model.mineFailed, true)
+  await failing.model.reset()
+  assert.equal(cachedMyCode('user_me')?.code, 'NewCodeNewCodeNewCode12')
+})
+
+test('My code: another account never starts with this one', async () => {
+  clearMyCodeCache()
+  cacheMyCode('user_me', { code: MINE, link: link(MINE) })
+  assert.equal(rig({ myUserId: () => 'user_other' }).model.mine, null)
+  assert.equal(rig({ myUserId: () => null }).model.mine, null)
 })
