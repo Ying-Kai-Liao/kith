@@ -329,3 +329,9 @@
   border-top: 1px solid var(--kith-line, rgba(128, 128, 128, 0.2));
   padding-top: 14px;
 }
+
+/* The accounts switch row: the Switch is a full-width button elsewhere; here it sits at the row's end. */
+.people-switch-row .switch {
+  width: auto;
+  flex: none;
+}

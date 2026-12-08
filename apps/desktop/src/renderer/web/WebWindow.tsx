@@ -22,7 +22,7 @@ import { emptyAccountText, noticeFor } from './notice'
 import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatViews'
 import { ShareOpener } from './share-open'
 import { webSession } from './session'
-import { SharedWithYou } from './SharedWithYou'
+import { SharedWithYouPage, SharedWithYouRow } from './SharedWithYou'
 import './web.css'
 
 /**
@@ -214,6 +214,8 @@ function MemberApp() {
   const personChat = webSession.personChat()
   usePersonChatSync(personChat)
   const [personOpen, setPersonOpen] = useState<string | null>(null)
+  // The computer whose "Shared with you" page fills the main column.
+  const [sharedOpen, setSharedOpen] = useState<string | null>(null)
   const [confirmOut, setConfirmOut] = useState(false)
   // Open on a share card in the person chat: join if this browser isn't on that computer yet, start the chat, tell the owner.
   // The opener keeps its state across renders, so it reads the latest list through a ref.
@@ -273,10 +275,14 @@ function MemberApp() {
   const selectedStore = app.selectedStore
   const showAgentThread = !!(selected && selectedStore && selectedStore.bots.get(selected.botId))
   const personShown = personOpen !== null && !!personChat?.contact(personOpen)
-  const showThread = showAgentThread || personShown
+  const sharedShown = sharedOpen !== null && !!app.store(sharedOpen)
+  const showThread = showAgentThread || personShown || sharedShown
   // One chat at a time: picking an agent's chat closes the person's, and the other way round.
   useEffect(() => {
-    if (selected) setPersonOpen(null)
+    if (selected) {
+      setPersonOpen(null)
+      setSharedOpen(null)
+    }
   }, [selected])
 
   if (join.link !== null) return <Shell>{<JoinPanel />}</Shell>
@@ -305,7 +311,7 @@ function MemberApp() {
       header={
         <header className="web-top">
           {showThread ? (
-            <button className="web-back" onClick={() => { app.select(null); setPersonOpen(null) }} aria-label="Back to chats">
+            <button className="web-back" onClick={() => { app.select(null); setPersonOpen(null); setSharedOpen(null) }} aria-label="Back to chats">
               <Icon name="chevron.left" size={16} weight="semibold" />
               <span>Chats</span>
             </button>
@@ -326,7 +332,7 @@ function MemberApp() {
     >
       <div className="web-main" data-view={showThread ? 'thread' : 'list'}>
         <nav className="web-list" aria-label="Chats">
-          {personChat ? <PeopleSection chat={personChat} selected={personOpen} onOpen={(id) => { app.select(null); setPersonOpen(id) }} /> : null}
+          {personChat ? <PeopleSection chat={personChat} selected={personOpen} onOpen={(id) => { app.select(null); setSharedOpen(null); setPersonOpen(id) }} /> : null}
           {!macs.loaded ? <div className="web-pad"><Spinner size={16} /></div> : null}
           {macs.loaded && shared.length === 0 && !personChat?.visible ? (
             <div className="web-pad">
@@ -363,7 +369,7 @@ function MemberApp() {
                     <span>Asking {c.name} for access…{access.kind === 'code' ? <> Your code: <span className="web-code">{spaced(access.code)}</span>. {CODE_HINT}</> : null}</span>
                   </div>
                 ) : null}
-                {store ? <SharedWithYou computerId={c.computerId} ownerName={c.name} store={store} /> : null}
+                {store?.shownConnection.kind === 'online' ? <SharedWithYouRow selected={sharedOpen === c.computerId} onOpen={() => { app.select(null); setPersonOpen(null); setSharedOpen(c.computerId) }} /> : null}
                 {store ? (
                   store.roster.length === 0 ? (
                     <p className="web-fine web-pad">{store.shownConnection.kind === 'online' ? 'No chats yet. Start one with New chat.' : waitingText(store.shownConnection)}</p>
@@ -384,7 +390,24 @@ function MemberApp() {
           })}
         </nav>
         <section className="web-thread" aria-label="Conversation">
-          {personShown && personChat && personOpen ? (
+          {sharedShown && sharedOpen ? (
+            <SharedWithYouPage
+              key={sharedOpen}
+              computerId={sharedOpen}
+              ownerName={macs.computers.find((c) => c.computerId === sharedOpen)?.name ?? 'Owner'}
+              store={app.store(sharedOpen)!}
+              onBack={() => setSharedOpen(null)}
+              onAskOwner={(draft) => {
+                const owner = macs.computers.find((c) => c.computerId === sharedOpen)?.name.toLowerCase()
+                const found = personChat?.contacts.filter((c) => c.live && c.other.name?.toLowerCase() === owner) ?? []
+                if (!personChat || found.length !== 1) return false
+                void personChat.setDraft(found[0]!.contactId, draft)
+                setSharedOpen(null)
+                setPersonOpen(found[0]!.contactId)
+                return true
+              }}
+            />
+          ) : personShown && personChat && personOpen ? (
             <PersonChatView key={personOpen} chat={personChat} contactId={personOpen} opener={opener} />
           ) : showAgentThread && selected && selectedStore ? (
             <StoreContext.Provider value={selectedStore}>

@@ -1,0 +1,113 @@
+import { useEffect, useMemo, useState } from 'react'
+import { accountsPrivacyLine, accountsServiceLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
+import type { Person, Role } from '@shared/people'
+import { Switch } from '../../components/Controls'
+import { Icon } from '../../components/Icon'
+import { SkyPatch } from '../../components/kith/BotAvatar'
+import { Dialog, ModalHeader, SheetPage } from '../../components/Overlay'
+import { VStack } from '../../components/Stack'
+import { Text } from '../../components/Text'
+import { useModel } from '../../lib/observable'
+import type { BotStore } from '../../store/bot-store'
+import { GuestAccountsModel } from '../../store/guest-accounts'
+import { guestAccountsDepsFor } from '../../store/people-cloud'
+import { peopleFor } from '../../store/people-store'
+import { InkButton, TextButton, Tick } from './Ink'
+import './people.css'
+
+/** The switch row: a face, "Can use <name>'s accounts", "Like Google Drive, read only", and the switch (ink). */
+export function OwnAccountsSwitch({ userId, name, on, disabled, onChange }: { userId: string; name: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="people-row people-switch-row">
+      <SkyPatch id={userId} size={28} />
+      <span className="people-row-text">
+        <span className="people-row-name">{accountsSwitchTitle(name)}</span>
+        <span className="people-row-sub">{ACCOUNTS_SWITCH_SUB}</span>
+      </span>
+      <Switch className="ink" on={on} disabled={disabled} label={accountsSwitchTitle(name)} onChange={onChange} />
+    </div>
+  )
+}
+
+/** The privacy line, shown while the switch is on. */
+export function OwnAccountsFoot({ name, agent, computer }: { name: string; agent: string; computer: string }) {
+  return <Text size="footnote" tone="secondary">{accountsPrivacyLine(name, agent, computer)}</Text>
+}
+
+/** The model for one computer's switches, loaded for one agent (or every agent). Null until the host has said it knows them. */
+export function useGuestAccounts(store: BotStore, agent?: string): GuestAccountsModel {
+  const model = useMemo(() => new GuestAccountsModel(guestAccountsDepsFor(store)), [store])
+  useModel(model)
+  useEffect(() => void model.load(agent), [model, agent])
+  return model
+}
+
+const added = (at: number | null) => (at ? `Added ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }) })}` : null)
+
+/**
+ * One share on its own page: what the person can do, the accounts switch with a row per service they chose (never an
+ * email), and Stop sharing. It replaces the Can ask / Can work / Stop sharing menu.
+ */
+export function ShareAgentPage({ store, personId, agent, agentName, accounts: given, onBack }: { store: BotStore; personId: string; agent: string; agentName: string; accounts?: GuestAccountsModel; onBack: () => void }) {
+  const people = peopleFor(store)
+  useModel(people)
+  const own = useGuestAccounts(store, agent)
+  const accounts = given ?? own
+  useModel(accounts)
+  const [asking, setAsking] = useState(false)
+  const person: Person | undefined = people.people.find((p) => p.personId === personId)
+  if (!person) return null
+  const held: Role = person.agents[agent] ?? 'guest'
+  const share = accounts.get(agent, person.personId)
+  const on = share?.ownAccounts === true
+  const set = (role: Role) => void people.setAccess(person.personId, { ...person.agents, [agent]: role })
+  const switchTo = (next: boolean) => {
+    if (!next && accounts.needsConfirmToTurnOff(agent, person.personId)) return setAsking(true)
+    void accounts.set(agent, person.personId, next)
+  }
+  const services = share?.services ?? []
+  return (
+    <SheetPage>
+      <ModalHeader title={agentName} />
+      <VStack gap={14} className="people-body">
+        <div className="people-head">
+          <SkyPatch id={person.userId ?? person.personId} size={64} />
+          <Text weight="semibold">{person.name}</Text>
+          <Text size="footnote" tone="secondary">{[agentName, added(person.createdAt)].filter(Boolean).join(' · ')}</Text>
+        </div>
+        <VStack gap={2}>
+          <Text size="caption" tone="secondary">Can do</Text>
+          {(['guest', 'member'] as const).map((role) => (
+            <button key={role} className="people-row" role="radio" aria-checked={held === role || (role === 'guest' && held !== 'member')} onClick={() => set(role)}>
+              <span className="people-row-text"><span className="people-row-name">{levelName(role === 'member' ? 'work' : 'ask')}</span></span>
+              <Tick on={role === 'member' ? held === 'member' : held !== 'member'} />
+            </button>
+          ))}
+        </VStack>
+        {accounts.supported && person.userId ? (
+          <VStack gap={2}>
+            <Text size="caption" tone="secondary">{`${person.name}'s accounts`}</Text>
+            <OwnAccountsSwitch userId={person.userId} name={person.name} on={on} disabled={accounts.busy} onChange={switchTo} />
+            {on ? services.map((s) => (
+              <div key={s} className="people-row">
+                <Icon name="link" size={20} color="var(--secondary)" />
+                <span className="people-row-text"><span className="people-row-name">{accountsServiceLine(serviceLabel(s), person.name, agentName)}</span></span>
+              </div>
+            )) : null}
+            {on ? <OwnAccountsFoot name={person.name} agent={agentName} computer={store.hostName} /> : null}
+            {accounts.error ? <Text size="footnote" tone="danger">{accounts.error}</Text> : null}
+          </VStack>
+        ) : null}
+        <InkButton onClick={onBack}>Done</InkButton>
+        <TextButton destructive onClick={() => { void people.removeAgent(person, agent); onBack() }}>{`Stop sharing ${agentName}`}</TextButton>
+      </VStack>
+      <Dialog
+        open={asking}
+        title={turnOffTitle(agentName, person.name)}
+        message={turnOffBody(agentName, person.name, services.map(serviceLabel).join(', ') || 'accounts')}
+        actions={[{ title: 'Turn off', destructive: true, action: () => void accounts.set(agent, person.personId, false) }]}
+        onClose={() => setAsking(false)}
+      />
+    </SheetPage>
+  )
+}
