@@ -116,12 +116,13 @@ const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.per
 
 /// 33: team agents P2 (PR items): what the sweep needs of a tracked PR beyond its ref, head and state: the checks as last read
 /// (`pr_checks`), when the PR was last read (`pr_checked_at`, so a restart does not read again at once), when its head or checks
-/// last changed (`pr_changed_at`, the stall clock) and when a read first found it missing (`pr_missing_since`, T6.2).
+/// last changed (`pr_changed_at`, the stall clock) and when a read first found it missing (`pr_missing_since`, T6.2) and why the last read failed (`pr_error`).
 fn migrate_33(c: &Connection) -> Result<()> {
     add_column(c, "team_items", "pr_checks", "TEXT")?;
     add_column(c, "team_items", "pr_checked_at", "INTEGER")?;
     add_column(c, "team_items", "pr_changed_at", "INTEGER")?;
     add_column(c, "team_items", "pr_missing_since", "INTEGER")?;
+    add_column(c, "team_items", "pr_error", "TEXT")?;
     c.execute_batch(
         "BEGIN;
          INSERT INTO kv(k, v) VALUES('schema', '33') ON CONFLICT(k) DO UPDATE SET v = '33';

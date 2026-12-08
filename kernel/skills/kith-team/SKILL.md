@@ -22,11 +22,13 @@ judges every call from your run's token; you only say what you want.
 - An item that ends in a PR: `<kernel>/bin/kith team track ITEM --pr OWNER/REPO#N`. The host then reads the PR (never more than
   every ten minutes, read only) and tells you, as a notice, when it is merged, closed, has failing checks or has not moved
   for six hours. `kith team show` lists each item's PR as `PR open`, `PR red`, `PR merged` or `PR closed`. Tracking an open
-  PR counts as work in flight: the goal is not woken as quiet while it waits.
+  PR counts as work in flight: the goal is not woken as quiet while it waits, and `done` is refused until it is merged, closed
+  or its item dropped.
 - Route each PR notice by its reason, and never merge:
   - red (failing checks): `kith team more ITEM -- the failing check and what to change`. The notice names the checks.
-  - stalled (no change for six hours): `kith team more ITEM -- what is blocking it`, or, if it waits on a person (a review,
-    a decision, a secret), ask the owner with `kith team ask-kai`. Another stalled notice comes six hours later if nothing moves.
+  - stalled (no change for six hours, or a PR the host cannot read): `kith team more ITEM -- what is blocking it`, or, if it
+    waits on a person (a review, a decision, a secret), ask the owner with `kith team ask-kai`. You hear it once; if the PR
+    still has not moved after twelve hours the goal turns stuck, and any move of yours opens it again.
   - closed (not merged, or not found): decide: `more` to reopen the work, `drop` if it is no longer wanted, or ask the owner.
   - merged: accept the item. When every item is accepted, finish the goal.
 - Ask the owner only for a product decision, with `<kernel>/bin/kith team ask-kai "QUESTION"`. One question, with your default.

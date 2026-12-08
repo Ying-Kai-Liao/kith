@@ -267,6 +267,7 @@ fn hand(
         pr_checked_at: None,
         pr_changed_at: None,
         pr_missing_since: None,
+        pr_error: None,
         created_at: now,
     };
     // The ask took a while to start: the room is checked again as the row is written, under the lock a join takes. A person
@@ -364,8 +365,10 @@ fn track(hub: &Hub, goal: &TeamGoal, item: &str, pr: &str) -> Result<Value, Stri
     if !hub.store.room_open_people(&goal.room).is_empty() {
         return Err("a person is in the room".into());
     }
-    hub.store.team_item_track(&item.id, &pr, now_ms()).map_err(|e| format!("{e:#}"))?;
-    reopen(&hub.store, goal);
+    let changed = hub.store.team_item_track(&item.id, &pr, now_ms()).map_err(|e| format!("{e:#}"))?;
+    if changed {
+        reopen(&hub.store, goal);
+    }
     Ok(json!({"item": {"id": item.id, "pr": pr}}))
 }
 
@@ -384,6 +387,10 @@ fn done(hub: &Hub, asks: &dyn Asks, goal: &TeamGoal, outcome: &str) -> Result<Va
                     item.id, item.title
                 ));
             }
+        }
+        if item.pr_in_flight() && !hub.store.team_item_ended(&item) {
+            let pr = item.pr_ref.as_deref().unwrap_or_default();
+            return Err(format!("item {}'s PR {pr} is still open: wait for it, or drop the item", item.id));
         }
     }
     let moved = hub

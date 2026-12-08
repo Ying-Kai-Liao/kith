@@ -19,6 +19,7 @@
 use super::asks::{Asks, KernelAsks};
 use super::deliver::{Delivered, kick, owes, pass_goal};
 use super::lock::lock;
+use super::pr::PrRead;
 use crate::LockExt;
 use crate::chat::group::membership_lock;
 use crate::hub::Hub;
@@ -140,14 +141,34 @@ pub async fn sweep_all(hub: &Arc<Hub>, asks: Arc<dyn Asks>, policy: &Policy, slo
     } else {
         Arc::new(Vec::new())
     };
-    for goal in goals {
-        let seen = hub.store.team_snapshot(&goal);
-        pass(hub, asks.clone(), rows.clone(), &goal.id, seen, policy, slow).await;
+    // Each goal's snapshot, then every goal's due PRs read at once (T6.2, outside every goal lock), then each goal's pass.
+    let mut reading = tokio::task::JoinSet::new();
+    let mut seen = Vec::new();
+    for goal in &goals {
+        seen.push(hub.store.team_snapshot(goal));
+        let (h, a, id) = (hub.clone(), asks.clone(), goal.id.clone());
+        reading.spawn(async move { (id.clone(), read_prs(&h, &a, &id).await) });
     }
+    let mut reads: HashMap<String, Arc<Vec<PrRead>>> = HashMap::new();
+    while let Some(Ok((id, got))) = reading.join_next().await {
+        reads.insert(id, got);
+    }
+    for (goal, seen) in goals.iter().zip(seen) {
+        let got = reads.remove(&goal.id).unwrap_or_default();
+        pass_with(hub, asks.clone(), rows.clone(), &goal.id, seen, policy, slow, got).await;
+    }
+}
+
+/// The due PRs of a goal read now, on a blocking thread (`gh` takes seconds). No goal lock is held.
+async fn read_prs(hub: &Arc<Hub>, asks: &Arc<dyn Asks>, goal: &str) -> Arc<Vec<PrRead>> {
+    let (h, a, id) = (hub.clone(), asks.clone(), goal.to_owned());
+    let read = tokio::task::spawn_blocking(move || a.gh().map(|gh| super::pr::read_due(&h, gh, &id, now_ms())));
+    Arc::new(read.await.ok().flatten().unwrap_or_default())
 }
 
 /// The one pass over one goal (T6), under its lock. `seen` is what the round read before it took the lock: the quiet wake and
 /// `stuck` commit only if neither moved (T6.4). `rows` are the delegation records of the round; `slow` also adopts.
+#[cfg(test)]
 pub async fn pass(
     hub: &Arc<Hub>,
     asks: Arc<dyn Asks>,
@@ -157,15 +178,33 @@ pub async fn pass(
     policy: &Policy,
     slow: bool,
 ) {
+    let reads = read_prs(hub, &asks, goal_id).await;
+    pass_with(hub, asks, rows, goal_id, seen, policy, slow, reads).await;
+}
+
+/// [`pass`] with the PRs of the goal already read (before the lock).
+#[allow(clippy::too_many_arguments)]
+pub async fn pass_with(
+    hub: &Arc<Hub>,
+    asks: Arc<dyn Asks>,
+    rows: Arc<Vec<Delegation>>,
+    goal_id: &str,
+    seen: Snapshot,
+    policy: &Policy,
+    slow: bool,
+    reads: Arc<Vec<PrRead>>,
+) {
     let _held = lock(goal_id).await;
     let (h, id, policy) = (hub.clone(), goal_id.to_owned(), *policy);
     let next =
-        tokio::task::spawn_blocking(move || pass_locked(&h, asks.as_ref(), &rows, &id, seen, &policy, slow)).await;
+        tokio::task::spawn_blocking(move || pass_locked(&h, asks.as_ref(), &rows, &id, seen, &policy, slow, &reads))
+            .await;
     if let Ok(Some(d)) = next {
         kick(hub, &d);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pass_locked(
     hub: &Hub,
     asks: &dyn Asks,
@@ -174,6 +213,7 @@ fn pass_locked(
     seen: Snapshot,
     policy: &Policy,
     slow: bool,
+    reads: &[PrRead],
 ) -> Option<Delivered> {
     let store = &hub.store;
     // Re-read under the lock: a Stop or a done may have landed since the round looked.
@@ -197,10 +237,8 @@ fn pass_locked(
     if let Some(d) = pass_goal(hub, asks, &rows, &goal.id, policy) {
         return Some(d);
     }
-    // T6.2: the tracked PRs, read at most every 10 minutes each.
-    if let Some(gh) = asks.gh()
-        && let Some(d) = super::pr::pass(hub, gh, &goal, now_ms())
-    {
+    // T6.2: what the round read of the tracked PRs, applied under the lock, and the 6 h stall of each.
+    if let Some(d) = super::pr::pass(hub, &goal, reads, now_ms()) {
         return Some(d);
     }
     goal = store.team_goal(goal_id).unwrap_or(goal);
@@ -235,15 +273,22 @@ fn pass_locked(
         .iter()
         .flat_map(|i| i.asks.iter())
         .any(|a| rows.iter().any(|d| d.id == *a && d.state == DelegationState::Open));
-    let quiet = goal.state == "open"
+    let idle = goal.state == "open"
         && !goal.waiting_on_kai
         && !working
         && !owes(store, &goal)
-        && !super::pr::in_flight(store, &items)
         && !store.team_card_open(&goal, &all_asks)
         && lane_idle(hub, &goal)
         && now_ms() - goal.updated_at >= policy.quiet_after;
-    if !quiet {
+    if !idle {
+        return None;
+    }
+    // A tracked open PR is work in flight, so the goal is not quiet. One that stays still for 12 h (its stall was told at 6 h)
+    // turns the goal stuck instead, the way the quiet bound does: no reason, so any progress opens it again.
+    if super::pr::in_flight(store, &items) {
+        if let Some((key, text)) = super::pr::stuck_due(hub, &goal, now_ms()) {
+            post(hub, &goal, seen, None, &key, &text, "stuck");
+        }
         return None;
     }
     if goal.quiet_n >= QUIET_BOUND {
@@ -409,6 +454,7 @@ fn adopt(hub: &Hub, rows: &[Delegation], goal: &TeamGoal) {
                         pr_checked_at: None,
                         pr_changed_at: None,
                         pr_missing_since: None,
+                        pr_error: None,
                         created_at: now,
                     },
                     now,

@@ -156,10 +156,23 @@ async fn red_checks_are_delivered_once_per_head_and_again_for_a_new_head() {
     assert_eq!(hub.store.team_item(&item).unwrap().pr_label(), Some("PR open"));
 }
 
+/// The item's answer is delivered and the lead has seen it: only the PR is left to wait for.
+async fn settled_and_seen(hub: &Arc<Hub>, asks: &Arc<FakeAsks>, goal: &str) {
+    asks.settle("ask1", DelegationState::Answered, "done\nPR o/r#7");
+    round(hub, asks, goal).await;
+    lead_seen(hub, goal);
+}
+
+fn lead_seen(hub: &Hub, goal: &str) {
+    hub.store.team_lead_seen(goal).unwrap();
+    forget_kick(goal);
+}
+
 #[tokio::test]
-async fn a_pr_with_no_change_for_six_hours_is_told_once_per_head_and_a_change_starts_the_clock_again() {
+async fn a_pr_with_no_change_for_six_hours_is_told_once_per_head_and_stuck_at_twelve() {
     let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
-    let (goal, _lead, item) = tracked(&hub, &asks).await;
+    let (goal, lead, item) = tracked(&hub, &asks).await;
+    settled_and_seen(&hub, &asks, &goal.id).await;
     asks.gh.says(Ok(view(PrState::Open, "aaa1111", &[])));
     round(&hub, &asks, &goal.id).await;
     hub.store.team_pr_backdate(&item, 11 * MIN, 5 * HOUR, 0);
@@ -182,23 +195,175 @@ async fn a_pr_with_no_change_for_six_hours_is_told_once_per_head_and_a_change_st
         e.data["text"]
     );
 
-    hub.store.team_pr_backdate(&item, 11 * MIN, 0, 0);
-    round(&hub, &asks, &goal.id).await;
-    assert_eq!(told(&hub, &goal, "pr-stalled"), 1, "the same head in the same stretch is told once");
+    // Once per head: more rounds in the same stretch tell nothing, and the goal is not stuck before 12 h.
+    for _ in 0..2 {
+        lead_seen(&hub, &goal.id);
+        hub.store.team_pr_backdate(&item, 11 * MIN, HOUR, 0);
+        round(&hub, &asks, &goal.id).await;
+    }
+    assert_eq!((told(&hub, &goal, "pr-stalled"), told(&hub, &goal, "stuck")), (1, 0));
+    assert_eq!(hub.store.team_goal(&goal.id).unwrap().state, "open");
 
-    // A PR that stays still is told again every 6 h: that is what keeps the goal from going silently idle.
+    // 12 h unchanged: the goal is stuck the way the quiet bound makes it, once, with no reason.
+    lead_seen(&hub, &goal.id);
     hub.store.team_pr_backdate(&item, 11 * MIN, 6 * HOUR, 0);
     round(&hub, &asks, &goal.id).await;
-    assert_eq!(told(&hub, &goal, "pr-stalled"), 2);
-
-    // A new head is a change: the clock starts again.
-    asks.gh.says(Ok(view(PrState::Open, "bbb2222", &[])));
+    let g = hub.store.team_goal(&goal.id).unwrap();
+    assert_eq!((g.state.as_str(), g.stuck_reason.clone()), ("stuck", None));
+    let e = hub
+        .store
+        .thread(ROOM, &goal.thread, 50)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.data["team"]["cause"] == "stuck")
+        .unwrap();
+    assert_eq!(e.data["text"], "Stuck: coder's PR o/r#7 unchanged 12 h");
+    assert_eq!(told(&hub, &goal, "pr-stalled"), 1, "no repeat of the stall");
     hub.store.team_pr_backdate(&item, 11 * MIN, 0, 0);
     round(&hub, &asks, &goal.id).await;
-    assert_eq!(told(&hub, &goal, "pr-stalled"), 2);
+    assert_eq!(told(&hub, &goal, "stuck"), 1, "once");
+
+    // Stuck for no reason: the lead may still hand work, and that opens the goal again.
+    let more = call(&hub, &asks, &lead, hand("designer", "mockups")).await;
+    assert_eq!(more["ok"], true, "{more}");
+    assert_eq!(hub.store.team_goal(&goal.id).unwrap().state, "open");
+}
+
+#[tokio::test]
+async fn a_new_head_starts_the_stall_clock_again() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, _lead, item) = tracked(&hub, &asks).await;
+    asks.gh.says(Ok(view(PrState::Open, "aaa1111", &[])));
+    round(&hub, &asks, &goal.id).await;
+    asks.gh.says(Ok(view(PrState::Open, "bbb2222", &[])));
     hub.store.team_pr_backdate(&item, 11 * MIN, 7 * HOUR, 0);
     round(&hub, &asks, &goal.id).await;
-    assert_eq!(told(&hub, &goal, "pr-stalled"), 3, "the new head stalls on its own");
+    assert_eq!(told(&hub, &goal, "pr-stalled"), 0, "a new head is a change");
+    hub.store.team_pr_backdate(&item, 11 * MIN, 7 * HOUR, 0);
+    round(&hub, &asks, &goal.id).await;
+    let e = hub
+        .store
+        .thread(ROOM, &goal.thread, 50)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.data["team"]["cause"] == "pr-stalled")
+        .unwrap();
+    assert!(e.data["text"].as_str().unwrap().contains("bbb2222"), "the new head stalls on its own: {}", e.data["text"]);
+}
+
+#[tokio::test]
+async fn a_pr_gh_can_never_read_stalls_and_gets_stuck_too() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, _lead, item) = tracked(&hub, &asks).await;
+    settled_and_seen(&hub, &asks, &goal.id).await;
+    asks.gh.says(Err(GhError::Failed("gh failed: HTTP 502".into())));
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(hub.store.team_item(&item).unwrap().pr_error.as_deref(), Some("gh failed: HTTP 502"));
+    assert_eq!(told(&hub, &goal, "pr-stalled"), 0);
+
+    hub.store.team_pr_backdate(&item, 11 * MIN, 7 * HOUR, 0);
+    round(&hub, &asks, &goal.id).await;
+    let e = hub
+        .store
+        .thread(ROOM, &goal.thread, 50)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.data["team"]["cause"] == "pr-stalled")
+        .unwrap();
+    assert_eq!(e.data["text"], "couldn't read coder's PR o/r#7 for Fix login for 6 h: gh failed: HTTP 502");
+    assert_eq!(hub.store.team_item(&item).unwrap().pr_state, None, "never read, still in flight");
+
+    lead_seen(&hub, &goal.id);
+    hub.store.team_pr_backdate(&item, 11 * MIN, 6 * HOUR, 0);
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(
+        hub.store.team_goal(&goal.id).unwrap().state,
+        "stuck",
+        "a PR nobody can read does not hold the goal for ever"
+    );
+}
+
+#[tokio::test]
+async fn the_reads_are_made_without_the_goal_lock_and_an_older_read_never_overwrites_a_newer_one() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, _lead, item) = tracked(&hub, &asks).await;
+    asks.gh.says(Ok(view(PrState::Open, "aaa1111", &[])));
+    // A lead verb holds the goal lock: the read of the due PR still goes through.
+    let held = super::lock::lock(&goal.id).await;
+    let (h, a, id) = (hub.clone(), asks.clone(), goal.id.clone());
+    let reads =
+        tokio::task::spawn_blocking(move || super::pr::read_due(&h, a.gh().unwrap(), &id, crate::store::now_ms()))
+            .await
+            .unwrap();
+    drop(held);
+    assert_eq!((reads.len(), asks.gh.count()), (1, 1));
+
+    // Applied under the lock; then a read that was made earlier arrives late and is dropped.
+    let now = crate::store::now_ms();
+    let goal_row = hub.store.team_goal(&goal.id).unwrap();
+    assert!(super::pr::pass(&hub, &goal_row, &reads, now).is_none());
+    let row = hub.store.team_item(&item).unwrap();
+    assert_eq!((row.pr_state.as_deref(), row.pr_head.as_deref()), (Some("open"), Some("aaa1111")));
+    let late = super::pr::PrRead {
+        item: item.clone(),
+        pr: PR.into(),
+        at: row.pr_checked_at.unwrap() - 1,
+        result: Ok(view(PrState::Merged, "old0000", &[])),
+    };
+    assert!(super::pr::pass(&hub, &goal_row, &[late], now).is_none(), "a stale read delivers nothing");
+    let row = hub.store.team_item(&item).unwrap();
+    assert_eq!((row.pr_state.as_deref(), row.pr_head.as_deref()), (Some("open"), Some("aaa1111")));
+}
+
+#[tokio::test]
+async fn done_waits_for_an_open_tracked_pr_until_it_is_resolved_or_the_item_dropped() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead, item) = tracked(&hub, &asks).await;
+    settled_and_seen(&hub, &asks, &goal.id).await;
+    let done = Verb::Done { outcome: "shipped".into() };
+    let refused = call(&hub, &asks, &lead, Verb::Done { outcome: "shipped".into() }).await;
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["message"], format!("item {item}'s PR {PR} is still open: wait for it, or drop the item"));
+
+    asks.gh.says(Ok(view(PrState::Merged, "aaa1111", &[])));
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(told(&hub, &goal, "pr-merged"), 1);
+    let ok = call(&hub, &asks, &lead, done).await;
+    assert_eq!(ok["ok"], true, "{ok}");
+}
+
+#[tokio::test]
+async fn a_closed_pr_that_is_reopened_can_be_tracked_again_and_a_second_close_is_told() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead, item) = tracked(&hub, &asks).await;
+    asks.gh.says(Ok(view(PrState::Closed, "aaa1111", &[])));
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(told(&hub, &goal, "pr-closed"), 1);
+
+    let before = hub.store.team_goal(&goal.id).unwrap().progress_seq;
+    let again = call(&hub, &asks, &lead, Verb::Track { item: item.clone(), pr: PR.into() }).await;
+    assert_eq!(again["ok"], true, "{again}");
+    let row = hub.store.team_item(&item).unwrap();
+    assert_eq!((row.pr_state, row.pr_missing_since), (None, None), "read again from the start");
+    assert!(hub.store.team_goal(&goal.id).unwrap().progress_seq > before);
+
+    asks.gh.says(Ok(view(PrState::Closed, "bbb2222", &[])));
+    forget_kick(&goal.id);
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(told(&hub, &goal, "pr-closed"), 2, "closed again at a new head");
+}
+
+#[tokio::test]
+async fn tracking_the_same_open_pr_again_does_not_reopen_a_stuck_goal() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead, item) = tracked(&hub, &asks).await;
+    let g = hub.store.team_goal(&goal.id).unwrap();
+    let (lane, data) = (Lane::in_thread(ROOM, &g.thread), json!({"text": "stuck"}));
+    let wake = Wake { id: "w2".into(), lane: &lane, topic: None, data: &data };
+    hub.store.team_goal_stuck(&g, hub.store.team_snapshot(&g), None, &wake, 1).unwrap().unwrap();
+    let r = call(&hub, &asks, &lead, Verb::Track { item, pr: PR.into() }).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(hub.store.team_goal(&goal.id).unwrap().state, "stuck", "nothing changed, so nothing reopened");
 }
 
 #[tokio::test]
@@ -377,6 +542,7 @@ async fn a_dropped_item_a_paused_goal_and_a_finished_goal_read_no_pr() {
     round(&hub, &asks, &goal.id).await;
     assert_eq!((hub.store.team_goal(&goal.id).unwrap().state.as_str(), asks.gh.count()), ("paused", 0));
     hub.store.leave_room_person(ROOM, "sam", &json!({"text": "Sam left", "notice": "personLeft"})).unwrap();
+    round(&hub, &asks, &goal.id).await; // this pass opens the goal again, the next one reads
     round(&hub, &asks, &goal.id).await;
     assert_eq!(*asks.gh.reads.lock().unwrap(), ["o/r#9"], "only the item that was not dropped is read");
 

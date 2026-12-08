@@ -65,6 +65,8 @@ pub struct TeamItem {
     pub pr_changed_at: Option<i64>,
     /// When a read first found it missing (ms), cleared by a read that finds it.
     pub pr_missing_since: Option<i64>,
+    /// Why the last read of the PR failed, cleared by a read that worked.
+    pub pr_error: Option<String>,
     pub created_at: i64,
 }
 
@@ -92,11 +94,13 @@ pub struct PrSeen<'a> {
     pub head: &'a str,
     pub checks: &'a str,
     pub changed_at: i64,
+    /// When the read was made.
+    pub at: i64,
 }
 
 const GOAL_COLS: &str = "id, room, thread, topic, lead, title, project, state, progress_seq, quiet_n, waiting_on_kai, \
     asked_seq, outcome, created_at, updated_at, lead_seen_seq, stuck_reason, churn_from";
-const ITEM_COLS: &str = "id, goal, member, title, brief_hash, ask_ids, result, pr_ref, pr_head, pr_state, created_at, pr_checks, pr_checked_at, pr_changed_at, pr_missing_since";
+const ITEM_COLS: &str = "id, goal, member, title, brief_hash, ask_ids, result, pr_ref, pr_head, pr_state, created_at, pr_checks, pr_checked_at, pr_changed_at, pr_missing_since, pr_error";
 
 fn goal_row(r: &Row<'_>) -> rusqlite::Result<TeamGoal> {
     Ok(TeamGoal {
@@ -139,6 +143,7 @@ fn item_row(r: &Row<'_>) -> rusqlite::Result<TeamItem> {
         pr_checked_at: r.get(12)?,
         pr_changed_at: r.get(13)?,
         pr_missing_since: r.get(14)?,
+        pr_error: r.get(15)?,
     })
 }
 
@@ -260,7 +265,9 @@ impl Store {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         tx.execute(
-            &format!("INSERT INTO team_items({ITEM_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
+            &format!(
+                "INSERT INTO team_items({ITEM_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)"
+            ),
             params![
                 i.id,
                 i.goal,
@@ -276,7 +283,8 @@ impl Store {
                 i.pr_checks,
                 i.pr_checked_at,
                 i.pr_changed_at,
-                i.pr_missing_since
+                i.pr_missing_since,
+                i.pr_error
             ],
         )?;
         tx.execute(&format!("UPDATE team_goals SET {PROGRESS} WHERE id = ?1"), params![i.goal, now])?;
@@ -355,19 +363,21 @@ impl Store {
         Ok(Some(entry))
     }
 
-    /// T3 `track`: attaches a PR to an item, in the goal's progress. The same PR again changes nothing (`false`); another one
-    /// replaces it with a fresh head, state and checks, so the new PR's keys `(item, PR, kind, head)` start empty. (Coming back to a
-    /// PR the item had before finds its old marks: what was told for it is not told twice, and a notice id is never reused.)
+    /// T3 `track`: attaches a PR to an item, in the goal's progress. The same PR again changes nothing (`false`), unless it was
+    /// merged or closed: then it is read again from the start (a closed PR that was reopened). Another PR replaces it with a fresh
+    /// head, state and checks, so the new PR's keys `(item, PR, kind, head)` start empty. (Coming back to a PR the item had before
+    /// finds its old marks: what was told for it is not told twice, and a notice id is never reused.)
     pub fn team_item_track(&self, item: &str, pr: &str, now: i64) -> Result<bool> {
         let mut c = self.db.locked();
         let tx = c.transaction()?;
         let row = items(&tx, "WHERE id = ?1", [item])?.pop().ok_or_else(|| anyhow::anyhow!("no such item"))?;
-        if row.pr_ref.as_deref() == Some(pr) {
+        let same = row.pr_ref.as_deref() == Some(pr);
+        if same && !matches!(row.pr_state.as_deref(), Some("merged" | "closed")) {
             return Ok(false);
         }
         tx.execute(
             "UPDATE team_items SET pr_ref = ?2, pr_head = NULL, pr_state = NULL, pr_checks = NULL, pr_checked_at = NULL,
-                pr_changed_at = ?3, pr_missing_since = NULL WHERE id = ?1",
+                pr_changed_at = ?3, pr_missing_since = NULL, pr_error = NULL WHERE id = ?1",
             params![item, pr, now],
         )?;
         tx.execute(&format!("UPDATE team_goals SET {PROGRESS} WHERE id = ?1"), params![row.goal, now])?;
@@ -380,16 +390,22 @@ impl Store {
         let c = self.db.locked();
         c.execute(
             "UPDATE team_items SET pr_ref = NULL, pr_head = NULL, pr_state = NULL, pr_checks = NULL, pr_checked_at = NULL,
-                pr_changed_at = NULL, pr_missing_since = NULL WHERE id = ?1",
+                pr_changed_at = NULL, pr_missing_since = NULL, pr_error = NULL WHERE id = ?1",
             [item],
         )?;
         Ok(())
     }
 
-    /// The PR is about to be read: the time is written first, so a crash during the read or a failed read still waits its slot.
-    pub fn team_pr_checked(&self, item: &str, now: i64) -> Result<()> {
+    /// A read made at `at` failed with `error` (or, with `missing`, found no PR): the read time moves forward, never back, so a
+    /// slow read cannot undo a newer one, and the error is kept for the stall notice.
+    pub fn team_pr_failed(&self, item: &str, error: &str, missing: bool, at: i64) -> Result<()> {
         let c = self.db.locked();
-        c.execute("UPDATE team_items SET pr_checked_at = ?2 WHERE id = ?1", params![item, now])?;
+        c.execute(
+            "UPDATE team_items SET pr_checked_at = MAX(COALESCE(pr_checked_at, 0), ?2), pr_error = ?3,
+                pr_missing_since = CASE WHEN ?4 THEN COALESCE(pr_missing_since, ?2) ELSE pr_missing_since END
+             WHERE id = ?1",
+            params![item, at, error, missing],
+        )?;
         Ok(())
     }
 
@@ -397,16 +413,6 @@ impl Store {
     pub fn team_pr_seen(&self, item: &str, seen: &PrSeen<'_>) -> Result<()> {
         let c = self.db.locked();
         write_seen(&c, item, seen)
-    }
-
-    /// A read found the PR missing: the first time marks it, later ones keep the first mark.
-    pub fn team_pr_missing(&self, item: &str, now: i64) -> Result<()> {
-        let c = self.db.locked();
-        c.execute(
-            "UPDATE team_items SET pr_missing_since = COALESCE(pr_missing_since, ?2) WHERE id = ?1",
-            params![item, now],
-        )?;
-        Ok(())
     }
 
     /// Whether the item's newest ask was ended or dropped (its member left the room, or the lead dropped it): such an item
@@ -711,9 +717,9 @@ fn still(c: &Connection, goal: &TeamGoal, seen: Snapshot) -> Result<bool> {
 
 fn write_seen(c: &Connection, item: &str, seen: &PrSeen<'_>) -> Result<()> {
     c.execute(
-        "UPDATE team_items SET pr_state = ?2, pr_head = ?3, pr_checks = ?4, pr_changed_at = ?5, pr_missing_since = NULL
-         WHERE id = ?1",
-        params![item, seen.state, seen.head, seen.checks, seen.changed_at],
+        "UPDATE team_items SET pr_state = ?2, pr_head = ?3, pr_checks = ?4, pr_changed_at = ?5, pr_missing_since = NULL,
+            pr_error = NULL, pr_checked_at = MAX(COALESCE(pr_checked_at, 0), ?6) WHERE id = ?1",
+        params![item, seen.state, seen.head, seen.checks, seen.changed_at, seen.at],
     )?;
     Ok(())
 }

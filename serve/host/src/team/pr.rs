@@ -4,12 +4,13 @@
 //!
 //! - `pr-merged` and `pr-closed`, once; the PR is then resolved and read no more;
 //! - `pr-red`, once per head, when a check of an open PR failed;
-//! - `pr-stalled`, when head and checks have not changed for 6 h, then again every 6 h while they do not (the key's head carries
-//!   the 6 h slot). A tracked open PR is in flight (the goal is not quiet, T6.3), so this notice is what keeps a goal waiting
-//!   on a PR from going silently idle;
+//! - `pr-stalled`, once per head, when head and checks have not changed for 6 h, whatever the reads said (a PR `gh` cannot read
+//!   stalls too, and the notice names the error). A tracked open PR is in flight (the goal is not quiet, T6.3), so after 12 h
+//!   unchanged the goal turns `stuck` (`stuck_due`, which the sweep posts) instead of waiting for ever;
 //! - a PR that reads as not found for 24 h is delivered once as `pr-closed`, "not found".
 //!
-//! A `gh` failure delivers nothing and is tried again at the next slot. This module only reads: it never merges, approves or
+//! The reads run before the goal lock (`read_due`); `pass` applies them under it. A `gh` failure delivers nothing and is tried
+//! again at the next slot. This module only reads: it never merges, approves or
 //! comments (the reviewer and `kith-merge` own merges, T3). `gh` stands behind a trait so tests stand in for it.
 
 use super::deliver::Delivered;
@@ -141,11 +142,19 @@ fn run_gh(args: &[&str]) -> Result<String, GhError> {
     if status.success() {
         return Ok(out);
     }
-    let lower = err.to_lowercase();
-    if lower.contains("could not resolve to a pullrequest") || lower.contains("http 404") {
-        return Err(GhError::NotFound);
+    Err(classify(&err))
+}
+
+/// `gh`'s refusal: a PR or repo that does not exist for this sign-in is `NotFound`, anything else a failure to retry.
+fn classify(stderr: &str) -> GhError {
+    let lower = stderr.to_lowercase();
+    if lower.contains("could not resolve to a pullrequest")
+        || lower.contains("could not resolve to a repository")
+        || lower.contains("http 404")
+    {
+        return GhError::NotFound;
     }
-    Err(GhError::Failed(format!("gh failed: {}", err.trim())))
+    GhError::Failed(format!("gh failed: {}", stderr.trim()))
 }
 
 /// `gh pr view --json state,headRefOid,statusCheckRollup`.
@@ -181,98 +190,93 @@ pub fn parse_view(json: &str) -> Result<PrView, String> {
 
 /// The goal has a tracked PR nobody has resolved, on an item still working (T6.3: not quiet).
 pub fn in_flight(store: &crate::store::Store, items: &[TeamItem]) -> bool {
-    items.iter().any(|i| i.pr_in_flight() && !store.team_item_ended(i))
+    items.iter().any(|i| live(store, i))
+}
+
+/// A PR the sweep still looks after: tracked, not merged or closed, its item not ended or dropped.
+fn live(store: &crate::store::Store, item: &TeamItem) -> bool {
+    item.pr_in_flight() && !store.team_item_ended(item)
 }
 
 fn short(head: &str) -> &str {
     head.get(..7).unwrap_or(head)
 }
 
-/// T6.2 for one goal, under its lock, blocking. `None` when nothing was delivered.
-pub fn pass(hub: &Hub, gh: &dyn Gh, goal: &TeamGoal, now: i64) -> Option<Delivered> {
-    let lane = Lane::in_thread(&goal.room, &goal.thread);
-    let mut entries: Vec<(Entry, String)> = Vec::new();
-    for item in hub.store.team_items(&goal.id).ok()? {
-        let Some(pr) = item.pr_ref.clone().filter(|_| item.pr_in_flight()) else { continue };
-        if hub.store.team_item_ended(&item) || item.pr_checked_at.is_some_and(|at| now - at < READ_EVERY_MS) {
+/// What one `gh pr view` of a due PR answered, and when it was asked.
+pub struct PrRead {
+    pub item: String,
+    pub pr: String,
+    pub at: i64,
+    pub result: Result<PrView, GhError>,
+}
+
+/// The PRs of a goal that are due a read (10 minutes since the last one), read now. Blocking, and run BEFORE the goal lock is taken
+/// (like the delegations of a round): a slow `gh` never holds up a lead's verb. `pass` applies what was read, under the lock.
+pub fn read_due(hub: &Hub, gh: &dyn Gh, goal_id: &str, now: i64) -> Vec<PrRead> {
+    let Some(goal) = hub.store.team_goal(goal_id).filter(|g| matches!(g.state.as_str(), "open" | "stuck")) else {
+        return Vec::new();
+    };
+    // A person in the room pauses the goal at its pass: nothing is read for it meanwhile.
+    if !hub.store.room_open_people(&goal.room).is_empty() {
+        return Vec::new();
+    }
+    let mut reads = Vec::new();
+    for item in hub.store.team_items(&goal.id).unwrap_or_default() {
+        let Some(pr) = item.pr_ref.clone().filter(|_| live(&hub.store, &item)) else { continue };
+        if item.pr_checked_at.is_some_and(|at| now - at < READ_EVERY_MS) {
             continue;
         }
         let Ok((owner, repo, number)) = parse_ref(&pr) else { continue };
-        if let Err(error) = hub.store.team_pr_checked(&item.id, now) {
-            tracing::warn!(error = format!("{error:#}"), item = %item.id, "team: couldn't note a PR read");
-            continue;
-        }
-        let view = match gh.view(&owner, &repo, number) {
-            Ok(v) => v,
-            Err(GhError::Failed(error)) => {
-                tracing::warn!(error, pr, "team: couldn't read a PR");
-                continue;
-            }
-            Err(GhError::NotFound) => {
-                let since = item.pr_missing_since;
-                if since.is_none() {
-                    let _ = hub.store.team_pr_missing(&item.id, now);
-                }
-                if since.is_some_and(|s| now - s >= MISSING_MS) {
-                    let seen = PrSeen {
-                        state: "closed",
-                        head: item.pr_head.as_deref().unwrap_or_default(),
-                        checks: item.pr_checks.as_deref().unwrap_or("none"),
-                        changed_at: item.pr_changed_at.unwrap_or(now),
-                    };
-                    let text = format!(
-                        "{}'s PR {pr} for {} was not found for 24 h: treating it as closed",
-                        item.member, item.title
-                    );
-                    match deliver(hub, goal, &lane, &item, "pr-closed", "not-found", &text, &seen, now) {
-                        Step::Posted(e) => entries.push((*e, String::new())),
-                        Step::Stop => break,
-                        Step::Nothing => {}
-                    }
-                }
-                continue;
-            }
-        };
-        let checks = view.signature();
-        let changed_at = match item.pr_head.as_deref() {
-            Some(old) if old != view.head || item.pr_checks.as_deref() != Some(checks.as_str()) => now,
-            _ => item.pr_changed_at.unwrap_or(now),
-        };
-        let state = match view.state {
-            PrState::Open => "open",
-            PrState::Merged => "merged",
-            PrState::Closed => "closed",
-        };
-        let seen = PrSeen { state, head: &view.head, checks: &checks, changed_at };
-        let who = format!("{}'s PR {pr} for {}", item.member, item.title);
-        let red_told = hub.store.team_delivered(&item.id, &pr, "pr-red", &view.head);
-        let due = match view.state {
-            PrState::Merged => Some(("pr-merged", String::new(), format!("{who} was merged"))),
-            PrState::Closed => Some(("pr-closed", String::new(), format!("{who} was closed without merging"))),
-            PrState::Open if !view.failing.is_empty() && !red_told => {
-                let text = format!("{who} has failing checks ({}) at {}", view.failing.join(", "), short(&view.head));
-                Some(("pr-red", view.head.clone(), text))
-            }
-            PrState::Open if now - changed_at >= STALL_MS => {
-                let slot = (now - changed_at) / STALL_MS;
-                let text =
-                    format!("{who} has had no change for {} h at {} (checks: {checks})", slot * 6, short(&view.head));
-                Some(("pr-stalled", format!("{}#{slot}", view.head), text))
-            }
-            PrState::Open => None,
-        };
-        let step = match due {
-            Some((kind, head, text)) => deliver(hub, goal, &lane, &item, kind, &head, &text, &seen, now),
+        reads.push(PrRead { item: item.id, pr, at: now, result: gh.view(&owner, &repo, number) });
+    }
+    reads
+}
+
+/// The stall notice's key: the head last read, or `unread` for a PR no read has ever found.
+fn stall_head(item: &TeamItem) -> String {
+    item.pr_head.clone().unwrap_or_else(|| "unread".into())
+}
+
+/// T6.2 for one goal, under its lock, blocking: applies the reads (a read older than one already applied is dropped, so the
+/// stored state never goes back) and then, for every live PR whatever its read said, the stall rule from the stored
+/// `pr_changed_at`: one `pr-stalled` per head after 6 h unchanged. `None` when nothing was delivered.
+pub fn pass(hub: &Hub, goal: &TeamGoal, reads: &[PrRead], now: i64) -> Option<Delivered> {
+    let lane = Lane::in_thread(&goal.room, &goal.thread);
+    let mut entries: Vec<(Entry, String)> = Vec::new();
+    for item in hub.store.team_items(&goal.id).ok()? {
+        let Some(pr) = item.pr_ref.clone().filter(|_| live(&hub.store, &item)) else { continue };
+        let read =
+            reads.iter().find(|r| r.item == item.id && r.pr == pr && item.pr_checked_at.is_none_or(|c| c <= r.at));
+        let step = match read {
+            Some(r) => apply(hub, goal, &lane, &item, &pr, r),
             None => Step::Nothing,
         };
         match step {
-            Step::Posted(e) => entries.push((*e, String::new())),
+            Step::Posted(e) => {
+                entries.push((*e, String::new()));
+                continue;
+            }
             Step::Stop => break,
-            Step::Nothing => {
-                // Already delivered, or nothing to tell: only what was read is kept.
-                if let Err(error) = hub.store.team_pr_seen(&item.id, &seen) {
-                    tracing::warn!(error = format!("{error:#}"), item = %item.id, "team: couldn't keep a PR read");
-                }
+            Step::Nothing => {}
+        }
+        // The item as the read left it: the stall is judged from what is stored, even when no read worked.
+        let Some(item) = hub.store.team_item(&item.id).filter(TeamItem::pr_in_flight) else { continue };
+        let since = item.pr_changed_at.unwrap_or(now);
+        let head = stall_head(&item);
+        if now - since >= STALL_MS && !hub.store.team_delivered(&item.id, &pr, "pr-stalled", &head) {
+            let who = format!("{}'s PR {pr} for {}", item.member, item.title);
+            let text = match item.pr_error.as_deref() {
+                Some(error) => format!("couldn't read {who} for 6 h: {error}"),
+                None => format!(
+                    "{who} has had no change for 6 h at {} (checks: {})",
+                    short(&head),
+                    item.pr_checks.as_deref().unwrap_or("none")
+                ),
+            };
+            match deliver(hub, goal, &lane, &item, "pr-stalled", &head, &text, None, now) {
+                Step::Posted(e) => entries.push((*e, String::new())),
+                Step::Stop => break,
+                Step::Nothing => {}
             }
         }
     }
@@ -281,6 +285,84 @@ pub fn pass(hub: &Hub, gh: &dyn Gh, goal: &TeamGoal, now: i64) -> Option<Deliver
     }
     super::verbs::reopen(&hub.store, goal);
     Some(Delivered { goal: goal.clone(), entries })
+}
+
+/// T6.5 for a PR: an open PR whose stall was told and that has not moved for 12 h turns the goal stuck, the way the quiet bound
+/// does (no `stuck_reason`: `hand`, `more` and any progress open it again). The key and the text of the notice.
+pub fn stuck_due(hub: &Hub, goal: &TeamGoal, now: i64) -> Option<(String, String)> {
+    hub.store.team_items(&goal.id).ok()?.into_iter().find_map(|item| {
+        let pr = item.pr_ref.clone().filter(|_| live(&hub.store, &item))?;
+        let head = stall_head(&item);
+        let late = now - item.pr_changed_at? >= 2 * STALL_MS;
+        (late && hub.store.team_delivered(&item.id, &pr, "pr-stalled", &head)).then(|| {
+            (
+                format!("prstall-{}-{head}-{}", item.id, goal.progress_seq),
+                format!("Stuck: {}'s PR {pr} unchanged 12 h", item.member),
+            )
+        })
+    })
+}
+
+/// One read of a PR applied to its item: merged and closed (once), red checks (once per head), a PR not found for 24 h, a failed
+/// read (kept for the stall notice), or just what was seen.
+fn apply(hub: &Hub, goal: &TeamGoal, lane: &Lane, item: &TeamItem, pr: &str, read: &PrRead) -> Step {
+    let who = format!("{}'s PR {pr} for {}", item.member, item.title);
+    let view = match &read.result {
+        Ok(v) => v,
+        Err(GhError::Failed(error)) => {
+            tracing::warn!(error, pr, "team: couldn't read a PR");
+            let _ = hub.store.team_pr_failed(&item.id, error, false, read.at);
+            return Step::Nothing;
+        }
+        Err(GhError::NotFound) => {
+            let since = item.pr_missing_since.unwrap_or(read.at);
+            let _ = hub.store.team_pr_failed(&item.id, "not found", true, read.at);
+            if read.at - since < MISSING_MS {
+                return Step::Nothing;
+            }
+            let seen = PrSeen {
+                state: "closed",
+                head: item.pr_head.as_deref().unwrap_or_default(),
+                checks: item.pr_checks.as_deref().unwrap_or("none"),
+                changed_at: item.pr_changed_at.unwrap_or(read.at),
+                at: read.at,
+            };
+            let text = format!("{who} was not found for 24 h: treating it as closed");
+            return deliver(hub, goal, lane, item, "pr-closed", "not-found", &text, Some(&seen), read.at);
+        }
+    };
+    let checks = view.signature();
+    let changed_at = match item.pr_head.as_deref() {
+        Some(old) if old != view.head || item.pr_checks.as_deref() != Some(checks.as_str()) => read.at,
+        _ => item.pr_changed_at.unwrap_or(read.at),
+    };
+    let state = match view.state {
+        PrState::Open => "open",
+        PrState::Merged => "merged",
+        PrState::Closed => "closed",
+    };
+    let seen = PrSeen { state, head: &view.head, checks: &checks, changed_at, at: read.at };
+    // A merge or a close is keyed by the head too: a PR that was reopened and closed again at a new head is told again.
+    let due = match view.state {
+        PrState::Merged => Some(("pr-merged", format!("{who} was merged"))),
+        PrState::Closed => Some(("pr-closed", format!("{who} was closed without merging"))),
+        PrState::Open if !view.failing.is_empty() => {
+            let text = format!("{who} has failing checks ({}) at {}", view.failing.join(", "), short(&view.head));
+            Some(("pr-red", text))
+        }
+        PrState::Open => None,
+    };
+    if let Some((kind, text)) = due {
+        match deliver(hub, goal, lane, item, kind, &view.head, &text, Some(&seen), read.at) {
+            Step::Nothing => {}
+            other => return other,
+        }
+    }
+    // Already told, or nothing to tell: only what was read is kept.
+    if let Err(error) = hub.store.team_pr_seen(&item.id, &seen) {
+        tracing::warn!(error = format!("{error:#}"), item = %item.id, "team: couldn't keep a PR read");
+    }
+    Step::Nothing
 }
 
 enum Step {
@@ -302,7 +384,7 @@ fn deliver(
     kind: &str,
     head: &str,
     text: &str,
-    seen: &PrSeen<'_>,
+    seen: Option<&PrSeen<'_>>,
     now: i64,
 ) -> Step {
     let pr = item.pr_ref.as_deref().unwrap_or_default();
@@ -318,7 +400,7 @@ fn deliver(
         topic: goal.topic.as_deref(),
         data: &data,
         result: None,
-        pr: Some(seen),
+        pr: seen,
     };
     let _members = crate::chat::group::membership_lock();
     if !hub.store.room_open_people(&goal.room).is_empty() {
@@ -366,6 +448,18 @@ mod tests {
         ] {
             assert!(parse_ref(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn gh_says_a_missing_pr_or_repo_is_not_found_and_anything_else_is_a_failure() {
+        for e in [
+            "GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)",
+            "GraphQL: Could not resolve to a Repository with the name 'o/nope'. (repository)",
+            "gh: Not Found (HTTP 404)",
+        ] {
+            assert_eq!(classify(e), GhError::NotFound, "{e}");
+        }
+        assert!(matches!(classify("HTTP 502: bad gateway"), GhError::Failed(_)));
     }
 
     #[test]
