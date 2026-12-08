@@ -265,6 +265,8 @@ fn guest(person: &str) -> RunIdentity {
         trigger: None,
         interactive: false,
         schedule: None,
+        owner_channel: false,
+        team: None,
     }
 }
 

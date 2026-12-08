@@ -1,4 +1,4 @@
-//! Wire cryptography of the phone ↔ host protocol (docs/reference/remote-relay.md §5, §6):
+//! Wire cryptography of the phone ↔ host protocol (test vectors: serve/docs/reference/fixtures/remote-relay-vectors.json):
 //! the signed-ephemeral handshake, frame sealing and chunking, mailbox opening,
 //! push sealing, SAS, pairing offer ids and the canonical strings that get signed.
 //!

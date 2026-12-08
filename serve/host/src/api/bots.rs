@@ -311,6 +311,10 @@ pub(super) async fn call(hub: &Arc<Hub>, method: &str, b: Value) -> Result<Contr
                 None => hub.add_owner_post(&lane, turn, &data, row.config.is_group()),
             };
             let e = saved.ok_or_else(|| anyhow!("couldn't save the message"))?;
+            // A line of Kai's in a goal's thread is progress for that goal (team agents T6.4).
+            if let (true, Some(thread)) = (row.config.is_group() && b["asMember"].is_null(), lane.thread.as_deref()) {
+                crate::team::sweep::kai_wrote(hub, bot, thread);
+            }
             // Before the turn starts, which launches with it.
             if let Some(engine) = engine
                 && let Err(error) = engine.save(&hub.store, bot, &e.id)

@@ -227,7 +227,9 @@ private struct ConversationCollection: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.parent?.focused?()
                 self?.view.layoutIfNeeded()
-                self?.view.cellForItem(at: path)?.contentView.flash()
+                guard let cell = self?.view.cellForItem(at: path) else { return }
+                cell.contentView.flash()
+                UIAccessibility.post(notification: .layoutChanged, argument: cell)
             }
         }
 
@@ -520,14 +522,5 @@ struct JumpToLatest: View {
             }
         }
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: visible)
-    }
-}
-
-private extension UIView {
-    /// A soft wash that fades out: where a search result landed.
-    func flash() {
-        layer.cornerRadius = 12
-        backgroundColor = UIColor.tintColor.withAlphaComponent(0.22)
-        UIView.animate(withDuration: 1.4, delay: 0.3, options: [.allowUserInteraction]) { self.backgroundColor = .clear }
     }
 }

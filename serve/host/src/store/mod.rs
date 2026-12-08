@@ -33,6 +33,7 @@ mod schema;
 mod session_grants;
 mod share;
 mod suspended;
+mod team;
 mod threads;
 
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
 #[cfg(test)]
 pub use suspended::Moved;
+pub use team::{Delivery, NOSTART_REASON, PrSeen, Snapshot, TeamGoal, TeamItem, Wake};
 pub use topic_names::agent_title;
 
 use crate::LockExt;
@@ -133,6 +135,11 @@ impl Store {
     pub fn kv_delete(&self, k: &str) -> Result<()> {
         self.db.locked().execute("DELETE FROM kv WHERE k = ?1", [k])?;
         Ok(())
+    }
+
+    /// Deletes `k` only while it still holds exactly `v` (one statement): false when it holds another value or none.
+    pub fn kv_delete_if(&self, k: &str, v: &str) -> Result<bool> {
+        Ok(self.db.locked().execute("DELETE FROM kv WHERE k = ?1 AND v = ?2", params![k, v])? > 0)
     }
 
     /// Keys whose value starts with `prefix` (the old vault's records). A failed read is an error, not "none": the caller

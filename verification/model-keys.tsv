@@ -13,3 +13,4 @@ lease	holder-lease	verification/lease
 secrets	secret-cards	verification/secrets verification/threads/run.sh
 holder-idle	holder-idle	verification/holder-idle
 guest-accounts	guest-accounts	verification/guest-accounts
+team	team-agents	verification/team verification/threads/run.sh

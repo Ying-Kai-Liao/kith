@@ -7,43 +7,46 @@ struct AboutPage: View {
     @Environment(AppStore.self) private var app
     @Environment(\.openURL) private var openURL
     @State private var showLicenses = false
-    @State private var confirmStartOver = false
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? ""
+        guard !short.isEmpty else { return "" }
+        guard let build = info?["CFBundleVersion"] as? String, !build.isEmpty else { return "Version \(short)" }
+        return "Version \(short) (\(build))"
+    }
 
     var body: some View {
-        PageScroll {
-            PageSection("Kith") {
-                SettingRow("App version", icon: "info.circle") {
-                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                        .font(.subheadline).foregroundStyle(Palette.secondary)
+        InnerPage("Kith", back: "You", thing: true) {
+            appIcon
+        } context: {
+            if !version.isEmpty { PageContextLine(version) }
+        } content: {
+            PageGrid {
+                PageRow(title: "Source code", subtitle: "github.com/Ying-Kai-Liao/kith", trailing: .external, open: {
+                    openURL(URL(string: "https://github.com/Ying-Kai-Liao/kith")!)
+                }) { TileIcon(systemName: "chevron.left.forwardslash.chevron.right") }
+                PageRow(title: "Open-source licenses", subtitle: "", trailing: .chevron, open: { showLicenses = true }) {
+                    TileIcon(systemName: "scroll")
                 }
-                Button { openURL(URL(string: "https://github.com/Ying-Kai-Liao/kith")!) } label: {
-                    SettingRow("Source code", icon: "chevron.left.forwardslash.chevron.right") { chevron }
-                }
-                .buttonStyle(PageRowPressStyle())
-                Button { showLicenses = true } label: {
-                    SettingRow("Open-source licenses", icon: "doc.text") { chevron }
-                }
-                .buttonStyle(PageRowPressStyle())
             }
-            Button { confirmStartOver = true } label: {
-                Text("Start over…")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(Palette.danger)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
+            PageEndButton("Start over…", role: .destructive,
+                          confirm: (title: "Start over?",
+                                    message: "Signs out of every account and forgets every computer on this iPhone, then shows the welcome again. Your computers keep their bots and chats; pair again to use them.", // pronoun-ok: about bots, agents or things
+                                    action: "Start over")) {
+                Task { await app.startOver() }
             }
-            .buttonStyle(PageRowPressStyle())
         }
-        .kithDialog("Start over?", isPresented: $confirmStartOver,
-                    message: "Signs out of every account and forgets every computer on this iPhone, then shows the welcome again. Your computers keep their bots and chats; pair again to use them.") { // pronoun-ok: about bots, agents or things
-            [DialogAction("Start over", destructive: true) { Task { await app.startOver() } }]
-        }
-        .page("About", pushed: true)
         .kithSheet(isPresented: $showLicenses) { LicensesSheet() }
     }
 
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+    /// The home-screen icon at 64 pt; a tile when the bundle has none to show.
+    @ViewBuilder private var appIcon: some View {
+        if let icon = UIImage(named: "AppIcon60x60") {
+            Image(uiImage: icon).resizable().frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            TileIcon(systemName: "app", size: 64)
+        }
     }
 }

@@ -120,6 +120,7 @@ pub(super) fn router_methods() -> BTreeSet<String> {
         include_str!("feed.rs"),
         include_str!("work.rs"),
         include_str!("person_chats.rs"),
+        include_str!("my_accounts.rs"),
     ];
     let mut out = BTreeSet::new();
     for src in sources {
@@ -1199,6 +1200,10 @@ fn update_connector_is_the_owners_not_a_members_or_a_bots() {
     }
 }
 
+/// One monthly limit per person: `setPersonLimit` is the owner's alone and is no field of `setPersonAccess`. A person a share,
+/// an invite or a join makes gets the default `person-cap 20 --if-unset` (a number or the owner's explicit `off` stays), so no
+/// person is made without a finite cap. Only the kernel reads the cap (for the person, their bots and a room author) and stops
+/// a turn that reaches it; a cap that cannot be read stops a non-owner, never the owner.
 #[test]
 fn a_persons_monthly_limit_is_the_owners_not_a_members_or_a_bots() {
     for m in ["setPersonLimit", "personLimit"] {

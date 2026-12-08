@@ -53,25 +53,25 @@ public struct PageRow<Picture: View>: View {
     var warning = false
     /// A paused or off item: the subtitle goes tertiary.
     var dimmed = false
-    /// The title is struck through (a cancelled follow-up).
-    var struck = false
     /// A state dot before the subtitle (Computers: online, needs you, off).
     var dot: PageStatusDot?
+    /// The title is struck through (a cancelled follow-up).
+    var struck = false
     /// What the subtitle does when no variant fits: `.hide` for descriptions (whole phrase or nothing), `.truncate` otherwise.
     var whenNothingFits: SubtitleFit = .truncate
     /// The whole row opens the item's details.
     var open: (() -> Void)?
     @ViewBuilder let picture: Picture
 
-    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, dimmed: Bool = false, struck: Bool = false, dot: PageStatusDot? = nil, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
+    public init(title: String, subtitle: String, shorter: [String] = [], trailing: PageRowTrailing = .none, warning: Bool = false, dimmed: Bool = false, dot: PageStatusDot? = nil, struck: Bool = false, whenNothingFits: SubtitleFit = .truncate, open: (() -> Void)? = nil, @ViewBuilder picture: () -> Picture) {
         self.title = title
         self.subtitle = subtitle
         self.shorter = shorter
         self.trailing = trailing
         self.warning = warning
         self.dimmed = dimmed
-        self.struck = struck
         self.dot = dot
+        self.struck = struck
         self.whenNothingFits = whenNothingFits
         self.open = open
         self.picture = picture()
@@ -131,12 +131,9 @@ public struct PageRow<Picture: View>: View {
                 .background(Palette.bubbleAgent, in: Capsule())
                 .frame(minWidth: 60)
         case .done(let label):
-            Label(label, systemImage: "checkmark")
-                .labelStyle(.iconOnly)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.secondary)
+            DoneMark(label: label)
+                .font(.subheadline)
                 .frame(width: 60)
-                .accessibilityLabel(label)
         case .busy:
             ThinkingOrb(size: 18, color: Palette.secondary).frame(width: 60)
         case .text(let text):

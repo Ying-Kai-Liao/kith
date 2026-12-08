@@ -1,8 +1,7 @@
 ---- MODULE Fire ----
 \* The schedule fire protocol (M4-3). Written by a stand-in (rust-m3-fire-model), then reviewed by the architect (PR #751,
-\* head ffb3bf3c: "approve after the MUSTs"); this version applies that review. The rules the skill
-\* (.claude/skills/schedule-fire/SKILL.md) lists as "M4-3 requirements" are the architect's list, each naming the row
-\* that fails without it.
+\* head ffb3bf3c: "approve after the MUSTs"); this version applies that review. Each of the
+\* architect's M4-3 requirements names the row of checks.tsv that fails without it.
 \*
 \* The design (architect, 2026-11-04; docs/plans/core-design.md section 9). Job definitions live in <agent>/jobs.json,
 \* which the core indexes. Run state is in core.db: sched_tick (the watermark `wm`), sched_fires (unique per job and
@@ -16,7 +15,7 @@
 \* a window; every slot the watermark passes without a fire gets a `skipped:missed` row.
 \*
 \* Model action -> code (M4-3 and M4-5a are on rust-rebuild: core/runtime/src/schedules/fire.rs, and the turn rules in
-\* core/runtime/src/conversations/claims.rs; the skill's "Code to model" table has the lines):
+\* core/runtime/src/conversations/claims.rs):
 \*   TickFresh, TickStale   schedules::tick: read the clock, read sched_tick, pick the slot, fire, write sched_tick.
 \*                          TickStale is the clock read before the transaction (or a second tick that read it earlier).
 \*   AdHocFire              schedules::fire for `manual:<id>` (run now) and `event:<id>` (webhook; payload not modelled),

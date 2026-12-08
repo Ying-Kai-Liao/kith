@@ -23,7 +23,8 @@ public enum DemoAgent {
         switch screen {
         case "agent-advanced": .advanced
         case "agent-permissions": .permissions
-        case "agent-keys": .keys
+        case "agent-keys", "agent-keys-give", "agent-keys-new": .keys
+        case "agent-topics": .topics
         default: nil
         }
     }
@@ -33,6 +34,18 @@ public enum DemoAgent {
         let json: [String: Any] = ["agent": "coder", "period": "month", "label": "November", "cost": 4.12, "runs": 212, "perRun": 0.02,
                                    "month": 4.12, "monthLabel": "November", "limit": 20, "at": "ask"]
         return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(AgentUsage.self, from: $0) }
+    }
+
+    /// Made-up topics for the glance card and the Topics page: one waits on the owner.
+    static var topics: AgentTopics? {
+        guard DemoScreens.active else { return nil }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let ask = WorkTopic.Ask(text: "Should the retry cap be 3 or 5?", entryId: "e1", chat: botId)
+        return AgentTopics(count: 3, waiting: 1, newest: [
+            WorkTopic(id: "t1", title: "Retry the flaky upload", agents: [botId], ask: ask, updatedAt: now - 600_000, lastLine: "Two options for the retry cap."),
+            WorkTopic(id: "t2", title: "Tidy the release notes", agents: [botId], updatedAt: now - 7_200_000, lastLine: "Drafted the November section."),
+            WorkTopic(id: "t3", title: "Bump the SDK", agents: [botId], updatedAt: now - 86_400_000, lastLine: "Merged after CI went green."),
+        ])
     }
 
     static func response(for botId: String) -> KithInfoResponse? {

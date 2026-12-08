@@ -116,6 +116,10 @@ mod member_reads_tests;
 mod member_work;
 #[cfg(test)]
 mod member_work_tests;
+mod my_accounts;
+#[cfg(test)]
+#[cfg(unix)]
+mod my_accounts_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod roles_props;
@@ -414,11 +418,19 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match crate::team::api::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match room_member::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
     let b = match member_reads::call(hub, caller, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match my_accounts::call(hub, caller, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

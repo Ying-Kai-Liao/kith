@@ -29,6 +29,14 @@ pub(crate) async fn forget_whole(hub: &Hub, bin: &Path, person: &str) -> Result<
         .await
         .with_context(|| format!("couldn't read the ids {person} is held under, so nothing was changed"))?;
     tracing::info!(person, ids = held.ids.len(), "a person is forgotten whole");
+    // First, while the core still names them: their own accounts are marked closing and their rows dropped (the sweep then
+    // deletes the tokens). A failure refuses the forget with nothing changed, so a retry finds the person (the rows the
+    // pull reads to retry are still there); done last, a crash would leave live accounts nobody is owed.
+    for id in &held.ids {
+        crate::market::own_accounts::end_marks(&crate::market::own_accounts::RealCore, id)
+            .await
+            .with_context(|| format!("couldn't end {id}'s own accounts, so nothing was changed"))?;
+    }
     // Their turns stop, their devices and set-aside rows are cut and their asks and claims end, under every id.
     for id in &held.ids {
         people::cut_off(hub, id).await;

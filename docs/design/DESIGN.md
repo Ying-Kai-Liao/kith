@@ -264,8 +264,9 @@ dropped (no steps); the other cards map onto blocks as Blocks lists. Boards: `do
 - **One colour rule:** tinted in the agent's pair at low strength (the decision card's tint) = it waits on you; panel
   grey `#F6F6FA` = it is reporting. Inside a card: white groups (radius 12, hairline `#ECEDF2` rows), ink primary
   button, white secondary. Card radius 14, padding 11/12, title Inter 600 13.5.
-- **Folds when done:** an answered or finished card shrinks to one pill line in the chat (green check or a thumb,
+- **Folds when done:** an answered or finished card shrinks to one pill line in the chat (DoneMark or a thumb,
   what happened, time): "Plan · 5 of 5 done", "You picked Morning sky", "Allowed Notion · library".
+- **Done mark:** one `DoneMark` everywhere (KithUI/Components/DoneMark.swift): a plain line `checkmark`, semibold, `muted`, sized by the surrounding text, no circle, never green. A failure stays red. Green (`positive`, `added`) is only for diff + lines, signed deltas (+12%) and good-tone facts and metrics.
 - **Text twin:** every card has a plain-text version for Telegram, Discord, Slack and notifications: numbered choices,
   pictures as photos, "reply 1 or 2". Anything the app can't read shows as its twin.
 - **Plan** (report): title, "3 of 5" in mono, a 4 pt progress bar in the agent pair, steps updating in place (done =
@@ -376,6 +377,16 @@ Not now (secondary) / Star on GitHub (primary). Not added to iOS.
 ### Icons
 SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.down/up, ellipsis, gearshape). Never emoji.
 
+### Feed post taps
+(2026-12-08) One target opens one place; nested targets win over the post. Post body = its chat at the source
+message, centred, with the landed flash (also used by search and the reply-quote jump: the row washed in ink 8% light
+/ white 14% dark, radius 12, hold 0.3 s, fade 1.4 s; never the violet tint). No entry = the agent's first message at
+or after the post's fact time; gone = the chat's end + a 2.5 s capsule "This message is no longer here". Links in a
+post's line: ink2 with a faint 1 pt underline; open in the claiming app, else Safari in Kith (claude.ai: Safari app).
+Link attachment = the flat page card with arrow.up.right. Chevron = goes somewhere, none = expands here. Reply stays
+in Feed, quotes the post, then "Sent to <agent> · Open ›" for 4 s. Spec: designer files/kith/feed-taps/design.md;
+board ~/Workspace/design/kith/feed-taps/ (https://claude.ai/artifact/1qfpa6iAyPTvCs9jTJzv7Q).
+
 ## Mac
 - **Each column is the phone screen it replaces.** Sidebar = Chat or Board; conversation pane = agent chat; inspector
   = agent sheet. Same components, same rules.
@@ -435,7 +446,7 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
     a panel tile (corner 12, SF Symbol 18 medium ink).
   - Title in `.body.weight(.medium)` ink, subtitle in `.subheadline` secondary, one line each.
   - One trailing slot, 60 pt wide: an action pill (`.subheadline` semibold ink, 16 × 7 padding, panel capsule:
-    "Add", "New"), *or* a done mark (`checkmark`, icon only, secondary, labelled for VoiceOver), *or* busy
+    "Add", "New"), *or* a done mark (`DoneMark`: a plain line `checkmark`, icon only, muted, labelled for VoiceOver), *or* busy
     (`ThinkingOrb` 18).
   - The whole row opens the item's details. Pressed or hovered: panel fill at 60%, corner 16.
   - Rows lay out in `ItemGrid`: adaptive columns at least 300 wide, 10 between columns, 4 between rows. That gives one
@@ -688,7 +699,7 @@ Old cards map onto blocks: Info → `facts`, News → `rows`, Numbers → `metri
 - **Couldn't refresh:** the last good blocks stay, with one line under them in `.footnote` muted with
   `arrow.clockwise`: "Couldn't refresh · 2h ago". Tapping it retries (44 pt target).
 - **Stale:** past the section's `fresh_for`, its right side reads "as of 9:40". Nothing is dimmed or greyed.
-- **Answered:** `choice` and `form` fold to one pill (card-folded): a positive check, "You picked **Ship tonight**",
+- **Answered:** `choice` and `form` fold to one pill (card-folded): a DoneMark, "You picked **Ship tonight**",
   the time. The answer goes into the topic as the person's own message.
 - **Expired:** past `until`, or replaced by a newer block with the same `id`: the pill reads "No longer needed · 9:41",
   with no check.
@@ -741,7 +752,7 @@ times `var(--scale)`.
 | progress | label `.subheadline` semibold; count mono `.caption` | bar 4 high, 6 under the label | 2 | bar `ink` on `line`; count `tertiary` / `muted` |
 | link (chip) | `.caption` medium; name semibold | padding 5/9; symbol 13 | 9 | `panel`; text `muted`; name `ink` |
 | link (row) | title `.subheadline` semibold; domain `.footnote` | padding 8/10; thumbnail 40; arrow 11 | ring 12; thumbnail 8 | 1 pt `line` ring; domain `ink2` / new `--kith-ink2` (#3A3D45 / #D5D9E0); arrow `faint` |
-| Folded pill | `.footnote`; bold part semibold | padding 6/11 (`card-folded`) | `KithRadius.chip` | `panel`; check `positive`; text `muted`, bold part `ink` |
+| Folded pill | `.footnote`; bold part semibold | padding 6/11 (`card-folded`) | `KithRadius.chip` | `panel`; DoneMark `muted`; text `muted`, bold part `ink` |
 | Couldn't refresh, empty, "as of" | `.footnote` / `.caption` | 44 pt tap target on retry | none | `muted` / `tertiary`; never dimmed |
 | New tag | `.caption2` semibold | padding 2/6 | 6 | `background` text on `ink` |
 | Motion | | update crossfade `Motion.fade` 120 ms; fold `Motion.layout`; press `Motion.press` + `PressScale`; skeleton pulse 0.9 s via `phaseAnimator` / `TimelineView`, never `.repeatForever` | | |

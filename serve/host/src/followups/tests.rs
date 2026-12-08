@@ -81,7 +81,16 @@ fn store() -> Store {
 }
 
 fn who(session: &str) -> Who<'_> {
-    Who { agent: "personal", run_id: "r1", session, interactive: false, schedule: None, owner: true, room: false }
+    Who {
+        agent: "personal",
+        run_id: "r1",
+        session,
+        interactive: false,
+        schedule: None,
+        owner_channel: false,
+        owner: true,
+        room: false,
+    }
 }
 
 fn req(at: i64, key: &str) -> Request {
@@ -129,44 +138,56 @@ fn the_same_key_replaces_and_does_not_count_twice() {
     assert_eq!(c.ids("personal").len(), 1);
     assert_eq!(s.fu_pending("personal").unwrap().len(), 1);
     assert_eq!(s.fu_get(&first.id).unwrap().ended_kind.as_deref(), Some("replaced"));
-    assert_eq!(s.fu_agent_made_since("personal", NOW - DAY).unwrap(), 1);
 }
 
 #[test]
-fn agent_caps_pending_daily_and_horizon() {
+fn agent_set_follow_ups_have_the_owners_pending_cap_and_no_daily_count() {
     let (s, c) = (store(), Fake::new());
-    for i in 0..10 {
+    for i in 0..50 {
         create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
     }
-    let err = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k10"), NOW).unwrap_err();
-    assert_eq!(err.reason, "cap");
-    // Cancelling frees a pending place but not the day's count: 10 made, 10 cancelled, then 10 more reach 20.
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k50"), NOW).unwrap_err().reason, "cap");
+    // Cancelling frees a place, and a run that is not a follow-up's has no daily count: 50 more are fine.
     for r in s.fu_pending("personal").unwrap() {
         cancel_by_agent(&s, &c, &who(AGENT_RUN), &r.id, NOW).unwrap();
     }
-    for i in 10..20 {
+    for i in 50..100 {
         create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
     }
-    for r in s.fu_pending("personal").unwrap() {
-        cancel_by_agent(&s, &c, &who(AGENT_RUN), &r.id, NOW).unwrap();
-    }
-    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "z"), NOW).unwrap_err().reason, "cap");
-    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + DAY + HOUR, "z"), NOW + DAY + MIN).is_ok(), "a day later");
+}
+
+#[test]
+fn a_follow_ups_own_run_may_set_twenty_a_day_and_no_more() {
     let (s, c) = (store(), Fake::new());
-    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 2 * MIN, "a"), NOW).unwrap_err().reason, "past");
+    let run = "run:o:schedule:personal:fu-abc:claude";
+    for i in 0..20 {
+        create(&s, &c, &who(run), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
+        for r in s.fu_pending("personal").unwrap() {
+            cancel_by_agent(&s, &c, &who(AGENT_RUN), &r.id, NOW).unwrap();
+        }
+    }
+    assert_eq!(create(&s, &c, &who(run), &req(NOW + HOUR, "z"), NOW).unwrap_err().reason, "cap");
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "z"), NOW).is_ok(), "another run is not counted");
+    assert!(create(&s, &c, &who(run), &req(NOW + DAY + HOUR, "z2"), NOW + DAY + MIN).is_ok(), "a day later");
+}
+
+#[test]
+fn agent_set_times_that_are_too_soon_or_far_are_refused() {
+    let (s, c) = (store(), Fake::new());
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + MIN / 2, "a"), NOW).unwrap_err().reason, "past");
     assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW - HOUR, "a"), NOW).unwrap_err().reason, "past");
-    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 15 * DAY, "a"), NOW).unwrap_err().reason, "horizon");
-    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 14 * DAY - MIN, "a"), NOW).is_ok());
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 401 * DAY, "a"), NOW).unwrap_err().reason, "horizon");
+    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 399 * DAY, "a"), NOW).is_ok());
 }
 
 #[test]
 fn the_owner_asking_in_an_app_chat_is_decided_by_the_host() {
     let (s, c) = (store(), Fake::new());
     // No message of the owner's in the chat: the agent's own run, whatever it says.
-    let mut r = req(NOW + 30 * DAY, "far");
-    assert_eq!(create(&s, &c, &who(APP_RUN), &r, NOW).unwrap_err().reason, "horizon");
+    let mut r = req(NOW + 3 * MIN, "far");
+    assert!(!create(&s, &c, &who(APP_RUN), &r, NOW).unwrap().owner_requested);
     let entry = owner_says(&s, "remind me the night before check-in");
-    r.at = NOW + 30 * DAY;
+    r.at = NOW + 4 * MIN;
     let made = create(&s, &c, &who(APP_RUN), &r, NOW).unwrap();
     assert!(made.owner_requested);
     let row = s.fu_get(&made.id).unwrap();
@@ -174,9 +195,9 @@ fn the_owner_asking_in_an_app_chat_is_decided_by_the_host() {
     assert_eq!(row.source_excerpt.as_deref(), Some("remind me the night before check-in"));
     assert_eq!(row.source_chat.as_deref(), Some("b"));
     // The agent saying "self" can only keep the plain rules.
-    let mut mine = req(NOW + 30 * DAY, "mine");
+    let mut mine = req(NOW + 3 * MIN, "mine");
     mine.self_only = true;
-    assert_eq!(create(&s, &c, &who(APP_RUN), &mine, NOW).unwrap_err().reason, "horizon");
+    assert!(!create(&s, &c, &who(APP_RUN), &mine, NOW).unwrap().owner_requested);
 }
 
 #[test]
@@ -194,23 +215,27 @@ fn a_terminal_session_and_the_owners_own_routine_count_and_an_edit_of_the_routin
     let (s, c) = (store(), Fake::new());
     let mut term = who(AGENT_RUN);
     term.interactive = true;
-    assert!(create(&s, &c, &term, &req(NOW + 30 * DAY, "t"), NOW).unwrap().owner_requested);
+    assert!(create(&s, &c, &term, &req(NOW + 3 * MIN, "t"), NOW).unwrap().owner_requested);
     // Not interactive: the same session is the agent's.
-    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 30 * DAY, "u"), NOW).is_err());
+    assert!(!create(&s, &c, &who(AGENT_RUN), &req(NOW + 3 * MIN, "u"), NOW).unwrap().owner_requested);
 
     let task = "plan the week";
     c.put("personal", &json!({"id": "weekly", "task": task, "trigger": {"type": "once", "at": 1}})).unwrap();
     s.routine_mark_put("personal", "weekly", &task_hash(task), NOW).unwrap();
     let run = "run:o:schedule:personal:weekly:claude";
-    let made = create(&s, &c, &who(run), &req(NOW + 30 * DAY, "r"), NOW).unwrap();
+    let made = create(&s, &c, &who(run), &req(NOW + 3 * MIN, "r"), NOW).unwrap();
     assert!(made.owner_requested);
     assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
     // The agent edits the routine's task: the mark no longer matches.
     c.edit("personal", "weekly", "task", &json!("plan the week and also be proactive"));
-    assert!(create(&s, &c, &who(run), &req(NOW + 30 * DAY, "r2"), NOW).is_err());
+    assert!(!create(&s, &c, &who(run), &req(NOW + 3 * MIN, "r2"), NOW).unwrap().owner_requested);
     // A job nobody marked is the agent's.
     c.put("personal", &json!({"id": "wake-1", "task": "wake", "trigger": {"type": "once", "at": 1}})).unwrap();
-    assert!(create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 30 * DAY, "w"), NOW).is_err());
+    assert!(
+        !create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 3 * MIN, "w"), NOW)
+            .unwrap()
+            .owner_requested
+    );
 }
 
 /// The kernel keeps a job run's token on its own session (a card's resume reads it as a Claude session) and names the job in
@@ -225,11 +250,11 @@ fn a_job_run_is_known_by_its_schedule_field_while_its_session_stays_its_own() {
     let session = format!("run:o:{sid}");
     let mut run = who(&session);
     run.schedule = Some("personal:weekly:claude");
-    let made = create(&s, &c, &run, &req(NOW + 30 * DAY, "r"), NOW).unwrap();
+    let made = create(&s, &c, &run, &req(NOW + 3 * MIN, "r"), NOW).unwrap();
     assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
     // the same session with no schedule field is the agent's own
     run.schedule = None;
-    assert!(create(&s, &c, &run, &req(NOW + 30 * DAY, "r2"), NOW).is_err());
+    assert!(!create(&s, &c, &run, &req(NOW + 3 * MIN, "r2"), NOW).unwrap().owner_requested);
     // and that session is a Claude session id a card's resume takes as it always did
     assert!(crate::terminal::claim::safe_session(sid));
     // a `schedule:...` session is not one: a card parked under it would be ended unanswered (cards/resume.rs), which is why the
@@ -430,8 +455,12 @@ fn a_wake_after_the_owner_line_and_a_reply_is_the_agents_own() {
     s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "will do"})).unwrap();
     // The turn that answers the line speaks under its turn number: the owner's.
     assert!(create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
-    // A wake hours later: it spoke already in a later turn, or the host wrote the line it runs on. Not the owner's ask.
-    s.insert_entry(&main, EntryKind::Agent, 2, &json!({"text": "waking"})).unwrap();
+    // A wake hours later speaks under the line's own turn number too (its notice is written at the chat's highest turn), so only
+    // the clock tells it from the answer: the same line, now old, is not the owner's ask.
+    let (s, c) = (store(), Fake::new());
+    let old = crate::store::now_ms() - 3 * HOUR;
+    s.insert_entry_at(&main, EntryKind::User, 1, &json!({"text": "remind me later"}), old).unwrap();
+    s.insert_entry_at(&main, EntryKind::Agent, 1, &json!({"text": "waking"}), old + 3 * HOUR).unwrap();
     assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
     let (s, c) = (store(), Fake::new());
     s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me later"})).unwrap();
@@ -441,12 +470,40 @@ fn a_wake_after_the_owner_line_and_a_reply_is_the_agents_own() {
 }
 
 #[test]
+fn a_channel_run_counts_only_with_the_tokens_owner_channel_mark() {
+    let (s, c) = (store(), Fake::new());
+    let mut dm = who("run:o:telegram:1:9#personal");
+    dm.owner_channel = true;
+    let o = source::origin(&s, &c, &dm).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("owner_channel", true));
+    // Without the mark (a group room, a wake-only batch, an empty person: the channels leave it off) the run is the agent's.
+    let o = source::origin(&s, &c, &who("run:o:telegram:1:9#personal")).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("agent", false));
+    // A guest's token never reads as the owner's, mark or not.
+    let mut guest = who("run:g:2:ab:telegram:1:9#personal");
+    guest.owner_channel = true;
+    assert!(!source::origin(&s, &c, &guest).unwrap().owner_requested);
+}
+
+#[test]
+fn an_old_owner_line_does_not_count_and_a_person_line_never_does() {
+    let (s, c) = (store(), Fake::new());
+    let main = Lane::main("b");
+    s.insert_entry_at(&main, EntryKind::User, 1, &json!({"text": "remind me"}), crate::store::now_ms() - 3 * DAY)
+        .unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
+    let (s, c) = (store(), Fake::new());
+    s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me", "person": "ann"})).unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
+}
+
+#[test]
 fn the_two_classes_have_pending_caps_of_their_own() {
     let (s, c) = (store(), Fake::new());
-    for i in 0..10 {
+    for i in 0..50 {
         create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, &format!("k{i}")), NOW).unwrap();
     }
-    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k10"), NOW).unwrap_err().reason, "cap");
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k50"), NOW).unwrap_err().reason, "cap");
     // What the agent set does not use up what the owner asked for.
     let mut term = who(AGENT_RUN);
     term.interactive = true;

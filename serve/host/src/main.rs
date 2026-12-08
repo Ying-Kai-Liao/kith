@@ -15,7 +15,6 @@ mod analytics;
 mod api;
 mod ask_cmd;
 mod background;
-mod buzz;
 mod calls;
 mod cards;
 mod channels;
@@ -64,6 +63,7 @@ mod steps_cmd;
 mod store;
 mod supervise;
 mod swr;
+mod team;
 mod terminal;
 #[cfg(unix)]
 mod threads_cmd;
