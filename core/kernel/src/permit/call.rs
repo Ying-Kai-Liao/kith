@@ -3,7 +3,7 @@
 //! `KITH_CALL_KEY`, in the env of this server's entry alone). The host judges the pair and holds the wait.
 
 use super::Env;
-use super::host::endpoint;
+use super::host::{ask_credentials, endpoint};
 use crate::hostlocal::{self, LocalErr};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -42,8 +42,13 @@ pub fn call_person(a: &Map<String, Value>, env: &Env, kernel: &Path) -> String {
         return "Give the reason for the call.".to_owned();
     };
     let wait = a.get("wait") != Some(&Value::Bool(false));
-    let body = json!({"chat": chat, "key": key, "reason": reason, "wait": wait,
-                      "from": env.get("KITH_AGENT").unwrap_or_default()});
+    let mut body = json!({"chat": chat, "key": key, "reason": reason, "wait": wait,
+                          "from": env.get("KITH_AGENT").unwrap_or_default()});
+    // The run's own token, when its entry holds one: the host reads from it whether this is a follow-up's run (a call it
+    // may hold back or let through). The call pair stays what authorizes the ring.
+    if let Some((token, _)) = ask_credentials(env) {
+        body["ask"] = json!(token);
+    }
     let Some((data, _)) = endpoint(env, kernel) else {
         return "The Kith host could not be found; nothing was rung.".to_owned();
     };
