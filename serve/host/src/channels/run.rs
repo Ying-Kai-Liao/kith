@@ -27,19 +27,22 @@ use tokio::io::AsyncReadExt as _;
 /// While a run waits for the gate, its working line says why this often.
 const WAITING_EVERY: Duration = Duration::from_secs(3);
 
+/// Whether a turn answers the owner's own message in a one-to-one channel thread (`RunIdentity::owner_channel`, what lets
+/// a follow-up the agent sets count as the owner's request). All of: the thread has a person and they are the owner (an
+/// invited person's or a bot guest's thread never), the thread is marked private (a group room, or no mark, never), and the
+/// batch holds a line (not blank) that is not a wake's note (a card's resume or an ask's answer is the host's, however late).
+fn owner_channel(person: &str, owner: bool, private: Option<bool>, batch: &[String]) -> bool {
+    !person.is_empty()
+        && owner
+        && private == Some(true)
+        && batch.iter().any(|m| !m.trim().is_empty() && !m.trim_start().starts_with("[kith wake "))
+}
+
 /// What a run inherits of the host's environment: the plain login basics and hq's own settings. Nothing else
 /// (API keys, tokens, `KITH_*`): the bridge's runs had launchd's PATH and HOME and HQ_*, no more (KITH_* is the same settings under their new names).
 /// The room a channel run is for, as `KITH_ROOM`: a DM is the 1:1 of the agent and the person (the owner when `None`);
 /// any other chat is a group room named by its `<connection>:<chat>`. Unknown: none, and the kernel reads a group VIA
 /// without a room as shared only.
-/// Whether a turn answers the owner's own message in a one-to-one channel thread (`RunIdentity::owner_channel`, what lets
-/// a follow-up the agent sets count as the owner's request). All of: the thread has a person and they are the owner (an
-/// invited person's or a bot guest's thread never), the thread is marked private (a group room, or no mark, never), and the
-/// batch holds a line that is not a wake's note (a card's resume or an ask's answer is the host's, however late).
-fn owner_channel(person: &str, owner: bool, private: Option<bool>, batch: &[String]) -> bool {
-    !person.is_empty() && owner && private == Some(true) && batch.iter().any(|m| !m.starts_with("[kith wake "))
-}
-
 fn run_room(agent: &str, person: Option<&str>, private: bool, chat: &str) -> Option<String> {
     if private {
         return Some(crate::agent::hq::room_of(agent, person, None));
@@ -793,6 +796,7 @@ mod tests {
         assert!(!owner_channel("kai", true, Some(false), &line()), "a group room");
         assert!(!owner_channel("kai", true, None, &line()), "no private mark");
         assert!(!owner_channel("kai", true, Some(true), &[]), "an empty batch");
+        assert!(!owner_channel("kai", true, Some(true), &[String::new(), "   ".to_owned()]), "only blank lines");
     }
 
     use super::{depleted, inherited, run_args, run_room};
