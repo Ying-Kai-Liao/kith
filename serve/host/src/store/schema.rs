@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 31;
+const SCHEMA: i64 = 32;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -105,12 +105,31 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_28(c, version)?;
     migrate_29(c)?;
     migrate_30(c)?;
-    migrate_31(c)
+    migrate_31(c)?;
+    migrate_32(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 32: team agents P1 (the sweep): the newest seq of the goal thread when the lead's last turn started (`lead_seen_seq`: a
+/// notice or a line of Kai's above it is unseen, T5), why a goal is stuck (`stuck_reason`, NULL for the quiet bound) and when
+/// the churn count starts again (`churn_from`, G4). A goal that exists now counts what its thread holds as seen, so an
+/// upgrade kicks no lead for what it was told before.
+fn migrate_32(c: &Connection) -> Result<()> {
+    add_column(c, "team_goals", "lead_seen_seq", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(c, "team_goals", "stuck_reason", "TEXT")?;
+    add_column(c, "team_goals", "churn_from", "INTEGER NOT NULL DEFAULT 0")?;
+    c.execute_batch(
+        "BEGIN;
+         UPDATE team_goals SET lead_seen_seq = COALESCE(
+            (SELECT MAX(seq) FROM entries WHERE entries.bot_id = team_goals.room AND entries.thread_id = team_goals.thread), 0);
+         INSERT INTO kv(k, v) VALUES('schema', '32') ON CONFLICT(k) DO UPDATE SET v = '32';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 31: team agents (designs/2026-12-08-team-agents T2-T5): the goals a lead works in a room's thread (`team_goals`), the
 /// items it handed to members (`team_items`, each pointing at ordinary `kith ask` ids; an item's state is derived, never
@@ -741,7 +760,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -762,7 +781,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -785,7 +804,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -805,7 +824,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -834,13 +853,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -875,7 +894,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
@@ -896,7 +915,7 @@ mod tests {
             c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         drop(s);
         let c = Connection::open(&db).unwrap();
         let tables: i64 = c
@@ -939,7 +958,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
         assert!(s.membership_seated("ben", "i3"), "a member with no device is still a member");
         drop(s);
@@ -952,7 +971,7 @@ mod tests {
         // The step run again (the version set back) keeps what it set: seated_at is the join day, not now.
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("31"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
         assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
         assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
     }

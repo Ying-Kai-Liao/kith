@@ -14,20 +14,22 @@ use kith_wire::kernel::{Delegation, DelegationState};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
-const ROOM: &str = "room";
+pub(super) const ROOM: &str = "room";
 
 #[derive(Default)]
-struct FakeAsks {
-    rows: Mutex<Vec<Delegation>>,
-    started: Mutex<Vec<AskStart>>,
-    ended: Mutex<Vec<String>>,
-    answers: Mutex<Vec<(String, String)>>,
+pub(super) struct FakeAsks {
+    pub(super) rows: Mutex<Vec<Delegation>>,
+    pub(super) started: Mutex<Vec<AskStart>>,
+    pub(super) ended: Mutex<Vec<String>>,
+    pub(super) answers: Mutex<Vec<(String, String)>>,
     fail_end: Mutex<bool>,
     on_start: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// The pids whose run is gone.
+    pub(super) dead: Mutex<Vec<i64>>,
 }
 
 impl FakeAsks {
-    fn settle(&self, id: &str, state: DelegationState, answer: &str) {
+    pub(super) fn settle(&self, id: &str, state: DelegationState, answer: &str) {
         for d in self.rows.lock().unwrap().iter_mut().filter(|d| d.id == id) {
             d.state = state;
         }
@@ -44,6 +46,8 @@ impl Asks for FakeAsks {
         self.started.lock().unwrap().push(req.clone());
         self.rows.lock().unwrap().push(Delegation {
             id: id.clone(),
+            agent: req.member.clone(),
+            name: Some(req.name.clone()),
             state: DelegationState::Open,
             ..Delegation::default()
         });
@@ -54,6 +58,9 @@ impl Asks for FakeAsks {
     }
     fn answer(&self, id: &str) -> Result<String, String> {
         self.answers.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, a)| a.clone()).ok_or("not settled".into())
+    }
+    fn alive(&self, pid: i64, _pid_ms: i64) -> bool {
+        !self.dead.lock().unwrap().contains(&pid)
     }
     fn end(&self, ids: &[String]) -> Result<(), String> {
         if *self.fail_end.lock().unwrap() {
@@ -69,14 +76,14 @@ impl Asks for FakeAsks {
     }
 }
 
-fn agent_bot(id: &str, agent: &str) -> BotConfig {
+pub(super) fn agent_bot(id: &str, agent: &str) -> BotConfig {
     serde_json::from_value(
         json!({"id": id, "name": agent, "backend": "claude", "cwd": "/tmp", "hqAgent": agent, "tasks": false}),
     )
     .unwrap()
 }
 
-fn hub() -> Arc<Hub> {
+pub(super) fn hub() -> Arc<Hub> {
     let dir = std::env::temp_dir().join(format!("kith-team-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
@@ -92,11 +99,11 @@ fn hub() -> Arc<Hub> {
 }
 
 /// Kai's line on the main lane, the message a goal opens on.
-fn kai_says(hub: &Hub, text: &str) -> String {
+pub(super) fn kai_says(hub: &Hub, text: &str) -> String {
     hub.add_entry(&Lane::main(ROOM), EntryKind::User, 1, &json!({"text": text})).unwrap().id
 }
 
-fn lead_run(agent: &str, team: Option<TeamScope>) -> RunIdentity {
+pub(super) fn lead_run(agent: &str, team: Option<TeamScope>) -> RunIdentity {
     RunIdentity {
         person: String::new(),
         agent: agent.into(),
@@ -115,12 +122,12 @@ fn lead_run(agent: &str, team: Option<TeamScope>) -> RunIdentity {
     }
 }
 
-async fn call(hub: &Arc<Hub>, asks: &Arc<FakeAsks>, who: &RunIdentity, verb: Verb) -> Value {
+pub(super) async fn call(hub: &Arc<Hub>, asks: &Arc<FakeAsks>, who: &RunIdentity, verb: Verb) -> Value {
     answer(hub, asks.clone(), who, verb).await
 }
 
 /// A goal opened by the lead on Kai's message, and the lead's run in its thread.
-async fn open(hub: &Arc<Hub>, asks: &Arc<FakeAsks>) -> (TeamGoal, RunIdentity) {
+pub(super) async fn open(hub: &Arc<Hub>, asks: &Arc<FakeAsks>) -> (TeamGoal, RunIdentity) {
     let message = kai_says(hub, "make the login flow");
     let main = scope_for(&hub.store, "pm", &Lane::main(ROOM), Some(message.clone())).unwrap();
     assert_eq!(main.trigger.as_deref(), Some(message.as_str()));
@@ -133,8 +140,15 @@ async fn open(hub: &Arc<Hub>, asks: &Arc<FakeAsks>) -> (TeamGoal, RunIdentity) {
     (goal, lead_run("pm", Some(scope)))
 }
 
-fn hand(member: &str, brief: &str) -> Verb {
+pub(super) fn hand(member: &str, brief: &str) -> Verb {
     Verb::Hand { member: member.into(), title: "Fix login".into(), brief: brief.into() }
+}
+
+/// One pass of the sweep that only delivers: no wait for quiet, and a long gap before a kick is made again.
+pub(super) async fn deliver(hub: &Arc<Hub>, asks: &Arc<FakeAsks>, rows: &Arc<Vec<Delegation>>, goal: &str) {
+    let policy = super::sweep::Policy { quiet_after: i64::MAX / 2, rekick_gap: i64::MAX / 2, lost_after: 0 };
+    let seen = hub.store.team_snapshot(&hub.store.team_goal(goal).unwrap());
+    super::sweep::pass(hub, asks.clone(), rows.clone(), goal, seen, &policy, false).await;
 }
 
 #[test]
@@ -233,7 +247,7 @@ async fn delivery_posts_notice_and_mark_once_and_done_waits_for_it() {
     assert_eq!(undelivered["ok"], false, "a settled result the lead has not been told: {undelivered}");
 
     let rows = Arc::new(asks.list().unwrap());
-    super::deliver::deliver_goal(&hub, asks.clone(), rows.clone(), &goal.id).await;
+    deliver(&hub, &asks, &rows, &goal.id).await;
     let lane = Lane::in_thread(ROOM, &goal.thread);
     let notices = || {
         hub.store
@@ -253,7 +267,7 @@ async fn delivery_posts_notice_and_mark_once_and_done_waits_for_it() {
     let _ = lane;
 
     // A second pass writes nothing and kicks nothing.
-    super::deliver::deliver_goal(&hub, asks.clone(), rows, &goal.id).await;
+    deliver(&hub, &asks, &rows, &goal.id).await;
     assert_eq!(notices().len(), 1);
     assert_eq!(super::deliver::tests_seen::kicks(&goal.id).len(), 1);
 
@@ -272,7 +286,7 @@ async fn delivery_posts_nothing_while_a_person_is_in_the_room() {
     asks.settle("ask1", DelegationState::Answered, "done");
     hub.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
     let rows = Arc::new(asks.list().unwrap());
-    super::deliver::deliver_goal(&hub, asks.clone(), rows, &goal.id).await;
+    deliver(&hub, &asks, &rows, &goal.id).await;
     assert_eq!(super::deliver::tests_seen::kicks(&goal.id).len(), 0);
     assert!(hub.store.team_items(&goal.id).unwrap().iter().all(|i| !hub.store.team_ask_done(&i.id, "ask1")));
 }

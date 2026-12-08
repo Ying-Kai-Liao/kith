@@ -238,6 +238,7 @@ mod tests {
             cap_card_ms: told.then_some(3),
             brief: None,
             session: None,
+            ..Delegation::default()
         }
     }
 

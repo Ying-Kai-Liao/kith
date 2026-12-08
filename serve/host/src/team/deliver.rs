@@ -4,11 +4,10 @@
 //! durable before the kick (a restart between them is P1's rekick), and the mark never lands without its notice (a restart
 //! can neither lose nor double a result: model v2a/v2b).
 //!
-//! The host sees no settle hook for a `--bg` ask, so a short poll of the goals that have asks to deliver drives it. The
-//! sweep (P1) calls [`deliver_goal`] under the same goal lock.
+//! The host sees no settle hook for a `--bg` ask, so the sweep (`sweep.rs`, every 15 s and after each team write) drives it:
+//! its one pass per goal runs [`pass_goal`] under the goal lock, then kicks.
 
-use super::asks::{Asks, KernelAsks};
-use super::lock::lock;
+use super::asks::Asks;
 use crate::LockExt;
 use crate::chat::room_turn::{Level, RoomBasis};
 use crate::hub::Hub;
@@ -17,9 +16,7 @@ use kith_wire::kernel::{Delegation, DelegationState};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::Duration;
 
-const EVERY: Duration = Duration::from_secs(15);
 /// The longest answer kept on a notice and told to the lead.
 const ANSWER_MAX: usize = 4000;
 const LINE_MAX: usize = 200;
@@ -30,58 +27,18 @@ pub struct Delivered {
     pub entries: Vec<(Entry, String)>,
 }
 
-/// Polls every few seconds; a pass with no goal that has asks to deliver runs no process.
-pub fn start(hub: &Arc<Hub>) {
-    let hub = hub.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(EVERY).await;
-            deliver_all(&hub, Arc::new(KernelAsks)).await;
-        }
-    });
-}
-
-/// One pass over every live goal: one `delegations` read, then each goal under its own lock.
-pub async fn deliver_all(hub: &Arc<Hub>, asks: Arc<dyn Asks>) {
-    let owed: Vec<String> = {
-        let store = &hub.store;
-        store
-            .team_goals_live()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|g| matches!(g.state.as_str(), "open" | "stuck") && owes(store, g))
-            .map(|g| g.id)
-            .collect()
-    };
-    if owed.is_empty() {
-        return;
-    }
-    let rows = {
-        let asks = asks.clone();
-        match tokio::task::spawn_blocking(move || asks.list()).await {
-            Ok(Ok(rows)) => Arc::new(rows),
-            Ok(Err(e)) => return tracing::warn!(error = e, "team: couldn't read the delegations"),
-            Err(_) => return,
-        }
-    };
-    for id in owed {
-        deliver_goal(hub, asks.clone(), rows.clone(), &id).await;
-    }
-}
-
 /// Whether any ask of the goal's items has no delivery mark yet.
-fn owes(store: &crate::store::Store, goal: &TeamGoal) -> bool {
+pub(super) fn owes(store: &crate::store::Store, goal: &TeamGoal) -> bool {
     store.team_items(&goal.id).unwrap_or_default().iter().any(|i| i.asks.iter().any(|a| !store.team_ask_done(&i.id, a)))
 }
 
-/// Delivers what has settled on `goal_id`, under its lock, then kicks the lead.
-pub async fn deliver_goal(hub: &Arc<Hub>, asks: Arc<dyn Asks>, rows: Arc<Vec<Delegation>>, goal_id: &str) {
-    let _held = lock(goal_id).await;
-    let (h, id) = (hub.clone(), goal_id.to_owned());
-    let done = tokio::task::spawn_blocking(move || pass_goal(&h, asks.as_ref(), &rows, &id)).await;
-    if let Ok(Some(d)) = done {
-        kick(hub, &d);
-    }
+/// An open ask whose recorded run is gone (a pid that began after the record is a reused one). Not one parked on a card (its
+/// process is gone by design), not one too young to have claimed its run's pid, not one with no pid recorded.
+fn lost(asks: &dyn Asks, rec: &Delegation, policy: &super::sweep::Policy) -> bool {
+    let Some(pid) = rec.pid else { return false };
+    !rec.parked.unwrap_or(false)
+        && now_ms() - rec.started_ms >= policy.lost_after
+        && !asks.alive(pid, rec.pid_ms.unwrap_or(rec.started_ms))
 }
 
 fn first_line(text: &str) -> String {
@@ -90,7 +47,13 @@ fn first_line(text: &str) -> String {
 }
 
 /// The posts of one goal, blocking, under its lock. `None` when nothing was delivered.
-pub fn pass_goal(hub: &Hub, asks: &dyn Asks, rows: &[Delegation], goal_id: &str) -> Option<Delivered> {
+pub fn pass_goal(
+    hub: &Hub,
+    asks: &dyn Asks,
+    rows: &[Delegation],
+    goal_id: &str,
+    policy: &super::sweep::Policy,
+) -> Option<Delivered> {
     // Re-read under the lock: a Stop, a done or a join may have landed since the caller looked.
     let goal = hub.store.team_goal(goal_id).filter(|g| matches!(g.state.as_str(), "open" | "stuck"))?;
     let lane = Lane::in_thread(&goal.room, &goal.thread);
@@ -114,6 +77,14 @@ pub fn pass_goal(hub: &Hub, asks: &dyn Asks, rows: &[Delegation], goal_id: &str)
                     }
                 }
                 DelegationState::Stopped => ("ended", String::new()),
+                // T6.1: its run is gone and nobody answered. Ending it makes sure nothing answers into it later.
+                DelegationState::Open if lost(asks, rec, policy) => {
+                    if let Err(e) = asks.end(std::slice::from_ref(ask)) {
+                        tracing::warn!(error = e, ask, "team: couldn't end a lost ask");
+                        continue;
+                    }
+                    ("lost", String::new())
+                }
                 _ => continue,
             };
             let short = first_line(&said);
@@ -123,6 +94,7 @@ pub fn pass_goal(hub: &Hub, asks: &dyn Asks, rows: &[Delegation], goal_id: &str)
                 "capped" => {
                     format!("{} finished {}, and its chain reached the cost cap: {short}", item.member, item.title)
                 }
+                "lost" => format!("{} lost {}: its run is gone", item.member, item.title),
                 _ => format!("{} was stopped on {}", item.member, item.title),
             };
             let data = json!({"text": text, "style": "info",
@@ -192,6 +164,7 @@ pub(super) fn kick(hub: &Arc<Hub>, d: &Delivered) {
     if basis.level() != Level::Owner {
         return;
     }
+    super::sweep::stamp(&d.goal.id);
     let items = prompt(d);
     #[cfg(test)]
     tests_seen::record(&d.goal.id, &items);

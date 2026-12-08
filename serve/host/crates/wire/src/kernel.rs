@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "32d8ce02f2760249cc3aaf4999a787770e53c4f5c51fe21de679a50d14e24b50";
+pub const CONTRACT_SHA256: &str = "f2b4f68655be29cbdea201d84d8dba44ecd3f71afe51629a9d75779f65dbf2f1";
 
 /// The program an agent runs on: `harness:` in its agent.md (`claude-code` is printed as claude), or a backup entry's. The host starts claude, codex, and any engine of the core's table with an ACP mode (`kith engines`); `agy` is the kernel's word for antigravity. One this version doesn't know is its own state: the host doesn't start it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -324,7 +324,7 @@ pub struct Delegations {
     pub delegations: Vec<Delegation>,
 }
 
-/// The record of one `kith ask` id (foreground, --bg or agent@machine), in kernel/bin/kith-ask's ~/.kith/live/ask/ID.reg. `agent` is the agent asked, `chain` the id of the root ask of its chain, `hop` its depth (0 at the root) and `cross_hops` how many asks of the chain crossed to another Mac. Money is in micro-dollars (US$1 = 1000000) at API prices; `cost_micro_usd` is null for an ask from before costs were kept. `cap_micro_usd` is the chain cap in force now (null: none). `capped_ms` is when this ask's run took its chain to that cap, and `cap_card_ms` when the host raised the Needs-you card for it (once per chain and cap). Times are ms. A record from before delegation records reads as a root ask: chain = its id, hop 0. `brief` is the ask's text (at most 2000 characters) and `session` the asked agent's session once a --bg run claimed one; both are for the owner's peek, null on an older record, and never part of a member's or bot's RPC.
+/// The record of one `kith ask` id (foreground, --bg or agent@machine), in kernel/bin/kith-ask's ~/.kith/live/ask/ID.reg. `agent` is the agent asked, `chain` the id of the root ask of its chain, `hop` its depth (0 at the root) and `cross_hops` how many asks of the chain crossed to another Mac. Money is in micro-dollars (US$1 = 1000000) at API prices; `cost_micro_usd` is null for an ask from before costs were kept. `cap_micro_usd` is the chain cap in force now (null: none). `capped_ms` is when this ask's run took its chain to that cap, and `cap_card_ms` when the host raised the Needs-you card for it (once per chain and cap). Times are ms. A record from before delegation records reads as a root ask: chain = its id, hop 0. `brief` is the ask's text (at most 2000 characters) and `session` the asked agent's session once a --bg run claimed one; both are for the owner's peek, null on an older record, and never part of a member's or bot's RPC. An open ask also carries, when it has them: `name` (the `--as` name of its conversation), `pid` (the process its run holds) with `pid_ms` (when that was noted, so a pid reused since is told from the run) and `parked` (true while the run waits on a card: its process is gone and the record stays open). The host's team sweep reads them; an ask that settled carries none.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Delegation {
     pub id: String,
@@ -353,6 +353,14 @@ pub struct Delegation {
     pub brief: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<bool>,
 }
 
 /// Who asked: the agent (null for a terminal), the person whose run it is (null for the owner) and where it came from (`terminal`, `serve`, ...).
@@ -430,7 +438,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "AcpStart", fields: &[("command", "string"), ("args", "[string]"), ("env", "{string}")], may_omit: &[] },
         crate::check::TypeSchema { name: "CostTag", fields: &[("agent", "string"), ("version", "string"), ("model", "string?"), ("effort", "string?"), ("via", "string"), ("project", "string?"), ("person", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "Delegations", fields: &[("delegations", "[Delegation]")], may_omit: &[] },
-        crate::check::TypeSchema { name: "Delegation", fields: &[("id", "string"), ("agent", "string"), ("chain", "string"), ("hop", "int"), ("cross_hops", "int"), ("crossed", "bool"), ("caller", "Caller"), ("reply_to", "ReplyTo"), ("state", "DelegationState"), ("cost_micro_usd", "int?"), ("chain_cost_micro_usd", "int?"), ("cap_micro_usd", "int?"), ("started_ms", "int"), ("answered_ms", "int?"), ("capped_ms", "int?"), ("cap_card_ms", "int?"), ("brief", "string?"), ("session", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "Delegation", fields: &[("id", "string"), ("agent", "string"), ("chain", "string"), ("hop", "int"), ("cross_hops", "int"), ("crossed", "bool"), ("caller", "Caller"), ("reply_to", "ReplyTo"), ("state", "DelegationState"), ("cost_micro_usd", "int?"), ("chain_cost_micro_usd", "int?"), ("cap_micro_usd", "int?"), ("started_ms", "int"), ("answered_ms", "int?"), ("capped_ms", "int?"), ("cap_card_ms", "int?"), ("brief", "string?"), ("session", "string?"), ("name", "string?"), ("pid", "int?"), ("pid_ms", "int?"), ("parked", "bool?")], may_omit: &["name", "pid", "pid_ms", "parked"] },
         crate::check::TypeSchema { name: "Caller", fields: &[("agent", "string?"), ("person", "string?"), ("via", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "ReplyTo", fields: &[("session", "string?"), ("ask", "string?")], may_omit: &[] },
     ],

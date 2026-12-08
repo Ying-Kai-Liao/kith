@@ -41,6 +41,8 @@ pub async fn answer(hub: &Arc<Hub>, asks: Arc<dyn Asks>, identity: &RunIdentity,
     let _held = super::lock::lock(&key).await;
     let (hub, identity) = (hub.clone(), identity.clone());
     let done = tokio::task::spawn_blocking(move || run(&hub, asks.as_ref(), &identity, verb)).await;
+    // A write of the goal: the sweep looks at it now rather than at its next tick.
+    super::sweep::poke();
     done.unwrap_or_else(|_| refuse("the team call failed"))
 }
 
@@ -113,7 +115,7 @@ fn new_id(prefix: &str) -> String {
     format!("{prefix}{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
 }
 
-fn hash(text: &str) -> String {
+pub(super) fn hash(text: &str) -> String {
     use std::fmt::Write as _;
     Sha256::digest(text.as_bytes()).iter().fold(String::new(), |mut acc, b| {
         let _ = write!(acc, "{b:02x}");
@@ -162,6 +164,9 @@ fn open_goal(hub: &Hub, who: &RunIdentity, title: &str, project: Option<String>)
         outcome: None,
         created_at: now,
         updated_at: now,
+        lead_seen_seq: 0,
+        stuck_reason: None,
+        churn_from: 0,
     };
     if !hub.store.team_goal_add(&goal).map_err(|e| format!("{e:#}"))? {
         return Err("that thread has a goal already".into());

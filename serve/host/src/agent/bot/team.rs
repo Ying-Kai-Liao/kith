@@ -29,6 +29,10 @@ impl Actor {
         }
         let scope = crate::team::scope::scope_for(&self.hub.store, agent, lane, self.team_trigger());
         let said = scope.as_ref().map(|s| crate::team::scope::prompt_line(&self.hub.store, s));
+        // The lead's turn starts: what the goal thread holds so far is seen (T5). The sweep kicks again for anything above it.
+        if let Some(goal) = scope.as_ref().and_then(|s| s.goal.as_deref()) {
+            let _ = self.hub.store.team_lead_seen(goal);
+        }
         grant.set_team(scope);
         said
     }

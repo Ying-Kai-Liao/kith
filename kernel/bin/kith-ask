@@ -376,7 +376,29 @@ def view(mid, reg, costs, cap):
             'chain_cost_micro_usd': micro(costs.get(reg['chain'], 0)), 'cap_micro_usd': micro(cap),
             'started_ms': ms(reg.get('at')) or 0, 'answered_ms': ms(reg.get('answered_at')),
             'capped_ms': ms(reg.get('capped_at')), 'cap_card_ms': ms(reg.get('cap_card_at')),
-            'brief': reg.get('brief') or None, 'session': job_sid(mid)}
+            'brief': reg.get('brief') or None, 'session': job_sid(mid), **liveness(mid, reg)}
+
+
+def liveness(mid, reg):
+    """What the host reads of an open ask's run, as keys that are there only when they have a value (the contract's mayOmit):
+    the `--as` name of its conversation, the pid its run holds with the ms it was noted at (a reused pid began after it), and
+    whether it is parked on a card (its process is gone, the record stays open)."""
+    if reg['state'] != 'open':
+        return {}
+    out = {}
+    key = (job_of(mid) or {}).get('key') or ''
+    if '|as:' in key:
+        out['name'] = key.split('|as:', 1)[1]
+    if reg.get('pid'):
+        out['pid'] = int(reg['pid'])
+        out['pid_ms'] = ms_of(reg.get('pid_at') or reg.get('at'))
+    if box(mid, 'parked').exists():
+        out['parked'] = True
+    return out
+
+
+def ms_of(t):
+    return int(t * 1000) if t else 0
 
 
 def job_sid(mid):

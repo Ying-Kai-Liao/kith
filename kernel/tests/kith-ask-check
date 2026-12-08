@@ -214,6 +214,20 @@ expect "an ask has a record: chain is its own id, hop 0" "$(rec "$r0" chain hop 
 expect "its caller and where the answer goes (reply_to) are on it" "$(rec "$r0" caller.agent reply_to.session reply_to.ask | tr '\n' ' ')" "architect sess-r None "
 expect "it is answered, with the run's cost" "$(rec "$r0" state cost_micro_usd | tr '\n' ' ')" "answered 10000 "
 expect "the default cap is US\$5" "$(rec "$r0" cap_micro_usd)" 5000000
+# an open --bg ask names its conversation and its run (the host's team sweep reads them); a settled one carries none
+fields() { "$ASK" delegations --json | python3 -c '
+import json, sys
+r = {x["id"]: x for x in json.load(sys.stdin)["delegations"]}[sys.argv[1]]
+print(" ".join(k for k in ("name", "pid", "pid_ms", "parked") if k in r))' "$1"; }
+ns=$(cd "$T" && STUB_SLEEP=3 "$ASK" --bg echo --as team-g1-i1 -- "slow job" | idof)
+sleep 1
+expect "an open --bg ask carries its --as name and its run's pid" "$(fields "$ns")" "name pid pid_ms"
+expect "the name is the conversation's" "$(rec "$ns" name)" team-g1-i1
+"$ASK" --wait "$ns" >/dev/null 2>&1
+expect "a settled ask carries none of them" "$(fields "$ns")" ""
+pk=$(cd "$T" && "$ASK" --bg echo park | idof)
+"$ASK" --wait "$pk" --timeout 5 >/dev/null 2>&1
+expect "an ask parked on a card says so (its process is gone, its record stays open)" "$(fields "$pk")" "pid pid_ms parked"
 # a run kith ask started asks again (KITH_ASK_ID): the chain and the hop follow
 (cd "$T" && KITH_ASK_ID=$r0 "$ASK" echo "second" >/dev/null 2>&1); r1=$(lastid)
 (cd "$T" && KITH_ASK_ID=$r1 "$ASK" echo "third" >/dev/null 2>&1); r2=$(lastid)

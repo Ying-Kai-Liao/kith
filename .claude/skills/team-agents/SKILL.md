@@ -33,7 +33,7 @@ variant is shown to fail the property it is there for.
 
 ## Sync commit
 
-The sync commit lives only in `SYNC=` in `verification/team/drift.sh`, which lists the covered files that differ from it. Move it on only after you read the changes, updated `Team.tla` or a cfg if the code differs from the model, and `run.sh` is as expected; the team module itself is added by PR #1855.
+The sync commit lives only in `SYNC=` in `verification/team/drift.sh`, which lists the covered files that differ from it (the team module, `store/team.rs`, `agent/bot/team.rs` and the join, token and responder files). Move it on only after you read the changes, updated `Team.tla` or a cfg if the code differs from the model, and `run.sh` is as expected.
 
 ## What it checks
 
@@ -67,9 +67,25 @@ except for `StuckAllSeen`; keep "no unseen team notice" in the quiet test.
   drops the in-memory kick between Kai's message and the lead's turn leaves the goal open with Kai unanswered for ever
   (`base-nokaikick`).
 
+## Where the code is not the model's words
+
+The sweep (`serve/host/src/team/sweep.rs`) is the model's read, commit and rekick, with these choices:
+
+- **Seen.** The model's `kaiUnseen` / unseen notice is one number in the row: `lead_seen_seq`, the newest seq of the goal thread when
+  the lead's last turn started (`agent/bot/team.rs`). Anything above it that is a team notice (not the `stuck` one) or a line of
+  Kai's is unseen, and it survives a restart because it is in the store.
+- **The read.** A round reads `(progress_seq, newest thread seq)` before it takes the goal lock; the wake and `stuck` commit under
+  the goal lock, the membership lock and the emit lock, in one transaction that re-checks `open`, both numbers and (before it)
+  that no person is in the room (`CommitRecheck`). A wake's notice id is `(goal, progress_seq, n)`, so a repeat posts nothing.
+- **A join** only pokes the sweep; its pass pauses the goals under the goal lock (goal, then membership, never the reverse), and
+  every write of a goal checks the room under the membership lock itself, as the model's atomic join does.
+- **Waits.** A goal is quiet only a minute after its last write, and a lead is kicked from here at most every 45 s: the timers the
+  model leaves out ("the sweep may run at any time").
+
 ## Not modeled
 
-- The crash window between `kith ask` and the item row, and the sweep's adopt (T6.6): a hand is one atomic step here.
+- The crash window between `kith ask` and the item row, and the sweep's adopt (T6.6): a hand is one atomic step here. Also `lost` by
+  pid and start time (the model's `alive` is a flag), and a member removed from the room.
 - `more`, `drop`, `track` and PR results (pr-merged, pr-red, pr-stalled), `capped`, cards (a "needs you" item) and answered
   cards reopening a stuck goal.
 - The G2 keys beyond (item, kind), G3 recursion, the G4 churn tripwire (30 items an hour) and spend.
