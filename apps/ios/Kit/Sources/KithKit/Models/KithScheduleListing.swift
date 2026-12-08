@@ -6,11 +6,15 @@ public struct KithScheduleListing: Decodable, Sendable {
     public var schedules: [KithSchedule]
     public var errors: [String: String]
     public var fetchedAt: Int64?
+    /// Every agent's follow-ups that ended today, each with `agent` and `botId`.
+    public var followUpsEnded: [KithFollowUp]
 
-    private enum CodingKeys: String, CodingKey { case schedules, errors, fetchedAt }
+    private enum CodingKeys: String, CodingKey { case schedules, errors, fetchedAt, followUpsEnded }
     private struct Skip: Decodable { init(from decoder: Decoder) throws {} }
 
-    public init(schedules: [KithSchedule] = [], errors: [String: String] = [:], fetchedAt: Int64? = nil) {
+    public init(schedules: [KithSchedule] = [], errors: [String: String] = [:], fetchedAt: Int64? = nil,
+                followUpsEnded: [KithFollowUp] = []) {
+        self.followUpsEnded = followUpsEnded
         self.schedules = schedules
         self.errors = errors
         self.fetchedAt = fetchedAt
@@ -26,6 +30,13 @@ public struct KithScheduleListing: Decodable, Sendable {
             }
         }
         schedules = out
+        var ended: [KithFollowUp] = []
+        if var items = try? c.nestedUnkeyedContainer(forKey: .followUpsEnded) {
+            while !items.isAtEnd {
+                if let item = try? items.decode(KithFollowUp.self) { ended.append(item) } else { _ = try? items.decode(Skip.self) }
+            }
+        }
+        followUpsEnded = ended
         errors = (try? c.decodeIfPresent([String: String].self, forKey: .errors)) ?? [:]
         fetchedAt = (try? c.decodeIfPresent(Int64.self, forKey: .fetchedAt)) ?? nil
     }
@@ -51,7 +62,8 @@ public struct KithScheduleGroup: Identifiable, Hashable, Sendable {
     public static func group(_ listing: KithScheduleListing, names: [String: String]) -> [KithScheduleGroup] {
         var byBot: [String: [KithSchedule]] = [:]
         var agents: [String: String] = [:]
-        for job in listing.schedules {
+        // A follow-up lives under Follow-ups, not again in its agent's routines.
+        for job in listing.schedules where job.followUp == nil {
             guard let bot = job.botId else { continue }
             byBot[bot, default: []].append(job)
             if let agent = job.agent { agents[bot] = agent }

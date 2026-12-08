@@ -78,11 +78,11 @@ struct AgentRoutinesSection: View {
             if let info = kith?.info {
                 if info.errors["schedules"] != nil {
                     PageEmptyLine("Couldn't read the routines from Kith.")
-                } else if info.schedules.isEmpty {
+                } else if KithFollowUps.plain(info.schedules).isEmpty {
                     PageEmptyLine("No routines yet. Ask it in chat to do something on a schedule.")
                 } else {
                     PageGrid {
-                        ForEach(info.schedules) { schedule in
+                        ForEach(KithFollowUps.plain(info.schedules)) { schedule in
                             PageRow(title: schedule.title, subtitle: subtitle(schedule), shorter: shorter(schedule),
                                     trailing: .text(Self.statusWord(schedule)), open: open) { TileIcon(systemName: "clock") }
                         }

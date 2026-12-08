@@ -1,6 +1,6 @@
 # page-host
 
-The page host's shared files. Both apps load them: the iOS reader and the Mac (Electron) page viewer serve agent pages (HTML fragments, full pages and markdown) from a `kith-page://` scheme and inject these libraries, so diagrams and code render offline and the same way everywhere. SwiftPM cannot reach outside its package, so iOS keeps checked copies under `apps/ios/Kit/Sources/KithUI/Resources/`: `Mermaid/mermaid.min.js` (the chat renderer uses it too) and `PageHost/` (`page-host.css`, `page-host.js`, `marked.min.js`, `highlight.min.js`, and `Fixtures/` for the Screens demo).
+The page host's shared files. Both apps load them: the iOS reader and the Mac (Electron) page viewer serve agent pages (HTML fragments, full pages and markdown) from a `kith-page://` scheme and inject these libraries, so diagrams and code render offline and the same way everywhere. SwiftPM cannot reach outside its package, so iOS keeps checked copies under `apps/ios/Kit/Sources/KithUI/Resources/`: `Mermaid/mermaid.min.js` (the chat renderer uses it too) and `PageHost/` (`page-host.css`, `page-host.js`, `marked.min.js`, `highlight.min.js`, and `Fixtures/` for the Screens demo). The desktop chat also draws ```` ```mermaid ```` fences with `vendor/mermaid.min.js` (`apps/desktop/src/renderer/views/thread/mermaid.ts`).
 
 ## page-host.css and page-host.js
 

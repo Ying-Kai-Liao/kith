@@ -145,6 +145,7 @@ struct AgentPageView: View {
                             people: peopleList, peopleEnabled: access?.available != false,
                             topics: topics, topicsFailed: topicsFailed, topicsEnabled: !offline && topics != nil,
                             openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openTopics: { subpage = .topics })
+                FollowUpsSection(followUps: KithFollowUps.group(jobs: kith?.info?.schedules ?? [], ended: kith?.info?.followUpsEnded ?? [], botId: botId), store: model, botId: botId) { kith?.adopt($0) }
                 AgentRoutinesSection(kith: kith) { subpage = .routines }
                 AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
                                        add: { addingConnector = true }, remove: { removingConnector = $0 })
@@ -325,7 +326,7 @@ struct AgentPageView: View {
         case .topics:
             AgentTopicsPage(name: name, topics: topics)
         case .routines:
-            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: kith?.info?.schedules ?? [], kith: kith,
+            RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: KithFollowUps.plain(kith?.info?.schedules ?? []), kith: kith,
                          schedulesUnreadable: kith?.info?.errors["schedules"] != nil, botName: name)
         }
     }

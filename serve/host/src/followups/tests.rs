@@ -81,7 +81,16 @@ fn store() -> Store {
 }
 
 fn who(session: &str) -> Who<'_> {
-    Who { agent: "personal", run_id: "r1", session, interactive: false, schedule: None, owner: true, room: false }
+    Who {
+        agent: "personal",
+        run_id: "r1",
+        session,
+        interactive: false,
+        schedule: None,
+        owner_channel: false,
+        owner: true,
+        room: false,
+    }
 }
 
 fn req(at: i64, key: &str) -> Request {
@@ -430,14 +439,46 @@ fn a_wake_after_the_owner_line_and_a_reply_is_the_agents_own() {
     s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "will do"})).unwrap();
     // The turn that answers the line speaks under its turn number: the owner's.
     assert!(create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
-    // A wake hours later: it spoke already in a later turn, or the host wrote the line it runs on. Not the owner's ask.
-    s.insert_entry(&main, EntryKind::Agent, 2, &json!({"text": "waking"})).unwrap();
+    // A wake hours later speaks under the line's own turn number too (its notice is written at the chat's highest turn), so only
+    // the clock tells it from the answer: the same line, now old, is not the owner's ask.
+    let (s, c) = (store(), Fake::new());
+    let old = crate::store::now_ms() - 3 * HOUR;
+    s.insert_entry_at(&main, EntryKind::User, 1, &json!({"text": "remind me later"}), old).unwrap();
+    s.insert_entry_at(&main, EntryKind::Agent, 1, &json!({"text": "waking"}), old + 3 * HOUR).unwrap();
     assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
     let (s, c) = (store(), Fake::new());
     s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me later"})).unwrap();
     s.insert_entry(&main, EntryKind::Agent, 1, &json!({"text": "will do"})).unwrap();
     s.insert_entry(&main, EntryKind::User, 2, &json!({"text": "[kith wake r1] time", "from": "host"})).unwrap();
     assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "c"), NOW).unwrap().owner_requested);
+}
+
+#[test]
+fn a_channel_run_counts_only_with_the_tokens_owner_channel_mark() {
+    let (s, c) = (store(), Fake::new());
+    let mut dm = who("run:o:telegram:1:9#personal");
+    dm.owner_channel = true;
+    let o = source::origin(&s, &c, &dm).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("owner_channel", true));
+    // Without the mark (a group room, a wake-only batch, an empty person: the channels leave it off) the run is the agent's.
+    let o = source::origin(&s, &c, &who("run:o:telegram:1:9#personal")).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("agent", false));
+    // A guest's token never reads as the owner's, mark or not.
+    let mut guest = who("run:g:2:ab:telegram:1:9#personal");
+    guest.owner_channel = true;
+    assert!(!source::origin(&s, &c, &guest).unwrap().owner_requested);
+}
+
+#[test]
+fn an_old_owner_line_does_not_count_and_a_person_line_never_does() {
+    let (s, c) = (store(), Fake::new());
+    let main = Lane::main("b");
+    s.insert_entry_at(&main, EntryKind::User, 1, &json!({"text": "remind me"}), crate::store::now_ms() - 3 * DAY)
+        .unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
+    let (s, c) = (store(), Fake::new());
+    s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me", "person": "ann"})).unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
 }
 
 #[test]
