@@ -106,7 +106,7 @@ private func entry(_ id: String, seq: Int64, at ms: Int64, kind: String = "agent
     #expect(!store.canOpen(chat: "removed"))
 }
 
-@Test func theFlashIsAnInkWashInLightAndWhiteInDarkNeverTheTint() {
+@MainActor @Test func theFlashIsAnInkWashInLightAndWhiteInDarkNeverTheTint() {
     let view = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
     view.flash()
     let wash = view.subviews[0]
