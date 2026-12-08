@@ -44,8 +44,11 @@ fn cfg(s: &Store, id: &str) -> crate::store::BotConfig {
     s.bot(id).unwrap().unwrap().config
 }
 
+/// When the core recorded the rename in these tests: the fixtures' rows (times 1 and 1 000) are older.
+const RENAMED_AT: i64 = 5_000;
+
 fn rec(hand_moved: bool) -> RenameRec {
-    RenameRec { seq: 1, old: "ask-kai".into(), new: "whos-kai".into(), hand_moved }
+    RenameRec { seq: 1, old: "ask-kai".into(), new: "whos-kai".into(), at: RENAMED_AT, hand_moved }
 }
 
 fn homes() -> Homes {
@@ -413,13 +416,65 @@ fn a_record_waits_unless_it_is_done() {
     let rec =
         RenameRec::done_from(&json!({"seq": 3, "old": "a", "new": "b", "state": "done", "handMoved": true})).unwrap();
     assert_eq!((rec.seq, rec.hand_moved), (3, true));
+    assert_eq!(rec.at, i64::MAX, "a record without a time takes every row as older");
+    let rec = RenameRec::done_from(&json!({"seq": 3, "old": "a", "new": "b", "state": "done", "at": 42})).unwrap();
+    assert_eq!(rec.at, 42);
+}
+
+/// A late apply (the host was down, or a bot was busy): what was made on the new name after the rename is the renamed
+/// agent's own and stays; what was there before is a leftover of an earlier agent of that name and goes.
+#[test]
+fn a_late_apply_keeps_what_the_new_name_made_after_the_rename() {
+    let s = tables();
+    let (before, after) = (1_000, RENAMED_AT + 10);
+    for (id, at) in [("c-before", before), ("c-after", after)] {
+        s.exec_for_test(&format!(
+            "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
+             VALUES('{id}', 's-{id}', 'run', 'owner', 'Bash', '{{}}', 'whos-kai', 'approved', 'r-{id}', {at}, {});
+             INSERT INTO session_grants(id, agent, run_session, kind, rule, card_id, state, created_at, expires_at) \
+             VALUES('g-{id}', 'whos-kai', 'run', 'tool', 'Bash', 'gc-{id}', 'live', {at}, {});
+             INSERT INTO room_secrets(id, room, sender_kind, sender, recipient_kind, recipient, agent, created_at, expires_at, state) \
+             VALUES('r-{id}', 'room', 'owner', 'kai', 'agent', 'whos-kai', 'whos-kai', {at}, {}, 'pending');",
+            at + 100_000,
+            at + 100_000,
+            at + 100_000
+        ));
+    }
+    s.exec_for_test(&format!(
+        "INSERT INTO people(person_id, name, agents, created_at) VALUES('nora', 'nora', '{{\"whos-kai\":\"guest\"}}', {after});
+         INSERT INTO invites(invite_id, person_id, token_hash, agents, created_at, expires_at) VALUES
+           ('i3', 'nora', 'h', '{{\"whos-kai\":\"guest\"}}', {after}, {after});
+         INSERT INTO bot_guests(bot_id, person_id, name, agents, state, created_at) VALUES
+           ('bg3', 'bgp3', 'Bot3', '[\"whos-kai\"]', 'active', {after});
+         INSERT INTO pc_agents(contact_id, agent, level, joined_at) VALUES ('c4', 'whos-kai', 'work', {after});"
+    ));
+    let done = applied(s.apply_agent_rename(&rec(false), None, &never_busy).unwrap());
+    let state = |table: &str, id: &str| rows(&s, &format!("SELECT state FROM {table} WHERE id = '{id}'"));
+    assert_eq!(state("cards", "c-before"), ["withdrawn"]);
+    assert_eq!(state("cards", "c-after"), ["approved"]);
+    assert_eq!(done.withdrawn_cards, ["c-before"]);
+    assert_eq!(state("session_grants", "g-c-before"), ["ended"]);
+    assert_eq!(state("session_grants", "g-c-after"), ["live"]);
+    assert_eq!(state("room_secrets", "r-c-before"), ["dropped"]);
+    assert_eq!(state("room_secrets", "r-c-after"), ["pending"]);
+    // Rows made after the rename keep their entry; the fixtures' older leftovers still go.
+    assert!(guests_of(&s, "whos-kai").contains("nora"));
+    assert!(!guests_of(&s, "whos-kai").contains("veralyn"), "a leftover");
+    assert_eq!(rows(&s, "SELECT agents FROM invites WHERE invite_id = 'i3'"), [r#"{"whos-kai":"guest"}"#]);
+    assert_eq!(rows(&s, "SELECT agents FROM invites WHERE invite_id = 'i2'"), ["{}"], "a leftover");
+    assert_eq!(rows(&s, "SELECT agents FROM bot_guests WHERE bot_id = 'bg3'"), [r#"["whos-kai"]"#]);
+    assert_eq!(rows(&s, "SELECT agents FROM bot_guests WHERE bot_id = 'bg2'"), ["[]"], "a leftover");
+    assert_eq!(
+        rows(&s, "SELECT contact_id || agent || level FROM pc_agents ORDER BY contact_id"),
+        ["c1whos-kaiask", "c3whos-kaiask", "c4whos-kaiwork"]
+    );
 }
 
 #[test]
 fn two_renames_in_a_row_apply_in_seq_order() {
     let s = kai();
     applied(s.apply_agent_rename(&rec(true), Some(&homes()), &never_busy).unwrap());
-    let second = RenameRec { seq: 2, old: "whos-kai".into(), new: "kai-two".into(), hand_moved: false };
+    let second = RenameRec { seq: 2, old: "whos-kai".into(), new: "kai-two".into(), at: RENAMED_AT, hand_moved: false };
     let done = applied(s.apply_agent_rename(&second, None, &never_busy).unwrap());
     // Both live bots of the first rename and veralyn's move; the merged one moves along and stays merged.
     assert_eq!(done.moved.len(), 4);
