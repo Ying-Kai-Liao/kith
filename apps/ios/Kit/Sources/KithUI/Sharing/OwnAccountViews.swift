@@ -305,14 +305,18 @@ public struct OwnAccountConnectSheet: View {
     }
 
     private var failed: some View {
-        CardForm {
-            CardSection {
-                Label {
-                    Text("Signing in to \(service.name) didn't finish.").foregroundStyle(Palette.text)
-                } icon: { Image(systemName: "xmark").foregroundStyle(Palette.danger) }
-                Text("Nothing was connected.").font(.subheadline).foregroundStyle(Palette.secondary)
-                Button("Try again") { begin() }.buttonStyle(.secondary)
+        VStack(spacing: 0) {
+            CardForm {
+                CardSection {
+                    Label {
+                        Text("Signing in to \(service.name) didn't finish.").foregroundStyle(Palette.text)
+                    } icon: { Image(systemName: "xmark").foregroundStyle(Palette.danger) }
+                    Text("Nothing was connected.").font(.subheadline).foregroundStyle(Palette.secondary)
+                }
             }
+            Button { begin() } label: { Text("Try again").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
+                .buttonStyle(.ink)
+                .padding(.horizontal, 20).padding(.bottom, 8)
         }
     }
 }
