@@ -173,13 +173,23 @@ enum ShareAgents {
         }.sorted { $0.name < $1.name }
     }
 
-    /// The owned computer online now whose chat list has this contact; nil while none can be reached.
+    /// The owned computer online now whose chat list has this contact; nil while none can be reached. A computer still
+    /// connecting counts: its call waits for the link, and the link is often ready before the first events arrive.
     static func host(for contactId: String, accounts: AccountStore) async -> (any PersonChatHost)? {
         for computer in accounts.ownedComputers {
-            guard let store = accounts.store(for: computer.id), store.connection == .online, let client = store.client,
+            guard let store = accounts.store(for: computer.id), store.connection == .online || store.connection == .connecting,
+                  let client = store.client,
                   let ids = try? await client.personChatContactIds(), ids.contains(contactId) else { continue }
             return client
         }
+        return nil
+    }
+
+    /// Why `host` found nothing while an owned computer is on or coming on; nil when none is (the Mac really is off).
+    static func missing(accounts: AccountStore) -> String? {
+        let states = accounts.ownedComputers.compactMap { accounts.store(for: $0.id)?.connection }
+        if states.contains(.online) { return "your Mac didn't answer for this chat" }
+        if states.contains(.connecting) { return "still connecting" }
         return nil
     }
 }

@@ -162,6 +162,53 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     #expect(!store.hasWaitingShares)
 }
 
+@Test @MainActor func aWaitingCardSaysWhyOnlyWhenAComputerIsOnAndNeverBlamesAMacThatIsOn() async {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    // No owned Mac is on: the old line, no reason.
+    store.shareHost = { _ in nil }
+    store.shareHostMissing = { _ in nil }
+    #expect(await store.share(agents, with: "ct_1"))
+    #expect(store.outbox("ct_1")[0].reason == nil)
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends when your Mac is on")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: true) == "Sending…")
+    // A Mac is on but doesn't list the chat: the row says so.
+    store.shareHostMissing = { _ in "your Mac didn't answer for this chat" }
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1")[0].reason == "your Mac didn't answer for this chat")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Couldn't reach your Mac: your Mac didn't answer for this chat")
+    // The reason goes with the row once the share is sent.
+    let macHost = Mac()
+    macHost.up = true
+    store.shareHost = { _ in macHost }
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1").isEmpty)
+}
+
+@Test @MainActor func aHostThatIsFoundButDropsTheCallGivesTheRowAReasonThatIsKept() async throws {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let macHost = Mac()
+    macHost.refuse = HostError.unreachable
+    store.shareHost = { _ in macHost }
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    #expect(await store.share(agents, with: "ct_1"))
+    #expect(store.outbox("ct_1")[0].reason == "the connection dropped")
+    // The relay saying the computer is off is the true "Mac is off".
+    macHost.refuse = HostError.computerOffline(lastSeen: nil)
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1")[0].reason == nil)
+    // A row saved before `reason` existed still opens.
+    let old = Data(#"{"requestId":"r","contactId":"ct_1","userId":"u","agents":[],"at":1}"#.utf8)
+    #expect(try JSONDecoder().decode(ShareOutboxRow.self, from: old).reason == nil)
+    // Back up: it is sent and the row is gone.
+    macHost.refuse = nil
+    macHost.up = true
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1").isEmpty)
+}
+
 @Test @MainActor func aShareTheMacRefusedAsRemovedIsNotRetriedInALoop() async {
     let macHost = Mac()
     macHost.refuse = HostError.http(403, "You removed this person")

@@ -44,7 +44,7 @@ public actor ChannelTransport: RemoteTransport {
     let onBackoff: (@Sendable (Bool) -> Void)?
     private var supervisor: Task<Void, Never>?
     private var monitor: NWPathMonitor?
-    private var lastInterfaces: [String]?
+    private var lastInterfaces: Set<String>?
     /// Relay upgrades refused with 403 since the last handshake. Right after a pairing or an
     /// approval the device can reach the relay before the host's new ACL does, so a few are retried.
     var refusals = 0
@@ -110,7 +110,9 @@ public actor ChannelTransport: RemoteTransport {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            let interfaces = path.availableInterfaces.map(\.name)
+            // Kinds of network, not interface names or their order: a VPN (utun), AWDL or loopback coming and going is no
+            // new network, and a restart here fails every call in flight.
+            let interfaces = Set(path.availableInterfaces.filter { $0.type != .other && $0.type != .loopback }.map { "\($0.type)" })
             Task { await self?.networkChanged(interfaces) }
         }
         monitor.start(queue: .global(qos: .utility))
@@ -152,7 +154,7 @@ public actor ChannelTransport: RemoteTransport {
         wake()
     }
 
-    private func networkChanged(_ interfaces: [String]) {
+    private func networkChanged(_ interfaces: Set<String>) {
         // The monitor reports the current path right away, then every small path change
         // (DNS, expensive/constrained flags); only a different set of interfaces is a new network.
         defer { lastInterfaces = interfaces }

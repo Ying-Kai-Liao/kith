@@ -104,11 +104,15 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     public var at: Int64
     /// The Mac refused: "removed" while this account's own removal of the person stands. The row waits for Add back.
     public var refusal: String?
+    /// Why the last try didn't go, in a few plain words ("your Mac doesn't list this chat yet"). Nil before any try and
+    /// when no owned Mac is on, the one case the card calls waiting for the Mac. Cleared when the share is sent.
+    public var reason: String?
 
     public var id: String { requestId }
 
-    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64, refusal: String? = nil) {
+    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64, refusal: String? = nil, reason: String? = nil) {
         self.refusal = refusal
+        self.reason = reason
         self.requestId = requestId
         self.contactId = contactId
         self.userId = userId
@@ -117,6 +121,13 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var removedByYou: Bool { refusal == "removed" }
+
+    /// The line under a waiting card: "Sends when your Mac is on" only while no owned Mac is on (no `reason`).
+    public func waitingLine(sending: Bool) -> String {
+        if sending { return "Sending…" }
+        guard let reason, !reason.isEmpty else { return "Sends when your Mac is on" }
+        return "Couldn't reach your Mac: \(reason)"
+    }
 
     /// What goes to the host.
     public var items: [HostContract.ShareAgentItem] { agents.map { HostContract.ShareAgentItem(agent: $0.agent, level: $0.level) } }

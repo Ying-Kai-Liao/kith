@@ -215,8 +215,8 @@ extension PersonChatStore {
         var found = given
         if found == nil { found = await shareHost?(row.contactId) }
         if found == nil { found = await hostFor?(row.contactId) }
-        // No computer now: the row stays, and so does the card that says so.
-        guard let host = found else { return }
+        // No computer now: the row stays, and so does the card that says so (or why a computer that is on wasn't used).
+        guard let host = found else { return setReason(shareHostMissing?(row.contactId), row) }
         do {
             let result = try await host.shareAgent(userId: row.userId, agents: row.items, requestId: row.requestId)
             // The answer clears the row, whether or not the card has reached the cloud yet (`sent`): the Mac keeps it.
@@ -227,9 +227,10 @@ extension PersonChatStore {
             }
             persist()
         } catch let error as URLError where Self.isOffline(error) {
-            return
+            setReason("this phone has no connection", row)
         } catch let error as HostError where error.isTransient {
-            return
+            // The relay saying the computer is off is the one true "Mac is off"; a dropped link is not.
+            if case .computerOffline = error { setReason(nil, row) } else { setReason("the connection dropped", row) }
         } catch where Self.isRemovedRefusal(error) {
             // Never a red error and never a card: the row stays, and its card says why.
             mutate(row.contactId) { st in
@@ -241,6 +242,14 @@ extension PersonChatStore {
             persist()
             self.error = (error as? HostError)?.errorDescription ?? "Couldn't share that. Try again."
         }
+    }
+
+    /// Keeps why the last try didn't go on the row, so its card never says the Mac is off when it isn't.
+    private func setReason(_ reason: String?, _ row: ShareOutboxRow) {
+        mutate(row.contactId) { st in
+            if let i = st.outbox?.firstIndex(where: { $0.requestId == row.requestId }) { st.outbox?[i].reason = reason }
+        }
+        persist()
     }
 
     private func clear(_ row: ShareOutboxRow) {
