@@ -982,6 +982,7 @@ mod tests {
         }
         let feed = codex_feed(PERMIT, &mut env, &file, |_| Vec::new()).unwrap();
         assert!(feed.wrote && feed.issued.is_none());
+        // Env is a HashMap: its key order is random per run, so sort before comparing
         let mut left = env.keys().map(String::as_str).collect::<Vec<_>>();
         left.sort_unstable();
         assert_eq!(

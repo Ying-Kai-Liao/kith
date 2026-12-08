@@ -93,6 +93,7 @@ modes=(
   "demo-account|-kithDemoScreens account"
   "demo-account-devices|-kithDemoScreens account-devices"
   "demo-settings-problem|-kithDemoScreens problem"
+  "demo-machine|-kithDemoScreens machine"
   "demo-widgets|-kithDemoScreens widgets"
   "demo-agent|-kithDemoScreens agent"
   "demo-agent-memory|-kithDemoScreens agent-memory"

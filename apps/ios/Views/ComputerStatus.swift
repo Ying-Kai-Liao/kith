@@ -104,6 +104,9 @@ struct ComputerPage: View {
                 }
             }
 
+            // Owner only: a computer joined by invite has no health to show.
+            if owned { MachineNow(store: store, stale: stale) }
+
             CardSection("Show in Chat", footer: "Rooms from every shown computer appear together in Chat. This only changes this iPhone.") {
                 Toggle(isOn: Binding(get: { selection.shown.contains(id) },
                                      set: { _ in withAnimation(Motion.layout) { hiddenComputers = selection.toggling(id) } })) {
@@ -178,6 +181,7 @@ struct ComputerPage: View {
                 .buttonStyle(.plain)
             }
         }
+        .machineHealthPolling(every: .seconds(5)) { if owned { await store.refreshMachineHealth() } }
         .navigationDestination(isPresented: $voice) { VoiceChatSettingsView(pushed: true).environment(store) }
         .kithDialog("Revoke this iPhone's access to \(revokeTarget?.name ?? "the computer")?", isPresented: $confirmRevoke,
                     message: "You can ask for access again; the computer will show a new code to confirm.") {
