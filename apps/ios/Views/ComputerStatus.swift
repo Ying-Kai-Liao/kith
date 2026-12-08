@@ -395,8 +395,9 @@ private struct PlansSection: View {
             accounts = demo
             return
         }
+        guard let client = store.client else { return }
         do {
-            accounts = try await store.ready().accounts().accounts
+            accounts = try await client.accounts().accounts
         } catch {
             failed = true
         }
