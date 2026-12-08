@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+pub mod bot;
+
 /// The heading a tidy-up's own lines live under, in `MEMORY.md` (read every session) and in `user.md`.
 pub const SECTION: &str = "From conversations";
 /// The most lines one run shows the model; the tidy-up's own come first.
@@ -821,16 +823,18 @@ fn describe(current: &NoteFacets, retag: &Retag, file: &str) -> String {
 
 /// The note's text with the tags of `retag` in its frontmatter, and the change that vouches for them.
 fn retagged(text: &str, retag: &Retag, change: i64, by: &str) -> String {
-    set_frontmatter(
-        text,
-        &[
-            ("audience", Some(retag.audience.to_string())),
-            ("room", Some(retag.room.clone()).filter(|r| !r.is_empty())),
-            ("projects", Some(format!("[{}]", retag.projects.join(", ")))),
-            ("approved_by", Some(by.to_owned())),
-            ("approved_change", Some(change.to_string())),
-        ],
-    )
+    let mut tags = vec![
+        ("audience", Some(retag.audience.to_string())),
+        ("room", Some(retag.room.clone()).filter(|r| !r.is_empty())),
+        ("projects", Some(format!("[{}]", retag.projects.join(", ")))),
+        ("approved_by", Some(by.to_owned())),
+        ("approved_change", Some(change.to_string())),
+    ];
+    // The mark of a note from a bot is written with every retag, so it survives a text that lost it.
+    if retag.from_bot {
+        tags.push((tidy::FROM_BOT.0, Some(tidy::FROM_BOT.1.to_owned())));
+    }
+    set_frontmatter(text, &tags)
 }
 
 fn insert_row(
@@ -878,7 +882,8 @@ fn ask(conn: &Connection, agent: &str, p: &Promote, current: &NoteFacets, retag:
     if again || roster().fingerprint(&retag.audience) == "?" {
         return Ok(None);
     }
-    let person = current.audience.asks().unwrap_or_default();
+    // Who answers: the note's person, but never a bot for a note made from its own text (the owner is asked).
+    let person = current.asks().unwrap_or_default();
     insert_row(conn, agent, p, current, retag, "pending", person).map(Some)
 }
 
@@ -969,6 +974,7 @@ pub fn answer(conn: &Connection, layout: &Layout, agent: &str, id: i64, approve:
         audience: Audience::parse(&row.audience).ok_or_else(|| anyhow!("bad audience"))?,
         room: row.room.clone(),
         projects: serde_json::from_str(&row.projects).unwrap_or_default(),
+        from_bot: current.from_bot,
     };
     // The approval was for these readers of this note. If either moved, it counts for nothing.
     let same = current.audience.to_string() == row.from

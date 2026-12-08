@@ -227,24 +227,58 @@ pub(crate) async fn create_invite(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     invite_preview::parse_note(b["note"].as_str())?;
     let bin = auth_bin().await?;
     account::person_of(&bin, &Principal::Owner).await?;
-    let _w = AUTH_WRITES.lock().await;
+    let auth_lock = AUTH_WRITES.lock().await;
 
     let mut undo = Undo::default();
-    let outcome = make_invite(hub, &bin, b, &agents, &rooms, &mut undo).await;
-    if outcome.is_err() {
+    let reserved = match reserve_invite(hub, &bin, b, &agents, &rooms, &mut undo).await {
+        Ok(r) => r,
+        Err(e) => {
+            undo.run(hub, &bin).await;
+            return Err(e);
+        }
+    };
+    // The cloud is slow or down at times: let go of the auth lock for its post (as `shareAgent` does). The person, their
+    // grants and the invite row are decided above; the post only tells the cloud, and the link goes out only while that
+    // is still true.
+    drop(auth_lock);
+    if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &reserved.body).await {
+        let _w = AUTH_WRITES.lock().await;
         undo.run(hub, &bin).await;
+        return Err(e.context("The Kith cloud didn't take the invite, so none was made"));
     }
-    outcome
+    let _w = AUTH_WRITES.lock().await;
+    if !still_live(hub, &reserved.invite).await {
+        // A revoke, a cancel or a removal landed in the window: the cloud's copy goes, and no link is returned.
+        hub.store.revoke_invite(&reserved.invite.invite_id).ok();
+        cloud::post(hub, &path::host_revoke_invite(&reserved.invite.invite_id), &json!({})).await.ok();
+        undo.run(hub, &bin).await;
+        bail!("Try again in a moment: this computer is catching up with the Kith cloud.");
+    }
+    finish_invite(hub, &agents, reserved, &undo)
 }
 
-async fn make_invite(
+/// An invite kept here, and the cloud's copy still to post.
+struct Reserved {
+    invite: Invite,
+    token: String,
+    body: CreateInvite,
+}
+
+/// Whether the invite is still open here and its person is still here and not set aside. Read under the lock.
+async fn still_live(hub: &Arc<Hub>, invite: &Invite) -> bool {
+    hub.store.invite(&invite.invite_id).is_some_and(|i| i.revoked_at.is_none())
+        && hub.store.person(&invite.person_id).is_some()
+        && !super::invite_proof::suspended_any(hub, &invite.person_id).await
+}
+
+async fn reserve_invite(
     hub: &Arc<Hub>,
     bin: &Path,
     b: &Value,
     agents: &BTreeMap<String, String>,
     rooms: &[String],
     undo: &mut Undo,
-) -> Result<Value> {
+) -> Result<Reserved> {
     // An owner-supplied id obeys kith-auth's rule: no leading dash, nothing that could pass for a flag.
     if let Some(id) = b["personId"].as_str().filter(|s| !s.is_empty())
         && !valid_person_id(id)
@@ -351,9 +385,13 @@ async fn make_invite(
         for_user: None,
         made_base: None,
     };
-    if let Err(e) = cloud::post(hub, path::HOST_CREATE_INVITE, &body).await {
-        return Err(e.context("The Kith cloud didn't take the invite, so none was made"));
-    }
+    Ok(Reserved { invite, token, body })
+}
+
+/// The invite is posted and still live: the mirror of the person's agents, and the link.
+fn finish_invite(hub: &Arc<Hub>, agents: &BTreeMap<String, String>, reserved: Reserved, undo: &Undo) -> Result<Value> {
+    let Reserved { invite, token, .. } = reserved;
+    let (invite_id, person) = (invite.invite_id.clone(), invite.person_id.clone());
     // Only now: a refused invite leaves the mirror as it was.
     let mut mirror = hub.store.person(&person).map(|p| p.agents).unwrap_or_default();
     mirror.extend(agents.clone());

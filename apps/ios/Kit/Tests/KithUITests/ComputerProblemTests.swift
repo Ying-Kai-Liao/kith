@@ -125,3 +125,80 @@ private func withSuite<T>(_ body: (String) throws -> T) rethrows -> T {
         #expect(ComputerProblem.healthLine(in: mixed, hidden: "") == "3 Macs · 2 need a look")
     }
 }
+
+private func health(state: HostContract.HostState?, holding: Bool = false, blocked: HostContract.HostGateBlock? = nil, waiting: Int64 = 3,
+                    processes: Int64? = 62, freeGB: Int64 = 4, kith: [String] = ["machine", "agents"]) -> HostContract.HostHealth {
+    HostContract.HostHealth(
+        at: 0, memory: HostContract.HostMemory(pressure: .normal),
+        disks: [HostContract.HostDisk(mount: "/System/Volumes/Data", name: "Data", totalBytes: 500_000_000_000,
+                                      freeBytes: freeGB * 1_000_000_000, kith: kith)],
+        gate: HostContract.HostGate(running: 3, waiting: waiting, blocked: blocked, maxRunning: 4),
+        claudeProcesses: processes, state: state, holding: holding)
+}
+
+@MainActor private func problems(_ h: HostContract.HostHealth?, connection: BotStore.Connection = .online, suite: String,
+                                 members: Set<ComputerID> = []) -> [ComputerProblem.Kind] {
+    let a = mac("A", keyByte: 1)
+    let accounts = account([(a, connection)], members: members, suite: suite)
+    defer { accounts.retire() }
+    accounts.store(for: a.id)?.machineHealth = h
+    return ComputerProblem.all(in: accounts, hidden: "").map(\.kind)
+}
+
+@MainActor @Test func heldRunsAndLowSpaceBecomeProblems() {
+    withSuite { suite in
+        #expect(problems(health(state: .busy, holding: true, blocked: .slots), suite: suite) == [.overloaded(processes: 62, waiting: 3)])
+        #expect(problems(health(state: .busy, holding: true, blocked: .memory, freeGB: 200), suite: suite) == [.shortOnMemory(waiting: 3)])
+        #expect(problems(health(state: .lowDisk), suite: suite) == [.lowSpace(disk: "Macintosh HD", freeBytes: 4_000_000_000, holdsAgents: true)])
+    }
+}
+
+@MainActor @Test func anOrdinaryQueueBusyAlonePlainOkAndOlderHostsRaiseNothing() {
+    withSuite { suite in
+        // Slots held while not busy is an ordinary queue.
+        #expect(problems(health(state: .ok, holding: true, blocked: .slots, freeGB: 200), suite: suite).isEmpty)
+        #expect(problems(health(state: .busy, freeGB: 200), suite: suite).isEmpty)
+        #expect(problems(health(state: .ok, freeGB: 200), suite: suite).isEmpty)
+        #expect(problems(health(state: nil), suite: suite).isEmpty)
+        #expect(problems(nil, suite: suite).isEmpty)
+    }
+}
+
+@MainActor @Test func theConnectionWinsOverHealthAndAMemberHasNone() {
+    withSuite { suite in
+        let held = health(state: .busy, holding: true, blocked: .slots)
+        #expect(problems(held, connection: .offline("x"), suite: suite) == [.unreachable])
+        #expect(problems(held, connection: .unauthorized("no"), suite: suite) == [.unauthorized(message: "no")])
+        #expect(problems(held, suite: suite, members: [mac("A", keyByte: 1).id]).isEmpty)
+    }
+}
+
+@MainActor @Test func bothHealthProblemsShowOnThePageAndTheHigherOnTheCard() {
+    withSuite { suite in
+        let a = mac("A", keyByte: 1)
+        let accounts = account([(a, .online)], suite: suite)
+        defer { accounts.retire() }
+        guard let store = accounts.store(for: a.id) else { return }
+        store.machineHealth = health(state: .lowDisk, holding: true, blocked: .memory)
+        let page = ComputerProblem.list(store: store, isStale: false, hasPage: true).map(\.kind)
+        #expect(page.count == 2)
+        #expect(page.first == .shortOnMemory(waiting: 3))
+        #expect(ComputerProblem.all(in: accounts, hidden: "").map(\.kind) == [page[0]])
+        // Stale health raises nothing.
+        #expect(ComputerProblem.list(store: store, isStale: true, hasPage: true).isEmpty)
+    }
+}
+
+@MainActor @Test func healthLineNamesTheKindOrSaysNeedALook() {
+    withSuite { suite in
+        let a = mac("A", keyByte: 1), b = mac("B", keyByte: 2), c = mac("C", keyByte: 3)
+        let busy = account([(a, .online), (b, .online), (c, .online)], suite: suite)
+        defer { busy.retire() }
+        busy.store(for: a.id)?.machineHealth = health(state: .busy, holding: true, blocked: .slots)
+        #expect(ComputerProblem.healthLine(in: busy, hidden: "") == "3 Macs · 1 busy")
+        busy.store(for: b.id)?.machineHealth = health(state: .lowDisk)
+        #expect(ComputerProblem.healthLine(in: busy, hidden: "") == "3 Macs · 2 need a look")
+        busy.store(for: a.id)?.machineHealth = health(state: .lowDisk)
+        #expect(ComputerProblem.healthLine(in: busy, hidden: "") == "3 Macs · 2 low on space")
+    }
+}

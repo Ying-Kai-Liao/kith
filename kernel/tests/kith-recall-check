@@ -150,9 +150,26 @@ check "bot_root follows bot_of to the root" '[ "$(BR "$BOT_OK")" = kai ]'
 check "bot_root: a missing parent is None" '[ "$(BR "$BOT_GONE")" = None ]'
 BOT_LIST='[{"id":"bot-a","bot_of":"kai"},{"id":"kai","bot_of":""}]'
 check "bot_root reads the list kith-auth people --json prints" '[ "$(BR "$BOT_LIST")" = kai ]'
-python3 "$KA" bot bot-ab12 --of kai >/dev/null; python3 "$KA" bot bot-cd34 --of kai >/dev/null
-python3 "$KA" member echo bot-ab12 >/dev/null
-check "bot with a row for the agent: shared only" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12)\" = shared ]"
+python3 "$KA" bot bot-ab12 --of kai >/dev/null; python3 "$KA" bot bot-cd34 --of kai >/dev/null; python3 "$KA" bot bot-ef56 --of kai >/dev/null
+python3 "$KA" member echo bot-ab12 >/dev/null; python3 "$KA" member echo bot-ef56 >/dev/null
+check "bot with a row for the agent and no record of its own: shared only" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12)\" = shared ]"
+# a bot's record: the notes the agent keeps of it (people/<bot>/, audience person:<bot>), found by its own run token's
+# identity and by nobody else's but the owner's (G7/G9 of the bots design)
+mkdir -p "$M/people/bot-ab12" "$M/people/bot-ef56"
+printf -- '---\naudience: person:bot-ab12\nfrom: bot\n---\nRex poster zebra request\n' > "$M/people/bot-ab12/rex.md"
+printf -- '---\naudience: owner\nfrom: bot\n---\nforged owner zebra claim\n' > "$M/people/bot-ab12/forged.md"
+printf -- '---\naudience: person:bot-ef56\nfrom: bot\n---\nSecond bot zebra record\n' > "$M/people/bot-ef56/rex.md"
+check "bot: shared craft and its own record" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12)\" = 'person:bot-ab12 shared' ]"
+check "bot: its own note is found by its words" "env KITH_AGENT=echo KITH_PERSON=bot-ab12 \"$R\" 'poster request' | grep -q 'Rex poster'"
+check "bot: another bot's record is not found" "! env KITH_AGENT=echo KITH_PERSON=bot-ab12 \"$R\" 'Second bot' | grep -q 'Second bot'"
+check "bot: nothing of the owner's or a person's comes with its record" "! env KITH_AGENT=echo KITH_PERSON=bot-ab12 \"$R\" zebra | grep -qE 'owner secret|sam likes|eve private|about owner'"
+check "bot: a note from a bot that narrowed itself to owner stays the bot's, not the owner's" "[ \"\$(env KITH_AGENT=echo \"$R\" 'forged owner' --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0][\"audience\"])')\" = person:bot-ab12 ]"
+check "bot in a group room: shared only, its record stays out" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12 KITH_ROOM=grp1 KITH_ROOM_MEMBERS=bot-ab12)\" = shared ]"
+check "bot in a channel run with no room named: shared only" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12 KITH_VIA=telegram)\" = shared ]"
+check "bot in its own chat (1:1 room): its record" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=bot-ab12 KITH_ROOM=1:1:echo:bot-ab12)\" = 'person:bot-ab12 shared' ]"
+check "an invitee does not see a bot's record" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=sam)\" = 'person:sam shared' ]"
+check "a note from a bot cannot narrow itself to owner (its folder, or its own mark)" "[ \"\$(F \"print(k.facets_for('people/bot-ab12/a.md','echo','---\\naudience: owner\\n---\\nx')['audience'], k.facets_for('people/sam/a.md','echo','---\\naudience: owner\\nfrom: bot\\n---\\nx')['audience'])\")\" = 'person:bot-ab12 person:sam' ]"
+rm -rf "$M/people/bot-ab12" "$M/people/bot-ef56"
 check "bot with no row (bot_may false): nothing" "[ \"\$(env KITH_AGENT=echo KITH_PERSON=bot-cd34 \"$R\" zebra --json)\" = '[]' ]"
 check "recall room members: a member outside the room cuts the set to shared" "[ \"\$(aud KITH_AGENT=echo KITH_PERSON=sam KITH_ROOM=grp1 KITH_ROOM_MEMBERS=sam,eve)\" = shared ]"
 

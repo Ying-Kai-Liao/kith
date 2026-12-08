@@ -148,3 +148,105 @@ fn the_verb_posts_and_prints_the_answer_or_its_json() {
     assert_eq!(none.code, 1);
     assert!(none.stdout.starts_with("No Feed for this run"));
 }
+
+fn names(out: &str) -> Vec<String> {
+    let r: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    r["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_entry_limited_to_feed_post_lists_it_alone_and_refuses_any_other_call() {
+    let root = world("limited");
+    let sock = root.join("ask.sock");
+    let mut env = owner(&sock);
+    env.set("KITH_PERMIT_TOOLS", "feed_post");
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let out = run(&env, &root, &[], &mut format!("{list}\n").as_bytes());
+    assert_eq!(names(&out.stdout), ["feed_post"]);
+    // unlimited, the same token lists the rest
+    let out = run(
+        &owner(&sock),
+        &root,
+        &[],
+        &mut format!("{list}\n").as_bytes(),
+    );
+    assert!(names(&out.stdout).len() > 1);
+    // a call of another tool never reaches the host (no listener: it would fail)
+    let other = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "report_bug", "arguments": {"title": "x"}}})
+    .to_string();
+    let out = run(&env, &root, &[], &mut format!("{other}\n").as_bytes());
+    assert_eq!(said(&out.stdout), "This tool is not offered to this run.");
+}
+
+fn call_env(data: &Path) -> Env {
+    Env::with(&[
+        ("KITH_CALL_CHAT", "chat-1"),
+        ("KITH_CALL_KEY", "key-1"),
+        ("KITH_AGENT", "personal"),
+        ("KITH_SERVE_DIR", data.to_str().unwrap()),
+        ("KITH_SERVE_PORT", "1"),
+    ])
+}
+
+fn call_tool(args: &Value) -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "call_person", "arguments": args}}).to_string()
+}
+
+#[test]
+fn call_person_posts_the_pair_to_the_hosts_local_api_and_says_the_status() {
+    let data = crate::hostlocal::testkit::data_dir("cp1");
+    let h = crate::hostlocal::testkit::serve_once(&data, "200 OK", "{\"status\":\"busy\"}");
+    let out = run(
+        &call_env(&data),
+        &data,
+        &[],
+        &mut format!("{}\n", call_tool(&json!({"reason": " Wake up "}))).as_bytes(),
+    );
+    assert_eq!(said(&out.stdout), "busy");
+    let seen = h.join().unwrap();
+    assert!(seen.starts_with("POST /api/callPerson "), "{seen}");
+    let body: Value = serde_json::from_str(seen.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["chat"], "chat-1");
+    assert_eq!(body["key"], "key-1");
+    assert_eq!(body["reason"], "Wake up");
+    assert_eq!(body["wait"], true);
+    assert_eq!(body["from"], "personal");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn the_tool_list_follows_the_pairs_present_and_a_run_without_the_call_pair_cannot_ring() {
+    let root = world("calllist");
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let mut both = call_env(&root);
+    both.set("KITH_ASK_TOKEN", "t");
+    both.set("KITH_ASK_SOCKET", "/nope.sock");
+    for (limit, want) in [
+        ("call_person", vec!["call_person"]),
+        ("feed_post,call_person", vec!["feed_post", "call_person"]),
+        ("feed_post", vec!["feed_post"]),
+    ] {
+        let mut env = both.clone();
+        env.set("KITH_PERMIT_TOOLS", limit);
+        let out = run(&env, &root, &[], &mut format!("{list}\n").as_bytes());
+        assert_eq!(names(&out.stdout), want, "{limit}");
+    }
+    // no pair: not offered, and a call is told it cannot ring
+    let mut bare = Env::with(&[("KITH_ASK_TOKEN", "t"), ("KITH_ASK_SOCKET", "/nope.sock")]);
+    let out = run(&bare, &root, &[], &mut format!("{list}\n").as_bytes());
+    assert!(!names(&out.stdout).contains(&"call_person".to_owned()));
+    bare.set("KITH_PERMIT_TOOLS", "call_person");
+    let out = run(
+        &bare,
+        &root,
+        &[],
+        &mut format!("{}\n", call_tool(&json!({"reason": "x"}))).as_bytes(),
+    );
+    assert!(said(&out.stdout).starts_with("This run cannot place calls"));
+}

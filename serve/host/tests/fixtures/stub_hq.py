@@ -200,6 +200,8 @@ def kernel_command():
             print("WARNING: use several Claude accounts at your own risk.")
             sys.exit(1)
         st["set"] = list(dict.fromkeys(st["set"] + [i]))
+        # The state is saved before the marker a test waits on: a test that sees the marker reads the new set.
+        kernel_save(st)
         open(os.path.join(home, "login_ran"), "w", encoding="utf-8").write("login " + i)
     elif sub == "pick":
         print(json.dumps(kernel_pick(st, now)))

@@ -30,7 +30,19 @@ extension BotStore {
         storage.composerDrafts[computer.id] = composerDrafts.isEmpty ? nil : composerDrafts
     }
 
+    /// Tells iOS the owner just wrote to this agent, so it can suggest it in the share sheet. Never for a guest, a hidden
+    /// chat or the demo screens.
+    private func donateSend(to botId: String) {
+        guard let bot = bots[botId] else { return }
+        let members = bot.members.map { bots[$0] }
+        let withPeople = roomPeopleEnabled[botId] == true || (roomStays[botId] ?? []).contains { $0.leftGen == nil }
+        guard ChatDonation.shouldDonate(bot: bot, members: members, isOwner: isOwner, demo: DemoScreens.active, withPeople: withPeople)
+        else { return }
+        ChatDonation.donate(chat: bot, members: members.compactMap { $0 }, computerId: computer.id)
+    }
+
     func removeComposerDrafts(for botId: String) {
+        ChatDonation.forget(botId: botId, computerId: computer.id)
         composerDrafts = composerDrafts.filter { key, _ in
             let destination = try? JSONDecoder().decode([String?].self, from: Data(key.utf8))
             return destination?.first != botId
@@ -72,7 +84,7 @@ extension BotStore {
 
     private func send(_ text: String, to botId: String, thread: String?, nonce: String, files: [OutgoingFile] = [],
                       pasted: [String] = [], newTask: Bool = false, start: FolderChoice? = nil, via: String? = nil,
-                      budget: Int? = nil) {
+                      budget: Int? = nil, retrying: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !files.isEmpty, !retired else { return }
         var data = EntryData(text: trimmed, status: "sending", clientNonce: nonce)
@@ -88,6 +100,7 @@ extension BotStore {
         WelcomeLogic.markSent(botId)
         storage.lastComputerId = computer.id
         if let bot = bots[botId] { onSent?(bot, .sending) }
+        if !retrying { donateSend(to: botId) }
         if let start { outgoingStarts[nonce] = start }
         if newTask { outgoingNewTasks.insert(nonce) }
         // Only a group has turns. The standard ten is the host's own default, so it never needs to travel.
@@ -240,7 +253,7 @@ extension BotStore {
         send(text, to: entry.botId, thread: entry.threadId, nonce: entry.data.clientNonce ?? UUID().uuidString, files: files,
              newTask: entry.data.clientNonce.map { outgoingNewTasks.contains($0) } ?? false,
              start: entry.data.clientNonce.flatMap { outgoingStarts[$0] },
-             budget: entry.data.clientNonce.flatMap { outgoingBudgets[$0] })
+             budget: entry.data.clientNonce.flatMap { outgoingBudgets[$0] }, retrying: true)
     }
 
     /// A sent file's bytes: on disk after the first fetch (sent files never change).

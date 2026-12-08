@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "56f1dfa71b01431b94ec2d4ab603476e439cbc305384ec2c3fb2194dd150acb6";
+pub const CONTRACT_SHA256: &str = "99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -283,6 +283,55 @@ impl HostPressure {
             Self::Normal => "normal",
             Self::Warn => "warn",
             Self::Critical => "critical",
+        }
+    }
+}
+
+/// Why the run gate holds new agent runs: every slot is taken, or memory is short.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HostGateBlock {
+    #[serde(rename = "slots")]
+    Slots,
+    #[serde(rename = "memory")]
+    Memory,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl HostGateBlock {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Slots => "slots",
+            Self::Memory => "memory",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How strained this computer is, for one quiet status: ok, busy (load, memory pressure or a held gate) or lowDisk (a volume with Kith on it is nearly full; wins over busy). A word this version doesn't know is its own state.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HostState {
+    #[serde(rename = "ok")]
+    Ok,
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "lowDisk")]
+    LowDisk,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl HostState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Busy => "busy",
+            Self::LowDisk => "lowDisk",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -1337,7 +1386,7 @@ pub struct HostMemory {
     pub swap_total_bytes: Option<i64>,
 }
 
-/// One mounted volume of this computer.
+/// One mounted volume of this computer. kith lists what of Kith lives on it: "machine" (this computer's own state folder) and "agents" (the agents folder); absent where nothing is read or nothing of Kith is there.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HostDisk {
@@ -1345,9 +1394,26 @@ pub struct HostDisk {
     pub name: String,
     pub total_bytes: i64,
     pub free_bytes: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kith: Option<Vec<String>>,
 }
 
-/// This computer's load now: cpu is {percent: number, cores: int} (json: the contract has no number type), null where unread.
+/// The run gate that admits agent runs, as the host reads it: running and waiting runs, why it holds (null when it does not), its slot limit, and its own memory reading (freePercent a whole percent, swapUsedGb in GB: json, the contract has no number type; each null where unread).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HostGate {
+    pub running: i64,
+    pub waiting: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<HostGateBlock>,
+    pub max_running: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_percent: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_used_gb: Option<serde_json::Value>,
+}
+
+/// This computer's load now: cpu is {percent: number, cores: int, load1: number} (json: the contract has no number type; load1 is the 1-minute load average, absent where unread), null where unread. gate, claudeProcesses, state and holding are absent from an older host; treat a missing state as unknown. claudeProcesses counts running processes named claude. holding is true while the gate is blocked with runs waiting.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HostHealth {
@@ -1356,6 +1422,14 @@ pub struct HostHealth {
     pub cpu: Option<serde_json::Value>,
     pub memory: HostMemory,
     pub disks: Vec<HostDisk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<HostGate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_processes: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<HostState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding: Option<bool>,
 }
 
 /// One permission rule of an agent, raw (placeholders such as {{HOME_REAL}} unexpanded). list is allow, ask or deny; source is role/settings.json or allowed.json; id and kind come only from allowed.json entries.
@@ -3233,6 +3307,8 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "WelcomeLevel", values: &["ask", "work"], unknown: "ask" },
         crate::check::EnumSchema { name: "AgentRole", values: &["member", "guest"], unknown: "guest" },
         crate::check::EnumSchema { name: "HostPressure", values: &["normal", "warn", "critical"], unknown: "normal" },
+        crate::check::EnumSchema { name: "HostGateBlock", values: &["slots", "memory"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "HostState", values: &["ok", "busy", "lowDisk"], unknown: "unknown" },
         crate::check::EnumSchema { name: "Device", values: &["laptop", "macmini", "macstudio", "imac", "macpro", "desktop", "linux"], unknown: "desktop" },
         crate::check::EnumSchema { name: "BotProvider", values: &["grok", "muse", "dots", "codex", "cursor", "other"], unknown: "other" },
         crate::check::EnumSchema { name: "BotGuestState", values: &["invited", "joining", "pending", "active", "denied", "revoked"], unknown: "unknown" },
@@ -3301,8 +3377,9 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "RoomPerson", fields: &[("person", "string"), ("joinedGen", "int"), ("leftGen", "int?")], may_omit: &[] },
         crate::check::TypeSchema { name: "RoomPeople", fields: &[("enabled", "bool"), ("gen", "int"), ("people", "[RoomPerson]")], may_omit: &[] },
         crate::check::TypeSchema { name: "HostMemory", fields: &[("pressure", "HostPressure?"), ("usedBytes", "int?"), ("totalBytes", "int?"), ("swapUsedBytes", "int?"), ("swapTotalBytes", "int?")], may_omit: &[] },
-        crate::check::TypeSchema { name: "HostDisk", fields: &[("mount", "string"), ("name", "string"), ("totalBytes", "int"), ("freeBytes", "int")], may_omit: &[] },
-        crate::check::TypeSchema { name: "HostHealth", fields: &[("at", "int"), ("cpu", "json?"), ("memory", "HostMemory"), ("disks", "[HostDisk]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "HostDisk", fields: &[("mount", "string"), ("name", "string"), ("totalBytes", "int"), ("freeBytes", "int"), ("kith", "[string]?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "HostGate", fields: &[("running", "int"), ("waiting", "int"), ("blocked", "HostGateBlock?"), ("maxRunning", "int"), ("freePercent", "int?"), ("swapUsedGb", "json?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "HostHealth", fields: &[("at", "int"), ("cpu", "json?"), ("memory", "HostMemory"), ("disks", "[HostDisk]"), ("gate", "HostGate?"), ("claudeProcesses", "int?"), ("state", "HostState?"), ("holding", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "AgentRule", fields: &[("list", "string"), ("rule", "string"), ("source", "string"), ("id", "string?"), ("kind", "string?")], may_omit: &[] },
         crate::check::TypeSchema { name: "AgentRules", fields: &[("agent", "string"), ("rules", "[AgentRule]")], may_omit: &[] },
         crate::check::TypeSchema { name: "CreatedInvite", fields: &[("inviteId", "string"), ("link", "string"), ("appLink", "string"), ("kithLink", "string"), ("webLink", "string?"), ("pageLink", "string?"), ("expiresAt", "int"), ("personId", "string")], may_omit: &["webLink", "pageLink"] },
@@ -3622,6 +3699,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "RoomPeople" => serde_json::from_value::<RoomPeople>(value).map(drop),
         "HostMemory" => serde_json::from_value::<HostMemory>(value).map(drop),
         "HostDisk" => serde_json::from_value::<HostDisk>(value).map(drop),
+        "HostGate" => serde_json::from_value::<HostGate>(value).map(drop),
         "HostHealth" => serde_json::from_value::<HostHealth>(value).map(drop),
         "AgentRule" => serde_json::from_value::<AgentRule>(value).map(drop),
         "AgentRules" => serde_json::from_value::<AgentRules>(value).map(drop),

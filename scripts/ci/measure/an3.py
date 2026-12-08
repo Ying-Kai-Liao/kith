@@ -1,7 +1,7 @@
 import json, statistics as st
 from datetime import datetime
 from collections import defaultdict
-d=json.load(open("runs.json"))
+d=json.load(open(__import__("sys").argv[1] if len(__import__("sys").argv)>1 else "runs.json"))
 T=lambda s: datetime.fromisoformat(s.replace("Z","+00:00"))
 for wf,names in (("ci.yml",("ios","desktop","host-e2e","host-checks","windows")),("screens.yml",("ios","ios-build"))):
   for nm in names:

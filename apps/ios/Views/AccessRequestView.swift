@@ -27,9 +27,10 @@ struct AccessRequestView: View {
                 .padding(.top, 32)
 
             if approved {
-                Label("\(computer.name) approved this iPhone", systemImage: "checkmark.circle.fill")
+                Label {
+                    Text("\(computer.name) approved this iPhone").foregroundStyle(Palette.ink)
+                } icon: { DoneMark() }
                     .font(.headline)
-                    .foregroundStyle(Palette.added)
             } else if let ticket {
                 VStack(spacing: 10) {
                     Text("Check the code on \(computer.name)")

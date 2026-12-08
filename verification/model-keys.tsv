@@ -12,3 +12,4 @@ schedule-fire	schedule-fire	verification/schedule-fire
 lease	holder-lease	verification/lease
 secrets	secret-cards	verification/secrets verification/threads/run.sh
 holder-idle	holder-idle	verification/holder-idle
+guest-accounts	guest-accounts	verification/guest-accounts

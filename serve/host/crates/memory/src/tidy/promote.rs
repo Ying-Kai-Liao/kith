@@ -9,6 +9,12 @@
 //!
 //! A widening is never applied by tidying; the host asks the note's person (`asks`) and writes the wider audience
 //! only after their approval (docs/memory-context.md, Promotion).
+//!
+//! One exception to the order above: a note made from an outside bot's text (`from: bot` in its frontmatter, or any
+//! file in a bot guest's `people/bot-<hex>/` folder) is marked as such for good. `owner` has fewer readers than the
+//! bot's own `person:` audience but more trust, so a move of such a note to `owner` or `shared` is a widening whatever
+//! the readers say, and it is the owner who is asked, never the bot (G9 of docs/kith-bot-guests.md; the design's
+//! 2026-12-01-bots-default). Every retag keeps the mark.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -24,6 +30,14 @@ pub enum Audience {
     Shared,
     Person(String),
     Room(String),
+}
+
+/// The frontmatter line that marks a note as made from a bot's text.
+pub const FROM_BOT: (&str, &str) = ("from", "bot");
+
+/// The id of a bot guest's person (`bot-<hex>`, made by the host).
+pub fn is_bot_person(id: &str) -> bool {
+    id.to_ascii_lowercase().starts_with("bot-")
 }
 
 /// `a`, a room id or a person id: how the kernel's `kith_facets.ID` reads one.
@@ -130,6 +144,8 @@ pub struct NoteFacets {
     pub audience: Audience,
     pub room: String,
     pub projects: Vec<String>,
+    /// Made from an outside bot's text: the mark no retag removes.
+    pub from_bot: bool,
 }
 
 /// The frontmatter's `key: value` lines and the text after it.
@@ -170,14 +186,17 @@ fn list(v: &str) -> Vec<String> {
 impl NoteFacets {
     /// The facets of the note at `rel` (under the agent's `memory/`) holding `text`: its folder's default, then its
     /// frontmatter. The audience in the frontmatter counts only when it is the default, `owner`, or a change
-    /// `granted(change id, audience)` vouches for: a note's own text never widens it.
+    /// `granted(change id, audience)` vouches for: a note's own text never widens it. For a note from a bot `owner`
+    /// needs a vouched change too: its own text can't make bot text the owner's.
     pub fn read(agent: &str, rel: &str, text: &str, granted: &dyn Fn(i64, &str) -> bool) -> Self {
         let parts: Vec<&str> = rel.split('/').collect();
         let (mut audience, mut room, mut projects) = (Audience::Owner, String::new(), Vec::new());
+        let mut from_bot = false;
         match parts[..] {
             ["shared", ..] => audience = Audience::Shared,
             ["people", id, _, ..] if valid_id(id) => {
                 let id = id.to_ascii_lowercase();
+                from_bot = is_bot_person(&id);
                 room = format!("1:1:{agent}:{id}");
                 audience = Audience::Person(id);
             }
@@ -190,10 +209,11 @@ impl NoteFacets {
         }
         let (front, _) = split_frontmatter(text);
         let get = |k: &str| front.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+        from_bot |= get(FROM_BOT.0).is_some_and(|v| v.eq_ignore_ascii_case(FROM_BOT.1));
         if let Some(wanted) = get("audience").and_then(Audience::parse) {
             let change = get("approved_change").and_then(|c| c.parse().ok());
             if wanted == audience
-                || wanted == Audience::Owner
+                || (wanted == Audience::Owner && !from_bot)
                 || change.is_some_and(|c| granted(c, &wanted.to_string()))
             {
                 audience = wanted;
@@ -205,7 +225,13 @@ impl NoteFacets {
         if let Some(p) = get("projects") {
             projects = list(p);
         }
-        Self { file: rel.to_owned(), audience, room, projects }
+        Self { file: rel.to_owned(), audience, room, projects, from_bot }
+    }
+
+    /// Who is asked before this note's readers grow: `None` is the owner. A note from a bot asks the owner whatever
+    /// its audience says: the person it names is the bot, and a bot never answers for its own words.
+    pub fn asks(&self) -> Option<&str> {
+        if self.from_bot { None } else { self.audience.asks() }
     }
 }
 
@@ -230,13 +256,16 @@ pub struct Retag {
     pub audience: Audience,
     pub room: String,
     pub projects: Vec<String>,
+    /// The note's mark, carried over: written back with the new tags.
+    pub from_bot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Judgement {
     /// Same readers or fewer: tidying may apply it.
     Allowed(Retag),
-    /// More readers (or readers it cannot tell): only the note's person can approve it.
+    /// More readers (or readers it cannot tell, or a note from a bot moving to `owner` or `shared`): only the person
+    /// [`NoteFacets::asks`] names can approve it.
     Widens(Retag),
     /// Nothing would change.
     Nothing,
@@ -262,11 +291,15 @@ pub fn judge(current: &NoteFacets, want: &Promote, roster: &Roster) -> Result<Ju
         }
         projects.clone_from(wanted);
     }
-    let retag = Retag { audience, room, projects };
+    let retag = Retag { audience, room, projects, from_bot: current.from_bot };
     if retag.audience == current.audience && retag.room == current.room && retag.projects == current.projects {
         return Ok(Judgement::Nothing);
     }
-    Ok(if roster.within(&retag.audience, &current.audience) {
+    // A bot's note never moves to the owner's or the shared layer on the readers alone (G9): the owner says yes.
+    let into_owner_trust = retag.from_bot
+        && retag.audience != current.audience
+        && matches!(retag.audience, Audience::Owner | Audience::Shared);
+    Ok(if !into_owner_trust && roster.within(&retag.audience, &current.audience) {
         Judgement::Allowed(retag)
     } else {
         Judgement::Widens(retag)

@@ -198,6 +198,7 @@ impl Places {
                 }
             }
             if trees.iter().any(|t| holds(t, &x))
+                || self.in_agent_package(&x)
                 || files.iter().any(|f| lower(f) == lower(&x))
                 || globs.iter().any(|g| fnmatch(&lower(&x), &lower(g)))
             {
@@ -205,6 +206,20 @@ impl Places {
             }
         }
         false
+    }
+
+    /// `path` is in some agent's package: `<agents>/<name>/role/...` (an agent that doesn't exist yet too), or under a
+    /// package [`Places::agent_packages`] finds on disk.
+    fn in_agent_package(&self, path: &str) -> bool {
+        let x = lower(path);
+        self.agents.iter().any(|a| {
+            x.strip_prefix(&format!("{}/", lower(a).trim_end_matches('/')))
+                .is_some_and(|rest| {
+                    let mut parts = rest.split('/');
+                    let name = parts.next().unwrap_or("");
+                    !name.is_empty() && parts.next() == Some("role")
+                })
+        }) || self.agent_packages().iter().any(|p| holds(p, path))
     }
 
     /// `Places.is_secret`.

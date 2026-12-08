@@ -1,5 +1,7 @@
-import { memo, type ReactNode } from 'react'
+import { memo, useEffect, useState, type ReactNode } from 'react'
 import { parseMarkdown, type Block } from './markdown-blocks.ts'
+import { cachedDiagram, drawDiagram, type Diagram } from './mermaid.ts'
+import { useDark } from '../../lib/theme'
 import { Hairline } from '../../components/Controls'
 import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -93,13 +95,40 @@ const MarkdownBlock = memo(function MarkdownBlock({ block }: { block: Block }) {
     case 'quote':
       return <div className="md-text md-spaced md-body md-quote">{inline(block.text)}</div>
     case 'code':
-      return (
-        <div className="md-code">
-          <pre className="md-code-text">{block.text}</pre>
-        </div>
-      )
+      if (!block.open && block.language.trim().toLowerCase() === 'mermaid') return <MermaidBlock source={block.text} />
+      return <CodeBlock text={block.text} />
   }
 }, (a, b) => JSON.stringify(a.block) === JSON.stringify(b.block))
+
+function CodeBlock({ text }: { text: string }) {
+  return (
+    <div className="md-code">
+      <pre className="md-code-text">{text}</pre>
+    </div>
+  )
+}
+
+/** A ```mermaid fence drawn as its diagram, or its code block until it's drawn and whenever it can't be. Wide
+ *  diagrams scroll inside the block. */
+function MermaidBlock({ source }: { source: string }) {
+  const dark = useDark()
+  const [drawn, setDrawn] = useState<{ source: string; dark: boolean; diagram: Diagram | null }>()
+  const diagram = drawn && drawn.source === source && drawn.dark === dark ? drawn.diagram : cachedDiagram(source, dark)
+  useEffect(() => {
+    if (diagram !== undefined) return
+    let live = true
+    void drawDiagram(source, dark).then((d) => live && setDrawn({ source, dark, diagram: d }))
+    return () => {
+      live = false
+    }
+  }, [source, dark, diagram])
+  if (!diagram) return <CodeBlock text={source} />
+  return (
+    <div className="md-code md-diagram">
+      <img src={diagram.url} width={diagram.width} height={diagram.height} alt="Diagram" draggable={false} />
+    </div>
+  )
+}
 
 /** The desktop's Markdown for messages; a block that didn't change keeps its rendering. */
 export const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {

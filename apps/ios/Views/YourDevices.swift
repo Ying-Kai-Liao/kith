@@ -84,6 +84,7 @@ struct YourDevicesSection: View {
             }
         }
         .task(id: signedIn) { if showsPhones { await loadDevices() } }
+        .machineHealthPolling(every: .seconds(60)) { await accounts.refreshMachineHealth() }
         .onChange(of: macCount, initial: true) { _, _ in counts = ComputerCounts(macs: macCount, phones: signedIn ? devices.count : 0) }
         .onChange(of: devices.count) { _, n in counts = ComputerCounts(macs: macCount, phones: signedIn ? n : 0) }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
@@ -293,15 +294,26 @@ struct ComputerRow: View {
         .contextActions { menu?() ?? [] }
     }
 
-    private var problem: Bool {
-        ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil) != nil
+    /// The connection problem, if any; health problems are the status words below, not a reason to hide the agent count.
+    private var connectionKind: ComputerProblem.Kind? {
+        ComputerProblem.list(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil).first { !$0.isHealth }?.kind
+    }
+
+    private var problem: Bool { connectionKind != nil }
+
+    /// Busy or low on space, only for a Mac this phone owns and can reach; an older host says nothing.
+    private var health: MachineHealth.RowStatus? {
+        guard open != nil, store.connection == .online, store.mismatch == nil, !accounts.isStale(store.computer.id) else { return nil }
+        return MachineHealth.rowStatus(store.machineHealth)
     }
 
     /// Offline is not a fault, so it stays grey; only a Mac that cannot be reached or signed in is a warning.
     private var isWarning: Bool {
-        guard let kind = ComputerProblem(store: store, isStale: accounts.isStale(store.computer.id), hasPage: open != nil)?.kind else { return false }
-        if case .offline = kind { return false }
-        return true
+        if let kind = connectionKind {
+            if case .offline = kind { return false }
+            return true
+        }
+        return health?.warning == true
     }
 
     /// "Online · 6 agents", or why the Mac is out of reach; a member says so, and a hidden Mac says it too.
@@ -310,6 +322,7 @@ struct ComputerRow: View {
         if !problem, store.connection == .online {
             let count = store.roster.count
             line += " · \(count) agent\(count == 1 ? "" : "s")"
+            if let health { line += " · \(health.text)" }
         }
         if accounts.role(for: store.computer.id) == .member { line = "\(accounts.access(for: store.computer.id).title) · " + line }
         if hidden { line += " · Hidden" }

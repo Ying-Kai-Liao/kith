@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// Cards one agent's tool may start per local day. A post that replaces a card (a fold) is not one.
-const DAILY_CAP: i64 = 12;
+/// Only a loop guard: cards one agent's tool may start per local day before a runaway run is stopped. A post that replaces
+/// a card (a fold) is not one. What the owner's own agent posts for the owner is otherwise not rationed.
+const LOOP_GUARD_PER_DAY: i64 = 100;
 /// Cards one agent's room turns may start per local day in one room: what a room's people prompt never spends the owner's day.
 const ROOM_DAILY_CAP: i64 = 5;
 const LIMIT_ANSWER: &str = "feed limit for today: fold into an earlier post (fold: ...)";
@@ -96,7 +97,7 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     // A write under a key that has a card replaces it, so it is no new card: only new ones count against the day.
     // Checked before the file is copied. A call racing another one may pass it together; one card over is harmless.
     let key = fold_key_for(&w, text("file"));
-    let (cap, in_room) = if room_run { (ROOM_DAILY_CAP, Some(chat.id.as_str())) } else { (DAILY_CAP, None) };
+    let (cap, in_room) = if room_run { (ROOM_DAILY_CAP, Some(chat.id.as_str())) } else { (LOOP_GUARD_PER_DAY, None) };
     if !hub.store.post_key_exists(&key)? && hub.store.agent_posts_since(agent, day_start(now_ms()), in_room)? >= cap {
         bail!(LIMIT_ANSWER);
     }
@@ -114,6 +115,14 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     // Only a card that was written keeps its copy: a repeat or an older file leaves nothing behind.
     if let (Some(_), Some(copy)) = (&put, snapshot.as_mut()) {
         copy.commit();
+    }
+    // An owner run's post points at its turn's reply, which does not exist yet: the turn's end fills it in.
+    if let (Some(p), false, None) = (&put, room_run, &w.source.entry) {
+        if who.session.starts_with("run:o:acp:") {
+            hub.post_fills.add(&p.source_chat, p.source_thread.as_deref(), &p.id, now_ms());
+        } else {
+            hub.post_fills.add_detached(&p.source_chat, agent, &p.id, now_ms());
+        }
     }
     Ok(match put {
         Some(p) => format!("Posted to the Feed: {} ({})", p.title, p.id),

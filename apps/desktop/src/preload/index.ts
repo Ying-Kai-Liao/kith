@@ -160,9 +160,13 @@ const bridge: KithBridge = {
     finish: (id) => ipcRenderer.invoke('files:finish', id),
     cancel: (id) => ipcRenderer.invoke('files:cancel', id),
   },
+  pages: {
+    open: (key, name, data, source) => ipcRenderer.invoke('pages:open', key, name, data, source),
+  },
   app: {
     reportError: (report) => ipcRenderer.send('app:reportError', report),
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
+    stopDiagramFrame: () => ipcRenderer.invoke('app:stopDiagramFrame'),
     openMemoryFile: (path) => ipcRenderer.send('app:openMemoryFile', path),
     linkPreview: (url) => ipcRenderer.invoke('app:linkPreview', url),
     copy: (text) => ipcRenderer.send('app:copy', text),

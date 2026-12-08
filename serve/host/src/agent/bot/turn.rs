@@ -519,6 +519,23 @@ impl Actor {
                 final_text = text;
             }
         }
+        // Posts this turn's run made on the Feed point at its reply, or at the message that started it when it made none.
+        if self.active_group.is_none() {
+            let since = self.hub.runtime(&self.rt).started_at.unwrap_or(0);
+            let entry = reply_entry.clone().or_else(|| {
+                self.start_entries
+                    .iter()
+                    .find(|id| self.hub.store.entry(id).is_some_and(|e| e.bot_id == self.lane.chat))
+                    .cloned()
+            });
+            crate::feed::point_at_reply(
+                &self.hub,
+                &self.lane.chat,
+                self.lane.thread.as_deref(),
+                since,
+                entry.as_deref(),
+            );
+        }
         // After the `final` marking above: `flush(true)` rewrote the open segment's data wholesale.
         if let (Some(id), Some(sid)) = (self.last_agent.take(), &self.turn_session)
             && let Some(pct) =

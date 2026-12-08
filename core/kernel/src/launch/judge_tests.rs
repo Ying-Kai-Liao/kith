@@ -147,3 +147,80 @@ fn redact_changes_what_the_python_changes() {
     );
     assert_eq!(redact("https://bob:pw@h/x"), "https://bob:[redacted]@h/x");
 }
+
+/// A temp world with agents `a` (the run's own, new layout), `b` (new layout) and `old` (an agent whose folder is its
+/// package), and `Places` for a run of `a`.
+fn packages_world() -> (std::path::PathBuf, Places) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let root = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "kith-judge-pkg-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+    let _ = std::fs::remove_dir_all(&root);
+    for f in [
+        "agents/a/role/agent.md",
+        "agents/b/role/agent.md",
+        "agents/b/memory/MEMORY.md",
+        "agents/old/agent.md",
+    ] {
+        let p = root.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x\n").unwrap();
+    }
+    for d in ["home", "state", "machine", "kernel", "secrets"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let r = |x: &str| root.join(x).to_string_lossy().into_owned();
+    let places = Places::new(
+        &r("home"),
+        &r("state"),
+        &r("machine"),
+        &r("agents"),
+        &r("kith"),
+        &root.join("kernel"),
+        &r("agents/a/role"),
+        &r("secrets"),
+    )
+    .with_secrets(&r("secrets"), None);
+    (root, places)
+}
+
+#[test]
+fn every_agents_package_is_trust_but_the_runs_own_learned_skills() {
+    let (root, places) = packages_world();
+    let r = |x: &str| root.join(x).to_string_lossy().into_owned();
+    for p in [
+        "agents/b/role/agent.md",
+        "agents/b/role/tools/x",
+        "agents/b/role/skills/k/SKILL.md",
+        "agents/b/role/skills/learned/x/SKILL.md",
+        "agents/b/role",
+        // an agent made later, not on disk yet
+        "agents/later/role/agent.md",
+        // an agent whose folder is its package
+        "agents/old/agent.md",
+        "agents/old/skills/learned/x/SKILL.md",
+        // the run's own package outside skills/learned
+        "agents/a/role/agent.md",
+        "agents/a/role/tools/x",
+    ] {
+        assert!(places.is_trust(&r(p)), "not trust: {p}");
+        let input = serde_json::json!({ "file_path": r(p) });
+        assert!(
+            must_ask("Edit", &input, &[], &places).is_some(),
+            "Edit not asked: {p}"
+        );
+    }
+    for p in [
+        "agents/a/role/skills/learned/x/SKILL.md",
+        "agents/b/memory/MEMORY.md",
+        "agents/b/files/out.md",
+    ] {
+        assert!(!places.is_trust(&r(p)), "trust: {p}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

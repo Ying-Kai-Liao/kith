@@ -264,8 +264,9 @@ dropped (no steps); the other cards map onto blocks as Blocks lists. Boards: `do
 - **One colour rule:** tinted in the agent's pair at low strength (the decision card's tint) = it waits on you; panel
   grey `#F6F6FA` = it is reporting. Inside a card: white groups (radius 12, hairline `#ECEDF2` rows), ink primary
   button, white secondary. Card radius 14, padding 11/12, title Inter 600 13.5.
-- **Folds when done:** an answered or finished card shrinks to one pill line in the chat (green check or a thumb,
+- **Folds when done:** an answered or finished card shrinks to one pill line in the chat (DoneMark or a thumb,
   what happened, time): "Plan · 5 of 5 done", "You picked Morning sky", "Allowed Notion · library".
+- **Done mark:** one `DoneMark` everywhere (KithUI/Components/DoneMark.swift): a plain line `checkmark`, semibold, `muted`, sized by the surrounding text, no circle, never green. A failure stays red. Green (`positive`, `added`) is only for diff + lines, signed deltas (+12%) and good-tone facts and metrics.
 - **Text twin:** every card has a plain-text version for Telegram, Discord, Slack and notifications: numbered choices,
   pictures as photos, "reply 1 or 2". Anything the app can't read shows as its twin.
 - **Plan** (report): title, "3 of 5" in mono, a 4 pt progress bar in the agent pair, steps updating in place (done =
@@ -435,7 +436,7 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
     a panel tile (corner 12, SF Symbol 18 medium ink).
   - Title in `.body.weight(.medium)` ink, subtitle in `.subheadline` secondary, one line each.
   - One trailing slot, 60 pt wide: an action pill (`.subheadline` semibold ink, 16 × 7 padding, panel capsule:
-    "Add", "New"), *or* a done mark (`checkmark`, icon only, secondary, labelled for VoiceOver), *or* busy
+    "Add", "New"), *or* a done mark (`DoneMark`: a plain line `checkmark`, icon only, muted, labelled for VoiceOver), *or* busy
     (`ThinkingOrb` 18).
   - The whole row opens the item's details. Pressed or hovered: panel fill at 60%, corner 16.
   - Rows lay out in `ItemGrid`: adaptive columns at least 300 wide, 10 between columns, 4 between rows. That gives one
@@ -458,9 +459,55 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
 - **Empty and errors:** one secondary sentence in the section ("No connectors match “x”."). A page error is a
   `.footnote` line in danger above the footer.
 - **Footer:** one `.footnote` tertiary sentence at the end saying where things come from or what isn't shown.
-- **Sub-pages:** browsing uses this style. Managing and settings switch to the compact `ScreenHeader` (back + `.body`
-  semibold title) with `CardForm` / `CardSection`, as Extensions → Installed already does. Never mix both looks in
-  one block.
+- **Sub-pages:** every page a row or card pushes is an inner page (next subsection). No `CardForm` or `CardSection`
+  on a pushed page; they stay inside task sheets, for form fields.
+
+#### Inner pages
+One shell, `InnerPage(_ title, root:, back:, thing:, create:, picture:, context:, content:)` (KithUI/PageStyle), with the
+optional slots chained on: `.summary { }`, `.actions { }`, `.alert { }`, `.menu { }`, `.trailing { }`. Board: You details
+v5 and Routines v4 (Kai and kith:designer, 2026-12-08). This replaces the 12-07 shell: no bare Back, no create pill in the
+header, no 20 pt gap.
+- **Structure:** `PageScroll(top: 16) { IdentityHeader; summary; actions; alert; content }`, with `ScreenHeader` in
+  `.safeAreaInset(.top)` on the page ground (52 pt, never grows with Dynamic Type) and `.hidesSystemNavigationBar()`.
+  `.refreshable` on the page passes through. Chat, Feed and Work tab roots keep their own bars (sky only there).
+- **Bar:** Back on the left, **no title** (the title lives in the header), and **at most one action** on the right,
+  always a `BarButton` (32 pt panel circle, ink glyph, 44 pt hit area): `create:` is "+", `.menu` is "•••", Edit, or a
+  busy `ThinkingOrb` through `.trailing`. A sheet's first page (`root: true`) drops Back and shows
+  `BarButton("Close", "xmark", prominent: false)` as its one action. No text buttons, no accent.
+- **Back names the page before it:** `back: "You"` draws "‹ You" (`BackButton(label:)`, 19 pt chevron + `.body`); if the
+  label does not fit the bar it falls back to "Back", and VoiceOver reads "Back to You". With no `back:` it is the bare
+  chevron (older pages, sheets inside sheets).
+- **Order under the bar:** header 16 pt under the bar; then the summary line (`SummaryRow`, 16 pt under the title row:
+  faces 26 pt overlapping 8, `.subheadline` semibold primary, " · warning" in attention, `.footnote` secondary; a
+  chevron and a tap only when it has an `action`); then any problem alert (`PageAlert`, 20 pt down: panel block,
+  attention icon, title and detail, the button under the text); then the action pills (`PagePillPair`, 20 pt down: two
+  equal 44 pt capsules, ink primary and panel secondary); then the page's sections 28 apart; the red end button last.
+- **Picture:** a page opened from a row uses that row's `TileIcon` at 36 pt. A page about one thing passes `thing: true`
+  and a 64 pt picture 14 pt from the title: `TileIcon(systemName:, size: 64)` (radius 0.26 × size, glyph 28), a face, a logo
+  or a sky. Title stays `.title2` semibold. `IdentityHeader`'s own default (picture gap 10, top 28) is unchanged for the
+  hub pages that use it without a bar.
+- **Context line:** `PageContextLine("This iPhone")`; `ComputerContextMenu` for one computer's data (one: the name; two
+  or more: a menu, caller supplies `pick`); `PageStatus("Online", dot: .ok | .attention | .off)` for a thing's state (8 pt
+  dot, 6 pt gap; attention turns the text attention colour too).
+- **Sections and rows:** `PageSection(title, accessory:)` or `PageSection(title, picture:)` (a 26 pt face before the title)
+  holding `PageGrid`; `PageFooter` closes. Navigation rows are `PageRow` (46 pt picture, one-line title and subtitle, one
+  trailing slot: `.pill`, `.done`, `.busy`, `.text`, `.chevron`, `.external` for a link out). `PageRow(dot:)` puts a state
+  dot before the subtitle; `dimmed:` makes the subtitle tertiary (a paused item). Spending rows are `PageMeterRow` (46 pt
+  picture, title and value, 6 pt bar, detail; attention colour from 80%). A routine's time is `TimeTile` (46 or 64 pt).
+  Control rows are `SettingRow`, `SettingToggleRow(subtitle:)`, `SettingMenuRow`. **Switches are ink** (`.kithInk`: ink
+  track, ground-coloured knob), not green. The page's one create action is the bar "+", never a pill or an accent "+" row.
+- **End button:** `PageEndButton(title, role: .destructive, confirm: (title:, message:, action:))`: a panel-filled 48 pt
+  button, 20 pt above, danger text. Every red button asks first (a Kith dialog with the destructive choice and Cancel).
+- **States:** loading is `PageSkeleton` under the section title (no spinner or "Loading…" row); empty is one
+  `PageEmptyLine(text, hint:)` sentence with an optional `.footnote` hint; a page that failed is `PageErrorState(text,
+  retry:)` (callout line, "Try again" pill at the right); an error inside one section is `PageErrorLine(text, retry:)`;
+  offline is one `PageEmptyLine` under the header naming the Mac. Gutter is always `PageScroll`'s 20 pt.
+- **Push or sheet:** push = going deeper (a thing's page, more of a list, settings), inside the person's current
+  `NavigationStack` so swipe-back works. Sheet = a task that ends (create, edit, share, pick, confirm, sign in,
+  install): `ModalHeader` plus close and a pinned full-width ink button. Hubs opened from a chat (agent, person,
+  room info) are sheets whose root is `InnerPage(root: true)`; their sub-pages push inside. Never close a sheet to
+  open another. One close control: `BarButton("Close", "xmark", prominent: false)`.
+- **Text:** no pronouns for people; every row an old page had stays reachable; titles fit one line at 393 pt.
 
 ### Colour, type and motion
 - **Colour:** monochrome chrome. White or night ground. Every fill (cards, tiles, pills, search, pressed rows) is
@@ -629,7 +676,7 @@ Old cards map onto blocks: Info → `facts`, News → `rows`, Numbers → `metri
   apart, ranked by the host. The Work list shows the same asks as Your turn rows, never as cards.
 - **Later** (drawn on the board, not built): chat and room (text + up to 3 blocks, at most one `choice` or `form`,
   last; blocks sit under the bubble at the column's width, 9 apart) and Feed (one attachment: `image`, `metric`,
-  `chart`, `rows` with 3 shown, `choice` or `link`; never `form`, `facts` or `progress`, so Feed stays posts).
+  `chart`, `rows` with 3 shown, `choice` or `link`; never `form`, `facts` or `progress`, so Feed stays posts). Feed topic posts may carry a small block stack (one-attachment rule bent for topic posts only): see docs/plans/proactive-feed.md.
 
 ### States
 - **Loading:** a skeleton shaped like the block (Page style, Loading), only while the host fetches a file or a
@@ -642,7 +689,7 @@ Old cards map onto blocks: Info → `facts`, News → `rows`, Numbers → `metri
 - **Couldn't refresh:** the last good blocks stay, with one line under them in `.footnote` muted with
   `arrow.clockwise`: "Couldn't refresh · 2h ago". Tapping it retries (44 pt target).
 - **Stale:** past the section's `fresh_for`, its right side reads "as of 9:40". Nothing is dimmed or greyed.
-- **Answered:** `choice` and `form` fold to one pill (card-folded): a positive check, "You picked **Ship tonight**",
+- **Answered:** `choice` and `form` fold to one pill (card-folded): a DoneMark, "You picked **Ship tonight**",
   the time. The answer goes into the topic as the person's own message.
 - **Expired:** past `until`, or replaced by a newer block with the same `id`: the pill reads "No longer needed · 9:41",
   with no check.
@@ -695,7 +742,7 @@ times `var(--scale)`.
 | progress | label `.subheadline` semibold; count mono `.caption` | bar 4 high, 6 under the label | 2 | bar `ink` on `line`; count `tertiary` / `muted` |
 | link (chip) | `.caption` medium; name semibold | padding 5/9; symbol 13 | 9 | `panel`; text `muted`; name `ink` |
 | link (row) | title `.subheadline` semibold; domain `.footnote` | padding 8/10; thumbnail 40; arrow 11 | ring 12; thumbnail 8 | 1 pt `line` ring; domain `ink2` / new `--kith-ink2` (#3A3D45 / #D5D9E0); arrow `faint` |
-| Folded pill | `.footnote`; bold part semibold | padding 6/11 (`card-folded`) | `KithRadius.chip` | `panel`; check `positive`; text `muted`, bold part `ink` |
+| Folded pill | `.footnote`; bold part semibold | padding 6/11 (`card-folded`) | `KithRadius.chip` | `panel`; DoneMark `muted`; text `muted`, bold part `ink` |
 | Couldn't refresh, empty, "as of" | `.footnote` / `.caption` | 44 pt tap target on retry | none | `muted` / `tertiary`; never dimmed |
 | New tag | `.caption2` semibold | padding 2/6 | 6 | `background` text on `ink` |
 | Motion | | update crossfade `Motion.fade` 120 ms; fold `Motion.layout`; press `Motion.press` + `PressScale`; skeleton pulse 0.9 s via `phaseAnimator` / `TimelineView`, never `.repeatForever` | | |

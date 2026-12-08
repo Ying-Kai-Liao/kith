@@ -1,5 +1,6 @@
 import { isUnsupportedHost } from '@shared/kith-info'
 import { agentsWithout } from '@shared/agent-share'
+import type { PersonCap } from '@shared/usage-limits'
 import type { AuditRow, CreatedInvite, PendingInvite, Person, Role } from '@shared/people'
 import type { HostClient } from '../client/host-client'
 import { Observable } from '../lib/observable'
@@ -20,6 +21,8 @@ export class PeopleModel extends Observable {
   /** A host warning from the last change that still went through. */
   notice: string | null = null
   busy = false
+  /** Each person's monthly limit, as last read or saved. Absent until read, and for a host before limits. */
+  limits: Record<string, PersonCap> = {}
   /** Who the owner just removed, so the page can offer Undo until they do something else. */
   removed: { personId: string; name: string } | null = null
 
@@ -107,6 +110,26 @@ export class PeopleModel extends Observable {
   dismissRemoved() {
     this.removed = null
     this.changed()
+  }
+
+  /** Reads one person's limit; a host that doesn't know it leaves the row out. */
+  async loadLimit(personId: string) {
+    const client = this.store.connection.kind === 'online' ? this.store.client : null
+    if (!client) return
+    try {
+      this.limits = { ...this.limits, [personId]: await client.personLimit(personId) }
+    } catch {
+      // No row, no error: the person view works without it.
+    }
+    this.changed()
+  }
+
+  /** Saves the limit (null: none). True when the host took it; a second call while one is running does nothing. */
+  async setLimit(personId: string, budget: number | null) {
+    const cap = await this.run((c) => c.setPersonLimit(personId, budget))
+    if (cap === null) return false
+    this.limits = { ...this.limits, [personId]: cap }
+    return true
   }
 
   async loadAudit(personId: string | null = null) {

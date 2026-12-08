@@ -137,8 +137,10 @@ struct WidgetGalleryView: View {
 
             CardSection("Check") {
                 HStack(spacing: 12) {
-                    Image(systemName: installed?.isEmpty == false ? "checkmark" : "circle")
-                        .frame(width: 24).foregroundStyle(installed?.isEmpty == false ? Palette.positive : Palette.muted)
+                    Group {
+                        if installed?.isEmpty == false { DoneMark() } else { Image(systemName: "circle").foregroundStyle(Palette.muted) }
+                    }
+                    .frame(width: 24)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Widgets").foregroundStyle(Palette.ink)
                         Text(checkDetail).font(.caption).foregroundStyle(Palette.muted)

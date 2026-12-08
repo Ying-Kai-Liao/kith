@@ -3,6 +3,8 @@
 # CI only (.github/workflows/screens.yml); run from the repo root after the build.
 # Usage: apps/ios/tools/screens.sh <derived-data-dir> <out-dir> [shard] [shards]
 # A mode is shot when its index in `modes` % shards == shard (default 0 of 1: every mode).
+# Env: SCREENS = mode names (space or comma separated, "demo-" prefix optional; empty = every mode),
+#      APPEARANCE = light (default) | dark | both.
 set -euo pipefail
 
 dd="${1:?derived data dir}"
@@ -47,7 +49,18 @@ modes=(
   "demo-invitee-you|-kithDemoScreens invitee-you"
   "demo-invitee-you-sharer|-kithDemoScreens invitee-you-sharer"
   "demo-page-kit|-kithDemoScreens page-kit"
+  "demo-page-host-a|-kithDemoScreens page-host-a"
+  "demo-page-host-b|-kithDemoScreens page-host-b"
+  "demo-page-host-c|-kithDemoScreens page-host-c"
+  "demo-page-host-diagram|-kithDemoScreens page-host-diagram"
+  "demo-inner-page|-kithDemoScreens inner-page"
+  "demo-inner-page-root|-kithDemoScreens inner-page-root"
+  "demo-inner-page-one|-kithDemoScreens inner-page-one"
+  "demo-inner-page-thing|-kithDemoScreens inner-page-thing"
+  "demo-inner-page-times|-kithDemoScreens inner-page-times"
+  "demo-inner-page-states|-kithDemoScreens inner-page-states"
   "demo-usage|-kithDemoScreens usage"
+  "demo-done-marks|-kithDemoScreens done-marks"
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
@@ -91,6 +104,7 @@ modes=(
   "demo-account|-kithDemoScreens account"
   "demo-account-devices|-kithDemoScreens account-devices"
   "demo-settings-problem|-kithDemoScreens problem"
+  "demo-machine|-kithDemoScreens machine"
   "demo-widgets|-kithDemoScreens widgets"
   "demo-agent|-kithDemoScreens agent"
   "demo-agent-memory|-kithDemoScreens agent-memory"
@@ -104,6 +118,8 @@ modes=(
   "demo-keys-states|-kithDemoScreens keys-states"
   "demo-keys-board|-kithDemoScreens keys-board"
   "demo-keys-list|-kithDemoScreens keys-list"
+  "demo-keys-empty|-kithDemoScreens keys-empty"
+  "demo-keys-error|-kithDemoScreens keys-error"
   "demo-keys-accounts|-kithDemoScreens keys-accounts"
   "demo-keys-connector|-kithDemoScreens keys-connector"
   "demo-keys-connector-signedout|-kithDemoScreens keys-connector-signedout"
@@ -163,6 +179,30 @@ modes=(
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
 )
 
+# Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
+want=" "
+for tok in $(echo "${SCREENS:-}" | tr ',' ' '); do
+  found=""
+  for m in "${modes[@]}"; do
+    n="${m%%|*}"
+    if [ "$n" = "$tok" ] || [ "$n" = "demo-$tok" ]; then found="$n"; break; fi
+  done
+  if [ -z "$found" ]; then
+    echo "::error::unknown screen '$tok'. Valid names:" >&2
+    for m in "${modes[@]}"; do echo "  ${m%%|*}" >&2; done
+    exit 1
+  fi
+  want="$want$found "
+done
+selected() { [ "$want" = " " ] || [[ "$want" == *" $1 "* ]]; }
+
+case "${APPEARANCE:-light}" in
+  light) appearances=(light) ;;
+  dark) appearances=(dark) ;;
+  both) appearances=(light dark) ;;
+  *) echo "::error::APPEARANCE must be light, dark or both" >&2; exit 1 ;;
+esac
+
 mine=0
 for i in "${!modes[@]}"; do [ $((i % shards)) -eq "$shard" ] && mine=$((mine + 1)); done
 echo "shard $shard of $shards: $mine of ${#modes[@]} modes"
@@ -210,19 +250,27 @@ PY
 }
 
 failed=()
+# Ready = the first screenshot that is not blank, 5 s after launch (a blank retries every second for 16 polls, then relaunches).
+# Measured on CI: waiting for two identical frames never settled on 46% of shots and each poll costs ~2.5 s, so it
+# averaged 12.9 s/shot (15.4 s with 8 polls); the old fixed 5 s sleep plus 3 s blank retries was ~17 s.
 shoot() { # name args appearance
   local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
+  local t0=$SECONDS t1 polls=0
   for attempt in 1 2 3; do
-    xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
-    xcrun simctl launch "$udid" "$bundle" $args >/dev/null
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
+    t1=$SECONDS
     sleep 5
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
-    for waited in 0 1 2 3 4 5 6 7; do
+    for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+      polls=$((polls + 1))
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
-      if [ -f "$file" ] && ! is_blank "$file"; then return 0; fi
-      sleep 3
+      if [ -f "$file" ] && ! is_blank "$file"; then
+        echo "shot $name $appearance: first non-blank, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"
+        return 0
+      fi
+      sleep 1
     done
     echo "blank $name ($appearance), attempt $attempt: relaunching" >&2
   done
@@ -235,13 +283,14 @@ shoot() { # name args appearance
 xcrun simctl launch "$udid" "$bundle" >/dev/null || true
 sleep 8
 
-for appearance in light dark; do
+for appearance in "${appearances[@]}"; do
   xcrun simctl ui "$udid" appearance "$appearance"
   # Let the switch settle: the first launch right after it can come up white.
   sleep 3
   for i in "${!modes[@]}"; do
     [ $((i % shards)) -eq "$shard" ] || continue
     mode="${modes[$i]}"
+    selected "${mode%%|*}" || continue
     shoot "${mode%%|*}" "${mode#*|}" "$appearance"
   done
 done
