@@ -32,13 +32,19 @@ pub(super) fn owes(store: &crate::store::Store, goal: &TeamGoal) -> bool {
     store.team_items(&goal.id).unwrap_or_default().iter().any(|i| i.asks.iter().any(|a| !store.team_ask_done(&i.id, a)))
 }
 
-/// An open ask whose recorded run is gone (a pid that began after the record is a reused one). Not one parked on a card (its
-/// process is gone by design), not one too young to have claimed its run's pid, not one with no pid recorded.
+/// An open ask whose recorded run is gone (a pid that began after the record is a reused one) or that never had one (`gone`: its
+/// --bg run failed before claiming it). Not one parked on a card (its process is gone by design), not one too young to have
+/// claimed its run's pid, not one with no pid recorded (a follow-up queued behind a running turn).
 fn lost(asks: &dyn Asks, rec: &Delegation, policy: &super::sweep::Policy) -> bool {
+    if rec.parked.unwrap_or(false) {
+        return false;
+    }
+    // A --bg run that failed before it claimed a pid has none to look for: the record says it is gone.
+    if rec.gone.unwrap_or(false) {
+        return true;
+    }
     let Some(pid) = rec.pid else { return false };
-    !rec.parked.unwrap_or(false)
-        && now_ms() - rec.started_ms >= policy.lost_after
-        && !asks.alive(pid, rec.pid_ms.unwrap_or(rec.started_ms))
+    now_ms() - rec.started_ms >= policy.lost_after && !asks.alive(pid, rec.pid_ms.unwrap_or(rec.started_ms))
 }
 
 fn first_line(text: &str) -> String {

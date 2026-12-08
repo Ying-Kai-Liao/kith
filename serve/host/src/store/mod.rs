@@ -73,7 +73,7 @@ pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
 #[cfg(test)]
 pub use suspended::Moved;
-pub use team::{Delivery, Snapshot, TeamGoal, TeamItem, Wake};
+pub use team::{Delivery, NOSTART_REASON, Snapshot, TeamGoal, TeamItem, Wake};
 pub use topic_names::agent_title;
 
 use crate::LockExt;

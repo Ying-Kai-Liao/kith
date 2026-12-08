@@ -609,3 +609,52 @@ async fn more_checks_the_room_again_when_it_writes_the_row() {
     assert_eq!(*asks.ended.lock().unwrap(), ["ask2"]);
     let _ = goal;
 }
+
+#[tokio::test]
+async fn a_bg_run_that_failed_before_claiming_a_pid_is_lost_though_it_has_none() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    call(&hub, &asks, &lead, hand("coder", "one")).await;
+    call(&hub, &asks, &lead, hand("designer", "two")).await;
+    call(&hub, &asks, &lead, hand("coder", "three")).await;
+    {
+        let mut rows = asks.rows.lock().unwrap();
+        rows[0].gone = Some(true); // died before claim_pid: no pid, its wrapper wrote a failing .exit
+        rows[2].gone = Some(true);
+        rows[2].parked = Some(true); // (a parked run is never gone; the kernel never says both)
+    }
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(*asks.ended.lock().unwrap(), ["ask1"]);
+    let items = hub.store.team_items(&goal.id).unwrap();
+    let of = |m: &str| items.iter().filter(|i| i.member == m).map(|i| i.id.clone()).collect::<Vec<_>>();
+    assert!(hub.store.team_ask_done(&of("coder")[0], "ask1") || hub.store.team_ask_done(&of("coder")[1], "ask1"));
+    assert!(
+        !hub.store.team_ask_done(&of("designer")[0], "ask2"),
+        "no pid and not gone: a queued follow-up, left alone"
+    );
+}
+
+#[tokio::test]
+async fn a_lead_that_starts_late_clears_the_did_not_start_stuck_but_not_a_churn_one() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    call(&hub, &asks, &lead, hand("coder", "one")).await;
+    asks.settle("ask1", DelegationState::Answered, "done");
+    for _ in 0..8 {
+        round(&hub, &asks, &goal.id).await;
+    }
+    let g = goal_of(&hub, &goal.id);
+    assert_eq!((g.state.as_str(), g.stuck_reason.as_deref()), ("stuck", Some("the lead didn't start")));
+    // The slow start finally begins.
+    let scope = super::scope::lead_turn(&hub.store, "pm", &Lane::in_thread(ROOM, &goal.thread), None);
+    assert!(scope.is_some());
+    let g2 = goal_of(&hub, &goal.id);
+    assert_eq!((g2.state.as_str(), g2.stuck_reason.clone()), ("open", None));
+    assert!(g2.progress_seq > g.progress_seq);
+
+    // Another reason is Kai's to clear.
+    let wake = stuck_wake(&hub, &g2);
+    hub.store.team_goal_stuck(&g2, hub.store.team_snapshot(&g2), Some("opened 30 items in an hour"), &wake, 9).unwrap();
+    super::scope::lead_turn(&hub.store, "pm", &Lane::in_thread(ROOM, &goal.thread), None);
+    assert_eq!(goal_of(&hub, &goal.id).state, "stuck");
+}

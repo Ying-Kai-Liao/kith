@@ -21,7 +21,7 @@ use super::lock::lock;
 use crate::LockExt;
 use crate::chat::group::membership_lock;
 use crate::hub::Hub;
-use crate::store::{Entry, Lane, Snapshot, TeamGoal, TeamItem, Wake, now_ms};
+use crate::store::{Entry, Lane, NOSTART_REASON, Snapshot, TeamGoal, TeamItem, Wake, now_ms};
 use kith_wire::kernel::{Delegation, DelegationState};
 use serde_json::json;
 use std::collections::HashMap;
@@ -42,7 +42,6 @@ pub const QUIET_TEXT: &str = "Nothing is running on this goal. Finish it, hand o
 pub const STUCK_TEXT: &str = "Stuck: the lead stopped without finishing";
 /// Rekicks of one unseen frontier before the goal is stuck as "the lead didn't start".
 const REKICKS: u32 = 2;
-pub const NOSTART_REASON: &str = "the lead didn't start";
 pub const CHURN_REASON: &str = "opened 30 items in an hour";
 
 /// The waits of a pass, in ms. Tests set them to nothing.

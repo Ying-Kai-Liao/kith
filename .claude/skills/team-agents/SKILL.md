@@ -51,57 +51,42 @@ joins eventually leaves. Kai, Stop, join, a member dying, a restart and the lead
 | `NoItemAfterClose`, `ClosedNoWork`, `GoalTransitions` | no item after done or dropped; Stop ends working asks; only legal goal moves (a dropped or paused goal never turns stuck) | `v4-stopkeeps` (ClosedNoWork); `base-literal-goal` (GoalTransitions) |
 | `NothingWhilePerson` | nothing is delivered, handed or kicked while a person is in the room | `v5-checkfirst`: check the room, then post; `base-literal`: the sweep commit does not see a join |
 | `OneWriter` | one lead turn at a time on the lane | none (by construction: one `turnRunning` flag and an actor queue; thread-writers covers the code) |
-| `NoSilentStall` with `StartFails` | a lead whose start fails (usage out, signed out, gone from the room) is rekicked at most twice per unseen frontier, then the goal is stuck ("the lead didn't start") | `v8-nostartbound`: rekick for ever. `NoLostResult` is not asked in this cfg: a lead that never starts never sees a result |
+| `NoSilentStall` with `StartFails` | a lead that cannot start is rekicked twice per unseen frontier, then the goal is stuck | `v8-nostartbound` (`NoLostResult` is not asked there) |
 | `StuckAllSeen` (extra) | a stuck goal has had every wake seen by the lead | `v7-ignorenotice-stuckseen`: a quiet test that ignores unseen notices |
 
-`base` (the design with both fixes) passes all of them in one run of 77,177 distinct states. `v7-ignorekai` and `v7-ignorenotice`
-pass the properties above: the quiet test may ignore Kai's line without harm, and ignoring unseen notices is harmless
-except for `StuckAllSeen`; keep "no unseen team notice" in the quiet test.
+`base` (the design with both fixes) passes all of them. `v7-ignorekai` and `v7-ignorenotice` pass too, except `StuckAllSeen`:
+keep "no unseen team notice" in the quiet test.
 
 ### The two findings the design carries
 
-- **F1 (`CommitRecheck`).** The sweep's compare-and-set on `progress_seq` does not see Stop or a join. A pass that read "quiet"
-  before either still committed after it: a quiet notice and a kick with a person in the room (`base-literal`), or a dropped or
-  paused goal turned stuck (`base-literal-goal`). The code must either re-check `goal = open` at the commit, or run the whole
-  pass under the goal's lock that Stop, join and leave also take (T6.4).
-- **F2 (`RekickKai`).** The rekick covers an unseen team notice but must also cover Kai's unseen line. Otherwise a restart that
-  drops the in-memory kick between Kai's message and the lead's turn leaves the goal open with Kai unanswered for ever
-  (`base-nokaikick`).
+- **F1 (`CommitRecheck`).** The compare-and-set on `progress_seq` does not see Stop or a join: a pass that read "quiet" before
+  either still committed (`base-literal`, `base-literal-goal`). Re-check `goal = open` at the commit, or run the pass under the
+  goal lock that Stop, join and leave also take (T6.4).
+- **F2 (`RekickKai`).** The rekick must cover Kai's unseen line too, or a restart that drops the in-memory kick leaves him
+  unanswered for ever (`base-nokaikick`).
 
 ## Where the code is not the model's words
 
-The sweep (`serve/host/src/team/sweep.rs`) is the model's read, commit and rekick, with these choices:
+`serve/host/src/team/sweep.rs` is the model's read, commit and rekick, with these choices:
 
-- **Seen.** The model's `kaiUnseen` / unseen notice is one number in the row: `lead_seen_seq`, the newest seq of the goal thread when
-  the lead's last turn started (`agent/bot/team.rs`). Anything above it that is a team notice (not the `stuck` one) or a line of
-  Kai's is unseen, and it survives a restart because it is in the store.
-- **The read.** A round reads `(progress_seq, newest thread seq)` before it takes the goal lock; the wake and `stuck` commit under
-  the goal lock, the membership lock and the emit lock, in one transaction that re-checks `open`, both numbers and (before it)
-  that no person is in the room (`CommitRecheck`). A wake's notice id is `(goal, progress_seq, n)`, so a repeat posts nothing.
-- **A join** only pokes the sweep; its pass pauses the goals under the goal lock (goal, then membership, never the reverse), and
-  every write of a goal checks the room under the membership lock itself, as the model's atomic join does.
-- **Seen at the start, not at the prompt.** `lead_seen_seq` is the thread's newest seq when the turn starts; a notice posted between a
-  kick's prompt and that start is marked seen though its text was not in the prompt (the room turn's own prompt reads the thread). The
-  model's `LeadTurnStart` marks every notice seen.
-- **The stuck count.** `rekicks` is in memory (a restart gives two more); the `stuck_reason` that ends it is stored, and only Kai's line
-  clears it (a result or a hand does not reopen it).
-- **Waits.** A goal is quiet only a minute after its last write, and a lead is kicked from here at most every 45 s: the timers the
-  model leaves out ("the sweep may run at any time").
+- **Seen** is one stored number, `lead_seen_seq`: the goal thread's newest seq when a lead turn starts (not what its prompt carried).
+  Above it, a team notice (not `stuck`) or a line of Kai's (no `sender`) is unseen. It survives a restart.
+- **The read** is `(progress_seq, newest thread seq)` before the goal lock; the wake and `stuck` commit under goal, membership and emit
+  locks, re-checking `open`, both numbers and the room (`CommitRecheck`). The wake's notice id is `(goal, progress_seq, n)`.
+- **A join** only pokes the sweep, which pauses the goals under the goal lock; every write re-checks the room itself.
+- **`rekicks`** is in memory; the `stuck_reason` it ends in is stored and only Kai's line clears it.
+- **Timers** the model leaves out: quiet only 60 s after a write, a kick at most every 45 s.
 
 ## Not modeled
 
-- The crash window between `kith ask` and the item row, and the sweep's adopt (T6.6): a hand is one atomic step here. Also `lost` by
-  pid and start time (the model's `alive` is a flag), and a member removed from the room.
+- The crash window between `kith ask` and the item row (adopt, T6.6); `lost` by pid (`alive` is a flag); a member removed.
 - `more`, `drop`, `track` and PR results (pr-merged, pr-red, pr-stalled), `capped`, cards (a "needs you" item) and answered
   cards reopening a stuck goal.
 - The G2 keys beyond (item, kind), G3 recursion, the G4 churn tripwire (30 items an hour) and spend.
-- Run tokens and the membership lock itself. Join, and the delivery and hand checks, are atomic steps, as if they took the same
-  lock as `commit_room_post`.
+- Run tokens and the membership lock: join, delivery and hand checks are atomic steps.
 - Room deletion, revoking a member, and more than one goal per room (a lock across goals).
-- The 2-minute timer: the sweep may run at any time, and fairness says only that it runs eventually.
 - Member runs as anything more than settle or die. Stop kills a working ask at once.
-- Rooms with people beyond pause and resume (P5 needs its own model with join, leave and revoke); invitee-access, run-tokens and
-  revoke-access cover what a person may reach.
+- Rooms with people beyond pause and resume (P5 needs its own model).
 
 ## Update the model
 

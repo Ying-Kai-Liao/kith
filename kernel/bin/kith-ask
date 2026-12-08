@@ -394,7 +394,18 @@ def liveness(mid, reg):
         out['pid_ms'] = ms_of(reg.get('pid_at') or reg.get('at'))
     if box(mid, 'parked').exists():
         out['parked'] = True
+    if not reg.get('pid_claimed') and bg_died(mid):
+        out['gone'] = True
     return out
+
+
+def bg_died(mid):
+    """A --bg run that ended with a failure before it claimed its pid: its wrapper wrote ID.exit (not 0) and the record stayed open.
+    Exit 0 is the run that handed its words to the conversation's running job (`kith ask --to`), whose answer is the other's."""
+    try:
+        return (BG / (mid + '.exit')).read_text().strip() not in ('', '0')
+    except OSError:
+        return False
 
 
 def ms_of(t):

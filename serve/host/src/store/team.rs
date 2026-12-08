@@ -10,6 +10,9 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
+/// Why a goal is stuck when its lead never started a turn for what it was told (the sweep, `team::sweep`).
+pub const NOSTART_REASON: &str = "the lead didn't start";
+
 /// A goal as stored. `thread` is the room thread (its root entry's id) the goal lives in, `topic` that thread's topic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TeamGoal {
@@ -314,13 +317,17 @@ impl Store {
     }
 
     /// The lead's turn started: everything in the goal thread so far is seen (T5). Never moves back.
+    /// A goal stuck as "the lead didn't start" is open again: it started, only late. Any other reason is Kai's to clear.
     pub fn team_lead_seen(&self, goal: &str) -> Result<()> {
         let c = self.db.locked();
         c.execute(
             "UPDATE team_goals SET lead_seen_seq = MAX(lead_seen_seq, COALESCE(
-                (SELECT MAX(seq) FROM entries WHERE entries.bot_id = team_goals.room AND entries.thread_id = team_goals.thread), 0))
+                (SELECT MAX(seq) FROM entries WHERE entries.bot_id = team_goals.room AND entries.thread_id = team_goals.thread), 0)),
+                state = CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN 'open' ELSE state END,
+                progress_seq = progress_seq + CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN 1 ELSE 0 END,
+                stuck_reason = CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN NULL ELSE stuck_reason END
              WHERE id = ?1",
-            [goal],
+            params![goal, NOSTART_REASON],
         )?;
         Ok(())
     }
