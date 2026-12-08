@@ -477,3 +477,18 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     assert_eq!(rung_for(&held), Vec::<(String, bool)>::new());
     r.hub.phone_left(Some("sam"));
 }
+
+/// The follow-up gate holds only what it names: a call with no run token is not held, and the 10 minute gap still applies.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_follow_up_gate_leaves_the_call_limits_alone() {
+    let r = Rig::new().await;
+    let bot = r.owner_bot("house");
+    assert!(held(&r.hub, None).is_none());
+    assert!(held(&r.hub, Some("no-such-token")).is_none());
+    let first = ring_for(&r, &bot, "first");
+    assert_eq!(first["status"], "ringing");
+    // Answered, so the person is free: what stops the next ring is the gap, not a call in progress.
+    rpc(&r, &Caller::Local, "callDecline", json!({"id": first["id"]})).await.unwrap();
+    assert_eq!(ring_for(&r, &bot, "second")["status"], "rate-limited");
+}
