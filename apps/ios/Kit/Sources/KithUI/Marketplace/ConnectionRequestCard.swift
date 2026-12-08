@@ -180,19 +180,15 @@ struct OnePasswordView: View {
                 EmptyView()
             }
             CardForm {
-                CardSection("Storage") {
-                    Text(status?.provider ?? "System credential store")
-                    Text("Encrypted on the connected computer.")
-                        .foregroundStyle(Palette.secondary)
-                }
                 CardSection("1Password", footer: "Use a service account with read access only to a dedicated shared vault. The 1Password CLI must be installed on the computer.") {
                     Text(status?.onePasswordConnected == true ? "Connected" : "Connect a shared vault")
-                    CredentialFieldRow("Service account token") {
-                        SecureField("Paste your token", text: $token).plainTextInput()
-                    }
-                    Button("Connect") { save(token) }.buttonStyle(PrimaryButtonStyle()).disabled(busy || token.isEmpty)
                     if status?.onePasswordConnected == true {
                         Button("Disconnect") { save("") }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                    } else {
+                        CredentialFieldRow("Service account token") {
+                            SecureField("Paste your token", text: $token).plainTextInput()
+                        }
+                        Button("Connect") { save(token) }.buttonStyle(PrimaryButtonStyle()).disabled(busy || token.isEmpty)
                     }
                     Text("Use op://vault/item/field in a connector's credential field. Kith retrieves the value when the connector runs.")
                         .font(.footnote).foregroundStyle(Palette.secondary)
@@ -205,7 +201,11 @@ struct OnePasswordView: View {
         .textFieldStyle(.plain)
         .task {
             #if DEBUG
-            if DemoScreens.active { return }
+            if DemoScreens.active {
+                // The shot opens from a "Connected" row, so the page shows the connected state too.
+                status = try? JSONDecoder().decode(CredentialStatus.self, from: Data(#"{"provider":"1password","onePasswordConnected":true}"#.utf8))
+                return
+            }
             #endif
             do { status = try await model.client?.credentialStatus() }
             catch { self.error = error.localizedDescription }

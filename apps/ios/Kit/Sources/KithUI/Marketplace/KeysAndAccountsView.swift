@@ -9,6 +9,7 @@ public enum KeysRoute: Hashable {
     /// An installed connector's keys.
     case connector(String)
     case onePassword
+    case keychain
 }
 
 /// You › Keys and accounts (v52): the keys the agents use, one row per service or connector with who holds it,
@@ -30,11 +31,14 @@ public struct KeysAndAccountsView: View {
     @Environment(\.openURL) private var openURL
     /// Opened on one connector from Installed: Back closes the sheet instead of showing the whole page.
     private let standalone: Bool
+    /// Demo shots only: open scrolled to Password managers, which sits below the fold.
+    private let scrollToManagers: Bool
 
-    public init(keys: KeysStore, hostName: String, route: KeysRoute? = nil, standalone: Bool = false) {
+    public init(keys: KeysStore, hostName: String, route: KeysRoute? = nil, standalone: Bool = false, scrollToManagers: Bool = false) {
         self.keys = keys
         self.hostName = hostName
         self.standalone = standalone
+        self.scrollToManagers = scrollToManagers
         _route = State(initialValue: route)
     }
 
@@ -98,6 +102,17 @@ public struct KeysAndAccountsView: View {
     // MARK: the page
 
     private var page: some View {
+        ScrollViewReader { proxy in
+            pageBody
+                .task(id: keys.loaded) {
+                    guard scrollToManagers, keys.loaded else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    proxy.scrollTo("password-managers", anchor: .top)
+                }
+        }
+    }
+
+    private var pageBody: some View {
         VStack(spacing: 0) {
             PageScroll {
                 // Same header as Extensions: title, the Mac's name, the close button alone top-right.
@@ -162,11 +177,16 @@ public struct KeysAndAccountsView: View {
                     // Browser profiles (B5, B6) wait for a host read that lists them.
                     PageSection("Password managers") {
                         PageGrid {
+                            PageRow(title: "Keychain", subtitle: keychainLine, trailing: .chevron, open: { go(.keychain) }) {
+                                TileIcon(systemName: "key")
+                            }
                             PageRow(title: "1Password", subtitle: onePasswordLine, trailing: .chevron, open: { go(.onePassword) }) {
                                 TileIcon(systemName: "lock.shield")
                             }
                         }
+                        PageEmptyLine("Every key is kept in one of these. Agents use keys without ever seeing the values.")
                     }
+                    .id("password-managers")
                 }
             }
             .refreshable { await keys.load() }
@@ -188,10 +208,17 @@ public struct KeysAndAccountsView: View {
         return n == 0 ? "No apps connected" : "\(n) \(n == 1 ? "app" : "apps") connected"
     }
 
+    /// No count while the keys could not be read: "No keys yet" would be wrong.
+    private var keychainLine: String {
+        if keys.error != nil && keys.keys.isEmpty { return "On \(hostName)" }
+        let n = keys.keychainEntries.count
+        return "On \(hostName) · " + (n == 0 ? "No keys yet" : "\(n) \(n == 1 ? "key" : "keys")")
+    }
+
     private var onePasswordLine: String {
         guard keys.onePassword == true else { return "Not connected" }
         let n = keys.connectorRows.reduce(0) { $0 + $1.keyList.filter(\.op).count }
-        return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key comes" : "keys come") from it"
+        return n == 0 ? "Connected" : "Connected · \(n) \(n == 1 ? "key" : "keys")"
     }
 
     /// A letter tile: "C" on coral for Claude, "X" on ink for ChatGPT.
@@ -297,6 +324,7 @@ public struct KeysAndAccountsView: View {
         switch route {
         case .service(let service): serviceDetail(service)
         case .connector(let id): connectorDetail(id)
+        case .keychain: KeychainDetail(keys: keys, hostName: hostName, go: go, back: { leave() })
         case .onePassword: OnePasswordView(back: { go(nil) }) { keys.onePassword = $0 }
         }
     }
