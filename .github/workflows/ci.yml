@@ -991,7 +991,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.guest_accounts_full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40  # design-ren2 and the two ownonly rows take 9-12 minutes each, side by side
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
