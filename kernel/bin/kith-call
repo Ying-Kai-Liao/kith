@@ -7,11 +7,11 @@
 #                                     missed call leaves it in the chat beside the reason, so it is not lost
 #
 # Prints one status word and exits with its code:
-#   ringing 0   accepted 0 (only with --wait)   declined 3   missed 4   busy 5   rate-limited 6 (+ when to retry)
+#   ringing 0   accepted 0 (only with --wait)   declined 3   missed 4   busy 5
 #   quiet 8 (a follow-up the agent set itself doesn't ring: post to the Feed instead)
 #   not-allowed 7 (this agent has no Kith chat with the person it runs for)   host unreachable 1   usage 2
-# One call per chat per 10 minutes and 6 a day, whichever agent in a `kith ask` chain rings: the call screen says
-# "coder (for architect)" (KITH_AGENT is sent as `from`, a label the host never counts or trusts). An app that isn't open is pushed to (a VoIP push, or a time-sensitive alert when the
+# Whichever agent in a `kith ask` chain rings, the call screen says
+# "coder (for architect)" (KITH_AGENT is sent as `from`, a label the host never trusts). An app that isn't open is pushed to (a VoIP push, or a time-sensitive alert when the
 # phone has no PushKit ticket), and a
 # declined or missed call leaves "<agent> tried to call: <reason>" in the chat. The host puts KITH_CALL_CHAT and
 # KITH_CALL_KEY in the environment of runs it starts (app chats, its routines, Telegram/Discord/Slack), and kith-sched
@@ -34,7 +34,7 @@ import json, os, sys
 from pathlib import Path
 
 here, wait, reason, result = Path(sys.argv[1]), sys.argv[2] == 'true', sys.argv[3], sys.argv[4]
-CODES = {'ringing': 0, 'accepted': 0, 'declined': 3, 'missed': 4, 'busy': 5, 'rate-limited': 6, 'not-allowed': 7, 'quiet': 8}
+CODES = {'ringing': 0, 'accepted': 0, 'declined': 3, 'missed': 4, 'busy': 5, 'not-allowed': 7, 'quiet': 8}
 
 sys.path.insert(0, str(here / '..' / 'lib'))
 import kith_hostlocal  # the host's local endpoint, never loopback TCP
@@ -63,6 +63,6 @@ except ValueError as e:
     sys.exit(1)
 
 status = out.get('status', '')
-print(status + (f" (try again in {out['retryAfterSeconds']} s)" if status == 'rate-limited' and 'retryAfterSeconds' in out else ''))
+print(status)
 sys.exit(CODES.get(status, 1))
 PY

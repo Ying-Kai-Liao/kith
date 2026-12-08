@@ -299,45 +299,6 @@ textarea.field-box {
   }
 }
 
-/* Create template (BotTemplateView). */
-.bot-template {
-  width: 560px;
-  height: 540px;
-  background: var(--background);
-}
-.bot-template-body {
-  flex: 1;
-  min-height: 0;
-  padding: 0 24px 24px;
-}
-.bot-template-code {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  background: var(--surface);
-  border-radius: var(--radius-m);
-}
-.bot-template-code pre {
-  margin: 0;
-  padding: 16px;
-  font-family: var(--mono);
-  font-size: var(--text-callout);
-  font-weight: 400;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.bot-template-copy {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 14px;
-  border-radius: 9px;
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  font-size: var(--text-body);
-  font-weight: 600;
-}
-
 /* Group editor (Grok Bot's group details): identity on top, then a plain member list. */
 .group-scroll {
   flex: 1;

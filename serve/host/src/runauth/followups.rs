@@ -108,6 +108,7 @@ pub async fn answer(hub: &Arc<Hub>, identity: &RunIdentity, call: Call) -> Value
             session: &identity.session,
             interactive: identity.interactive,
             schedule: identity.schedule.as_deref(),
+            owner_channel: identity.owner_channel,
             owner: identity.scope == TokenScope::OwnerAsk,
             room: identity.room.is_some(),
         };
