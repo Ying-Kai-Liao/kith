@@ -124,13 +124,10 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
             let grants = market::removal::AuthCli;
-            // The guests' accounts sit under this key's project: closed first, so the key that holds them deletes them.
-            market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, None).await;
-            if let Err(error) = market::own_accounts::settle_all(&hub.store, &market::own_accounts::RealCore).await {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "guest accounts are still owed a delete under the old key"
-                );
+            // Another key (or none) is another Composio project: what the guests made under this one is closed or owed first,
+            // and this key kept for it. The same key again changes nothing.
+            if market::composio::guest::key_changes(&hub.store, key) {
+                market::own_accounts::retire_key(&hub.store, &market::own_accounts::RealCore).await;
             }
             if key.trim().is_empty() {
                 // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.

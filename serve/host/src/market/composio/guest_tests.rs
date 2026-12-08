@@ -13,18 +13,22 @@ use crate::market::own_accounts::{self, Finish, OwnCore};
 use std::sync::Mutex;
 
 const CONNECTOR: &str = "composio-googledrive";
+const READ_ONLY_A: &str = "https://www.googleapis.com/auth/drive.readonly";
+const READ_ONLY_B: &str = "https://www.googleapis.com/auth/userinfo.email";
 
 fn guest_held(inc: &str) -> Held {
     Held { profile: Some(format!("{CONNECTOR}/g-1")), inc: Some(inc.to_owned()), guest: true, person: "ben-now".into() }
 }
 
 /// The tables a guest call reads (`secrets_view`) pinned for the test, let go on drop.
-struct PinnedView;
+/// Held with the rig lock, which the router tests hold for their whole run, so none of them lets the pin go meanwhile.
+struct PinnedView(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
 
 impl PinnedView {
-    fn new(view: Value) -> Self {
+    async fn new(view: Value) -> Self {
+        let held = crate::remote::account::ONE_AT_A_TIME.lock().await;
         *crate::api::authority::TEST_VIEW.lock().unwrap() = Some(Ok(view));
-        Self
+        Self(held)
     }
 }
 
@@ -40,6 +44,7 @@ fn slot() -> Slot {
         toolkit: "googledrive".into(),
         user_id: "kith-guest-ben".into(),
         account_id: "ca_ben".into(),
+        key_fp: guest::key_fp(KEY),
     }
 }
 
@@ -52,6 +57,7 @@ fn pending(first: &str) -> Pending {
         user_id: "kith-guest-ben".into(),
         account_id: "ca_ben".into(),
         started_at: crate::store::now_ms(),
+        key_fp: guest::key_fp(KEY),
     }
 }
 
@@ -61,9 +67,10 @@ fn drive_fake(status: &'static str) -> impl Fn(&str, &str, &Value) -> (u16, Valu
             (200, json!({"slug": "GOOGLEDRIVE_FIND", "toolkit": {"slug": "googledrive"}}))
         }
         ("POST", "/tools/execute/GOOGLEDRIVE_FIND") => (200, json!({"successful": true, "data": {"n": 1}})),
-        ("GET", "/connected_accounts/ca_ben") => {
-            (200, json!({"id": "ca_ben", "status": status, "data": {"email": "ben@example.test"}}))
-        }
+        ("GET", "/connected_accounts/ca_ben") => (
+            200,
+            json!({"id": "ca_ben", "status": status, "data": {"email": "ben@example.test"}, "requested_scopes": [READ_ONLY_A, READ_ONLY_B]}),
+        ),
         ("DELETE", "/connected_accounts/ca_ben") => (200, json!({})),
         _ => (404, json!({})),
     }
@@ -72,7 +79,7 @@ fn drive_fake(status: &'static str) -> impl Fn(&str, &str, &Value) -> (u16, Valu
 #[tokio::test]
 async fn a_guest_call_runs_as_their_own_user_and_account_and_an_owner_call_is_unchanged() {
     let fake = Fake::start(drive_fake("ACTIVE")).await;
-    let _view = PinnedView::new(view());
+    let _view = PinnedView::new(view()).await;
     let store = store_with(vec![], crate::store::now_ms());
     let owners = Connection {
         id: "ca_kai".into(),
@@ -108,7 +115,7 @@ async fn a_guest_call_runs_as_their_own_user_and_account_and_an_owner_call_is_un
 #[tokio::test]
 async fn a_guest_without_a_sign_in_of_their_own_never_falls_back_to_the_computers_account() {
     let fake = Fake::start(drive_fake("ACTIVE")).await;
-    let _view = PinnedView::new(view());
+    let _view = PinnedView::new(view()).await;
     let owners = Connection {
         id: "ca_kai".into(),
         toolkit: "googledrive".into(),
@@ -419,36 +426,6 @@ async fn use_reads_the_revision_under_the_current_id_and_retries_once_after_a_st
 }
 
 #[tokio::test]
-async fn a_guest_config_that_is_not_exactly_read_only_is_never_used() {
-    for held in [
-        "https://www.googleapis.com/auth/drive",
-        "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/gmail.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
-        "",
-    ] {
-        let fake = Fake::start(config_fake_with(false, held)).await;
-        let store = store_with(vec![], crate::store::now_ms());
-        let e = guest::start(&store, "ben", CONNECTOR).await.unwrap_err().to_string();
-        assert!(e.contains("not read only"), "{held}: {e}");
-        assert_eq!(fake.count("POST", "/connected_accounts/link"), 0);
-    }
-    // and one found by name is read back too, not trusted
-    let _fake = Fake::start(move |m, p, _| match (m, p) {
-        ("GET", "/auth_configs") => (
-            200,
-            json!({"items": [{"id": "ac_guest", "name": "Kith guests read only googledrive", "status": "ENABLED"}]}),
-        ),
-        ("GET", "/auth_configs/ac_guest") => {
-            (200, json!({"credentials": {"scopes": "https://www.googleapis.com/auth/drive"}}))
-        }
-        _ => (404, json!({})),
-    })
-    .await;
-    let store = store_with(vec![], crate::store::now_ms());
-    assert!(guest::start(&store, "ben", CONNECTOR).await.is_err());
-}
-
-#[tokio::test]
 async fn a_sign_in_is_rate_limited_per_person_an_hour() {
     let _fake = Fake::start(config_fake(false)).await;
     let store = store_with(vec![], crate::store::now_ms());
@@ -533,7 +510,7 @@ async fn the_pass_over_every_guest_finishes_what_a_removed_person_left_with_no_o
     // a closing mark the core set on removal, and an owed delete
     let (profile, inc) = with_account(&core, &store);
     core.view.lock().unwrap()["closing_profiles"][profile.as_str()] = json!(inc);
-    guest::owe_delete(&store, "ca_other").unwrap();
+    guest::owe_delete(&store, "ca_other", "").unwrap();
     own_accounts::settle_all(&store, &core).await.unwrap();
     assert_eq!(core.methods(), ["people.secretDrop"]);
     assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
@@ -560,13 +537,224 @@ async fn a_slot_made_by_another_person_is_refused_through_a_rename_it_is_not() {
     let args = json!({"slug": "GOOGLEDRIVE_FIND", "arguments": {}});
     guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
     {
-        let _view = PinnedView::new(view());
+        let _view = PinnedView::new(view()).await;
         call(&store, CONNECTOR, "execute", &args, &guest_held("0123456789abcdef")).await.expect("ben is ben-now");
     }
     let mut other = view();
     other["people"]["pat"] = json!({});
-    let _view = PinnedView::new(other);
+    let _view = PinnedView::new(other).await;
     let held = Held { person: "pat".into(), ..guest_held("0123456789abcdef") };
     let e = call(&store, CONNECTOR, "execute", &args, &held).await.unwrap_err().to_string();
     assert!(e.contains("not made by this person"), "{e}");
+}
+
+#[test]
+fn a_connected_account_is_read_only_only_when_it_says_so() {
+    let with = |scopes: Value| json!({"requested_scopes": scopes});
+    assert!(guest::scopes_within(&with(json!([READ_ONLY_A, READ_ONLY_B, "openid"]))));
+    assert!(guest::scopes_within(&with(json!(format!("{READ_ONLY_A},{READ_ONLY_B}")))));
+    for bad in [
+        with(json!(["https://www.googleapis.com/auth/drive"])),
+        with(json!([READ_ONLY_A, "https://www.googleapis.com/auth/drive.file"])),
+        with(json!([])),
+        json!({}),
+    ] {
+        assert!(!guest::scopes_within(&bad), "{bad}");
+    }
+}
+
+#[test]
+fn only_clearly_read_only_drive_tools_run_for_a_guest() {
+    for ok in [
+        "GOOGLEDRIVE_FIND_FILE",
+        "GOOGLEDRIVE_LIST_FILES",
+        "GOOGLEDRIVE_GET_FILE_METADATA",
+        "GOOGLEDRIVE_DOWNLOAD_FILE",
+    ] {
+        assert!(guest::read_only_tool(ok), "{ok}");
+    }
+    for bad in [
+        "GOOGLEDRIVE_CREATE_FILE",
+        "GOOGLEDRIVE_DELETE_FILE",
+        "GOOGLEDRIVE_EDIT_FILE",
+        "GOOGLEDRIVE_GET_AND_UPDATE_FILE",
+        "GOOGLEDRIVE_SHARE_FILE",
+        "GOOGLEDRIVE_MYSTERY",
+        "GMAIL_FIND_EMAIL",
+        "",
+    ] {
+        assert!(!guest::read_only_tool(bad), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_guest_write_tool_is_refused_before_composio_is_asked() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let _view = PinnedView::new(view()).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    let args = json!({"slug": "GOOGLEDRIVE_DELETE_FILE", "arguments": {}});
+    let e = call(&store, CONNECTOR, "execute", &args, &guest_held("0123456789abcdef")).await.unwrap_err().to_string();
+    assert!(e.contains("read only"), "{e}");
+    assert_eq!(fake.count("POST", "/tools/execute/GOOGLEDRIVE_DELETE_FILE"), 0);
+}
+
+#[tokio::test]
+async fn an_active_account_that_asked_for_more_than_read_only_lands_nowhere_and_is_owed() {
+    for scopes in [json!(["https://www.googleapis.com/auth/drive"]), Value::Null] {
+        let fake = Fake::start(move |m, p, _| match (m, p) {
+            ("GET", "/connected_accounts/ca_ben") => {
+                (200, json!({"status": "ACTIVE", "requested_scopes": scopes.clone()}))
+            }
+            ("DELETE", "/connected_accounts/ca_ben") => (200, json!({})),
+            _ => (404, json!({})),
+        })
+        .await;
+        let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+        set_pending(&store, &p);
+        assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+        assert_eq!(core.methods(), Vec::<String>::new(), "no profile was made");
+        assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+        assert_eq!(guest::owed(&store), Vec::<String>::new(), "deleted, so the debt is paid");
+    }
+}
+
+#[tokio::test]
+async fn a_finish_that_meets_a_replaced_sign_in_never_drops_the_new_row() {
+    // The pass read A; the guest started again (B now holds the row, A is owed); Composio no longer has A.
+    let _fake = Fake::start(|_, _, _| (404, json!({}))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let a = pending("ben");
+    let b = Pending { profile: format!("{CONNECTOR}/g-2"), account_id: "ca_b".into(), ..a.clone() };
+    set_pending(&store, &b);
+    assert_eq!(own_accounts::finish(&store, &core, &a).await.unwrap(), Finish::Failed);
+    assert_eq!(guest::pendings_of(&store, "ben"), vec![b.clone()], "B is still tracked");
+}
+
+#[tokio::test]
+async fn an_abandoned_sign_in_that_a_newer_one_replaced_leaves_the_new_row_and_owes_its_own_account() {
+    let fake = Fake::start(|m, p, _| match (m, p) {
+        ("GET", "/connected_accounts/ca_ben") => (200, json!({"status": "INITIATED"})),
+        ("DELETE", "/connected_accounts/ca_ben") => (200, json!({})),
+        _ => (404, json!({})),
+    })
+    .await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let old = Pending { started_at: 0, ..pending("ben") };
+    let b = Pending { profile: format!("{CONNECTOR}/g-2"), account_id: "ca_b".into(), ..old.clone() };
+    set_pending(&store, &b);
+    assert_eq!(own_accounts::finish(&store, &core, &old).await.unwrap(), Finish::Failed);
+    assert_eq!(guest::pendings_of(&store, "ben"), vec![b], "B is still tracked");
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+}
+
+#[tokio::test]
+async fn two_starts_at_once_lose_no_account() {
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ids = n.clone();
+    let fake = Fake::start(move |m, p, b| match (m, p) {
+        ("POST", "/connected_accounts/link") => {
+            let i = ids.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (200, json!({"redirect_url": "https://sign-in.example.test/x", "connected_account_id": format!("ca_{i}")}))
+        }
+        ("DELETE", _) => (500, json!({})),
+        _ => config_fake(false)(m, p, b),
+    })
+    .await;
+    let store = store_with(vec![], crate::store::now_ms());
+    let (a, b) = tokio::join!(guest::start(&store, "ben", CONNECTOR), guest::start(&store, "ben", CONNECTOR));
+    let (a, b) = (a.unwrap().0, b.unwrap().0);
+    let held = guest::pendings_of(&store, "ben");
+    assert_eq!(held.len(), 1);
+    let (kept, lost) = if held[0].account_id == a.account_id { (a, b) } else { (b, a) };
+    assert_eq!(held[0], kept);
+    assert_eq!(guest::owed(&store), [lost.account_id], "the account that lost the row is owed, not forgotten");
+    drop(fake);
+}
+
+#[tokio::test]
+async fn a_key_change_pays_old_debts_with_the_old_key_and_a_404_under_the_new_key_clears_nothing() {
+    let works = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let w = works.clone();
+    let fake = Fake::start(move |m, p, b| match (m, p) {
+        ("DELETE", _) if !w.load(std::sync::atomic::Ordering::SeqCst) => (500, json!({})),
+        ("DELETE", "/connected_accounts/ca_ben" | "/connected_accounts/ca_open") => (200, json!({})),
+        ("DELETE", _) => (404, json!({})),
+        _ => drive_fake("ACTIVE")(m, p, b),
+    })
+    .await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, inc) = with_account(&core, &store);
+    let open = Pending { account_id: "ca_open".into(), ..pending("pat") };
+    set_pending(&store, &open);
+    assert!(guest::key_changes(&store, "ak_NEW"));
+    assert!(!guest::key_changes(&store, KEY), "the same key again changes nothing");
+    assert!(!guest::key_changes(&store, &format!("  {KEY} ")));
+
+    // the owner swaps the key: closing and owing first, with every delete failing, then the key is replaced
+    own_accounts::retire_key(&store, &core).await;
+    assert_eq!(guest::pendings_of(&store, "pat"), Vec::<Pending>::new(), "the open sign-in is owed too");
+    let mut owed = guest::owed(&store);
+    owed.sort();
+    assert_eq!(owed, ["ca_open"], "the closing profile's slot still holds its account");
+    let mut c = config(&store).unwrap();
+    c.key = "ak_NEW".into();
+    save(&store, &c).unwrap();
+
+    works.store(true, std::sync::atomic::Ordering::SeqCst);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
+    for path in ["/connected_accounts/ca_ben", "/connected_accounts/ca_open"] {
+        let keys = fake.keys_of("DELETE", path);
+        assert!(keys.last().is_some_and(|k| k == KEY), "{path} was paid with the key it was made under: {keys:?}");
+    }
+    // the retired key goes once nothing is owed under it
+    assert!(guest::key_for_test(&store, &guest::key_fp(KEY)).is_err());
+}
+
+#[tokio::test]
+async fn a_debt_whose_key_is_gone_stays_owed_and_is_never_paid_with_another_key() {
+    let fake = Fake::start(|_, _, _| (404, json!({}))).await;
+    let store = guest_store();
+    guest::owe_delete(&store, "ca_ben", "feedfacefeedface").unwrap();
+    assert!(guest::settle_owed(&store).await.is_err());
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0, "no request was made with the wrong key");
+}
+
+#[tokio::test]
+async fn a_sign_in_made_under_another_key_is_owed_not_landed() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let p = Pending { key_fp: "feedfacefeedface".into(), ..pending("ben") };
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert_eq!(core.methods(), Vec::<String>::new());
+    assert_eq!(guest::owed(&store), ["ca_ben"], "its key is not here, so the delete waits for it");
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0);
+}
+
+#[tokio::test]
+async fn removing_an_app_owes_its_open_sign_ins_and_leaves_other_apps_alone() {
+    let _fake = Fake::start(|_, _, _| (500, json!({}))).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let p = pending("ben");
+    set_pending(&store, &p);
+    own_accounts::close_guests(&store, &core, Some("composio-gmail")).await;
+    assert_eq!(guest::pendings_of(&store, "ben").len(), 1);
+    own_accounts::close_guests(&store, &core, Some(CONNECTOR)).await;
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+}
+
+#[tokio::test]
+async fn passes_do_not_overlap() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    guest::owe_delete(&store, "ca_ben", &guest::key_fp(KEY)).unwrap();
+    let (a, b) = tokio::join!(own_accounts::settle_all(&store, &core), own_accounts::settle_all(&store, &core));
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1, "the second pass left it to the first");
 }

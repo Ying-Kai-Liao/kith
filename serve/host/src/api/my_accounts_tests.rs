@@ -194,6 +194,7 @@ async fn a_disconnect_drops_an_unfinished_sign_in_and_owes_its_account_a_delete(
         user_id: "kith-guest-sam".into(),
         account_id: "ca_sam".into(),
         started_at: crate::store::now_ms(),
+        key_fp: String::new(),
     };
     p.0.hub.store.kv_set(&guest::pending_key("sam", CONNECTOR), &serde_json::to_string(&open).unwrap()).unwrap();
     let said = p.as_sam("myAccountDisconnect", json!({"connector": CONNECTOR})).await.unwrap();

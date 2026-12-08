@@ -75,11 +75,26 @@ pub enum Finish {
     Failed,
 }
 
+/// Ends a sign-in that will not become an account: its account at Composio is owed a delete (with the key it was made
+/// under) before the row goes, and the row goes only if it is still this one. Whoever replaced it owes its own.
+async fn abandon(store: &Store, p: &Pending, why: &str) -> Result<Finish> {
+    guest::owe_delete(store, &p.account_id, &p.key_fp)?;
+    guest::drop_pending(store, p)?;
+    if let Err(e) = guest::pay_owed(store, &p.account_id).await {
+        tracing::warn!(error = format!("{e:#}"), why, "couldn't delete a guest sign-in yet; it is owed");
+    }
+    Ok(Finish::Failed)
+}
+
 /// Looks at one pending sign-in and finishes it when Composio says it is active.
 pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<Finish> {
-    let seen = guest::seen(store, &p.account_id).await?;
+    // Made under a key that is not the one in use (changed since): owed, never landed.
+    if !p.key_fp.is_empty() && guest::current_fp(store).as_deref() != Some(p.key_fp.as_str()) {
+        return abandon(store, p, "the key changed").await;
+    }
     let open = |status: &str| matches!(status, "initiated" | "initializing" | "");
-    let Some(seen) = seen else {
+    let Some(seen) = guest::seen(store, &p.account_id, &p.key_fp).await? else {
+        // Gone at Composio. The row goes only if it is still this one (a newer sign-in may hold it now).
         guest::drop_pending(store, p)?;
         return Ok(Finish::Failed);
     };
@@ -87,13 +102,11 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
         if open(&seen.status) && crate::store::now_ms() - p.started_at < OPEN_FOR_MS {
             return Ok(Finish::Open);
         }
-        // Abandoned, expired or failed: the delete is owed before the row goes, so a failed one is paid by the sweep.
-        guest::owe_delete(store, &p.account_id)?;
-        guest::drop_pending(store, p)?;
-        if let Err(e) = guest::pay_owed(store, &p.account_id).await {
-            tracing::warn!(error = format!("{e:#}"), "couldn't delete an abandoned guest sign-in yet; it is owed");
-        }
-        return Ok(Finish::Failed);
+        return abandon(store, p, "abandoned").await;
+    }
+    // Active, but not asking only for read-only scopes (or Composio says nothing of them): never landed.
+    if !seen.read_only {
+        return abandon(store, p, "not read only").await;
     }
     let landed = {
         // Under the lock removal takes: the read of the pending row and the core's write are one step against it.
@@ -107,6 +120,7 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             toolkit: guest::toolkit_of(&p.connector)?,
             user_id: p.user_id.clone(),
             account_id: p.account_id.clone(),
+            key_fp: p.key_fp.clone(),
         };
         guest::write_slot(store, &p.profile, &p.inc, &slot)?;
         let made = core
@@ -123,7 +137,7 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             // Refused (removed, cut off, another start): the finish lands nowhere.
             Err(e) if refused(&e) => {
                 // Owed before anything is forgotten: the account is live at Composio until it is deleted.
-                guest::owe_delete(store, &p.account_id)?;
+                guest::owe_delete(store, &p.account_id, &p.key_fp)?;
                 guest::drop_pending(store, p)?;
                 guest::remove_slot(store, &p.profile, &p.inc)?;
                 false
@@ -167,7 +181,7 @@ async fn close(store: &Store, core: &impl OwnCore, profile: &str) -> Result<()> 
         return Ok(());
     };
     if let Some(slot) = guest::read_slot(store, profile, &inc)? {
-        guest::delete_account_of(store, &slot.account_id).await?;
+        guest::delete_account_fp(store, &slot.account_id, &slot.key_fp).await?;
         guest::remove_slot(store, profile, &inc)?;
     }
     match core.write("people.secretDrop", json!({"profile": profile, "inc": inc})).await {
@@ -233,13 +247,17 @@ pub async fn use_account(core: &impl OwnCore, first: &str, agent: &str, connecto
     Err(last.unwrap_or_else(|| anyhow!("the account changed while this ran; try again")))
 }
 
-/// One pass over every guest, whether or not any of them calls in (a removed person can't): owed deletes at Composio, every
-/// closing profile, every open sign-in. Level-triggered like `removal::settle_owed`; the first failure is the error and the
-/// marks stay for the next pass. Needs Composio set up (without it nothing can be deleted) and an open vault.
+/// One pass runs at a time: a second asks (the status poll, the loop) find one underway and leave it to finish.
+static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One pass over every guest, whether or not any of them calls in (a removed person can't): owed deletes, every closing
+/// profile, every open sign-in. Level-triggered like `removal::settle_owed`; the first failure is the error and the marks
+/// stay for the next pass. Each debt is paid with the key it was made under, so this needs no key in use for the old ones.
 pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
-    if !store.vault.is_open() || !guest::configured(store) {
+    if !store.vault.is_open() {
         return Ok(());
     }
+    let Ok(_one) = PASS.try_lock() else { return Ok(()) };
     let mut first = None;
     let mut note = |r: Result<()>| {
         if let Err(e) = r {
@@ -250,6 +268,17 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
     note(settle_closing(store, core).await);
     for p in guest::all_pendings(store) {
         note(finish(store, core, &p).await.map(drop));
+    }
+    if first.is_none() {
+        // Keys kept only for what was owed under them go once it is paid.
+        let view = core.view().await?;
+        let slots: Vec<Slot> = view["closing_profiles"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(profile, inc)| guest::read_slot(store, profile, inc.as_str()?).ok().flatten())
+            .collect();
+        guest::prune_retired(store, &slots)?;
     }
     first.map_or(Ok(()), Err)
 }
@@ -267,10 +296,26 @@ pub async fn sweep_loop(hub: std::sync::Arc<crate::hub::Hub>) {
     }
 }
 
-/// Closes the guests' profiles of `connector` (all of them with `None`) before the app or the key they sit under goes: each
-/// is marked closing in the core (nothing is granted on it any more), and the sweep deletes its account with the key that
-/// still holds it. A profile that can't be closed now stays for the sweep; this never blocks the owner.
+/// Owes the account of every open sign-in (of `connector`, or all) and drops the rows, under the lock a finish takes.
+pub async fn owe_pendings(store: &Store, connector: Option<&str>) {
+    let _w = AUTH_WRITES.lock().await;
+    for p in guest::all_pendings(store) {
+        if connector.is_some_and(|c| c != p.connector) {
+            continue;
+        }
+        let owed = guest::owe_delete(store, &p.account_id, &p.key_fp);
+        match owed.and_then(|()| guest::drop_pending(store, &p)) {
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = format!("{e:#}"), "couldn't owe an open guest sign-in"),
+        }
+    }
+}
+
+/// Closes the guests' profiles of `connector` (all of them with `None`) and owes their open sign-ins, before the app or the
+/// key they sit under goes: each profile is marked closing in the core (nothing is granted on it any more) and its account
+/// is deleted now or by the sweep. Never blocks the owner; what can't be done now stays a mark or a debt.
 pub async fn close_guests(store: &Store, core: &impl OwnCore, connector: Option<&str>) {
+    owe_pendings(store, connector).await;
     let Ok(view) = core.view().await else { return };
     let mine: Vec<(String, String)> = view["profiles"]
         .as_object()
@@ -287,5 +332,17 @@ pub async fn close_guests(store: &Store, core: &impl OwnCore, connector: Option<
         if let Err(e) = disconnect(store, core, &person, &profile).await {
             tracing::warn!(error = format!("{e:#}"), "couldn't close a guest's account first; the sweep will");
         }
+    }
+}
+
+/// The owner is about to change or forget the Composio key: everything made under it is closed or owed first, paid now if
+/// it can be, and the key is kept (by its fingerprint) while anything is still owed under it.
+pub async fn retire_key(store: &Store, core: &impl OwnCore) {
+    close_guests(store, core, None).await;
+    if let Err(e) = settle_all(store, core).await {
+        tracing::warn!(error = format!("{e:#}"), "guest accounts are still owed a delete under the old key");
+    }
+    if let Err(e) = guest::stash_current_key(store) {
+        tracing::warn!(error = format!("{e:#}"), "couldn't keep the old Composio key for what is owed under it");
     }
 }

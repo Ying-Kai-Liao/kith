@@ -179,12 +179,11 @@ impl Store {
             st.query_map([&pending], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for raw in rows {
-            if let Some(account) = serde_json::from_str::<serde_json::Value>(&raw)
-                .ok()
-                .and_then(|v| v["accountId"].as_str().map(str::to_owned))
-            {
+            let Some(v) = serde_json::from_str::<serde_json::Value>(&raw).ok() else { continue };
+            if let Some(account) = v["accountId"].as_str() {
                 let owed = format!("{}{account}", crate::market::composio::guest::OWED);
-                tx.execute("INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2)", [&owed, &account])?;
+                let row = serde_json::json!({"accountId": account, "keyFp": v["keyFp"].as_str().unwrap_or_default()});
+                tx.execute("INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2)", [&owed, &row.to_string()])?;
             }
         }
         tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;

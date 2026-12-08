@@ -866,6 +866,8 @@ mod tests {
     /// holds the one fake that the module-wide base address allows.
     pub(super) struct Fake {
         pub(super) seen: Seen,
+        /// The API key each request came with, in order (a fingerprint is enough to tell which key paid a delete).
+        pub(super) keys: Arc<Mutex<Vec<(String, String, String)>>>,
         _serial: tokio::sync::MutexGuard<'static, ()>,
     }
 
@@ -874,12 +876,19 @@ mod tests {
             static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
             let serial = SERIAL.lock().await;
             let seen: Seen = Arc::default();
+            let keys: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+            let key_log = keys.clone();
             let log = seen.clone();
             let answer = Arc::new(answer);
             let app = axum::Router::new().fallback(
-                move |method: axum::http::Method, uri: axum::http::Uri, body: axum::body::Bytes| {
-                    let (log, answer) = (log.clone(), answer.clone());
+                move |method: axum::http::Method,
+                      uri: axum::http::Uri,
+                      headers: axum::http::HeaderMap,
+                      body: axum::body::Bytes| {
+                    let (log, answer, key_log) = (log.clone(), answer.clone(), key_log.clone());
                     async move {
+                        let key = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+                        key_log.lock().unwrap().push((method.to_string(), uri.path().to_owned(), key));
                         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         let path = uri.path().to_owned();
                         log.lock().unwrap().push((method.to_string(), path.clone(), body.clone()));
@@ -891,7 +900,18 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             *TEST_API.lock().unwrap() = Some(format!("http://{}", listener.local_addr().unwrap()));
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            Fake { seen, _serial: serial }
+            Fake { seen, keys, _serial: serial }
+        }
+
+        /// The keys the requests of `method` `path` came with.
+        pub(super) fn keys_of(&self, method: &str, path: &str) -> Vec<String> {
+            self.keys
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p, _)| m == method && p == path)
+                .map(|(_, _, k)| k.clone())
+                .collect()
         }
 
         pub(super) fn count(&self, method: &str, path: &str) -> usize {

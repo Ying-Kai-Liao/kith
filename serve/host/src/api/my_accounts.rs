@@ -154,7 +154,7 @@ async fn my_accounts(hub: &Hub, core: &impl OwnCore, person: &str) -> Result<Val
         have_any = true;
         let slot = guest::read_slot(&hub.store, &profile, &inc).ok().flatten();
         let seen = match &slot {
-            Some(s) => guest::seen(&hub.store, &s.account_id).await.ok().flatten(),
+            Some(s) => guest::seen(&hub.store, &s.account_id, &s.key_fp).await.ok().flatten(),
             None => None,
         };
         let used_by: Vec<String> = shared
@@ -218,7 +218,7 @@ async fn my_account_disconnect(hub: &Hub, core: &impl OwnCore, person: &str, con
         let _w = crate::api::people::AUTH_WRITES.lock().await;
         let p = guest::read_pending(&hub.store, &first, connector)?;
         if let Some(p) = &p {
-            guest::owe_delete(&hub.store, &p.account_id)?;
+            guest::owe_delete(&hub.store, &p.account_id, &p.key_fp)?;
             guest::drop_pending(&hub.store, p)?;
         }
         p

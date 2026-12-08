@@ -81,29 +81,56 @@ async fn auth_config(key: &str, slug: &str) -> Result<String> {
             .or_else(|| text(&made["id"]))
             .ok_or_else(|| anyhow!("Composio didn't return the read-only sign-in"))?
     };
-    // Read it back, found or just made: a config someone edited (or one Composio made with other scopes) is not the
-    // read-only one, and nothing is connected through it.
-    let back = get(key, &format!("/auth_configs/{}", super::checked_slug(&id)?), &[]).await?;
-    if !scopes_are(&back, scopes) {
-        bail!("The sign-in Composio holds for {} is not read only, so nothing was connected", super::title_case(slug));
-    }
     Ok(id)
 }
 
-/// Whether an auth config's scopes are exactly `want` (comma-separated): no more and no fewer, in any order.
-fn scopes_are(config: &Value, want: &str) -> bool {
-    let said = [&config["credentials"]["scopes"], &config["auth_config"]["credentials"]["scopes"]]
-        .into_iter()
-        .find(|v| !v.is_null());
-    let list = |raw: &str| -> std::collections::BTreeSet<String> {
-        raw.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_owned).collect()
-    };
-    let have = match said {
-        Some(Value::String(s)) => list(s),
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+/// The scopes a guest's account may hold: read-only Drive and who they are. Judged on the connected account at finish
+/// (`requested_scopes`), because a v3 auth config carries no scopes field to read back.
+const ALLOWED_SCOPES: [&str; 3] =
+    ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/userinfo.email", "openid"];
+
+/// Whether a connected account asked only for [`ALLOWED_SCOPES`]. A missing or empty field is not read only.
+pub fn scopes_within(account: &Value) -> bool {
+    let list: Vec<String> = match &account["requested_scopes"] {
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Value::String(s) => s.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_owned).collect(),
         _ => return false,
     };
-    have == list(want)
+    !list.is_empty() && list.iter().all(|x| ALLOWED_SCOPES.contains(&x.as_str()))
+}
+
+/// Whether a Drive tool only reads. Anything that is not clearly a read is refused: the scope is the real fence, this is the
+/// second one.
+pub fn read_only_tool(slug: &str) -> bool {
+    const READS: [&str; 7] = ["FIND", "LIST", "GET", "DOWNLOAD", "EXPORT", "SEARCH", "READ"];
+    const WRITES: [&str; 22] = [
+        "CREATE",
+        "UPDATE",
+        "DELETE",
+        "EDIT",
+        "COPY",
+        "MOVE",
+        "TRASH",
+        "UNTRASH",
+        "SHARE",
+        "UPLOAD",
+        "ADD",
+        "REMOVE",
+        "PATCH",
+        "EMPTY",
+        "WATCH",
+        "STOP",
+        "GENERATE",
+        "MODIFY",
+        "SET",
+        "INSERT",
+        "STAR",
+        "RESUMABLE",
+    ];
+    let mut words = slug.split('_');
+    words.next() == Some("GOOGLEDRIVE")
+        && words.clone().next().is_some_and(|w| READS.contains(&w))
+        && !words.any(|w| WRITES.contains(&w))
 }
 
 /// A sign-in the guest has begun and not finished: bound to their first id, which a re-added person never has again.
@@ -119,6 +146,9 @@ pub struct Pending {
     pub user_id: String,
     pub account_id: String,
     pub started_at: i64,
+    /// The fingerprint of the Composio key this account was made under (never the key).
+    #[serde(default)]
+    pub key_fp: String,
 }
 
 pub fn pending_key(first: &str, connector: &str) -> String {
@@ -149,8 +179,10 @@ pub fn all_pendings(store: &Store) -> Vec<Pending> {
         .collect()
 }
 
-pub fn drop_pending(store: &Store, p: &Pending) -> Result<()> {
-    store.kv_delete(&pending_key(&p.first, &p.connector))
+/// Drops the row only while it still holds exactly `p` (one statement): a row a newer sign-in has replaced is not ours to
+/// delete. True when it was dropped.
+pub fn drop_pending(store: &Store, p: &Pending) -> Result<bool> {
+    store.kv_delete_if(&pending_key(&p.first, &p.connector), &serde_json::to_string(p)?)
 }
 
 /// What the host keeps beside a guest's profile: where their token is.
@@ -161,6 +193,8 @@ pub struct Slot {
     pub toolkit: String,
     pub user_id: String,
     pub account_id: String,
+    #[serde(default)]
+    pub key_fp: String,
 }
 
 fn slot_name(profile: &str, inc: &str) -> String {
@@ -190,8 +224,8 @@ pub fn mint_hex(n: usize) -> String {
 /// pays the rest, so a failed delete leaves a debt and never a token Kith has no record of (G4).
 pub const OWED: &str = "guest.owed.";
 
-pub fn owe_delete(store: &Store, account_id: &str) -> Result<()> {
-    store.kv_set(&format!("{OWED}{account_id}"), account_id)
+pub fn owe_delete(store: &Store, account_id: &str, key_fp: &str) -> Result<()> {
+    store.kv_set(&format!("{OWED}{account_id}"), &json!({"accountId": account_id, "keyFp": key_fp}).to_string())
 }
 
 /// The accounts a delete is owed for.
@@ -199,9 +233,83 @@ pub fn owed(store: &Store) -> Vec<String> {
     store.kv_prefix(OWED).into_iter().filter_map(|k| k.strip_prefix(OWED).map(str::to_owned)).collect()
 }
 
-/// Deletes an owed account; the debt ends only when Composio has it gone.
+fn owed_fp(store: &Store, account_id: &str) -> String {
+    store
+        .kv_get(&format!("{OWED}{account_id}"))
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| text(&v["keyFp"]))
+        .unwrap_or_default()
+}
+
+/// The fingerprint of a Composio key: a hash, never the key.
+pub fn key_fp(key: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(key.as_bytes()).iter().take(8).fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// The fingerprint of the key in use, None with no key.
+pub fn current_fp(store: &Store) -> Option<String> {
+    config(store).ok().map(|c| key_fp(&c.key))
+}
+
+/// Whether `new_key` is not the key in use (a computer with no key has nothing to change).
+pub fn key_changes(store: &Store, new_key: &str) -> bool {
+    current_fp(store).is_some_and(|fp| fp != key_fp(new_key.trim()))
+}
+
+const RETIRED: &str = "composio-retired-keys";
+
+fn retired(store: &Store) -> std::collections::BTreeMap<String, String> {
+    crate::market::vault::read(store, RETIRED)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_retired(store: &Store, m: &std::collections::BTreeMap<String, String>) -> Result<()> {
+    crate::market::vault::write(store, RETIRED, &if m.is_empty() { String::new() } else { serde_json::to_string(m)? })
+}
+
+/// Keeps the key in use beside its fingerprint, so what was made under it can still be deleted with it after the key is
+/// changed or forgotten. Dropped again by [`prune_retired`] once nothing is owed under it.
+pub fn stash_current_key(store: &Store) -> Result<()> {
+    if let Ok(c) = config(store) {
+        let mut m = retired(store);
+        m.insert(key_fp(&c.key), c.key);
+        save_retired(store, &m)?;
+    }
+    Ok(())
+}
+
+/// The retired keys no debt names any more are forgotten. `closing` are the slots of the closing profiles.
+pub fn prune_retired(store: &Store, closing: &[Slot]) -> Result<()> {
+    let mut m = retired(store);
+    let before = m.len();
+    m.retain(|fp, _| owed(store).iter().any(|id| owed_fp(store, id) == *fp) || closing.iter().any(|s| s.key_fp == *fp));
+    if m.len() == before { Ok(()) } else { save_retired(store, &m) }
+}
+
+/// The key a debt made under `fp` is paid with: the one in use when it is that one, else its retired copy. A key that is
+/// gone leaves the debt owed; it is never paid with another project's key, whose 404 would mean nothing.
+fn key_for(store: &Store, fp: &str) -> Result<String> {
+    if let Ok(c) = config(store)
+        && (fp.is_empty() || key_fp(&c.key) == fp)
+    {
+        return Ok(c.key);
+    }
+    retired(store)
+        .remove(fp)
+        .ok_or_else(|| anyhow!("the Composio key this account was made under is not here any more"))
+}
+
+/// Deletes an owed account with the key it was made under; the debt ends only when Composio has it gone.
 pub async fn pay_owed(store: &Store, account_id: &str) -> Result<()> {
-    delete_account_of(store, account_id).await?;
+    delete_account_fp(store, account_id, &owed_fp(store, account_id)).await?;
     store.kv_delete(&format!("{OWED}{account_id}"))
 }
 
@@ -214,11 +322,6 @@ pub async fn settle_owed(store: &Store) -> Result<()> {
         }
     }
     first.map_or(Ok(()), Err)
-}
-
-/// Whether Composio is set up here (so a delete can be tried at all).
-pub fn configured(store: &Store) -> bool {
-    config(store).is_ok()
 }
 
 /// How many sign-ins one person may start in an hour: each makes a Composio user and a link on the owner's account.
@@ -246,7 +349,11 @@ fn take_start(store: &Store, first: &str) -> Result<()> {
 pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pending, String)> {
     let toolkit = toolkit_of(connector)?;
     let c = config(store).map_err(|_| anyhow!("Composio isn't set up on this computer yet"))?;
-    take_start(store, first)?;
+    {
+        // The count and the swap below are steps under the lock removal and finish take, so two starts at once count both.
+        let _w = crate::api::people::AUTH_WRITES.lock().await;
+        take_start(store, first)?;
+    }
     let config_id = auth_config(&c.key, &toolkit).await?;
     let user_id = format!("kith-guest-{}", uuid::Uuid::new_v4());
     let v = post(&c.key, "/connected_accounts/link", &json!({"auth_config_id": config_id, "user_id": user_id})).await?;
@@ -261,16 +368,12 @@ pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pendi
         user_id,
         account_id,
         started_at: crate::store::now_ms(),
+        key_fp: key_fp(&c.key),
     };
-    let old = read_pending(store, first, connector).ok().flatten();
-    // The old account is owed before its row is replaced; the new one is owed if its row cannot be kept.
-    if let Some(old) = &old {
-        owe_delete(store, &old.account_id)?;
-    }
-    if let Err(e) = store.kv_set(&pending_key(first, connector), &serde_json::to_string(&pending)?) {
-        let _ = owe_delete(store, &pending.account_id);
-        return Err(e);
-    }
+    let old = {
+        let _w = crate::api::people::AUTH_WRITES.lock().await;
+        swap_pending(store, &pending)?
+    };
     if let Some(old) = old
         && let Err(error) = pay_owed(store, &old.account_id).await
     {
@@ -279,16 +382,32 @@ pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pendi
     Ok((pending, url))
 }
 
+/// Puts `pending` in the person's row and owes the account of the one it replaces, in one step (the caller holds
+/// `AUTH_WRITES`): the old one is owed before its row is overwritten, the new one if its row cannot be kept.
+fn swap_pending(store: &Store, pending: &Pending) -> Result<Option<Pending>> {
+    let old = read_pending(store, &pending.first, &pending.connector)?;
+    if let Some(old) = &old {
+        owe_delete(store, &old.account_id, &old.key_fp)?;
+    }
+    if let Err(e) = store.kv_set(&pending_key(&pending.first, &pending.connector), &serde_json::to_string(pending)?) {
+        let _ = owe_delete(store, &pending.account_id, &pending.key_fp);
+        return Err(e);
+    }
+    Ok(old)
+}
+
 /// A connected account as Composio shows it: status (lowercased) and the email it names, when it does.
 pub struct Seen {
     pub status: String,
     pub email: Option<String>,
+    /// The account asked only for read-only scopes (see [`scopes_within`]).
+    pub read_only: bool,
 }
 
 /// One guest account's state, read live. `Ok(None)` when Composio no longer has it.
-pub async fn seen(store: &Store, account_id: &str) -> Result<Option<Seen>> {
-    let c = config(store)?;
-    match get(&c.key, &format!("/connected_accounts/{}", super::checked_slug(account_id)?), &[]).await {
+pub async fn seen(store: &Store, account_id: &str, key_fp: &str) -> Result<Option<Seen>> {
+    let key = key_for(store, key_fp)?;
+    match get(&key, &format!("/connected_accounts/{}", super::checked_slug(account_id)?), &[]).await {
         Ok(v) => Ok(Some(Seen {
             status: text(&v["status"]).unwrap_or_default().to_lowercase(),
             email: ["data", "params"]
@@ -296,6 +415,7 @@ pub async fn seen(store: &Store, account_id: &str) -> Result<Option<Seen>> {
                 .find_map(|k| text(&v[*k]["email"]))
                 .or_else(|| text(&v["label"]))
                 .or_else(|| text(&v["alias"])),
+            read_only: scopes_within(&v),
         })),
         Err(e) if gone(&e) => Ok(None),
         Err(e) => Err(e),
@@ -306,20 +426,21 @@ fn gone(e: &anyhow::Error) -> bool {
     format!("{e:#}").contains("(404")
 }
 
-/// Deletes a guest's account at Composio and revokes its token at the provider. One Composio already forgot is done.
-async fn delete_account(c: &Config, account_id: &str) -> Result<()> {
+/// Deletes a guest's account at Composio with `key` and revokes its token at the provider. A 404 is "gone" only because the
+/// caller names the key the account was made under.
+async fn delete_account(key: &str, account_id: &str) -> Result<()> {
     let id = super::checked_slug(account_id)?;
     let path = format!("/connected_accounts/{id}");
-    match request(&c.key, reqwest::Method::DELETE, &path, &[("revoke_on_delete", "true")], None).await {
+    match request(key, reqwest::Method::DELETE, &path, &[("revoke_on_delete", "true")], None).await {
         Ok(_) => Ok(()),
         Err(e) if gone(&e) => Ok(()),
         Err(e) => Err(e),
     }
 }
 
-/// [`delete_account`] with the computer's key read from the store.
-pub async fn delete_account_of(store: &Store, account_id: &str) -> Result<()> {
-    delete_account(&config(store)?, account_id).await
+/// [`delete_account`] with the key `key_fp` names.
+pub async fn delete_account_fp(store: &Store, account_id: &str, key_fp: &str) -> Result<()> {
+    delete_account(&key_for(store, key_fp)?, account_id).await
 }
 
 /// A tool call for a guest: their own Composio user and connected account, from the slot beside the profile `held` names.
@@ -332,6 +453,15 @@ pub async fn call(store: &Store, toolkit: &str, held: &Held, name: &str, args: &
     let slot = read_slot(store, profile, inc)?.ok_or_else(no_sign_in)?;
     if slot.toolkit != toolkit {
         bail!("the account {profile} is for another app");
+    }
+    if name == "execute" {
+        let slug = args["slug"].as_str().unwrap_or_default();
+        if !read_only_tool(slug) {
+            bail!("{slug} would change something in the Drive, and this account is read only");
+        }
+    }
+    if !slot.key_fp.is_empty() && current_fp(store).as_deref() != Some(slot.key_fp.as_str()) {
+        bail!("the account {profile} was signed in under another Composio key; connect it again");
     }
     // The sign-in was made for the person the check resolved, whatever id they go by now.
     let view = crate::api::authority::secrets_view().await?;
@@ -348,4 +478,9 @@ pub async fn call(store: &Store, toolkit: &str, held: &Held, name: &str, args: &
         status: "active".to_owned(),
     };
     run_tool(&c, toolkit, &account, name, args).await
+}
+
+#[cfg(test)]
+pub(super) fn key_for_test(store: &Store, fp: &str) -> Result<String> {
+    key_for(store, fp)
 }
