@@ -12,7 +12,6 @@
 		A1C0DE0000000000000000B2 /* ProfileMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000000000A2 /* ProfileMenu.swift */; };
 		A1C0DE0000000000009001B1 /* YouView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000009001A1 /* YouView.swift */; };
 		A1C0DE000000000000F70002 /* AccountPhotoEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE000000000000F70001 /* AccountPhotoEnvironment.swift */; };
-		A1C0DE0000000000009100B1 /* SettingRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000009100A1 /* SettingRow.swift */; };
 		A1C0DE0000000000009110B1 /* DisplayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000009110A1 /* DisplayPage.swift */; };
 		A1C0DE0000000000009120B1 /* PrivacyPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000009120A1 /* PrivacyPage.swift */; };
 		A1C0DE0000000000009130B1 /* HiddenAgentsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000009130A1 /* HiddenAgentsPage.swift */; };
@@ -136,7 +135,6 @@
 		A1C0DE0000000000000000A2 /* ProfileMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileMenu.swift; sourceTree = "<group>"; };
 		A1C0DE0000000000009001A1 /* YouView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouView.swift; sourceTree = "<group>"; };
 		A1C0DE000000000000F70001 /* AccountPhotoEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountPhotoEnvironment.swift; sourceTree = "<group>"; };
-		A1C0DE0000000000009100A1 /* SettingRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = You/SettingRow.swift; sourceTree = "<group>"; };
 		A1C0DE0000000000009110A1 /* DisplayPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = You/DisplayPage.swift; sourceTree = "<group>"; };
 		A1C0DE0000000000009120A1 /* PrivacyPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = You/PrivacyPage.swift; sourceTree = "<group>"; };
 		A1C0DE0000000000009130A1 /* HiddenAgentsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = You/HiddenAgentsPage.swift; sourceTree = "<group>"; };
@@ -350,7 +348,6 @@
 				A1C0DE0000000000000000A2 /* ProfileMenu.swift */,
 				A1C0DE0000000000009001A1 /* YouView.swift */,
 				A1C0DE000000000000F70001 /* AccountPhotoEnvironment.swift */,
-				A1C0DE0000000000009100A1 /* SettingRow.swift */,
 				A1C0DE0000000000009110A1 /* DisplayPage.swift */,
 				A1C0DE0000000000009120A1 /* PrivacyPage.swift */,
 				A1C0DE0000000000009130A1 /* HiddenAgentsPage.swift */,
@@ -757,7 +754,6 @@
 				A1C0DE0000000000000000B2 /* ProfileMenu.swift in Sources */,
 				A1C0DE0000000000009001B1 /* YouView.swift in Sources */,
 				A1C0DE000000000000F70002 /* AccountPhotoEnvironment.swift in Sources */,
-				A1C0DE0000000000009100B1 /* SettingRow.swift in Sources */,
 				A1C0DE0000000000009110B1 /* DisplayPage.swift in Sources */,
 				A1C0DE0000000000009120B1 /* PrivacyPage.swift in Sources */,
 				A1C0DE0000000000009130B1 /* HiddenAgentsPage.swift in Sources */,

@@ -54,13 +54,53 @@ public struct PageKitGallery: View {
             }
             PageSection("Empty") { PageEmptyLine("No connectors match “zzz”.") }
             PageSection("Loading") { PageSkeleton(rows: 2) }
-            PageErrorLine("Couldn't reach the Mac. Pull to try again.")
+            PageErrorLine("Couldn't reach the Mac.", retry: {})
+            PageSection("Settings") {
+                PageGrid {
+                    SettingToggleRow("Schedule changes there too", icon: "bell", isOn: .constant(true))
+                    SettingMenuRow("Appearance", icon: "circle.lefthalf.filled", selection: .constant(0), options: [(0, "System"), (1, "Dark")])
+                    SettingRow("Version", icon: "info.circle") { Text("0.1.4").font(.subheadline).foregroundStyle(Palette.secondary) }
+                }
+            }
+            PageEndButton("Sign out", role: .destructive) {}
             PageFooter("Connectors come from the MCP Registry; some are hidden.")
         }
     }
 
     private func number(_ text: String) -> some View {
         Text(text).font(.title.weight(.semibold)).foregroundStyle(Palette.text).frame(height: 40)
+    }
+}
+
+/// An `InnerPage` with fixed content: a pushed page or a sheet's first page, with one or two computers.
+public struct InnerPageGallery: View {
+    let root: Bool
+    let computers: Int
+
+    public init(root: Bool = false, computers: Int = 2) {
+        self.root = root
+        self.computers = computers
+    }
+
+    private var hosts: [Computer] {
+        (0..<computers).map { Computer(id: "c\($0)", name: $0 == 0 ? "Kai's Mac" : "Mac mini", signKey: "") }
+    }
+
+    public var body: some View {
+        InnerPage("Routines", root: root) {
+            TileIcon(systemName: "clock").frame(width: 36, height: 36)
+        } context: {
+            ComputerContextMenu(hostName: "Kai's Mac", computers: hosts) { _ in }
+        } actions: {
+            PagePill(title: "New routine", systemImage: "plus") {}
+        } content: {
+            PageSection("Morning") {
+                PageGrid {
+                    PageRow(title: "Morning brief", subtitle: "Weekdays at 8:00", trailing: .chevron, open: {}) { TileIcon(systemName: "sun.max") }
+                }
+            }
+            PageEndButton("Delete all routines", role: .destructive) {}
+        }
     }
 }
 #endif

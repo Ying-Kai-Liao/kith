@@ -8,9 +8,11 @@ public struct IdentityHeader<Picture: View, Context: View, Actions: View>: View 
     @ViewBuilder let picture: Picture
     @ViewBuilder let context: Context
     @ViewBuilder let actions: Actions
+    let top: CGFloat
 
-    public init(name: String, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context, @ViewBuilder actions: () -> Actions) {
+    public init(name: String, top: CGFloat = 28, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context, @ViewBuilder actions: () -> Actions) {
         self.name = name
+        self.top = top
         self.picture = picture()
         self.context = context()
         self.actions = actions()
@@ -27,14 +29,14 @@ public struct IdentityHeader<Picture: View, Context: View, Actions: View>: View 
             }
             actions
         }
-        .padding(.top, 28)
+        .padding(.top, top)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 extension IdentityHeader where Actions == EmptyView {
-    public init(name: String, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context) {
-        self.init(name: name, picture: picture, context: context, actions: { EmptyView() })
+    public init(name: String, top: CGFloat = 28, @ViewBuilder picture: () -> Picture, @ViewBuilder context: () -> Context) {
+        self.init(name: name, top: top, picture: picture, context: context, actions: { EmptyView() })
     }
 }
 
