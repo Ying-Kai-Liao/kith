@@ -51,7 +51,6 @@ struct SettingsView: View {
             }
 
             if let owner = online.first {
-                SharingSection(store: owner)
                 // Owner only: `online` holds the computers this account owns.
                 KeysSection(store: owner)
                 ReplyCardsSection(store: owner)

@@ -179,6 +179,12 @@ struct RootView: View {
         }
         // A chat opened from a notification, widget or link is in Crew.
         .onChange(of: accounts.selection) { _, new in if new != nil { homeTab = .crew } }
+        // The You page's People card: back to the Chat list from any tab or open chat.
+        .onChange(of: app.showPeopleChat) { _, on in
+            guard on else { return }
+            homeTab = .crew
+            accounts.selection = nil
+        }
     }
 
     // MARK: incoming calls

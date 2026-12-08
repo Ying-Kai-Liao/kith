@@ -30,6 +30,9 @@ public enum CrewFilter: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether the chat rows of contacts no host person claims (code contacts, the inviter) are listed under this chip.
+    public var showsContactChats: Bool { self == .all || self == .people }
+
     /// The chips to offer. A guest account (joined by invite only) has no people store, so no People chip.
     public static func available(hasPeople: Bool) -> [CrewFilter] {
         hasPeople ? allCases : allCases.filter { $0 != .people }
@@ -59,7 +62,7 @@ public struct CrewPerson: Identifiable, Equatable, Sendable {
     public var id: String { Self.rowId(computerId: computerId, personId: person.personId) }
 
     /// Their latest sign of life: the newest device seen. Zero when they never connected (sorts last).
-    public var lastAt: Int64 { person.devices.compactMap(\.lastSeenAt).max() ?? 0 }
+    public var lastAt: Int64 { suspended ? 0 : person.devices.compactMap(\.lastSeenAt).max() ?? 0 }
 
     public var suspended: Bool { person.revoked }
 
@@ -72,8 +75,8 @@ public struct CrewPerson: Identifiable, Equatable, Sendable {
         let names = person.agents.keys.sorted().map { agentNames[$0] ?? AgentName.capitalised($0) }
         let listed = names.count > 2 ? names.prefix(2).joined(separator: ", ") + " and \(names.count - 2) more"
             : names.joined(separator: " and ")
-        let status = suspended ? "Access paused" : names.isEmpty ? "No agents yet" : "Uses " + listed
-        // The dimmed row and "Access paused" already say it.
+        let status = suspended ? "Removed" : names.isEmpty ? "No agents yet" : "Uses " + listed
+        // The dimmed row and "Removed" already say it; a removed person sorts last.
         let trailing: String? = nil
         return CrewRowModel(id: id, shape: .person(personId: person.personId, name: person.name), name: person.name, trailing: trailing, status: status,
                             dimmed: suspended)

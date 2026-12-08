@@ -195,6 +195,7 @@ modes=(
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
   "demo-people-share-person|-kithDemoScreens people-share-person"
+  "demo-person-removed|-kithDemoScreens person-removed"
   "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
   "demo-share-ext-pick-photo|-kithDemoScreens share-ext-pick-photo"
   "demo-share-ext-pick-photos|-kithDemoScreens share-ext-pick-photos"
