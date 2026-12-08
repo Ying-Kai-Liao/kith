@@ -1,0 +1,390 @@
+//! A guest's own Composio account against a fake Composio and a stand-in core: the call runs as the guest's own user and
+//! account, a sign-in is read-only and never Kai's config, a finish lands only in its own start, a disconnect goes core,
+//! token, slot, drop, and a closing mark a crash left is paid.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::guest::{self, Pending, Slot};
+use super::tests::{Fake, KEY, store_with};
+use super::*;
+use crate::api::authority::CoreRefused;
+use crate::market::access::Held;
+use crate::market::own_accounts::{self, Finish, OwnCore};
+use std::sync::Mutex;
+
+const CONNECTOR: &str = "composio-googledrive";
+
+fn guest_held(inc: &str) -> Held {
+    Held { profile: Some(format!("{CONNECTOR}/g-1")), inc: Some(inc.to_owned()), guest: true }
+}
+
+fn slot() -> Slot {
+    Slot {
+        first: "ben".into(),
+        toolkit: "googledrive".into(),
+        user_id: "kith-guest-ben".into(),
+        account_id: "ca_ben".into(),
+    }
+}
+
+fn pending(first: &str) -> Pending {
+    Pending {
+        first: first.into(),
+        connector: CONNECTOR.into(),
+        profile: format!("{CONNECTOR}/g-1"),
+        inc: "0123456789abcdef".into(),
+        user_id: "kith-guest-ben".into(),
+        account_id: "ca_ben".into(),
+        started_at: crate::store::now_ms(),
+    }
+}
+
+fn drive_fake(status: &'static str) -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+    move |method, path, _| match (method, path) {
+        ("GET", "/tools/GOOGLEDRIVE_FIND") => {
+            (200, json!({"slug": "GOOGLEDRIVE_FIND", "toolkit": {"slug": "googledrive"}}))
+        }
+        ("POST", "/tools/execute/GOOGLEDRIVE_FIND") => (200, json!({"successful": true, "data": {"n": 1}})),
+        ("GET", "/connected_accounts/ca_ben") => {
+            (200, json!({"id": "ca_ben", "status": status, "data": {"email": "ben@example.test"}}))
+        }
+        ("DELETE", "/connected_accounts/ca_ben") => (200, json!({})),
+        _ => (404, json!({})),
+    }
+}
+
+#[tokio::test]
+async fn a_guest_call_runs_as_their_own_user_and_account_and_an_owner_call_is_unchanged() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    let owners = Connection {
+        id: "ca_kai".into(),
+        toolkit: "googledrive".into(),
+        name: "Drive".into(),
+        logo: None,
+        label: None,
+        status: "active".into(),
+    };
+    let mut c = config(&store).unwrap();
+    c.connections = vec![owners];
+    save(&store, &c).unwrap();
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    let args = json!({"slug": "GOOGLEDRIVE_FIND", "arguments": {}});
+
+    call(&store, CONNECTOR, "execute", &args, &guest_held("0123456789abcdef")).await.unwrap();
+    call(&store, CONNECTOR, "execute", &args, &Held::default()).await.unwrap();
+    let posts: Vec<Value> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/tools/execute/GOOGLEDRIVE_FIND")
+        .map(|(_, _, b)| b.clone())
+        .collect();
+    assert_eq!(
+        (posts[0]["user_id"].as_str(), posts[0]["connected_account_id"].as_str()),
+        (Some("kith-guest-ben"), Some("ca_ben"))
+    );
+    assert_eq!((posts[1]["user_id"].as_str(), posts[1]["connected_account_id"].as_str()), (Some("u1"), Some("ca_kai")));
+}
+
+#[tokio::test]
+async fn a_guest_without_a_sign_in_of_their_own_never_falls_back_to_the_computers_account() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let owners = Connection {
+        id: "ca_kai".into(),
+        toolkit: "googledrive".into(),
+        name: "Drive".into(),
+        logo: None,
+        label: None,
+        status: "active".into(),
+    };
+    let store = store_with(vec![owners], crate::store::now_ms());
+    let args = json!({"slug": "GOOGLEDRIVE_FIND", "arguments": {}});
+    // no slot; another incarnation's slot; a slot of another app; no incarnation at all
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "ffffffffffffffff", &slot()).unwrap();
+    for held in [guest_held("0123456789abcdef"), Held { inc: None, ..guest_held("") }] {
+        assert!(call(&store, CONNECTOR, "execute", &args, &held).await.is_err());
+    }
+    let other = Slot { toolkit: "gmail".into(), ..slot() };
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &other).unwrap();
+    assert!(call(&store, CONNECTOR, "execute", &args, &guest_held("0123456789abcdef")).await.is_err());
+    assert_eq!(fake.count("POST", "/tools/execute/GOOGLEDRIVE_FIND"), 0, "nothing ran as anyone");
+}
+
+fn config_fake(refuse_scopes: bool) -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+    move |method, path, body| match (method, path) {
+        ("GET", "/auth_configs") => (
+            200,
+            json!({"items": [{"id": "ac_kai", "name": "Kith googledrive", "status": "ENABLED", "is_composio_managed": true}]}),
+        ),
+        ("POST", "/auth_configs") if refuse_scopes => (400, json!({"error": {"message": "scope not allowed"}})),
+        ("POST", "/auth_configs") => {
+            assert_eq!(
+                body["auth_config"]["credentials"]["scopes"].as_str().unwrap(),
+                "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/userinfo.email"
+            );
+            (200, json!({"auth_config": {"id": "ac_guest"}}))
+        }
+        ("POST", "/connected_accounts/link") => {
+            (200, json!({"redirect_url": "https://sign-in.example.test/x", "connected_account_id": "ca_new"}))
+        }
+        ("DELETE", _) => (200, json!({})),
+        _ => (404, json!({})),
+    }
+}
+
+#[tokio::test]
+async fn a_guest_signs_in_through_a_read_only_config_of_their_own_user_never_kais() {
+    let fake = Fake::start(config_fake(false)).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    let (p, url) = guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    assert_eq!(url, "https://sign-in.example.test/x");
+    let link = fake.seen.lock().unwrap().iter().find(|(_, p, _)| p == "/connected_accounts/link").unwrap().2.clone();
+    assert_eq!(link["auth_config_id"], "ac_guest", "the guest config, never Kai's");
+    assert!(link["user_id"].as_str().unwrap().starts_with("kith-guest-"));
+    assert_ne!(link["user_id"], "u1", "never the computer's user");
+    assert!(p.profile.starts_with("composio-googledrive/g-") && p.inc.len() == 16);
+    assert_eq!(guest::read_pending(&store, "ben", CONNECTOR).unwrap(), Some(p.clone()));
+    // Connecting again replaces the pending one and deletes its unfinished account.
+    let (p2, _) = guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    assert_ne!(p.profile, p2.profile);
+    assert_eq!(guest::pendings_of(&store, "ben"), vec![p2]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_new"), 1);
+}
+
+#[tokio::test]
+async fn kais_own_sign_in_never_picks_the_guest_config() {
+    let list = json!({"items": [
+        {"id": "ac_guest", "name": "Kith guests read only googledrive", "status": "ENABLED", "is_composio_managed": true},
+        {"id": "ac_kai", "name": "Kith googledrive", "status": "ENABLED", "is_composio_managed": true},
+    ]});
+    let _fake = Fake::start(move |m, p, _| match (m, p) {
+        ("GET", "/auth_configs") => (200, list.clone()),
+        _ => (404, json!({})),
+    })
+    .await;
+    assert_eq!(auth_config_for(KEY, "googledrive", true, "Google Drive").await.unwrap(), "ac_kai");
+}
+
+#[tokio::test]
+async fn a_refused_read_only_scope_fails_the_connect_and_never_falls_back_to_full_scope() {
+    let fake = Fake::start(config_fake(true)).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    let e = guest::start(&store, "ben", CONNECTOR).await.unwrap_err().to_string();
+    assert!(e.contains("nothing was connected"), "{e}");
+    assert_eq!(fake.count("POST", "/connected_accounts/link"), 0);
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    // an app with no read-only scope listed is refused before Composio is asked
+    assert!(guest::start(&store, "ben", "composio-gmail").await.is_err());
+}
+
+// ---- the stand-in core ----
+
+struct FakeCore {
+    view: Mutex<Value>,
+    writes: Mutex<Vec<(String, Value)>>,
+    refuse: Mutex<Vec<&'static str>>,
+    stale_once: Mutex<bool>,
+    down: Mutex<bool>,
+}
+
+impl FakeCore {
+    fn new(view: Value) -> Self {
+        Self {
+            view: Mutex::new(view),
+            writes: Mutex::default(),
+            refuse: Mutex::default(),
+            stale_once: Mutex::default(),
+            down: Mutex::default(),
+        }
+    }
+
+    fn methods(&self) -> Vec<String> {
+        self.writes.lock().unwrap().iter().map(|(m, _)| m.clone()).collect()
+    }
+}
+
+#[allow(clippy::unused_async_trait_impl)] // the stand-in has nothing to wait for
+impl OwnCore for FakeCore {
+    async fn view(&self) -> Result<Value> {
+        Ok(self.view.lock().unwrap().clone())
+    }
+
+    async fn write(&self, method: &'static str, params: Value) -> Result<Value> {
+        if *self.down.lock().unwrap() {
+            bail!("Kith's core isn't answering");
+        }
+        if self.refuse.lock().unwrap().contains(&method) {
+            return Err(anyhow!(CoreRefused("refused".to_owned())));
+        }
+        if method == "people.ownAccountUse" && std::mem::take(&mut *self.stale_once.lock().unwrap()) {
+            return Err(anyhow!(CoreRefused("the grant changed while this ran; look again and retry".to_owned())));
+        }
+        self.writes.lock().unwrap().push((method.to_owned(), params.clone()));
+        let mut v = self.view.lock().unwrap();
+        let profile = params["profile"].as_str().unwrap_or_default().to_owned();
+        match method {
+            "people.ownProfileCreate" => {
+                v["profiles"][profile.as_str()] = json!({"person": "ben-now", "by_person": true});
+                v["profile_incs"][profile.as_str()] = params["inc"].clone();
+            }
+            "people.ownAccountDisconnect" => {
+                let inc = v["profile_incs"][profile.as_str()].clone();
+                v["closing_profiles"][profile.as_str()] = inc;
+            }
+            "people.secretDrop" => {
+                v["closing_profiles"].as_object_mut().unwrap().remove(&profile);
+                v["profiles"].as_object_mut().unwrap().remove(&profile);
+            }
+            _ => {}
+        }
+        Ok(json!({"ok": true}))
+    }
+}
+
+fn view() -> Value {
+    json!({
+        "people": {"kai": {"owner": true}, "ben-now": {"was": ["ben"]}},
+        "members": {"designer": {"ben-now": {"own_accounts": true}}},
+        "profiles": {}, "profile_incs": {}, "closing_profiles": {}, "grants": {}, "grant_revs": {},
+    })
+}
+
+fn guest_store() -> Store {
+    store_with(vec![], crate::store::now_ms())
+}
+
+fn set_pending(store: &Store, p: &Pending) {
+    store.kv_set(&guest::pending_key(&p.first, &p.connector), &serde_json::to_string(p).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn a_finished_sign_in_makes_the_profile_under_the_start_once() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Done);
+    let (m, params) = core.writes.lock().unwrap()[0].clone();
+    assert_eq!(m, "people.ownProfileCreate");
+    assert_eq!(
+        (params["person"].as_str(), params["start"].as_str(), params["inc"].as_str()),
+        (Some("ben"), Some("ben"), Some("0123456789abcdef"))
+    );
+    assert_eq!(guest::read_slot(&store, &p.profile, &p.inc).unwrap(), Some(slot()));
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    // polled twice: the second finds no pending row and writes nothing
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert_eq!(core.methods(), ["people.ownProfileCreate"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0);
+}
+
+#[tokio::test]
+async fn a_sign_in_still_open_writes_nothing() {
+    let _fake = Fake::start(drive_fake("INITIATED")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Open);
+    assert_eq!(core.methods(), Vec::<String>::new());
+    assert_eq!(guest::pendings_of(&store, "ben").len(), 1);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_finishes_after_a_removal_lands_nowhere_and_its_account_is_deleted() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    core.refuse.lock().unwrap().push("people.ownProfileCreate");
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert!(guest::read_slot(&store, &p.profile, &p.inc).unwrap().is_none());
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    // and the removal's own sweep of their rows takes a pending one with it
+    set_pending(&store, &p);
+    set_pending(&store, &Pending { first: "bend".into(), ..p.clone() });
+    store.forget_person_rows("ben").unwrap();
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(guest::pendings_of(&store, "bend").len(), 1, "another person's id that starts the same is not touched");
+}
+
+#[tokio::test]
+async fn a_core_that_cannot_be_asked_leaves_the_pending_row_for_the_next_poll() {
+    let _fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    *core.down.lock().unwrap() = true;
+    assert!(own_accounts::finish(&store, &core, &p).await.is_err());
+    assert_eq!(guest::pendings_of(&store, "ben").len(), 1);
+    *core.down.lock().unwrap() = false;
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Done);
+}
+
+#[tokio::test]
+async fn a_replaced_sign_in_is_not_finished() {
+    let _fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, old) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &Pending { profile: format!("{CONNECTOR}/g-2"), ..old.clone() });
+    assert_eq!(own_accounts::finish(&store, &core, &old).await.unwrap(), Finish::Failed);
+    assert_eq!(core.methods(), Vec::<String>::new());
+}
+
+fn with_account(core: &FakeCore, store: &Store) -> (String, String) {
+    let (profile, inc) = (format!("{CONNECTOR}/g-1"), "0123456789abcdef".to_owned());
+    guest::write_slot(store, &profile, &inc, &slot()).unwrap();
+    let mut v = core.view.lock().unwrap();
+    v["profiles"][profile.as_str()] = json!({"person": "ben-now", "by_person": true});
+    v["profile_incs"][profile.as_str()] = json!(inc);
+    (profile, inc)
+}
+
+#[tokio::test]
+async fn a_disconnect_goes_core_then_token_then_slot_then_drop_and_a_repeat_is_done() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, inc) = with_account(&core, &store);
+    own_accounts::disconnect(&store, &core, "ben-now", &profile).await.unwrap();
+    assert_eq!(core.methods(), ["people.ownAccountDisconnect", "people.secretDrop"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
+    core.refuse.lock().unwrap().push("people.ownAccountDisconnect");
+    own_accounts::disconnect(&store, &core, "ben-now", &profile).await.expect("a repeat after the drop is done");
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+}
+
+#[tokio::test]
+async fn a_closing_mark_a_crash_left_is_paid_on_the_next_pass() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, inc) = with_account(&core, &store);
+    // the core marked it, then the host died before the token went
+    core.view.lock().unwrap()["closing_profiles"][profile.as_str()] = json!(inc);
+    own_accounts::settle_closing(&store, &core).await.unwrap();
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
+    assert_eq!(core.methods(), ["people.secretDrop"]);
+    own_accounts::settle_closing(&store, &core).await.unwrap();
+    assert_eq!(core.methods().len(), 1, "nothing left to do");
+}
+
+#[tokio::test]
+async fn use_reads_the_revision_under_the_current_id_and_retries_once_after_a_stale_one() {
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, _) = with_account(&core, &store);
+    core.view.lock().unwrap()["grant_revs"]["designer@ben-now"] = json!({CONNECTOR: 4});
+    *core.stale_once.lock().unwrap() = true;
+    // asked under the first id, as the guest's device says it
+    own_accounts::use_account(&core, "ben", "designer", CONNECTOR, true).await.unwrap();
+    let (m, params) = core.writes.lock().unwrap()[0].clone();
+    assert_eq!(m, "people.ownAccountUse");
+    assert_eq!(params["person"], "ben-now");
+    assert_eq!((params["profile"].as_str(), params["ifRev"].as_u64()), (Some(profile.as_str()), Some(4)));
+    own_accounts::use_account(&core, "ben", "designer", CONNECTOR, false).await.unwrap();
+    assert_eq!(core.methods(), ["people.ownAccountUse", "people.ownAccountUnuse"]);
+    // with no account of their own there is nothing to turn on
+    let empty = FakeCore::new(view());
+    assert!(own_accounts::use_account(&empty, "ben", "designer", CONNECTOR, true).await.is_err());
+    // a core that keeps saying "changed" is an error after the one retry
+    *core.stale_once.lock().unwrap() = false;
+    core.refuse.lock().unwrap().push("people.ownAccountUse");
+    assert!(own_accounts::use_account(&core, "ben", "designer", CONNECTOR, true).await.is_err());
+}

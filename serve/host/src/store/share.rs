@@ -170,6 +170,10 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }
         tx.execute("DELETE FROM people WHERE person_id = ?1", [person])?;
+        // A guest's open sign-ins (their own accounts): one that finishes after this lands nowhere, because the finish
+        // re-reads its row under the lock this runs under (`market::own_accounts::finish`).
+        let pending = format!("{}{person}@", crate::market::composio::guest::PENDING);
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [pending])?;
         tx.commit()?;
         Ok(open)
     }

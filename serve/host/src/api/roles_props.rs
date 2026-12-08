@@ -554,6 +554,7 @@ pub(super) fn router_methods() -> Vec<String> {
         include_str!("feed.rs"),
         include_str!("work.rs"),
         include_str!("person_chats.rs"),
+        include_str!("my_accounts.rs"),
     ];
     let mut out = std::collections::BTreeSet::new();
     for src in sources {
@@ -701,6 +702,11 @@ fn nothing_to_check(m: &str) -> bool {
             | "agentCard"
             | "myUsage"
             | "memberWork"
+            // A guest's own accounts: the caller is the person, and the core judges the share, switch and profile.
+            | "myAccounts"
+            | "myAccountConnect"
+            | "myAccountUse"
+            | "myAccountDisconnect"
     )
 }
 

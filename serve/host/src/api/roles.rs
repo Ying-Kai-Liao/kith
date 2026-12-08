@@ -15,6 +15,11 @@ use std::sync::Arc;
 /// The whole of what an invited person can call, from the host RPC contract (serve/contract/host/contract.json, each
 /// method with its reason). A new method is refused for them until the contract lists it for `member`;
 /// `every_router_method_is_denied_to_members_unless_listed` walks the router to keep it that way.
+///
+/// `myAccounts`, `myAccountConnect`, `myAccountUse` and `myAccountDisconnect` break I1 on purpose (docs/plans/guest-own-
+/// connectors.md section 7, P2): a guest signs in their own account and says which shared agent uses it. Each takes no
+/// person or profile (the caller is always the person), and the core re-checks the share, the owner's switch and whose the
+/// profile is in the write itself (`people.ownAccount*`, `api/my_accounts.rs`).
 pub use kith_wire::rpc::MEMBER_METHODS;
 
 /// The whole of what a bot guest can call (docs/kith-bot-guests.md 5.7), deny by default like [`MEMBER_METHODS`], and
@@ -249,10 +254,33 @@ pub async fn guard(hub: &Arc<Hub>, person: &str, proven: bool, method: &str, b: 
     }
     match method {
         // Checked by their own handlers, or about no chat at all.
-        "hello" | "projects" | "linkCode" | "scheduleMessages" | "startChat" | "callAccept" | "callDecline"
-        | "callGreet" | "createBotInvite" | "revokeBotInvite" | "revokeBot" | "myBots" | "setBotLimits"
-        | "resolveCitation" | "myRooms" | "leaveRoom" | "addRoomAgent" | "removeRoomAgent" | "proposeRoomInvite"
-        | "memberFeed" | "agentCard" | "myUsage" | "memberWork" => {}
+        "hello"
+        | "projects"
+        | "linkCode"
+        | "scheduleMessages"
+        | "startChat"
+        | "callAccept"
+        | "callDecline"
+        | "callGreet"
+        | "createBotInvite"
+        | "revokeBotInvite"
+        | "revokeBot"
+        | "myBots"
+        | "setBotLimits"
+        | "resolveCitation"
+        | "myRooms"
+        | "leaveRoom"
+        | "addRoomAgent"
+        | "removeRoomAgent"
+        | "proposeRoomInvite"
+        | "memberFeed"
+        | "agentCard"
+        | "myUsage"
+        | "memberWork"
+        | "myAccounts"
+        | "myAccountConnect"
+        | "myAccountUse"
+        | "myAccountDisconnect" => {}
         // A card or message names its chat only through the entry.
         "respondPermission" | "react" | "editHandoff" | "keepConversation" => {
             let id = b["entryId"].as_str().unwrap_or_default();

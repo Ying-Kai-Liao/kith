@@ -1,0 +1,227 @@
+//! A guest's own accounts, the host's half (docs/plans/guest-own-connectors.md sections 3, 4 and 6; model
+//! `GuestAccounts.tla`). The rows that say who may use what are the core's (`people.own*`, `authority/own_accounts.rs`); the
+//! token is at Composio under a Composio user of the guest's own ([`composio::guest`]); this is the order between them.
+//!
+//! - Finish (the sign-in completed): the slot is written first, then the core makes the profile, then the pending row goes.
+//!   A crash leaves the pending row, so the next poll finishes it the same way (the core answers a repeat the same).
+//!   A core that refuses (the person was removed, or is not in the start the sign-in began in) ends it: the account at
+//!   Composio is deleted, so no late finish makes an account for someone gone (G4).
+//! - Disconnect: the core marks the profile closing and drops every row naming it; then the account at Composio is deleted
+//!   and revoked; then the slot; then `people.secretDrop`. [`settle_closing`] finishes any closing profile on every pass,
+//!   so a crash anywhere leaves a mark that is paid, never a token that stays.
+
+use super::composio::guest::{self, Pending, Slot};
+use crate::api::authority::{CoreRefused, owner_call, secrets_view};
+use crate::api::people::AUTH_WRITES;
+use crate::store::Store;
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+
+/// What the host asks of the core: its tables, and its marked writes. The real one is the owner socket; the tests stand in.
+pub trait OwnCore {
+    async fn view(&self) -> Result<Value>;
+    /// A `people.*` write, sent once.
+    async fn write(&self, method: &'static str, params: Value) -> Result<Value>;
+}
+
+pub struct RealCore;
+
+impl OwnCore for RealCore {
+    async fn view(&self) -> Result<Value> {
+        secrets_view().await
+    }
+
+    async fn write(&self, method: &'static str, mut params: Value) -> Result<Value> {
+        params["viaSwitch"] = true.into();
+        owner_call(method, params, false).await
+    }
+}
+
+fn refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<CoreRefused>().is_some()
+}
+
+/// Whether a sign-in that is still open is too old to wait for (Composio's link expires; an abandoned one is dropped).
+const OPEN_FOR_MS: i64 = 30 * 60 * 1000;
+
+/// The profile of `connector` that `canon` connected and is not closing, as the tables show it now: (profile, inc).
+pub fn own_profiles(view: &Value, canon: &str, connector: &str) -> Vec<(String, String)> {
+    let prefix = format!("{connector}/");
+    view["profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, p)| {
+            name.starts_with(&prefix)
+                && p["by_person"].as_bool() == Some(true)
+                && p["person"].as_str() == Some(canon)
+                && view["closing_profiles"].get(name.as_str()).is_none()
+        })
+        .map(|(name, _)| {
+            let inc = view["profile_incs"][name.as_str()].as_str().unwrap_or_default().to_owned();
+            (name.clone(), inc)
+        })
+        .collect()
+}
+
+/// The outcome of looking at one open sign-in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Finish {
+    /// Still open at Google.
+    Open,
+    /// Done: the profile exists.
+    Done,
+    /// Over without an account (abandoned, refused or removed): nothing was made and nothing is left at Composio.
+    Failed,
+}
+
+/// Looks at one pending sign-in and finishes it when Composio says it is active.
+pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<Finish> {
+    let seen = guest::seen(store, &p.account_id).await?;
+    let open = |status: &str| matches!(status, "initiated" | "initializing" | "");
+    let Some(seen) = seen else {
+        guest::drop_pending(store, p)?;
+        return Ok(Finish::Failed);
+    };
+    if seen.status != "active" {
+        if open(&seen.status) && crate::store::now_ms() - p.started_at < OPEN_FOR_MS {
+            return Ok(Finish::Open);
+        }
+        // Abandoned, expired or failed: nothing connected, so nothing is left there either.
+        let gone = guest::delete_account_of(store, &p.account_id).await;
+        guest::drop_pending(store, p)?;
+        return gone.map(|()| Finish::Failed);
+    }
+    let landed = {
+        // Under the lock removal takes: the read of the pending row and the core's write are one step against it.
+        let _w = AUTH_WRITES.lock().await;
+        if guest::read_pending(store, &p.first, &p.connector)?.as_ref() != Some(p) {
+            // Replaced by a newer sign-in, or removed with the person: not ours to finish.
+            return Ok(Finish::Failed);
+        }
+        let slot = Slot {
+            first: p.first.clone(),
+            toolkit: guest::toolkit_of(&p.connector)?,
+            user_id: p.user_id.clone(),
+            account_id: p.account_id.clone(),
+        };
+        guest::write_slot(store, &p.profile, &p.inc, &slot)?;
+        let made = core
+            .write(
+                "people.ownProfileCreate",
+                json!({"person": p.first, "profile": p.profile, "start": p.first, "inc": p.inc}),
+            )
+            .await;
+        match made {
+            Ok(_) => {
+                guest::drop_pending(store, p)?;
+                true
+            }
+            // Refused (removed, cut off, another start): the finish lands nowhere.
+            Err(e) if refused(&e) => {
+                guest::drop_pending(store, p)?;
+                guest::remove_slot(store, &p.profile, &p.inc)?;
+                false
+            }
+            // The core could not be asked: the pending row stays and the next poll finishes it.
+            Err(e) => return Err(e),
+        }
+    };
+    if !landed {
+        guest::delete_account_of(store, &p.account_id).await?;
+        return Ok(Finish::Failed);
+    }
+    Ok(Finish::Done)
+}
+
+/// Disconnects `profile` of `canon`, in the order that leaves a mark rather than a token on a crash.
+pub async fn disconnect(store: &Store, core: &impl OwnCore, canon: &str, profile: &str) -> Result<()> {
+    {
+        let _w = AUTH_WRITES.lock().await;
+        match core.write("people.ownAccountDisconnect", json!({"person": canon, "profile": profile})).await {
+            Ok(_) => {}
+            // After the drop the core says it is not their account: that is done, not an error.
+            Err(e) if refused(&e) && !profile_known(&core.view().await?, profile) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+    close(store, core, profile).await
+}
+
+fn profile_known(view: &Value, profile: &str) -> bool {
+    view["profiles"].get(profile).is_some()
+}
+
+/// Steps 2 and 3 of a disconnect for a profile the core has marked closing: the token, the slot, the drop. Safe to repeat.
+async fn close(store: &Store, core: &impl OwnCore, profile: &str) -> Result<()> {
+    let view = core.view().await?;
+    let Some(inc) = view["closing_profiles"][profile].as_str().map(str::to_owned) else {
+        // No mark: the drop already ended it (or it was never closing, which is not ours to end).
+        return Ok(());
+    };
+    if let Some(slot) = guest::read_slot(store, profile, &inc)? {
+        guest::delete_account_of(store, &slot.account_id).await?;
+        guest::remove_slot(store, profile, &inc)?;
+    }
+    match core.write("people.secretDrop", json!({"profile": profile, "inc": inc})).await {
+        Ok(_) => Ok(()),
+        // Dropped by a pass that ran at the same time.
+        Err(e) if refused(&e) && core.view().await?["closing_profiles"].get(profile).is_none() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Finishes every closing guest profile (level-triggered, like `removal::settle_owed`): run on every pass that looks at
+/// accounts. The first failure is the error; the marks stay and the next pass tries again.
+pub async fn settle_closing(store: &Store, core: &impl OwnCore) -> Result<()> {
+    let view = core.view().await?;
+    let closing: Vec<String> = view["closing_profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(p, _)| p.clone())
+        .filter(|p| {
+            p.starts_with(super::composio::PREFIX) && view["profiles"][p.as_str()]["by_person"].as_bool() == Some(true)
+        })
+        .collect();
+    let mut first = None;
+    for profile in closing {
+        if let Err(e) = close(store, core, &profile).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't finish deleting a guest's account");
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// `myAccountUse`: one agent uses (or stops using) the caller's own account of `connector`. The row's revision is read from
+/// `agent@<canonical id>` and, when a rename moved it between the read and the write, read again once.
+pub async fn use_account(core: &impl OwnCore, first: &str, agent: &str, connector: &str, on: bool) -> Result<()> {
+    let mut last = None;
+    for _ in 0..2 {
+        let view = core.view().await?;
+        let canon = crate::market::access::canonical(&view, first);
+        let key = format!("{agent}@{canon}");
+        let done = if on {
+            let (profile, _) = own_profiles(&view, &canon, connector)
+                .pop()
+                .ok_or_else(|| anyhow!("connect your account first, then turn it on for {agent}"))?;
+            let rev = view["grant_revs"][key.as_str()][connector].as_u64().unwrap_or(0);
+            let _w = AUTH_WRITES.lock().await;
+            core.write(
+                "people.ownAccountUse",
+                json!({"agent": agent, "person": canon, "profile": profile, "ifRev": rev}),
+            )
+            .await
+        } else {
+            let _w = AUTH_WRITES.lock().await;
+            core.write("people.ownAccountUnuse", json!({"agent": agent, "person": canon, "service": connector})).await
+        };
+        match done {
+            Ok(_) => return Ok(()),
+            Err(e) if refused(&e) && format!("{e}").contains("changed while this ran") => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow!("the account changed while this ran; try again")))
+}

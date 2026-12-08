@@ -60,6 +60,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let id = str_arg(&b, "id")?;
             // R-checkedOld: every host-made call, migrated connector or not, asks the tables first.
             let held = market::access::check(id, &market::access::Who::from_body(&b)).await?;
+            // A guest's account is theirs and lives in the core's envelope, which exec puts in the server's own
+            // environment. The connector row's environment is the owner's vault: never handed to a guest's proxy.
+            if held.guest {
+                return Err(anyhow!("{id} is run from this guest's own account, not from the owner's settings"));
+            }
             let c = market::connectors(&hub.store)?
                 .into_iter()
                 .find(|c| c.id == id)
@@ -87,12 +92,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "connectorVerify" => market::verify::verify(&hub.store, str_arg(&b, "id")?, hub.port).await?,
         "composioCall" => {
             let connector = str_arg(&b, "connector")?;
-            market::access::check(connector, &market::access::Who::from_body(&b)).await?;
+            let held = market::access::check(connector, &market::access::Who::from_body(&b)).await?;
             let result = market::composio::call(
                 &hub.store,
                 connector,
                 str_arg(&b, "name")?,
                 b.get("arguments").unwrap_or(&Value::Null),
+                &held,
             )
             .await?;
             json!({"result": result})
