@@ -282,7 +282,7 @@ private struct DebugHooks: ViewModifier {
                 case "settings": youScreen = "you"
                 case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
                 case "problem": youScreen = "you"
-                case "widgets": youScreen = "you-widgets"
+                case "widgets", "widgets-scrolled": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)

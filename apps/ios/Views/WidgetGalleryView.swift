@@ -111,6 +111,8 @@ struct WidgetGalleryView: View {
                       action: .init("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) })
         }
         return shown
+        // The `widgets-scrolled` shot starts at the foot of the page: Live Activities and the footer.
+        .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $page) { page in
             switch page {
             case .lockScreen: LockWidgetGalleryView()
@@ -134,6 +136,14 @@ struct WidgetGalleryView: View {
     }
 
     private enum Page: Hashable { case lockScreen, liveActivity, island }
+
+    private var scrolledShot: Bool {
+        #if DEBUG
+        DemoScreens.name == "widgets-scrolled"
+        #else
+        false
+        #endif
+    }
 
     private var checkDetail: String {
         if widgetCheckFailed { return "Couldn't check" }

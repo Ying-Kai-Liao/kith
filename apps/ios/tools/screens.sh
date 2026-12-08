@@ -105,6 +105,7 @@ modes=(
   "demo-settings-problem|-kithDemoScreens problem"
   "demo-machine|-kithDemoScreens machine"
   "demo-widgets|-kithDemoScreens widgets"
+  "demo-widgets-scrolled|-kithDemoScreens widgets-scrolled"
   "demo-agent|-kithDemoScreens agent"
   "demo-agent-memory|-kithDemoScreens agent-memory"
   "demo-agent-settings|-kithDemoScreens agent-settings"
