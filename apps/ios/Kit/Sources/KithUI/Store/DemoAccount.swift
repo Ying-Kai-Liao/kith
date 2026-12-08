@@ -29,8 +29,8 @@ public enum DemoScreens {
             BotGuest(botId: "bg_act", name: "Rex Sr", state: .active, ownerPerson: "sam", ownerName: "Sam", agents: ["ada", "remy"],
                      limits: BotGuestLimits(ratePerHour: 60, concurrent: 2), connected: true, createdAt: now - 80 * hour,
                      joinedAt: now - 79 * hour, decidedAt: now - 78 * hour, decidedBy: "kai", lastSeenAt: now - 600_000, personId: "bot-1",
-                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestChatId : nil,
-                                                          threadRoot: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestRoot : nil,
+                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestChatId : nil,
+                                                          threadRoot: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestRoot : nil,
                                                           originLabel: "Dinner plans", lastAt: now - hour)]),
             BotGuest(botId: "bg_inv", name: "Nova Bot", state: .invited, agents: ["pip"], createdAt: now - hour),
             BotGuest(botId: "bg_join", name: "Joiner", state: .joining, agents: ["pip"], createdAt: now - hour),
@@ -41,6 +41,8 @@ public enum DemoScreens {
 
     /// The `botguest-*` demos: Rex (Sam's Grok bot) asked "personal"; its chat row and one conversation, shaped like a real host's.
     public static let botGuestChatId = "personal"
+    /// The demos where a bot's page has a chat to open (its Message pill): the `botguest-*` shots and the bot pages.
+    static var seedsBotGuestChat: Bool { name?.hasPrefix("botguest") == true || name == "bots-detail" || name == "bots-page" }
     public static let botGuestRoot = "bg-root"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
     public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : isTask ? "video" : "coder" }
@@ -207,10 +209,10 @@ extension AccountStore {
         }
         seedBoard(store, now: now)
         seedRoom(store, now: now)
-        if DemoScreens.name?.hasPrefix("bots-") == true || DemoScreens.name?.hasPrefix("botguest") == true {
+        if (DemoScreens.name?.hasPrefix("bots-") == true && DemoScreens.name != "bots-empty") || DemoScreens.name?.hasPrefix("botguest") == true {
             store.botGuests.seedDemo(DemoScreens.demoBots(now: now))
         }
-        if DemoScreens.name?.hasPrefix("botguest") == true { seedBotGuestChat(store, now: now) }
+        if DemoScreens.seedsBotGuestChat { seedBotGuestChat(store, now: now) }
         store.connection = .online
         store.caughtUp = true
         return accounts

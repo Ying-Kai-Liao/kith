@@ -376,8 +376,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
                 case "bots-share": shareScreen = "share-sheet"
-                case "bots-settings": youScreen = "you-bots"
-                case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
+                case "bots-people", "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
