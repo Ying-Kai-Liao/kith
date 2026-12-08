@@ -96,8 +96,8 @@ rm -f "$LOG/ghstate"
 
 # C6: a call that does not ring leaves the result as a note.
 reset; sig2=$(echo "error: other bug" | C sig db); C run db --check 'echo "error: other bug" >&2; exit 1' >/dev/null 2>&1
-STUB_CALL="rate-limited (try again in 540 s)" C done "$sig2" -- "PR https://github.com/o/r/pull/13" >/dev/null
-check "rate-limited call: the result goes as a note with the PR link" "[ \$(lines send) = 1 ] && grep -q 'pull/13' $LOG/send && grep -q 'rate-limited' $LOG/send"
+STUB_CALL="busy" C done "$sig2" -- "PR https://github.com/o/r/pull/13" >/dev/null
+check "busy call: the result goes as a note with the PR link" "[ \$(lines send) = 1 ] && grep -q 'pull/13' $LOG/send && grep -q 'busy' $LOG/send"
 
 # The coder's answer has no PR: a note, no call.
 reset; C run cache --check 'echo "error: cold" >&2; exit 1' >/dev/null 2>&1; sig3=$(echo "error: cold" | C sig cache)

@@ -33,6 +33,7 @@ public struct RoutinesByAgentView: View {
     public var body: some View {
         let groups = KithScheduleGroup.group(listing, names: names)
         CardForm {
+            FollowUpsSection(followUps: KithFollowUps.group(jobs: listing.schedules, ended: listing.followUpsEnded), store: store) { _ in await load(refresh: true) }
             CardSection {
                 Button { sheet = RoutineSheet(step: .pick) } label: {
                     SheetRow(icon: "plus", title: "New routine", accent: true)
@@ -40,7 +41,7 @@ public struct RoutinesByAgentView: View {
                 .buttonStyle(.plain)
                 .disabled(store.isOffline || agents.isEmpty)
             }
-            if listing.schedules.isEmpty {
+            if KithFollowUps.plain(listing.schedules).isEmpty {
                 CardSection {
                     Text(loaded ? "No routines yet. Ask an agent in its chat for one." : "Loading routines…")
                         .foregroundStyle(Palette.secondary)
