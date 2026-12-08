@@ -69,7 +69,6 @@ struct LegacyBotDetailsView: View {
     @State private var draft: BotDraft?
     @State private var saveError: String?
     @State private var saving: Task<Void, Never>?
-    @State private var template: EditorRequest?
     /// A kith bot's details (serve/docs/bot-info.md); nil for any other bot. Kept while `bot` events arrive.
     @State private var kith: KithInfoStore?
     /// The Access tab's data (keys, grants, spend); nil for a bot with no hq agent, a guest, or a group.
@@ -131,25 +130,11 @@ struct LegacyBotDetailsView: View {
             await store.load()
         }
         .onChange(of: draft) { _, draft in autosave(draft) }
-        .kithSheet(item: $template) { BotTemplateView(draft: $0.draft) }
     }
 
-    /// Create template at the top left, close at the top right; the pill leaves once the identity scrolls away.
+    /// Close at the top right.
     private var actions: some View {
         HStack(spacing: 8) {
-            if let bot, !bot.isFlagged {
-                Button { template = EditorRequest(BotDraft(bot)) } label: {
-                    Label("Create template", systemImage: "square.on.square")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Palette.panel, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .opacity(scrolled ? 0 : 1)
-                .allowsHitTesting(!scrolled)
-            }
             Spacer(minLength: 0)
             Button { dismiss() } label: {
                 Image(systemName: "xmark")

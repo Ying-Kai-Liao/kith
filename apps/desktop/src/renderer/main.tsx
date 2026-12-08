@@ -12,6 +12,7 @@ import { AppModel } from './store/app-model'
 import { AppContext } from './store/context'
 import { applyTextSize, prefs } from './lib/prefs'
 import { account } from './store/account'
+import { prefetchMyCodeOnSignIn } from './store/people-cloud'
 import { errorReport } from '@shared/error-report'
 import { parseAppearance } from '@shared/appearance'
 
@@ -45,7 +46,10 @@ if (page === 'island') {
   // The pairing window only needs this computer's host, not a mirror of its bots.
   const app = new AppModel(page !== 'pairing')
   void app.start()
-  if (page !== 'pairing') void account.start()
+  if (page !== 'pairing') {
+    void account.start()
+    prefetchMyCodeOnSignIn()
+  }
   const first = new URLSearchParams(location.search).get('page')
   root.render(
     <AppContext.Provider value={app}>

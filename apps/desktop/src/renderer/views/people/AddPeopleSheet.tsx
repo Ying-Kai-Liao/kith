@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { scanLine } from '@shared/people-share'
-import { DropdownMenu, SegmentedChoice } from '../../components/Controls'
+import { DropdownMenu } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
 import { Dialog, ModalHeader, Sheet, SheetPage } from '../../components/Overlay'
@@ -16,9 +16,7 @@ import { InkButton, TextButton } from './Ink'
 import { QrImage } from './QrImage'
 import './people.css'
 
-type Tab = 'code' | 'paste'
-
-/** Add people (design people-share 2.3): this account's code to show, or a pasted link to add. No Scan on the Mac. */
+/** Add people (design people-share, Mac): this account's code to show and, under it on the same sheet, a pasted link to add. No Scan and no tabs on the Mac. */
 export function AddPeopleSheet({ open, onClose, store, deps }: { open: boolean; onClose: () => void; store: BotStore | null; deps?: AddPeopleDeps }) {
   return (
     <Sheet className="settings-sheet" open={open} onClose={onClose} width={420}>
@@ -27,11 +25,10 @@ export function AddPeopleSheet({ open, onClose, store, deps }: { open: boolean; 
   )
 }
 
-export function AddPeopleBody({ store, deps, onDone, initialTab = 'code', pasted, model: given }: { store: BotStore | null; deps?: AddPeopleDeps; onDone: () => void; initialTab?: Tab; /** A model already driven (the dev gallery). */ model?: AddPeopleModel; /** A link that arrived (a deep link, the demo): looked up at once, like a paste. */ pasted?: string }) {
+export function AddPeopleBody({ store, deps, onDone, pasted, model: given }: { store: BotStore | null; deps?: AddPeopleDeps; onDone: () => void; /** A model already driven (the dev gallery). */ model?: AddPeopleModel; /** A link that arrived (a deep link, the demo): looked up at once, like a paste. */ pasted?: string }) {
   const model = useMemo(() => given ?? new AddPeopleModel(deps ?? appAddPeopleDeps()), [deps, given])
   useModel(model)
   const acct = useAccount()
-  const [tab, setTab] = useState<Tab>(initialTab)
   const [sharing, setSharing] = useState<{ userId: string; name: string } | null>(null)
   useEffect(() => void model.loadMine(), [model])
   useEffect(() => void (pasted && model.paste(pasted)), [model, pasted])
@@ -46,16 +43,18 @@ export function AddPeopleBody({ store, deps, onDone, initialTab = 'code', pasted
     <SheetPage>
       <ModalHeader title="Add people" />
       <VStack gap={14} className="people-body">
-        <SegmentedChoice<Tab> selection={tab} options={[{ id: 'code', label: 'My code' }, { id: 'paste', label: 'Paste a link' }]} onChange={(t) => { setTab(t); model.dismiss() }} />
-        {tab === 'code' ? <MyCode model={model} /> : (
-          <PasteLink
-            model={model}
-            signedIn={acct.isSignedIn}
-            onShare={store ? (userId, name) => setSharing({ userId, name }) : undefined}
-            onDone={onDone}
-          />
+        {phase.kind === 'confirm' || phase.kind === 'added' ? (
+          <PasteLink model={model} signedIn={acct.isSignedIn} onShare={store ? (userId, name) => setSharing({ userId, name }) : undefined} onDone={onDone} />
+        ) : (
+          <>
+            <MyCode model={model} />
+            <VStack gap={8} className="people-paste">
+              <Text weight="semibold">Got someone’s link?</Text>
+              <PasteLink model={model} signedIn={acct.isSignedIn} onDone={onDone} />
+            </VStack>
+          </>
         )}
-        {phase.kind === 'line' && tab === 'paste' ? <Text size="callout" tone="secondary" role="status">{phase.text}</Text> : null}
+        {phase.kind === 'line' ? <Text size="callout" tone="secondary" role="status">{phase.text}</Text> : null}
       </VStack>
     </SheetPage>
   )
