@@ -60,6 +60,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 st, out = 400, {'error': open(T + '/refuse.txt').read().strip()}
             else:
                 out = {'bot': {'id': body['id'], 'members': body['members']}}
+        elif m == 'setRoomLead':
+            out = {'room': body['room'], 'lead': body.get('agent')}
         elif m == 'setBotLimits':
             out = {'bot': {'limits': {'turnTimeoutS': min(max(body.get('turnTimeoutS', 300), 30), 3600),
                                       'wakeProfile': body.get('wakeProfile') or None}}}
@@ -114,6 +116,15 @@ rec; OUT=$(G group add-bot Team twin 2>&1); RC=$?
 check "ambiguous bot name: exit 2, candidates listed"    "[[ \$RC == 2 && \$OUT == *bg_twin1* && \$OUT == *bg_twin2* ]] && nowrite"
 rec; OUT=$(G group add-bot Team Nobody 2>&1); RC=$?
 check "unknown bot: exit 2, known ones listed"           "[[ \$RC == 2 && \$OUT == *Grok* ]] && nowrite"
+
+rec; OUT=$(G group lead team pm 2>&1); RC=$?
+check "lead sets the room's lead by agent name"          "[[ \$RC == 0 && \$OUT == 'pm leads Team' && \$(lastbody setRoomLead 'd[\"room\"], d[\"agent\"]') == 'grp1 pm' ]]"
+rec; OUT=$(G group lead Team --clear --json 2>&1); RC=$?
+check "lead --clear sends no agent"                      "[[ \$RC == 0 && \$(lastbody setRoomLead 'd[\"agent\"]') == 'None' ]]"
+rec; OUT=$(G group lead Team 2>&1); RC=$?
+check "lead needs an agent or --clear (exit 2)"          "[[ \$RC == 2 ]] && nowrite"
+rec; OUT=$(G group lead House pm 2>&1); RC=$?
+check "lead of a non-group is refused (exit 2)"          "[[ \$RC == 2 && \$OUT == *'not a group room'* ]] && nowrite"
 
 echo "a group needs at least one bot" > "$T/refuse.txt"
 rec; OUT=$(G group remove-bot Solo house 2>&1); RC=$?

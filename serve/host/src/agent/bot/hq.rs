@@ -490,6 +490,7 @@ impl Actor {
         let mut members;
         let mut room_people;
         let mut room_gen;
+        let mut lead_room;
         let (mut launch, backup, mut reservation) = loop {
             let backup = match self.hub.backups.pick(&agent, &chain, &skip) {
                 Pick::Primary => None,
@@ -502,6 +503,8 @@ impl Actor {
             // Read once per attempt: the same value decides whether the process is reused and what a new one launches with.
             (room_people, room_gen) = self.run_room_people();
             members = self.run_members_with(&room_people);
+            lead_room =
+                person.is_none() && room_people.is_empty() && crate::team::is_lead(&self.hub.store, &lane.chat, &agent);
             // An invited person's turn asks the kernel again even when a session is warm: their membership may have
             // been taken away, their budget used up or their mode changed since the last turn.
             warm = matches!((&current, &self.conn), (Some(sid), Some(conn)) if conn.loaded.contains_key(sid))
@@ -513,7 +516,9 @@ impl Actor {
                 // Nor does it outlive a change of the room's people: with anyone in the room it is never reused, and
                 // after a join and a leave the members are equal again but the gen has moved.
                 && room_people.is_empty()
-                && self.conn_gen == room_gen;
+                && self.conn_gen == room_gen
+                // A process holds the token it started with: a lead set (or cleared) since needs a new one.
+                && self.conn_team == lead_room;
             // A process on another account than the main one is started again below: its launch says so.
             if warm && person.is_none() && self.conn_on_main(&chain) {
                 self.turn_session = current;
@@ -658,7 +663,8 @@ impl Actor {
                 || self.conn_serving != self.serving
                 || self.conn_members != members
                 || !room_people.is_empty()
-                || self.conn_gen != room_gen)
+                || self.conn_gen != room_gen
+                || self.conn_team != lead_room)
             && let Some(c) = self.conn.take()
         {
             c.acp.kill().await;
@@ -713,6 +719,7 @@ impl Actor {
             self.conn_room = self.run_room();
             self.conn_members.clone_from(&members);
             self.conn_gen = room_gen;
+            self.conn_team = lead_room;
             let provider = launch.other_engine().unwrap_or(self.cfg.backend.as_str());
             let mut env = process_env(crate::agent::auth::env(&self.hub.store, provider)?, &launch, backup.is_some());
             // Anyone but the owner asks the host who they are (`kith recall` over the run socket), with a token that
@@ -732,6 +739,12 @@ impl Actor {
                 && launch.other_engine().is_none()
             {
                 grant = crate::runauth::owner_ask_grant(&agent, &conversation, None);
+            }
+            // The lead of an owner-only room gets the same token with its team scope (team agents T8): a lane's process
+            // lives across turns, so the scope is set again at the start of each (`refresh_team_scope`).
+            if grant.is_none() && lead_room && launch.other_engine().is_none() {
+                let scope = crate::team::scope::scope_for(&self.hub.store, &agent, &self.lane);
+                grant = crate::runauth::owner_ask_grant_team(&agent, &conversation, scope);
             }
             if let Some((_, vars)) = &grant {
                 env.extend(vars.iter().cloned());

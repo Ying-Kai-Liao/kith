@@ -33,6 +33,7 @@ mod schema;
 mod session_grants;
 mod share;
 mod suspended;
+mod team;
 mod threads;
 
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub use session_grants::{NewSessionGrant, SessionGrant};
 pub use suspended::HandleRevoke;
 #[cfg(test)]
 pub use suspended::Moved;
+pub use team::{Delivery, TeamGoal, TeamItem};
 pub use topic_names::agent_title;
 
 use crate::LockExt;

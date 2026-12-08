@@ -34,7 +34,7 @@ use crate::store::{
 };
 mod responders;
 
-pub(crate) use responders::responders;
+pub(crate) use responders::{responders, responders_in};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -430,10 +430,18 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                     break;
                 }
                 let since_user = since_last_user_message(hub, conv)?;
-                let mut speakers: Vec<String> = responders(&members, &since_user, basis.level() == Level::Room)
-                    .into_iter()
-                    .map(|m| m.id.clone())
-                    .collect();
+                // In a goal's thread a line that names nobody is the lead's (team agents T2).
+                let goal_lead = lane
+                    .thread
+                    .as_deref()
+                    .and_then(|t| hub.store.team_goal_in(&group_id, t))
+                    .filter(|g| matches!(g.state.as_str(), "open" | "stuck"))
+                    .map(|g| g.lead);
+                let mut speakers: Vec<String> =
+                    responders_in(&members, &since_user, basis.level() == Level::Room, goal_lead.as_deref())
+                        .into_iter()
+                        .map(|m| m.id.clone())
+                        .collect();
                 // The person message this round answers: an outside bot that joined after it never saw it.
                 let trigger = since_user.first().map_or(0, |e| e.seq);
                 speakers.retain(|id| sees(hub, &group_id, id, trigger));

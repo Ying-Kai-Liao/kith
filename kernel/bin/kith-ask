@@ -610,15 +610,16 @@ def why_of(e):
     return e.code if isinstance(e.code, str) and e.code else 'the Kith core did not answer'
 
 
-def end_asks(sessions=(), persons=()):
+def end_asks(sessions=(), persons=(), asks=()):
     """Stop, revoke and removal in one step (R5, R8): every delegation whose caller is one of `sessions` (reply_to.session) or
     `persons` (the person it was asked for, or the person of the --bg job) ends. Its run is stopped, its record is settled
     `stopped` and marked ended (nothing answers into it, hands over or resumes it afterwards), what its mailbox holds counts
     as read, and a card it parked on has nothing to resume. Then the wakes and waiters those callers are owed are withdrawn
     (a turn already running keeps what it carries: the host's Recheck refuses that one). A record already delivered or
     answered to its caller is history and stays. A record from before reply_to has no session and belongs to no lane, unless
-    its caller's person is named. Returns the ids ended."""
-    sessions, persons = set(sessions), set(persons)
+    its caller's person is named. `asks` names single ask ids (the host's team items end one ask at a time). Returns the
+    ids ended."""
+    sessions, persons, asks = set(sessions), set(persons), set(asks)
     ended, owed, to_stop = [], set(sessions), []
     wake = wake_queue()
     with box_locked():
@@ -628,6 +629,7 @@ def end_asks(sessions=(), persons=()):
             job = job_of(mid) or {}
             mine = reg['reply_to'].get('session') in sessions if sessions else False
             mine = mine or (reg.get('person') in persons or job.get('person') in persons if persons else False)
+            mine = mine or mid in asks
             if not mine:
                 continue
             to_stop.append((mid, reg))
@@ -981,13 +983,14 @@ def main(argv):
     if argv[0] == '--end':
         if from_agent_run():
             sys.exit('kith ask: only the owner (or the host, on Stop, a revoke or a removal) ends delegations')
-        sessions, persons, i = [], [], 1
+        sessions, persons, asks, i = [], [], [], 1
         while i < len(argv):
-            if argv[i] in ('--session', '--person') and i + 1 < len(argv):
-                (sessions if argv[i] == '--session' else persons).append(argv[i + 1]); i += 2
+            if argv[i] in ('--session', '--person', '--ask') and i + 1 < len(argv) and (
+                    argv[i] != '--ask' or ID.fullmatch(argv[i + 1])):
+                {'--session': sessions, '--person': persons, '--ask': asks}[argv[i]].append(argv[i + 1]); i += 2
             else:
                 sys.exit('usage: kith ask --end [--session S]... [--person P]...')
-        print('ended %s' % ' '.join(end_asks(sessions, persons)))
+        print('ended %s' % ' '.join(end_asks(sessions, persons, asks)))
         if unwithdrawn:
             print('kith ask: the runs are stopped, but the wakes of %s were not withdrawn (%s); run the end again '
                   'once it does' % (', '.join(sorted(unwithdrawn)), '; '.join(sorted(set(unwithdrawn.values())))), file=sys.stderr)
