@@ -140,10 +140,22 @@ public struct BotGuestPageRow: View {
         let line = model.provider.isEmpty ? model.line : "\(model.provider) · \(model.line)"
         // Active and invited bots have a page (an invite's page holds New link and Remove); the rest only report.
         let hasPage = model.actions.contains(.chevron) || bot.state == .invited
-        PageRow(title: model.title, subtitle: line, shorter: [model.line],
+        PageRow(title: model.title, subtitle: line, shorter: shorterLines(model),
                 trailing: hasPage ? .chevron : (model.actions.contains(.spinner) ? .busy : .none),
                 dimmed: bot.state.isEnded, open: hasPage ? { open(bot) } : nil) {
             BotGuestAvatar(provider: bot.provider, size: 46)
         }
+    }
+
+    /// Fallbacks for a line that doesn't fit: a short wording of the state, then the line alone.
+    private func shorterLines(_ model: BotGuestRowModel) -> [String] {
+        let short: String? = switch bot.state {
+        case .pending: viewer == .owner ? "Waiting for you" : "Waiting for approval"
+        case .denied: "Not allowed"
+        case .revoked: "Removed"
+        case .invited: "Invite not used"
+        default: nil
+        }
+        return [model.provider.isEmpty ? nil : short.map { "\(model.provider) · \($0)" }, short, model.line].compactMap { $0 }
     }
 }

@@ -34,25 +34,16 @@ public struct BotDetailView: View {
         InnerPage(bot.name, root: root, back: "Your bots", thing: true) {
             BotGuestAvatar(provider: bot.provider, size: 64)
         } context: {
-            PageStatus(stateWord(bot), dot: dot(bot))
+            PageStatus(stateLine(bot), dot: dot(bot))
         } content: {
             if viewer == .owner, !bot.conversations.isEmpty {
                 PageSection("In chats") {
                     PageGrid { ForEach(bot.conversations) { conversation in conversationRow(conversation) } }
                 }
             }
-            let details = facts(bot)
-            if !details.isEmpty {
-                PageSection("Details") {
-                    PageGrid {
-                        ForEach(details, id: \.title) { fact in
-                            SettingRow(fact.title, icon: fact.icon) { Text(fact.value).font(.subheadline).foregroundStyle(Palette.secondary) }
-                        }
-                    }
-                }
-            }
             if let error = guests.error { PageErrorLine(error) }
-            PageFooter("\(bot.name) can ask your agents for work. It can't see your files.")
+            // Only the owner's page: on an invited person's page the bot asks the owner's agents, not theirs.
+            if viewer == .owner { PageFooter("\(bot.name) can ask your agents for work. It can't see your files.") }
             if !bot.state.isEnded {
                 PageEndButton("Remove \(bot.name)", role: .destructive,
                               confirm: (title: "Remove \(bot.name)?", message: removeMessage(bot), action: "Remove")) {
@@ -61,7 +52,6 @@ public struct BotDetailView: View {
                 .disabled(guests.busy)
             }
         }
-        .summary { SummaryRow(primary: subtitle(bot)) }
         .actions { actions(bot) }
         .onChange(of: guests.bot(botId)) { _, new in if let new { last = new } }
         .botSheets($sheet, viewer: viewer)
@@ -96,15 +86,6 @@ public struct BotDetailView: View {
         accounts.selection = BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: chat)
     }
 
-    private func facts(_ bot: BotGuest) -> [(title: String, icon: String, value: String)] {
-        var rows: [(title: String, icon: String, value: String)] = []
-        if let joined = bot.joined { rows.append(("Joined", "calendar", joined.formatted(date: .abbreviated, time: .shortened))) }
-        if let seen = bot.lastSeen { rows.append(("Last asked", "clock", seen.formatted(date: .abbreviated, time: .shortened))) }
-        if let by = BotGuestRowModel.allowedBy(bot, viewer: viewer, ownerName: ownerName) { rows.append(("Allowed by", "checkmark.shield", by)) }
-        if let limits = BotGuestRowModel.limits(bot) { rows.append(("Limits", "gauge", limits)) }
-        return rows
-    }
-
     private func dot(_ bot: BotGuest) -> PageStatusDot {
         switch bot.state {
         case .active: bot.connected ? .ok : .off
@@ -113,15 +94,22 @@ public struct BotDetailView: View {
         }
     }
 
+    /// "Grok bot · online now", as on the board: who the bot is, then how it stands. An active bot that is away says when it
+    /// last asked.
+    private func stateLine(_ bot: BotGuest) -> String {
+        "\(subtitle(bot)) · \(stateWord(bot))"
+    }
+
     private func stateWord(_ bot: BotGuest) -> String {
         switch bot.state {
-        case .invited: "Invited"
-        case .joining: "Joining"
-        case .pending: "Waiting for an answer"
-        case .active: bot.connected ? "Online now" : "Active"
-        case .denied: "Denied"
-        case .revoked: "Removed"
-        case .unknown: "Unknown"
+        case .invited: "invited"
+        case .joining: "joining"
+        case .pending: "waiting"
+        case .active:
+            if bot.connected { "online now" } else if let seen = bot.lastSeen { "active \(RelativeTime.short(seen) == "now" ? "just now" : RelativeTime.short(seen) + " ago")" } else { "active" }
+        case .denied: "denied"
+        case .revoked: "removed"
+        case .unknown: "unknown"
         }
     }
 

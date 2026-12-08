@@ -83,7 +83,8 @@ public struct BotsView: View {
             EmptyView()
         } content: {
             if !any {
-                PageEmptyLine("No bots yet.", hint: "Tap + to invite one.")
+                // The "+" is only drawn on a pushed page (a sheet root has Close there) and only with agents to offer.
+                PageEmptyLine("No bots yet.", hint: !root && inviteStore != nil ? "Tap + to invite one." : nil)
             }
             ForEach(stores, id: \.computer.id) { store in
                 BotsComputerSection(store: store, titled: stores.count > 1) { bot in
