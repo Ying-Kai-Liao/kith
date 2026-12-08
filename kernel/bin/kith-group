@@ -3,6 +3,8 @@
 
   kith group add-bot <room> <bot> [--json]      let one of your bot guests (Grok) see a group room from now on
   kith group remove-bot <room> <bot> [--json]   take it out of the room
+  kith group lead <room> <agent> [--json]       make one of the room's agents its lead: it opens goals and hands work to the others
+  kith group lead <room> --clear [--json]       the room has no lead again (an ordinary room)
   kith group secret <room> --to <member|bot> [--label L] [--ttl MIN] [--json]
                                                 hand ONE member of the room a one-time secret. The value is read from stdin
                                                 only (never an argument): pipe it in, or type it at the no-echo prompt.
@@ -256,6 +258,22 @@ def cmd_member(args):
     return 0
 
 
+def cmd_lead(args):
+    room = pick_room(args.room)
+    if bool(args.agent) == bool(args.clear):
+        die('usage: kith group lead <room> <agent> | --clear [--json]', 2)
+    ans, why = host_call('setRoomLead', {'room': room['id'], 'agent': None if args.clear else args.agent})
+    if why:
+        die(why)
+    lead = (ans or {}).get('lead')
+    rname = room.get('name') or room['id']
+    if args.json:
+        print(json.dumps(ans))
+    else:
+        print(f'{lead} leads {rname}' if lead else f'{rname} has no lead')
+    return 0
+
+
 def read_value():
     """The secret from stdin. A terminal gets a no-echo prompt; a pipe is read whole. One trailing newline is the
     shell's, not the secret's."""
@@ -379,7 +397,7 @@ def main():
         sys.exit(cmd_bot_verb(sys.argv[2], sys.argv[3:]))
     ap = Parser(prog='kith')
     sub = ap.add_subparsers(dest='group', required=True)
-    for g, verbs in (('group', ('add-bot', 'remove-bot', 'secret', 'secrets')), ('bot', ('set',))):
+    for g, verbs in (('group', ('add-bot', 'remove-bot', 'lead', 'secret', 'secrets')), ('bot', ('set',))):
         vp = sub.add_parser(g).add_subparsers(dest='verb', required=True)
         for v in verbs:
             p = vp.add_parser(v)
@@ -393,13 +411,18 @@ def main():
                     p.add_argument('--ttl', type=int, metavar='MIN')
                     p.add_argument('--withdraw', metavar='ID')
                 continue
+            if v == 'lead':
+                p.add_argument('agent', nargs='?')
+                p.add_argument('--clear', action='store_true')
+                p.add_argument('--json', action='store_true')
+                continue
             p.add_argument('bot')
             p.add_argument('--json', action='store_true')
             if v == 'set':
                 p.add_argument('--wake-profile')
                 p.add_argument('--turn-timeout', type=int)
     args = ap.parse_args()
-    sys.exit({'set': cmd_set, 'secret': cmd_secret, 'secrets': cmd_secrets}.get(args.verb, cmd_member)(args))
+    sys.exit({'set': cmd_set, 'lead': cmd_lead, 'secret': cmd_secret, 'secrets': cmd_secrets}.get(args.verb, cmd_member)(args))
 
 
 if __name__ == '__main__':

@@ -120,6 +120,10 @@ pub struct RunIdentity {
     /// batch holds a line the owner sent, not only a wake's note). One of the signals the host takes for "the owner asked"
     /// (`followups`); fixed when the token is issued, never from a request; false for everything else.
     pub owner_channel: bool,
+    /// A lead's owner run (team agents T8): the goal, room and thread its turn works in. Set by the host from its own rows when
+    /// the token is minted and at the start of each turn (`RunGrant::set_team`), never from a request; `None` for every
+    /// other token (a member run, a guest, a room person, `issueAskToken`, a nested launch).
+    pub team: Option<crate::team::TeamScope>,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -234,6 +238,12 @@ impl TokenTable {
             .collect();
         if let Err(e) = write_saved(path, &Value::Array(records)) {
             tracing::warn!(path = %path.display(), "keeping owner ask tokens: {e:#}");
+        }
+    }
+
+    fn set_team(&self, key: &[u8; 32], team: Option<crate::team::TeamScope>) {
+        if let Some(e) = self.entries.locked().get_mut(key).filter(|e| e.identity.scope == TokenScope::OwnerAsk) {
+            e.identity.team = team;
         }
     }
 
@@ -413,6 +423,7 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             interactive: r["interactive"].as_bool() == Some(true),
             schedule: field("schedule"),
             owner_channel: r["ownerChannel"].as_bool() == Some(true),
+            team: None,
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -479,6 +490,14 @@ impl RunGrant {
             run_id: run.run_id.clone(),
             scope: TokenScope::Guest,
             core: Some(run),
+        }
+    }
+
+    /// Sets what the lead's turn works on (`identity.team`), at the start of each turn: the process lives across turns and
+    /// lanes, the scope is the turn's. Only an owner token the host's own table holds takes one; nothing else ever does.
+    pub fn set_team(&self, team: Option<crate::team::TeamScope>) {
+        if self.core.is_none() && self.scope == TokenScope::OwnerAsk {
+            self.table.set_team(&self.key, team);
         }
     }
 
@@ -644,6 +663,7 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         interactive: false,
         schedule: None,
         owner_channel: false,
+        team: None,
     }
 }
 
@@ -655,6 +675,20 @@ pub fn owner_ask_grant(
     reply: Option<AskReply>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
     owner_ask_grant_for(agent, session, reply, false)
+}
+
+/// [`owner_ask_grant`] for a lead's turn in a room (team agents T8): the token carries `team` from the start. The host sets
+/// it from its own rows; no other mint passes one.
+pub fn owner_ask_grant_team(
+    agent: &str,
+    session: &str,
+    team: Option<crate::team::TeamScope>,
+) -> Option<(RunGrant, Vec<(String, String)>)> {
+    let socket = SOCKET.get()?;
+    let identity = RunIdentity { team, ..ask_identity(agent, session, None) };
+    let grant = RunGrant::issue(table(), identity).ok()?;
+    let vars = grant.env(socket);
+    Some((grant, vars))
 }
 
 /// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread.
@@ -844,6 +878,8 @@ pub enum AccessCall {
     History(usize),
     /// An owner run's follow-up call (`followUp`, `followUps`, `followUpCancel`): see `followups.rs`.
     FollowUp(followups::Call),
+    /// A lead's team verb (`teamGoal`, `teamHand`, ...): see `team.rs`.
+    Team(crate::team::verbs::Verb),
     /// The `PreToolUse` hook asks to use up the yes of an auto-mode card for this call (`consumeOnce`): the key of the call,
     /// `None` for an input that gets no yes.
     ConsumeOnce(Option<String>),
@@ -1008,6 +1044,10 @@ pub fn authorize_with(
             let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 500) as usize;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::History(limit)) })
         }
+        m if team::is_team_method(m) => {
+            let verb = team::parse(m, &req, &identity)?;
+            Ok(Authorized { identity, ask: None, access: Some(AccessCall::Team(verb)) })
+        }
         "followUp" | "followUps" | "followUpCancel" => {
             let call = followups::parse(method, &req, &identity)?;
             Ok(Authorized { identity, ask: None, access: Some(AccessCall::FollowUp(call)) })
@@ -1097,6 +1137,7 @@ pub async fn handle_request(table: &TokenTable, line: &[u8], peer: PeerInfo) -> 
                 Response::Line(crate::cards::history::list(&hub, &identity, limit).await)
             }
             (Some(hub), AccessCall::FollowUp(call)) => Response::Line(followups::answer(&hub, &identity, call).await),
+            (Some(hub), AccessCall::Team(verb)) => Response::Line(team::answer(&hub, &identity, verb).await),
             (None, _) => Response::refused("Approvals aren't available right now."),
         },
         // `authorize_with` makes no other kind of job: a method either asks for a card or makes an access call.
@@ -1321,6 +1362,7 @@ mod tests {
             interactive: false,
             schedule: None,
             owner_channel: false,
+            team: None,
         }
     }
 
@@ -1789,6 +1831,7 @@ mod tests {
             interactive: false,
             schedule: None,
             owner_channel: false,
+            team: None,
             ..id(person)
         };
         let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
@@ -1880,6 +1923,7 @@ mod tests {
             interactive: false,
             schedule: None,
             owner_channel: false,
+            team: None,
             ..id("room-grp1-9")
         };
         let g = RunGrant::issue(&t, who).unwrap();
@@ -1984,6 +2028,7 @@ mod tests {
 
 mod followups;
 pub(crate) mod room;
+mod team;
 
 // Property tests (method in the file); a child of this module so they reach `with_ancestry`.
 #[cfg(test)]

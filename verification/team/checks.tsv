@@ -1,0 +1,25 @@
+# variant	cfg	property	expected
+# property "all" runs the cfg as it is (every INVARIANT and PROPERTY in it); a name runs the cfg with only that one.
+# --- the design with both fixes (F1 CommitRecheck, F2 RekickKai): 77,177 distinct states, every property holds ---
+base	base.cfg	all	pass
+base-stuckseen	base-stuckseen.cfg	all	pass
+# --- the design as the note reads literally: the two findings, kept as regressions ---
+base-literal	base-literal.cfg	NothingWhilePerson	fail
+base-literal-goal	base-literal-goal.cfg	GoalTransitions	fail
+base-nokaikick	base-nokaikick.cfg	NoSilentStall	fail
+# results.md lists NoLostResult with NoSilentStall as failing here; checked alone, TLC finds it holds, so only
+# NoSilentStall is a fail row (the run of the whole cfg stops at the first violated property).
+base-nokaikick	base-nokaikick.cfg	NoLostResult	pass
+# --- each broken variant fails the property it is there to show ---
+v1-nocas	v1-nocas.cfg	NeverStuckWhileWorking	fail
+v2a-markfirst	v2a-markfirst.cfg	NoLostResult	fail
+v2b-postfirst	v2b-postfirst.cfg	DeliverOnce	fail
+v3-norekick	v3-norekick.cfg	NoSilentStall	fail
+v3-norekick	v3-norekick.cfg	NoLostResult	fail
+v4-stopkeeps	v4-stopkeeps.cfg	ClosedNoWork	fail
+v5-checkfirst	v5-checkfirst.cfg	NothingWhilePerson	fail
+v6-nobound	v6-nobound.cfg	BoundedWakes	fail
+# --- v7: a quiet test that ignores Kai's line or an unseen notice is harmless for properties 1-7; StuckAllSeen tells them apart ---
+v7-ignorekai	v7-ignorekai.cfg	all	pass
+v7-ignorenotice	v7-ignorenotice.cfg	all	pass
+v7-ignorenotice-stuckseen	v7-ignorenotice-stuckseen.cfg	StuckAllSeen	fail

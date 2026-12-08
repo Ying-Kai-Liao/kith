@@ -159,7 +159,7 @@ pub(super) fn tables() -> Value {
         "env": {},
         "people": {"kai": {"owner": true, "name": "Kai"}, "sam": {"name": "Sam"}},
         "presets": {},
-        "members": {"echo": {"sam": {}}},
+        "members": {"echo": {"sam": {"own_accounts": true}}},
         "invites": {},
         "retired": {},
         "once": {},

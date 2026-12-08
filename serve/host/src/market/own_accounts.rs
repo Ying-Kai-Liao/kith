@@ -284,6 +284,93 @@ async fn close_stale(store: &Store, core: &impl OwnCore) -> Result<()> {
     first.map_or(Ok(()), Err)
 }
 
+/// An End (the contact ended by Remove or a leave, the last membership gone, a forget): the person's own accounts are
+/// deleted whatever happens to the rest of them, and no undo brings them back (plan section 6). Core writes only, so a
+/// caller that holds `AUTH_WRITES` (`forget_whole`) can run it: every switch of theirs goes off (the rows go with it), and
+/// every own account of theirs under any id they went by is marked closing with its rows dropped. The tokens are then
+/// deleted by [`settle_closing`], which every pass runs. Safe to repeat: a second run finds nothing to do.
+pub async fn end_marks(core: &impl OwnCore, person: &str) -> Result<()> {
+    let view = core.view().await?;
+    let (canon, agents, profiles) = owed_ending(&view, person);
+    for agent in agents {
+        core.write("people.ownAccounts", json!({"agent": agent, "person": canon, "off": true})).await?;
+    }
+    for (profile, who) in profiles {
+        core.write("people.ownAccountDisconnect", json!({"person": who, "profile": profile})).await?;
+    }
+    Ok(())
+}
+
+/// What an End of `person` still has to do in this view: their id now, the agents whose switch for them is on, and their
+/// own accounts (under any id they went by) not yet marked closing. All empty: nothing is left to end.
+fn owed_ending(view: &Value, person: &str) -> (String, Vec<String>, Vec<(String, String)>) {
+    // The person as the core has them now (their current id and every id they went by); an id the core no longer has is
+    // only itself, and the profiles that carry it are still theirs.
+    let canon = crate::market::access::canonical(view, person);
+    let mut ids = vec![canon.clone(), person.to_owned()];
+    if let Some(was) = view["people"][canon.as_str()]["was"].as_array() {
+        ids.extend(was.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    let agents: Vec<String> = view["members"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, rows)| rows.get(canon.as_str()).is_some_and(|r| r["own_accounts"].as_bool() == Some(true)))
+        .map(|(a, _)| a.clone())
+        .collect();
+    let profiles = guest_profiles(view, None)
+        .into_iter()
+        .filter(|(profile, who)| ids.contains(who) && view["closing_profiles"].get(profile.as_str()).is_none())
+        .collect();
+    (canon, agents, profiles)
+}
+
+/// [`end_marks`] under the write lock, then the deletes it owes.
+pub async fn end_person(store: &Store, core: &impl OwnCore, person: &str) -> Result<()> {
+    {
+        let _w = AUTH_WRITES.lock().await;
+        end_marks(core, person).await?;
+    }
+    settle_closing(store, core).await
+}
+
+/// Every person whose contact has ended is ended here, on every pass (level-triggered): a Remove, a leave from either
+/// side and a cloud removal all end the contact, and a pause does not. So is anyone with an own account and no membership
+/// here at all (live or set aside), which an `end_access` that failed leaves behind while their contact is still live or
+/// has no row. The view is read once; the write lock is taken only for a person who still has something to end.
+async fn settle_ended(store: &Store, core: &impl OwnCore) -> Result<()> {
+    let view = core.view().await?;
+    let joined = store.membership_people()?;
+    let mut people = store.ended_people()?;
+    for (profile, who) in guest_profiles(&view, None) {
+        if view["closing_profiles"].get(profile.as_str()).is_some() {
+            continue;
+        }
+        let canon = crate::market::access::canonical(&view, &who);
+        let mut ids = vec![canon.clone(), who.clone()];
+        if let Some(was) = view["people"][canon.as_str()]["was"].as_array() {
+            ids.extend(was.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+        if !ids.iter().any(|i| joined.contains(i)) {
+            people.push(canon);
+        }
+    }
+    people.sort();
+    people.dedup();
+    let mut first = None;
+    for person in people {
+        let (_, agents, profiles) = owed_ending(&view, &person);
+        if agents.is_empty() && profiles.is_empty() {
+            continue;
+        }
+        if let Err(e) = end_person(store, core, &person).await {
+            tracing::warn!(error = format!("{e:#}"), person, "couldn't end an ended person's own accounts yet");
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 /// One pass runs at a time: a second asks (the status poll, the loop) find one underway and leave it to finish.
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -302,6 +389,7 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
         }
     };
     note(guest::settle_owed(store).await);
+    note(settle_ended(store, core).await);
     note(settle_closing(store, core).await);
     for p in guest::all_pendings(store) {
         note(finish(store, core, &p).await.map(drop));
