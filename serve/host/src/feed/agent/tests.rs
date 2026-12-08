@@ -85,18 +85,18 @@ async fn a_chat_of_an_invited_person_a_deleted_chat_and_no_chat_are_refused() {
 }
 
 #[tokio::test]
-async fn twelve_new_cards_a_day_and_a_fold_that_replaces_does_not_count() {
+async fn a_hundred_new_cards_a_day_loop_guard_and_a_fold_that_replaces_does_not_count() {
     let f = Fixture::new();
-    for n in 0..11 {
+    for n in 0..99 {
         assert_eq!(f.post("acp:mine:", card(&format!("c{n}"))).await["ok"], true);
     }
     let fold = |title: &str| json!({"kind": "note", "title": title, "fold": "daily"});
-    assert_eq!(f.post("acp:mine:", fold("one")).await["ok"], true, "the twelfth");
-    let over = f.post("acp:mine:", card("thirteen")).await;
+    assert_eq!(f.post("acp:mine:", fold("one")).await["ok"], true, "the hundredth");
+    let over = f.post("acp:mine:", card("over")).await;
     assert_eq!(over["ok"], false);
     assert!(over["error"].as_str().unwrap().starts_with("feed limit for today: fold into an earlier post"), "{over}");
     assert_eq!(f.post("acp:mine:", fold("two")).await["ok"], true, "a fold that replaces a card");
-    assert_eq!(f.hub.store.posts_page(None, 50).unwrap().len(), 12);
+    assert_eq!(f.hub.store.posts_page(None, 200).unwrap().len(), 100);
     // another agent has its own day
     let other = agent_post(&f.hub, &ask_identity("other", "acp:others:", None), &card("mine")).await;
     assert_eq!(other["ok"], true, "{other}");

@@ -345,17 +345,6 @@ impl TokenTable {
         self.entries.locked().len()
     }
 
-    /// The agent and session a live token stands for, without the peer check: for an answer that only holds something back
-    /// (a held call), where an unknown token is the same as none.
-    pub fn session_of(&self, token: &str) -> Option<(String, String)> {
-        let entries = self.entries.locked();
-        let e = entries.get(&digest(token))?;
-        if e.expires.is_some_and(|t| t <= Instant::now()) {
-            return None;
-        }
-        Some((e.identity.agent.clone(), e.identity.session.clone()))
-    }
-
     /// The one place a token becomes an identity: the token must be live and the peer must be the run's own process
     /// or below it. Unknown, revoked, unbound and foreign peers are all `None`.
     pub fn resolve(&self, token: &str, peer: PeerInfo) -> Option<RunIdentity> {
