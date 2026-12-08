@@ -402,12 +402,15 @@ public enum OwnAccountWords {
     public static func connectTitle(agents: [String], owner: String, service: String) -> String {
         agents.count == 1 ? "Let \(agents[0]) read your \(service)" : "Let \(possessive(owner)) agents read your \(service)"
     }
-    public static func readOnlyLine(agents: [String]) -> String {
-        agents.count == 1 ? "\(agents[0]) can find and read files. It can't change, share or delete them." : "They can find and read files. They can't change, share or delete them."
+    /// "designer" for one agent switched on, "Kai's agents" for none or several (no pronoun: the scan test holds the line).
+    static func subject(_ agents: [String], owner: String) -> String { agents.count == 1 ? agents[0] : "\(possessive(owner)) agents" }
+
+    public static func readOnlyLine(agents: [String], owner: String) -> String {
+        "\(subject(agents, owner: owner)) can find and read files. Nothing gets changed, shared or deleted."
     }
     public static func chatsOnly(owner: String) -> String { "Not in \(possessive(owner)) chats, rooms or anyone else's." }
     public static func keptLine(agents: [String], owner: String, computer: String) -> String {
-        "What \(agents.count == 1 ? "\(agents[0]) reads" : "they read") is saved on \(computer). The sign-in sits in \(possessive(owner)) Composio account, so \(owner) could open your Drive too."
+        "What \(subject(agents, owner: owner)) \(agents.count == 1 ? "reads" : "read") is saved on \(computer). The sign-in sits in \(possessive(owner)) Composio account, so \(owner) could open your Drive too."
     }
     public static let fineprint = "Google will ask you to allow Composio, the service Kith signs in with. Take it back any time, here or at Google."
 

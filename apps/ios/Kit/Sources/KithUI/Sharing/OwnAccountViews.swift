@@ -213,7 +213,7 @@ public struct OwnAccountConnectSheet: View {
             }
             .frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
-                promise("lock", "Read only", OwnAccountWords.readOnlyLine(agents: switchedOn))
+                promise("lock", "Read only", OwnAccountWords.readOnlyLine(agents: switchedOn, owner: owner))
                 promise("bubble.left", "In your chats only", OwnAccountWords.chatsOnly(owner: owner))
                 promise("externaldrive", "Kept on \(OwnAccountWords.possessive(owner)) side", OwnAccountWords.keptLine(agents: switchedOn, owner: owner, computer: computer))
             }
