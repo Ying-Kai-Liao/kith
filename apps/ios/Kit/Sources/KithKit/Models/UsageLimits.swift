@@ -167,7 +167,7 @@ public struct BotsCap: Codable, Hashable, Sendable {
     public var cap: Double?
     public var spent: Double
 
-    /// "$3.00 of $50", or what they spent when there is no cap.
+    /// "$3 of $50", or what they spent when there is no cap.
     public var line: String {
         cap.map { Spend.of(spent, $0, cents: true) } ?? "\(Spend.money(spent, cents: true)) this month"
     }

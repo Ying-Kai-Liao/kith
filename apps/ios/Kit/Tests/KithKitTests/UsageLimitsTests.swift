@@ -107,6 +107,6 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 10, day:
     let json = #"{"agent":"video","month":"2026-10","people":{"owner":12.5,"mia":20.1},"budgets":{"mia":20,"sam":null}}"#
     let p = try JSONDecoder().decode(AgentPeople.self, from: Data(json.utf8))
     #expect(p.line(for: "mia") == "$20.10 of $20")
-    #expect(p.line(for: "sam") == "$0.00 this month")
+    #expect(p.line(for: "sam") == "$0 this month")
     #expect(p.line(for: "owner") == "$12.50 this month")
 }
