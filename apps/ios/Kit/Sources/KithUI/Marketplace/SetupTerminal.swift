@@ -57,8 +57,11 @@ struct SetupTerminalView: View {
             if let error = session.error {
                 Text(error).foregroundStyle(Palette.danger)
             } else if let code = session.exitCode {
-                Image(systemName: code == 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(code == 0 ? Palette.added : Palette.warning)
+                if code == 0 {
+                    DoneMark()
+                } else {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warning)
+                }
                 Text(code == 0 ? "Finished." : "Ended with an error (\(code)).")
                     .foregroundStyle(Palette.secondary)
             } else {

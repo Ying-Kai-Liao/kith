@@ -15,7 +15,6 @@ mod analytics;
 mod api;
 mod ask_cmd;
 mod background;
-mod buzz;
 mod calls;
 mod cards;
 mod channels;

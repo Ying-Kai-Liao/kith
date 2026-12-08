@@ -68,8 +68,9 @@ struct HomeFeedStack: View {
     }
 
     /// Opens a chat the way Crew does: through `AppStore.openBot`, landing on the entry when given.
-    private func openChat(_ store: BotStore, chat: String, entry: String?) {
-        store.focusEntry = entry.map { .init(chat: chat, entry: $0) }
+    /// A Feed post's `thread` and `factAt` come along when the card passes them (see `BotStore.jump`).
+    private func openChat(_ store: BotStore, chat: String, entry: String?, thread: String? = nil, factAt: Date? = nil) {
+        store.jump(chat: chat, entry: entry, thread: thread, factAt: factAt)
         app.openBot(BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: chat))
     }
 
