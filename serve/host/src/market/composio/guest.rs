@@ -60,26 +60,50 @@ async fn auth_config(key: &str, slug: &str) -> Result<String> {
         .flatten()
         .find(|a| text(&a["name"]).as_deref() == Some(name.as_str()) && super::enabled(a))
         .and_then(|a| text(&a["id"]));
-    if let Some(id) = found {
-        return Ok(id);
-    }
-    let made = post(
-        key,
-        "/auth_configs",
-        &json!({"toolkit": {"slug": slug}, "auth_config": {
-            "type": "use_composio_managed_auth", "name": name, "credentials": {"scopes": scopes}}}),
-    )
-    .await
-    // Never fall back to the full scope: a refusal here is the answer.
-    .map_err(|e| {
-        anyhow!(
-            "Composio wouldn't make a read-only sign-in for {}, so nothing was connected ({e:#})",
-            super::title_case(slug)
+    let id = if let Some(id) = found {
+        id
+    } else {
+        let made = post(
+            key,
+            "/auth_configs",
+            &json!({"toolkit": {"slug": slug}, "auth_config": {
+                "type": "use_composio_managed_auth", "name": name, "credentials": {"scopes": scopes}}}),
         )
-    })?;
-    text(&made["auth_config"]["id"])
-        .or_else(|| text(&made["id"]))
-        .ok_or_else(|| anyhow!("Composio didn't return the read-only sign-in"))
+        .await
+        // Never fall back to the full scope: a refusal here is the answer.
+        .map_err(|e| {
+            anyhow!(
+                "Composio wouldn't make a read-only sign-in for {}, so nothing was connected ({e:#})",
+                super::title_case(slug)
+            )
+        })?;
+        text(&made["auth_config"]["id"])
+            .or_else(|| text(&made["id"]))
+            .ok_or_else(|| anyhow!("Composio didn't return the read-only sign-in"))?
+    };
+    // Read it back, found or just made: a config someone edited (or one Composio made with other scopes) is not the
+    // read-only one, and nothing is connected through it.
+    let back = get(key, &format!("/auth_configs/{}", super::checked_slug(&id)?), &[]).await?;
+    if !scopes_are(&back, scopes) {
+        bail!("The sign-in Composio holds for {} is not read only, so nothing was connected", super::title_case(slug));
+    }
+    Ok(id)
+}
+
+/// Whether an auth config's scopes are exactly `want` (comma-separated): no more and no fewer, in any order.
+fn scopes_are(config: &Value, want: &str) -> bool {
+    let said = [&config["credentials"]["scopes"], &config["auth_config"]["credentials"]["scopes"]]
+        .into_iter()
+        .find(|v| !v.is_null());
+    let list = |raw: &str| -> std::collections::BTreeSet<String> {
+        raw.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_owned).collect()
+    };
+    let have = match said {
+        Some(Value::String(s)) => list(s),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        _ => return false,
+    };
+    have == list(want)
 }
 
 /// A sign-in the guest has begun and not finished: bound to their first id, which a re-added person never has again.
@@ -109,6 +133,16 @@ pub fn read_pending(store: &Store, first: &str, connector: &str) -> Result<Optio
 pub fn pendings_of(store: &Store, first: &str) -> Vec<Pending> {
     store
         .kv_prefix(&format!("{PENDING}{first}@"))
+        .into_iter()
+        .filter_map(|k| store.kv_get(&k))
+        .filter_map(|raw| serde_json::from_str(&raw).ok())
+        .collect()
+}
+
+/// Every open sign-in of every person (the sweep's: it does not wait for a guest to call in).
+pub fn all_pendings(store: &Store) -> Vec<Pending> {
+    store
+        .kv_prefix(PENDING)
         .into_iter()
         .filter_map(|k| store.kv_get(&k))
         .filter_map(|raw| serde_json::from_str(&raw).ok())
@@ -151,11 +185,68 @@ pub fn mint_hex(n: usize) -> String {
     uuid::Uuid::new_v4().simple().to_string().chars().take(n).collect()
 }
 
+/// Accounts at Composio that must be deleted: `guest.owed.<account id>`. An account is never forgotten before it is
+/// deleted: the row is written first (durably), the delete is tried, and only a delete that worked ends the row. The sweep
+/// pays the rest, so a failed delete leaves a debt and never a token Kith has no record of (G4).
+pub const OWED: &str = "guest.owed.";
+
+pub fn owe_delete(store: &Store, account_id: &str) -> Result<()> {
+    store.kv_set(&format!("{OWED}{account_id}"), account_id)
+}
+
+/// The accounts a delete is owed for.
+pub fn owed(store: &Store) -> Vec<String> {
+    store.kv_prefix(OWED).into_iter().filter_map(|k| k.strip_prefix(OWED).map(str::to_owned)).collect()
+}
+
+/// Deletes an owed account; the debt ends only when Composio has it gone.
+pub async fn pay_owed(store: &Store, account_id: &str) -> Result<()> {
+    delete_account_of(store, account_id).await?;
+    store.kv_delete(&format!("{OWED}{account_id}"))
+}
+
+/// Pays every owed delete. The first failure is the error; the rest are still tried.
+pub async fn settle_owed(store: &Store) -> Result<()> {
+    let mut first = None;
+    for id in owed(store) {
+        if let Err(e) = pay_owed(store, &id).await {
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// Whether Composio is set up here (so a delete can be tried at all).
+pub fn configured(store: &Store) -> bool {
+    config(store).is_ok()
+}
+
+/// How many sign-ins one person may start in an hour: each makes a Composio user and a link on the owner's account.
+const STARTS_PER_HOUR: usize = 5;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+/// Each person's recent starts: `guest.rate.<first id>@`.
+pub const RATE: &str = "guest.rate.";
+
+/// Counts a start against the person's hour, or refuses when they have used it.
+fn take_start(store: &Store, first: &str) -> Result<()> {
+    let key = format!("{RATE}{first}@");
+    let now = crate::store::now_ms();
+    let mut starts: Vec<i64> = store.kv_read(&key)?.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    starts.retain(|t| now - t < HOUR_MS);
+    if starts.len() >= STARTS_PER_HOUR {
+        bail!("Too many sign-ins started in the last hour; try again later.");
+    }
+    starts.push(now);
+    store.kv_set(&key, &serde_json::to_string(&starts)?)
+}
+
 /// Begins a guest's sign-in: a Composio user of its own, the read-only config, a link. Replaces an earlier pending one of
-/// the same person and app (its unfinished account is deleted, best effort). Returns the pending row and the link.
+/// the same person and app (its unfinished account is owed a delete, paid at once and by the sweep). At most five starts a
+/// person an hour. Returns the pending row and the link.
 pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pending, String)> {
     let toolkit = toolkit_of(connector)?;
     let c = config(store).map_err(|_| anyhow!("Composio isn't set up on this computer yet"))?;
+    take_start(store, first)?;
     let config_id = auth_config(&c.key, &toolkit).await?;
     let user_id = format!("kith-guest-{}", uuid::Uuid::new_v4());
     let v = post(&c.key, "/connected_accounts/link", &json!({"auth_config_id": config_id, "user_id": user_id})).await?;
@@ -172,11 +263,18 @@ pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pendi
         started_at: crate::store::now_ms(),
     };
     let old = read_pending(store, first, connector).ok().flatten();
-    store.kv_set(&pending_key(first, connector), &serde_json::to_string(&pending)?)?;
+    // The old account is owed before its row is replaced; the new one is owed if its row cannot be kept.
+    if let Some(old) = &old {
+        owe_delete(store, &old.account_id)?;
+    }
+    if let Err(e) = store.kv_set(&pending_key(first, connector), &serde_json::to_string(&pending)?) {
+        let _ = owe_delete(store, &pending.account_id);
+        return Err(e);
+    }
     if let Some(old) = old
-        && let Err(error) = delete_account(&c, &old.account_id).await
+        && let Err(error) = pay_owed(store, &old.account_id).await
     {
-        tracing::warn!(error = format!("{error:#}"), "couldn't delete an abandoned guest sign-in");
+        tracing::warn!(error = format!("{error:#}"), "couldn't delete an abandoned guest sign-in yet; it is owed");
     }
     Ok((pending, url))
 }
@@ -234,6 +332,11 @@ pub async fn call(store: &Store, toolkit: &str, held: &Held, name: &str, args: &
     let slot = read_slot(store, profile, inc)?.ok_or_else(no_sign_in)?;
     if slot.toolkit != toolkit {
         bail!("the account {profile} is for another app");
+    }
+    // The sign-in was made for the person the check resolved, whatever id they go by now.
+    let view = crate::api::authority::secrets_view().await?;
+    if crate::market::access::canonical(&view, &slot.first) != held.person {
+        bail!("the account {profile} was not made by this person");
     }
     let c = Config { user_id: slot.user_id.clone(), connections: Vec::new(), ..config(store)? };
     let account = Connection {

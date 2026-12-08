@@ -15,7 +15,23 @@ use std::sync::Mutex;
 const CONNECTOR: &str = "composio-googledrive";
 
 fn guest_held(inc: &str) -> Held {
-    Held { profile: Some(format!("{CONNECTOR}/g-1")), inc: Some(inc.to_owned()), guest: true }
+    Held { profile: Some(format!("{CONNECTOR}/g-1")), inc: Some(inc.to_owned()), guest: true, person: "ben-now".into() }
+}
+
+/// The tables a guest call reads (`secrets_view`) pinned for the test, let go on drop.
+struct PinnedView;
+
+impl PinnedView {
+    fn new(view: Value) -> Self {
+        *crate::api::authority::TEST_VIEW.lock().unwrap() = Some(Ok(view));
+        Self
+    }
+}
+
+impl Drop for PinnedView {
+    fn drop(&mut self) {
+        *crate::api::authority::TEST_VIEW.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
 }
 
 fn slot() -> Slot {
@@ -56,6 +72,7 @@ fn drive_fake(status: &'static str) -> impl Fn(&str, &str, &Value) -> (u16, Valu
 #[tokio::test]
 async fn a_guest_call_runs_as_their_own_user_and_account_and_an_owner_call_is_unchanged() {
     let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let _view = PinnedView::new(view());
     let store = store_with(vec![], crate::store::now_ms());
     let owners = Connection {
         id: "ca_kai".into(),
@@ -91,6 +108,7 @@ async fn a_guest_call_runs_as_their_own_user_and_account_and_an_owner_call_is_un
 #[tokio::test]
 async fn a_guest_without_a_sign_in_of_their_own_never_falls_back_to_the_computers_account() {
     let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let _view = PinnedView::new(view());
     let owners = Connection {
         id: "ca_kai".into(),
         toolkit: "googledrive".into(),
@@ -112,8 +130,19 @@ async fn a_guest_without_a_sign_in_of_their_own_never_falls_back_to_the_computer
     assert_eq!(fake.count("POST", "/tools/execute/GOOGLEDRIVE_FIND"), 0, "nothing ran as anyone");
 }
 
+const READ_ONLY: &str = "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/userinfo.email";
+
 fn config_fake(refuse_scopes: bool) -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
+    config_fake_with(refuse_scopes, READ_ONLY)
+}
+
+/// A Composio whose guest config reads back `held_scopes`.
+fn config_fake_with(
+    refuse_scopes: bool,
+    held_scopes: &'static str,
+) -> impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static {
     move |method, path, body| match (method, path) {
+        ("GET", "/auth_configs/ac_guest") => (200, json!({"id": "ac_guest", "credentials": {"scopes": held_scopes}})),
         ("GET", "/auth_configs") => (
             200,
             json!({"items": [{"id": "ac_kai", "name": "Kith googledrive", "status": "ENABLED", "is_composio_managed": true}]}),
@@ -387,4 +416,157 @@ async fn use_reads_the_revision_under_the_current_id_and_retries_once_after_a_st
     *core.stale_once.lock().unwrap() = false;
     core.refuse.lock().unwrap().push("people.ownAccountUse");
     assert!(own_accounts::use_account(&core, "ben", "designer", CONNECTOR, true).await.is_err());
+}
+
+#[tokio::test]
+async fn a_guest_config_that_is_not_exactly_read_only_is_never_used() {
+    for held in [
+        "https://www.googleapis.com/auth/drive",
+        "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/drive.readonly",
+        "",
+    ] {
+        let fake = Fake::start(config_fake_with(false, held)).await;
+        let store = store_with(vec![], crate::store::now_ms());
+        let e = guest::start(&store, "ben", CONNECTOR).await.unwrap_err().to_string();
+        assert!(e.contains("not read only"), "{held}: {e}");
+        assert_eq!(fake.count("POST", "/connected_accounts/link"), 0);
+    }
+    // and one found by name is read back too, not trusted
+    let _fake = Fake::start(move |m, p, _| match (m, p) {
+        ("GET", "/auth_configs") => (
+            200,
+            json!({"items": [{"id": "ac_guest", "name": "Kith guests read only googledrive", "status": "ENABLED"}]}),
+        ),
+        ("GET", "/auth_configs/ac_guest") => {
+            (200, json!({"credentials": {"scopes": "https://www.googleapis.com/auth/drive"}}))
+        }
+        _ => (404, json!({})),
+    })
+    .await;
+    let store = store_with(vec![], crate::store::now_ms());
+    assert!(guest::start(&store, "ben", CONNECTOR).await.is_err());
+}
+
+#[tokio::test]
+async fn a_sign_in_is_rate_limited_per_person_an_hour() {
+    let _fake = Fake::start(config_fake(false)).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    for _ in 0..5 {
+        guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    }
+    let e = guest::start(&store, "ben", CONNECTOR).await.unwrap_err().to_string();
+    assert!(e.contains("Too many"), "{e}");
+    guest::start(&store, "pat", CONNECTOR).await.expect("another person has their own hour");
+    // a removal forgets the count with the person
+    store.forget_person_rows("ben").unwrap();
+    guest::start(&store, "ben", CONNECTOR).await.expect("a person added again starts fresh");
+}
+
+#[tokio::test]
+async fn an_account_whose_delete_fails_is_owed_never_forgotten() {
+    // Composio refuses every delete
+    let _fake = Fake::start(move |m, p, b| match (m, p) {
+        ("DELETE", _) => (500, json!({})),
+        _ => drive_fake("ACTIVE")(m, p, b),
+    })
+    .await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    // a finish the core refuses (the person was removed)
+    set_pending(&store, &p);
+    core.refuse.lock().unwrap().push("people.ownProfileCreate");
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert_eq!(guest::owed(&store), ["ca_ben"], "the pending row is gone but the account is owed");
+}
+
+#[tokio::test]
+async fn an_abandoned_sign_in_whose_delete_fails_stays_owed_and_the_sweep_pays_it_without_the_guest() {
+    let deletes_work = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let works = deletes_work.clone();
+    let _fake = Fake::start(move |m, p, _| match (m, p) {
+        ("GET", "/connected_accounts/ca_ben") => (200, json!({"status": "INITIATED"})),
+        ("DELETE", "/connected_accounts/ca_ben") if works.load(std::sync::atomic::Ordering::SeqCst) => (200, json!({})),
+        ("DELETE", _) => (500, json!({})),
+        _ => (404, json!({})),
+    })
+    .await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let old = Pending { started_at: 0, ..pending("ben") };
+    set_pending(&store, &old);
+    assert_eq!(own_accounts::finish(&store, &core, &old).await.unwrap(), Finish::Failed);
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+    // nobody calls in: the pass over every guest pays it once Composio lets the delete through
+    assert!(own_accounts::settle_all(&store, &core).await.is_err());
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+    deletes_work.store(true, std::sync::atomic::Ordering::SeqCst);
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn replacing_a_sign_in_owes_the_old_account_until_it_is_deleted() {
+    let fake = Fake::start(move |m, p, b| match (m, p) {
+        ("DELETE", _) => (500, json!({})),
+        _ => config_fake(false)(m, p, b),
+    })
+    .await;
+    let store = store_with(vec![], crate::store::now_ms());
+    guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    assert_eq!(guest::owed(&store), ["ca_new"], "the replaced account's delete failed: owed, not forgotten");
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_new"), 1);
+}
+
+#[tokio::test]
+async fn removing_a_person_turns_their_open_sign_ins_into_owed_deletes() {
+    let (store, p) = (guest_store(), pending("ben"));
+    set_pending(&store, &p);
+    store.forget_person_rows("ben").unwrap();
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+}
+
+#[tokio::test]
+async fn the_pass_over_every_guest_finishes_what_a_removed_person_left_with_no_one_calling() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    // a closing mark the core set on removal, and an owed delete
+    let (profile, inc) = with_account(&core, &store);
+    core.view.lock().unwrap()["closing_profiles"][profile.as_str()] = json!(inc);
+    guest::owe_delete(&store, "ca_other").unwrap();
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(core.methods(), ["people.secretDrop"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_other"), 1);
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn closing_the_guests_first_marks_them_and_deletes_their_accounts() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    with_account(&core, &store);
+    own_accounts::close_guests(&store, &core, Some("composio-gmail")).await;
+    assert_eq!(core.methods(), Vec::<String>::new(), "another app's guests are not touched");
+    own_accounts::close_guests(&store, &core, Some(CONNECTOR)).await;
+    assert_eq!(core.methods(), ["people.ownAccountDisconnect", "people.secretDrop"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+}
+
+#[tokio::test]
+async fn a_slot_made_by_another_person_is_refused_through_a_rename_it_is_not() {
+    let _fake = Fake::start(drive_fake("ACTIVE")).await;
+    let store = store_with(vec![], crate::store::now_ms());
+    let args = json!({"slug": "GOOGLEDRIVE_FIND", "arguments": {}});
+    guest::write_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef", &slot()).unwrap();
+    {
+        let _view = PinnedView::new(view());
+        call(&store, CONNECTOR, "execute", &args, &guest_held("0123456789abcdef")).await.expect("ben is ben-now");
+    }
+    let mut other = view();
+    other["people"]["pat"] = json!({});
+    let _view = PinnedView::new(other);
+    let held = Held { person: "pat".into(), ..guest_held("0123456789abcdef") };
+    let e = call(&store, CONNECTOR, "execute", &args, &held).await.unwrap_err().to_string();
+    assert!(e.contains("not made by this person"), "{e}");
 }

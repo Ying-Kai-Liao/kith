@@ -87,10 +87,13 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
         if open(&seen.status) && crate::store::now_ms() - p.started_at < OPEN_FOR_MS {
             return Ok(Finish::Open);
         }
-        // Abandoned, expired or failed: nothing connected, so nothing is left there either.
-        let gone = guest::delete_account_of(store, &p.account_id).await;
+        // Abandoned, expired or failed: the delete is owed before the row goes, so a failed one is paid by the sweep.
+        guest::owe_delete(store, &p.account_id)?;
         guest::drop_pending(store, p)?;
-        return gone.map(|()| Finish::Failed);
+        if let Err(e) = guest::pay_owed(store, &p.account_id).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't delete an abandoned guest sign-in yet; it is owed");
+        }
+        return Ok(Finish::Failed);
     }
     let landed = {
         // Under the lock removal takes: the read of the pending row and the core's write are one step against it.
@@ -119,6 +122,8 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
             }
             // Refused (removed, cut off, another start): the finish lands nowhere.
             Err(e) if refused(&e) => {
+                // Owed before anything is forgotten: the account is live at Composio until it is deleted.
+                guest::owe_delete(store, &p.account_id)?;
                 guest::drop_pending(store, p)?;
                 guest::remove_slot(store, &p.profile, &p.inc)?;
                 false
@@ -128,7 +133,9 @@ pub async fn finish(store: &Store, core: &impl OwnCore, p: &Pending) -> Result<F
         }
     };
     if !landed {
-        guest::delete_account_of(store, &p.account_id).await?;
+        if let Err(e) = guest::pay_owed(store, &p.account_id).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't delete a refused guest sign-in yet; it is owed");
+        }
         return Ok(Finish::Failed);
     }
     Ok(Finish::Done)
@@ -224,4 +231,61 @@ pub async fn use_account(core: &impl OwnCore, first: &str, agent: &str, connecto
         }
     }
     Err(last.unwrap_or_else(|| anyhow!("the account changed while this ran; try again")))
+}
+
+/// One pass over every guest, whether or not any of them calls in (a removed person can't): owed deletes at Composio, every
+/// closing profile, every open sign-in. Level-triggered like `removal::settle_owed`; the first failure is the error and the
+/// marks stay for the next pass. Needs Composio set up (without it nothing can be deleted) and an open vault.
+pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
+    if !store.vault.is_open() || !guest::configured(store) {
+        return Ok(());
+    }
+    let mut first = None;
+    let mut note = |r: Result<()>| {
+        if let Err(e) = r {
+            first.get_or_insert(e);
+        }
+    };
+    note(guest::settle_owed(store).await);
+    note(settle_closing(store, core).await);
+    for p in guest::all_pendings(store) {
+        note(finish(store, core, &p).await.map(drop));
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// How often the host looks, besides at its start.
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The host's loop: [`settle_all`] at start and every minute.
+pub async fn sweep_loop(hub: std::sync::Arc<crate::hub::Hub>) {
+    loop {
+        if let Err(e) = settle_all(&hub.store, &RealCore).await {
+            tracing::debug!(error = format!("{e:#}"), "guest accounts: a pass left something for the next");
+        }
+        tokio::time::sleep(SWEEP_EVERY).await;
+    }
+}
+
+/// Closes the guests' profiles of `connector` (all of them with `None`) before the app or the key they sit under goes: each
+/// is marked closing in the core (nothing is granted on it any more), and the sweep deletes its account with the key that
+/// still holds it. A profile that can't be closed now stays for the sweep; this never blocks the owner.
+pub async fn close_guests(store: &Store, core: &impl OwnCore, connector: Option<&str>) {
+    let Ok(view) = core.view().await else { return };
+    let mine: Vec<(String, String)> = view["profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, p)| {
+            p["by_person"].as_bool() == Some(true)
+                && name.starts_with(super::composio::PREFIX)
+                && connector.is_none_or(|c| name.starts_with(&format!("{c}/")))
+        })
+        .filter_map(|(name, p)| Some((name.clone(), p["person"].as_str()?.to_owned())))
+        .collect();
+    for (profile, person) in mine {
+        if let Err(e) = disconnect(store, core, &person, &profile).await {
+            tracing::warn!(error = format!("{e:#}"), "couldn't close a guest's account first; the sweep will");
+        }
+    }
 }

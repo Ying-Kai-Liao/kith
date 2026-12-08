@@ -44,6 +44,8 @@ pub struct Held {
     /// The call is a guest's: the account is that person's own (guest-own-connectors), so it never falls back to anything
     /// of the owner's (the connector row's environment, the computer's one Composio user).
     pub guest: bool,
+    /// For a guest: the id the tables know them by now, so a sign-in made under their first id is theirs through a rename.
+    pub person: String,
 }
 
 impl Held {
@@ -179,7 +181,7 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
         return Err(format!("the account {profile} is being deleted"));
     }
     let inc = view["profile_incs"][profile.as_str()].as_str().filter(|i| !i.is_empty() && *i != "0").map(str::to_owned);
-    Ok(Held { profile: Some(profile), inc, guest: !owner_run })
+    Ok(Held { profile: Some(profile), inc, guest: !owner_run, person: if owner_run { String::new() } else { person } })
 }
 
 /// Checks one call. `Err` carries a sentence for the agent to read and has been logged (connector, agent, person; never a

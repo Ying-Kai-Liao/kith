@@ -211,13 +211,25 @@ async fn my_account_connect(hub: &Hub, core: &impl OwnCore, person: &str, connec
 async fn my_account_disconnect(hub: &Hub, core: &impl OwnCore, person: &str, connector: &str) -> Result<Value> {
     guest::toolkit_of(connector)?;
     let first = first_of(person).await?;
+    // An unfinished sign-in goes first, under the lock a finish takes: a finish that began earlier has made its profile
+    // before this runs (the view below sees it), and one that begins later finds no row and makes nothing. Its account is
+    // owed a delete before the row goes.
+    let dropped = {
+        let _w = crate::api::people::AUTH_WRITES.lock().await;
+        let p = guest::read_pending(&hub.store, &first, connector)?;
+        if let Some(p) = &p {
+            guest::owe_delete(&hub.store, &p.account_id)?;
+            guest::drop_pending(&hub.store, p)?;
+        }
+        p
+    };
+    if let Some(p) = dropped
+        && let Err(e) = guest::pay_owed(&hub.store, &p.account_id).await
+    {
+        tracing::warn!(error = format!("{e:#}"), "couldn't delete an unfinished guest sign-in yet; it is owed");
+    }
     let view = core.view().await?;
     let canon = canonical(&view, &first);
-    // An unfinished sign-in goes too: its account at Composio is deleted and the row with it.
-    if let Some(p) = guest::read_pending(&hub.store, &first, connector)? {
-        guest::delete_account_of(&hub.store, &p.account_id).await?;
-        guest::drop_pending(&hub.store, &p)?;
-    }
     for (profile, _) in own_accounts::own_profiles(&view, &canon, connector) {
         own_accounts::disconnect(&hub.store, core, &canon, &profile).await?;
     }

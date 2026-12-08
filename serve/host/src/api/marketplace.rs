@@ -111,6 +111,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 if let Err(error) = market::removal::settle_owed(&polled.store, &market::removal::AuthCli, None).await {
                     tracing::warn!(error = format!("{error:#}"), "couldn't finish releasing a Composio app");
                 }
+                // Guests' accounts: owed deletes, closing marks and open sign-ins, whether or not a guest calls in.
+                if let Err(error) =
+                    market::own_accounts::settle_all(&polled.store, &market::own_accounts::RealCore).await
+                {
+                    tracing::debug!(error = format!("{error:#}"), "a guest accounts pass left something for the next");
+                }
                 market::composio::refresh_soon(&polled.store).await;
             });
             market::composio::status(&hub.store)?
@@ -118,6 +124,14 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
             let grants = market::removal::AuthCli;
+            // The guests' accounts sit under this key's project: closed first, so the key that holds them deletes them.
+            market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, None).await;
+            if let Err(error) = market::own_accounts::settle_all(&hub.store, &market::own_accounts::RealCore).await {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "guest accounts are still owed a delete under the old key"
+                );
+            }
             if key.trim().is_empty() {
                 // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
                 market::removal::release_composio(&hub.store, &grants).await?;
@@ -160,6 +174,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         }
         // All or nothing: every holder, the accounts at Composio, the app. The same as `removeConnector` on its id.
         "composioDisconnect" => {
+            let own = format!("{}{}", market::composio::PREFIX, str_arg(&b, "toolkit")?);
+            market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, Some(&own)).await;
             market::removal::remove_composio(&hub.store, str_arg(&b, "toolkit")?, &market::removal::AuthCli).await?;
             json!({})
         }
@@ -224,6 +240,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "removeConnector" => {
             let id = str_arg(&b, "id")?;
             if let Some(toolkit) = id.strip_prefix(market::composio::PREFIX) {
+                market::own_accounts::close_guests(&hub.store, &market::own_accounts::RealCore, Some(id)).await;
                 // Every grant row first and again after (an id is reused on reconnect, so none may be left behind).
                 market::removal::remove_composio(&hub.store, toolkit, &market::removal::AuthCli).await?;
             } else {

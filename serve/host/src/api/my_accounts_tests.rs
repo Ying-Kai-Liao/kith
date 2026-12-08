@@ -181,3 +181,24 @@ fn the_owner_sees_the_switch_and_the_services_and_never_an_email() {
     assert_eq!(super::my_accounts::guest_accounts(&auth, Some("coder"), None)["shares"].as_array().unwrap().len(), 1);
     assert_eq!(super::my_accounts::guest_accounts(&auth, None, Some("nobody"))["shares"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn a_disconnect_drops_an_unfinished_sign_in_and_owes_its_account_a_delete() {
+    use crate::market::composio::guest::{self, Pending};
+    let p = Pinned::new(&bare(tables(&shared(true), &json!({}), false))).await;
+    let open = Pending {
+        first: "sam".into(),
+        connector: CONNECTOR.into(),
+        profile: PROFILE.into(),
+        inc: "0123456789abcdef".into(),
+        user_id: "kith-guest-sam".into(),
+        account_id: "ca_sam".into(),
+        started_at: crate::store::now_ms(),
+    };
+    p.0.hub.store.kv_set(&guest::pending_key("sam", CONNECTOR), &serde_json::to_string(&open).unwrap()).unwrap();
+    let said = p.as_sam("myAccountDisconnect", json!({"connector": CONNECTOR})).await.unwrap();
+    assert_eq!(said, json!({"ok": true}));
+    assert_eq!(guest::pendings_of(&p.0.hub.store, "sam"), Vec::<Pending>::new());
+    // Composio isn't set up in this rig, so the delete could not be made: it is owed, not forgotten
+    assert_eq!(guest::owed(&p.0.hub.store), ["ca_sam"]);
+}
