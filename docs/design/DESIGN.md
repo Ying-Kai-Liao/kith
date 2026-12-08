@@ -377,6 +377,16 @@ Not now (secondary) / Star on GitHub (primary). Not added to iOS.
 ### Icons
 SF Symbols in the app (phone.fill, square.and.pencil, plus, mic.fill, chevron.down/up, ellipsis, gearshape). Never emoji.
 
+### Feed post taps
+(2026-12-08) One target opens one place; nested targets win over the post. Post body = its chat at the source
+message, centred, with the landed flash (also used by search and the reply-quote jump: the row washed in ink 8% light
+/ white 14% dark, radius 12, hold 0.3 s, fade 1.4 s; never the violet tint). No entry = the agent's first message at
+or after the post's fact time; gone = the chat's end + a 2.5 s capsule "This message is no longer here". Links in a
+post's line: ink2 with a faint 1 pt underline; open in the claiming app, else Safari in Kith (claude.ai: Safari app).
+Link attachment = the flat page card with arrow.up.right. Chevron = goes somewhere, none = expands here. Reply stays
+in Feed, quotes the post, then "Sent to <agent> · Open ›" for 4 s. Spec: designer files/kith/feed-taps/design.md;
+board ~/Workspace/design/kith/feed-taps/ (https://claude.ai/artifact/1qfpa6iAyPTvCs9jTJzv7Q).
+
 ## Mac
 - **Each column is the phone screen it replaces.** Sidebar = Chat or Board; conversation pane = agent chat; inspector
   = agent sheet. Same components, same rules.
