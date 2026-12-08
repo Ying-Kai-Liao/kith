@@ -111,6 +111,10 @@ pub struct RunIdentity {
     /// one of the signals the host takes for "the owner asked" (`followups`). Fixed when the token is issued, never from a
     /// request; false for everything else.
     pub interactive: bool,
+    /// An owner run that is a turn of a job: `<agent>:<job>:<engine>`, the core's conversation `schedule:...` without its
+    /// prefix. Said by the kernel when it issues the token, fixed there, never from a request. The token's `session` stays the
+    /// run's own (a card's resume reads it as a Claude session), so the follow-ups' routine signal reads this instead.
+    pub schedule: Option<String>,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -215,6 +219,7 @@ impl TokenTable {
                         "session": e.identity.session,
                         "runId": e.identity.run_id,
                         "interactive": e.identity.interactive,
+                        "schedule": e.identity.schedule,
                         "replyTo": reply.map(|r| &r.to),
                         "askedBy": reply.and_then(|r| r.asked_by.as_ref()),
                     })
@@ -334,6 +339,17 @@ impl TokenTable {
         self.entries.locked().len()
     }
 
+    /// The agent and session a live token stands for, without the peer check: for an answer that only holds something back
+    /// (a held call), where an unknown token is the same as none.
+    pub fn session_of(&self, token: &str) -> Option<(String, String)> {
+        let entries = self.entries.locked();
+        let e = entries.get(&digest(token))?;
+        if e.expires.is_some_and(|t| t <= Instant::now()) {
+            return None;
+        }
+        Some((e.identity.agent.clone(), e.identity.session.clone()))
+    }
+
     /// The one place a token becomes an identity: the token must be live and the peer must be the run's own process
     /// or below it. Unknown, revoked, unbound and foreign peers are all `None`.
     pub fn resolve(&self, token: &str, peer: PeerInfo) -> Option<RunIdentity> {
@@ -400,6 +416,7 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             members: Vec::new(),
             trigger: None,
             interactive: r["interactive"].as_bool() == Some(true),
+            schedule: field("schedule"),
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -629,6 +646,7 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         members: Vec::new(),
         trigger: None,
         interactive: false,
+        schedule: None,
     }
 }
 
@@ -1271,6 +1289,7 @@ mod tests {
             members: Vec::new(),
             trigger: None,
             interactive: false,
+            schedule: None,
         }
     }
 
@@ -1737,6 +1756,7 @@ mod tests {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             trigger: Some("e-1".into()),
             interactive: false,
+            schedule: None,
             ..id(person)
         };
         let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
@@ -1824,6 +1844,7 @@ mod tests {
             members: vec!["ann".into()],
             trigger: Some("e-1".into()),
             interactive: false,
+            schedule: None,
             ..id("room-grp1-9")
         };
         let g = RunGrant::issue(&t, who).unwrap();

@@ -1,0 +1,137 @@
+/* Kith page host: default CSS for pages shown in the iOS reader and the Mac page panel.
+   Designer, 2026-12-08. Everything sits in @layer kith, so any unlayered rule a page writes beats it.
+   Two parts:
+   1. BASE (every page): only fills gaps a browser would leave broken in an app (text size, media width,
+      the diagram frame, mermaid placeholder). It never sets fonts, colours or margins on a styled page.
+   2. READER (html.kith-reader only = .md files, and .html with no <style> and no stylesheet link):
+      a full reading style in Kith's tokens, light and dark. */
+
+@layer kith {
+
+/* ---------- tokens (used by READER and by the diagram frame) ---------- */
+:root {
+  --k-bg: #FFFFFF; --k-ink: #14161B; --k-ink2: #3A3D45; --k-muted: #6B7280; --k-faint: #B4B8C2;
+  --k-line: #ECEDF2; --k-line2: #D9DBE3; --k-panel: #F6F6FA;
+  --k-code-str: #1F6F4F; --k-code-num: #8A4B00;
+  --k-gutter: 16px; --k-measure: 680px; --k-wide: 980px;
+  --k-sans: -apple-system, "SF Pro Text", system-ui, "Helvetica Neue", sans-serif;
+  --k-display: -apple-system, "SF Pro Display", system-ui, "Helvetica Neue", sans-serif;
+  --k-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --k-bg: #14161B; --k-ink: #FFFFFF; --k-ink2: #D5D9E0; --k-muted: #B4BAC4; --k-faint: #5C6270;
+    --k-line: #2C303A; --k-line2: #3A3F4B; --k-panel: #1E2129;
+    --k-code-str: #7FD1A8; --k-code-num: #F2B35B;
+  }
+}
+@media (min-width: 700px) { :root { --k-gutter: 32px; } }
+
+/* ---------- 1. BASE: every page ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+img, video, canvas { max-width: 100%; height: auto; }
+pre { overflow-x: auto; }
+
+/* mermaid source never shows as text: hidden until drawn, shown as code only if drawing fails */
+pre.mermaid:not([data-kith]), div.mermaid:not([data-kith]) { color: transparent; min-height: 96px; }
+pre.mermaid[data-kith="failed"] { color: inherit; }
+
+/* the diagram frame: behaviour only on styled pages (their own box stays theirs) */
+.kith-diagram { position: relative; white-space: normal; font: inherit; }
+.kith-diagram .kd-scroll {
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  text-align: center; cursor: zoom-in;
+}
+.kith-diagram .kd-scroll::-webkit-scrollbar { display: none; }
+.kith-diagram .kd-scroll > svg { display: inline-block; max-width: none !important; vertical-align: top; }
+.kith-diagram.kd-wide .kd-scroll { text-align: left; }   /* fit / scroll / overview: see place() in page-host.js */
+/* overview: a very wide diagram shown whole as a thumbnail; the frame is one tap target */
+.kith-diagram.kd-overview .kd-scroll { min-height: 132px; display: grid; place-items: center; }
+.kith-diagram .kd-hint { display: none; }
+.kith-diagram.kd-overview .kd-hint {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 10px;
+  font: 600 12px/1 var(--k-sans); color: var(--k-muted);
+}
+.kith-diagram.kd-overview .kd-hint::after { content: "Tap to open"; }
+@media (pointer: fine) { .kith-diagram.kd-overview .kd-hint::after { content: "Click to open"; } }
+/* fade edge = "there is more this way"; the class is set by script from scrollLeft */
+.kith-diagram.kd-more-r .kd-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.kith-diagram.kd-more-l .kd-scroll { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+.kith-diagram.kd-more-l.kd-more-r .kd-scroll { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+/* open button: 30 px circle, top right, on every diagram (wide or not) */
+.kith-diagram .kd-open {
+  position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; padding: 0; margin: 0;
+  display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer;
+  background: color-mix(in srgb, var(--k-bg) 86%, transparent); color: var(--k-ink);
+  box-shadow: 0 0 0 1px var(--k-line2); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.kith-diagram .kd-open svg { width: 14px; height: 14px; }
+/* touch: the button is a 44 px target */
+@media (pointer: coarse) { .kith-diagram .kd-open::after { content: ""; position: absolute; inset: -7px; } }
+@media (hover: hover) { .kith-diagram .kd-open { opacity: 0; transition: opacity 120ms ease-out; }
+  .kith-diagram:hover .kd-open, .kith-diagram .kd-open:focus-visible { opacity: 1; } }
+.kith-diagram .kd-fail { font: 13px/1.4 var(--k-sans); color: var(--k-muted); margin: 8px 0 0; }
+
+/* ---------- 2. READER: md files and unstyled html ---------- */
+html.kith-reader { color-scheme: light dark; background: var(--k-bg); }
+.kith-reader body {
+  margin: 0 auto; max-width: var(--k-measure);
+  padding: 20px var(--k-gutter) calc(48px + env(safe-area-inset-bottom));
+  background: var(--k-bg); color: var(--k-ink);
+  font: 16px/1.6 var(--k-sans); font-feature-settings: "kern"; overflow-wrap: break-word;
+}
+.kith-reader h1 { font: 700 28px/1.18 var(--k-display); letter-spacing: -0.015em; margin: 4px 0 12px; text-wrap: balance; }
+.kith-reader h2 { font: 650 21px/1.28 var(--k-display); letter-spacing: -0.01em; margin: 36px 0 10px; text-wrap: balance; }
+.kith-reader h3 { font: 600 17px/1.35 var(--k-sans); margin: 28px 0 8px; }
+.kith-reader h4, .kith-reader h5, .kith-reader h6 { font: 600 15px/1.4 var(--k-sans); color: var(--k-muted); margin: 24px 0 6px; }
+.kith-reader h1 + p { font-size: 17px; color: var(--k-ink2); }          /* the lede */
+.kith-reader p { margin: 0 0 14px; }
+.kith-reader ul, .kith-reader ol { margin: 0 0 14px; padding-left: 22px; }
+.kith-reader li { margin: 4px 0; }
+.kith-reader li::marker { color: var(--k-muted); }
+.kith-reader li:has(> input[type=checkbox]) { list-style: none; margin-left: -22px; }
+.kith-reader input[type=checkbox] { accent-color: var(--k-ink); margin: 0 8px 0 0; vertical-align: -1px; }
+.kith-reader strong { font-weight: 600; }
+.kith-reader a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: var(--k-faint); }
+.kith-reader a:hover { text-decoration-color: currentColor; }
+.kith-reader hr { border: 0; height: 1px; background: var(--k-line); margin: 32px 0; }
+.kith-reader blockquote { margin: 0 0 14px; padding: 2px 0 2px 14px; border-left: 2px solid var(--k-line2); color: var(--k-muted); }
+.kith-reader img { border-radius: 12px; }
+.kith-reader figure { margin: 0 0 14px; }
+.kith-reader figcaption { font-size: 13px; color: var(--k-muted); margin-top: 8px; }
+
+/* code */
+.kith-reader code, .kith-reader kbd, .kith-reader samp { font: 0.875em/1.4 var(--k-mono); }
+.kith-reader :not(pre) > code { background: var(--k-panel); border-radius: 5px; padding: 1.5px 5px; }
+.kith-reader pre:not(.mermaid) {
+  margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--k-panel);
+  font: 13px/1.55 var(--k-mono); tab-size: 2; white-space: pre;
+}
+.kith-reader pre:not(.mermaid) code { font: inherit; background: none; padding: 0; }
+.kith-reader .hljs-comment, .kith-reader .hljs-quote { color: var(--k-muted); font-style: italic; }
+.kith-reader .hljs-keyword, .kith-reader .hljs-built_in, .kith-reader .hljs-type, .kith-reader .hljs-selector-tag { font-weight: 600; }
+.kith-reader .hljs-string, .kith-reader .hljs-template-string, .kith-reader .hljs-regexp { color: var(--k-code-str); }
+.kith-reader .hljs-number, .kith-reader .hljs-literal { color: var(--k-code-num); }
+.kith-reader .hljs-title, .kith-reader .hljs-attr, .kith-reader .hljs-property { color: var(--k-ink); }
+
+/* tables: full width, hairline rows, scroll sideways in their own box when wider than the column */
+.kith-reader .kith-table { overflow-x: auto; margin: 0 0 16px; scrollbar-width: none; }
+.kith-reader table { border-collapse: collapse; min-width: 100%; font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.kith-reader th { text-align: left; font-weight: 600; font-size: 13px; color: var(--k-muted); padding: 0 12px 8px 0; border-bottom: 1px solid var(--k-line2); white-space: nowrap; }
+.kith-reader td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--k-line); vertical-align: top; }
+.kith-reader tr:last-child td { border-bottom: 0; }
+
+/* the diagram frame in reader mode gets Kith's box */
+.kith-reader .kith-diagram {
+  margin: 4px 0 18px; padding: 16px 12px; border-radius: 14px; background: var(--k-bg);
+  box-shadow: 0 0 0 1px var(--k-line);
+}
+/* wide things may grow past the text column (Mac / iPad), centred, never past the window */
+@media (min-width: 760px) {
+  .kith-reader .kith-diagram.kd-wide, .kith-reader .kith-table.kd-wide {
+    width: min(var(--k-wide), calc(100vw - 2 * var(--k-gutter)));
+    margin-left: 50%; transform: translateX(-50%);
+  }
+}
+}

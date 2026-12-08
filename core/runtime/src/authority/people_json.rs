@@ -103,11 +103,16 @@ fn agent_rows(auth: &Value, c: &Ctx, person: &str) -> Vec<Value> {
         if bot && via == "everyone" {
             continue;
         }
-        out.push(json!({
+        let mut entry = json!({
             "agent": agent,
             "role": field(row, "preset", "guest"),
             "via": via,
-        }));
+        });
+        // only when on, so an off switch prints as the file's `people --json` always did
+        if truthy(row.get("own_accounts")) {
+            entry["own_accounts"] = json!(true);
+        }
+        out.push(entry);
     }
     out
 }
