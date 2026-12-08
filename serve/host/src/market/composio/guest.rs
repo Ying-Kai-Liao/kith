@@ -275,22 +275,38 @@ fn save_retired(store: &Store, m: &std::collections::BTreeMap<String, String>) -
     crate::market::vault::write(store, RETIRED, &if m.is_empty() { String::new() } else { serde_json::to_string(m)? })
 }
 
-/// Keeps the key in use beside its fingerprint, so what was made under it can still be deleted with it after the key is
-/// changed or forgotten. Dropped again by [`prune_retired`] once nothing is owed under it.
-pub fn stash_current_key(store: &Store) -> Result<()> {
-    if let Ok(c) = config(store) {
-        let mut m = retired(store);
-        m.insert(key_fp(&c.key), c.key);
-        save_retired(store, &m)?;
-    }
-    Ok(())
+/// One writer of the retired-key map at a time: a stash and a prune each read it, change it and write it back.
+static RETIRED_STEP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keeps `key` beside its fingerprint, so what was made under it can still be deleted with it after the key is changed or
+/// forgotten. Dropped again by [`prune_retired`] once no account, sign-in or debt names it.
+pub fn stash_key(store: &Store, key: &str) -> Result<()> {
+    let _step = RETIRED_STEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut m = retired(store);
+    m.insert(key_fp(key), key.to_owned());
+    save_retired(store, &m)
 }
 
-/// The retired keys no debt names any more are forgotten. `closing` are the slots of the closing profiles.
-pub fn prune_retired(store: &Store, closing: &[Slot]) -> Result<()> {
+/// [`stash_key`] of the key in use (a computer with no key has nothing to keep).
+pub fn stash_current_key(store: &Store) -> Result<()> {
+    match config(store) {
+        Ok(c) => stash_key(store, &c.key),
+        Err(_) => Ok(()),
+    }
+}
+
+/// The retired keys that nothing names any more are forgotten: a key stays while a debt, an open sign-in or any guest
+/// account (live or closing) was made under it. The caller holds `AUTH_WRITES`, so a start that stashes its key and then
+/// writes its row is never between the two.
+pub fn prune_retired(store: &Store, slots: &[Slot], pendings: &[Pending]) -> Result<()> {
+    let _step = RETIRED_STEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut m = retired(store);
     let before = m.len();
-    m.retain(|fp, _| owed(store).iter().any(|id| owed_fp(store, id) == *fp) || closing.iter().any(|s| s.key_fp == *fp));
+    m.retain(|fp, _| {
+        owed(store).iter().any(|id| owed_fp(store, id) == *fp)
+            || slots.iter().any(|s| s.key_fp == *fp)
+            || pendings.iter().any(|p| p.key_fp == *fp)
+    });
     if m.len() == before { Ok(()) } else { save_retired(store, &m) }
 }
 
@@ -372,6 +388,10 @@ pub async fn start(store: &Store, first: &str, connector: &str) -> Result<(Pendi
     };
     let old = {
         let _w = crate::api::people::AUTH_WRITES.lock().await;
+        // A key changed since this start read it is still the one this account lives under: kept before the row says so.
+        if current_fp(store).as_deref() != Some(pending.key_fp.as_str()) {
+            stash_key(store, &c.key)?;
+        }
         swap_pending(store, &pending)?
     };
     if let Some(old) = old

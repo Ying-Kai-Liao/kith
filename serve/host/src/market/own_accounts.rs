@@ -247,6 +247,43 @@ pub async fn use_account(core: &impl OwnCore, first: &str, agent: &str, connecto
     Err(last.unwrap_or_else(|| anyhow!("the account changed while this ran; try again")))
 }
 
+/// Every guest account (a profile a person made of a Composio app, live or closing): its name and its person.
+fn guest_profiles(view: &Value, connector: Option<&str>) -> Vec<(String, String)> {
+    view["profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, p)| {
+            p["by_person"].as_bool() == Some(true)
+                && name.starts_with(super::composio::PREFIX)
+                && connector.is_none_or(|c| name.starts_with(&format!("{c}/")))
+        })
+        .filter_map(|(name, p)| Some((name.clone(), p["person"].as_str()?.to_owned())))
+        .collect()
+}
+
+/// Closes every live guest account whose sign-in was made under a key that is not the one in use (level-triggered: a key
+/// change that found the core down, or a start that straddled it, is caught by the next pass).
+async fn close_stale(store: &Store, core: &impl OwnCore) -> Result<()> {
+    let view = core.view().await?;
+    let now = guest::current_fp(store);
+    let mut first = None;
+    for (profile, person) in guest_profiles(&view, None) {
+        if view["closing_profiles"].get(profile.as_str()).is_some() {
+            continue;
+        }
+        let Some(inc) = view["profile_incs"][profile.as_str()].as_str() else { continue };
+        let Some(slot) = guest::read_slot(store, &profile, inc)? else { continue };
+        if !slot.key_fp.is_empty()
+            && now.as_deref() != Some(slot.key_fp.as_str())
+            && let Err(e) = disconnect(store, core, &person, &profile).await
+        {
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 /// One pass runs at a time: a second asks (the status poll, the loop) find one underway and leave it to finish.
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -269,16 +306,19 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
     for p in guest::all_pendings(store) {
         note(finish(store, core, &p).await.map(drop));
     }
+    note(close_stale(store, core).await);
     if first.is_none() {
-        // Keys kept only for what was owed under them go once it is paid.
+        // Keys kept only for what is owed under them go once nothing names them: no debt, no open sign-in, no guest account
+        // (live or closing). Under the lock a start takes, so one that keeps its key and then writes its row is not cut.
+        let _w = AUTH_WRITES.lock().await;
         let view = core.view().await?;
-        let slots: Vec<Slot> = view["closing_profiles"]
-            .as_object()
+        let slots: Vec<Slot> = guest_profiles(&view, None)
             .into_iter()
-            .flatten()
-            .filter_map(|(profile, inc)| guest::read_slot(store, profile, inc.as_str()?).ok().flatten())
+            .filter_map(|(profile, _)| {
+                guest::read_slot(store, &profile, view["profile_incs"][profile.as_str()].as_str()?).ok().flatten()
+            })
             .collect();
-        guest::prune_retired(store, &slots)?;
+        guest::prune_retired(store, &slots, &guest::all_pendings(store))?;
     }
     first.map_or(Ok(()), Err)
 }
@@ -317,17 +357,7 @@ pub async fn owe_pendings(store: &Store, connector: Option<&str>) {
 pub async fn close_guests(store: &Store, core: &impl OwnCore, connector: Option<&str>) {
     owe_pendings(store, connector).await;
     let Ok(view) = core.view().await else { return };
-    let mine: Vec<(String, String)> = view["profiles"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(name, p)| {
-            p["by_person"].as_bool() == Some(true)
-                && name.starts_with(super::composio::PREFIX)
-                && connector.is_none_or(|c| name.starts_with(&format!("{c}/")))
-        })
-        .filter_map(|(name, p)| Some((name.clone(), p["person"].as_str()?.to_owned())))
-        .collect();
+    let mine = guest_profiles(&view, connector);
     for (profile, person) in mine {
         if let Err(e) = disconnect(store, core, &person, &profile).await {
             tracing::warn!(error = format!("{e:#}"), "couldn't close a guest's account first; the sweep will");
@@ -335,14 +365,12 @@ pub async fn close_guests(store: &Store, core: &impl OwnCore, connector: Option<
     }
 }
 
-/// The owner is about to change or forget the Composio key: everything made under it is closed or owed first, paid now if
-/// it can be, and the key is kept (by its fingerprint) while anything is still owed under it.
+/// The owner changed or forgot the Composio key (the old one was kept first, `guest::stash_current_key`): everything made
+/// under it is closed or owed, paid now if it can be. What this cannot do now (the core is down) the sweep does: it closes
+/// any account whose key is not the one in use, and the old key is kept while anything names it.
 pub async fn retire_key(store: &Store, core: &impl OwnCore) {
     close_guests(store, core, None).await;
     if let Err(e) = settle_all(store, core).await {
         tracing::warn!(error = format!("{e:#}"), "guest accounts are still owed a delete under the old key");
-    }
-    if let Err(e) = guest::stash_current_key(store) {
-        tracing::warn!(error = format!("{e:#}"), "couldn't keep the old Composio key for what is owed under it");
     }
 }

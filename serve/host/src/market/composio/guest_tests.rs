@@ -223,6 +223,7 @@ struct FakeCore {
     refuse: Mutex<Vec<&'static str>>,
     stale_once: Mutex<bool>,
     down: Mutex<bool>,
+    view_down: Mutex<bool>,
 }
 
 impl FakeCore {
@@ -233,6 +234,7 @@ impl FakeCore {
             refuse: Mutex::default(),
             stale_once: Mutex::default(),
             down: Mutex::default(),
+            view_down: Mutex::default(),
         }
     }
 
@@ -244,6 +246,9 @@ impl FakeCore {
 #[allow(clippy::unused_async_trait_impl)] // the stand-in has nothing to wait for
 impl OwnCore for FakeCore {
     async fn view(&self) -> Result<Value> {
+        if *self.view_down.lock().unwrap() {
+            bail!("Kith's core isn't answering");
+        }
         Ok(self.view.lock().unwrap().clone())
     }
 
@@ -691,15 +696,16 @@ async fn a_key_change_pays_old_debts_with_the_old_key_and_a_404_under_the_new_ke
     assert!(!guest::key_changes(&store, KEY), "the same key again changes nothing");
     assert!(!guest::key_changes(&store, &format!("  {KEY} ")));
 
-    // the owner swaps the key: closing and owing first, with every delete failing, then the key is replaced
+    // the owner swaps the key: the old one is kept, the new one saved, then the guests are closed and owed (every delete fails)
+    guest::stash_current_key(&store).unwrap();
+    let mut c = config(&store).unwrap();
+    c.key = "ak_NEW".into();
+    save(&store, &c).unwrap();
     own_accounts::retire_key(&store, &core).await;
     assert_eq!(guest::pendings_of(&store, "pat"), Vec::<Pending>::new(), "the open sign-in is owed too");
     let mut owed = guest::owed(&store);
     owed.sort();
     assert_eq!(owed, ["ca_open"], "the closing profile's slot still holds its account");
-    let mut c = config(&store).unwrap();
-    c.key = "ak_NEW".into();
-    save(&store, &c).unwrap();
 
     works.store(true, std::sync::atomic::Ordering::SeqCst);
     own_accounts::settle_all(&store, &core).await.unwrap();
@@ -757,4 +763,87 @@ async fn passes_do_not_overlap() {
     a.unwrap();
     b.unwrap();
     assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1, "the second pass left it to the first");
+}
+
+#[tokio::test]
+async fn a_key_change_with_the_core_down_keeps_the_old_key_until_a_later_pass_has_closed_and_paid_the_accounts() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, inc) = with_account(&core, &store);
+    // the key changes while the core cannot be asked: nothing could be closed
+    guest::stash_current_key(&store).unwrap();
+    let mut c = config(&store).unwrap();
+    c.key = "ak_NEW".into();
+    save(&store, &c).unwrap();
+    *core.view_down.lock().unwrap() = true;
+    own_accounts::retire_key(&store, &core).await;
+    assert!(own_accounts::settle_all(&store, &core).await.is_err());
+    assert!(
+        guest::key_for_test(&store, &guest::key_fp(KEY)).is_ok(),
+        "the old key is kept: a live account sits under it"
+    );
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_some());
+    // the core is back: the sweep closes the account whose key is not the one in use and pays it with the old key
+    *core.view_down.lock().unwrap() = false;
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(core.methods(), ["people.ownAccountDisconnect", "people.secretDrop"]);
+    assert!(fake.keys_of("DELETE", "/connected_accounts/ca_ben").iter().all(|k| k == KEY));
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert!(guest::key_for_test(&store, &guest::key_fp(KEY)).is_err(), "pruned once nothing names it");
+}
+
+#[test]
+fn a_retired_key_stays_while_any_account_sign_in_or_debt_is_made_under_it() {
+    let store = guest_store();
+    let fp = guest::key_fp(KEY);
+    let kept = |store: &Store| guest::key_for_test(store, &fp).is_ok();
+    let reset = |store: &Store| {
+        let mut c = config(store).unwrap();
+        c.key = "ak_NEW".into();
+        save(store, &c).unwrap();
+    };
+    guest::stash_current_key(&store).unwrap();
+    reset(&store);
+    guest::prune_retired(&store, &[slot()], &[]).unwrap();
+    assert!(kept(&store), "a live account");
+    guest::prune_retired(&store, &[], &[pending("ben")]).unwrap();
+    assert!(kept(&store), "an open sign-in");
+    guest::owe_delete(&store, "ca_x", &fp).unwrap();
+    guest::prune_retired(&store, &[], &[]).unwrap();
+    assert!(kept(&store), "a debt");
+    store.kv_delete(&format!("{}ca_x", guest::OWED)).unwrap();
+    guest::prune_retired(&store, &[], &[]).unwrap();
+    assert!(!kept(&store), "nothing names it");
+}
+
+#[tokio::test]
+async fn a_start_that_straddles_a_key_change_keeps_the_key_it_used_and_is_owed_with_it() {
+    let store = std::sync::Arc::new(store_with(vec![], crate::store::now_ms()));
+    let swapper = store.clone();
+    let fake = Fake::start(move |m, p, b| {
+        if (m, p) == ("POST", "/connected_accounts/link") {
+            // the owner changes the key while this start waits on Composio
+            let mut c = config(&swapper).unwrap();
+            c.key = "ak_NEW".into();
+            save(&swapper, &c).unwrap();
+        }
+        match (m, p) {
+            ("DELETE", _) => (200, json!({})),
+            _ => config_fake(false)(m, p, b),
+        }
+    })
+    .await;
+    let (pending, _) = guest::start(&store, "ben", CONNECTOR).await.unwrap();
+    assert_eq!(pending.key_fp, guest::key_fp(KEY), "it read the old key");
+    assert!(
+        guest::key_for_test(&store, &pending.key_fp).is_ok(),
+        "and that key is kept, though it is no longer the one in use"
+    );
+    // the next pass owes the sign-in (made under another key) and pays it with the key it was made under
+    let core = FakeCore::new(view());
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(fake.keys_of("DELETE", "/connected_accounts/ca_new"), [KEY]);
 }

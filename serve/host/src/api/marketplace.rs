@@ -124,12 +124,14 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
             let grants = market::removal::AuthCli;
-            // Another key (or none) is another Composio project: what the guests made under this one is closed or owed first,
-            // and this key kept for it. The same key again changes nothing.
-            if market::composio::guest::key_changes(&hub.store, key) {
-                market::own_accounts::retire_key(&hub.store, &market::own_accounts::RealCore).await;
+            // Another key (or none) is another Composio project. The key in use is kept first, so what the guests made under
+            // it can still be deleted with it; they are closed only after the new key is accepted. The same key again changes
+            // nothing.
+            let changing = market::composio::guest::key_changes(&hub.store, key);
+            if changing {
+                market::composio::guest::stash_current_key(&hub.store)?;
             }
-            if key.trim().is_empty() {
+            let answer = if key.trim().is_empty() {
                 // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
                 market::removal::release_composio(&hub.store, &grants).await?;
                 let answer = market::composio::set_key(&hub.store, key).await?;
@@ -142,7 +144,11 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 let answer = market::composio::set_key(&hub.store, key).await?;
                 market::removal::settle_owed(&hub.store, &grants, None).await?;
                 answer
+            };
+            if changing {
+                market::own_accounts::retire_key(&hub.store, &market::own_accounts::RealCore).await;
             }
+            answer
         }
         "composioToolkits" => {
             market::composio::toolkits(
