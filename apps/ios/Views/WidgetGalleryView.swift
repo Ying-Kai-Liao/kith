@@ -107,7 +107,7 @@ struct WidgetGalleryView: View {
         }
         // The alert only exists while iOS has Live Activities off, so an empty slot adds no gap.
         let shown = liveActivitiesAllowed ? base : base.alert {
-            PageAlert(title: "Live Activities are off in Settings", detail: "Agents can't show progress on the Lock Screen until you turn them on.",
+            PageAlert(title: "Live Activities are off in Settings", detail: "Agents can't show progress on the Lock Screen until Live Activities are on.",
                       action: .init("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) })
         }
         return shown
