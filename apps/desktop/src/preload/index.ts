@@ -161,7 +161,7 @@ const bridge: KithBridge = {
     cancel: (id) => ipcRenderer.invoke('files:cancel', id),
   },
   pages: {
-    open: (key, name, data) => ipcRenderer.invoke('pages:open', key, name, data),
+    open: (key, name, data, source) => ipcRenderer.invoke('pages:open', key, name, data, source),
   },
   app: {
     reportError: (report) => ipcRenderer.send('app:reportError', report),

@@ -26,7 +26,7 @@ import { QuitLifecycle } from './quit-lifecycle'
 import { Island } from './island'
 import { registerIncomingCall } from './incoming-call'
 import { fromRenderer } from './ipc-guard'
-import { isPageContents, registerPageHost, registerPageScheme } from './page-host'
+import { isPageContents, refusePageSenders, registerPageHost, registerPageScheme } from './page-host'
 import { isRendererURL, isSafeExternalURL } from '../shared/navigation'
 import { registerCrashDumps, registerErrorReports } from './error-reports'
 import { openSettingsWindow, registerProfileMenu } from './settings-window'
@@ -264,6 +264,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   registerSchemes()
   registerPageScheme()
+  refusePageSenders()
   registerCrashDumps(host)
   app.on('second-instance', (_e, argv) => {
     const url = urlFromArgv(argv)

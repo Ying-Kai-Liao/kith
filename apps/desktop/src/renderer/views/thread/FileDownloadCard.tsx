@@ -19,7 +19,7 @@ export function FileDownloadCard({ entry, file }: { entry: Entry; file: SharedFi
     setOpenError(null)
     const bytes = await store.fileDownloads.bytes(store.client, entry.id, file)
     if (!bytes) return setOpenError('Could not open the page. Try again.')
-    await window.kith.pages.open(file.id, file.name, bytes).catch(() => setOpenError('Could not open the page. Try again.'))
+    await window.kith.pages.open(file.id, file.name, bytes, store.authorName(entry.botId)).catch(() => setOpenError('Could not open the page. Try again.'))
   }
   const busy = state?.kind === 'downloading'
   const action = busy ? 'Cancel download' : state?.kind === 'failed' ? 'Retry download' : state?.kind === 'saved' ? 'Save again' : 'Download'

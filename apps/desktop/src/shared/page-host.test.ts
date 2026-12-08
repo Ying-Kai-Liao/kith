@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  clampZoom, composePage, decodeText, fitScale, isMermaidCDN, navigationFor, pageIdFor, pageKind, pageTitle, pageURL, prelude, routePageURL,
+  clampZoom, composePage, decodeText, fitScale, gestureAllows, isLocalHost, isMermaidCDN, navigationFor, pageKind, pageTitle, pageURL, prelude, refusingPages, requestAllowed, routePageURL, windowTitle,
 } from './page-host.ts'
 
 const bytes = (s: string) => new TextEncoder().encode(s)
@@ -87,10 +87,40 @@ test('page kind, title and id', async () => {
   assert.equal(pageTitle('html', 'a.html', bytes('<p>none</p>')), 'a.html')
   assert.equal(pageTitle('md', 'n.md', bytes('---\nx: 1\n---\n\nintro\n\n# Sign-in notes\n')), 'Sign-in notes')
   assert.equal(pageTitle('md', 'n.md', bytes('no heading')), 'n.md')
-  const a = await pageIdFor('file-1')
-  assert.equal(a, await pageIdFor('file-1'))
-  assert.notEqual(a, await pageIdFor('file-2'))
-  assert.match(a, /^p[a-z0-9]{24}$/)
+})
+
+test('the page session reaches the public internet over https and wss, and nothing local', () => {
+  for (const ok of ['kith-page://host/page-host.js', 'data:image/png;base64,AA', 'blob:kith-page://x/1', 'https://example.com/a.png', 'wss://example.com/s', 'https://100.63.0.1/', 'https://172.32.0.1/', 'https://8.8.8.8/']) {
+    assert.ok(requestAllowed(ok), ok)
+  }
+  for (const bad of [
+    'http://example.com/a.png', 'ws://example.com/s', 'ftp://example.com/', 'file:///tmp/x', 'about:blank', 'chrome://gpu', 'not a url',
+    'http://localhost:8080/', 'https://localhost/', 'https://LOCALHOST./', 'https://a.localhost/', 'wss://localhost:3000/', 'https://printer.local/', 'https://x.y.local./',
+    'https://127.0.0.1/', 'https://127.1/', 'https://2130706433/', 'https://0x7f.0.0.1/', 'https://0.0.0.0/', 'https://10.1.2.3/', 'https://172.16.0.1/', 'https://172.31.255.255/',
+    'https://192.168.1.1/', 'https://169.254.169.254/', 'https://100.64.0.1/', 'https://100.127.255.255/',
+    'https://[::1]/', 'https://[::]/', 'https://[fc00::1]/', 'https://[fd12:3456::1]/', 'https://[fe80::1]/', 'https://[febf::1]/', 'https://[::ffff:127.0.0.1]/', 'https://[::ffff:10.0.0.1]/',
+    'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js',
+  ]) assert.ok(!requestAllowed(bad), bad)
+  assert.ok(!isLocalHost('example.com'))
+})
+
+test('a browser open needs a fresh gesture', () => {
+  assert.ok(gestureAllows(1000, 1500))
+  assert.ok(gestureAllows(1000, 2000))
+  assert.ok(!gestureAllows(1000, 2001))
+  assert.ok(!gestureAllows(0, 10))
+  assert.ok(!gestureAllows(5000, 4000))
+})
+
+test('the title names its source', () => {
+  assert.equal(windowTitle('Plan', 'architect'), 'Plan — architect')
+  assert.equal(windowTitle('Plan', null), 'Plan')
+})
+
+test('a listener refuses a page sender and serves the app', () => {
+  const wrapped = refusingPages((_e: { page: boolean }, n: number) => n + 1, (e) => e.page)
+  assert.equal(wrapped({ page: false }, 1), 2)
+  assert.throws(() => wrapped({ page: true }, 1), /Refused/)
 })
 
 test('zoom stays between 1x and 6x of the fit', () => {

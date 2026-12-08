@@ -96,10 +96,58 @@ export function navigationFor(url: string, pageId: string): Navigation {
   return 'deny'
 }
 
-/** A page's id from the key the app gives it (a shared file's id): stable, so the same file reopens the same window. */
-export async function pageIdFor(key: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
-  return 'p' + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24)
+/** IPv4 literals a page must not reach: this host, loopback, private, link-local and carrier-grade NAT ranges. */
+function privateV4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!m) return false
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+}
+
+function privateV6(host: string): boolean {
+  if (host === '::' || host === '::1') return true
+  if (/^f[cd]/.test(host) || /^fe[89ab]/.test(host)) return true
+  // ::ffff:7f00:1 is how the URL parser spells an IPv4-mapped address.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host)
+  if (mapped) {
+    const hi = parseInt(mapped[1]!, 16)
+    const lo = parseInt(mapped[2]!, 16)
+    return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
+  }
+  return false
+}
+
+/** Hosts on this Mac or its network that a page's own script must not reach (https and wss only get this far). */
+export function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  return host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || privateV4(host) || privateV6(host)
+}
+
+/** Every request the page session makes: our own scheme, data and blob, and https/wss to the public internet. */
+export function requestAllowed(url: string): boolean {
+  let u: URL
+  try { u = new URL(url) } catch { return false }
+  switch (u.protocol) {
+    case `${PAGE_SCHEME}:`: case 'data:': case 'blob:': return true
+    case 'https:': case 'wss:': return !isLocalHost(u.hostname) && !isMermaidCDN(url)
+    default: return false
+  }
+}
+
+/** A browser open needs a click or key in the page within this long before it. */
+export const GESTURE_MS = 1000
+export const gestureAllows = (lastGesture: number, now: number) => lastGesture > 0 && now >= lastGesture && now - lastGesture <= GESTURE_MS
+
+/** The window title names where the page came from, so a page can't pass as the app's own. */
+export const windowTitle = (title: string, source: string | null) => (source ? `${title} — ${source}` : title)
+
+/** A listener that refuses a sender on the page session (applied to every ipcMain channel). */
+export function refusingPages<E, A extends unknown[], R>(listener: (e: E, ...args: A) => R, isPage: (e: E) => boolean) {
+  return (e: E, ...args: A): R => {
+    if (isPage(e)) throw new Error('Refused: pages have no access to the app.')
+    return listener(e, ...args)
+  }
 }
 
 /** The diagram viewer's zoom rules: fitted on open, then 1x to 6x of the fit (SPEC §4). */
