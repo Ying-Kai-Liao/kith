@@ -208,6 +208,10 @@ modes=(
   "demo-add-mac|-kithDemoScreens add-mac"
   "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
   "demo-add-mac-error|-kithDemoScreens add-mac-error"
+  "demo-bots-list|-kithDemoScreens bots-settings"
+  "demo-bots-empty|-kithDemoScreens bots-empty"
+  "demo-bots-page|-kithDemoScreens bots-page"
+  "demo-bots-detail|-kithDemoScreens bots-detail"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
