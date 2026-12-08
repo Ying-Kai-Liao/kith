@@ -192,6 +192,13 @@ modes=(
   "demo-you-hidden|-kithDemoScreens you-hidden"
   "demo-you-about|-kithDemoScreens you-about"
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
+  "demo-reply-agent-composer|-kithDemoScreens reply-agent-composer"
+  "demo-reply-agent-sent|-kithDemoScreens reply-agent-sent"
+  "demo-reply-group-composer|-kithDemoScreens reply-group-composer"
+  "demo-reply-group-sent|-kithDemoScreens reply-group-sent"
+  "demo-reply-member-group-composer|-kithDemoScreens reply-member-group-composer"
+  "demo-reply-member-group-sent|-kithDemoScreens reply-member-group-sent"
+  "demo-reply-person-sent|-kithDemoScreens reply-person-sent"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
