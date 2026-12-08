@@ -60,6 +60,7 @@ modes=(
   "demo-invitee-accounts-done|-kithDemoScreens invitee-accounts-done"
   "demo-invitee-accounts-done-refused|-kithDemoScreens invitee-accounts-done-refused"
   "demo-invitee-accounts-failed|-kithDemoScreens invitee-accounts-failed"
+  "demo-invitee-accounts-row-failed|-kithDemoScreens invitee-accounts-row-failed"
   "demo-invitee-accounts-connecting|-kithDemoScreens invitee-accounts-connecting"
   "demo-invitee-accounts-connected|-kithDemoScreens invitee-accounts-connected"
   "demo-invitee-accounts-signedout|-kithDemoScreens invitee-accounts-signedout"

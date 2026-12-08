@@ -281,3 +281,22 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
                 == "Kai stopped sharing agents with you. Your Google Drive sign-in was deleted from Kai's side.")
     }
 }
+
+@Suite struct OwnerChatTests {
+    private func contact(_ id: String, _ name: String, computer: String? = nil, live: Bool = true) -> Contact {
+        var c = Contact(contactId: id, other: ContactPerson(userId: id, name: name), role: .invitee, epoch: 1, base: 0, live: live)
+        if let computer { c.directory = ContactDirectory(devices: [], computers: [DirectoryComputer(userId: id, computerId: computer, signKey: "s", boxKey: "b")]) }
+        return c
+    }
+
+    @Test func theOwnerIsTheContactWhoseComputerRunsTheAgent() {
+        let contacts = [contact("a", "Kai"), contact("b", "K", computer: "mac-1")]
+        #expect(OwnerChat.contact(owner: "Kai", computerId: "mac-1", in: contacts)?.contactId == "b")
+    }
+
+    @Test func withoutAComputerMatchTheNameThenTheOnlyLiveChat() {
+        #expect(OwnerChat.contact(owner: "kai", in: [contact("a", "Kai"), contact("b", "Mia")])?.contactId == "a")
+        #expect(OwnerChat.contact(owner: "Kai", in: [contact("b", "Mia"), contact("c", "Old", live: false)])?.contactId == "b")
+        #expect(OwnerChat.contact(owner: "Kai", in: [contact("b", "Mia"), contact("d", "Sam")]) == nil)
+    }
+}

@@ -27,7 +27,7 @@ struct DemoOwnAccounts {
 }
 
 extension DemoScreens {
-    static let demoEmail = "jasmine.l@example.com"
+    static let demoEmail = "ben.l@gmail.com"
 
     private static func account(_ state: HostContract.OwnAccountState, using: [String] = []) -> HostContract.OwnAccount {
         .init(connector: OwnService.googleDrive.connector, name: "Google Drive", state: state, email: state == .connecting ? nil : demoEmail, usedBy: using)
@@ -58,10 +58,11 @@ extension DemoScreens {
         case "failed": connecting = true; phase = .failed
         case "connecting": accounts = [account(.connecting)]
         case "connected": accounts = [account(.connected, using: ["designer"])]
-        case "signedout": accounts = [account(.signedOut)]
+        case "signedout": accounts = [account(.signedOut, using: ["designer"])]
+        case "row-failed": accounts = [account(.failed)]
         case "off": accounts = [account(.connected)]; agents = [.init(agent: "designer", allowed: false), .init(agent: "product-lead", allowed: true)]
         case "page": accounts = [account(.connected, using: ["designer"])]; agents = [allowed[0], .init(agent: "product-lead", allowed: false)]; page = .googleDrive
-        case "page-signedout": accounts = [account(.signedOut)]; agents = [allowed[0], .init(agent: "product-lead", allowed: false)]; page = .googleDrive
+        case "page-signedout": accounts = [account(.signedOut, using: ["designer"])]; agents = [allowed[0], .init(agent: "product-lead", allowed: false)]; page = .googleDrive
         default: accounts = [account(.connected, using: ["designer"])]
         }
         let host = DemoOwnAccountsHost(accounts: accounts, agents: agents)

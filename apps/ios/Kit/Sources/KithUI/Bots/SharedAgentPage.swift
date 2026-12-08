@@ -1,5 +1,6 @@
 import KithKit
 import SwiftUI
+import UIKit
 
 /// An agent the owner shared with an invited person: its face, name and line, Message and Call, then what the person
 /// has of it. No memory, keys, routines or settings (those are the owner's), no "stop using" (the host has no member
@@ -65,7 +66,12 @@ struct SharedAgentPage: View {
 
     /// "Ask Kai": the chat with the owner opens with the line typed, not sent.
     private func askOwner(_ draft: String) {
-        guard let chats, let contact = OwnerChat.contact(owner: owner, in: chats.contacts) else { return }
+        guard let chats, let contact = OwnerChat.contact(owner: owner, computerId: model.computer.id, in: chats.contacts) else {
+            // No chat with the owner here: the line goes to the clipboard so it can be sent by hand.
+            UIPasteboard.general.string = draft
+            toast = "Copied. Send it to \(owner)."
+            return
+        }
         chats.setDraft(draft, for: contact.contactId)
         accountStore?.selection = PersonChatRoute.ref(contact.contactId)
         dismiss()

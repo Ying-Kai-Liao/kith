@@ -14,7 +14,15 @@ struct OwnServiceLogo: View {
     var size: CGFloat = 46
 
     var body: some View {
-        ServiceLogo(website: service.website, name: service.name, size: size)
+        if service.connector == OwnService.googleDrive.connector {
+            Image("GoogleDrive", bundle: .module)
+                .resizable().interpolation(.high).scaledToFit()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            ServiceLogo(website: service.website, name: service.name, size: size)
+        }
     }
 }
 
@@ -94,7 +102,7 @@ public struct OwnAccountsSection: View {
         case .connecting:
             PageRow(title: service.name, subtitle: "Waiting for Google…", trailing: .busy) { OwnServiceLogo(service: service) }
         case .connected(let email, let using):
-            OwnUseRow(service: service, subtitle: "\(email ?? "Connected") · read only", isOn: using, enabled: !model.busy.contains("\(agent)/\(service.connector)"),
+            OwnUseRow(service: service, email: email, isOn: using, enabled: !model.busy.contains("\(agent)/\(service.connector)"),
                       label: "Use with \(agentName)", open: { open(service) }) { on in
                 Task { await model.setUse(agent: agent, connector: service.connector, on: on) }
             }
@@ -113,7 +121,7 @@ public struct OwnAccountsSection: View {
 /// A connected account: the row opens its page, the switch is "Use with <agent>" (ink, never purple).
 struct OwnUseRow: View {
     let service: OwnService
-    let subtitle: String
+    let email: String?
     let isOn: Bool
     var enabled = true
     let label: String
@@ -127,7 +135,12 @@ struct OwnUseRow: View {
                     OwnServiceLogo(service: service).frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(service.name).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
-                        Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        // "ben.l@gmail.com · read only" on one line; when it doesn't fit the email shows alone, cut in the middle.
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(email ?? "Connected") · read only").lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            Text(email ?? "Connected").lineLimit(1).truncationMode(.middle)
+                        }
+                        .font(.subheadline).foregroundStyle(Palette.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -228,7 +241,8 @@ public struct OwnAccountConnectSheet: View {
                         Text("Continue to Google").opacity(starting ? 0 : 1)
                         if starting { Spinner(size: 18) }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .buttonStyle(.ink)
                 .disabled(starting)
@@ -284,7 +298,7 @@ public struct OwnAccountConnectSheet: View {
                     }
                 }
             }
-            Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity, minHeight: 28) }
+            Button { dismiss() } label: { Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }
                 .buttonStyle(.ink)
                 .padding(.horizontal, 20).padding(.bottom, 8)
         }
@@ -419,11 +433,13 @@ public struct OwnAccountPage: View {
     }
 
     private var alert: some View {
+        // Only the agents with Use on; none on reads as the owner's agents.
         let who = OwnAccountWords.list((account?.usedBy ?? []).map(name))
+        let subject = who.isEmpty ? "\(OwnAccountWords.possessive(owner)) agents" : who
         return CardSection {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(service.name) signed out").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-                Text("\(who.isEmpty ? "No agent" : who) can't read your Drive until you sign in again.").font(.subheadline).foregroundStyle(Palette.secondary)
+                Text("\(subject) can't read your Drive until you sign in again.").font(.subheadline).foregroundStyle(Palette.secondary)
                 Button("Sign in", action: reconnect).buttonStyle(.secondary)
             }
             .padding(12)
@@ -475,8 +491,10 @@ public struct YourAccountsSection: View {
 
 /// Which chat is the owner's, for "Ask Kai": the live contact called the owner, else the only live contact.
 public enum OwnerChat {
-    public static func contact(owner: String, in contacts: [Contact]) -> Contact? {
+    public static func contact(owner: String, computerId: String? = nil, in contacts: [Contact]) -> Contact? {
         let live = contacts.filter(\.live)
+        // The contact whose computers include the one the agent runs on is the owner, whatever the name says.
+        if let computerId, let hit = live.first(where: { $0.directory?.computers.contains { $0.computerId == computerId } == true }) { return hit }
         if let named = live.first(where: { PersonChatNames.display($0).localizedCaseInsensitiveCompare(owner) == .orderedSame }) { return named }
         return live.count == 1 ? live.first : nil
     }

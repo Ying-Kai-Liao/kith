@@ -117,7 +117,8 @@ struct ShareAgentSheet: View {
         var applied = false
         if let host = hostPerson(contact) { applied = await guest.set(true, agent: agent, person: host.personId) }
         guard applied else {
-            failure = "Shared \(name), but couldn't turn on accounts. Open \(PersonChatNames.display(contact)) under Has \(name) to try again."
+            let who = PersonChatNames.display(contact)
+            failure = "Shared \(name) with \(who), but \(OwnAccountWords.possessive(who)) accounts didn't turn on. Tap \(who) under Has \(name) to try again."
             return false
         }
         return true
