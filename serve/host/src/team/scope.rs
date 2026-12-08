@@ -32,17 +32,12 @@ pub fn is_lead(store: &Store, room: &str, agent: &str) -> bool {
 
 /// The scope of a turn of lead `agent` in `lane`, `None` when it has none: not the lead of that room, or a thread that is no
 /// goal's. The main lane's scope has no goal (only `teamGoal` works there).
-pub fn scope_for(store: &Store, agent: &str, lane: &Lane) -> Option<TeamScope> {
+pub fn scope_for(store: &Store, agent: &str, lane: &Lane, trigger: Option<String>) -> Option<TeamScope> {
     if !is_lead(store, &lane.chat, agent) {
         return None;
     }
     match lane.thread.as_deref() {
-        None => Some(TeamScope {
-            goal: None,
-            room: lane.chat.clone(),
-            thread: None,
-            trigger: newest_owner_line(store, lane),
-        }),
+        None => Some(TeamScope { goal: None, room: lane.chat.clone(), thread: None, trigger }),
         Some(thread) => {
             let goal = store.team_goal_in(&lane.chat, thread).filter(|g| g.lead == agent && g.state != "paused")?;
             Some(TeamScope {
@@ -55,10 +50,17 @@ pub fn scope_for(store: &Store, agent: &str, lane: &Lane) -> Option<TeamScope> {
     }
 }
 
-/// The newest line of the room's main lane that a person wrote: the message a lead turn on that lane answers.
-fn newest_owner_line(store: &Store, lane: &Lane) -> Option<String> {
-    let recent = store.messages_after(lane, 0, 20).ok()?;
-    recent.into_iter().rev().find(|e| e.kind == "user").map(|e| e.id)
+/// The message a lead turn answers, fixed when the turn's prompt is built: the line that opened the turn's conversation,
+/// and only when the owner wrote it (Q2: only Kai starts a goal). Not the newest line of the lane, which may be an outside
+/// bot's, a person's who has left, or one Kai sent after the turn began.
+pub fn owner_trigger(store: &Store, conversation: Option<&str>) -> Option<String> {
+    let conv = store.conversation(conversation?)?;
+    if conv.opened_by != crate::chat::room_author::OWNER {
+        return None;
+    }
+    let opening = store.entry(conv.opening.as_deref()?)?;
+    (opening.kind == "user" && opening.data["sender"].is_null() && opening.bot_id == conv.lane.chat)
+        .then_some(opening.id)
 }
 
 /// A room's lead stays only while it is a member: an edit that takes it out of the room clears it (`update_bot`).

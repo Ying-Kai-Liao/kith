@@ -84,6 +84,10 @@ fn with_goal(
         "paused" => return Err("the goal is paused while a person is in the room".into()),
         other => return Err(format!("the goal is {other}")),
     }
+    // The lead may have been changed or taken out of the room since the token was minted.
+    if !super::scope::is_lead(&hub.store, &goal.room, &who.agent) {
+        return Err("not authorized".into());
+    }
     in_owner_room(&hub.store, &goal.room)?;
     f(&goal)
 }
@@ -245,7 +249,20 @@ fn hand(
         pr_state: None,
         created_at: now,
     };
-    hub.store.team_item_add(&item, now).map_err(|e| format!("{e:#}"))?;
+    // The ask took a while to start: the room is checked again as the row is written, under the lock a join takes. A person
+    // who came in meanwhile gets no item, and the ask just started ends.
+    let joined = {
+        let _members = crate::chat::group::membership_lock();
+        let joined = !hub.store.room_open_people(&goal.room).is_empty();
+        if !joined {
+            hub.store.team_item_add(&item, now).map_err(|e| format!("{e:#}"))?;
+        }
+        joined
+    };
+    if joined {
+        let _ = asks.end(std::slice::from_ref(&ask));
+        return Err("a person is in the room".into());
+    }
     reopen(&hub.store, goal);
     Ok(json!({"item": {"id": item_id, "ask": ask}}))
 }
@@ -334,10 +351,17 @@ fn ask_kai(hub: &Hub, who: &RunIdentity, goal: &TeamGoal, question: &str) -> Res
     let lead = member_bot(&hub.store, &room, &who.agent).ok_or("the lead is not in the room")?;
     let lane = Lane::in_thread(&goal.room, &goal.thread);
     let data = json!({"text": question, "author": lead.id, "final": true, "team": {"goal": goal.id}});
-    let gen_now = hub.store.room_gen(&goal.room);
     let turn = hub.store.max_turn(&goal.room);
-    let entry =
-        hub.add_entry_from(&lane, EntryKind::Agent, turn, &data, Some(gen_now)).ok_or("the line could not be saved")?;
+    // The room is checked, its gen read and the line written under one hold of the membership lock (then emit, inside
+    // `add_entry_from`): a person who joins meanwhile is never shown the lead's question.
+    let entry = {
+        let _members = crate::chat::group::membership_lock();
+        if !hub.store.room_open_people(&goal.room).is_empty() {
+            return Err("a person is in the room".into());
+        }
+        let gen_now = hub.store.room_gen(&goal.room);
+        hub.add_entry_from(&lane, EntryKind::Agent, turn, &data, Some(gen_now)).ok_or("the line could not be saved")?
+    };
     hub.store.team_goal_waiting(&goal.id, true, entry.seq, now_ms()).map_err(|e| format!("{e:#}"))?;
     reopen(&hub.store, goal);
     Ok(json!({"goal": {"id": goal.id}}))
@@ -373,14 +397,16 @@ fn show(hub: &Hub, asks: &dyn Asks, who: &RunIdentity, goal: &TeamGoal) -> Resul
     }))
 }
 
-/// Kai's Stop (model v4): the goal is `dropped` under the goal lock, and every open item ask ends.
+/// Kai's Stop (model v4): the goal is `dropped` under the goal lock, and every open item ask ends. The asks end whenever the
+/// goal is dropped (just now or before), so a retry after a failed read or end finishes the job; an error is returned for it.
 pub fn stop_goal(hub: &Hub, asks: &dyn Asks, goal_id: &str) -> Result<Value, String> {
     let goal = hub.store.team_goal(goal_id).ok_or("no such goal")?;
     let moved = hub
         .store
         .team_goal_move(&goal.id, &["open", "stuck", "paused"], "dropped", None, now_ms())
         .map_err(|e| format!("{e:#}"))?;
-    if moved {
+    let dropped = moved || goal.state == "dropped";
+    if dropped {
         let rows = asks.list()?;
         let open: Vec<String> = hub
             .store
@@ -395,5 +421,7 @@ pub fn stop_goal(hub: &Hub, asks: &dyn Asks, goal_id: &str) -> Result<Value, Str
             asks.end(&open)?;
         }
     }
-    Ok(json!({"goal": {"id": goal.id, "state": "dropped"}, "changed": moved}))
+    let state =
+        if dropped { "dropped".to_owned() } else { hub.store.team_goal(&goal.id).map_or(goal.state, |g| g.state) };
+    Ok(json!({"goal": {"id": goal.id, "state": state}, "changed": moved}))
 }

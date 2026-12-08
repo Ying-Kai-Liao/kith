@@ -19,7 +19,7 @@
                                       else a wake of their session (the host, for a parked card's later turn or no)
   kith ask --answer ID --progress -- TEXT   a progress note instead: kept for --wait (and carried by the answer's wake),
                                       it never wakes anyone. `kith-send --to ask:ID --progress TEXT` does the same
-  kith ask --end [--session S]... [--person P]...   Stop, revoke, removal: ends the delegations those sessions or people
+  kith ask --end [--session S]... [--person P]... [--ask ID]...   Stop, revoke, removal: ends the delegations those sessions or people
                                       started (their --bg runs stopped, their records settled `stopped`, no answer wakes the
                                       caller after), and withdraws the wakes and waiters those callers are owed
   kith ask --sweep                      answers nobody read whose asker's session has ended become its wake (the tick)

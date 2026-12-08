@@ -10,6 +10,7 @@
 use super::asks::{Asks, KernelAsks};
 use super::lock::lock;
 use crate::LockExt;
+use crate::chat::room_turn::{Level, RoomBasis};
 use crate::hub::Hub;
 use crate::store::{Delivery, Entry, Lane, TeamGoal, now_ms};
 use kith_wire::kernel::{Delegation, DelegationState};
@@ -182,24 +183,46 @@ fn prompt(d: &Delivered) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Starts the lead's actor on the goal-thread lane with the notices as one turn (the door card resumes use). The notices are
-/// already stored: a kick that fails loses nothing.
-fn kick(hub: &Hub, d: &Delivered) {
-    let lane = Lane::in_thread(&d.goal.room, &d.goal.thread);
+/// Starts the lead's actor on the goal-thread lane with the notices as one merged turn. It is an owner-level room turn of the
+/// goal's room, with no conversation (so its @-mentions start nothing: team turns don't chain), and its start refuses a room
+/// that changed since this basis was read (`begin_room_turn`), so a kick queued before a person joined never runs after it.
+/// The notices are already stored: a kick that fails loses nothing (P1's rekick).
+pub(super) fn kick(hub: &Arc<Hub>, d: &Delivered) {
+    let basis = RoomBasis::read(&hub.store, &d.goal.room);
+    if basis.level() != Level::Owner {
+        return;
+    }
     let items = prompt(d);
     #[cfg(test)]
     tests_seen::record(&d.goal.id, &items);
     #[cfg(not(test))]
     {
         use crate::agent::bot::Cmd;
+        use crate::chat::group::{ASK_TIMEOUT, GroupTurn};
+        let lane = Lane::in_thread(&d.goal.room, &d.goal.thread);
         let Some(room) = hub.store.bot(&d.goal.room).ok().flatten().map(|r| r.config) else { return };
         let Some(lead) = super::scope::member_bot(&hub.store, &room, &d.goal.lead) else { return };
-        if let Err(error) = hub.send_cmd(&lead.id, Cmd::WakeBatch { lane, items, by_id: None }) {
+        let text = items.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n");
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let epoch = hub.store.lane_epoch(&lane);
+        let turn = GroupTurn {
+            lane,
+            prompt: text,
+            epoch,
+            conversation: None,
+            basis: Some(basis),
+            author: crate::chat::room_author::OWNER.into(),
+            reply,
+        };
+        if let Err(error) = hub.send_cmd(&lead.id, Cmd::Group(turn)) {
             tracing::warn!(error = format!("{error:#}"), goal = %d.goal.id, "team: couldn't kick the lead");
+            return;
         }
+        // The turn is skipped once nobody holds its reply, so something has to.
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(ASK_TIMEOUT, answer).await;
+        });
     }
-    #[cfg(test)]
-    let _ = (hub, lane);
 }
 
 /// What the tests' kick saw, by goal.

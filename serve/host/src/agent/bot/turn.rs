@@ -427,6 +427,7 @@ impl Actor {
 
     /// The turn is over, however it ended: its topic must not stamp a later turn's lines.
     pub(super) fn end_turn_topic(&mut self) {
+        self.end_team_turn();
         self.next_topic = None;
         if let Some(lane) = self.topic_lane.take() {
             self.hub.set_turn_topic(&lane, None, false);

@@ -551,8 +551,15 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             conv.queue.spoke += 1;
             // Agents the reply @-mentions are woken after everyone already queued.
             let latest = latest_message_seq(hub, &lane);
+            // Not from the lead's reply in a goal's thread: team turns don't chain, handing work is `kith team hand`.
+            let leads_here = lane
+                .thread
+                .as_deref()
+                .and_then(|t| hub.store.team_goal_in(&group_id, t))
+                .is_some_and(|g| member.hq_agent.as_deref() == Some(g.lead.as_str()));
             let woken: Vec<String> = members
                 .iter()
+                .filter(|_| !leads_here)
                 .filter(|m| m.id != member.id && !conv.queue.waiting.contains(&m.id))
                 .filter(|m| handles(&m.name).iter().any(|h| mentions(&text, h)))
                 .filter(|m| sees(hub, &group_id, &m.id, latest))

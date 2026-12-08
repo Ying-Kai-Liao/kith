@@ -5,6 +5,20 @@ use super::Actor;
 use crate::store::Lane;
 
 impl Actor {
+    /// The message of the owner's this turn answers, for a goal to open on: its conversation's opening line (fixed once, when
+    /// the conversation opened). A kicked turn answers no message of Kai's.
+    pub(super) fn team_trigger(&self) -> Option<String> {
+        let conversation = self.active_group.as_ref()?.conversation.as_deref();
+        crate::team::scope::owner_trigger(&self.hub.store, conversation)
+    }
+
+    /// The turn is over: its scope goes with it, so a process idling between turns holds none.
+    pub(super) fn end_team_turn(&self) {
+        if let Some(grant) = self.conn.as_ref().and_then(|c| c.run_grant.as_ref()) {
+            grant.set_team(None);
+        }
+    }
+
     /// Sets the scope of this turn on the process's token and answers the line the prompt carries: only a turn that gets a team
     /// scope has one. The process lives across turns and lanes, so the scope is the turn's: cleared when the lane is no goal's.
     pub(super) fn team_turn(&self, lane: &Lane) -> Option<String> {
@@ -13,7 +27,7 @@ impl Actor {
         if self.cfg.person.is_some() || self.is_room_actor() {
             return None;
         }
-        let scope = crate::team::scope::scope_for(&self.hub.store, agent, lane);
+        let scope = crate::team::scope::scope_for(&self.hub.store, agent, lane, self.team_trigger());
         let said = scope.as_ref().map(|s| crate::team::scope::prompt_line(&self.hub.store, s));
         grant.set_team(scope);
         said

@@ -22,6 +22,8 @@ struct FakeAsks {
     started: Mutex<Vec<AskStart>>,
     ended: Mutex<Vec<String>>,
     answers: Mutex<Vec<(String, String)>>,
+    fail_end: Mutex<bool>,
+    on_start: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl FakeAsks {
@@ -35,6 +37,9 @@ impl FakeAsks {
 
 impl Asks for FakeAsks {
     fn start(&self, req: &AskStart) -> Result<String, String> {
+        if let Some(f) = self.on_start.lock().unwrap().as_ref() {
+            f();
+        }
         let id = format!("ask{}", self.started.lock().unwrap().len() + 1);
         self.started.lock().unwrap().push(req.clone());
         self.rows.lock().unwrap().push(Delegation {
@@ -51,6 +56,9 @@ impl Asks for FakeAsks {
         self.answers.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, a)| a.clone()).ok_or("not settled".into())
     }
     fn end(&self, ids: &[String]) -> Result<(), String> {
+        if *self.fail_end.lock().unwrap() {
+            return Err("kith ask failed".into());
+        }
         for id in ids {
             self.ended.lock().unwrap().push(id.clone());
             for d in self.rows.lock().unwrap().iter_mut().filter(|d| d.id == *id) {
@@ -114,14 +122,14 @@ async fn call(hub: &Arc<Hub>, asks: &Arc<FakeAsks>, who: &RunIdentity, verb: Ver
 /// A goal opened by the lead on Kai's message, and the lead's run in its thread.
 async fn open(hub: &Arc<Hub>, asks: &Arc<FakeAsks>) -> (TeamGoal, RunIdentity) {
     let message = kai_says(hub, "make the login flow");
-    let main = scope_for(&hub.store, "pm", &Lane::main(ROOM)).unwrap();
+    let main = scope_for(&hub.store, "pm", &Lane::main(ROOM), Some(message.clone())).unwrap();
     assert_eq!(main.trigger.as_deref(), Some(message.as_str()));
     let opened =
         call(hub, asks, &lead_run("pm", Some(main)), Verb::Goal { title: "Login flow".into(), project: None }).await;
     assert_eq!(opened["ok"], true, "{opened}");
     assert_eq!(opened["goal"]["thread"], message.as_str(), "the goal lives on the message's own thread");
     let goal = hub.store.team_goal(opened["goal"]["id"].as_str().unwrap()).unwrap();
-    let scope = scope_for(&hub.store, "pm", &Lane::in_thread(ROOM, &goal.thread)).unwrap();
+    let scope = scope_for(&hub.store, "pm", &Lane::in_thread(ROOM, &goal.thread), None).unwrap();
     (goal, lead_run("pm", Some(scope)))
 }
 
@@ -133,20 +141,23 @@ fn hand(member: &str, brief: &str) -> Verb {
 fn the_team_scope_is_the_leads_in_an_owner_only_room_and_nobody_elses() {
     let hub = hub();
     let main = Lane::main(ROOM);
-    assert!(scope_for(&hub.store, "pm", &main).is_some_and(|s| s.goal.is_none() && s.thread.is_none()));
-    assert!(scope_for(&hub.store, "coder", &main).is_none(), "a member is not the lead");
-    assert!(scope_for(&hub.store, "pm", &Lane::main("b-pm")).is_none(), "the lead's own chat is no room");
-    assert!(scope_for(&hub.store, "pm", &Lane::in_thread(ROOM, "t1")).is_none(), "a thread with no goal has no scope");
+    assert!(scope_for(&hub.store, "pm", &main, None).is_some_and(|s| s.goal.is_none() && s.thread.is_none()));
+    assert!(scope_for(&hub.store, "coder", &main, None).is_none(), "a member is not the lead");
+    assert!(scope_for(&hub.store, "pm", &Lane::main("b-pm"), None).is_none(), "the lead's own chat is no room");
+    assert!(
+        scope_for(&hub.store, "pm", &Lane::in_thread(ROOM, "t1"), None).is_none(),
+        "a thread with no goal has no scope"
+    );
     // A room without a lead behaves as today.
     let mut room = hub.store.bot(ROOM).unwrap().unwrap().config;
     room.lead = None;
     hub.store.save_bot(&room).unwrap();
-    assert!(scope_for(&hub.store, "pm", &main).is_none());
+    assert!(scope_for(&hub.store, "pm", &main, None).is_none());
     room.lead = Some("pm".into());
     hub.store.save_bot(&room).unwrap();
     // A person with an open stay ends it.
     hub.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
-    assert!(scope_for(&hub.store, "pm", &main).is_none(), "nothing team happens while a person is in the room");
+    assert!(scope_for(&hub.store, "pm", &main, None).is_none(), "nothing team happens while a person is in the room");
 }
 
 #[test]
@@ -317,4 +328,54 @@ fn the_owner_sets_the_lead_and_an_edit_of_the_room_cannot() {
     assert_eq!(set_lead(&hub, ROOM, Some("pm")).unwrap().as_deref(), Some("pm"));
     assert_eq!(set_lead(&hub, ROOM, None).unwrap(), None);
     assert_eq!(lead(), None);
+}
+
+#[tokio::test]
+async fn a_stop_whose_end_failed_is_finished_by_a_retry() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    call(&hub, &asks, &lead, hand("coder", "one")).await;
+    *asks.fail_end.lock().unwrap() = true;
+    assert!(stop_goal(&hub, asks.as_ref(), &goal.id).is_err(), "the end failed: the caller hears it");
+    assert_eq!(hub.store.team_goal(&goal.id).unwrap().state, "dropped");
+    assert!(asks.ended.lock().unwrap().is_empty());
+    *asks.fail_end.lock().unwrap() = false;
+    stop_goal(&hub, asks.as_ref(), &goal.id).unwrap();
+    assert_eq!(*asks.ended.lock().unwrap(), ["ask1"], "a retry ends the asks of an already dropped goal");
+}
+
+#[tokio::test]
+async fn a_person_who_joins_while_an_ask_starts_gets_no_item_and_the_ask_ends() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    let h = hub.clone();
+    *asks.on_start.lock().unwrap() = Some(Box::new(move || {
+        h.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
+    }));
+    let r = call(&hub, &asks, &lead, hand("coder", "fix")).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(hub.store.team_items(&goal.id).unwrap().len(), 0);
+    assert_eq!(*asks.ended.lock().unwrap(), ["ask1"]);
+}
+
+#[tokio::test]
+async fn the_lead_cannot_change_while_a_goal_is_live_and_a_replaced_lead_loses_its_verbs() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    assert!(super::api::set_lead(&hub, ROOM, Some("coder")).is_err(), "a goal is in progress");
+    assert!(super::api::set_lead(&hub, ROOM, None).is_err());
+    // A token minted before the lead changed no longer works.
+    let _ = &goal;
+    let mut room = hub.store.bot(ROOM).unwrap().unwrap().config;
+    room.lead = Some("coder".into());
+    hub.store.save_bot(&room).unwrap();
+    let r = call(&hub, &asks, &lead, Verb::Show).await;
+    assert_eq!(r["ok"], false, "{r}");
+}
+
+#[test]
+fn a_goal_opens_only_on_a_line_the_owner_opened_a_conversation_with() {
+    let hub = hub();
+    assert_eq!(super::scope::owner_trigger(&hub.store, None), None);
+    assert_eq!(super::scope::owner_trigger(&hub.store, Some("no-such-conversation")), None);
 }

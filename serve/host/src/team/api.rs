@@ -36,6 +36,9 @@ pub fn set_lead(hub: &Hub, room: &str, agent: Option<&str>) -> Result<Option<Str
     if !row.config.is_group() {
         bail!("only a room has a lead");
     }
+    if hub.store.team_goals_live()?.iter().any(|g| g.room == room) {
+        bail!("this room has a goal in progress: stop it or finish it first");
+    }
     let mut cfg = row.config;
     cfg.lead = match agent {
         None => None,

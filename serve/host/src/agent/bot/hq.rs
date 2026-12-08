@@ -743,7 +743,7 @@ impl Actor {
             // The lead of an owner-only room gets the same token with its team scope (team agents T8): a lane's process
             // lives across turns, so the scope is set again at the start of each (`refresh_team_scope`).
             if grant.is_none() && lead_room && launch.other_engine().is_none() {
-                let scope = crate::team::scope::scope_for(&self.hub.store, &agent, &self.lane);
+                let scope = crate::team::scope::scope_for(&self.hub.store, &agent, &self.lane, self.team_trigger());
                 grant = crate::runauth::owner_ask_grant_team(&agent, &conversation, scope);
             }
             if let Some((_, vars)) = &grant {
