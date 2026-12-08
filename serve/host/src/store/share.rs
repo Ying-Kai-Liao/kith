@@ -144,6 +144,14 @@ impl Store {
         Ok(out)
     }
 
+    /// Every person who has a membership here, live or set aside.
+    pub fn membership_people(&self) -> Result<std::collections::HashSet<String>> {
+        let c = self.db.locked();
+        let mut st =
+            c.prepare("SELECT person_id FROM memberships UNION SELECT person_id FROM suspended_memberships")?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// People whose account's contact has ended (a Remove, a leave from either side, a cloud removal), by their own row or a
     /// membership of theirs (live or set aside). A paused person's contact is live, so they are not listed.
     pub fn ended_people(&self) -> Result<Vec<String>> {

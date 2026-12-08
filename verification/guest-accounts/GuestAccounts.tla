@@ -15,6 +15,9 @@
      AllowInTx      the grant write re-reads the owner's switch and the person's state in its own transaction
      NoFallback     a guest run's connector comes only from agent@person, never the agent's own (owner) row
      PerCall        every call re-checks: person live, the row still names the account, the profile is the caller's
+     (Not modelled: a guest who ends a contact they created stays live in the core, so a late sign-in can still make an
+     account. It lasts until the next host pass, which ends it, and it can't be used: the switch is off, so no row
+     names it.)
      GoneDeletes    the core's removal (forget_whole, a fresh start of a contact) deletes the person's own accounts
      EndDeletes     an End (Remove, a leave from either side, a cloud removal, a forget) deletes them whatever the core
                     keeps of the person: the host sweep reads every ended contact, on every pass (own_accounts.rs end_marks)

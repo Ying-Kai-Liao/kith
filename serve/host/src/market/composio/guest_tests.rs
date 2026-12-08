@@ -372,6 +372,16 @@ async fn a_replaced_sign_in_is_not_finished() {
 fn with_account(core: &FakeCore, store: &Store) -> (String, String) {
     let (profile, inc) = (format!("{CONNECTOR}/g-1"), "0123456789abcdef".to_owned());
     guest::write_slot(store, &profile, &inc, &slot()).unwrap();
+    // joined, so the sweep's look for a guest with no membership leaves them be
+    store
+        .add_membership(&crate::store::Membership {
+            membership_id: "m-ben".into(),
+            user_id: "u-ben".into(),
+            person_id: "ben-now".into(),
+            invite_id: "i-ben".into(),
+            created_at: 1,
+        })
+        .unwrap();
     let mut v = core.view.lock().unwrap();
     v["profiles"][profile.as_str()] = json!({"person": "ben-now", "by_person": true});
     v["profile_incs"][profile.as_str()] = json!(inc);
