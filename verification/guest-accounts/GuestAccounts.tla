@@ -1,164 +1,249 @@
 ---------------------------- MODULE GuestAccounts ----------------------------
 (* A shared agent using an invited person's OWN connector account (guest-own-connectors design, 2026-12-08).
-   One owner o, one agent, guests P. Each guest may connect one account of their own (a person-owned profile whose
-   tokens the host holds, or a Composio connected account under a per-person user id: same shape here).
+   One owner, one agent, guests P = 1..NP. Each guest may connect one account of their own (a person-owned profile
+   whose tokens the host holds, or a Composio connected account under a per-person user id: same shape here).
+
+   v2 (2026-12-08, G7): people have ids that a rename changes. Rows are keyed by id as core.db keys them:
+     grant[i]   the agent@<i> row (one agent, one connector): the profile incarnation it names, 0 = no row
+     prof[inc]  the person id stored on profile inc, 0 = no profile
+   person_rename (authority/revoke.rs:440) moves members, agent@old grants and the profiles' person in one write;
+   canonical() (core/kernel/src/access.rs:189) maps an old id to the person's id now; ids are never reused
+   (rename refuses any id in a was list, person_set refuses one, remove retires them all).
+
    The design, as Fix flags (all TRUE = the proposal; each FALSE = a broken variant TLC must catch):
-     FinishFence  an OAuth finish lands only if the person is live and in the same start (epoch) the sign-in began in
-     AllowInTx    the grant write re-reads the owner's switch and the person's state in its own transaction
-     NoFallback   a guest run's connector comes only from agent@person, never the agent's own (owner) row
-     PerCall      every call re-checks: person live, the grant still names the account the server started with
-     GoneDeletes  remove/leave delete the person's own accounts (tokens), not only their grants
+     FinishFence    an OAuth/Composio finish lands only if the person is live and in the start the sign-in began in
+     AllowInTx      the grant write re-reads the owner's switch and the person's state in its own transaction
+     NoFallback     a guest run's connector comes only from agent@person, never the agent's own (owner) row
+     PerCall        every call re-checks: person live, the row still names the account, the profile is the caller's
+     GoneDeletes    remove/leave delete the person's own accounts (tokens), not only their grants
+     RenameTogether a rename moves the profile's person and the agent@person key in the same write
+     FinishCanon    a finish files the profile under canonical(id it carries), not the id as carried
+     GrantCanon     myAccountUse writes agent@canonical(id), not agent@<the id the device sent>
+     LookupCanon    the launch and the host check key the run by canonical(person), not the id they were handed
+     NoReuse        a rename takes a fresh id, never someone's old one
+     CutTurnsOff    the owner's removal of one agent@person row also turns that share's own_accounts off
 *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS P, MaxE, MaxInc, MaxRuns,
-          FinishFence, AllowInTx, NoFallback, PerCall, GoneDeletes
+CONSTANTS NP, MaxE, MaxInc, MaxRuns, MaxRen,
+          FinishFence, AllowInTx, NoFallback, PerCall, GoneDeletes,
+          RenameTogether, FinishCanon, GrantCanon, LookupCanon, NoReuse, CutTurnsOff
 
-O == "o"                                  \* the owner; the owner's account is (O, 0), always live
+P    == 1..NP
+Ids  == 1..(NP + MaxRen)
+Incs == 1..MaxInc
+OA   == MaxInc + 1            \* the agent's own row: the owner's account, always live
 
 VARIABLES status,   \* [P -> {"live","susp","gone"}]
-          epoch,    \* [P -> 0..MaxE]  the person's start: bumped on remove/leave (a re-add is a new start)
-          acct,     \* [P -> 0..MaxInc] 0 = no account; else the live incarnation of the person's own account
+          epoch,    \* [P -> 0..MaxE] the person's start: bumped on remove/leave
+          cur,      \* [P -> Ids] the person's id now
+          was,      \* [P -> SUBSET Ids] the ids they had (people.was)
+          nextId,   \* next fresh id
+          prof,     \* [Incs -> 0..Max id] the person id on profile inc; 0 = none
+          real,     \* ghost [Incs -> 0..NP]: whose browser consented to inc
           nextInc,  \* incarnation counter (never reused)
-          pending,  \* sign-ins in flight: [p, e]
-          allow,    \* [P -> BOOLEAN] owner's switch: the agent may use p's own accounts, for p
-          grant,    \* [P -> NoG \cup Acc] the agent@p row
-          reqs,     \* split grant requests (only when ~AllowInTx): [p, inc]
-          runs,     \* sessions: [p, acc] the account the server started with
-          bad       \* ghost: set of violations seen at a call
+          pending,  \* sign-ins in flight: [p (ghost: who consents), id (what the host bound), e]
+          allow,    \* [P -> BOOLEAN] owner's switch on the share row (members moves with a rename)
+          grant,    \* [Ids -> 0..MaxInc] agent@<id> rows
+          reqs,     \* split grant requests (only when ~AllowInTx): [key, inc]
+          moves,    \* split rename (only when ~RenameTogether): grant keys still to move [from, to]
+          runs,     \* sessions: [p, key (the id the run is keyed by), acc (the account the server started with)]
+          bad,      \* ghost: violations seen at a call
+          cutG      \* ghost: people whose agent@person row the owner cut since the owner last turned the switch on
 
-NoG == [who |-> "none", inc |-> 0]
-Acc == [who : P \cup {O}, inc : 0..MaxInc]
-OwnerAcc == [who |-> O, inc |-> 0]
+vars == <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
-vars == <<status, epoch, acct, nextInc, pending, allow, grant, reqs, runs, bad>>
+Held(p) == was[p] \cup {cur[p]}
+\* canonical(): the person whose id it is now, else the one who had it; 0 = nobody
+Canon(i) == IF \E p \in P : cur[p] = i THEN CHOOSE p \in P : cur[p] = i
+            ELSE IF \E p \in P : i \in was[p] THEN CHOOSE p \in P : i \in was[p]
+            ELSE 0
+\* what the person's own app lists (myAccounts: profiles whose person is their id now)
+Mine(p) == {inc \in Incs : prof[inc] = cur[p]}
 
 Init ==
   /\ status = [p \in P |-> "live"]
   /\ epoch = [p \in P |-> 0]
-  /\ acct = [p \in P |-> 0]
+  /\ cur = [p \in P |-> p]
+  /\ was = [p \in P |-> {}]
+  /\ nextId = NP + 1
+  /\ prof = [i \in Incs |-> 0]
+  /\ real = [i \in Incs |-> 0]
   /\ nextInc = 1
   /\ pending = {}
   /\ allow = [p \in P |-> FALSE]
-  /\ grant = [p \in P |-> NoG]
+  /\ grant = [i \in Ids |-> 0]
   /\ reqs = {}
+  /\ moves = {}
   /\ runs = {}
   /\ bad = {}
+  /\ cutG = {}
 
-AccLive(a) == IF a.who = O THEN TRUE ELSE acct[a.who] = a.inc /\ a.inc # 0
-
-\* ---- the guest's side (their device)
-StartSignIn(p) ==
-  /\ status[p] = "live" /\ acct[p] = 0
+\* ---- the guest's side (their device); d = the id the device or the host's pending record carries
+StartSignIn(p, d) ==
+  /\ status[p] = "live" /\ Mine(p) = {}
+  /\ d \in Held(p)
   /\ Cardinality(pending) < 2
-  /\ pending' = pending \cup {[p |-> p, e |-> epoch[p]]}
-  /\ UNCHANGED <<status, epoch, acct, nextInc, allow, grant, reqs, runs, bad>>
+  /\ pending' = pending \cup {[p |-> p, id |-> d, e |-> epoch[p]]}
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, allow, grant, reqs, moves, runs, bad, cutG>>
 
 FinishSignIn(s) ==
-  /\ s \in pending
-  /\ pending' = pending \ {s}
-  /\ nextInc <= MaxInc
-  /\ IF (~FinishFence \/ (status[s.p] = "live" /\ epoch[s.p] = s.e)) /\ acct[s.p] = 0
-       THEN /\ acct' = [acct EXCEPT ![s.p] = nextInc]
-            /\ nextInc' = nextInc + 1
-       ELSE UNCHANGED <<acct, nextInc>>
-  /\ UNCHANGED <<status, epoch, allow, grant, reqs, runs, bad>>
+  LET q   == Canon(s.id)
+      ok  == q # 0 /\ (~FinishFence \/ (status[q] = "live" /\ epoch[q] = s.e)) /\ Mine(q) = {}
+      who == IF FinishCanon THEN cur[q] ELSE s.id
+  IN /\ s \in pending
+     /\ pending' = pending \ {s}
+     /\ nextInc <= MaxInc
+     /\ IF ok
+          THEN /\ prof' = [prof EXCEPT ![nextInc] = who]
+               /\ real' = [real EXCEPT ![nextInc] = s.p]
+               /\ nextInc' = nextInc + 1
+          ELSE UNCHANGED <<prof, real, nextInc, cutG>>
+     /\ UNCHANGED <<status, epoch, cur, was, nextId, allow, grant, reqs, moves, runs, bad, cutG>>
 
-\* the guest asks that the agent use their account; with AllowInTx one step under the host lock
-RequestGrant(p) ==
-  /\ acct[p] # 0
-  /\ IF AllowInTx
-       THEN /\ status[p] = "live" /\ allow[p]
-            /\ grant' = [grant EXCEPT ![p] = [who |-> p, inc |-> acct[p]]]
-            /\ UNCHANGED reqs
-       ELSE /\ status[p] = "live" /\ allow[p]          \* read now ...
-            /\ Cardinality(reqs) < 2
-            /\ reqs' = reqs \cup {[p |-> p, inc |-> acct[p]]}
-            /\ UNCHANGED grant
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, allow, runs, bad>>
+\* myAccountUse: checks on canonical(d), the profile must be that person's; writes agent@key
+RequestGrant(p, d) ==
+  LET q   == Canon(d)
+      key == IF GrantCanon THEN cur[q] ELSE d
+  IN /\ d \in Held(p) /\ q # 0
+     /\ \E inc \in Incs :
+          /\ prof[inc] = cur[q]
+          /\ status[q] = "live" /\ allow[q]
+          /\ IF AllowInTx
+               THEN /\ grant' = [grant EXCEPT ![key] = inc]
+                    /\ UNCHANGED reqs
+               ELSE /\ Cardinality(reqs) < 2                 \* read now, write later
+                    /\ reqs' = reqs \cup {[key |-> key, inc |-> inc]}
+                    /\ UNCHANGED grant
+     /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, moves, runs, bad, cutG>>
 
-WriteGrant(r) ==                                        \* ... write later (broken variant only)
+WriteGrant(r) ==                                          \* broken variant only
   /\ r \in reqs
   /\ reqs' = reqs \ {r}
-  /\ grant' = [grant EXCEPT ![r.p] = [who |-> r.p, inc |-> r.inc]]
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, allow, runs, bad>>
+  /\ grant' = [grant EXCEPT ![r.key] = r.inc]
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, moves, runs, bad, cutG>>
 
-Disconnect(p) ==          \* the guest takes their account back, no owner needed
-  /\ status[p] = "live" /\ acct[p] # 0
-  /\ acct' = [acct EXCEPT ![p] = 0]
-  /\ grant' = [grant EXCEPT ![p] = NoG]
-  /\ UNCHANGED <<status, epoch, nextInc, pending, allow, reqs, runs, bad>>
+Disconnect(p) ==          \* the guest takes an account back from their own list, no owner needed
+  /\ status[p] = "live"
+  /\ \E inc \in Mine(p) :
+       /\ prof' = [prof EXCEPT ![inc] = 0]
+       /\ grant' = [i \in Ids |-> IF grant[i] = inc THEN 0 ELSE grant[i]]
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, real, nextInc, pending, allow, reqs, moves, runs, bad, cutG>>
 
 Gone(p) ==                \* the owner's remove, or the guest's leave
   /\ status[p] \in {"live", "susp"}
   /\ epoch[p] < MaxE
   /\ status' = [status EXCEPT ![p] = "gone"]
   /\ epoch' = [epoch EXCEPT ![p] = @ + 1]
-  /\ grant' = [grant EXCEPT ![p] = NoG]
+  /\ grant' = [grant EXCEPT ![cur[p]] = 0]                 \* forget(): agent@<id now> only (write.rs:293, revoke.rs:686)
   /\ allow' = [allow EXCEPT ![p] = FALSE]
-  /\ acct' = IF GoneDeletes THEN [acct EXCEPT ![p] = 0] ELSE acct
-  /\ UNCHANGED <<nextInc, pending, reqs, runs, bad>>
+  /\ prof' = IF GoneDeletes                                \* P4: every id they went by
+               THEN [i \in Incs |-> IF prof[i] \in Held(p) THEN 0 ELSE prof[i]]
+               ELSE prof
+  /\ UNCHANGED <<cur, was, nextId, real, nextInc, pending, reqs, moves, runs, bad, cutG>>
 
 \* ---- the owner's side
 AllowOn(p) ==
   /\ status[p] = "live" /\ ~allow[p]
   /\ allow' = [allow EXCEPT ![p] = TRUE]
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, grant, reqs, runs, bad>>
+  /\ cutG' = cutG \ {p}
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, grant, reqs, moves, runs, bad>>
 
-AllowOff(p) ==            \* the switch off, or the agent unshared: its agent@p connector rows go in the same step
+AllowOff(p) ==            \* the switch off, or the agent unshared: agent@<id now> goes in the same step
   /\ allow[p]
   /\ allow' = [allow EXCEPT ![p] = FALSE]
-  /\ grant' = [grant EXCEPT ![p] = NoG]
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, reqs, runs, bad>>
+  /\ grant' = [grant EXCEPT ![cur[p]] = 0]
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, reqs, moves, runs, bad, cutG>>
+
+\* the owner removes the one agent@person row (kith-auth revoke, the Mac's per-connector remove) without the switch.
+\* CutTurnsOff: that act also turns own_accounts off, so only a fresh owner switch-on lets the guest connect again.
+OwnerCut(p) ==
+  /\ grant[cur[p]] # 0
+  /\ grant' = [grant EXCEPT ![cur[p]] = 0]
+  /\ allow' = IF CutTurnsOff THEN [allow EXCEPT ![p] = FALSE] ELSE allow
+  /\ cutG' = cutG \cup {p}
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, reqs, moves, runs, bad>>
 
 Suspend(p) ==             \* revoke: rows untouched, refused at every read
   /\ status[p] = "live"
   /\ status' = [status EXCEPT ![p] = "susp"]
-  /\ UNCHANGED <<epoch, acct, nextInc, pending, allow, grant, reqs, runs, bad>>
+  /\ UNCHANGED <<epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
 Undo(p) ==
   /\ status[p] = "susp"
   /\ status' = [status EXCEPT ![p] = "live"]
-  /\ UNCHANGED <<epoch, acct, nextInc, pending, allow, grant, reqs, runs, bad>>
+  /\ UNCHANGED <<epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
 Readd(p) ==               \* a fresh invite after a remove/leave: a new start, nothing carried over
   /\ status[p] = "gone"
   /\ status' = [status EXCEPT ![p] = "live"]
-  /\ UNCHANGED <<epoch, acct, nextInc, pending, allow, grant, reqs, runs, bad>>
+  /\ UNCHANGED <<epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, bad, cutG>>
 
-\* ---- runs for a guest: the launch resolves, the server starts with one account, the host checks each call
-Lookup(p) ==
-  IF grant[p] # NoG /\ AccLive(grant[p]) THEN grant[p]
-  ELSE IF ~NoFallback THEN OwnerAcc           \* the agent's own row (Kai's account)
-  ELSE NoG
+\* person_rename: forget(new) first, then move. Split = the profiles move now, the grant keys in a later write.
+NewIds == IF NoReuse THEN {nextId}
+          ELSE {nextId} \cup ((UNION {was[q] : q \in P}) \ {cur[q] : q \in P})
 
-StartRun(p) ==
-  /\ status[p] = "live"
-  /\ Cardinality(runs) < MaxRuns
-  /\ Lookup(p) # NoG
-  /\ runs' = runs \cup {[p |-> p, acc |-> Lookup(p)]}
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, allow, grant, reqs, bad>>
+Rename(p) ==
+  /\ status[p] \in {"live", "susp"}
+  /\ \E n \in NewIds :
+       LET old == cur[p]
+           g0  == [grant EXCEPT ![n] = 0]
+       IN /\ n <= NP + MaxRen
+          /\ nextId' = IF n = nextId THEN nextId + 1 ELSE nextId
+          /\ cur' = [cur EXCEPT ![p] = n]
+          /\ was' = [was EXCEPT ![p] = @ \cup {old}]
+          /\ prof' = [i \in Incs |-> IF prof[i] = old THEN n ELSE prof[i]]
+          /\ IF RenameTogether
+               THEN /\ grant' = [g0 EXCEPT ![n] = grant[old], ![old] = 0]
+                    /\ UNCHANGED moves
+               ELSE /\ grant' = g0
+                    /\ moves' = moves \cup {[from |-> old, to |-> n]}
+  /\ UNCHANGED <<status, epoch, real, nextInc, pending, allow, reqs, runs, bad, cutG>>
+
+FollowMove(m) ==          \* broken variant only: the grant keys catch up
+  /\ m \in moves
+  /\ moves' = moves \ {m}
+  /\ grant' = [grant EXCEPT ![m.to] = grant[m.from], ![m.from] = 0]
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, reqs, runs, bad, cutG>>
+
+\* ---- runs for a guest: the launch resolves (granted), the server starts with one account, the host checks each call.
+\* d = the id the launch was handed (KITH_PERSON; the host may hand a first id).
+StartRun(p, d) ==
+  LET key == IF LookupCanon THEN cur[p] ELSE d
+      g   == grant[key]
+      acc == IF g # 0 /\ prof[g] = key THEN g               \* the row, and its profile is the run's person
+             ELSE IF ~NoFallback THEN OA                    \* the agent's own row (the owner's account)
+             ELSE 0
+  IN /\ status[p] = "live" /\ d \in Held(p)
+     /\ Cardinality(runs) < MaxRuns
+     /\ acc # 0
+     /\ runs' = runs \cup {[p |-> p, key |-> key, acc |-> acc]}
+     /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, bad, cutG>>
 
 Call(r) ==
   /\ r \in runs
-  /\ AccLive(r.acc)                            \* tokens still exist (a deleted account can't be used by anyone)
-  /\ (PerCall => (status[r.p] = "live" /\ grant[r.p] = r.acc))
+  /\ IF r.acc = OA THEN TRUE ELSE prof[r.acc] # 0         \* tokens still exist
+  /\ (PerCall => /\ status[r.p] = "live"
+                 /\ grant[r.key] = r.acc
+                 /\ prof[r.acc] = r.key)                    \* decide: the profile's person is the caller
   /\ bad' = bad
-       \cup (IF r.acc.who # r.p THEN {"not-own"} ELSE {})
+       \cup (IF r.acc = OA \/ real[r.acc] # r.p THEN {"not-own"} ELSE {})
        \cup (IF status[r.p] # "live" THEN {"after-cut"} ELSE {})
-       \cup (IF grant[r.p] # r.acc THEN {"no-grant"} ELSE {})
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, allow, grant, reqs, runs>>
+       \cup (IF grant[cur[r.p]] # r.acc THEN {"no-grant"} ELSE {})
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, runs, cutG>>
 
 EndRun(r) ==
   /\ r \in runs
   /\ runs' = runs \ {r}
-  /\ UNCHANGED <<status, epoch, acct, nextInc, pending, allow, grant, reqs, bad>>
+  /\ UNCHANGED <<status, epoch, cur, was, nextId, prof, real, nextInc, pending, allow, grant, reqs, moves, bad, cutG>>
 
 Next ==
-  \/ \E p \in P : StartSignIn(p) \/ RequestGrant(p) \/ Disconnect(p) \/ Gone(p)
-                  \/ AllowOn(p) \/ AllowOff(p) \/ Suspend(p) \/ Undo(p) \/ Readd(p) \/ StartRun(p)
+  \/ \E p \in P : \/ Disconnect(p) \/ Gone(p) \/ AllowOn(p) \/ AllowOff(p) \/ OwnerCut(p)
+                  \/ Suspend(p) \/ Undo(p) \/ Readd(p) \/ Rename(p)
+                  \/ \E d \in Held(p) : StartSignIn(p, d) \/ RequestGrant(p, d) \/ StartRun(p, d)
   \/ \E s \in pending : FinishSignIn(s)
   \/ \E r \in reqs : WriteGrant(r)
+  \/ \E m \in moves : FollowMove(m)
   \/ \E r \in runs : Call(r) \/ EndRun(r)
 
 Spec == Init /\ [][Next]_vars
@@ -166,18 +251,29 @@ Spec == Init /\ [][Next]_vars
 \* ---- properties
 TypeOK ==
   /\ status \in [P -> {"live", "susp", "gone"}]
-  /\ acct \in [P -> 0..MaxInc]
+  /\ cur \in [P -> Ids]
+  /\ prof \in [Incs -> 0..(NP + MaxRen)]
+  /\ grant \in [Ids -> 0..MaxInc]
 
 \* G1 a guest's calls only ever use that guest's own account, never the owner's or another guest's
 OwnOnly == "not-own" \notin bad
 \* G2 no call for a guest after their revoke, remove or leave commits
 NoCallAfterCut == "after-cut" \notin bad
-\* G3 every call is covered by the agent@person row as it is now (a switch-off or disconnect stops the next call)
+\* G3 every call is covered by the person's agent@person row as it is now
 CallGranted == "no-grant" \notin bad
-\* G4 a removed or departed guest has no account on the host, and a re-added one starts with none it didn't make again
-NoAccountWhenGone == \A p \in P : status[p] = "gone" => acct[p] = 0
-\* G5 a grant exists only while the owner's switch is on and the person is not gone, and names their live account
-GrantNeedsAllow == \A p \in P : grant[p] # NoG =>
-                       /\ allow[p] /\ status[p] # "gone"
-                       /\ grant[p].who = p /\ acct[p] = grant[p].inc
+\* G4 a removed or departed guest has no account on the host, and no late finish makes one
+NoAccountWhenGone == \A p \in P : status[p] = "gone" => \A i \in Incs : real[i] = p => prof[i] = 0
+\* G5 a row exists only while the owner's switch is on for its person, who is not gone, and names their live account
+GrantNeedsAllow == \A i \in Ids : grant[i] # 0 =>
+                     LET q == Canon(i) IN
+                       /\ q # 0 /\ allow[q] /\ status[q] # "gone"
+                       /\ prof[grant[i]] # 0 /\ real[grant[i]] = q
+\* G7 a rename keeps them together: every row is keyed by a person's id now and names a profile filed under that id;
+\*    every live profile is filed under the id now of the person who consented (so their list shows it)
+RenamedTogether ==
+  /\ \A i \in Ids : grant[i] # 0 => (\E p \in P : cur[p] = i) /\ prof[grant[i]] = i
+  /\ \A i \in Incs : prof[i] # 0 => real[i] \in P /\ prof[i] = cur[real[i]]
+\* G8 an owner's cut of an agent@person row sticks: the guest can't write it back until the owner turns the switch on
+\*    again (AccountGrants A2Cut, for the rows the guest writes)
+OwnerCutSticks == \A p \in cutG : grant[cur[p]] = 0
 =============================================================================

@@ -127,7 +127,7 @@ pub(super) fn check_inc(auth: &Value, profile: &str, inc: Option<&str>) -> R<()>
 }
 
 /// Removes `profile` from every grant it is in (all agents, one service), by the way `revoke --profile` does one.
-fn drop_grants_where(auth: &mut Value, svc: &str, gone: impl Fn(&str) -> bool) {
+pub(super) fn drop_grants_where(auth: &mut Value, svc: &str, gone: impl Fn(&str) -> bool) {
     let Some(grants) = auth.get_mut("grants").and_then(Value::as_object_mut) else {
         return;
     };
@@ -191,6 +191,7 @@ pub(crate) fn secret_close(
             }
             let inc = inc_of(auth, p);
             top(auth, "closing_profiles").insert(p.to_owned(), Value::String(inc.clone()));
+            super::own_accounts::closed(auth, p);
             drop_grants_where(auth, service_of(p), |g| g == p);
             Ok(json!({ "ok": true, "inc": inc }))
         }
@@ -218,6 +219,11 @@ pub(crate) fn secret_close(
                 let inc = inc_of(auth, &p);
                 top(auth, "closing_profiles").insert(p.clone(), Value::String(inc.clone()));
                 marked.push(json!({ "profile": p, "inc": inc }));
+            }
+            for m in &marked {
+                if let Some(p) = m.get("profile").and_then(Value::as_str) {
+                    super::own_accounts::closed(auth, p);
+                }
             }
             drop_grants_where(auth, s, |_| true);
             Ok(json!({ "ok": true, "accounts": marked }))
@@ -324,6 +330,7 @@ pub(crate) fn secret_repoint(
             "a re-point moves {service}/host to another {service}/<account>"
         ));
     }
+    super::own_accounts::refuse_own(auth, to, "re-pointed to")?;
     refuse_closing(auth, to)?;
     refuse_closing(auth, from)?;
     if !profile_exists(auth, to) {

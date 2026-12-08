@@ -26,6 +26,7 @@ import { QuitLifecycle } from './quit-lifecycle'
 import { Island } from './island'
 import { registerIncomingCall } from './incoming-call'
 import { fromRenderer } from './ipc-guard'
+import { isPageContents, refusePageSenders, registerPageHost, registerPageScheme } from './page-host'
 import { isRendererURL, isSafeExternalURL } from '../shared/navigation'
 import { stopDiagramFrame } from '../shared/diagram-frame'
 import { registerCrashDumps, registerErrorReports } from './error-reports'
@@ -68,6 +69,8 @@ function openExternally(url: string) {
 // Every window, now and later: the preload hands the owner's tokens to whatever page is loaded,
 // so a window never leaves the renderer's own origin.
 app.on('web-contents-created', (_e, contents) => {
+  // The page window has its own, stricter rule (main/page-host.ts): it may follow links inside its own page.
+  if (isPageContents(contents)) return
   contents.setWindowOpenHandler(({ url }) => {
     openExternally(url)
     return { action: 'deny' }
@@ -262,6 +265,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   registerSchemes()
+  registerPageScheme()
+  refusePageSenders()
   registerCrashDumps(host)
   app.on('second-instance', (_e, argv) => {
     const url = urlFromArgv(argv)
@@ -295,6 +300,7 @@ if (!app.requestSingleInstanceLock()) {
     onInviteLink(() => send({ kind: 'joinInvite' }))
     registerShareIPC()
     onShare(() => send({ kind: 'shareReceived' }))
+    registerPageHost()
     registerSpeech()
     registerScreenIPC()
     registerRelay(registerCloud(account))

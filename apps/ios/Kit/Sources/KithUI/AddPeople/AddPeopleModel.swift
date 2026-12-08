@@ -61,9 +61,14 @@ public final class AddPeopleModel: Identifiable {
     /// Opens the chat of a contact (the app's selection).
     let openChat: @MainActor (String) -> Void
     private var pending: (code: String, via: ContactAddVia)?
+    /// The account's store, where the last known code is kept so it shows at once.
+    private let store: SharedStore.Context?
+    private var refreshed = false
 
     public init(cloud: any PeopleCodesCloud, myUserId: String?, myName: String?, chats: PersonChatStore?, tab: Tab = .scan,
-                openChat: @escaping @MainActor (String) -> Void) {
+                store: SharedStore.Context? = nil, openChat: @escaping @MainActor (String) -> Void) {
+        self.store = store
+        self.mine = store?.myCode
         self.cloud = cloud
         self.myUserId = myUserId
         self.myName = myName
@@ -75,12 +80,17 @@ public final class AddPeopleModel: Identifiable {
     // MARK: my code
 
     public func loadMine() async {
-        guard mine == nil else { return }
+        // A cached code shows at once; the cloud is still asked once, since a reset on another device changes it.
+        guard !refreshed else { return }
+        refreshed = true
         do {
-            mine = try await cloud.myCode()
+            let code = try await cloud.myCode()
+            if code != mine { mine = code }
+            store?.myCode = code
             mineFailed = false
         } catch {
-            mineFailed = true
+            refreshed = false
+            mineFailed = mine == nil
         }
     }
 
@@ -90,7 +100,9 @@ public final class AddPeopleModel: Identifiable {
         resetting = true
         defer { resetting = false }
         do {
-            mine = try await cloud.resetMyCode()
+            let code = try await cloud.resetMyCode()
+            mine = code
+            store?.myCode = code
             resetFailed = false
         } catch {
             resetFailed = true

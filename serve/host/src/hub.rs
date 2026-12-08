@@ -1041,7 +1041,10 @@ impl Hub {
 
     /// A phone app of `person` (`None` is the owner) connected: it counts until `phone_left`.
     pub fn phone_joined(&self, person: Option<&str>) {
-        *self.phone_clients.locked().entry(person.map(str::to_owned)).or_default() += 1;
+        let mut clients = self.phone_clients.locked();
+        let n = clients.entry(person.map(str::to_owned)).or_default();
+        *n += 1;
+        tracing::info!(person = person.unwrap_or("owner"), count = *n, "phone joined");
     }
 
     pub fn phone_left(&self, person: Option<&str>) {
@@ -1049,6 +1052,7 @@ impl Hub {
         let key = person.map(str::to_owned);
         if let Some(n) = clients.get_mut(&key) {
             *n -= 1;
+            tracing::info!(person = person.unwrap_or("owner"), count = *n, "phone left");
             if *n == 0 {
                 clients.remove(&key);
             }

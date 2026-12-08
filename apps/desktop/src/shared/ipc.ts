@@ -285,6 +285,10 @@ export interface KithBridge {
     finish(id: string): Promise<void>
     cancel(id: string): Promise<void>
   }
+  pages: {
+    /** An agent's shared .html or .md file in its own page window (main/page-host.ts); the same key focuses the open window. */
+    open(key: string, name: string, data: Uint8Array, source: string | null): Promise<void>
+  }
   app: {
     /** Error tracking: an uncaught error in this window (shared/error-report.ts). */
     reportError(report: ErrorReport): void

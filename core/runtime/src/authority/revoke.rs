@@ -683,6 +683,9 @@ pub(crate) fn person_remove(auth: &mut Value, c: &Ctx, pid: &str) -> R<(Vec<Stri
         auth,
         &went_by.iter().map(String::as_str).collect::<Vec<_>>(),
     );
+    // their own connector accounts are marked closing now, under every id they went by, so their tokens go whatever
+    // order the host and the core finish in
+    super::own_accounts::close_all_of(auth, &went_by);
     // What they keep is said after the commit (`KeptNote`): a removal never waits on a folder.
     let mut msg = format!("{pid} removed, with their memberships and grants");
     if gone.len() > 1 {

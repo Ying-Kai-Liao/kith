@@ -5,6 +5,7 @@ import KithKit
 import KithUI
 import Observation
 import PushKit
+import UserNotifications
 import UIKit
 import os
 
@@ -64,7 +65,15 @@ final class CallCoordinator: NSObject {
         let secret = push?.sealed.flatMap { DeviceIdentity.openCall(sealed: $0, computerId: push!.computerId, contextID: push!.ctx) }
         let name = CallPush.callerName(secret)
         let done = Handoff(value: completion)
+        let callId = push?.callId ?? ""
+        let lead = push.map { Int($0.deadline.timeIntervalSinceNow.rounded()) }
+        log.info("call push received id=\(callId, privacy: .public) deadlineIn=\(lead ?? 0) named=\(secret != nil)")
+        note("received", callId, ["deadline_in_s": String(lead ?? 0), "named": String(secret != nil)])
         if let push, case let .new(uuid) = ledger.add(push) {
+            if let lead, lead <= 0 {
+                log.error("call push past its deadline by \(-lead)s, ringing for \(Int(CallPush.minRing))s")
+                note("late", callId, ["deadline_in_s": String(lead)])
+            }
             owned.keys.insert(push.key)
             keepAwake(uuid, until: push.deadline)
             // Connect now so the call's own event can say when it stops ringing.
@@ -72,16 +81,26 @@ final class CallCoordinator: NSObject {
             report(uuid, name: name) { [weak self] error in
                 Task { @MainActor in
                     if let error {
-                        log.error("call not reported: \(error.localizedDescription)")
+                        let code = (error as NSError).code
+                        log.error("call not reported id=\(callId, privacy: .public) code=\(code): \(error.localizedDescription)")
+                        // CXErrorCodeIncomingCallError: 1 unknown, 2 unentitled, 3 callUUIDAlreadyExists, 4 filteredByDoNotDisturb, 5 filteredByBlockList.
+                        self?.note("report_failed", callId, ["error_code": String(code)])
+                        // CallKit refused (a Focus, say): still make noise.
+                        self?.alertInstead(callId: callId, name: name)
                         self?.finish(uuid)
                     } else {
+                        log.info("call reported id=\(callId, privacy: .public)")
+                        self?.note("reported", callId, [:])
                         self?.arm(uuid)
                     }
                     done.value()
                 }
             }
         } else {
-            // Unreadable, repeated or already over: iOS still wants it reported, so report it and end it at once.
+            // Unreadable or repeated: iOS still wants it reported, so report it and end it at once.
+            let why = push == nil ? "unreadable" : "duplicate"
+            log.error("call push not rung id=\(callId, privacy: .public) reason=\(why, privacy: .public)")
+            note(why, callId, [:])
             let uuid = UUID()
             report(uuid, name: name) { [weak self] _ in
                 Task { @MainActor in
@@ -89,6 +108,27 @@ final class CallCoordinator: NSObject {
                     done.value()
                 }
             }
+        }
+    }
+
+    /// Records a call push's outcome (the call's id only, never people or the reason).
+    private func note(_ outcome: String, _ callId: String, _ extra: [String: String]) {
+        var props = extra
+        props["outcome"] = outcome
+        props["call_id"] = callId
+        Analytics.shared.capture(.callPush, props)
+    }
+
+    /// A local alert with sound, for when CallKit would not show the call. Not time-sensitive: the app has no entitlement for it.
+    private func alertInstead(callId: String, name: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(name) is calling"
+        content.body = "The call is ringing."
+        content.sound = .default
+        content.categoryIdentifier = "call"
+        let request = UNNotificationRequest(identifier: "call-\(callId)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error { log.error("call alert failed: \(error.localizedDescription)") }
         }
     }
 

@@ -218,8 +218,8 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
             }
             conn.execute(
                 "INSERT OR REPLACE INTO memberships (agent, person, preset, mode, trusted, deny, model, env, helpers, \
-                 budget, access, jobs, helper_once, access_by, access_since, helper_since) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 budget, access, jobs, helper_once, access_by, access_since, helper_since, own_accounts) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     agent,
                     person,
@@ -237,6 +237,7 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
                     json(r, "access_by"),
                     json(r, "access_since"),
                     json(r, "helper_since"),
+                    flag(r, "own_accounts")?,
                 ],
             )?;
         }
@@ -359,13 +360,20 @@ pub(super) fn store(conn: &Connection, before: &Value, after: &Value) -> Result<
             o.get("person") == p.get("person")
                 && o.get("with") == p.get("with")
                 && o.get("browser") == p.get("browser")
+                && o.get("by_person") == p.get("by_person")
         };
         if !was.is_some_and(same) {
             conn.execute(
-                "INSERT INTO secret_profiles (profile, person, lent, browser) VALUES (?1, ?2, ?3, ?4) \
+                "INSERT INTO secret_profiles (profile, person, lent, browser, by_person) VALUES (?1, ?2, ?3, ?4, ?5) \
                  ON CONFLICT(profile) DO UPDATE SET person = excluded.person, lent = excluded.lent, \
-                 browser = excluded.browser",
-                params![name, text(p, "person")?, json(p, "with"), text(p, "browser")?],
+                 browser = excluded.browser, by_person = excluded.by_person",
+                params![
+                    name,
+                    text(p, "person")?,
+                    json(p, "with"),
+                    text(p, "browser")?,
+                    flag(p, "by_person")?
+                ],
             )?;
         }
         // the variables: each is the Keychain reference (or `env:`/`env-file:` one) of its value, never the value
@@ -515,7 +523,7 @@ fn vars_of(p: Option<&Value>) -> std::collections::BTreeMap<String, String> {
     p.and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .filter(|(k, _)| !["person", "with", "browser"].contains(&k.as_str()))
+        .filter(|(k, _)| !["person", "with", "browser", "by_person"].contains(&k.as_str()))
         .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
         .collect()
 }
