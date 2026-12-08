@@ -72,6 +72,31 @@ extension DemoScreens {
         return store
     }
 
+    /// The `reply-person-sent` demo: Kai's chat with Ben, where Ben's last message is a quoted reply as `ReplyQuote.compose` sends it.
+    /// Person chats have no Reply menu, so this is only what such a message looks like when it arrives.
+    @MainActor
+    public static func replyPersonStore() -> PersonChatStore {
+        let id = "ben"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
+        let mine = "Almost there. I am fixing the last chart."
+        var state = PersonChatState()
+        state.items = [
+            PersonChatItem(id: "m1", contactId: id, kind: .theirs, text: "Are the slides ready for Friday?", at: now - 300_000, epoch: 1),
+            PersonChatItem(id: "m2", contactId: id, kind: .mine, text: mine, at: now - 240_000, epoch: 1, delivery: .sent),
+            PersonChatItem(id: "m3", contactId: id, kind: .theirs, text: ReplyQuote.compose(quote: mine, text: "Great. Send them over once the chart is done."),
+                           at: now - 60_000, epoch: 1),
+        ]
+        state.lastEpoch = 1
+        state.lastLive = true
+        state.readThrough = now
+        var snapshot = PersonChatSnapshot()
+        snapshot.contacts[id] = state
+        let store = PersonChatStore(cloud: DemoCloud(contacts: [contact]), sealer: DemoSealer(), disk: DemoDisk(snapshot: snapshot))
+        store.seedDemo(contacts: [contact])
+        return store
+    }
+
     /// The chat store of the demo: one live contact with the spec's conversation.
     @MainActor
     public static func personAgentsStore() -> PersonChatStore {

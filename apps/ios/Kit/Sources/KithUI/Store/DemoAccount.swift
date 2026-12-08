@@ -187,6 +187,8 @@ extension AccountStore {
             DemoTopics.seed(store, now: now)
         } else if DemoScreens.isTask {
             seedTaskChat(store, now: now, asked: false)
+        } else if DemoScreens.isReply {
+            seedReply(store, now: now)
         } else {
             seedChat(store, now: now)
         }
