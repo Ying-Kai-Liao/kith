@@ -358,6 +358,8 @@ jobs:
               - 'core/kernel/src/launch/room.rs'
               # RoomsRename.tla: a join, a removal and a leave over every id held_under returns (R-rename)
               - 'serve/host/src/chat/room_people.rs'
+              - 'serve/host/src/agent/bot/hq.rs'
+              - 'serve/host/src/chat/group.rs'
               - 'serve/host/src/store/room_people.rs'
               - 'serve/host/src/remote/core_revokes.rs'
               - '.github/workflows/ci.yml'
@@ -434,6 +436,8 @@ jobs:
               - '.claude/skills/team-agents/**'
               - 'serve/host/src/team/**'
               - 'serve/host/src/chat/room_people.rs'
+              - 'serve/host/src/agent/bot/hq.rs'
+              - 'serve/host/src/chat/group.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.
