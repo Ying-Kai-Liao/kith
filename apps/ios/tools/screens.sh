@@ -289,6 +289,16 @@ for appearance in "${appearances[@]}"; do
     mode="${modes[$i]}"
     selected "${mode%%|*}" || continue
     shoot "${mode%%|*}" "${mode#*|}" "$appearance"
+    # A dark shot byte-identical to its light shot means the simulator did not apply the appearance (seen on one
+    # run: every dark shot of the You sheet came out light). Switch again and reshoot once; warn if it persists.
+    light="$out/ios-${mode%%|*}-light.png"; dark="$out/ios-${mode%%|*}-dark.png"
+    if [ "$appearance" = dark ] && [ -f "$light" ] && [ -f "$dark" ] && cmp -s "$light" "$dark"; then
+      echo "dark shot ${mode%%|*} equals its light shot: switching appearance again" >&2
+      xcrun simctl ui "$udid" appearance light; sleep 2
+      xcrun simctl ui "$udid" appearance dark; sleep 3
+      shoot "${mode%%|*}" "${mode#*|}" dark
+      if cmp -s "$light" "$dark"; then echo "::warning::dark shot ${mode%%|*} is byte-identical to its light shot"; fi
+    fi
   done
 done
 
