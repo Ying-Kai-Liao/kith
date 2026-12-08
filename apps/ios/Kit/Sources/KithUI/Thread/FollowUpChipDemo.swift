@@ -16,14 +16,14 @@ public struct FollowUpChipDemo: View {
             KithFollowUp(id: "f1", reason: "Check the Lisbon flights again", at: at,
                          source: .init(chat: Self.botId, entry: "p1"), quote: "I'll look at the Lisbon flights again later."),
             KithFollowUp(id: "f2", state: .fired, reason: "Check the dentist reply", at: ended, source: .init(chat: Self.botId, entry: "p2"),
-                         quote: "I'll check whether the dentist wrote back.", endedAt: ended, reply: .init(chat: Self.botId, entry: "r2")),
+                         quote: "I'll check for a reply from the dentist.", endedAt: ended, reply: .init(chat: Self.botId, entry: "r2")),
         ])
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             agent("p1", "Flights to Lisbon are all above your limit today. I'll look at them again later.")
-            agent("p2", "The dentist hasn't answered yet. I'll check whether they wrote back.")
+            agent("p2", "The dentist hasn't answered yet. I'll check for a reply from the dentist.")
             reply
             Spacer(minLength: 0)
         }
@@ -48,7 +48,7 @@ public struct FollowUpChipDemo: View {
 
     private var reply: some View {
         let e = entry("r2", "Yes, the dentist wrote back: Thursday 10:30 is free.",
-                      mark: EntryFollowUpMark(id: "f2", quote: "I'll check whether the dentist wrote back."))
+                      mark: EntryFollowUpMark(id: "f2", quote: "I'll check for a reply from the dentist."))
         return VStack(alignment: .leading, spacing: 6) {
             FollowUpReplyLine(entry: e)
             Text(e.data.text ?? "").foregroundStyle(Palette.ink)
