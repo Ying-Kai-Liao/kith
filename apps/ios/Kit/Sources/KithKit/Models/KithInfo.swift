@@ -88,13 +88,15 @@ public struct KithInfo: Decodable, Sendable {
     public var plugins: [String]
     public var projects: [KithProject]
     public var schedules: [KithSchedule]
+    /// Follow-ups that ended today (until local midnight); empty from a host that doesn't send them.
+    public var followUpsEnded: [KithFollowUp]
     public var cost: KithCost?
     public var memory: KithMemory?
     /// Parts kith could not read: key → reason.
     public var errors: [String: String]
 
     private enum CodingKeys: String, CodingKey {
-        case version, agent, description, harness, model, effort, home, role, package, skills, tools, plugins, projects, schedules, cost, memory, errors
+        case version, agent, description, harness, model, effort, home, role, package, skills, tools, plugins, projects, schedules, followUpsEnded, cost, memory, errors
         case permissionMode = "permission_mode"
         case callModel = "call_model"
         case callModelDefault = "call_model_default"
@@ -121,6 +123,7 @@ public struct KithInfo: Decodable, Sendable {
         plugins = c.list(.plugins)
         projects = c.list(.projects)
         schedules = c.list(.schedules)
+        followUpsEnded = c.list(.followUpsEnded)
         cost = c.value(.cost)
         memory = c.value(.memory)
         errors = c.value(.errors) ?? [:]
@@ -295,9 +298,11 @@ public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
     /// Only in the cross-agent `kithSchedules` listing: the agent's kith name and the host's bot id.
     public var agent: String?
     public var botId: String?
+    /// Set when the job is a follow-up an agent made; nil for a plain routine and from an older host.
+    public var followUp: KithFollowUp?
 
     private enum CodingKeys: String, CodingKey {
-        case id, cron, trigger, name, tz, timeout, task, paused, agent, botId
+        case id, cron, trigger, name, tz, timeout, task, paused, agent, botId, followUp
         case lastRun = "last_run", lastStatus = "last_status", nextRun = "next_run"
     }
 
@@ -316,6 +321,7 @@ public struct KithSchedule: Decodable, Hashable, Sendable, Identifiable {
         nextRun = c.value(.nextRun)
         agent = c.value(.agent)
         botId = c.value(.botId)
+        followUp = c.value(.followUp)
     }
 
     /// The job's name, or its id said as a name: `weekly-opportunities` is "Weekly opportunities".
