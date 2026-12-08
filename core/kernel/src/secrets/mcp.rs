@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::authority::Authority;
 use super::session::{Env, Session};
-use super::{Ctx, Die, R, arr, canonical, die, get, is_owner, parent_of, pyjson};
+use super::{Ctx, Die, R, arr, canonical, die, get, is_owner, parent_of, pyjson, truthy};
 use crate::launch::room::is_room_person;
 
 /// How a server's start is written into the config (decided once per launch).
@@ -54,6 +54,14 @@ fn wanted(s: &Session<'_>, agent: &str) -> R<Vec<(String, bool)>> {
     let who = s.acting();
     if !is_owner(s.auth, &who) {
         if is_room_person(&who) || parent_of(s.auth, &who).is_some() {
+            return Ok(vec![]);
+        }
+        // the owner's switch for this share (`members[agent][person].own_accounts`; absent or null is off): with it off no guest
+        // connector starts even if a row is left (the core deletes them, this does not rely on that alone, G5)
+        if !truthy(get(
+            get(get(get(s.auth, "members"), agent), &canonical(s.auth, &who)),
+            "own_accounts",
+        )) {
             return Ok(vec![]);
         }
         let key = format!("{agent}@{}", canonical(s.auth, &who));
@@ -119,6 +127,17 @@ fn mcp_spec(
     Ok(spec.filter(|sp| get(sp, "kind").as_str() == Some("mcp")))
 }
 
+/// Whether a service's server is the host's proxy: `kith serve mcp local|remote|composio ...` (the mirrored connector files).
+fn host_proxy(spec: &Value) -> bool {
+    let mcp = get(spec, "mcp");
+    let args = arr(get(mcp, "args"));
+    let word = |i: usize| args.get(i).and_then(Value::as_str);
+    get(mcp, "command").as_str() == Some("kith")
+        && word(0) == Some("serve")
+        && word(1) == Some("mcp")
+        && matches!(word(2), Some("local" | "remote" | "composio"))
+}
+
 /// The command of a server: a bare `kith` is this kernel's own `bin/kith`, so the proxy starts without kith on PATH.
 fn mcp_command(kernel: &Path, spec: &Value) -> R<String> {
     let Some(cmd) = get(get(spec, "mcp"), "command").as_str() else {
@@ -146,6 +165,14 @@ pub fn mcp_config(c: &Ctx, env: &Env, agent: &str, starter: &Starter) -> R<McpCo
         let Some(spec) = mcp_spec(&s, agent, &svc, declared, &mut notes)? else {
             continue;
         };
+        // A guest's server must go through the host's proxy (`kith serve mcp local|remote|composio`), which asks the host on every
+        // call (G3); a key-injected stdio server has no such check, so it never starts for a guest.
+        if !is_owner(s.auth, &s.acting()) && !host_proxy(&spec) {
+            notes.push(format!(
+                "kith: {agent}: {svc} left out this run: it does not go through the host, so it is not for a guest"
+            ));
+            continue;
+        }
         let (profile, why, refused) = s.granted(agent, &svc, None)?;
         let Some(profile) = profile else {
             notes.push(if refused {

@@ -1239,7 +1239,7 @@ pub fn plan_in(
             env: &envf,
         })
     };
-    let out = match out {
+    let mut out = match out {
         Ok(o) => o,
         Err(r) => {
             say(&r.message);
@@ -1372,6 +1372,9 @@ pub fn plan_in(
     })?;
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut mcp_servers = merged["mcpServers"].clone();
+    if guest_connectors {
+        allow_guest_servers(&mcp_servers, &mut out.allowed_tools, settings_val.as_mut());
+    }
     // The step broker (design 2026-12-07-sandboxed-service-steps, B2): a codex run of an agent whose pinned package declares
     // `steps:` or `calls:` reaches those services' secrets only through this server, which codex starts outside its box. The
     // owner's own top-level run alone (S5): never a guest's, a bot guest's, a room's or a helper's (a nested launch).
@@ -1451,9 +1454,72 @@ fn guest_gets_connectors(
         && room_members.is_empty()
 }
 
+/// A guest's Claude run is allowed the tools of exactly the servers in its config, `mcp__<server>` each (never `mcp__*`, never the
+/// permit server, which has its own rules), so the connectors work without a prompt for the person who owns them and the
+/// session's allowed tools change with the set (the host reloads a loaded session on that).
+fn allow_guest_servers(servers: &Value, allowed: &mut Vec<String>, settings: Option<&mut Value>) {
+    let rules: Vec<String> = servers
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.keys())
+        .filter(|k| *k != "kithpermit")
+        // how Claude Code names a server in a tool: anything outside [A-Za-z0-9_-] becomes `_`
+        .map(|k| {
+            let n: String = k
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            format!("mcp__{n}")
+        })
+        .collect();
+    if rules.is_empty() {
+        return;
+    }
+    let mut add = |list: &mut Vec<String>| {
+        for r in &rules {
+            if !list.contains(r) {
+                list.push(r.clone());
+            }
+        }
+    };
+    add(allowed);
+    if let Some(Value::Array(a)) = settings
+        .and_then(|s| s.get_mut("permissions"))
+        .and_then(|p| p.get_mut("allow"))
+    {
+        let mut have: Vec<String> = a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        add(&mut have);
+        *a = have.into_iter().map(Value::from).collect();
+    }
+}
+
 #[cfg(test)]
 mod guest_connector_tests {
-    use super::guest_gets_connectors;
+    use super::{allow_guest_servers, guest_gets_connectors};
+    use serde_json::json;
+
+    #[test]
+    fn a_guest_is_allowed_exactly_the_servers_of_its_config() {
+        let servers = json!({"kithpermit": {}, "gmail": {}, "my.drive": {}});
+        let mut allowed = vec!["Bash(x)".to_owned()];
+        let mut settings = json!({"permissions": {"allow": ["Bash(x)"]}});
+        allow_guest_servers(&servers, &mut allowed, Some(&mut settings));
+        assert_eq!(allowed, ["Bash(x)", "mcp__gmail", "mcp__my_drive"]);
+        assert_eq!(settings["permissions"]["allow"], json!(allowed));
+        // permit alone adds nothing
+        let mut none = vec![];
+        allow_guest_servers(&json!({"kithpermit": {}}), &mut none, None);
+        assert!(none.is_empty());
+    }
 
     #[test]
     fn only_a_top_level_claude_run_for_a_person_asks_for_their_connectors() {
