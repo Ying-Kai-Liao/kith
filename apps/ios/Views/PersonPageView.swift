@@ -18,8 +18,9 @@ struct PersonPageView: View {
     @State private var confirm: Confirm?
     @State private var working = false
     @State private var showShare = false
-    /// The agent whose level is being changed.
-    @State private var changing: String?
+    /// The agent whose one-share page is open (Can do, the accounts switch, Stop sharing).
+    @State private var page: String?
+    @State private var guest = GuestAccountsModel(host: NoGuestAccountsHost())
 
     private enum Confirm: Identifiable {
         case remove, undo
@@ -39,6 +40,17 @@ struct PersonPageView: View {
     private var displayName: String { person?.name ?? contact.map(PersonChatNames.display) ?? "" }
 
     var body: some View {
+        if let agent = page, let person {
+            GuestSharePage(personName: displayName, personId: contact?.contactId ?? personId, hostPerson: person.personId, agent: agent, agentName: agentName(agent),
+                           level: ShareLevel(role: person.agents[agent] ?? .guest), added: contact.flatMap(addedLine), computer: store.hostName, model: guest,
+                           backLabel: displayName, setLevel: { setRole($0.role, of: agent) },
+                           stop: { setRole(nil, of: agent); page = nil }, back: { page = nil })
+        } else {
+            main
+        }
+    }
+
+    private var main: some View {
         PageScroll {
             header(contact: contact)
             offlineNote
@@ -58,20 +70,18 @@ struct PersonPageView: View {
         .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("") }
         .refreshable { await people.load() }
         // Reload on appear: another device may have changed them.
-        .task { await people.load() }
+        .task {
+            await people.load()
+            #if DEBUG
+            if let demo = DemoScreens.guestAccounts { guest = demo; await demo.load(); return }
+            #endif
+            if let client = store.client { guest = GuestAccountsModel(host: client) }
+            await guest.load()
+        }
         .kithSheet(isPresented: $showShare) {
             if let chats, let contact {
                 ShareWithPersonSheet(store: chats, contactId: contact.contactId, agents: ShareAgents.choices([store]), host: store.client)
             }
-        }
-        .kithDialog(changing.map { "\(agentName($0)) for \(displayName)" } ?? "", isPresented: Binding(get: { changing != nil }, set: { if !$0 { changing = nil } }),
-                    message: nil) {
-            guard let agent = changing else { return [] }
-            return [
-                DialogAction("Can ask") { setRole(.guest, of: agent) },
-                DialogAction("Can work") { setRole(.member, of: agent) },
-                DialogAction("Stop sharing \(agentName(agent))", destructive: true) { setRole(nil, of: agent) },
-            ]
         }
         .kithDialog("Remove \(displayName)?", isPresented: bound(.remove), message: removeMessage) {
             [DialogAction("Remove", destructive: true) { run { await remove() } }]
@@ -133,11 +143,7 @@ struct PersonPageView: View {
 
     /// "Added 6 Dec", "Added today".
     private func addedLine(_ contact: Contact) -> String? {
-        guard let at = chats?.addedAt(contact.contactId) else { return nil }
-        let f = DateFormatter()
-        f.locale = PersonChatTime.appLocale
-        f.dateFormat = "d MMM"
-        return "Added \(f.string(from: Date(timeIntervalSince1970: Double(at) / 1000)))"
+        chats?.addedAt(contact.contactId).map { OwnAccountWords.added(atMs: $0, locale: PersonChatTime.appLocale) }
     }
 
     private func header(contact: Contact?) -> some View {
@@ -172,13 +178,15 @@ struct PersonPageView: View {
         PageSection("Can use") {
             ForEach(person.agents.keys.sorted(), id: \.self) { agent in
                 let role = person.agents[agent] ?? .guest
-                Button { changing = agent } label: {
+                Button { page = agent } label: {
                     HStack(spacing: 12) {
                         PersonChatAgentFace(agent: agent, name: agentName(agent), size: 30,
                                             source: store.bots.values.first { $0.hqAgent == agent }?.avatarSource)
                         Text(agentName(agent)).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
                         Spacer()
-                        Text(ShareLevel(role: role).title).font(.subheadline).foregroundStyle(Palette.secondary)
+                        // "Can work · Ben's accounts" while the switch is on.
+                        Text(guest.isOn(agent: agent, person: person.personId) ? "\(ShareLevel(role: role).title) · \(OwnAccountWords.possessive(displayName)) accounts" : ShareLevel(role: role).title)
+                            .font(.subheadline).foregroundStyle(Palette.secondary)
                         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.tertiary)
                     }
                     .frame(minHeight: 50).contentShape(Rectangle())

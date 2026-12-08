@@ -155,7 +155,9 @@ private struct DebugHooks: ViewModifier {
         .kithSheet(isPresented: Binding(get: { shareScreen != nil }, set: { if !$0 { shareScreen = nil } })) {
             if let screen = shareScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
-                                created: screen == "share-link" ? DemoScreens.demoInvite : nil)
+                                created: screen == "share-link" ? DemoScreens.demoInvite : nil, guest: DemoScreens.guestAccounts,
+                                picked: screen.hasPrefix("share-accounts-") ? DemoScreens.peopleShareContactId : nil,
+                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm", confirming: screen == "share-accounts-confirm")
                     .personChats(app.personChats)
             }
         }
@@ -206,7 +208,7 @@ private struct DebugHooks: ViewModifier {
         }
         .kithSheet(isPresented: Binding(get: { personScreen != nil }, set: { if !$0 { personScreen = nil } })) {
             if let screen = personScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
-                if screen == "people-share-person" {
+                if screen == "people-share-person" || screen == "person-accounts" {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
                 } else {
@@ -328,7 +330,8 @@ private struct DebugHooks: ViewModifier {
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
-                case "person", "person-paused", "people-share-person": personScreen = screen
+                case "person", "person-paused", "people-share-person", "person-accounts": personScreen = screen
+                case "share-accounts-off", "share-accounts-on", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
                     if screen == "people-share-sheet" || screen == "people-share-removed" {
@@ -347,6 +350,8 @@ private struct DebugHooks: ViewModifier {
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
+                case "invitee-accounts-you": youScreen = screen
+                case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeGroupId)

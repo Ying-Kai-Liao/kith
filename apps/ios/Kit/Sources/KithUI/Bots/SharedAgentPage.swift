@@ -11,6 +11,15 @@ struct SharedAgentPage: View {
     @Environment(\.dismissModal) private var dismiss
     @State private var usage: HostContract.MyUsageAgent?
     @State private var ownerFromCard: String?
+    @Environment(PersonChatStore.self) private var chats: PersonChatStore?
+    @Environment(AccountStore.self) private var accountStore: AccountStore?
+    /// The guest's own accounts on this computer; nil until the host answers (an older host never does).
+    @State private var accounts: OwnAccountsModel?
+    @State private var accountsHost: (any OwnAccountsHost)?
+    @State private var connecting: OwnAccountConnectModel?
+    @State private var showConnect = false
+    @State private var accountPage: OwnService?
+    @State private var toast: String?
 
     private var bot: Bot? { model.bots[botId] }
     private var agent: String { bot?.hqAgent ?? "" }
@@ -19,7 +28,50 @@ struct SharedAgentPage: View {
         InviteeCrew.owner(roomOwner: ownerFromCard ?? model.myRooms.values.compactMap(\.ownerName).first, inviter: nil, computerName: model.hostName)
     }
 
+    private func agentName(_ id: String) -> String { model.bots.values.first { $0.hqAgent == id }?.name ?? id }
+
+    /// "Kai's Studio Mac"; a computer already named after its owner is not given the name twice.
+    private var computerLine: String {
+        model.hostName.localizedCaseInsensitiveContains(owner) ? model.hostName : "\(InviteeCrew.possessive(owner)) \(model.hostName)"
+    }
+
     var body: some View {
+        Group {
+            if let accounts, let service = accountPage {
+                OwnAccountPage(model: accounts, service: service, owner: owner, computer: computerLine, name: agentName,
+                               back: { accountPage = nil }, reconnect: { startConnect(service) },
+                               disconnected: { accountPage = nil; toast = OwnAccountWords.disconnected })
+            } else {
+                page
+            }
+        }
+        .ownToast($toast)
+        .kithSheet(isPresented: $showConnect) {
+            if let connecting {
+                OwnAccountConnectSheet(model: connecting, owner: owner, computer: model.hostName, name: agentName) { Task { await accounts?.load() } }
+            }
+        }
+    }
+
+    private func startConnect(_ service: OwnService) {
+        guard let accounts, let accountsHost else { return }
+        let sheet = OwnAccountConnectModel(host: accountsHost, service: service, agents: accounts.allowedAgents)
+        #if DEBUG
+        if let phase = DemoScreens.ownAccounts?.phase { sheet.demoSet(phase) }
+        #endif
+        connecting = sheet
+        showConnect = true
+    }
+
+    /// "Ask Kai": the chat with the owner opens with the line typed, not sent.
+    private func askOwner(_ draft: String) {
+        guard let chats, let contact = OwnerChat.contact(owner: owner, in: chats.contacts) else { return }
+        chats.setDraft(draft, for: contact.contactId)
+        accountStore?.selection = PersonChatRoute.ref(contact.contactId)
+        dismiss()
+    }
+
+    private var page: some View {
         PageScroll {
             if let bot {
                 IdentityHeader(name: bot.name) {
@@ -37,6 +89,10 @@ struct SharedAgentPage: View {
                 }
                 .padding(.trailing, 36)
                 glance
+                if let accounts {
+                    OwnAccountsSection(model: accounts, agent: agent, agentName: bot.name, owner: owner, connect: startConnect(_:),
+                                       open: { accountPage = $0 }, askOwner: askOwner(_:))
+                }
             }
         }
         .overlay(alignment: .topTrailing) { closeButton }
@@ -75,9 +131,21 @@ struct SharedAgentPage: View {
     private func load() async {
         guard !agent.isEmpty else { return }
         #if DEBUG
-        if DemoScreens.isInvitee { usage = DemoScreens.inviteeUsage(agent); return }
+        if DemoScreens.isInvitee { usage = DemoScreens.inviteeUsage(agent) }
+        if let demo = DemoScreens.ownAccounts {
+            accountsHost = demo.host
+            accounts = demo.model
+            accountPage = demo.page
+            if demo.connecting { startConnect(.googleDrive) }
+            return
+        }
+        if DemoScreens.isInvitee { return }
         #endif
         guard let client = try? await model.ready() else { return }
+        accountsHost = client
+        let mine = OwnAccountsModel(host: client)
+        await mine.load()
+        accounts = mine.unsupported ? nil : mine
         if let card = try? await client.agentCard(agent: agent) { ownerFromCard = card.ownerName }
         if let mine = try? await client.myUsage() { usage = mine.agents.first { $0.agent == agent } }
     }
