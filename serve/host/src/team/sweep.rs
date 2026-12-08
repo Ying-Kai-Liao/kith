@@ -40,6 +40,9 @@ pub const CHURN_MAX: i64 = 30;
 const HOUR_MS: i64 = 3_600_000;
 pub const QUIET_TEXT: &str = "Nothing is running on this goal. Finish it, hand out the next item, or ask Kai.";
 pub const STUCK_TEXT: &str = "Stuck: the lead stopped without finishing";
+/// Rekicks of one unseen frontier before the goal is stuck as "the lead didn't start".
+const REKICKS: u32 = 2;
+pub const NOSTART_REASON: &str = "the lead didn't start";
 pub const CHURN_REASON: &str = "opened 30 items in an hour";
 
 /// The waits of a pass, in ms. Tests set them to nothing.
@@ -65,6 +68,24 @@ pub fn poke() {
 }
 
 /// The goals' lead was kicked from here at this time, so a pass that sees the lane idle a moment later doesn't kick it again.
+/// Rekicks of one unseen frontier: `(newest unseen seq, lead_seen_seq, progress_seq)` and how many rekicks it has had. A start that
+/// fails (usage out, signed out, a lead gone from the room) never moves `lead_seen_seq`; two rekicks of the same frontier with no
+/// progress make the goal stuck instead of kicking for ever. In memory: a restart gives it two more.
+type Frontier = (i64, i64, i64);
+static TRIES: LazyLock<Mutex<HashMap<String, (Frontier, u32)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Counts a rekick of `frontier`; false when it has had its two.
+fn rekick_left(goal: &TeamGoal, frontier: i64) -> bool {
+    let key = (frontier, goal.lead_seen_seq, goal.progress_seq);
+    let mut tries = TRIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let n = tries.get(&goal.id).filter(|(k, _)| *k == key).map_or(0, |(_, n)| *n);
+    if n >= REKICKS {
+        return false;
+    }
+    tries.insert(goal.id.clone(), (key, n + 1));
+    true
+}
+
 static KICKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(super) fn stamp(goal: &str) {
@@ -80,6 +101,7 @@ fn kick_due(goal: &str, gap_ms: i64) -> bool {
 #[cfg(test)]
 pub fn forget_kick(goal: &str) {
     KICKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(goal);
+    TRIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(goal);
 }
 
 /// Starts the sweep: a round every [`EVERY`] and one after each [`poke`].
@@ -188,8 +210,17 @@ fn pass_locked(
     // T5: what the lead has not seen is told again, whatever the quiet rules say.
     let unseen = store.team_unseen(&goal.room, &goal.thread, goal.lead_seen_seq).unwrap_or_default();
     if !unseen.is_empty() {
-        if lane_idle(hub, &goal) && kick_due(&goal.id, policy.rekick_gap) {
+        if !(lane_idle(hub, &goal) && kick_due(&goal.id, policy.rekick_gap)) {
+            return None;
+        }
+        let frontier = unseen.last().map_or(0, |e| e.seq);
+        if rekick_left(&goal, frontier) {
             return Some(Delivered { goal, entries: unseen.into_iter().map(told).collect() });
+        }
+        // Kicked twice and the lead has seen nothing: it cannot start. Say so once; nothing more is kicked until Kai writes.
+        if goal.state == "open" {
+            let key = format!("nostart-{}", goal.progress_seq);
+            post(hub, &goal, store.team_snapshot(&goal), Some(NOSTART_REASON), &key, STUCK_TEXT_NOSTART, "stuck");
         }
         return None;
     }
@@ -220,6 +251,7 @@ fn pass_locked(
         .map(|entry| Delivered { goal, entries: vec![(entry, String::new())] })
 }
 
+const STUCK_TEXT_NOSTART: &str = "Stuck: the lead didn't start";
 const STUCK_TEXT_CHURN: &str = "Stuck: opened 30 items in an hour";
 
 /// What the lead is told again: the notice as it was, Kai's line under his name.

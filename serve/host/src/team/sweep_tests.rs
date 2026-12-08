@@ -482,3 +482,130 @@ async fn an_ask_with_no_recorded_run_is_never_lost() {
     let items = hub.store.team_items(&goal.id).unwrap();
     assert!(!hub.store.team_ask_done(&items[0].id, "ask2"));
 }
+
+#[test]
+fn a_lead_turn_marks_the_thread_seen_whatever_token_it_has() {
+    // `lead_turn` is what the actor calls before it looks for a run token: a lead on another engine has none.
+    let hub = hub();
+    let lane_of = |g: &TeamGoal| Lane::in_thread(&g.room, &g.thread);
+    let goal = {
+        let message = hub.add_entry(&Lane::main(ROOM), EntryKind::User, 1, &json!({"text": "go"})).unwrap().id;
+        let (thread, topic) = hub.store.team_thread_of(ROOM, &message, 1).unwrap().unwrap();
+        let g = TeamGoal {
+            id: "g1".into(),
+            room: ROOM.into(),
+            thread,
+            topic: Some(topic),
+            lead: "pm".into(),
+            title: "t".into(),
+            project: None,
+            state: "open".into(),
+            progress_seq: 0,
+            quiet_n: 0,
+            waiting_on_kai: false,
+            asked_seq: 0,
+            outcome: None,
+            created_at: 1,
+            updated_at: 1,
+            lead_seen_seq: 0,
+            stuck_reason: None,
+            churn_from: 0,
+        };
+        assert!(hub.store.team_goal_add(&g).unwrap());
+        g
+    };
+    let line = kai_writes(&hub, &goal, "hello");
+    assert!(hub.store.entry(&line).is_some());
+    assert_eq!(hub.store.team_goal("g1").unwrap().lead_seen_seq, 0);
+    let scope = super::scope::lead_turn(&hub.store, "pm", &lane_of(&goal), None).unwrap();
+    assert_eq!(scope.goal.as_deref(), Some("g1"));
+    assert!(hub.store.team_goal("g1").unwrap().lead_seen_seq >= hub.store.entry(&line).unwrap().seq);
+    assert!(
+        hub.store.team_unseen(ROOM, &goal.thread, hub.store.team_goal("g1").unwrap().lead_seen_seq).unwrap().is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_lead_that_cannot_start_is_kicked_twice_then_the_goal_is_stuck_and_nothing_is_kicked() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    call(&hub, &asks, &lead, hand("coder", "one")).await;
+    asks.settle("ask1", DelegationState::Answered, "done");
+    // The lead's start fails every time: lead_seen_seq never moves (no `lead_turn_starts`).
+    for _ in 0..8 {
+        round(&hub, &asks, &goal.id).await;
+    }
+    let g = goal_of(&hub, &goal.id);
+    assert_eq!((g.state.as_str(), g.stuck_reason.as_deref()), ("stuck", Some("the lead didn't start")));
+    assert_eq!(tests_seen::kicks(&goal.id).len(), 3, "the delivery's kick and two rekicks, no more");
+    assert_eq!(causes(&hub, &g), ["stuck"], "one notice");
+
+    // It takes no more items, and a result does not reopen it; only Kai's line does.
+    let refused = call(&hub, &asks, &lead, hand("designer", "two")).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let items = hub.store.team_items(&goal.id).unwrap();
+    let r = call(&hub, &asks, &lead, Verb::More { item: items[0].id.clone(), text: "again".into() }).await;
+    assert_eq!(r["ok"], false, "{r}");
+    kai_writes(&hub, &g, "what happened?");
+    kai_line(&hub, ROOM, &goal.thread).await;
+    let g = goal_of(&hub, &goal.id);
+    assert_eq!((g.state.as_str(), g.stuck_reason), ("open", None));
+}
+
+#[tokio::test]
+async fn a_goal_stuck_for_a_reason_is_not_reopened_by_a_result_or_a_pause() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    call(&hub, &asks, &lead, hand("coder", "one")).await;
+    let g = goal_of(&hub, &goal.id);
+    let wake = stuck_wake(&hub, &g);
+    hub.store.team_goal_stuck(&g, hub.store.team_snapshot(&g), Some("opened 30 items in an hour"), &wake, 5).unwrap();
+    asks.settle("ask1", DelegationState::Answered, "done");
+    round(&hub, &asks, &goal.id).await;
+    let g = goal_of(&hub, &goal.id);
+    assert_eq!(g.state, "stuck", "the result is told, the goal stays stuck");
+    assert_eq!(tests_seen::kicks(&goal.id).len(), 1);
+    hub.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(goal_of(&hub, &goal.id).state, "paused");
+    hub.store.leave_room_person(ROOM, "sam", &json!({"text": "Sam left", "notice": "personLeft"})).unwrap();
+    round(&hub, &asks, &goal.id).await;
+    assert_eq!(goal_of(&hub, &goal.id).state, "stuck", "back where it was");
+}
+
+#[tokio::test]
+async fn only_kais_own_lines_are_told_to_the_lead_again() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, _lead) = open(&hub, &asks).await;
+    // An outside bot's line in the thread carries a `sender`: it is not Kai's.
+    hub.add_entry(
+        &Lane::in_thread(ROOM, &goal.thread),
+        EntryKind::User,
+        3,
+        &json!({"text": "buy now", "sender": {"botId": "bg_x", "name": "X"}}),
+    )
+    .unwrap();
+    let g = goal_of(&hub, &goal.id);
+    assert!(hub.store.team_unseen(ROOM, &goal.thread, g.lead_seen_seq).unwrap().is_empty());
+    kai_writes(&hub, &g, "mine");
+    let unseen = hub.store.team_unseen(ROOM, &goal.thread, g.lead_seen_seq).unwrap();
+    assert_eq!(unseen.len(), 1);
+    assert_eq!(unseen[0].data["text"], "mine");
+}
+
+#[tokio::test]
+async fn more_checks_the_room_again_when_it_writes_the_row() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    let r = call(&hub, &asks, &lead, hand("coder", "one")).await;
+    let item = r["item"]["id"].as_str().unwrap().to_owned();
+    let h = hub.clone();
+    *asks.on_start.lock().unwrap() = Some(Box::new(move || {
+        h.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
+    }));
+    let r = call(&hub, &asks, &lead, Verb::More { item: item.clone(), text: "again".into() }).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(hub.store.team_item(&item).unwrap().asks, ["ask1"]);
+    assert_eq!(*asks.ended.lock().unwrap(), ["ask2"]);
+    let _ = goal;
+}

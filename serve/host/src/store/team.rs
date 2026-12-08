@@ -185,7 +185,8 @@ impl Store {
         let list = from.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
         let n = c.execute(
             &format!(
-                "UPDATE team_goals SET state = ?3, outcome = COALESCE(?4, outcome), {PROGRESS}
+                "UPDATE team_goals SET state = ?3, outcome = COALESCE(?4, outcome),
+                        stuck_reason = CASE WHEN ?3 = 'open' THEN NULL ELSE stuck_reason END, {PROGRESS}
                  WHERE id = ?1 AND state IN ({list})"
             ),
             params![id, now, to, outcome],
@@ -324,14 +325,16 @@ impl Store {
         Ok(())
     }
 
-    /// The team notices and Kai's lines of a goal's thread above `after`, oldest first: what the lead has not seen.
+    /// The team notices and Kai's lines of a goal's thread above `after`, oldest first: what the lead has not seen. A line is
+    /// Kai's when no `sender` is on it (an outside bot's ask carries one, `scope::owner_trigger`'s test).
     pub fn team_unseen(&self, room: &str, thread: &str, after: i64) -> Result<Vec<Entry>> {
         let c = self.db.locked();
         let mut st = c.prepare(&format!(
             "SELECT {ENTRY_COLS} FROM entries
              WHERE bot_id = ?1 AND thread_id = ?2 AND seq > ?3
                AND ((kind = 'notice' AND json_extract(data, '$.team') IS NOT NULL
-                     AND COALESCE(json_extract(data, '$.team.cause'), '') <> 'stuck') OR kind = 'user')
+                     AND COALESCE(json_extract(data, '$.team.cause'), '') <> 'stuck')
+                    OR (kind = 'user' AND json_extract(data, '$.sender') IS NULL))
              ORDER BY seq"
         ))?;
         Ok(st.query_map(params![room, thread, after], row_entry)?.collect::<rusqlite::Result<_>>()?)
@@ -388,7 +391,8 @@ impl Store {
     pub fn team_goal_resume(&self, id: &str, now: i64) -> Result<bool> {
         let c = self.db.locked();
         let n = c.execute(
-            "UPDATE team_goals SET state = 'open', progress_seq = progress_seq + 1, updated_at = ?2
+            "UPDATE team_goals SET state = CASE WHEN stuck_reason IS NULL THEN 'open' ELSE 'stuck' END,
+                progress_seq = progress_seq + 1, updated_at = ?2
              WHERE id = ?1 AND state = 'paused'",
             params![id, now],
         )?;

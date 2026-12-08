@@ -23,3 +23,8 @@ v6-nobound	v6-nobound.cfg	BoundedWakes	fail
 v7-ignorekai	v7-ignorekai.cfg	all	pass
 v7-ignorenotice	v7-ignorenotice.cfg	all	pass
 v7-ignorenotice-stuckseen	v7-ignorenotice-stuckseen.cfg	StuckAllSeen	fail
+# --- v8: a lead start can fail (usage out, signed out, a lead gone). The sweep stops rekicking one unseen frontier after two
+# kicks and marks the goal stuck ("the lead didn't start"); without the bound it kicks for ever. NoLostResult is not asked: a lead
+# that never starts never sees a result, which is exactly what the stuck mark tells Kai. ---
+base-startfail	base-startfail.cfg	all	pass
+v8-nostartbound	v8-nostartbound.cfg	NoSilentStall	fail

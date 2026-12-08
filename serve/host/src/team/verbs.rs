@@ -100,6 +100,14 @@ pub(super) fn in_owner_room(store: &Store, room: &str) -> Result<(), String> {
     if store.room_open_people(room).is_empty() { Ok(()) } else { Err("a person is in the room".into()) }
 }
 
+/// A goal stuck for a reason (G4, a lead that did not start) takes no new work until Kai writes in its thread.
+fn held_back(goal: &TeamGoal) -> Result<(), String> {
+    match (goal.state.as_str(), goal.stuck_reason.as_deref()) {
+        ("stuck", Some(why)) => Err(format!("the goal is stuck ({why}): it takes no more items until Kai writes")),
+        _ => Ok(()),
+    }
+}
+
 fn clean(text: &str, max: usize, what: &str) -> Result<String, String> {
     let t = text.trim();
     if t.is_empty() {
@@ -218,6 +226,7 @@ fn hand(
     brief: &str,
 ) -> Result<Value, String> {
     let (title, brief) = (clean(title, TITLE_MAX, "the title")?, clean(brief, TEXT_MAX, "the brief")?);
+    held_back(goal)?;
     let room = hub.store.bot(&goal.room).ok().flatten().map(|r| r.config).ok_or("the room is gone")?;
     if member == who.agent {
         return Err("a lead does not hand work to itself".into());
@@ -272,9 +281,10 @@ fn hand(
     Ok(json!({"item": {"id": item_id, "ask": ask}}))
 }
 
-/// A stuck goal goes back to open when the lead (or a result) moves it (T2).
+/// A stuck goal goes back to open when the lead (or a result) moves it (T2). Not one with a `stuck_reason` (G4's churn, a lead
+/// that did not start): only Kai's line reopens that.
 pub(super) fn reopen(store: &Store, goal: &TeamGoal) {
-    if goal.state == "stuck" {
+    if goal.state == "stuck" && goal.stuck_reason.is_none() {
         let _ = store.team_goal_move(&goal.id, &["stuck"], "open", None, now_ms());
     }
 }
@@ -292,6 +302,7 @@ fn more(
     item: &str,
     text: &str,
 ) -> Result<Value, String> {
+    held_back(goal)?;
     let item = item_of(hub, goal, item)?;
     let text = clean(text, TEXT_MAX, "the text")?;
     let ask = asks.start(&AskStart {
@@ -301,7 +312,19 @@ fn more(
         project: goal.project.clone(),
         text: frame(goal, &item.title, &text),
     })?;
-    hub.store.team_item_more(&item.id, &ask, now_ms()).map_err(|e| format!("{e:#}"))?;
+    // The ask took a while to start: the room is checked again as the row is written, as `hand` does.
+    let joined = {
+        let _members = crate::chat::group::membership_lock();
+        let joined = !hub.store.room_open_people(&goal.room).is_empty();
+        if !joined {
+            hub.store.team_item_more(&item.id, &ask, now_ms()).map_err(|e| format!("{e:#}"))?;
+        }
+        joined
+    };
+    if joined {
+        let _ = asks.end(std::slice::from_ref(&ask));
+        return Err("a person is in the room".into());
+    }
     reopen(&hub.store, goal);
     Ok(json!({"item": {"id": item.id, "ask": ask}}))
 }

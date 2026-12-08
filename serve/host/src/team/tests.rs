@@ -23,7 +23,7 @@ pub(super) struct FakeAsks {
     pub(super) ended: Mutex<Vec<String>>,
     pub(super) answers: Mutex<Vec<(String, String)>>,
     fail_end: Mutex<bool>,
-    on_start: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    pub(super) on_start: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// The pids whose run is gone.
     pub(super) dead: Mutex<Vec<i64>>,
 }

@@ -15,7 +15,7 @@ the model is `verification/team/Team.tla`. This skill is the only documentation 
 ## Run it
 
 ```
-verification/team/run.sh                       # every row of checks.tsv, about 35 s on a laptop (17 rows, 4 at a time)
+verification/team/run.sh                       # every row of checks.tsv, about 35 s on a laptop (19 rows, 4 at a time)
 verification/team/run.sh --show VARIANT PROP   # TLC's full output (the counterexample) for one row
 verification/team/run.sh --list                # the rows
 verification/team/drift.sh                     # which covered files changed since the sync commit
@@ -28,7 +28,7 @@ A row that changes is the signal to read this skill and the code, not to edit th
 `verification/threads/run.sh --tools` where they are; nothing is installed system-wide.
 
 Each `.cfg` is one TLC run: a switch setting (`CAS`, `CommitRecheck`, `DeliverMode`, `Rekick`, `StopEnds`, `QuietBound`,
-`QuietIgnores`, `RekickKai`) and the properties to check. A row names one property (`all` = the cfg as it is), so each broken
+`QuietIgnores`, `RekickKai`, `StartFails`, `StartBound`) and the properties to check. A row names one property (`all` = the cfg as it is), so each broken
 variant is shown to fail the property it is there for.
 
 ## Sync commit
@@ -51,6 +51,7 @@ joins eventually leaves. Kai, Stop, join, a member dying, a restart and the lead
 | `NoItemAfterClose`, `ClosedNoWork`, `GoalTransitions` | no item after done or dropped; Stop ends working asks; only legal goal moves (a dropped or paused goal never turns stuck) | `v4-stopkeeps` (ClosedNoWork); `base-literal-goal` (GoalTransitions) |
 | `NothingWhilePerson` | nothing is delivered, handed or kicked while a person is in the room | `v5-checkfirst`: check the room, then post; `base-literal`: the sweep commit does not see a join |
 | `OneWriter` | one lead turn at a time on the lane | none (by construction: one `turnRunning` flag and an actor queue; thread-writers covers the code) |
+| `NoSilentStall` with `StartFails` | a lead whose start fails (usage out, signed out, gone from the room) is rekicked at most twice per unseen frontier, then the goal is stuck ("the lead didn't start") | `v8-nostartbound`: rekick for ever. `NoLostResult` is not asked in this cfg: a lead that never starts never sees a result |
 | `StuckAllSeen` (extra) | a stuck goal has had every wake seen by the lead | `v7-ignorenotice-stuckseen`: a quiet test that ignores unseen notices |
 
 `base` (the design with both fixes) passes all of them in one run of 77,177 distinct states. `v7-ignorekai` and `v7-ignorenotice`
@@ -79,6 +80,11 @@ The sweep (`serve/host/src/team/sweep.rs`) is the model's read, commit and rekic
   that no person is in the room (`CommitRecheck`). A wake's notice id is `(goal, progress_seq, n)`, so a repeat posts nothing.
 - **A join** only pokes the sweep; its pass pauses the goals under the goal lock (goal, then membership, never the reverse), and
   every write of a goal checks the room under the membership lock itself, as the model's atomic join does.
+- **Seen at the start, not at the prompt.** `lead_seen_seq` is the thread's newest seq when the turn starts; a notice posted between a
+  kick's prompt and that start is marked seen though its text was not in the prompt (the room turn's own prompt reads the thread). The
+  model's `LeadTurnStart` marks every notice seen.
+- **The stuck count.** `rekicks` is in memory (a restart gives two more); the `stuck_reason` that ends it is stored, and only Kai's line
+  clears it (a result or a hand does not reopen it).
 - **Waits.** A goal is quiet only a minute after its last write, and a lead is kicked from here at most every 45 s: the timers the
   model leaves out ("the sweep may run at any time").
 
