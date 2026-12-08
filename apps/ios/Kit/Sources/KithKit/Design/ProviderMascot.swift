@@ -54,15 +54,18 @@ public struct ProviderMascot: View {
     let provider: UsageProvider
     let size: CGFloat
     var style: UsageIconStyle = .character
+    /// Off where a row already says "almost used up" in its own bar and words (Usage > Plans, one row per limit).
+    var alert = true
 
-    public init(_ provider: UsageProvider, size: CGFloat, style: UsageIconStyle = .character) {
+    public init(_ provider: UsageProvider, size: CGFloat, style: UsageIconStyle = .character, alert: Bool = true) {
+        self.alert = alert
         self.provider = provider
         self.size = size
         self.style = style
     }
 
     public var body: some View {
-        let full = (provider.tightest?.percent ?? 0) >= 90
+        let full = alert && (provider.tightest?.percent ?? 0) >= 90
         Group {
             let logo = Image("agent-\(provider.registry)", bundle: .module)
                 .resizable().scaledToFit().padding(size * 0.08)

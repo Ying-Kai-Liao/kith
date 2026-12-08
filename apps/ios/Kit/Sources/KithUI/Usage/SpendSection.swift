@@ -14,24 +14,11 @@ private struct AgentPick: Identifiable, Hashable {
     var id: String { agent }
 }
 
-/// Usage's cost part, under the plan meter: the period's total at API prices split into agents and your own sessions,
-/// a row per agent (a thin bar in its colours when it has a limit), your own sessions last. An agent opens its sheet.
-/// The computer's owner only; an older host (no `usageReport`) shows nothing.
-public struct SpendSection: View {
-    let store: BotStore
-    /// Always this calendar month (what `usage --json` counts); the host's Today and Week windows are not offered.
-    private let period: SpendPeriod = .month
-    @State private var split: SpendSplit = .agents
-    @State private var people: [PersonTotal]?
-    @State private var report: UsageReport?
-    @State private var error: String?
-    @State private var unsupported = false
-    @State private var showAll = false
-    @State private var open: AgentPick?
-    @State private var reload = 0
-
-    /// The last report per computer, kept after this section leaves the screen so coming back shows it at once while
-    /// the new one loads.
+/// Usage's cost part: this calendar month's total at API prices (the page's big number) and a meter row per agent,
+/// your own sessions last. The computer's owner only; an older host (no `usageReport`) shows nothing.
+public enum SpendSection {
+    /// The last report per computer, kept after Usage leaves the screen so coming back shows it at once while the new
+    /// one loads.
     @MainActor public final class Reports {
         var byKey: [String: UsageReport] = [:]
         public init() {}
@@ -42,195 +29,118 @@ public struct SpendSection: View {
     /// The app's reports; only an account switch or sign-out clears them.
     @MainActor public static let app = Reports()
 
-    private static func reportKey(_ store: BotStore, _ period: SpendPeriod) -> String { "\(store.computer.id)/\(period)" }
+    @MainActor static func reportKey(_ store: BotStore) -> String { "\(store.computer.id)/\(SpendPeriod.month)" }
 
     @MainActor public static func forgetAll() { app.forgetAll() }
+}
+
+/// The month's report for one computer, shared by the total and the By agent section. Always this calendar month
+/// (what `usage --json` counts); the host's Today and Week windows are not offered.
+@MainActor @Observable public final class SpendModel {
+    public private(set) var report: UsageReport?
+    public private(set) var error: String?
+    /// An older host without `usageReport`: the page shows no spend at all.
+    public private(set) var unsupported = false
+    /// The first answer (or failure) is in: until then the page shows placeholders.
+    public private(set) var settled = false
+    private let store: BotStore
 
     public init(store: BotStore) {
         self.store = store
-        _report = State(initialValue: Self.app.byKey[Self.reportKey(store, .month)])
+        report = SpendSection.app.byKey[SpendSection.reportKey(store)]
+        settled = report != nil
     }
 
-    /// The screenshot demo has no computer to read the month's spend from, so its spinner would pulse forever.
-    private static var demoWithoutSpend: Bool {
-        #if DEBUG
-        DemoScreens.active && DemoScreens.open("SPEND") == nil
-        #else
-        false
-        #endif
-    }
-
-    public var body: some View {
-        Group {
-            if store.isOwner, !unsupported, !Self.demoWithoutSpend {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let report {
-                        totals(report)
-                        SegmentedChoice(selection: $split, options: SpendSplit.allCases.map { (id: $0, label: $0.label) })
-                        if split == .agents { agents(report) } else { peopleList(report) }
-                    } else if let error {
-                        Text(error).kithText(.secondary).foregroundStyle(Palette.danger)
-                    } else {
-                        HStack { Spacer(); Spinner(size: 18); Spacer() }.padding(.vertical, 24)
-                    }
-                }
-            }
-        }
-        .task(id: reload) { await load() }
-        .task(id: "\(split.rawValue)/\(report?.rows.map(\.agent) ?? [])/\(reload)") { await loadPeople() }
-        .kithSheet(item: $open) { pick in
-            AgentSpendSheet(store: store, agent: pick.agent) { reload += 1 }
-        }
-    }
-
-    private func load() async {
+    public func load() async {
         guard store.isOwner else { return }
+        if let demo = DemoScreens.usageReport { report = demo; settled = true; return }
         do {
-            let r = try await store.ready().usageReport(period)
-            if !Task.isCancelled { report = r; error = nil; Self.app.byKey[Self.reportKey(store, period)] = r }
-            if open == nil, let agent = DemoScreens.open("SPEND")?.split(separator: "/").first { open = AgentPick(agent: String(agent)) }
+            let r = try await store.ready().usageReport(.month)
+            if !Task.isCancelled { report = r; error = nil; settled = true; SpendSection.app.byKey[SpendSection.reportKey(store)] = r }
         } catch where isUnknownMethod(error) {
             unsupported = true
         } catch {
-            if !Task.isCancelled, report == nil { self.error = error.localizedDescription }
-        }
-    }
-
-    /// Each agent's `agentPeople`, a few at a time, summed per person; an agent that fails counts as nobody.
-    private func loadPeople() async {
-        guard split == .people, store.isOwner, let report else { return }
-        let client = try? await store.ready()
-        guard let client else { return }
-        let all = await withTaskGroup(of: AgentPeople?.self) { group in
-            for row in report.rows { group.addTask { try? await client.agentPeople(row.agent) } }
-            var out: [AgentPeople] = []
-            for await one in group { if let one { out.append(one) } }
-            return out
-        }
-        if !Task.isCancelled { people = PersonTotal.combine(all) }
-    }
-
-    private func peopleList(_ r: UsageReport) -> some View {
-        CardSection("People") {
-            if let people {
-                if people.isEmpty {
-                    Text("Nobody has spent on your agents this month.").kithText(.secondary).foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 14).padding(.vertical, 12)
-                }
-                ForEach(people) { person in
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle").font(.system(size: 22)).foregroundStyle(Palette.secondary).frame(width: 30, height: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(person.name).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
-                            Text(person.agents.prefix(3).map(\.agent).joined(separator: ", ")
-                                 + (person.agents.count > 3 ? " +\(person.agents.count - 3)" : ""))
-                                .kithText(.secondary).foregroundStyle(Palette.muted).lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Text(Spend.money(person.total)).kithText(.body).monospacedDigit().foregroundStyle(Palette.ink)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .accessibilityElement(children: .combine)
-                }
-            } else {
-                HStack { Spacer(); Spinner(size: 18); Spacer() }.padding(.vertical, 18)
-            }
-        }
-    }
-
-    private func totals(_ r: UsageReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(Spend.money(r.total)).font(.system(size: 34, weight: .bold)).monospacedDigit().foregroundStyle(Palette.ink)
-                Text("\(r.label) so far, at API prices").kithText(.secondary).foregroundStyle(Palette.muted)
-            }
-            .accessibilityElement(children: .combine)
-            // Agents in ink, your own sessions in the line colour.
-            Capsule().fill(Palette.line).frame(height: 6)
-                .overlay(alignment: .leading) {
-                    GeometryReader { geo in
-                        Capsule().fill(Palette.ink).frame(width: geo.size.width * (r.total > 0 ? r.agents / r.total : 0))
-                    }
-                }
-                .accessibilityHidden(true)
-            HStack(spacing: 16) {
-                legend("Agents", r.agents, ink: true)
-                legend("Your own sessions", r.own, ink: false)
-            }
-        }
-    }
-
-    private func legend(_ title: String, _ amount: Double, ink: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(ink ? Palette.ink : Palette.line).frame(width: 7, height: 7)
-            Text(title).foregroundStyle(Palette.muted)
-            Text(Spend.money(amount)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Palette.ink)
-        }
-        .kithText(.secondary)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func agents(_ r: UsageReport) -> some View {
-        let shown = showAll ? r.rows : Array(r.rows.prefix(Spend.shownAgents))
-        let more = r.rows.count - shown.count
-        return CardSection("Agents") {
-            ForEach(shown) { row in
-                Button { open = AgentPick(agent: row.agent) } label: { AgentSpendRow(row: row, bot: store.agentBot(row.agent)) }
-                    .buttonStyle(.plain)
-            }
-            HStack(spacing: 12) {
-                Image(systemName: "terminal").font(.system(size: 14)).foregroundStyle(Palette.muted)
-                    .frame(width: 30, height: 30)
-                    .background(Palette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Your own sessions").kithText(.body).foregroundStyle(Palette.secondary)
-                    Text("Terminal and flow workers · no agent").kithText(.secondary).foregroundStyle(Palette.muted)
-                }
-                Spacer(minLength: 8)
-                Text(Spend.money(r.own)).kithText(.body).monospacedDigit().foregroundStyle(Palette.secondary)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .accessibilityElement(children: .combine)
-        } accessory: {
-            if more > 0 || showAll && r.rows.count > Spend.shownAgents {
-                Button(showAll ? "Fewer" : "\(more) more") { showAll.toggle() }
-                    .buttonStyle(.plain)
-                    .kithText(.secondary)
-                    .foregroundStyle(Palette.muted)
-            }
+            // A failed refresh keeps the report on screen.
+            if !Task.isCancelled, report == nil { self.error = error.localizedDescription; settled = true }
         }
     }
 }
 
-/// face, name, "99 runs · $2.92 a run", "$289 of $300" and its bar, chevron.
-private struct AgentSpendRow: View {
-    let row: UsageRow
-    let bot: Bot?
+/// The page's big number: the month's total in the 44 pt page-local size, with its period beside it.
+public struct SpendTotal: View {
+    let report: UsageReport
 
-    var body: some View {
-        HStack(spacing: 12) {
-            if let bot { BotAvatar(bot: bot, size: 30) } else {
-                Image(systemName: "person.crop.circle").foregroundStyle(Palette.muted).frame(width: 30, height: 30)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(bot?.name ?? row.agent).kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(row.limit.map { Spend.of(row.month ?? row.cost, $0) } ?? Spend.money(row.cost))
-                        .kithText(.body).monospacedDigit().foregroundStyle(Palette.ink)
-                }
-                Text(Spend.runs(row.runs, perRun: row.perRun)).kithText(.secondary).foregroundStyle(Palette.muted)
-                if let limit = row.limit {
-                    LimitBar(value: Spend.fullness(row.month ?? row.cost, limit), tint: AgentTint.resolve(bot?.avatarColor))
-                        .padding(.top, 3)
-                }
-            }
-            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Palette.muted)
+    public init(report: UsageReport) { self.report = report }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(Spend.money(report.total)).font(.system(size: 44, weight: .bold)).monospacedDigit().foregroundStyle(Palette.text)
+            Text("this month, at API prices").font(.subheadline).foregroundStyle(Palette.secondary)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .contentShape(Rectangle())
+        .padding(.leading, 4)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the agent's cost and limit")
+    }
+}
+
+/// "By agent": a meter row per agent (spend against its limit, else its share of the total), your own sessions last.
+/// An agent opens its sheet.
+public struct SpendByAgent: View {
+    let store: BotStore
+    let report: UsageReport
+    let changed: () -> Void
+    @State private var showAll = false
+    @State private var open: AgentPick?
+
+    public init(store: BotStore, report: UsageReport, changed: @escaping () -> Void) {
+        self.store = store
+        self.report = report
+        self.changed = changed
+    }
+
+    public var body: some View {
+        let shown = showAll ? report.rows : Array(report.rows.prefix(Spend.shownAgents))
+        let more = report.rows.count - shown.count
+        PageSection("By agent") {
+            if more > 0 || showAll && report.rows.count > Spend.shownAgents {
+                Button(showAll ? "Fewer" : "\(more) more") { showAll.toggle() }
+                    .font(.footnote).foregroundStyle(Palette.secondary).buttonStyle(PressScale())
+            }
+        } content: {
+            PageGrid {
+                ForEach(shown) { row in
+                    Button { open = AgentPick(agent: row.agent) } label: { agentRow(row) }
+                        .buttonStyle(PageRowPressStyle())
+                        .accessibilityHint("Opens the agent's cost and limit")
+                }
+                if report.own > 0 {
+                    PageMeterRow(title: "Your own sessions", value: Spend.money(report.own), fraction: share(report.own)) {
+                        TileIcon(systemName: "terminal")
+                    }
+                }
+            }
+        }
+        .task { if open == nil, let agent = DemoScreens.open("SPEND")?.split(separator: "/").first { open = AgentPick(agent: String(agent)) } }
+        .kithSheet(item: $open) { pick in
+            AgentSpendSheet(store: store, agent: pick.agent, changed: changed)
+        }
+    }
+
+    /// With no limit the bar is the agent's share of the month, kept under the 80% line: a share is not a limit, so it
+    /// never turns the row to attention.
+    private func share(_ cost: Double) -> Double { report.total > 0 ? min(0.79, cost / report.total) : 0 }
+
+    private func agentRow(_ row: UsageRow) -> some View {
+        let bot = store.agentBot(row.agent)
+        let spent = row.month ?? row.cost
+        let full = row.limit.map { Spend.fullness(spent, $0) }
+        return PageMeterRow(
+            title: bot?.name ?? row.agent,
+            value: row.limit.map { Spend.of(spent, $0) } ?? Spend.money(row.cost),
+            fraction: full ?? share(row.cost),
+            detail: full.flatMap { $0 >= 1 ? "At its limit" : $0 >= 0.8 ? "Close to its limit" : nil }
+        ) {
+            if let bot { BotAvatar(bot: bot, size: 46) } else { TileIcon(systemName: "person.crop.circle") }
+        }
     }
 }
 
