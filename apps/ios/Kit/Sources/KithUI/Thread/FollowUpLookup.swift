@@ -86,6 +86,12 @@ final class FollowUpDirectory {
 
     func lookup(_ botId: String) -> FollowUpLookup { lookups[botId] ?? FollowUpLookup() }
 
+    /// The demo screens have no host to read: the answer is set directly.
+    func seed(botId: String, followUps: [KithFollowUp]) {
+        lookups[botId] = FollowUpLookup(followUps: followUps)
+        loadedAt[botId] = Date()
+    }
+
     func ensure(botId: String, model: BotStore, force: Bool = false) {
         guard model.isOwner, model.bots[botId]?.hqAgent != nil, !inflight.contains(botId) else { return }
         if !force, let at = loadedAt[botId], Date().timeIntervalSince(at) < maxAge { return }

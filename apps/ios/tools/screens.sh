@@ -87,6 +87,7 @@ modes=(
   "demo-inner-page-states|-kithDemoScreens inner-page-states"
   "demo-usage|-kithDemoScreens usage"
   "demo-done-marks|-kithDemoScreens done-marks"
+  "demo-follow-up-chip|-kithDemoScreens follow-up-chip"
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
