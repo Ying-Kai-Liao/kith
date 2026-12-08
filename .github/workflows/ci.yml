@@ -120,6 +120,7 @@ jobs:
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
       procstart: ${{ steps.f.outputs.procstart }}
       ios: ${{ steps.h.outputs.ios }}
+      ios_kit: ${{ steps.h.outputs.ios_kit }}
       desktop: ${{ steps.h.outputs.desktop }}
       relay: ${{ steps.h.outputs.relay }}
       e2e: ${{ steps.h.outputs.e2e }}
@@ -469,6 +470,11 @@ jobs:
             ios:
               # The Kit tests read serve/contract and serve/docs/reference/fixtures (HostContractTests, RelayVectorsTests, ...).
               - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,serve/docs/reference/fixtures/**,.github/workflows/ci.yml}'
+              - '!**/README.md'
+            ios_kit:
+              # The pull request leg of the ios job (Kit tests only): the iOS code and what the Kit tests read, without
+              # ci.yml, so a workflow-only change takes no Mac.
+              - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,serve/docs/reference/fixtures/**}'
               - '!**/README.md'
             desktop:
               # Feeds desktop (the Mac build, which compiles kith, kith-serve, kith-tts, kith-stub and kith-holder from serve/host) and
@@ -1658,7 +1664,9 @@ jobs:
 
   ios:
     needs: changes
-    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.heavy == 'true'
+    # Heavy runs do all of it. A light pull request that changes iOS code runs only the Kit tests (macOS runners are
+    # scarce), so a Kit failure shows on the PR and not first in the batch. The build and archive stay heavy-only.
+    if: (needs.changes.outputs.ios == 'true' && needs.changes.outputs.heavy == 'true') || (github.event_name == 'pull_request' && needs.changes.outputs.ios_kit == 'true')
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -1733,6 +1741,7 @@ jobs:
           retention-days: 7
       # The project is committed (xcodegen output), so there is nothing to generate.
       - name: Build iOS Dev for the simulator
+        if: needs.changes.outputs.heavy == 'true'
         run: >-
           xcodebuild build
           -project apps/Kith.xcodeproj
@@ -1746,6 +1755,7 @@ jobs:
       # DEBUG-only code compiles in DevDebug, so only a Release build catches it (TestFlight failed after #1300).
       # Same scheme and configuration as the TestFlight archive (project.yml: iOS, archive config Release).
       - name: Archive iOS Release for a device (unsigned), as TestFlight does
+        if: needs.changes.outputs.heavy == 'true'
         run: >-
           xcodebuild archive
           -project apps/Kith.xcodeproj
@@ -1758,6 +1768,7 @@ jobs:
           COMPILATION_CACHE_ENABLE_CACHING=YES
           COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
       - name: Cache size
+        if: needs.changes.outputs.heavy == 'true'
         run: du -sh build/xcode-cc build/dd/SourcePackages || true
       - uses: actions/cache/save@v4
         if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'

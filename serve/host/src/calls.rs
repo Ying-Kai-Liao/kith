@@ -4,8 +4,8 @@
 //! doesn't reset the daily limit. It reaches apps as a `call` event on the ordinary event stream, so the relay
 //! carries it too, and `event_for` routes it by the chat's owner: the owner's devices for an owner chat, only that
 //! person's devices for an invitee's. Accepting starts an ordinary Kith voice call in the app; declining or letting
-//! it ring out leaves a line in the chat. An app that isn't open is pushed to (`push::ring`) when no phone is
-//! connected: a `VoIP` push for a phone with a `PushKit` ticket, else a time-sensitive alert. Nothing is pushed when the
+//! it ring out leaves a line in the chat. An app that isn't open is pushed to (`push::ring`) even when a phone
+//! is connected (a suspended phone can still count as connected; the app de-duplicates): a `VoIP` push for a phone with a `PushKit` ticket, else a time-sensitive alert. Nothing is pushed when the
 //! call settles; the phone ends its own ring.
 
 use crate::LockExt;
