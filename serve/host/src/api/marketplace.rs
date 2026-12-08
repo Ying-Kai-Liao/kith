@@ -124,31 +124,25 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "setComposioKey" => {
             let key = b["key"].as_str().unwrap_or_default();
             let grants = market::removal::AuthCli;
-            // Another key (or none) is another Composio project. The key in use is kept first, so what the guests made under
-            // it can still be deleted with it; they are closed only after the new key is accepted. The same key again changes
-            // nothing.
-            let changing = market::composio::guest::key_changes(&hub.store, key);
-            if changing {
-                market::composio::guest::stash_current_key(&hub.store)?;
-            }
-            let answer = if key.trim().is_empty() {
-                // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
-                market::removal::release_composio(&hub.store, &grants).await?;
-                let answer = market::composio::set_key(&hub.store, key).await?;
-                market::removal::settle_owed(&hub.store, &grants, None).await?;
-                answer
-            } else {
-                // Another key may be another Composio project: apps it doesn't list are released like a removed app.
-                // The comparison is noted first and made on the first good read with the new key, which may be a later one.
-                market::removal::note_key_change(&hub.store)?;
-                let answer = market::composio::set_key(&hub.store, key).await?;
-                market::removal::settle_owed(&hub.store, &grants, None).await?;
-                answer
-            };
-            if changing {
-                market::own_accounts::retire_key(&hub.store, &market::own_accounts::RealCore).await;
-            }
-            answer
+            // Another key (or none) is another Composio project: what the guests made under the old one is kept, closed and
+            // owed around the change (`around_key_change`); the same key again changes nothing.
+            market::own_accounts::around_key_change(&hub.store, &market::own_accounts::RealCore, key, async {
+                if key.trim().is_empty() {
+                    // Forgetting the key drops the apps with it: no agent keeps one for a later key to bring back.
+                    market::removal::release_composio(&hub.store, &grants).await?;
+                    let answer = market::composio::set_key(&hub.store, key).await?;
+                    market::removal::settle_owed(&hub.store, &grants, None).await?;
+                    Ok(answer)
+                } else {
+                    // Another key may be another Composio project: apps it doesn't list are released like a removed app.
+                    // The comparison is noted first and made on the first good read with the new key, which may be a later one.
+                    market::removal::note_key_change(&hub.store)?;
+                    let answer = market::composio::set_key(&hub.store, key).await?;
+                    market::removal::settle_owed(&hub.store, &grants, None).await?;
+                    Ok(answer)
+                }
+            })
+            .await?
         }
         "composioToolkits" => {
             market::composio::toolkits(

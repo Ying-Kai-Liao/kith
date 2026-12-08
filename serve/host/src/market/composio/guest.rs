@@ -179,6 +179,19 @@ pub fn all_pendings(store: &Store) -> Vec<Pending> {
         .collect()
 }
 
+/// [`all_pendings`], but a row that can't be read is an error: a caller that decides by what is open (the key prune) must
+/// not count an unreadable one as nothing.
+pub fn all_pendings_strict(store: &Store) -> Result<Vec<Pending>> {
+    store
+        .kv_prefix(PENDING)
+        .into_iter()
+        .map(|k| {
+            let raw = store.kv_read(&k)?.ok_or_else(|| anyhow!("a sign-in row vanished"))?;
+            serde_json::from_str(&raw).map_err(|e| anyhow!("a sign-in row can't be read ({e})"))
+        })
+        .collect()
+}
+
 /// Drops the row only while it still holds exactly `p` (one statement): a row a newer sign-in has replaced is not ours to
 /// delete. True when it was dropped.
 pub fn drop_pending(store: &Store, p: &Pending) -> Result<bool> {
@@ -256,6 +269,11 @@ pub fn current_fp(store: &Store) -> Option<String> {
     config(store).ok().map(|c| key_fp(&c.key))
 }
 
+/// The key in use, None with no key.
+pub fn current_key(store: &Store) -> Option<String> {
+    config(store).ok().map(|c| c.key)
+}
+
 /// Whether `new_key` is not the key in use (a computer with no key has nothing to change).
 pub fn key_changes(store: &Store, new_key: &str) -> bool {
     current_fp(store).is_some_and(|fp| fp != key_fp(new_key.trim()))
@@ -263,12 +281,13 @@ pub fn key_changes(store: &Store, new_key: &str) -> bool {
 
 const RETIRED: &str = "composio-retired-keys";
 
-fn retired(store: &Store) -> std::collections::BTreeMap<String, String> {
-    crate::market::vault::read(store, RETIRED)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+/// The kept keys. A read or parse that fails is an error, never "none": a stash would write back over keys it could not see.
+fn retired(store: &Store) -> Result<std::collections::BTreeMap<String, String>> {
+    match crate::market::vault::read(store, RETIRED)? {
+        None => Ok(std::collections::BTreeMap::default()),
+        Some(raw) if raw.is_empty() => Ok(std::collections::BTreeMap::default()),
+        Some(raw) => serde_json::from_str(&raw).map_err(|e| anyhow!("the kept Composio keys can't be read ({e})")),
+    }
 }
 
 fn save_retired(store: &Store, m: &std::collections::BTreeMap<String, String>) -> Result<()> {
@@ -282,7 +301,7 @@ static RETIRED_STEP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// forgotten. Dropped again by [`prune_retired`] once no account, sign-in or debt names it.
 pub fn stash_key(store: &Store, key: &str) -> Result<()> {
     let _step = RETIRED_STEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut m = retired(store);
+    let mut m = retired(store)?;
     m.insert(key_fp(key), key.to_owned());
     save_retired(store, &m)
 }
@@ -300,8 +319,18 @@ pub fn stash_current_key(store: &Store) -> Result<()> {
 /// writes its row is never between the two.
 pub fn prune_retired(store: &Store, slots: &[Slot], pendings: &[Pending]) -> Result<()> {
     let _step = RETIRED_STEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut m = retired(store);
+    let mut m = retired(store)?;
     let before = m.len();
+    // A debt row that can't be read may name any key: nothing is forgotten then.
+    for id in owed(store) {
+        let readable = store
+            .kv_read(&format!("{OWED}{id}"))?
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|v| v["keyFp"].is_string());
+        if !readable {
+            bail!("the debt row of {id} can't be read, so no kept key is dropped");
+        }
+    }
     m.retain(|fp, _| {
         owed(store).iter().any(|id| owed_fp(store, id) == *fp)
             || slots.iter().any(|s| s.key_fp == *fp)
@@ -318,7 +347,7 @@ fn key_for(store: &Store, fp: &str) -> Result<String> {
     {
         return Ok(c.key);
     }
-    retired(store)
+    retired(store)?
         .remove(fp)
         .ok_or_else(|| anyhow!("the Composio key this account was made under is not here any more"))
 }

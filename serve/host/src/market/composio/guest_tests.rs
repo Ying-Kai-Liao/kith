@@ -847,3 +847,72 @@ async fn a_start_that_straddles_a_key_change_keeps_the_key_it_used_and_is_owed_w
     assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
     assert_eq!(fake.keys_of("DELETE", "/connected_accounts/ca_new"), [KEY]);
 }
+
+#[tokio::test]
+async fn a_failed_key_change_closes_nothing() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    with_account(&core, &store);
+    set_pending(&store, &pending("pat"));
+    let out = own_accounts::around_key_change(&store, &core, "ak_NEW", async {
+        Err::<(), _>(anyhow!("Composio did not accept the key"))
+    })
+    .await;
+    assert!(out.is_err());
+    assert_eq!(core.methods(), Vec::<String>::new(), "no guest was closed");
+    assert_eq!(guest::pendings_of(&store, "pat").len(), 1, "no sign-in was owed");
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0);
+    // the same key again is not a change at all
+    own_accounts::around_key_change(&store, &core, KEY, async { Ok(()) }).await.unwrap();
+    assert_eq!(core.methods(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_prune_between_the_early_keep_and_the_change_does_not_lose_the_old_key_of_a_sign_in_started_meanwhile() {
+    let store = std::sync::Arc::new(store_with(vec![], crate::store::now_ms()));
+    let fake = Fake::start(move |m, p, b| match (m, p) {
+        ("DELETE", _) => (200, json!({})),
+        _ => config_fake(false)(m, p, b),
+    })
+    .await;
+    let core = FakeCore::new(view());
+    let changed = store.clone();
+    own_accounts::around_key_change(&store, &core, "ak_NEW", async {
+        // nothing names the early copy yet: a sweep drops it, then a guest starts a sign-in under the key still in use
+        own_accounts::settle_all(&changed, &core).await?;
+        assert!(guest::key_for_test(&changed, &guest::key_fp(KEY)).is_ok(), "in use, so no copy is needed");
+        let (p, _) = guest::start(&changed, "ben", CONNECTOR).await?;
+        assert_eq!(p.key_fp, guest::key_fp(KEY));
+        let mut c = config(&changed)?;
+        c.key = "ak_NEW".into();
+        save(&changed, &c)
+    })
+    .await
+    .unwrap();
+    // after the swap its account is still paid with the key it was made under
+    assert_eq!(guest::pendings_of(&store, "ben"), Vec::<Pending>::new());
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+    assert_eq!(fake.keys_of("DELETE", "/connected_accounts/ca_new"), [KEY]);
+}
+
+#[tokio::test]
+async fn an_unreadable_row_keeps_every_kept_key_and_the_map_is_never_overwritten_blind() {
+    let store = guest_store();
+    guest::stash_current_key(&store).unwrap();
+    let mut c = config(&store).unwrap();
+    c.key = "ak_NEW".into();
+    save(&store, &c).unwrap();
+    // an unreadable debt row, an unreadable sign-in row
+    store.kv_set(&format!("{}ca_x", guest::OWED), "not json").unwrap();
+    assert!(guest::prune_retired(&store, &[], &[]).is_err());
+    assert!(guest::key_for_test(&store, &guest::key_fp(KEY)).is_ok());
+    store.kv_delete(&format!("{}ca_x", guest::OWED)).unwrap();
+    store.kv_set(&guest::pending_key("ben", CONNECTOR), "not json").unwrap();
+    assert!(guest::all_pendings_strict(&store).is_err());
+    store.kv_delete(&guest::pending_key("ben", CONNECTOR)).unwrap();
+    // a kept-key map that can't be read: stash refuses instead of writing over it
+    crate::market::vault::write(&store, "composio-retired-keys", "not json").unwrap();
+    assert!(guest::stash_key(&store, "ak_THIRD").is_err());
+    assert!(guest::prune_retired(&store, &[], &[]).is_err());
+}

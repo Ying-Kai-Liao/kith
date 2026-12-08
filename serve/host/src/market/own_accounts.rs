@@ -312,13 +312,21 @@ pub async fn settle_all(store: &Store, core: &impl OwnCore) -> Result<()> {
         // (live or closing). Under the lock a start takes, so one that keeps its key and then writes its row is not cut.
         let _w = AUTH_WRITES.lock().await;
         let view = core.view().await?;
-        let slots: Vec<Slot> = guest_profiles(&view, None)
-            .into_iter()
-            .filter_map(|(profile, _)| {
-                guest::read_slot(store, &profile, view["profile_incs"][profile.as_str()].as_str()?).ok().flatten()
-            })
-            .collect();
-        guest::prune_retired(store, &slots, &guest::all_pendings(store))?;
+        // A row that can't be read may name any key: then nothing is dropped this pass (and it is said).
+        let counted = (|| -> Result<(Vec<Slot>, Vec<Pending>)> {
+            let mut slots = Vec::new();
+            for (profile, _) in guest_profiles(&view, None) {
+                let inc = view["profile_incs"][profile.as_str()]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("{profile} has no incarnation to find its sign-in by"))?;
+                slots.extend(guest::read_slot(store, &profile, inc)?);
+            }
+            Ok((slots, guest::all_pendings_strict(store)?))
+        })();
+        match counted.and_then(|(slots, pendings)| guest::prune_retired(store, &slots, &pendings)) {
+            Ok(()) => {}
+            Err(e) => tracing::warn!(error = format!("{e:#}"), "kept Composio keys are all kept: a row can't be read"),
+        }
     }
     first.map_or(Ok(()), Err)
 }
@@ -373,4 +381,26 @@ pub async fn retire_key(store: &Store, core: &impl OwnCore) {
     if let Err(e) = settle_all(store, core).await {
         tracing::warn!(error = format!("{e:#}"), "guest accounts are still owed a delete under the old key");
     }
+}
+
+/// Runs `change` (the owner's key change at the Composio setup) with the guests' accounts looked after around it: the key in
+/// use is kept before, and again once the change worked (a sweep may have dropped the first copy meanwhile, and a sign-in
+/// may have started under that key), and only then are the guests closed and owed. A change that fails closes nothing.
+pub async fn around_key_change<T>(
+    store: &Store,
+    core: &impl OwnCore,
+    new_key: &str,
+    change: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let changing = guest::key_changes(store, new_key);
+    let old = guest::current_key(store).filter(|_| changing);
+    if old.is_some() {
+        guest::stash_current_key(store)?;
+    }
+    let out = change.await?;
+    if let Some(old) = old {
+        guest::stash_key(store, &old)?;
+        retire_key(store, core).await;
+    }
+    Ok(out)
 }
