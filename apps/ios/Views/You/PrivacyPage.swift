@@ -17,8 +17,8 @@ struct PrivacyPage: View {
             PageSection("Where things live") {
                 PageGrid {
                     PageRow(title: "Chats and memory", subtitle: "On your Macs") { TileIcon(systemName: "bubble.left.and.bubble.right") }
-                    PageRow(title: "Keys", subtitle: "In each Mac's Keychain or 1Password") { TileIcon(systemName: "key") }
-                    PageRow(title: "Your account", subtitle: "A sign-in only, in Kith's cloud") { TileIcon(systemName: "lock") }
+                    PageRow(title: "Keys", subtitle: "In each Mac's Keychain or 1Password", shorter: ["Keychain or 1Password"]) { TileIcon(systemName: "key") }
+                    PageRow(title: "Your account", subtitle: "A sign-in only, in Kith's cloud", shorter: ["A sign-in only"]) { TileIcon(systemName: "lock") }
                 }
             }
             PageSection("Usage") {
@@ -41,7 +41,7 @@ struct PrivacyPage: View {
         link.link = URL(string: "kith://whats-sent")
         link.underlineStyle = .single
         text.append(link)
-        return Text(text).font(.footnote).foregroundStyle(Palette.tertiary).padding(.leading, 4)
+        return Text(text).font(.footnote).foregroundStyle(Palette.tertiary).tint(Palette.text).padding(.leading, 4)
             .environment(\.openURL, OpenURLAction { _ in
                 aboutAnalytics = true
                 return .handled
