@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 /// Between two reads of one PR.
 pub const READ_EVERY_MS: i64 = 10 * 60_000;
-/// A PR whose head and checks did not change for this long is told to the lead, and again after each such stretch.
+/// A PR whose head and checks did not change for this long is told to the lead, once per head; twice this long, the goal is stuck.
 pub const STALL_MS: i64 = 6 * 3_600_000;
 /// A PR that reads as not found for this long is closed.
 pub const MISSING_MS: i64 = 24 * 3_600_000;

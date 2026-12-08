@@ -141,22 +141,18 @@ pub async fn sweep_all(hub: &Arc<Hub>, asks: Arc<dyn Asks>, policy: &Policy, slo
     } else {
         Arc::new(Vec::new())
     };
-    // Each goal's snapshot, then every goal's due PRs read at once (T6.2, outside every goal lock), then each goal's pass.
-    let mut reading = tokio::task::JoinSet::new();
-    let mut seen = Vec::new();
-    for goal in &goals {
-        seen.push(hub.store.team_snapshot(goal));
-        let (h, a, id) = (hub.clone(), asks.clone(), goal.id.clone());
-        reading.spawn(async move { (id.clone(), read_prs(&h, &a, &id).await) });
+    // Each goal is its own task: its snapshot, its due PRs read (T6.2, outside every goal lock), then its pass. A slow `gh` for
+    // one goal delays no other goal's delivery.
+    let mut goals_run = tokio::task::JoinSet::new();
+    for goal in goals {
+        let seen = hub.store.team_snapshot(&goal);
+        let (h, a, rows, policy) = (hub.clone(), asks.clone(), rows.clone(), *policy);
+        goals_run.spawn(async move {
+            let got = read_prs(&h, &a, &goal.id).await;
+            pass_with(&h, a, rows, &goal.id, seen, &policy, slow, got).await;
+        });
     }
-    let mut reads: HashMap<String, Arc<Vec<PrRead>>> = HashMap::new();
-    while let Some(Ok((id, got))) = reading.join_next().await {
-        reads.insert(id, got);
-    }
-    for (goal, seen) in goals.iter().zip(seen) {
-        let got = reads.remove(&goal.id).unwrap_or_default();
-        pass_with(hub, asks.clone(), rows.clone(), &goal.id, seen, policy, slow, got).await;
-    }
+    while goals_run.join_next().await.is_some() {}
 }
 
 /// The due PRs of a goal read now, on a blocking thread (`gh` takes seconds). No goal lock is held.
