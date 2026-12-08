@@ -104,15 +104,27 @@ fn one(s: &Session<'_>, agent: &str, svc: &str) -> R<Vec<(String, String)>> {
 /// Where a launch records the names it exported, so a run that launches another (a nested kith) can take them back out.
 pub const MARK: &str = "KITH_SERVICE_ENV";
 
-/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is. Every
-/// launch calls it, owner or not and `vars` empty or not: first it removes what an enclosing launch exported (named in
-/// [`MARK`]), so a nested run never keeps another agent's service settings, then it records the names it set itself.
-pub fn apply(env: &mut Env, vars: Vec<(String, String)>) {
+/// Takes out what an enclosing launch exported (named in [`MARK`]), so a nested run never keeps another agent's service
+/// settings. Runs on the inherited environment, before the launch sets anything of its own (plan.rs, right after the first
+/// `sync_env`): the mark comes from the caller, so it may only remove inherited values, never what the launch sets. A name
+/// the launcher reads itself (`HOME`, `PATH`, `USERPROFILE`, any `KITH_` or `HQ_` name) is never taken out: [`apply`]
+/// records only names that were unset, so a real mark never names one.
+pub fn scrub(env: &mut Env) {
     let mark = env.remove(MARK).or_else(|| env.remove("HQ_SERVICE_ENV"));
     env.remove("HQ_SERVICE_ENV");
     for k in mark.iter().flat_map(|m| m.split(',')) {
-        env.remove(k);
+        let own = ["HOME", "PATH", "USERPROFILE"].contains(&k)
+            || k.starts_with("KITH_")
+            || k.starts_with("HQ_");
+        if !own {
+            env.remove(k);
+        }
     }
+}
+
+/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is. Records
+/// the names it set in [`MARK`], for [`scrub`] in a launch started inside this run.
+pub fn apply(env: &mut Env, vars: Vec<(String, String)>) {
     let mut set = Vec::new();
     for (k, v) in vars {
         if env.get(&k).is_none_or(String::is_empty) {
