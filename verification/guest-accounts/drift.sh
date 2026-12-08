@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (origin/main when the model was added; the design is docs/plans/guest-own-connectors.md).
-SYNC=1ec393347c98deda00704d95bcb59a390252ead0
+SYNC=9761b01b5b18442461c2cf16fbdf7e09cf7e2535
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
@@ -21,6 +21,13 @@ FILES=(
   serve/host/src/market/composio/guest.rs  # the guest slot, read-only config, guest call
   serve/host/src/market/own_accounts.rs    # finish, disconnect and the closing sweep
   core/runtime/src/authority/revoke.rs  # remove/leave delete a guest's own profiles
+  core/runtime/src/authority/own_accounts.rs  # the own-account writes, close_all_of
+  core/runtime/src/authority/write.rs   # forget, member --rm by the current id
+  core/runtime/src/authority/agents.rs  # the rename merge keeps G5 (settle_merged)
+  serve/host/src/remote/forget.rs       # forget_whole: the End first, then the host's rows, the core's removal last
+  serve/host/src/store/share.rs         # forget_person_rows, ended_people
+  serve/host/src/remote/members.rs      # end_access: the last membership gone ends their accounts
+  serve/host/src/api/people.rs          # revoke_person: a Remove ends their accounts
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

@@ -15,6 +15,7 @@ brk-split	fail
 brk-fallback-keystdio	fail
 brk-nopercall	fail
 brk-keeptokens	fail
+brk-end-keeps	fail
 brk-rename-split	fail
 brk-rename-split-g5	fail
 brk-late-finish	fail

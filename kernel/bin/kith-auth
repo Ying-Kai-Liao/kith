@@ -3155,6 +3155,10 @@ def cmd_person(args):
     if '--rm' in flags and '--unused' in flags:
         return remove_unused(auth, pid)
     if '--rm' in flags:
+        if pid not in auth['people'] and canonical(auth, pid) != pid:
+            die(f"'{pid}' was renamed to {canonical(auth, pid)}")
+        # Own connector accounts (a guest's, deleted with the person) exist only on a switched Mac, in the core: the line
+        # below names them, but this file holds none, so it closes nothing here.
         # their bots go with them: a bot is never more than its owner's, so without one it has no access anyway
         gone = [pid]
         for x in gone:
@@ -3173,7 +3177,7 @@ def cmd_person(args):
             guest_tmp_remove(x)
         kept = sorted({label for label, _ in person_folders(pid)})
         print(f'{pid} removed, with their memberships and grants' + (f' and bots ({", ".join(gone[1:])})' if gone[1:] else '')
-              + ' (profiles they own are kept); the id is retired, a new person gets another'
+              + ' (accounts they connected themselves are deleted, other profiles they own are kept); the id is retired, a new person gets another'
               + (f'; their memory and files in {", ".join(kept)} are kept (delete them by hand)' if kept else ''))
         return
     if pid not in auth['people'] and canonical(auth, pid) != pid:

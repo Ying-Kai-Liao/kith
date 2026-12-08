@@ -372,6 +372,16 @@ async fn a_replaced_sign_in_is_not_finished() {
 fn with_account(core: &FakeCore, store: &Store) -> (String, String) {
     let (profile, inc) = (format!("{CONNECTOR}/g-1"), "0123456789abcdef".to_owned());
     guest::write_slot(store, &profile, &inc, &slot()).unwrap();
+    // joined, so the sweep's look for a guest with no membership leaves them be
+    store
+        .add_membership(&crate::store::Membership {
+            membership_id: "m-ben".into(),
+            user_id: "u-ben".into(),
+            person_id: "ben-now".into(),
+            invite_id: "i-ben".into(),
+            created_at: 1,
+        })
+        .unwrap();
     let mut v = core.view.lock().unwrap();
     v["profiles"][profile.as_str()] = json!({"person": "ben-now", "by_person": true});
     v["profile_incs"][profile.as_str()] = json!(inc);
@@ -938,4 +948,50 @@ async fn a_change_that_fails_after_the_new_key_was_saved_still_keeps_the_old_key
     assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
     let keys = fake.keys_of("DELETE", "/connected_accounts/ca_ben");
     assert!(!keys.is_empty() && keys.iter().all(|k| k == KEY), "paid with the old key: {keys:?}");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_finishes_between_the_hosts_forget_and_the_cores_removal_lands_nowhere() {
+    // `forget_whole` deletes the host's rows first and removes the person from the core last; a failed core removal
+    // leaves the person live in the core. The finish re-reads its pending row under the lock the forget holds, finds it
+    // gone and writes nothing, so no account is made in that window; the owed delete is paid by the sweep.
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    store.forget_person_rows("ben").unwrap();
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert_eq!(core.methods(), Vec::<String>::new(), "nothing is made for a person who is being forgotten");
+    assert!(guest::read_slot(&store, &p.profile, &p.inc).unwrap().is_none());
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_end_turns_the_switches_off_closes_every_account_under_any_id_and_the_sweep_deletes_the_tokens() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    with_account(&core, &store);
+    // named by an id they went by: the core's person is `ben-now`
+    own_accounts::end_marks(&core, "ben").await.unwrap();
+    assert_eq!(core.methods(), ["people.ownAccounts", "people.ownAccountDisconnect"]);
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 0, "the marks come first; the sweep deletes");
+    // the marks are the core's: the sweep deletes the account whether or not anyone calls again
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert_eq!(core.methods().last().map(String::as_str), Some("people.secretDrop"));
+    // a repeat finds nothing to do
+    let before = core.methods().len();
+    own_accounts::end_marks(&core, "ben").await.unwrap();
+    assert_eq!(core.methods().len(), before + 1, "only the switch write (already off in a real core: a no-op)");
+}
+
+#[tokio::test]
+async fn an_end_that_cannot_reach_the_core_is_an_error_so_a_forget_changes_nothing() {
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    with_account(&core, &store);
+    *core.down.lock().unwrap() = true;
+    assert!(own_accounts::end_marks(&core, "ben-now").await.is_err());
+    assert!(guest::read_slot(&store, &format!("{CONNECTOR}/g-1"), "0123456789abcdef").unwrap().is_some());
 }

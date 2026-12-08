@@ -200,6 +200,16 @@ pub async fn end_access(hub: &Hub, bin: Option<&Path>, person: &str) -> Result<(
         // still running or owed (R5).
         hub.store.forget_suspended(person)?;
         crate::cards::withdraw_person(hub, person, None);
+        // Their own connector accounts end with their last membership (the sweep also ends them, level-triggered).
+        if let Err(e) =
+            crate::market::own_accounts::end_person(&hub.store, &crate::market::own_accounts::RealCore, person).await
+        {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                person,
+                "couldn't end a gone person's own accounts yet; the sweep will"
+            );
+        }
         crate::api::people::sweep_asks(hub, &[person.to_owned()]).await;
         crate::api::botguests::sweep_claims(hub, vec![person.to_owned()], false).await;
         // Their bot guests lose their owner with the last membership.
