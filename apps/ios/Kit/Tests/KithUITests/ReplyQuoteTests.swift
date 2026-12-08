@@ -48,7 +48,7 @@ private func message(_ id: String, _ kind: String = "agent", seq: Int64, text: S
 
 @Test func theGistFoldCountsTheBodyNotTheQuote() {
     let body = "Thanks. One more thing."
-    let text = ReplyQuote.compose(quote: "line one\nline two\nline three\nline four\nline five", text: body)
+    let text = "> line one\n> line two\n> line three\n> line four\n> line five\n\n" + body
     #expect(OwnGist.folded(text) != nil)
     #expect(OwnGist.folded(ReplyQuote.split(text).body) == nil)
     let long = "First sentence of it.\nsecond\nthird\nfourth\nfifth"
