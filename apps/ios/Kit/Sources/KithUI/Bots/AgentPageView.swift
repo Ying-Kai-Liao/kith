@@ -378,7 +378,9 @@ struct AgentPageView: View {
         #endif
         do {
             let host = try await model.ready()
-            topics = try await host.agentTopics(agent) { chat in chat == botId || model.bots[chat]?.hqAgent == agent }
+            // Built here, not in the call: the ownership check reads the main-actor bot list.
+            let answer = try await host.workItems(project: nil, agent: agent)
+            topics = AgentTopics(answer) { chat in chat == botId || model.bots[chat]?.hqAgent == agent }
             topicsFailed = false
         } catch {
             if topics == nil { topicsFailed = true }

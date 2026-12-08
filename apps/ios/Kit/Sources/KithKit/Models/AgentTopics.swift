@@ -35,7 +35,7 @@ public struct AgentTopics: Sendable, Hashable {
 
 extension WorkHost {
     /// The agent's topics, or the error (an older host answers "unknown method": `KithScheduleListing.isUnknownMethod`).
-    public func agentTopics(_ agent: String, ownsChat: (String) -> Bool = { _ in true }) async throws -> AgentTopics {
-        AgentTopics(try await workItems(project: nil, agent: agent), ownsChat: ownsChat)
+    public func agentTopics(_ agent: String) async throws -> AgentTopics {
+        AgentTopics(try await workItems(project: nil, agent: agent))
     }
 }
