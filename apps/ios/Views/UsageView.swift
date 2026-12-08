@@ -99,11 +99,11 @@ struct UsageView: View {
         }
     }
 
-    /// The board's window names: "this week", "this session".
+    /// Short window names: "Claude · school · this session" truncated beside 91%.
     private func windowName(_ label: String) -> String {
         switch label {
-        case "Weekly": "this week"
-        case "5-hour": "this session"
+        case "Weekly": "week"
+        case "5-hour": "session"
         default: label
         }
     }
