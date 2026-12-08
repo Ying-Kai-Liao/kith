@@ -45,7 +45,7 @@ struct ChatPageCardBody: View {
     }
 }
 
-/// An .html file an agent shared in the chat: a page card that opens the live reader. The host shoots pictures only for
+/// An .html or .md file an agent shared in the chat: a page card that opens the live reader. The host shoots pictures only for
 /// Feed page posts, so a chat file has none and shows the flat row.
 struct ChatPageCard: View {
     let entry: Entry

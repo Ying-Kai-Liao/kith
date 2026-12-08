@@ -1,7 +1,7 @@
 import UIKit
 import WebKit
 
-/// Draws ```mermaid diagrams as pictures with the bundled mermaid.js, in one shared offscreen web view: a long chat
+/// Draws ```mermaid diagrams as pictures with the bundled mermaid.js (themed by the page host's page-host.js), in one shared offscreen web view: a long chat
 /// with many diagrams holds pictures, not a web view per message. Diagrams draw one at a time and are cached by
 /// source and light/dark.
 ///
@@ -145,6 +145,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         if let webView { return webView }
         guard let url = Bundle.module.url(forResource: "mermaid.min", withExtension: "js"),
               let mermaid = try? String(contentsOf: url, encoding: .utf8),
+              let pageHost = PageHostFiles.data(named: "page-host.js").flatMap({ String(data: $0, encoding: .utf8) }),
               let rules = await Self.bounded(rulesTimeout, fallback: nil, {
                   try? await WKContentRuleListStore.default().compileContentRuleList(
                       forIdentifier: "kith-mermaid-block-all", encodedContentRuleList: Self.blockEverything)
@@ -157,7 +158,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         config.dataDetectorTypes = []
         config.userContentController.add(rules)
         config.userContentController.addUserScript(
-            WKUserScript(source: mermaid + "\n" + Self.driver, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            WKUserScript(source: [mermaid, pageHost, Self.driver].joined(separator: ";\n"), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -261,10 +262,12 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         const d = document.getElementById('d')
         for (const e of [...document.body.children]) if (e !== d) e.remove()
         d.replaceChildren()
+        // The same Kith theme as the page host (page-host.js, injected before this), so a diagram looks the same in
+        // the chat and on a page; the safety keys are set after it.
+        const theme = kithPageHost.config(dark)
         mermaid.initialize({
-          startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
-          theme: dark ? 'dark' : 'default', fontFamily: '-apple-system, system-ui, sans-serif',
-          suppressErrorRendering: true, secure,
+          ...theme, startOnLoad: false, securityLevel: 'strict', htmlLabels: false,
+          flowchart: { ...theme.flowchart, htmlLabels: false }, suppressErrorRendering: true, secure,
         })
         const { svg } = await mermaid.render('kith-mermaid-' + ++n, source)
         d.innerHTML = svg
