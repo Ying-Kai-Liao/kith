@@ -47,7 +47,7 @@ export interface KithSchedule {
   lastStatus: string | null
   nextRun: number | null
   /** Set when the job is a follow-up; such a job is listed under Follow-ups, not with the routines. */
-  followUp: KithFollowUp | null
+  followUp?: KithFollowUp | null
 }
 export interface KithCost {
   today: number
@@ -126,7 +126,7 @@ export function parseFollowUp(raw: unknown): KithFollowUp | null {
   const reply = isObject(raw.reply) && str(raw.reply.chat) && str(raw.reply.entry) ? { chat: str(raw.reply.chat)!, entry: str(raw.reply.entry)! } : null
   const kind = isObject(raw.notify) ? str(raw.notify.kind) : null
   const notify = isObject(raw.notify) && (kind === 'sent' || kind === 'silent' || kind === 'held')
-    ? { kind, until: toMillis(raw.notify.until), countToday: num(raw.notify.countToday) }
+    ? { kind: kind as 'sent' | 'silent' | 'held', until: toMillis(raw.notify.until), countToday: num(raw.notify.countToday) }
     : null
   const state = str(raw.state)
   return {

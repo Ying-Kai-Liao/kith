@@ -47,3 +47,43 @@ private let coming = #"{"id":"f1","jobId":"fu-1","state":"coming","setBy":"agent
     #expect(KithFollowUps.plain(jobs).map(\.id) == ["morning"])
     #expect(KithFollowUps.group(jobs: [plain], ended: []).isEmpty)
 }
+
+private let utc: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "UTC")!
+    return c
+}()
+
+private func date(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
+    utc.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+}
+
+private func followUp(_ json: String) throws -> KithFollowUp {
+    try decode(KithFollowUp.self, #"{"id":"f","reason":"check the backup","at":1000"# + json + "}")
+}
+
+@Test func theTileSaysTheDayOverTheTime() throws {
+    let now = date(8, 9, 0)
+    func tile(_ at: Date) -> (day: String, time: String) { KithFollowUp(id: "a", reason: "r", at: at).tile(now: now, calendar: utc) }
+    #expect(tile(date(8, 15, 0)) == ("TODAY", "15:00"))
+    #expect(tile(date(9, 3, 45)) == ("WED", "3:45"))
+    #expect(tile(date(20, 8, 0)) == ("20 DEC", "8:00"))
+}
+
+@Test func eachStateSaysItsLine() throws {
+    let asked = try followUp(#","ownerRequested":true,"quote":"Remind me the night before""#)
+    #expect(asked.stateLine(calendar: utc) == "You: “Remind me the night before”")
+    #expect(try followUp(#","quote":"I’ll look again at 3 pm.""#).stateLine(calendar: utc) == "“I’ll look again at 3 pm.”")
+    let held = KithFollowUp(id: "h", reason: "r", at: date(8, 22, 30), notify: .init(kind: .held, until: date(9, 7, 0)))
+    #expect(held.isHeld && held.stateLine(calendar: utc) == "Quiet hours · set for 7:00" && held.tile(now: date(8, 9, 0), calendar: utc).time == "7:00")
+    let fired = KithFollowUp(id: "x", state: .fired, reason: "r", at: date(8, 9, 0), endedAt: date(8, 9, 2), endedWhy: "all green")
+    #expect(fired.stateLine(calendar: utc) == "Posted 9:02 · all green")
+    let silent = KithFollowUp(id: "s", state: .fired, reason: "r", at: date(8, 9, 0), endedAt: date(8, 9, 2), notify: .init(kind: .silent, countToday: 4))
+    #expect(silent.stateLine(calendar: utc) == "Posted without sound · 4 today already")
+    let expired = KithFollowUp(id: "e", state: .expired, reason: "r", at: date(8, 9, 0), endedWhy: "Sarah replied 10:41")
+    #expect(expired.stateLine(calendar: utc) == "Not needed · Sarah replied 10:41")
+    let byYou = KithFollowUp(id: "c", state: .cancelled, reason: "r", at: date(8, 9, 0), endedAt: date(8, 10, 12), endedWhy: "cancelled by Kai", agent: "personal")
+    #expect(byYou.stateLine(calendar: utc) == "Cancelled by you 10:12")
+    let byAgent = KithFollowUp(id: "d", state: .cancelled, reason: "r", at: date(8, 9, 0), endedWhy: "cancelled by personal: trip moved", agent: "personal")
+    #expect(byAgent.stateLine(calendar: utc) == "Cancelled by personal · trip moved")
+}

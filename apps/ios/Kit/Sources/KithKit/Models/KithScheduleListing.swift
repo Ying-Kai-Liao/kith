@@ -62,7 +62,8 @@ public struct KithScheduleGroup: Identifiable, Hashable, Sendable {
     public static func group(_ listing: KithScheduleListing, names: [String: String]) -> [KithScheduleGroup] {
         var byBot: [String: [KithSchedule]] = [:]
         var agents: [String: String] = [:]
-        for job in listing.schedules {
+        // A follow-up lives under Follow-ups, not again in its agent's routines.
+        for job in listing.schedules where job.followUp == nil {
             guard let bot = job.botId else { continue }
             byBot[bot, default: []].append(job)
             if let agent = job.agent { agents[bot] = agent }
