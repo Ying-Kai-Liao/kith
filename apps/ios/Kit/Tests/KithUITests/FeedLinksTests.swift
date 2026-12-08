@@ -49,7 +49,7 @@ struct FeedLinksTests {
         #expect(FeedLinkRoute.decide(other, isKith: false, appClaims: false) == .inApp)
     }
 
-    @Test func replyQuotesTheTitleFirstLine() {
+    @MainActor @Test func replyQuotesTheTitleFirstLine() {
         #expect(FeedReplyBar.quote("Build is green\nmore") == "Build is green")
         #expect(FeedReplyBar.quote("  \n ") == nil)
     }
