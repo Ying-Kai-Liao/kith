@@ -21,6 +21,10 @@ extraResources:
     to: account-config.json
   - from: resources/tray
     to: tray
+  # The page host's shared files (bundled mermaid, marked, highlight.js, page-host.css/js), served as kith-page://host/*.
+  - from: ../shared/page-host
+    to: page-host
+    filter: [vendor/*.js, page-host.css, page-host.js]
 protocols:
   - name: Kith
     schemes: [kith, com.yingkailiao.kith]

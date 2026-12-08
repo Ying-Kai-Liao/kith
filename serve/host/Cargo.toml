@@ -146,6 +146,13 @@ lto = false
 codegen-units = 16
 incremental = true
 
+# CI's unsigned desktop build (KITH_HOST_PROFILE=ci-app): proves the host compiles, links and bundles on macOS, nothing runs
+# it. dev-app still took 15 min for the host crate on a 3-core runner, mostly optimizing; release.yml builds the optimized one.
+[profile.ci-app]
+inherits = "dev-app"
+opt-level = 0
+incremental = false
+
 
 [dev-dependencies]
 kith-core = { path = "../../core/runtime", features = ["test-support"] }

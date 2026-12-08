@@ -91,6 +91,19 @@ fn cut_off(view: &Value, person: &str) -> bool {
     }
 }
 
+/// The person's id now, for an id that may be an old one (`kith-auth canonical`).
+fn canonical(view: &Value, pid: &str) -> String {
+    if !view["people"][pid].is_null() {
+        return pid.to_owned();
+    }
+    view["people"]
+        .as_object()
+        .and_then(|o| {
+            o.iter().find(|(_, v)| v["was"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str() == Some(pid))))
+        })
+        .map_or_else(|| pid.to_owned(), |(p, _)| p.clone())
+}
+
 /// The decision over the tables. Pure: `Err` is the sentence the caller reads.
 pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
     if who.agent.is_empty() {
@@ -137,6 +150,25 @@ pub fn decide(view: &Value, id: &str, who: &Who) -> Result<Held, String> {
             format!("{who_for} now uses another account of {id}; start the agent again to pick it up")
         });
     };
+    // Whose the account is (guest-own-connectors I2/G1): a guest run holds only its own person's account, and an owner run
+    // never holds one that is a guest's. A profile with no person, or "*", is the owner's or shared on purpose.
+    let belongs = view["profiles"][profile.as_str()]["person"].as_str().unwrap_or_default();
+    if owner_run {
+        if !belongs.is_empty()
+            && belongs != "*"
+            && view["people"][canonical(view, belongs).as_str()]["owner"].as_bool() != Some(true)
+        {
+            return Err(format!(
+                "the account {profile} is {belongs}'s, not the owner's, so {} can't use it for them",
+                who.agent
+            ));
+        }
+    } else if matches!(profile.strip_prefix(&format!("{id}/")), Some("host" | "default")) {
+        // the connector's own slot falls back to the connector row's own tokens, which are the owner's sign-in
+        return Err(format!("the account {profile} is the owner's own sign-in, so {who_for} can't use {id} with it"));
+    } else if belongs.is_empty() || canonical(view, belongs) != canonical(view, &who.person) {
+        return Err(format!("the account {profile} is not {}'s own, so {who_for} can't use {id} with it", who.person));
+    }
     if view["closing_profiles"].get(profile.as_str()).is_some() {
         return Err(format!("the account {profile} is being deleted"));
     }
@@ -206,6 +238,7 @@ mod tests {
                 "scout@samsbot": {"linear": "linear/host"},
                 "other": {},
             },
+            "profiles": {"linear/work": {}, "linear/sam": {"person": "sam"}, "linear/kai": {"person": "kai"}},
             "profile_incs": {"linear/work": "ab12", "linear/sam": "0"},
             "closing_profiles": {},
             "closing_services": {},
@@ -242,6 +275,78 @@ mod tests {
         v["grants"]["scout@sam"] = json!({});
         let e = decide(&v, "linear", &who("scout", "sam", "")).unwrap_err();
         assert!(e.contains("no longer has linear"), "{e}");
+    }
+
+    #[test]
+    fn a_guest_holds_only_an_account_that_is_their_own() {
+        let held = |v: &Value| decide(v, "linear", &who("scout", "sam", ""));
+        // their own row and profile: through; the person's old id counts
+        assert!(held(&view()).is_ok());
+        let mut v = view();
+        v["people"]["sam"] = json!({"was": ["sammy"]});
+        v["profiles"]["linear/sam"]["person"] = json!("sammy");
+        assert!(held(&v).is_ok());
+        // a row naming the owner's, a shared, an unowned or another guest's profile: refused
+        for (profile, belongs) in [
+            ("linear/kai", json!("kai")),
+            ("linear/work", json!("*")),
+            ("linear/work", Value::Null),
+            ("linear/sam", json!("pat")),
+        ] {
+            let mut v = view();
+            v["grants"]["scout@sam"] = json!({"linear": profile});
+            v["profiles"][profile]["person"] = belongs;
+            let e = held(&v).unwrap_err();
+            assert!(e.contains("not sam's own"), "{profile}: {e}");
+        }
+        // with no profile entry at all
+        let mut v = view();
+        v["profiles"] = json!({});
+        assert!(held(&v).is_err());
+    }
+
+    #[test]
+    fn a_guest_never_holds_the_connectors_own_host_or_default_slot() {
+        for slot in ["linear/host", "linear/default"] {
+            let mut v = view();
+            v["grants"]["scout@sam"] = json!({"linear": slot});
+            // even when the slot is stamped with the guest's own person
+            v["profiles"][slot] = json!({"person": "sam"});
+            let e = decide(&v, "linear", &who("scout", "sam", "")).unwrap_err();
+            assert!(e.contains("owner's own sign-in"), "{slot}: {e}");
+        }
+    }
+
+    #[test]
+    fn bots_and_rooms_never_hold_the_owners_or_a_guests_account() {
+        let mut v = view();
+        v["people"]["kbot"] = json!({"bot_of": "kai"});
+        v["people"]["sbot"] = json!({"bot_of": "sam"});
+        // no row of their own: nothing, though the agent's row and their guest's row hold accounts
+        for run in ["kbot", "sbot", "room-7"] {
+            assert!(decide(&v, "linear", &who("scout", run, "")).is_err(), "{run}");
+        }
+        // a row of their own naming the owner's or their guest's profile: refused
+        for run in ["kbot", "sbot"] {
+            for profile in ["linear/work", "linear/kai", "linear/sam"] {
+                v["grants"][format!("scout@{run}")] = json!({"linear": profile});
+                let e = decide(&v, "linear", &who("scout", run, "")).unwrap_err();
+                assert!(e.contains("not "), "{run} {profile}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_owner_run_never_holds_a_guests_account_but_may_hold_its_own_or_a_shared_one() {
+        let mut v = view();
+        v["grants"]["scout"]["linear"] = json!("linear/sam");
+        let e = decide(&v, "linear", &who("scout", "", "")).unwrap_err();
+        assert!(e.contains("not the owner's"), "{e}");
+        assert!(decide(&v, "linear", &who("scout", "kai", "")).is_err());
+        for belongs in [json!("kai"), json!("*"), Value::Null] {
+            v["profiles"]["linear/sam"]["person"] = belongs;
+            assert!(decide(&v, "linear", &who("scout", "", "")).is_ok());
+        }
     }
 
     #[test]

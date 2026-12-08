@@ -96,9 +96,41 @@ export function keyRows(keys: KeyRow[], connectors: ConnectorInfo[], available: 
 /** How many connector keys are 1Password references. */
 export const fromOnePassword = (connectors: ConnectorInfo[]) => connectors.reduce((n, c) => n + keyList(c).filter((k) => k.op).length, 0)
 
-/** The Password managers row's text; empty while unread. */
+/** The connector keys that come from 1Password, one per key, for the 1Password pane. */
+export const onePasswordKeys = (connectors: ConnectorInfo[]) =>
+  connectors.flatMap((c) => keyList(c).filter((k) => k.op).map((k) => ({ id: `connector:${c.id}`, connector: c.name, key: k.name })))
+    .sort((a, b) => a.connector.localeCompare(b.connector) || a.key.localeCompare(b.key))
+
+/** The 1Password row's text; empty while unread. */
 export function onePasswordLine(connected: boolean | null, fromIt: number): string {
   if (connected === null) return ''
   if (!connected) return 'Not connected'
-  return `1Password · Connected · ${fromIt} ${fromIt === 1 ? 'key comes' : 'keys come'} from it`
+  if (fromIt === 0) return 'Connected'
+  return `Connected · ${fromIt} ${fromIt === 1 ? 'key comes' : 'keys come'} from it`
+}
+
+/** One key Kith keeps on this Mac: a name only, and the row of Services it selects. */
+export interface KeychainKey {
+  id: string
+  title: string
+  subtitle: string
+  signedOut: boolean
+}
+
+/**
+ * The keys kept in the Keychain: every kith-auth key (one per account) and every connector key that is set and not a
+ * 1Password reference. Composio's key lives in the host's own vault, outside both lists, so it is not counted.
+ */
+export function keychainKeys(keys: KeyRow[], connectors: ConnectorInfo[]): KeychainKey[] {
+  const own = keys.map((k): KeychainKey => ({ id: `service:${k.service}`, title: serviceName(k.service), subtitle: k.account, signedOut: false }))
+  const apps = connectors.filter((c) => c.kind !== 'composio').flatMap((c) =>
+    keyList(c).filter((k) => k.set && !k.op).map((k): KeychainKey => ({ id: `connector:${c.id}`, title: c.name, subtitle: k.name, signedOut: isSignedOut(c) })))
+  return [...own, ...apps].sort((a, b) => Number(b.signedOut) - Number(a.signedOut) || a.title.localeCompare(b.title) || a.subtitle.localeCompare(b.subtitle))
+}
+
+/** The Keychain row's text; `count` is null when the keys could not be read, so it never claims "No keys yet". */
+export function keychainLine(count: number | null): string {
+  if (count === null) return 'On this Mac'
+  if (count === 0) return 'On this Mac · No keys yet'
+  return `On this Mac · ${count} ${count === 1 ? 'key' : 'keys'}`
 }

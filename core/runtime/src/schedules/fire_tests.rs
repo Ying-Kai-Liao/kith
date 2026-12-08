@@ -914,6 +914,95 @@ fn catch_up_fires_only_the_latest_due_slot_inside_the_window() {
     assert!(r.outcomes("edge")[0].starts_with("skipped:missed (1 slot(s)"));
 }
 
+/// The agents folder as a volume that is not mounted yet: gone while the guard lives, back when it is dropped.
+struct Unmounted(std::path::PathBuf);
+
+impl Unmounted {
+    fn new(p: &Paths) -> Self {
+        let away = p.agents.with_extension("away");
+        std::fs::rename(&p.agents, away).unwrap();
+        Self(p.agents.clone())
+    }
+    fn mount(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Unmounted {
+    fn drop(&mut self) {
+        std::fs::rename(self.0.with_extension("away"), &self.0).unwrap();
+    }
+}
+
+#[test]
+fn an_unmounted_agents_folder_holds_the_watermark_and_the_slot_fires_once_it_is_mounted() {
+    let mut r = Rig::new();
+    r.jobs("mel", &json!([daily("daily", "30 8 * * *")]));
+    r.set_wm(at(2026, 11, 3, 8, 0));
+    let away = Unmounted::new(&r.p);
+    // Several ticks over the slot, as when launchd's daemon ran before the disk was there.
+    for (h, m) in [(8, 31), (8, 40), (9, 10)] {
+        let rep = r.tick(at(2026, 11, 3, h, m));
+        assert_eq!(rep["mounted"], false, "{rep}");
+        assert!(fired(&rep).is_empty(), "{rep}");
+        assert!(rep["problems"].to_string().contains("not mounted"), "{rep}");
+        assert_eq!(
+            r.wm(),
+            Some(at(2026, 11, 3, 8, 0)),
+            "{h}:{m}: the watermark is held"
+        );
+    }
+    assert_eq!(r.n("SELECT count(*) FROM sched_fires"), 0);
+    away.mount();
+    let rep = r.tick(at(2026, 11, 3, 9, 11));
+    assert_eq!(rep["mounted"], true, "{rep}");
+    assert_eq!(
+        fired(&rep),
+        ["daily"],
+        "the missed slot is caught up: {rep}"
+    );
+    assert_eq!(r.rows("daily").len(), 1);
+    assert!(r.rows("daily")[0].0.starts_with("2026-11-03T08:30"));
+    assert_eq!(r.wm(), Some(at(2026, 11, 3, 9, 11)));
+    // The slot that was fired is not fired again by the next tick.
+    r.finish_all();
+    assert!(fired(&r.tick(at(2026, 11, 3, 9, 12))).is_empty());
+    assert_eq!(r.n("SELECT count(*) FROM turns"), 1);
+}
+
+#[test]
+fn an_unmounted_folder_is_held_for_the_owner_only_where_a_job_has_fired_before() {
+    let mut r = Rig::new();
+    r.jobs("mel", &json!([daily("daily", "30 8 * * *")]));
+    r.set_wm(at(2026, 11, 3, 8, 29));
+    // A Mac that never fired anything has no slots to lose: the answer says so.
+    let away = Unmounted::new(&r.p);
+    let rep = r.tick(at(2026, 11, 3, 8, 31));
+    assert_eq!(
+        (rep["mounted"].clone(), rep["held"].clone()),
+        (json!(false), json!(false)),
+        "{rep}"
+    );
+    away.mount();
+    assert_eq!(fired(&r.tick(at(2026, 11, 3, 8, 32))), ["daily"]);
+    // Once a job has fired, the same absence is reported as held.
+    let away = Unmounted::new(&r.p);
+    let rep = r.tick(at(2026, 11, 4, 8, 31));
+    assert_eq!(
+        (rep["mounted"].clone(), rep["held"].clone()),
+        (json!(false), json!(true)),
+        "{rep}"
+    );
+    assert_eq!(r.wm(), Some(at(2026, 11, 3, 8, 32)));
+    away.mount();
+    let rep = r.tick(at(2026, 11, 4, 8, 32));
+    assert_eq!(
+        (rep["mounted"].clone(), rep["held"].clone()),
+        (json!(true), json!(false)),
+        "{rep}"
+    );
+}
+
 #[test]
 fn the_first_tick_with_no_watermark_covers_the_last_minute_only() {
     let mut r = Rig::new();

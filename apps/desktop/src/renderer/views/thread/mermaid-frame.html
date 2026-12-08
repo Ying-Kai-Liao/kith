@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- The page mermaid draws in (mermaid.ts). Sandboxed without an origin, so Chromium runs it in a process of its own;
+     nothing loads here, and the only scripts are this one and the mermaid the app hands over. -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<body style="margin:0"><script>
+// It runs the mermaid it is sent, and the web build ships this file too: with an origin to abuse, it does nothing.
+const sandboxed = self.origin === 'null'
+addEventListener('message', async ({ source, data }) => {
+  if (!sandboxed || source !== parent) return
+  if (data.load) {
+    const script = document.createElement('script')
+    script.textContent = data.load
+    document.head.append(script)
+    parent.postMessage({ loaded: !!globalThis.mermaid }, '*')
+    return
+  }
+  let svg
+  try {
+    mermaid.initialize(data.config)
+    svg = (await mermaid.render(data.id, data.source)).svg
+  } catch {}
+  // What mermaid measures in and, on an error, may leave behind.
+  document.body.replaceChildren()
+  parent.postMessage({ svg }, '*')
+})
+if (sandboxed) parent.postMessage({ open: true }, '*')
+</script></body>

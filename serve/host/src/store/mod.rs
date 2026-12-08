@@ -16,6 +16,7 @@ mod contacts;
 mod conversations;
 mod devices;
 mod entries;
+mod followups;
 mod member_topics;
 mod memory;
 mod model;
@@ -54,6 +55,7 @@ pub use contacts::PcContact;
 pub use conversations::RoomQueue;
 pub use conversations::{Charge, ConvState, Conversation, EndedWhy};
 pub use devices::{Device, DeviceSource, PushTicket, Scope};
+pub use followups::FollowUp;
 #[cfg(test)]
 pub use model::{AgentName, Permission};
 pub use model::{BotConfig, BotKind, BotRow, Entry, EntryKind, Lane, ReadScope, is_person_message, lane_key};

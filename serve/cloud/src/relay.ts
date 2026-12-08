@@ -414,7 +414,8 @@ export class ComputerRelay extends DurableObject<Env> {
         if (!this.acl()) return send(ws, JSON.stringify({ t: "error", code: "badAcl", ver: 0 }));
         ws.serializeAttachment({ ...a, ready: true });
         this.setMeta("lastSeenAt", String(now));
-        await this.recordPresence(true, now);
+        // Announce before the D1 write: the await opens the input gate, and a device connecting meanwhile is
+        // already told "online" on arrival, so announcing after it sent that device presence twice.
         const presence = JSON.stringify(this.presence());
         for (const [dws, d] of this.devices()) {
           send(dws, presence);
@@ -422,6 +423,7 @@ export class ComputerRelay extends DurableObject<Env> {
         }
         this.deliverNext(ws, now);
         this.deliverHook(ws, now);
+        await this.recordPresence(true, now);
         return;
       }
       case "data": {

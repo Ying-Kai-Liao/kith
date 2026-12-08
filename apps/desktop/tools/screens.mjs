@@ -31,6 +31,9 @@ const pages = [
   { name: 'components', path: '/components.html', widths: { wide: 1280, narrow: 260 } },
   // Add people, Share with <name>, the agent's Share with faces, the cards in a person chat and the person view.
   { name: 'people', path: '/people.html', widths: { wide: 1400 } },
+  { name: 'keys', path: '/keys.html', widths: { wide: 1280 } },
+  // The agent Details panel (inspector width) on a plain agent, the Details tab.
+  { name: 'details', path: '/details.html', widths: { wide: 340 } },
 ]
 
 try {
@@ -41,8 +44,13 @@ try {
       for (const [label, width] of Object.entries(p.widths)) {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme })
         const page = await ctx.newPage()
+        const errors = []
+        page.on('pageerror', (e) => errors.push(e.message))
+        page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
         await page.goto(`${base}${p.path}${label === 'narrow' ? '?narrow' : ''}`, { waitUntil: 'networkidle' })
         await page.evaluate(() => document.fonts.ready)
+        // A page that threw paints nothing yet still screenshots; fail it rather than ship a blank shot.
+        if (!(await page.evaluate(() => document.body.innerText.trim()))) throw new Error(`${p.name} (${scheme}) painted no text: ${errors.join(' | ')}`)
         // The gallery scrolls inside #root, so grow the viewport to the content to capture all of it.
         const height = await page.evaluate(() => document.getElementById('root')?.firstElementChild?.scrollHeight ?? 900)
         await page.setViewportSize({ width, height: Math.min(Math.max(height, 900), 16000) })

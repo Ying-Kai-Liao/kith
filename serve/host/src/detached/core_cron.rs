@@ -80,7 +80,7 @@ impl Ops for Live {
                     cmd: built.cmd,
                     stdin: Some(built.spec),
                     err_file: Some(built.log),
-                    bind: sched_launch::note_pid(),
+                    bind: sched_launch::note_pid(built.fired),
                 });
             }
             Ok(Launch { cmd: command(&kernel, agent, job, turn, claim), stdin: Some(spec), err_file: None, bind: None })

@@ -25,9 +25,15 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let name = b["name"].as_str().unwrap_or("iPhone");
             hub.store.add_push_ticket(ticket, caller.device_key(), push_key, b["ctx"].as_str(), name)?;
             // The PushKit ticket comes with or after the alert one; empty or missing leaves the stored one alone.
-            if let Some(voip) = b["voipTicket"].as_str().filter(|v| !v.is_empty()) {
+            let voip = b["voipTicket"].as_str().filter(|v| !v.is_empty());
+            if let Some(voip) = voip {
                 hub.store.set_voip_ticket(caller.device_key(), voip)?;
             }
+            tracing::info!(
+                device = caller.device_key().chars().take(8).collect::<String>(),
+                voip = voip.is_some(),
+                "push ticket registered"
+            );
             json!({})
         }
         "unregisterDevice" => {

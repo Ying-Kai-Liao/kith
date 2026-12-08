@@ -1,0 +1,90 @@
+<title>Photo Sync: Plan Review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Made-up fixture in the shape of an agent's design page: a fragment (no doctype, html, head or viewport),
+   its own light + dark palette, mermaid blocks that expect the host to render them, no script. */
+:root {
+  --bg: #f6f6f3; --surface: #ffffff; --fg: #1d2024; --muted: #5c636b; --line: #dcdfe0;
+  --ok: #2f6f4a; --ok-soft: #e2efe6; --warn: #9a5a12; --warn-soft: #f6ead9; --bad: #a33a35; --bad-soft: #f5e1df;
+  --display: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #15181b; --surface: #1d2125; --fg: #e6e8e9; --muted: #9aa2a9; --line: #30363b;
+  --ok: #7cc49a; --ok-soft: #1f3428; --warn: #e0a85a; --warn-soft: #3a2c19; --bad: #e88a84; --bad-soft: #3d2221; } }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); margin: 0; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 36px 24px 64px; }
+h1 { font: 700 2rem/1.15 var(--display); margin: 0 0 8px; letter-spacing: -0.01em; }
+h2 { font: 700 1.25rem/1.3 var(--display); margin: 36px 0 10px; }
+.lede { color: var(--muted); margin: 0 0 20px; }
+.verdict { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.verdict b { color: var(--ok); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 12px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.pill { font: 500 12px var(--mono); padding: 1px 7px; border-radius: 10px; white-space: nowrap; }
+.pill.done { color: var(--ok); background: var(--ok-soft); }
+.pill.review { color: var(--warn); background: var(--warn-soft); }
+.pill.blocked { color: var(--bad); background: var(--bad-soft); }
+.pill.todo { color: var(--muted); border: 1px solid var(--line); }
+code { font: 0.88em var(--mono); }
+ul { padding-left: 1.2em; }
+@media (max-width: 640px) { h1 { font-size: 1.6rem; } .wrap { padding: 24px 16px 56px; } }
+</style>
+
+<div class="wrap">
+<h1>Photo Sync: plan review</h1>
+<p class="lede">The phone uploads changes once; the edge drops duplicates before they cost storage.</p>
+
+<div class="verdict"><b>Approve with changes.</b> The flow holds. Two parts need work first: the duplicate check and the retry on cellular.</div>
+
+<h2>The whole flow</h2>
+<pre class="mermaid">
+flowchart LR
+  subgraph Phone
+    A[Camera roll] --> B[Change watcher]
+    B --> C[(Upload queue)]
+  end
+  subgraph Edge
+    D[Upload API] --> E{Seen before?}
+    E -- no --> F[Chunk store]
+    E -- yes --> G[Link to existing]
+  end
+  subgraph Backend
+    H[Thumbnailer] --> I[(Library index)]
+    I --> J[Search]
+  end
+  C --> D
+  F --> H
+  G --> I
+</pre>
+
+<h2>Parts</h2>
+<table>
+<tr><th>Part</th><th>Owner</th><th>Status</th><th>Note</th></tr>
+<tr><td>Change watcher</td><td>app</td><td><span class="pill done">Done</span></td><td>Batches every 30 s.</td></tr>
+<tr><td>Duplicate check</td><td>edge</td><td><span class="pill review">In review</span></td><td>Hash before upload, not after.</td></tr>
+<tr><td>Chunk store</td><td>backend</td><td><span class="pill done">Done</span></td><td>4 MB chunks.</td></tr>
+<tr><td>Cellular retry</td><td>app</td><td><span class="pill blocked">Blocked</span></td><td>Waits on the data-saver setting.</td></tr>
+<tr><td>Search</td><td>backend</td><td><span class="pill todo">Not started</span></td><td>After the index lands.</td></tr>
+</table>
+
+<h2>On cellular</h2>
+<pre class="mermaid">
+flowchart TD
+  S[Upload starts] --> Q{On Wi-Fi?}
+  Q -- yes --> U[Send full size]
+  Q -- no --> W[Send thumbnail, hold the original]
+  W --> Q
+  U --> D[Done]
+</pre>
+
+<h2>Changes asked</h2>
+<ul>
+<li>Hash on the phone and send the hash first; the edge answers <code>seen</code> or <code>send</code>.</li>
+<li>Cap held originals at 2 GB, oldest first.</li>
+<li>Show "Waiting for Wi-Fi" on the photo, not a spinner.</li>
+</ul>
+</div>

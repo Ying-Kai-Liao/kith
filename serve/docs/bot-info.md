@@ -100,7 +100,7 @@ Same answer and errors as `kithSetPermission`. The Schedule card's buttons for o
 `op` is `pause`, `resume`, `run` or `remove`, run as `kith schedule <pause|resume|run|rm> <agent> <id>` with
 `KITH_PERSON` set to the job's person (its `person` in `info.schedules`, read fresh; none is the owner), so kith-sched
 stays the only writer of jobs.json and its own rule for `run` holds. A job `info.schedules` doesn't list is a 400.
-The owner's only: no member contract lists it.
+The owner's only: no member contract lists it. `remove` of a follow-up (see below) also ends its host row, "cancelled by Kai".
 
 ## `kithSchedules {}` or `{ refresh: true }`
 
@@ -115,6 +115,53 @@ that is not a kith agent and one whose agent kith no longer lists add nothing.
 
 Sorted by agent, then job id. `errors` names a bot whose info failed or whose info has `errors.schedules` (`{}` when
 none); `fetchedAt` is the oldest read. Pause, resume, run and remove stay `kithSchedule`.
+
+### Follow-ups (`followUp`, `followUpsEnded`)
+
+A follow-up is a one-time job an owner's agent set for itself while it worked (the run socket's `followUp`, owner run tokens
+only; `serve/host/src/followups`). The host keeps a row for it (serve.db `follow_ups`) that alone says who set it and what it
+may do. Plain jobs are listed exactly as before: no `followUp` key.
+
+A job row of `kithInfo`'s `info.schedules` and of `kithSchedules` carries `followUp` while its host row is live and the job
+still has the trigger and task the row set (an agent that edits its jobs.json turns the job into a plain job, and the key goes):
+
+```json
+"followUp": { "id": "...", "jobId": "fu-...", "state": "coming", "setBy": "owner_app|terminal|routine|agent",
+  "reason": "check the backup", "at": 1764500000000, "source": { "chat": "<botId>", "thread": "<root entry>|null", "entry": "<entry>|null" } | null,
+  "ownerRequested": false, "urgent": false, "topic": null, "expiresAt": 1764507200000, "quote": "the owner's message, cut to 160 characters" | null }
+```
+
+`notify` is present once a Feed post of the follow-up's run went through the host's notification gate (`serve/host/src/buzz`):
+`{"kind": "sent"}` (it may push with sound), `{"kind": "held", "until": <ms>}` (quiet hours, 22:00 to 07:00 local; the push waits
+until `until`) or `{"kind": "silent", "countToday": N}` (over a cap: the post landed without sound, "Posted without sound · N
+today already"). Follow-ups the owner asked for, and ones a routine the owner made set, are always `sent`. The post lands
+either way; only its notification is gated. A call for a follow-up the agent set itself answers `callPerson` with status
+`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
+`agentCap`, `dueSoonMin`), defaults 22, 7, 9, 2, 4, 180.
+
+`setBy` is decided by the host (an owner's app message, an interactive terminal, a routine the owner made, or the agent's own
+doing); `ownerRequested` is true for the first three. No pronouns are used for people in any text the host writes.
+
+A follow-up that ended today stays listed until local midnight, in a list of its own because its job is gone: `kithInfo`'s
+`info.followUpsEnded` (that agent's) and `kithSchedules`'s `followUpsEnded` (every agent's, each with `agent` and `botId`).
+Each entry is the same object with `state` `fired` | `expired` | `cancelled`, `endedAt`, `endedWhy` (a plain sentence:
+"cancelled by Kai", "its job was edited", "missed: its time passed"...) and `reply` (`{chat, entry}` of the message a fired
+follow-up made, or null). Replaced and never-written ones are not listed. Cancel is `kithSchedule` with `op: "remove"` on `jobId`.
+
+**When it fires.** The core fires the job as any other, on its own conversation (the source session is never resumed). The host's
+launch first asks whether the follow-up is still needed (its time and grace, the source chat, the card it waited for, an edit
+of its job); if not, the claimed turn is cancelled with the reason and the row ends with it, no engine starts. Otherwise the
+prompt gets the row's context before the task. A run now of a follow-up job runs with the same context. The run's `kith-send`
+reply lands in the source thread of the owner's chat with the agent (`source.thread`; the main chat when there is none, or when
+the thread is not in that chat). That entry carries, at the top level of its data:
+
+```
+"followUp": { "id": "<follow-up id>", "job": "fu-...", "quote": "<the owner's message excerpt or null>" }
+```
+
+which apps draw as the follow-up line. The row's `reply` is set to that entry and the row ends `fired` (also when the run made no
+reply: `reply` stays null). The run's Feed post points at the reply entry (`source.entry`). The run outbox's `<run>.json` carries
+`thread` and `followUp` as the starter wrote them; the run cannot write that file.
 
 ## `kithScheduleSave { botId, id?, task, cron?, tz?, draft?, name?, timeout?, model?, effort?, harness? }`
 

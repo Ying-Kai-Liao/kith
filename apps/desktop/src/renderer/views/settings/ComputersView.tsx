@@ -21,6 +21,7 @@ import { useSSH } from './ssh-model'
 import { SSHRow } from './SSHRow'
 import { BackupChains } from './BackupChain'
 import { VoiceChatSettingsView } from './VoiceChatSettingsView'
+import { MachineNow, MachineStatus } from './MachineNow'
 import { PairingCode, type PairingSource } from '../PairingCode'
 
 /**
@@ -42,7 +43,7 @@ export function AccountDevices({ owner }: { owner: boolean }) {
   const rows = macRows(app, (id) => sshState.isSSH(id))
   const selection = computerSelection(app.computers.map((c) => c.id), hidden)
   const thisStore = app.managedStores.find((s) => !sshState.isSSH(s.computer.id)) ?? null
-  const deviceStore = device ? app.managedStores.find((s) => s.computer.id === device) ?? null : null
+  const deviceStore = device ? app.managedStores.find((s) => s.computer.id === device) ?? app.store(device) ?? null : null
   useModel(thisStore)
 
   return (
@@ -61,7 +62,7 @@ export function AccountDevices({ owner }: { owner: boolean }) {
                     shown={selection.shown.includes(row.id)}
                     onShow={() => setHidden(selection.toggling(row.id))}
                     openPanel={(kind, store) => setPanel({ kind, store })}
-                    onOpen={row.kind === 'relay' ? undefined : () => setDevice(row.id)}
+                    onOpen={row.kind === 'relay' && !(row.role === 'owner' && row.online) ? undefined : () => setDevice(row.id)}
                   />
                 ))}
           </CardSection>
@@ -90,6 +91,7 @@ export function AccountDevices({ owner }: { owner: boolean }) {
           <DeviceSheet
             store={deviceStore}
             ssh={sshState.isSSH(deviceStore.computer.id)}
+            owned={app.managedStores.includes(deviceStore)}
             onPair={() => setPairing(deviceStore)}
             openPanel={(kind) => {
               setDevice(null)
@@ -121,13 +123,14 @@ export function AccountDevices({ owner }: { owner: boolean }) {
 }
 
 /** This Mac or an SSH computer: its relay, pairing and devices card, then Voice chat and Backups. */
-function DeviceSheet({ store, ssh, onPair, openPanel }: { store: BotStore; ssh: boolean; onPair: () => void; openPanel: (kind: 'voice' | 'backups') => void }) {
+function DeviceSheet({ store, ssh, owned, onPair, openPanel }: { store: BotStore; ssh: boolean; owned: boolean; onPair: () => void; openPanel: (kind: 'voice' | 'backups') => void }) {
   return (
     <>
       <ModalHeader title={ssh ? `${store.hostName} · over SSH` : store.hostName} />
       <div className="settings-device-sheet">
-        <ManagedComputerCard store={store} onPair={onPair} />
-        <CardSection>
+        <MachineNow store={store} />
+        {owned ? <ManagedComputerCard store={store} onPair={onPair} /> : null}
+        {owned ? <CardSection>
           <button className="settings-row settings-nav-row" onClick={() => openPanel('voice')}>
             <Icon name="waveform" size={13} color="var(--secondary)" />
             <span className="settings-grow">Voice chat</span>
@@ -138,7 +141,7 @@ function DeviceSheet({ store, ssh, onPair, openPanel }: { store: BotStore; ssh: 
             <span className="settings-grow">Backups</span>
             <Icon name="chevron.right" size={11} color="var(--secondary)" />
           </button>
-        </CardSection>
+        </CardSection> : null}
       </div>
     </>
   )
@@ -197,7 +200,7 @@ function ComputerRow({ row, shown, onShow, openPanel, onOpen }: {
       <ComputerBadge computer={row.computer} size={28} />
       <VStack grow className="settings-stack">
         <Text tone="text" truncate>{row.name}{row.kind === 'this' ? ` · ${thisMac}` : ''}</Text>
-        <Text size="caption" tone="secondary" truncate>{sub}</Text>
+        <Text size="caption" tone="secondary" truncate>{sub}{store && row.online ? <MachineStatus store={store} /> : null}</Text>
       </VStack>
       {row.code ? <Text size="headline" mono aria-label={`Digits to check: ${row.code}`}>{spaced(row.code)}</Text> : null}
       {row.action === 'connect' ? <Button kind="secondary" onClick={() => void macs.connect(row.id)}>Ask for access</Button> : null}

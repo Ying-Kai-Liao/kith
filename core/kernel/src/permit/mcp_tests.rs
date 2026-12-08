@@ -110,13 +110,17 @@ fn the_tool_list_follows_the_environment() {
             "request_access",
             "report_bug",
             "request_secret",
-            "feed_post"
+            "feed_post",
+            "follow_up",
+            "follow_ups",
+            "follow_up_cancel"
         ]
     );
     // the Feed is the owner's: an owner token on a run that names a person is not offered it
     let mut person = Env::with(&[("KITH_ASK_TOKEN", "t"), ("KITH_ASK_SOCKET", "/s")]);
     person.set("KITH_PERSON", "sam");
     assert!(!names(&person).contains(&"feed_post".to_owned()));
+    assert!(!names(&person).contains(&"follow_up".to_owned()));
     // a room person's run (a turn of a group room with people) holds a guest token and is offered it; an invitee's is not
     let mut room = Env::with(&[("KITH_RUN_TOKEN", "t"), ("KITH_RUN_SOCKET", "/s")]);
     room.set("KITH_PERSON", "room-grp1-9");
@@ -124,6 +128,10 @@ fn the_tool_list_follows_the_environment() {
     let mut invitee = Env::with(&[("KITH_RUN_TOKEN", "t"), ("KITH_RUN_SOCKET", "/s")]);
     invitee.set("KITH_PERSON", "sam");
     assert!(!names(&invitee).contains(&"feed_post".to_owned()));
+    // follow-ups are the owner's alone: not a room person's, not an invitee's
+    for guest in [&room, &invitee] {
+        assert!(!names(guest).iter().any(|n| n.starts_with("follow_up")));
+    }
     // a token with no socket is no way to ask
     assert_eq!(names(&Env::with(&[("KITH_ASK_TOKEN", "t")])).len(), 3);
     assert_eq!(

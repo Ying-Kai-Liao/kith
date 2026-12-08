@@ -37,7 +37,7 @@ extension AccountStore {
         }
         if !asked, let video: Bot = decode([
             "id": id, "name": "Video", "kind": "agent", "hqAgent": id, "rev": 1, "status": "needsInput", "unread": 0, "members": [String](),
-            "pinned": false, "lastAt": now - 2 * minute, "avatarSource": "crew:image", "backend": "claude",
+            "pinned": false, "lastAt": now - 2 * minute, "avatarSource": "crew:video", "avatarColor": "kith:cyan", "backend": "claude",
         ]) { store.bots[id] = video }
         var seq = 0
         func entry(_ kind: String, ago: Int64, data: [String: Any]) -> Entry? {

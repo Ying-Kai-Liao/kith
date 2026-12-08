@@ -63,7 +63,8 @@ fn signed(identity: &Identity, url: &str, body: &Value) -> (Vec<u8>, Option<Stri
     (bytes, sig)
 }
 
-fn post(hub: &Hub, url: String, body: Value) {
+/// `call` pushes log their relay results at INFO (a missed ring must be traceable); chat alerts stay quiet on success.
+fn post(hub: &Hub, url: String, body: Value, call: bool) {
     let (bytes, sig) = signed(&hub.identity, &url, &body);
     tokio::spawn(async move {
         let mut req = crate::http().post(&url).header("content-type", "application/json").body(bytes);
@@ -72,8 +73,18 @@ fn post(hub: &Hub, url: String, body: Value) {
         }
         match req.timeout(Duration::from_secs(10)).send().await {
             Ok(r) if r.status().is_success() => {
+                if call {
+                    tracing::info!(status = r.status().as_u16(), "relay accepted call push");
+                }
                 if let Some(notifications) = body["notifications"].as_array() {
                     match r.json::<Value>().await {
+                        Ok(reply) if call => {
+                            for result in reply["results"].as_array().into_iter().flatten() {
+                                tracing::info!(index = ?result["index"], status = ?result["status"],
+                                    superseded = ?result["superseded"], gone = ?result["gone"], "call push result");
+                            }
+                            GONE.locked().extend(gone_in_batch(notifications, &reply));
+                        }
                         Ok(reply) => GONE.locked().extend(gone_in_batch(notifications, &reply)),
                         Err(error) => tracing::warn!(%error, "invalid relay batch response"),
                     }
@@ -84,7 +95,7 @@ fn post(hub: &Hub, url: String, body: Value) {
                 let reply = r.json::<Value>().await.ok();
                 match body["ticket"].as_str() {
                     Some(t) if ticket_is_gone(status, reply.as_ref()) => GONE.locked().push(t.to_owned()),
-                    _ => tracing::warn!(%url, status, "relay rejected push"),
+                    _ => tracing::warn!(%url, status, call, "relay rejected push"),
                 }
             }
             Err(error) => tracing::warn!(%url, %error, "relay unreachable"),
@@ -208,7 +219,7 @@ pub fn notify(hub: &Hub, bot: &BotConfig, from: Option<&str>, title: &str, body:
         }));
     }
     if !notifications.is_empty() {
-        post(hub, format!("{relay}/push-batch"), json!({"notifications": notifications}));
+        post(hub, format!("{relay}/push-batch"), json!({"notifications": notifications}), false);
     }
 }
 
@@ -218,18 +229,20 @@ pub static RINGS: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
 
 /// A call starts ringing: push it to the call's person's devices, for an app that isn't open. A device with a
 /// `PushKit` ticket gets a `VoIP` push (the phone shows its call screen at once); the others a time-sensitive alert.
-/// Not while that person's own phone app is connected (it shows the call itself; another person's open app says
-/// nothing about this one), and it ignores the chat's mute: a call is not a notification the person turned off. Nothing is sent when the call settles: the phone ends its own ring.
+/// Even while that person's phone app is connected: a suspended phone or a relay link the host never saw close
+/// still counts as connected, and the app de-duplicates a call it already has. It ignores the chat's mute: a call
+/// is not a notification the person turned off. Nothing is sent when the call settles: the phone ends its own ring.
 /// `deadline` is when the ring ends, in ms since the epoch.
 pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
     purge_dead_tickets(hub);
-    if hub.phone_connected_for(call.person.as_deref()) {
-        return;
-    }
+    let who = call.person.as_deref().unwrap_or("owner");
+    let connected = hub.phone_connected_for(call.person.as_deref());
     let Some(bot) = hub.store.bot(&call.bot_id).ok().flatten().filter(|r| !r.deleted).map(|r| r.config) else {
+        tracing::warn!(call = %call.id, person = who, connected, "call push skipped: bot missing or deleted");
         return;
     };
     if bot.hidden {
+        tracing::warn!(call = %call.id, person = who, connected, "call push skipped: bot hidden");
         return;
     }
     // The caller's own name: the agent that rang for this chat, else the chat's agent.
@@ -245,12 +258,15 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
     let secret = secret.to_string();
     let computer_id = hub.identity.computer_id();
     let mut notifications = Vec::new();
+    let (mut all, mut matched, mut voip_n) = (0, 0, 0);
     for t in hub.store.push_tickets() {
+        all += 1;
         // A person's call rings only that person's devices: an invitee's never reaches the owner's.
         let device_person = hub.store.device(&t.device_key).and_then(|d| d.person_id);
         if device_person != call.person {
             continue;
         }
+        matched += 1;
         #[cfg(test)]
         RINGS.locked().push((call.id.clone(), t.device_key.clone(), t.voip_ticket.is_some()));
         let mut data = json!({"botId": bot.id, "computerId": computer_id, "ctx": t.ctx, "callId": call.id});
@@ -260,6 +276,7 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
             if let Some(sealed) = seal_for(hub, &t, &secret) {
                 data["sealed"] = sealed.into();
             }
+            voip_n += 1;
             notifications.push(json!({"ticket": voip, "voip": {"data": data}}));
             continue;
         }
@@ -277,10 +294,18 @@ pub fn ring(hub: &Hub, call: &Call, deadline: i64) {
             "data": data,
         }));
     }
-    let Some(relay) = relay_url(hub) else { return };
-    if !notifications.is_empty() {
-        post(hub, format!("{relay}/push-batch"), json!({"notifications": notifications}));
+    let Some(relay) = relay_url(hub) else {
+        tracing::warn!(call = %call.id, person = who, connected, "call push skipped: no relay url");
+        return;
+    };
+    if notifications.is_empty() {
+        let why = if matched == 0 { "no push tickets for this person" } else { "all tickets filtered" };
+        tracing::warn!(call = %call.id, person = who, connected, tickets = all, matched, "call push sent nothing: {why}");
+        return;
     }
+    tracing::info!(call = %call.id, person = who, connected, matched, voip = voip_n, alert = notifications.len() - voip_n,
+        "call push sending");
+    post(hub, format!("{relay}/push-batch"), json!({"notifications": notifications}), true);
 }
 
 /// Live Activities carry only status and dates. Task text stays in the encrypted channel.
@@ -295,7 +320,7 @@ pub fn live_activity_update(hub: &Hub, bot_id: &str, rt: &Runtime) {
     let tickets = if terminal { hub.store.take_activity_tickets(bot_id) } else { hub.store.activity_tickets(bot_id) };
     let activity = activity_payload(rt);
     for ticket in tickets {
-        post(hub, format!("{relay}/push"), json!({"ticket": ticket, "liveActivity": activity}));
+        post(hub, format!("{relay}/push"), json!({"ticket": ticket, "liveActivity": activity}), false);
     }
 }
 

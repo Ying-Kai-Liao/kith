@@ -144,6 +144,8 @@ public final class AccountStore {
     }
 
     public func forget(_ id: ComputerID) {
+        // Its chats must not stay suggested in the share sheet.
+        for botId in stores[id].map({ Array($0.bots.keys) }) ?? [] { ChatDonation.forget(botId: botId, computerId: id) }
         inviteTokens.forget(id)
         memberComputers.remove(id)
         saved.removeAll { $0.id == id }

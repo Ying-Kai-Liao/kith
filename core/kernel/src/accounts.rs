@@ -52,7 +52,7 @@ pub use listing::rows_from;
 mod verbs;
 #[cfg(unix)]
 pub use cli::run_account;
-pub use pick::{Pick, Skipped, Status, pick_from};
+pub use pick::{Pick, Skipped, Status, pick_from, pick_from_on};
 pub use settings::read_settings;
 pub use state::{
     FileState, Fixed, Snapshot, StateHold, StateSource, hold, out_marks_from, record_started,
@@ -126,13 +126,17 @@ impl Outside for System {
 
 /// `subprocess.run(..., capture_output, timeout=20, stdin=DEVNULL)`: stdout only; stderr is dropped.
 fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Option<i32>, String)> {
-    let mut child = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    // Its own process group, so a timeout ends what the command started too (a lone `kill` left those running).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -147,6 +151,7 @@ fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Opt
             break status.code().unwrap_or(-1);
         }
         if start.elapsed() >= STATUS_TIMEOUT {
+            kill_group(&child);
             let _ = child.kill();
             let _ = child.wait();
             let _ = reader.join();
@@ -156,6 +161,19 @@ fn run_with_timeout(argv: &[&str], env: &[(&str, &str)]) -> std::io::Result<(Opt
     };
     Ok((Some(code), reader.join().unwrap_or_default()))
 }
+
+/// Kill the child's whole process group (it leads its own, see `run_with_timeout`).
+#[cfg(unix)]
+#[allow(unsafe_code)] // killpg(2)
+fn kill_group(child: &std::process::Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: signals a process group this module created; a gone group only answers an error.
+        unsafe { libc::killpg(pid, libc::SIGKILL) };
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_child: &std::process::Child) {}
 
 // --- Python's output forms ------------------------------------------------------------------------------------------
 
@@ -420,7 +438,19 @@ pub fn layout(s: &Map, agent: &str, harness: &str) -> Layout {
     } else {
         vec![]
     };
-    if own.is_empty() && !(wher == "agent" && ids.is_empty() && pin.is_some()) {
+    let pin_only_list = wher == "agent" && ids.is_empty() && pin.is_some();
+    if own.is_empty() && wher == "agent" && !pin_only_list {
+        // The agent's own list has nothing of this family (a codex agent's claude job): the set's accounts of it serve, so the
+        // run never lands on a stray login the set doesn't manage.
+        own = s
+            .get("accounts")
+            .map(|a| settings::strings(Some(a)))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| in_family(i, harness))
+            .collect();
+    }
+    if own.is_empty() && !pin_only_list {
         own = vec![harness.to_owned()];
     }
     if let Some(p) = &pin {
@@ -850,6 +880,8 @@ pub struct MainOpts<'a> {
     pub record: bool,
     /// The account a handed-on session was made under: goes first when it is one of the candidates.
     pub prefer: Option<&'a str>,
+    /// The harness the run is on when it is not the agent's own (a job's): the account is picked for that harness.
+    pub harness: Option<&'a str>,
 }
 
 /// `main-env`: the account a plain run starts on, for `bin/kith`. By default the static main (the pin, else the set's first):
@@ -860,14 +892,23 @@ pub fn main_env(
     agent_md: &Path,
     opts: MainOpts<'_>,
 ) -> Result<String, String> {
-    let mut entry = main_id(ctx, agent, Some(agent_md), None);
+    let mut entry = main_id(ctx, agent, Some(agent_md), opts.harness);
     if opts.state {
         // A choice made over state that could not be read would start on an account that is out: stop instead.
         let state = read_state(&ctx.machine)
             .map_err(|e| format!("can't tell which accounts are out: {e}"))?;
         let s = settings::read(ctx);
         let now = clock::now();
-        let picked = pick_from(ctx, &s, agent, Some(agent_md), false, now, &Fixed(state));
+        let picked = pick_from_on(
+            ctx,
+            &s,
+            agent,
+            Some(agent_md),
+            opts.harness,
+            false,
+            now,
+            &Fixed(state),
+        );
         let mut cands = picked.candidates.clone();
         match opts.prefer {
             Some(p) if cands.iter().any(|c| c == p) && !picked.all_out => {

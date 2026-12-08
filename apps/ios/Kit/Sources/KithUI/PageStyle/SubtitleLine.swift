@@ -18,6 +18,8 @@ struct SubtitleLine: View {
     var whenNothingFits: SubtitleFit = .truncate
     var font: Font = .subheadline
     var warning = false
+    /// A paused or off item: tertiary instead of secondary.
+    var dimmed = false
 
     var body: some View {
         let variants = ([text] + shorter).filter { !$0.isEmpty }
@@ -34,7 +36,7 @@ struct SubtitleLine: View {
     }
 
     private func label(_ line: String) -> some View {
-        Text(line).font(font.monospacedDigit()).foregroundStyle(warning ? Palette.warning : Palette.secondary).lineLimit(1).padding(.top, 2)
+        Text(line).font(font.monospacedDigit()).foregroundStyle(warning ? Palette.warning : dimmed ? Palette.tertiary : Palette.secondary).lineLimit(1).padding(.top, 2)
     }
 }
 
