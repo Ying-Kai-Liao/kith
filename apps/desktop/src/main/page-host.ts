@@ -113,8 +113,12 @@ export async function openPage(key: string, name: string, bytes: Uint8Array) {
   guard(window.webContents, id)
   // The page's <title> must not rename the window to something other than the one the app chose.
   window.webContents.on('page-title-updated', (e) => e.preventDefault())
-  nativeTheme.on('updated', () => { if (!window.isDestroyed()) window.setBackgroundColor(background()) })
-  window.on('closed', () => pages.delete(id))
+  const recolor = () => { if (!window.isDestroyed()) window.setBackgroundColor(background()) }
+  nativeTheme.on('updated', recolor)
+  window.on('closed', () => {
+    nativeTheme.removeListener('updated', recolor)
+    pages.delete(id)
+  })
   await window.loadURL(pageURL(id, name))
 }
 
