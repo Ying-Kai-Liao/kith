@@ -739,11 +739,12 @@ pub async fn revoke_key(agent: &str, service: &str, profile: &str) -> anyhow::Re
 /// nothing and writes the union itself).
 pub async fn grant_key(agent: &str, service: &str, profile: &str) -> anyhow::Result<Value> {
     if !agent_ok(agent)
-        || agent.contains('@')
+        || agent.contains(['@', ','])
         || !label_ok(service)
         || split_profile(profile).is_none_or(|(s, _)| s != service)
     {
-        // `agent@person` is that person's own slot, not an agent of the owner's.
+        // `agent@person` is that person's own slot, not an agent of the owner's; kith-auth splits a name on commas, so one
+        // call would grant several agents.
         return Err(UserError("That key can't be given".into()).into());
     }
     let ran = kith_auth(&["grant", agent, service, profile, "--add", "--json"], None).await;

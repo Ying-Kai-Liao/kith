@@ -766,9 +766,12 @@ async fn grant_key_is_one_atomic_add_of_the_one_profile_and_takes_only_known_nam
     assert_eq!(done, json!({"ok": true}));
     // Only the new profile, with --add: the host reads no grants and writes no union, so a revoke is never undone.
     assert_eq!(f.log("calls.log").trim(), r#"["grant", "house", "github", "github/home", "--add", "--json"]"#);
-    for bad in
-        [("-x", "github", "github/home"), ("house@sam", "github", "github/home"), ("house", "github", "slack/work")]
-    {
+    for bad in [
+        ("-x", "github", "github/home"),
+        ("house@sam", "github", "github/home"),
+        ("house,coder", "github", "github/home"),
+        ("house", "github", "slack/work"),
+    ] {
         assert!(grant_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
     }
     assert_eq!(f.log("calls.log").lines().count(), 1, "a refused name reached kith-auth");
