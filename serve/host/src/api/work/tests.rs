@@ -197,6 +197,25 @@ fn an_invitees_chat_is_left_out_and_the_filters_narrow_the_list() {
 }
 
 #[test]
+fn the_agent_filter_counts_what_work_lists_for_that_agent() {
+    let f = Fixture::new();
+    f.chat("dev", None, None);
+    f.chat("other", None, None);
+    f.say("dev", None, "a", EntryKind::User, "x", NOW - HOUR);
+    f.say("dev", None, "b", EntryKind::User, "y", NOW - 2 * HOUR);
+    f.say("other", None, "c", EntryKind::User, "z", NOW - HOUR);
+    let topics = |v: &Value| -> Vec<Value> {
+        v["sections"].as_array().unwrap().iter().flat_map(|s| s["topics"].as_array().unwrap().clone()).collect()
+    };
+    let owned = |t: &Value, who: &str| t["agents"].as_array().unwrap().iter().any(|a| a == who);
+    let all = topics(&f.items(&json!({})));
+    let dev = topics(&f.items(&json!({"agent": "dev"})));
+    assert!(!dev.is_empty() && dev.len() < all.len(), "the filter narrows to dev's topics");
+    assert_eq!(dev.len(), all.iter().filter(|t| owned(t, "dev")).count(), "the filter and Work's list agree");
+    assert_eq!(topics(&f.items(&json!({"agent": "nobody"}))).len(), 0);
+}
+
+#[test]
 fn a_topic_event_follows_each_message_and_no_tool_line() {
     let f = Fixture::new();
     f.chat("dev", None, None);
