@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (origin/main when the model was added; the design is docs/plans/guest-own-connectors.md).
-SYNC=70cd3938fbb48bb8d07f76fa9f14712ab1d21e2d
+SYNC=a98f2a76f9a7d16e1ca645a1af479d27b7f28084
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
