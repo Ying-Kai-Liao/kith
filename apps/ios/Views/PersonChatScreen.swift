@@ -33,6 +33,11 @@ struct PersonChatScreen: View {
                     await bindComputer(chats)
                     await chats.flushShareOutbox()
                 }
+                // While this chat is open a waiting share keeps being tried; leaving the screen cancels it.
+                .task(id: contact.role) {
+                    guard contact.role == .inviter else { return }
+                    await chats.retryShareOutbox()
+                }
         } else {
             VStack(spacing: 0) {
                 ScreenHeader { BackButton { accounts.selection = nil } } title: { EmptyView() } trailing: { EmptyView() }

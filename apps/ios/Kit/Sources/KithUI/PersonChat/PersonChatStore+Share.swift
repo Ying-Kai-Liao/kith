@@ -156,6 +156,26 @@ extension PersonChatStore {
         }
     }
 
+    /// Whether a share is still waiting to be sent: a row the Mac's removal refusal hasn't stopped (that one waits for add back).
+    public var hasWaitingShares: Bool {
+        snapshot.contacts.values.contains { ($0.outbox ?? []).contains { !$0.removedByYou } }
+    }
+
+    /// Keeps trying the waiting shares until none is left or the caller's task is cancelled (its screen went away): after
+    /// 2s, 4s, 8s ... up to a minute between tries, with no cap on tries. Every try is `flushShareOutbox`, so each row keeps
+    /// its `requestId` and `shareSending` stops two tries running at once. A single flush at connect or foreground isn't
+    /// enough: the connection or the Mac's chat list may not be answering yet at that moment, and nothing else would try again.
+    public func retryShareOutbox() async {
+        var wait = Duration.seconds(2)
+        while hasWaitingShares {
+            await pause(wait)
+            // `pause` swallows its own cancellation, so look here.
+            if Task.isCancelled { return }
+            await flushShareOutbox()
+            wait = min(wait * 2, .seconds(60))
+        }
+    }
+
     /// The Mac's refusal while this account's own removal of the person stands (package D). Matched by words until the code is fixed.
     static func isRemovedRefusal(_ error: Error) -> Bool {
         guard case let HostError.http(_, message) = error else { return false }
