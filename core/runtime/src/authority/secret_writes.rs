@@ -447,6 +447,9 @@ pub(crate) struct GrantArgs<'a> {
     pub known_only: bool,
     pub if_have: Option<&'a Map<String, Value>>,
     pub if_rev: Option<&'a Map<String, Value>>,
+    /// The host's give-a-key: the profiles join what each agent holds for the service, in this same step, and each must
+    /// already exist. Nothing is replaced and no profile is made, so a revoke that ran first is not undone.
+    pub add: bool,
 }
 
 /// `do_grant` and `connect`'s write.
@@ -559,9 +562,16 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
             }
         }
     }
+    if a.add
+        && let Some(p) = profiles
+            .iter()
+            .find(|p| !peek(auth, "profiles").is_some_and(|ps| ps.contains_key(p.as_str())))
+    {
+        return die(format!("{p} does not exist; nothing was granted"));
+    }
     // A write that takes a guest's own account off a row (which turns their switch off, G8) cannot also put one on it: the
-    // check below would read the switch before it went off. Refused before anything changes.
-    for n in a.agents {
+    // check below would read the switch before it went off. Refused before anything changes. An add takes nothing off.
+    for n in a.agents.iter().filter(|_| !a.add) {
         let takes_own = grant_list(
             peek(auth, "grants")
                 .and_then(|g| g.get(*n))
@@ -589,20 +599,21 @@ pub(crate) fn secret_grant(auth: &mut Value, c: &Ctx, life: &Life, a: &GrantArgs
     for p in &profiles {
         ensure_profile(auth, c, life, svc, p, first.as_deref())?;
     }
-    let list = profiles;
-    // a guest's own account this write replaces counts as the owner taking it off: the switch goes off with it (G8)
     for agent in a.agents {
-        let replaced: Vec<String> = grant_list(
+        let held = grant_list(
             peek(auth, "grants")
                 .and_then(|g| g.get(*agent))
                 .and_then(|g| g.get(svc)),
-        )
-        .into_iter()
-        .filter(|p| !list.contains(p))
-        .collect();
+        );
+        let mut list = if a.add { held.clone() } else { Vec::new() };
+        for p in &profiles {
+            if !list.contains(p) {
+                list.push(p.clone());
+            }
+        }
+        // a guest's own account this write replaces counts as the owner taking it off: the switch goes off with it (G8)
+        let replaced: Vec<String> = held.into_iter().filter(|p| !list.contains(p)).collect();
         super::own_accounts::owner_cut(auth, agent, &replaced);
-    }
-    for agent in a.agents {
         entry(top(auth, "grants"), agent).insert(svc.to_owned(), grant_value(&list));
     }
     Ok(json!({ "ok": true }))
