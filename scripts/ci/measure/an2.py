@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 from collections import defaultdict, Counter
-d=json.load(open("runs.json"))
+d=json.load(open(__import__("sys").argv[1] if len(__import__("sys").argv)>1 else "runs.json"))
 T=lambda s: datetime.fromisoformat(s.replace("Z","+00:00"))
 mins=defaultdict(float); days=set()
 for wf,runs in d.items():

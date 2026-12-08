@@ -276,7 +276,7 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": youScreen = "you"
-                case "computers", "computers-bottom", "account", "account-devices": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
