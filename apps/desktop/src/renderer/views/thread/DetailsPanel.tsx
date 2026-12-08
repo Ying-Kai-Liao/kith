@@ -39,7 +39,7 @@ const TABS: { id: DetailsTab; label: string }[] = [
 ]
 
 /** The inspector beside a conversation (Grok Bot's): who the bot is, then its details, memory and settings. */
-export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTab, editGroup, addMember, addPerson, share, close }: {
+export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTab, editGroup, addMember, addPerson, close }: {
   botId: string
   routineId: string | null
   /** Why a call can't start now (offline, no voice); null when it can. */
@@ -53,7 +53,6 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
   addMember: () => void
   /** Opens the Add person sheet for this room (SPEC §2). */
   addPerson: (preset?: PersonPreset) => void
-  share: () => void
   close: () => void
 }) {
   const store = useStore()
@@ -68,11 +67,6 @@ export function DetailsPanel({ botId, routineId, callBlocked, onCall, tab, setTa
     <div className="details-panel">
       <div className="details-drag" />
       <div className="details-actions">
-        {bot && !group && !isFlagged(bot) ? (
-          <button className="details-template press" title="Create template" onClick={share}>
-            <Icon name="square.and.arrow.up" size={12} weight="medium" /> Create template
-          </button>
-        ) : <span />}
         <MacChatButton className="ringed" title="Close details" icon="xmark" onClick={close} />
       </div>
       <div className="details-scroll">
