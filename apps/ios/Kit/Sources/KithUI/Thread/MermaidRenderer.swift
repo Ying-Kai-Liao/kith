@@ -145,7 +145,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         if let webView { return webView }
         guard let url = Bundle.module.url(forResource: "mermaid.min", withExtension: "js"),
               let mermaid = try? String(contentsOf: url, encoding: .utf8),
-              let host = PageHostFiles.data(named: "page-host.js").flatMap({ String(data: $0, encoding: .utf8) }),
+              let pageHost = PageHostFiles.data(named: "page-host.js").flatMap({ String(data: $0, encoding: .utf8) }),
               let rules = await Self.bounded(rulesTimeout, fallback: nil, {
                   try? await WKContentRuleListStore.default().compileContentRuleList(
                       forIdentifier: "kith-mermaid-block-all", encodedContentRuleList: Self.blockEverything)
@@ -158,7 +158,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         config.dataDetectorTypes = []
         config.userContentController.add(rules)
         config.userContentController.addUserScript(
-            WKUserScript(source: mermaid + "\n" + host + "\n" + Self.driver, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            WKUserScript(source: mermaid + "\n" + pageHost + "\n" + Self.driver, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
