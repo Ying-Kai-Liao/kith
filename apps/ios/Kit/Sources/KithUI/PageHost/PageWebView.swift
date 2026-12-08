@@ -132,17 +132,38 @@ struct PageWebView: UIViewRepresentable {
     }
 }
 
-/// The content rule list that blocks a page's own copy of mermaid from a CDN (the spec's pattern), so the bundled one
-/// is the only one: it is offline, themed, and the page's `mermaid.initialize` / `run` calls reach it.
+/// The content rule list for a page's web view. A page may load only kith-page:, https:, wss:, data: and blob:, and
+/// not from this device or its network: plain http and ws are blocked, and so are https and wss to localhost, `.local`
+/// and loopback, private and link-local addresses. A page's own copy of mermaid from a CDN is blocked too, so the
+/// bundled one is the only one: offline, themed, and the page's `mermaid.initialize` / `run` calls reach it.
+/// Regexes only, one pattern per rule (WebKit's url-filter has no alternation).
 @MainActor
 enum PageHostRules {
-    static let json = #"[{"trigger":{"url-filter":"mermaid(@[0-9.]+)?/dist/mermaid(\\.esm)?(\\.min)?\\.m?js"},"action":{"type":"block"}}]"#
+    static let mermaidCDN = #"mermaid(@[0-9.]+)?/dist/mermaid(\.esm)?(\.min)?\.m?js"#
+    /// Hosts that mean "this device or its network", after `https://` or `wss://`.
+    static let privateHosts = [
+        #"localhost[:/?#]"#, #"localhost$"#, #"127\."#, #"10\."#, #"192\.168\."#, #"169\.254\."#, #"0\.0\.0\.0"#, #"\[::"#, #"\[f[cd]"#, #"\[fe[89ab]"#,
+        #"172\.1[6-9]\."#, #"172\.2[0-9]\."#, #"172\.3[01]\."#, #"[^/:?#]*\.local[:/?#]"#, #"[^/:?#]*\.local$"#,
+    ]
+
+    /// Every url-filter, in order.
+    static var patterns: [String] {
+        var all = [mermaidCDN, "^http://", "^ws://"]
+        for scheme in ["https", "wss"] { all += privateHosts.map { "^\(scheme)://" + $0 } }
+        return all
+    }
+
+    static var json: String {
+        let rules = patterns.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+        return (try? JSONSerialization.data(withJSONObject: rules)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+
     private static var compiled: WKContentRuleList?
 
     static func list() async -> WKContentRuleList? {
         if let compiled { return compiled }
         let list = try? await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "kith-page-host-cdn-mermaid", encodedContentRuleList: json)
+            forIdentifier: "kith-page-host-net-v1", encodedContentRuleList: json)
         compiled = list
         return list
     }

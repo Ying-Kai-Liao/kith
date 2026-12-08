@@ -136,4 +136,27 @@ import UIKit
         #expect(PageGround.color("rgb(300, 0, 0)") == nil)
         #expect(PageGround.color(nil) == nil)
     }
+
+    // MARK: network rules
+
+    @Test func theRuleListBlocksWhatAPageMayNotLoad() throws {
+        let rules = try #require(JSONSerialization.jsonObject(with: Data(PageHostRules.json.utf8)) as? [[String: [String: String]]])
+        let filters = rules.compactMap { $0["trigger"]?["url-filter"] }
+        #expect(filters.count == rules.count && rules.allSatisfy { $0["action"]?["type"] == "block" })
+        let regexes = try filters.map { try NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+        func blocked(_ url: String) -> Bool {
+            regexes.contains { $0.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil }
+        }
+        for url in ["http://example.com/a.png", "ws://example.com/s", "https://localhost/x", "https://localhost:8080/x", "https://127.0.0.1/x",
+                    "wss://10.0.0.5/s", "https://192.168.1.2/", "https://169.254.169.254/latest", "https://[::1]/", "https://172.16.0.1/",
+                    "https://172.31.255.1/", "https://printer.local/", "https://printer.local:631/", "https://0.0.0.0/",
+                    "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js", "https://unpkg.com/mermaid/dist/mermaid.esm.min.mjs"] {
+            #expect(blocked(url), "\(url)")
+        }
+        for url in ["https://example.com/a.png", "https://fonts.googleapis.com/css2?family=Inter", "wss://example.com/s", "data:image/png;base64,AA==",
+                    "blob:kith-page://p1/abc", "kith-page://host/mermaid.min.js", "kith-page://p1/plan.html", "https://172.32.0.1/", "https://172.15.0.1/",
+                    "https://localhost.example.com/", "https://example.com/?next=http://localhost", "https://example.com/local"] {
+            #expect(!blocked(url), "\(url)")
+        }
+    }
 }
