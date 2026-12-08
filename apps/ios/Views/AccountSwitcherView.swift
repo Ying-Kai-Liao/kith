@@ -19,24 +19,30 @@ struct AccountSwitcherButton: View {
     }
 }
 
-/// Computers: the Macs this iPhone can use, the phones and browsers signed in to the account, and the account itself.
+/// Computers (board v5): one "Macs" section of rows with a state dot, "+" in the bar for Add a Mac, and, until You
+/// takes them over, the account at the end.
 struct AccountSwitcherView: View {
     /// Pushed from the You page rather than opened as a sheet.
     var pushed = false
     @Environment(AppStore.self) private var app
     @Environment(AccountSession.self) private var account
     @Environment(AccountStore.self) private var accounts
-    @Environment(\.dismissModal) private var dismissModal
-    @Environment(\.dismiss) private var pop
-    @State private var confirmSignOut = false
     @State private var addingAccount = false
     @State private var switching = false
-    @State private var counts = ComputerCounts()
+    @State private var adding = false
+
+    /// The `computers` demos show the page pushed from You, as it is in the app.
+    private var isPushed: Bool {
+        #if DEBUG
+        if DemoScreens.isComputers || DemoScreens.isComputerPage { return true }
+        #endif
+        return pushed
+    }
 
     /// The `computers` demo shows the signed-in page without a real session.
     private var signedIn: Bool {
         #if DEBUG
-        if DemoScreens.isComputers { return true }
+        if DemoScreens.isComputers || DemoScreens.isComputerPage { return true }
         #endif
         return account.isSignedIn
     }
@@ -56,14 +62,16 @@ struct AccountSwitcherView: View {
     }
 
     private var page: some View {
-        PageScroll {
-            IdentityHeader(name: "Computers") {
-                TileIcon(systemName: "display").frame(width: 32, height: 32)
-            } context: {
-                PageContextLine(counts.line)
-            }
-
-            YourDevicesSection(signedIn: signedIn, counts: $counts)
+        // Pushed from You it is a page with "+" in the bar; as a sheet of its own (no You under it) it is a root with Close,
+        // which has no room for "+", so the section keeps its Add row there.
+        let create: (label: String, action: () -> Void)? = isPushed ? (label: "Add a Mac", action: { adding = true }) : nil
+        return InnerPage("Computers", root: !isPushed, back: "You", create: create) {
+            TileIcon(systemName: "display").frame(width: 36, height: 36)
+        } context: {
+            EmptyView()
+        } content: {
+            YourDevicesSection(signedIn: signedIn, counts: .constant(ComputerCounts()), showsPhones: false,
+                               addTrigger: isPushed ? $adding : nil)
 
             // A build without accounts has nothing to sign in to.
             if signedIn || account.isConfigured {
@@ -89,12 +97,12 @@ struct AccountSwitcherView: View {
                 }
 
                 if signedIn {
-                    Button { confirmSignOut = true } label: {
-                        Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .contentShape(Rectangle())
+                    PageEndButton("Sign out", role: .destructive,
+                                  confirm: (title: "Sign out of \(account.email ?? "this account")?",
+                                            message: "This iPhone forgets the account's computers. Your bots stay on them.", // pronoun-ok: about bots, agents or things
+                                            action: "Sign out")) {
+                        Task { await app.signOut() }
                     }
-                    .buttonStyle(PageRowPressStyle())
                     .disabled(account.isBusy)
                     .id("signOut")
                 }
@@ -102,35 +110,12 @@ struct AccountSwitcherView: View {
 
             if let message = account.errorMessage { PageErrorLine(message) }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if pushed {
-                ScreenHeader { BackButton { pop() } } title: { EmptyView() } trailing: {
-                    if account.isBusy { ThinkingOrb(state: .connecting, size: 20).accessibilityLabel("Signing in") }
-                }
-                .background(Palette.background)
-            } else {
-                // A bar of its own, so scrolled rows end under it instead of drawing beneath the close button.
-                HStack {
-                    Spacer(minLength: 0)
-                    IconButton("Close", systemImage: "xmark") { dismissModal() }
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(8)
-                .background(Palette.background)
-            }
-        }
         .animation(Motion.fade, value: account.isBusy)
         .animation(Motion.layout, value: account.userID)
         .animation(Motion.fade, value: account.errorMessage)
         .onChange(of: account.userID) { _, _ in withAnimation(Motion.layout) { addingAccount = false; switching = false } }
-        .hidesSystemNavigationBar()
         .refreshable { await accounts.refreshCloud() }
         .task { await accounts.refreshCloud() }
-        // One dialog even on a double tap: it is a single bool.
-        .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                      message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
-            [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
-        }
     }
 
     /// "Signed in with Apple", from the account's sign-in provider; "Signed in" when it has none.

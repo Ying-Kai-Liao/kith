@@ -158,6 +158,62 @@ public enum MachineHealth {
                    meter: Meter(fraction: used, strained: strained))
     }
 
+    // MARK: the page's "Right now" as page-kit rows
+
+    /// One row of the Mac page's "Right now" section: a meter row when `fraction` is set, a plain row otherwise.
+    public struct NowRow: Equatable {
+        public var title: String
+        public var value: String
+        public var detail: String?
+        public var fraction: Double?
+        public var strained: Bool
+        public var icon: String
+    }
+
+    /// The same numbers as `rows`, split the way board v5 draws them: a short value on the right and the figures under the bar.
+    public static func nowRows(_ health: Health) -> [NowRow] {
+        let busy = health.state == .busy
+        var rows: [NowRow] = []
+        if let gate = health.gate {
+            var line = "\(gate.running) running of \(gate.maxRunning)"
+            if gate.waiting > 0 { line += " · \(gate.waiting) waiting" }
+            rows.append(NowRow(title: "Agents", value: line, detail: nil, fraction: nil, strained: gate.waiting > 0, icon: "person.2"))
+        }
+        if let cpu = cpu(health) {
+            var detail: String?
+            if busy, let load = cpu.load1, cpu.cores > 0 { detail = "Load \(Int(load.rounded())) on \(cpu.cores) cores" }
+            rows.append(NowRow(title: "CPU", value: percent(cpu.percent), detail: detail, fraction: cpu.percent / 100, strained: busy, icon: "cpu"))
+            if busy, let n = health.claudeProcesses {
+                rows.append(NowRow(title: "Claude processes", value: String(n), detail: nil, fraction: nil, strained: false, icon: "bolt"))
+            }
+        }
+        let m = health.memory
+        if let pressure = m.pressure {
+            let word = switch pressure { case .normal: "Normal"; case .warn: "Tight"; case .critical: "Critical" }
+            var detail: String?
+            var fraction = 0.0
+            if let used = m.usedBytes, let total = m.totalBytes, total > 0 {
+                detail = "\(gbNumber(used)) of \(size(total))"
+                fraction = Double(used) / Double(total)
+            }
+            if pressure != .normal, let swap = m.swapUsedBytes { detail = [detail, "swap \(size(swap))"].compactMap { $0 }.joined(separator: " · ") }
+            rows.append(NowRow(title: "Memory", value: word, detail: detail, fraction: fraction, strained: pressure != .normal, icon: "memorychip"))
+        }
+        let lowest = lowestKithDisk(health)
+        for disk in health.disks where !(disk.kith ?? []).isEmpty {
+            let used = disk.totalBytes > 0 ? 1 - Double(disk.freeBytes) / Double(disk.totalBytes) : 0
+            rows.append(NowRow(title: diskName(disk), value: "\(size(disk.freeBytes)) free", detail: "of \(size(disk.totalBytes))", fraction: used,
+                               strained: health.state == .lowDisk && disk.mount == lowest?.mount, icon: "internaldrive"))
+        }
+        return rows
+    }
+
+    /// The section's "Just now" / "12 s ago" / "2 min ago", from how long ago the numbers were read.
+    public static func ago(_ seconds: Int) -> String {
+        if seconds < 5 { return "Just now" }
+        return seconds < 60 ? "\(seconds) s ago" : "\(seconds / 60) min ago"
+    }
+
     /// "Updated just now" under 5 s, else "Updated 12 s ago" (minutes from a minute).
     public static func updated(_ seconds: Int) -> String {
         if seconds < 5 { return "Updated just now" }

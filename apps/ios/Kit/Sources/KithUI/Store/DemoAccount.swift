@@ -47,9 +47,11 @@ public enum DemoScreens {
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers || isComputerPage }
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
+    /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
+    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
@@ -148,7 +150,18 @@ extension AccountStore {
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
-        if DemoScreens.name == "machine" { store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000) }
+        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" {
+            store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000)
+        } else if DemoScreens.isComputerPage {
+            store.machineHealth = demoHealth(state: .ok, holding: false, free: 188_000_000_000, cpu: 12)
+        }
+        // The Show screen pill needs a screen helper on the Mac.
+        if DemoScreens.isComputerPage {
+            var screen = ScreenState()
+            screen.enabled = true
+            screen.connected = true
+            store.screen = screen
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if DemoScreens.isInvitee {
             seedInvitee(accounts, store, now: now)
@@ -511,8 +524,8 @@ private struct DemoPeopleHost: PeopleHost {
 }
 
 /// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.
-@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64) -> HostContract.HostHealth {
-    let cpu: HostContract.JSONValue = .object(["percent": .double(92), "cores": .int(10), "load1": .double(104)])
+@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64, cpu percent: Double = 92) -> HostContract.HostHealth {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(percent), "cores": .int(10), "load1": .double(percent > 50 ? 104 : 1.4)])
     return HostContract.HostHealth(
         at: Int64(Date().timeIntervalSince1970 * 1000), cpu: cpu,
         memory: HostContract.HostMemory(pressure: holding ? .warn : .normal, usedBytes: 13_000_000_000, totalBytes: 16_000_000_000,

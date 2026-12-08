@@ -200,6 +200,14 @@ modes=(
   "demo-reply-member-group-composer|-kithDemoScreens reply-member-group-composer"
   "demo-reply-member-group-sent|-kithDemoScreens reply-member-group-sent"
   "demo-reply-person-sent|-kithDemoScreens reply-person-sent"
+  "demo-computer-one|-kithDemoScreens computer-one"
+  "demo-computer-one-bottom|-kithDemoScreens computer-one-bottom"
+  "demo-computer-busy|-kithDemoScreens computer-busy"
+  "demo-computer-offline|-kithDemoScreens computer-offline"
+  "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-add-mac|-kithDemoScreens add-mac"
+  "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
+  "demo-add-mac-error|-kithDemoScreens add-mac-error"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
