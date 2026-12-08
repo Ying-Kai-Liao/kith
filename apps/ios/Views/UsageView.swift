@@ -64,17 +64,35 @@ struct UsageView: View {
                 }
             } else {
                 PageGrid {
-                    ForEach(meters.accounts) { account in
-                        if account.provider.windows.isEmpty {
-                            PageMeterRow(title: account.title, value: "No limit", fraction: 0) { mascot(account.provider) }
-                        }
-                        ForEach(account.provider.windows) { w in
-                            let pct = w.percent.rounded()
-                            PageMeterRow(title: "\(account.title) · \(w.label)", value: "\(Int(pct))%", fraction: pct / 100,
-                                         detail: detail(pct, w.resetsShort())) { mascot(account.provider) }
+                    // One flat list with ids that carry the account: two accounts of one provider share window ids.
+                    ForEach(planRows) { row in
+                        PageMeterRow(title: row.title, value: row.value, fraction: row.fraction, detail: row.detail) {
+                            mascot(row.provider)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private struct PlanRow: Identifiable {
+        let id: String
+        let title: String
+        let value: String
+        let fraction: Double
+        let detail: String?
+        let provider: UsageProvider
+    }
+
+    private var planRows: [PlanRow] {
+        meters.accounts.flatMap { account -> [PlanRow] in
+            if account.provider.windows.isEmpty {
+                return [PlanRow(id: account.id, title: account.title, value: "No limit", fraction: 0, detail: nil, provider: account.provider)]
+            }
+            return account.provider.windows.map { w in
+                let pct = w.percent.rounded()
+                return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(w.label)", value: "\(Int(pct))%",
+                               fraction: pct / 100, detail: detail(pct, w.resetsShort()), provider: account.provider)
             }
         }
     }
