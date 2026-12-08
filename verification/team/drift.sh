@@ -8,9 +8,8 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below: origin/main when the model landed (2026-12-08),
-# before serve/host/src/team/ existed. The first re-sync is the read of that code against the model.
-SYNC=7d0161aac9ab9c2b65e6fedd7257b64047f066ee
+# The commit at which the model was confirmed to describe the files below: P1 (the sweep), 2026-12-08, after run.sh was as expected.
+SYNC=5ccc176bd2814101f6e6952fdc623d2932f0c71b
 
 FILES=(
   serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop
