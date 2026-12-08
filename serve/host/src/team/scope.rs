@@ -50,6 +50,16 @@ pub fn scope_for(store: &Store, agent: &str, lane: &Lane, trigger: Option<String
     }
 }
 
+/// A lead's turn on `lane` starts: its scope, and what the goal thread holds so far is seen (T5; the sweep kicks again for
+/// anything above it). Marked whether or not the turn has a run token to carry the scope.
+pub fn lead_turn(store: &Store, agent: &str, lane: &Lane, trigger: Option<String>) -> Option<TeamScope> {
+    let scope = scope_for(store, agent, lane, trigger);
+    if let Some(goal) = scope.as_ref().and_then(|s| s.goal.as_deref()) {
+        let _ = store.team_lead_seen(goal);
+    }
+    scope
+}
+
 /// The message a lead turn answers, fixed when the turn's prompt is built: the line that opened the turn's conversation,
 /// and only when the owner wrote it (Q2: only Kai starts a goal). Not the newest line of the lane, which may be an outside
 /// bot's, a person's who has left, or one Kai sent after the turn began.

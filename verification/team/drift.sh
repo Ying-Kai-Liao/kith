@@ -8,13 +8,14 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below: origin/main when the model landed (2026-12-08),
-# before serve/host/src/team/ existed. The first re-sync is the read of that code against the model.
-SYNC=7d0161aac9ab9c2b65e6fedd7257b64047f066ee
+# The commit at which the model was confirmed to describe the files below: P1 (the sweep), 2026-12-08, after run.sh was as expected.
+SYNC=b951c9a8af90842a6b88675ca5b3ab532f240be8
 
 FILES=(
-  #serve/host/src/team/               # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop (not yet written)
-  serve/host/src/chat/room_people.rs  # a person joining pauses the room's goals, leaving reopens them (the join hook, under the membership lock)
+  serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop
+  serve/host/src/store/team.rs        # the rows: the compare-and-set commit of a wake and of stuck, the lead's last turn start, pause
+  serve/host/src/agent/bot/team.rs    # the lead's turn start: what the goal thread holds is seen (the rekick's "seen")
+  serve/host/src/chat/room_people.rs  # a person joining or leaving pokes the sweep, whose next pass pauses or opens the room's goals
   serve/host/src/agent/bot/hq.rs      # the team token a lead's turn carries (kith team ...)
   serve/host/src/chat/group.rs        # the goal-thread responders: the lead's lane, the in-memory kick, a Kai line queues a kick
 )

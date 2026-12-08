@@ -23,12 +23,13 @@ impl Actor {
     /// scope has one. The process lives across turns and lanes, so the scope is the turn's: cleared when the lane is no goal's.
     pub(super) fn team_turn(&self, lane: &Lane) -> Option<String> {
         let agent = self.cfg.hq_agent.as_deref()?;
-        let grant = self.conn.as_ref()?.run_grant.as_ref()?;
         if self.cfg.person.is_some() || self.is_room_actor() {
             return None;
         }
-        let scope = crate::team::scope::scope_for(&self.hub.store, agent, lane, self.team_trigger());
+        // Before the token check: a lead on another engine (or a backup account) has no run token, and its turn still counts.
+        let scope = crate::team::scope::lead_turn(&self.hub.store, agent, lane, self.team_trigger());
         let said = scope.as_ref().map(|s| crate::team::scope::prompt_line(&self.hub.store, s));
+        let grant = self.conn.as_ref()?.run_grant.as_ref()?;
         grant.set_team(scope);
         said
     }

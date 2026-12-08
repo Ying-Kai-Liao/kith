@@ -223,6 +223,8 @@ fn commit(
     };
     Ok(Some(match written {
         Some(e) => {
+            // Its goals pause or open again (team agents T8): the sweep's next pass does it, under the goal locks.
+            crate::team::poke();
             // Somebody joined or left: what was asked of the owner about this room before is asked again.
             super::room_hold::room_changed(hub, room, e.seq);
             if !join {

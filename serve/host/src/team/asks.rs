@@ -27,6 +27,26 @@ pub trait Asks: Send + Sync {
     fn answer(&self, id: &str) -> Result<String, String>;
     /// Ends these asks: their runs stop and nothing answers into them afterwards.
     fn end(&self, ids: &[String]) -> Result<(), String>;
+    /// Whether the run an open ask's record names is still there: `pid` as it was noted at `pid_ms`. A pid that began after
+    /// that is a reused one. A doubt (an unreadable start, a stamp of another form) reads as alive: only the system saying
+    /// "no such process" loses an item. Tests stand in for it.
+    fn alive(&self, pid: i64, pid_ms: i64) -> bool {
+        process_alive(pid, pid_ms)
+    }
+}
+
+/// `kith ask`'s own rule (`started_before` in kernel/bin/kith-ask): the run began no later than its record noted the pid, give
+/// or take the two seconds the record is made in.
+pub fn process_alive(pid: i64, pid_ms: i64) -> bool {
+    use kith_kernel::procstart::{Probe, probe};
+    let Ok(pid) = u32::try_from(pid) else { return true };
+    match probe(pid) {
+        Probe::Gone => false,
+        Probe::Unknown | Probe::Alive(None) => true,
+        Probe::Alive(Some(stamp)) => {
+            stamp.strip_prefix('e').and_then(|ms| ms.parse::<i64>().ok()).is_none_or(|began| began <= pid_ms + 2000)
+        }
+    }
 }
 
 /// The real thing: the kernel's `kith ask`, run from the host's own environment.

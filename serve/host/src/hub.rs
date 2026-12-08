@@ -416,6 +416,10 @@ impl Hub {
             self.reset_inheriting_stored(&cfg);
         }
         if cfg.is_group() {
+            if row.config.members.iter().any(|m| !cfg.members.contains(m)) {
+                // An agent left: the sweep ends its open items (team agents T8 Revoke).
+                crate::team::poke();
+            }
             crate::chat::room_agents::forget_removed(&self.store, &id, &row.config.members, &cfg.members);
             crate::chat::group::members_changed(self, &id, &row.config.members, &cfg.members);
             self.close_group_places(&id, &cfg.members);
