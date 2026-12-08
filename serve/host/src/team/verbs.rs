@@ -1,5 +1,5 @@
 //! The lead's verbs on the run socket (T3): `teamGoal`, `teamHand`, `teamMore`, `teamDrop`, `teamDone`, `teamAskKai`,
-//! `teamShow`. Each needs `identity.team` and `identity.agent == goal.lead`; the goal, room and lead come from the token and
+//! `teamShow`, `teamTrack`. Each needs `identity.team` and `identity.agent == goal.lead`; the goal, room and lead come from the token and
 //! the host's rows, never from the request. Every write holds the goal lock and counts as progress (T6.4). A refusal reads as
 //! `{"ok": false, "error", "message"}`, the shape `feedPost` answers in.
 
@@ -20,6 +20,7 @@ pub enum Verb {
     Hand { member: String, title: String, brief: String },
     More { item: String, text: String },
     Drop { item: String },
+    Track { item: String, pr: String },
     Done { outcome: String },
     AskKai { question: String },
     Show,
@@ -54,6 +55,7 @@ pub fn run(hub: &Hub, asks: &dyn Asks, who: &RunIdentity, verb: Verb) -> Value {
             Verb::Hand { member, title, brief } => hand(hub, asks, who, goal, &member, &title, &brief),
             Verb::More { item, text } => more(hub, asks, who, goal, &item, &text),
             Verb::Drop { item } => drop_item(hub, asks, goal, &item),
+            Verb::Track { item, pr } => track(hub, goal, &item, &pr),
             Verb::Done { outcome } => done(hub, asks, goal, &outcome),
             Verb::AskKai { question } => ask_kai(hub, who, goal, &question),
             Verb::Show => show(hub, asks, who, goal),
@@ -261,6 +263,11 @@ fn hand(
         pr_ref: None,
         pr_head: None,
         pr_state: None,
+        pr_checks: None,
+        pr_checked_at: None,
+        pr_changed_at: None,
+        pr_missing_since: None,
+        pr_error: None,
         created_at: now,
     };
     // The ask took a while to start: the room is checked again as the row is written, under the lock a join takes. A person
@@ -341,8 +348,28 @@ fn drop_item(hub: &Hub, asks: &dyn Asks, goal: &TeamGoal, item: &str) -> Result<
     for ask in &item.asks {
         hub.store.team_mark(&item.id, ask, "dropped", now).map_err(|e| format!("{e:#}"))?;
     }
+    hub.store.team_item_untrack(&item.id).map_err(|e| format!("{e:#}"))?;
     hub.store.team_goal_progress(&goal.id, now).map_err(|e| format!("{e:#}"))?;
     Ok(json!({"item": {"id": item.id}}))
+}
+
+/// T3 `track`: attaches a PR to an item, so the sweep reads it (T6.2). Refused on a goal held back, like `hand` and `more`.
+/// The same PR again changes nothing; another PR replaces it and starts its keys again.
+fn track(hub: &Hub, goal: &TeamGoal, item: &str, pr: &str) -> Result<Value, String> {
+    held_back(goal)?;
+    let item = item_of(hub, goal, item)?;
+    let (owner, repo, number) = super::pr::parse_ref(pr)?;
+    let pr = format!("{owner}/{repo}#{number}");
+    // The room is checked as the row is written, under the lock a join takes (as `hand` does).
+    let _members = crate::chat::group::membership_lock();
+    if !hub.store.room_open_people(&goal.room).is_empty() {
+        return Err("a person is in the room".into());
+    }
+    let changed = hub.store.team_item_track(&item.id, &pr, now_ms()).map_err(|e| format!("{e:#}"))?;
+    if changed {
+        reopen(&hub.store, goal);
+    }
+    Ok(json!({"item": {"id": item.id, "pr": pr}}))
 }
 
 /// T2: `done` only when nothing runs and every settled result reached the lead.
@@ -360,6 +387,10 @@ fn done(hub: &Hub, asks: &dyn Asks, goal: &TeamGoal, outcome: &str) -> Result<Va
                     item.id, item.title
                 ));
             }
+        }
+        if item.pr_in_flight() && !hub.store.team_item_ended(&item) {
+            let pr = item.pr_ref.as_deref().unwrap_or_default();
+            return Err(format!("item {}'s PR {pr} is still open: wait for it, or drop the item", item.id));
         }
     }
     let moved = hub
@@ -404,8 +435,11 @@ fn show(hub: &Hub, asks: &dyn Asks, who: &RunIdentity, goal: &TeamGoal) -> Resul
         .map_err(|e| format!("{e:#}"))?
         .iter()
         .map(|i| {
+            let pr = i
+                .pr_label()
+                .map(|label| json!({"ref": i.pr_ref, "state": label, "head": i.pr_head, "checks": i.pr_checks}));
             json!({"id": i.id, "member": i.member, "title": i.title, "state": item_state(&rows, i),
-                   "result": i.result, "asks": i.asks})
+                   "result": i.result, "asks": i.asks, "pr": pr})
         })
         .collect();
     let room = hub.store.bot(&goal.room).ok().flatten().map(|r| r.config);

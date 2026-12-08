@@ -115,6 +115,7 @@ pub fn pass_goal(
                 topic: goal.topic.as_deref(),
                 data: &data,
                 result: Some(&short),
+                pr: None,
             };
             // Membership, then emit: the room is checked and the notice lands before or after a join, never across it.
             let _members = crate::chat::group::membership_lock();

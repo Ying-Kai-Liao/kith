@@ -28,3 +28,8 @@ v7-ignorenotice-stuckseen	v7-ignorenotice-stuckseen.cfg	StuckAllSeen	fail
 # that never starts never sees a result, which is exactly what the stuck mark tells Kai. ---
 base-startfail	base-startfail.cfg	all	pass
 v8-nostartbound	v8-nostartbound.cfg	NoSilentStall	fail
+# --- P2 (PR items): a tracked open PR is in flight (T6.3), its stall is told once (T6.2) and, 12 h on, turns the goal stuck (T6.5);
+# a resolved one is delivered; done waits for it. base checks NeverStuckWhilePr, NoSilentPr and NoLostPr. ---
+v9-prquiet	v9-prquiet.cfg	NeverStuckWhilePr	fail
+v10-nostall	v10-nostall.cfg	NoSilentPr	fail
+v11-nostallstuck	v11-nostallstuck.cfg	NoSilentStall	fail
