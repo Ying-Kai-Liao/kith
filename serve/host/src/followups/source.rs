@@ -42,7 +42,8 @@ pub fn origin(store: &Store, jobs: &dyn Jobs, who: &Who<'_>) -> Result<Origin, R
     if let Some((chat, thread)) = session.strip_prefix("acp:").and_then(|s| s.split_once(':')) {
         return app_chat(store, chat, Some(thread).filter(|t| !t.is_empty()));
     }
-    if let Some(rest) = session.strip_prefix("schedule:") {
+    // The token's own session stays what a card's resume reads; a job's turn names its job beside it.
+    if let Some(rest) = who.schedule.or_else(|| session.strip_prefix("schedule:")) {
         return Ok(scheduled(store, jobs, who, rest));
     }
     if who.interactive {

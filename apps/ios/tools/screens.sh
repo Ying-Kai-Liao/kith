@@ -210,19 +210,27 @@ PY
 }
 
 failed=()
+# Ready = the first screenshot that is not blank, 5 s after launch (a blank retries every second for 16 polls, then relaunches).
+# Measured on CI: waiting for two identical frames never settled on 46% of shots and each poll costs ~2.5 s, so it
+# averaged 12.9 s/shot (15.4 s with 8 polls); the old fixed 5 s sleep plus 3 s blank retries was ~17 s.
 shoot() { # name args appearance
   local name="$1" args="$2" appearance="$3" file="$out/ios-$1-$3.png" attempt waited
+  local t0=$SECONDS t1 polls=0
   for attempt in 1 2 3; do
-    xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
     # shellcheck disable=SC2086
-    xcrun simctl launch "$udid" "$bundle" $args >/dev/null
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
+    t1=$SECONDS
     sleep 5
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
-    for waited in 0 1 2 3 4 5 6 7; do
+    for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+      polls=$((polls + 1))
       xcrun simctl io "$udid" screenshot "$file" 2>/dev/null || true
-      if [ -f "$file" ] && ! is_blank "$file"; then return 0; fi
-      sleep 3
+      if [ -f "$file" ] && ! is_blank "$file"; then
+        echo "shot $name $appearance: first non-blank, $((SECONDS - t0))s this (launch $((t1 - t0))s), $polls polls"
+        return 0
+      fi
+      sleep 1
     done
     echo "blank $name ($appearance), attempt $attempt: relaunching" >&2
   done

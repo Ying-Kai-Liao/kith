@@ -422,6 +422,10 @@ fn run_one(
         Err(code) => return code,
     };
     let mut env = plan.env.clone();
+    // A run another run started is no job's run (its token must not say so), whatever the engine's environment carried down.
+    if plan.nested {
+        env.remove("KITH_SCHED_SESSION");
+    }
     // The host's claim is this launch's to attach; the engine and a nested `kith` never see it.
     // A claimed turn on the very session it resumes (a wake) continues it or does not run: the engine is told, as it never sees the
     // turn's conversation.
@@ -550,6 +554,7 @@ fn run_one(
                 alone: *steps.alone.borrow(),
                 held: flags.held,
                 kbin,
+                permit_mcp: plan.permit_mcp.clone(),
                 ctx: &ctx,
                 deps,
             },
@@ -792,6 +797,8 @@ fn codex_feed(
     let mut e = serde_json::Map::new();
     if feed_ok {
         tools.push("feed_post");
+        // the same token sets the run's follow-ups (permit/followup.rs); the host judges it again
+        tools.extend(crate::permit::FOLLOW_UP_TOOLS);
         e.insert("KITH_ASK_TOKEN".to_owned(), token.into());
         e.insert("KITH_ASK_SOCKET".to_owned(), socket.into());
     }
@@ -909,7 +916,10 @@ mod tests {
         let entry = &doc["mcpServers"]["kithpermit"];
         assert_eq!(entry["command"], "kith");
         assert_eq!(entry["env"]["KITH_ASK_TOKEN"], "issued-tok");
-        assert_eq!(entry["env"]["KITH_PERMIT_TOOLS"], "feed_post");
+        assert_eq!(
+            entry["env"]["KITH_PERMIT_TOOLS"],
+            "feed_post,follow_up,follow_ups,follow_up_cancel"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -999,7 +1009,7 @@ mod tests {
         assert!(env.is_empty());
         assert_eq!(
             entry_env(&file)["KITH_PERMIT_TOOLS"],
-            "feed_post,call_person"
+            "feed_post,follow_up,follow_ups,follow_up_cancel,call_person"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1114,7 +1124,10 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(tools, ["feed_post"]);
+        assert_eq!(
+            tools,
+            ["feed_post", "follow_up", "follow_ups", "follow_up_cancel"]
+        );
         assert_eq!(
             lines[1]["result"]["content"][0]["text"],
             "Posted to the Feed: Hi"

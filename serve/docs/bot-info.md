@@ -131,6 +131,15 @@ still has the trigger and task the row set (an agent that edits its jobs.json tu
   "ownerRequested": false, "urgent": false, "topic": null, "expiresAt": 1764507200000, "quote": "the owner's message, cut to 160 characters" | null }
 ```
 
+`notify` is present once a Feed post of the follow-up's run went through the host's notification gate (`serve/host/src/buzz`):
+`{"kind": "sent"}` (it may push with sound), `{"kind": "held", "until": <ms>}` (quiet hours, 22:00 to 07:00 local; the push waits
+until `until`) or `{"kind": "silent", "countToday": N}` (over a cap: the post landed without sound, "Posted without sound · N
+today already"). Follow-ups the owner asked for, and ones a routine the owner made set, are always `sent`. The post lands
+either way; only its notification is gated. A call for a follow-up the agent set itself answers `callPerson` with status
+`quiet` and a plain `reason` (`kith-call` exit code 8); calls the owner asked for ring as before, and the 10 minute and
+6 a day limits apply to every call. The rules are the host kv `notify.rules` (`quietStart`, `quietEnd`, `earlyBefore`, `topicCap`,
+`agentCap`, `dueSoonMin`), defaults 22, 7, 9, 2, 4, 180.
+
 `setBy` is decided by the host (an owner's app message, an interactive terminal, a routine the owner made, or the agent's own
 doing); `ownerRequested` is true for the first three. No pronouns are used for people in any text the host writes.
 
