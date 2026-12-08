@@ -135,7 +135,7 @@ Gone(p) ==                \* the owner's remove, or the guest's leave
   /\ epoch[p] < MaxE
   /\ status' = [status EXCEPT ![p] = "gone"]
   /\ epoch' = [epoch EXCEPT ![p] = @ + 1]
-  /\ grant' = [grant EXCEPT ![cur[p]] = 0]                 \* forget(): agent@<id now> only (write.rs:293, revoke.rs:686)
+  /\ grant' = [i \in Ids |-> IF i \in Held(p) THEN 0 ELSE grant[i]]   \* forget() under every id they went by (revoke.rs person_remove)
   /\ allow' = [allow EXCEPT ![p] = FALSE]
   /\ prof' = IF GoneDeletes                                \* P4: every id they went by
                THEN [i \in Incs |-> IF prof[i] \in Held(p) THEN 0 ELSE prof[i]]

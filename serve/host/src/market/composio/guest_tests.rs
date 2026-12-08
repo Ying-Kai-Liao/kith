@@ -939,3 +939,21 @@ async fn a_change_that_fails_after_the_new_key_was_saved_still_keeps_the_old_key
     let keys = fake.keys_of("DELETE", "/connected_accounts/ca_ben");
     assert!(!keys.is_empty() && keys.iter().all(|k| k == KEY), "paid with the old key: {keys:?}");
 }
+
+#[tokio::test]
+async fn a_sign_in_that_finishes_between_the_hosts_forget_and_the_cores_removal_lands_nowhere() {
+    // `forget_whole` deletes the host's rows first and removes the person from the core last; a failed core removal
+    // leaves the person live in the core. The finish re-reads its pending row under the lock the forget holds, finds it
+    // gone and writes nothing, so no account is made in that window; the owed delete is paid by the sweep.
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core, p) = (guest_store(), FakeCore::new(view()), pending("ben"));
+    set_pending(&store, &p);
+    store.forget_person_rows("ben").unwrap();
+    assert_eq!(guest::owed(&store), ["ca_ben"]);
+    assert_eq!(own_accounts::finish(&store, &core, &p).await.unwrap(), Finish::Failed);
+    assert_eq!(core.methods(), Vec::<String>::new(), "nothing is made for a person who is being forgotten");
+    assert!(guest::read_slot(&store, &p.profile, &p.inc).unwrap().is_none());
+    own_accounts::settle_all(&store, &core).await.unwrap();
+    assert_eq!(fake.count("DELETE", "/connected_accounts/ca_ben"), 1);
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+}

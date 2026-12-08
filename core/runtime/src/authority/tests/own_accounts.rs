@@ -691,3 +691,127 @@ fn a_grant_that_swaps_one_own_account_for_another_is_refused_and_for_an_owners_c
     assert!(t["members"]["house"]["sam"].get("own_accounts").is_none());
     assert_eq!(t["grants"]["house@sam"]["googledrive"], "googledrive/mine");
 }
+
+/// Writes rows straight into the tables, as an older id's leftovers would sit.
+fn set_tables(rig: &mut Rig, patch: &Value) {
+    crate::authority::store::run(&mut rig.core, &rig.c, |a| {
+        for (k, v) in patch.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_removal_deletes_their_agent_rows_under_every_id_they_went_by_and_closes_their_accounts() {
+    // P4, G4: a renamed person's rows go under the old id too, in the removal's write
+    let mut rig = connected();
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "anna"}))
+        .unwrap();
+    set_tables(
+        &mut rig,
+        &json!({"grants": {
+            "house@anna": {"googledrive": "googledrive/g-1"},
+            "house@sam": {"googledrive": "googledrive/g-1"},
+            "garden@sam": {"slack": "slack/mine"},
+        }}),
+    );
+    rig.call("people.removePerson", &json!({"id": "anna"}))
+        .unwrap();
+    let t = rig.tables();
+    for key in ["house@anna", "house@sam", "garden@sam"] {
+        assert!(t["grants"].get(key).is_none(), "{key}: {}", t["grants"]);
+    }
+    assert!(t["closing_profiles"].get("googledrive/g-1").is_some());
+    // asking again (a retry after a failed step elsewhere) changes nothing and is no error
+    let again = rig.tables();
+    rig.call("people.removePerson", &json!({"id": "anna"}))
+        .unwrap();
+    assert_eq!(rig.tables()["grants"], again["grants"]);
+    assert!(
+        rig.tables()["closing_profiles"]
+            .get("googledrive/g-1")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_removal_or_a_leave_cannot_be_undone_into_the_guests_own_accounts() {
+    // The leave is the same core write as the removal (`forget_whole` -> `person --rm`): rows gone, accounts closing,
+    // and an undo finds no person to restore anything for.
+    let mut rig = connected();
+    rig.call("people.removePerson", &json!({"id": "sam"}))
+        .unwrap();
+    let after = rig.tables();
+    assert!(after["closing_profiles"].get("googledrive/g-1").is_some());
+    let _ = rig.call("people.undo", &json!({"id": "sam"}));
+    let t = rig.tables();
+    assert!(t["grants"].get("house@sam").is_none());
+    assert!(t["people"].get("sam").is_none());
+    assert!(t["members"].get("house").is_none());
+    assert_eq!(t["closing_profiles"], after["closing_profiles"]);
+    // the id is retired: nobody made under it, and no account is made for it by a late finish
+    let ans = make(&mut rig, "sam", "googledrive/g-9");
+    assert!(refused(&ans).contains("no person"), "{ans}");
+    assert!(rig.tables()["profiles"].get("googledrive/g-9").is_none());
+}
+
+#[test]
+fn an_account_made_in_the_window_before_the_removal_lands_is_closed_by_it() {
+    // The host forgets its rows first and the core's removal last. Until then the person is live, so an account may
+    // still be made (the host's fence is its pending row, gone by then); the removal then marks it closing, so its
+    // token is deleted by the sweep whichever order the two finish in.
+    let mut rig = connected();
+    assert_eq!(make(&mut rig, "sam", "googledrive/g-late")["ok"], true);
+    rig.call("people.removePerson", &json!({"id": "sam"}))
+        .unwrap();
+    let t = rig.tables();
+    assert!(t["closing_profiles"].get("googledrive/g-late").is_some());
+    assert!(t["closing_profiles"].get("googledrive/g-1").is_some());
+    // after it, nothing can be made, even by a finish that began long before
+    let ans = rig
+        .call(
+            "people.ownProfileCreate",
+            &via(json!({"person": "sam", "profile": "googledrive/g-x", "start": "sam"})),
+        )
+        .unwrap();
+    assert!(refused(&ans).contains("no person"), "{ans}");
+}
+
+#[test]
+fn unsharing_by_an_old_id_drops_the_current_ids_rows_and_switch() {
+    let mut rig = connected();
+    rig.call("people.renamePerson", &json!({"id": "sam", "to": "anna"}))
+        .unwrap();
+    rig.call("people.revoke", &json!({"person": "sam", "agent": "house"}))
+        .unwrap();
+    let t = rig.tables();
+    assert!(t["grants"].get("house@anna").is_none(), "{}", t["grants"]);
+    assert!(t["members"].get("house").is_none(), "{}", t["members"]);
+}
+
+#[test]
+fn a_suspended_guest_is_refused_new_use_and_the_undo_finds_the_rows_and_tokens_as_they_were() {
+    let mut rig = connected();
+    make(&mut rig, "sam", "googledrive/g-2");
+    let before = rig.tables();
+    rig.call("people.suspend", &json!({"id": "sam"})).unwrap();
+    let ans = use_it(&mut rig, "house", "sam", "googledrive/g-2");
+    assert!(refused(&ans).contains("revoked or suspended"), "{ans}");
+    let ans = make(&mut rig, "sam", "googledrive/g-3");
+    assert!(refused(&ans).contains("revoked or suspended"), "{ans}");
+    let t = rig.tables();
+    // nothing of theirs closed, nothing deleted
+    assert_eq!(t["grants"], before["grants"]);
+    assert_eq!(t["profiles"], before["profiles"]);
+    assert_eq!(t["closing_profiles"], before["closing_profiles"]);
+    rig.call("people.undo", &json!({"id": "sam"})).unwrap();
+    let t = rig.tables();
+    assert_eq!(t["grants"], before["grants"]);
+    assert_eq!(t["members"], before["members"]);
+    assert_eq!(
+        use_it(&mut rig, "house", "sam", "googledrive/g-2")["ok"],
+        true
+    );
+}

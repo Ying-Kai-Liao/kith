@@ -3158,7 +3158,7 @@ def cmd_person(args):
             guest_tmp_remove(x)
         kept = sorted({label for label, _ in person_folders(pid)})
         print(f'{pid} removed, with their memberships and grants' + (f' and bots ({", ".join(gone[1:])})' if gone[1:] else '')
-              + ' (profiles they own are kept); the id is retired, a new person gets another'
+              + ' (accounts they connected themselves are deleted, other profiles they own are kept); the id is retired, a new person gets another'
               + (f'; their memory and files in {", ".join(kept)} are kept (delete them by hand)' if kept else ''))
         return
     if pid not in auth['people'] and canonical(auth, pid) != pid:
