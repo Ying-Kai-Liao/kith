@@ -274,9 +274,11 @@ shoot() { # name args appearance
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
     t1=$SECONDS
-    # The share extension's composer is a sheet the demo opens itself, after its own 1 s task delay.
+    # A sheet the demo opens itself (after its own 1 s task delay and the slide-up) is not on screen at 5 s on a slow
+    # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
+    # (The share extension's composer is such a sheet too.)
     case "$name" in
-      demo-share-ext-*) sleep 12 ;;
+      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
       *) sleep 5 ;;
     esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
