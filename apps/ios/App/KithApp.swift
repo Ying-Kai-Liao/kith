@@ -234,6 +234,7 @@ private struct DebugHooks: ViewModifier {
             if ProcessInfo.processInfo.arguments.contains("-kithTokenGallery") { KithTokenGallery() }
             if ProcessInfo.processInfo.arguments.contains("-kithComponentGallery") { KithComponentGallery() }
             if DemoScreens.name == "page-kit" { PageKitGallery() }
+            if let screen = DemoScreens.name, screen.hasPrefix("page-host-") { PageHostDemo(name: screen) }
             if DemoScreens.name == "people-menu" { DemoComposeMenu() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.
