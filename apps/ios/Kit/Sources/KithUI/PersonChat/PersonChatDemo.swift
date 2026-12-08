@@ -73,15 +73,18 @@ extension DemoScreens {
     }
 
     /// The `reply-person-sent` demo: Kai's chat with Ben, where Ben's last message is a quoted reply as `ReplyQuote.compose` sends it.
-    /// Person chats have no Reply menu, so this is only what such a message looks like when it arrives.
+    /// `reply-person-composer`: the same chat before that message, with Reply picked on Ben's first one.
     @MainActor
-    public static func replyPersonStore() -> PersonChatStore {
+    public static func replyPersonStore(composer: Bool = false) -> PersonChatStore {
         let id = "ben"
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let contact = Contact(contactId: id, other: ContactPerson(userId: id, name: "Ben"), role: .inviter, epoch: 1, base: 0, live: true)
         let mine = "Almost there. I am fixing the last chart."
         var state = PersonChatState()
-        state.items = [
+        state.items = composer ? [
+            PersonChatItem(id: "m1", contactId: id, kind: .theirs, text: "Are the slides ready for Friday?", at: now - 300_000, epoch: 1),
+            PersonChatItem(id: "m2", contactId: id, kind: .mine, text: mine, at: now - 240_000, epoch: 1, delivery: .sent),
+        ] : [
             PersonChatItem(id: "m1", contactId: id, kind: .theirs, text: "Are the slides ready for Friday?", at: now - 300_000, epoch: 1),
             PersonChatItem(id: "m2", contactId: id, kind: .mine, text: mine, at: now - 240_000, epoch: 1, delivery: .sent),
             PersonChatItem(id: "m3", contactId: id, kind: .theirs, text: ReplyQuote.compose(quote: mine, text: "Great. Send the slides over once the chart is done."),
@@ -94,6 +97,7 @@ extension DemoScreens {
         snapshot.contacts[id] = state
         let store = PersonChatStore(cloud: DemoCloud(contacts: [contact]), sealer: DemoSealer(), disk: DemoDisk(snapshot: snapshot))
         store.seedDemo(contacts: [contact])
+        if composer { store.replyTo[id] = "m1" }
         return store
     }
 

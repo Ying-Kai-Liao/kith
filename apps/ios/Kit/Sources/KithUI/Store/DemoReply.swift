@@ -2,10 +2,11 @@
 import KithKit
 import Foundation
 
-/// The `reply-*` demos: how Reply looks today, before its redesign (the same modes shoot the after pictures).
+/// The `reply-*` demos: how Reply looks (they shot the before pictures too).
 /// `reply-agent-composer` / `reply-agent-sent`: a 1:1 agent chat with Reply picked on an agent message, and after it went out.
 /// `reply-group-*`: the same in an agent group. `reply-member-group-*`: in an invitee's group, where the @tag chip sits under
-/// the quote chip. `reply-person-sent` (a person-to-person chat) has its own store in PersonChatDemo.swift.
+/// the quote card. `reply-agent-sent-long`: the sent reply to a long markdown message, long itself, in Gist mode (the fold
+/// counts what was typed, not the quote). `reply-person-*` (a person-to-person chat) have their own store in PersonChatDemo.swift.
 /// The long-press menu is a system context menu that launch arguments cannot open, and the Feed's inline reply bar has no
 /// screen in the app today, so neither has a mode.
 extension DemoScreens {
@@ -13,7 +14,8 @@ extension DemoScreens {
     static var isReplyMemberGroup: Bool { name?.hasPrefix("reply-member-group") == true }
     static var isReplyGroup: Bool { name?.hasPrefix("reply-group") == true }
     /// The shots taken after the reply went out: its quote is part of the message, not over the box.
-    static var isReplySent: Bool { name?.hasSuffix("-sent") == true }
+    static var isReplySent: Bool { name?.hasSuffix("-sent") == true || isReplyLong }
+    static var isReplyLong: Bool { name == "reply-agent-sent-long" }
     public static let replyGroupId = "launch"
 }
 
@@ -57,9 +59,13 @@ extension AccountStore {
             let first = person("Why was the nightly backup so slow?", ago: 12)
             let cause = agent(nil, "It ran while the photo sync held the disk, so both slowed down. Moving the backup to 3 am avoids the overlap.", ago: 10)
             let go = person("Do that, and tell me when it is done.", ago: 8)
-            quoted = agent(nil, "Done. The backup now starts at 3 am. I will check tomorrow that it finished faster.", ago: 6)
+            quoted = DemoScreens.isReplyLong
+                ? agent(nil, "## Plan\n1. Move the backup to 3 am, after the photo sync ends.\n2. Keep the log for a week.\n3. Check tomorrow that it finished faster.", ago: 6)
+                : agent(nil, "Done. The backup now starts at 3 am. I will check tomorrow that it finished faster.", ago: 6)
             list = [first, cause, go, quoted]
-            sentText = "Great, thanks. Can you keep the old time as a fallback?"
+            sentText = DemoScreens.isReplyLong
+                ? "Great, thanks. Three things:\n- keep the old time as a fallback\n- email me the size of both runs\n- tell me if the photo sync ever overlaps again\nNo rush on any of it."
+                : "Great, thanks. Can you keep the old time as a fallback?"
             answer = "Yes. If the 3 am run fails, the old 1 am slot runs once as a fallback."
         }
         finishReply(store, id: id, list: list, quoted: quoted,

@@ -51,6 +51,9 @@ public final class PersonChatStore {
     public var error: String?
     /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
     public var focus: String?
+    /// The message each chat's box is replying to (its id): the quote card shows over the box, and the next send goes out
+    /// with it (`ReplyQuote.compose`). Sending or a cancel clears it.
+    public var replyTo: [String: String] = [:]
 
     /// Someone just added this account by code ("Ben added you · You can message each other now"): shown once, as a
     /// banner, then cleared by Message, a timeout or the next one. Only a believed contactAdded line sets it.

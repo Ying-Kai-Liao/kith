@@ -114,9 +114,9 @@ extension PersonChatStore {
             case .mine where last.delivery == .failed || last.delivery == .failedRemoved:
                 line = "Not sent"
                 failed = true
-            case _ where last.author != nil: line = "\(last.author?.name ?? ""): " + last.text
-            case .mine: line = "You: " + last.text
-            default: line = last.text
+            case _ where last.author != nil: line = "\(last.author?.name ?? ""): " + ReplyQuoteText.split(last.text).body
+            case .mine: line = "You: " + ReplyQuoteText.split(last.text).body
+            default: line = ReplyQuoteText.split(last.text).body
             }
         }
         return PersonChatRow(contactId: id, name: name, line: line, failed: failed, at: at, unread: unread(id), removed: !contact.live,
