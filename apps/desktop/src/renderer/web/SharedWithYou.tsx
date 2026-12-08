@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import drive from '../assets/google-drive.png'
+import drive from '../assets/google-drive.svg'
 import { Button, Spinner, Switch } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { SkyPatch } from '../components/kith/BotAvatar'
@@ -338,23 +338,27 @@ function ConnectDialog({ connector, model, owner, computer, agents, nameOf, onCl
         ) : null}
         {phase.kind === 'waiting' ? (
           <div className="web-connect-wait" role="status">
-            <p>Finish signing in in the Google tab.</p>
+            <p>Finish signing in on the Google tab.</p>
             <p className="web-fine">This updates by itself when you're done.</p>
             {model.tooLong ? <p className="web-fine">Still waiting. Open the sign-in page again, or close this and try later.</p> : <Spinner size={16} />}
-            {phase.blocked ? <p className="web-fine">Your browser blocked the Google tab. <a href={phase.url} target="_blank" rel="noreferrer">Open the sign-in page</a></p> : <button className="web-link" onClick={() => model.reopen()}>Open the sign-in page again</button>}
+            {phase.blocked ? <p className="web-fine">Your browser blocked the Google tab.<br /><a href={phase.url} target="_blank" rel="noreferrer">Open the sign-in page</a></p> : <button className="web-link" onClick={() => model.reopen()}>Open the sign-in page again</button>}
           </div>
         ) : null}
         {phase.kind === 'done' ? (
           <div className="web-connect-wait" role="status">
             <p className="web-fine">{phase.failedUse ? "Couldn't turn this on for every agent. Use the switches on the account page." : 'Read only'}</p>
-            <Button className="web-wide web-ink" onClick={onClose}>Done</Button>
+            <div className="web-buttons web-buttons-end">
+              <Button className="web-ink" onClick={onClose}>Done</Button>
+            </div>
           </div>
         ) : null}
         {phase.kind === 'failed' ? (
           <div className="web-connect-wait" role="alert">
             <p className="web-fine">Nothing was connected.</p>
-            <Button className="web-wide web-ink" onClick={() => model.dismiss()}>Try again</Button>
-            <Button kind="secondary" className="web-wide" onClick={onClose}>Not now</Button>
+            <div className="web-buttons web-buttons-end">
+              <Button kind="secondary" onClick={onClose}>Not now</Button>
+              <Button className="web-ink" onClick={() => model.dismiss()}>Try again</Button>
+            </div>
           </div>
         ) : null}
         {phase.kind === 'off' ? (
