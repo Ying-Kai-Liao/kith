@@ -25,7 +25,7 @@ struct FeedFace: View {
 struct FeedCard: View {
     let post: HostContract.Post
     let feed: FeedStore
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
     var onOpenPage: ((FeedPageRoute) -> Void)?
     @State private var replying = false
     @State private var heart = 0
@@ -73,7 +73,7 @@ struct FeedCard: View {
     }
 
     private func open() {
-        if !removed { onOpenChat(post.source.chat, post.source.entry) }
+        if !removed { onOpenChat(post.source.chat, post.source.entry, post.source.thread, FeedOpen.factDate(post)) }
     }
 
     private var header: some View {
@@ -145,4 +145,16 @@ struct FeedFailingRow: View {
         let day = Date(timeIntervalSince1970: Double(first) / 1000).formatted(.dateTime.weekday(.abbreviated))
         return "\(times) since \(day) · this post updates"
     }
+}
+
+/// What a Feed tap hands the app: the chat, and the post's own entry, thread and time so the chat can land on the
+/// message (see `BotStore.jump`). Rings and the box have no post: they pass nil for both.
+public typealias FeedOpenChat = (_ chat: String, _ entry: String?, _ thread: String?, _ factAt: Date?) -> Void
+
+enum FeedOpen {
+    /// A post's `factAt` as a date: the fallback for a post with no entry or thread (the agent's first message at or after it).
+    static func factDate(_ post: HostContract.Post) -> Date { Date(timeIntervalSince1970: Double(post.factAt) / 1000) }
+
+    /// A post's chat is a topic room only when no bot chat or group room holds the id too (those open through `AppStore.openBot`).
+    static func isTopicRoom(isBot: Bool, isGroupRoom: Bool, isTopic: Bool) -> Bool { !isBot && !isGroupRoom && isTopic }
 }

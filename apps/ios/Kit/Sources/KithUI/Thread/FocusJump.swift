@@ -10,6 +10,16 @@ enum FocusJump {
     static let capsuleSeconds = 2.5
     static let goneText = "This message is no longer here"
 
+    /// The Feed jump demos (`feed-open-*`, `feed-message-gone`) hold what a jump shows (the wash, the capsule) so the
+    /// screenshot sees it whenever it is taken; nothing in the demo depends on a clock.
+    static var holdsForShots: Bool {
+        #if DEBUG
+        DemoScreens.name.map { $0.hasPrefix("feed-open-") || $0 == "feed-message-gone" } == true
+        #else
+        false
+        #endif
+    }
+
     enum Outcome: Equatable {
         /// The row to scroll to (its entry id).
         case found(String)
@@ -105,6 +115,7 @@ private struct FocusJumpDriver: ViewModifier {
                         .transition(.opacity)
                         .task {
                             UIAccessibility.post(notification: .announcement, argument: FocusJump.goneText)
+                            if FocusJump.holdsForShots { return }
                             try? await Task.sleep(for: .seconds(FocusJump.capsuleSeconds))
                             if !Task.isCancelled { model.messageGone = false }
                         }
@@ -135,6 +146,7 @@ extension UIView {
             traits.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.14) : UIColor(Palette.ink).withAlphaComponent(0.08)
         }
         insertSubview(wash, at: 0)
+        if FocusJump.holdsForShots { return }
         UIView.animate(withDuration: 1.4, delay: 0.3, options: [.allowUserInteraction]) {
             wash.alpha = 0
         } completion: { _ in wash.removeFromSuperview() }

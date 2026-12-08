@@ -302,6 +302,13 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
                     }
+                case "feed-open-message", "feed-message-gone":
+                    // The tap on the post, driven here at launch (the chat opens on the post's message). No wait: the wash and the
+                    // capsule are held for the shot (`FocusJump.holdsForShots`), so the shot never races a clock.
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        store.jump(chat: DemoScreens.chatBotId, entry: screen == "feed-message-gone" ? "removed-entry" : DemoScreens.feedTargetEntry)
+                        app.openBot(BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId))
+                    }
                 case "botguest-chat", "botguest-thread", "botguest-chat-other", "botguest-thread-other":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.botGuestChatId)
@@ -326,6 +333,12 @@ private struct DebugHooks: ViewModifier {
                         roomScreen = screen
                     }
                 case "topic-routine", "topic-agents", "topic-ask": topicScreen = screen
+                case "feed-open-room":
+                    // A Feed post from a topic room: the room opens with the post's message centred.
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        store.jump(chat: DemoTopics.agents, entry: DemoTopics.feedTargetEntry)
+                        topicScreen = screen
+                    }
                 case "share-chat":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
