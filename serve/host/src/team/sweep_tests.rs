@@ -421,7 +421,8 @@ async fn an_agent_taken_out_of_the_room_has_its_open_items_ended_and_delivered_a
     let told = hub.store.thread(ROOM, &goal.thread, 50).unwrap();
     assert!(told.iter().any(|e| e.data["text"].as_str().is_some_and(|t| t.contains("coder was stopped on Fix login"))));
     let items = hub.store.team_items(&goal.id).unwrap();
-    assert!(hub.store.team_ask_done(&items[0].id, "ask1") && !hub.store.team_ask_done(&items[1].id, "ask2"));
+    let of = |m: &str| items.iter().find(|i| i.member == m).unwrap().id.clone();
+    assert!(hub.store.team_ask_done(&of("coder"), "ask1") && !hub.store.team_ask_done(&of("designer"), "ask2"));
 }
 
 #[tokio::test]
@@ -464,4 +465,20 @@ async fn a_card_of_an_item_run_keeps_the_goal_from_being_quiet_and_its_answer_is
     let after = goal_of(&hub, &goal.id);
     assert!(after.progress_seq > before.progress_seq, "an answered card is progress: {before:?} {after:?}");
     assert_eq!(after.quiet_n, 0);
+}
+
+#[tokio::test]
+async fn an_ask_with_no_recorded_run_is_never_lost() {
+    // A `more` ask queued behind the item's running turn never claims a pid (the record carries none): the run that answers
+    // it is the predecessor's. It ends by settling, by the lead's drop, or by Stop; the sweep never ends it.
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, lead) = open(&hub, &asks).await;
+    let r = call(&hub, &asks, &lead, hand("coder", "one")).await;
+    let item = r["item"]["id"].as_str().unwrap().to_owned();
+    asks.rows.lock().unwrap()[0].pid = Some(4001);
+    call(&hub, &asks, &lead, Verb::More { item, text: "and this".into() }).await;
+    round(&hub, &asks, &goal.id).await;
+    assert!(asks.ended.lock().unwrap().is_empty(), "the predecessor runs and the follow-up has no pid");
+    let items = hub.store.team_items(&goal.id).unwrap();
+    assert!(!hub.store.team_ask_done(&items[0].id, "ask2"));
 }

@@ -389,7 +389,7 @@ def liveness(mid, reg):
     key = (job_of(mid) or {}).get('key') or ''
     if '|as:' in key:
         out['name'] = key.split('|as:', 1)[1]
-    if reg.get('pid'):
+    if reg.get('pid') and reg.get('pid_claimed'):   # a --bg record holds its launcher's pid until the run claims its own
         out['pid'] = int(reg['pid'])
         out['pid_ms'] = ms_of(reg.get('pid_at') or reg.get('at'))
     if box(mid, 'parked').exists():
@@ -543,7 +543,7 @@ def claim_pid(mid):
     with box_locked():
         if (read_reg(mid) or {}).get('ended_at'):   # an end came between the record and this claim: the run must not start
             sys.exit(0)
-        patch_reg(mid, pid=os.getpid(), pid_at=time.time())
+        patch_reg(mid, pid=os.getpid(), pid_at=time.time(), pid_claimed=True)
 
 
 def started_before(pid, t):
