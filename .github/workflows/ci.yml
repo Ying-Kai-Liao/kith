@@ -383,6 +383,8 @@ jobs:
               - 'core/kernel/src/launch/plan.rs'
               - 'serve/host/src/market/access.rs'
               - 'serve/host/src/market/composio.rs'
+              - 'serve/host/src/market/composio/guest.rs'
+              - 'serve/host/src/market/own_accounts.rs'
               - 'core/runtime/src/authority/revoke.rs'
             # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
