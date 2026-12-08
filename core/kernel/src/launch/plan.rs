@@ -1351,14 +1351,18 @@ pub fn plan_in(
         None
     };
     // The non-secret env of the services this agent opted into (`env_from`), for an engine whose sandbox can't ask the core.
-    // Owner runs only; a name already set stays as it is.
-    if p_owner {
+    // Owner runs only; a name already set stays as it is. Every launch applies it (an empty list for a guest), so what an
+    // enclosing launch exported for its own agent is taken out before this one starts.
+    let service_vars = if p_owner {
         let mut sctx = secrets::Ctx::from_process(kernel);
         sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
         let made = secrets::service_env(&sctx, &env, agent);
         made.notes.iter().for_each(|n| say(n));
-        secrets::apply_service_env(&mut env, made.vars);
-    }
+        made.vars
+    } else {
+        Vec::new()
+    };
+    secrets::apply_service_env(&mut env, service_vars);
     let merged = mcp::merged(
         p_owner,
         permit_bin.as_deref(),

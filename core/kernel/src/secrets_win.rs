@@ -109,13 +109,26 @@ pub fn service_env(_c: &Ctx, _env: &HashMap<String, String>, _agent: &str) -> Se
     ServiceEnv::default()
 }
 
-/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is.
+/// Puts the exported variables into a launch's environment, as the Unix build's: first removes what an enclosing launch
+/// exported (named in `KITH_SERVICE_ENV`), then sets each name not already set and records what it set.
 #[allow(clippy::implicit_hasher)]
 pub fn apply_service_env(env: &mut HashMap<String, String>, vars: Vec<(String, String)>) {
+    let mark = env
+        .remove("KITH_SERVICE_ENV")
+        .or_else(|| env.remove("HQ_SERVICE_ENV"));
+    env.remove("HQ_SERVICE_ENV");
+    for k in mark.iter().flat_map(|m| m.split(',')) {
+        env.remove(k);
+    }
+    let mut set = Vec::new();
     for (k, v) in vars {
         if env.get(&k).is_none_or(String::is_empty) {
-            env.insert(k, v);
+            env.insert(k.clone(), v);
+            set.push(k);
         }
+    }
+    if !set.is_empty() {
+        env.insert("KITH_SERVICE_ENV".to_owned(), set.join(","));
     }
 }
 

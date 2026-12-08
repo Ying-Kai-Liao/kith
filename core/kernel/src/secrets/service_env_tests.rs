@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::kit::{Home, tables};
-use super::service_env::{apply, service_env};
+use super::service_env::{MARK, apply, service_env};
 use super::session::Env;
 
 /// A home with `echo` needing `jev`, opting into `env_from`, and the service spec.
@@ -77,8 +77,53 @@ fn a_secret_var_is_never_exported_even_when_an_override_names_it() {
     let h = home("secret", "jev", &spec(), &t);
     let vars = run(&h, &[("API_KEY", "launcher-secret")]);
     assert_eq!(val(&vars, "API_KEY"), None);
-    assert_eq!(val(&vars, "OTHER"), Some("ok"));
     assert!(!format!("{vars:?}").contains("launcher-secret"));
+}
+
+#[test]
+fn an_override_exports_only_a_name_the_spec_lists() {
+    let mut t = tbl();
+    t["env"] = json!({"echo": {"jev": {
+        "WHO": "kept-override",
+        "OPENAI_API_KEY": "sk-literal-pasted",
+        "OTHER": "plain"}}});
+    let h = home("speconly", "jev", &spec(), &t);
+    let vars = run(&h, &[]);
+    assert_eq!(val(&vars, "WHO"), Some("kept-override"));
+    assert_eq!(val(&vars, "OPENAI_API_KEY"), None);
+    assert_eq!(val(&vars, "OTHER"), None);
+    assert!(!format!("{vars:?}").contains("sk-literal-pasted"));
+}
+
+#[test]
+fn a_nested_launch_does_not_keep_the_enclosing_agents_values() {
+    // A's launch: its exports land and are recorded.
+    let h = home("nest", "jev", &spec(), &tbl());
+    let mut a_env = h.env();
+    apply(&mut a_env, run(&h, &[]));
+    let a_profile = a_env["JEV_BROWSER_PROFILE"].clone();
+    assert!(a_profile.ends_with("/browsers/echo"));
+    assert!(a_env[MARK].split(',').any(|n| n == "JEV_BROWSER_PROFILE"));
+
+    // B, launched from inside A's run, exports nothing (a guest, or no env_from): none of A's values stay.
+    let mut b_env = a_env.clone();
+    apply(&mut b_env, Vec::new());
+    for k in ["JEV_BROWSER", "JEV_BROWSER_PROFILE", "WHO", MARK, "HQ_SERVICE_ENV"] {
+        assert!(!b_env.contains_key(k), "{k}");
+    }
+    assert!(!format!("{b_env:?}").contains(&a_profile));
+
+    // B exports its own: they replace A's instead of being skipped as "already set".
+    let mut b_env = a_env.clone();
+    crate::launch::assemble::sync_env(&mut b_env); // a nested launch sees KITH_* mirrored as HQ_*
+    apply(
+        &mut b_env,
+        vec![("JEV_BROWSER_PROFILE".to_owned(), "/b/profile".to_owned())],
+    );
+    assert_eq!(b_env["JEV_BROWSER_PROFILE"], "/b/profile");
+    assert!(!b_env.contains_key("WHO"));
+    assert_eq!(b_env[MARK], "JEV_BROWSER_PROFILE");
+    assert!(!b_env.contains_key("HQ_SERVICE_ENV"));
 }
 
 #[test]
@@ -147,4 +192,6 @@ fn a_name_already_set_is_not_overwritten() {
     assert_eq!(env["A"], "mine");
     assert_eq!(env["B"], "new");
     assert_eq!(env["E"], "filled");
+    // only what this launch set is recorded: the launcher's own A is not ours to take out later
+    assert_eq!(env[MARK], "B,E");
 }
