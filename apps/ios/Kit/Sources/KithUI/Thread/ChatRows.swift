@@ -65,6 +65,7 @@ struct ChatRow: View {
                 UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction, origin: quoteOrigin,
                            fold: gistMode ? OwnGist.folded(ReplyQuote.split(entry.data.text ?? "").body) : nil, opened: gistOpened, toggleFold: toggleGist)
                 ReactionsRow(entry: entry)
+                FollowUpChips(entry: entry)
                 if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
             }
             .animation(Motion.reduced(Motion.layout, reduceMotion), value: entry.data.reactions)
@@ -84,6 +85,7 @@ struct ChatRow: View {
                         AuthorLabel(botId: entry.data.author ?? chat?.id, late: entry.data.isLate)
                     }
                 }
+                FollowUpReplyLine(entry: entry)
                 if let card = entry.data.richCard, card.drawsInChat, !(card.type == "result" && resultAsText) {
                     if card.type == "news" {
                         NewsCard(entry: entry, card: card)
@@ -114,6 +116,7 @@ struct ChatRow: View {
                             .transition(.opacity)
                     }
                     ReactionsRow(entry: entry)
+                    FollowUpChips(entry: entry)
                     if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
                 }
                 .padding(.leading, chat?.isGroup == true ? 34 : 0)
