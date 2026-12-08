@@ -65,6 +65,15 @@ check "ls --json: granted rows carry profile, status and env var names" "[ \"\$(
 check "ls text output unchanged (profile column, env value shown)" "'$K' auth ls | grep -q 'NOTION_VERSION=$ENVSECRET' && '$K' auth ls | grep -q 'notion/library'"
 run grant echo notion notion/other --json
 check "grant another profile of a held service: changed true" "[ \"\$(jv \"d['changed']\")\" = 'True' ]"
+# the host's give-a-key: --add joins what is held, in the same write, and never makes a profile
+run grant echo notion notion/library --add --json
+check "grant --add of a profile the agent holds, in a list: changed true, one object" "[ $rc = 0 ] && [ \"\$(jv \"d['ok']\")\" = 'True' ]"
+OUT=$(KITH_AGENT=echo "$K" auth granted notion --json)
+check "grant --add keeps the one it held (a list of both)" "[ \"\$(jv \"sorted(d['grants'])\")\" = \"['notion/library', 'notion/other']\" ]"
+run grant echo notion notion/never-made --add --json
+check "grant --add of a profile that does not exist: refused, nothing made" "[ $rc != 0 ] && [ \"\$(jv \"d['ok']\")\" = 'False' ]"
+OUT=$(KITH_AGENT=echo "$K" auth granted notion --json)
+check "a refused --add changed nothing" "[ \"\$(jv \"sorted(d['grants'])\")\" = \"['notion/library', 'notion/other']\" ]"
 
 # ---- refusals ----
 run grant echo nosuchservice nosuchservice/x --json

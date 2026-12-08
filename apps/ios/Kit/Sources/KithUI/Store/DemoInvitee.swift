@@ -7,7 +7,7 @@ import SwiftUI
 /// (four as member, whos-kai as guest) and she is in one group. She owns no computer.
 extension DemoScreens {
     /// (`asks-invitee` is the same invited person, on her Feed with the one ask that names her.)
-    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" || name == "task-invitee" }
+    public static var isInvitee: Bool { name?.hasPrefix("invitee-") == true || name == "asks-invitee" || name == "task-invitee" || isReplyMemberGroup }
 
     /// The invited person's chat with Kai, who invited her: a pinned row of her Crew.
     public static var inviteeKaiChat: PersonChatRow {
@@ -120,6 +120,7 @@ extension AccountStore {
         ]) }
         if DemoScreens.name == "task-invitee" { seedTaskChat(store, now: now, asked: true) }
         if DemoScreens.isInviteeGroup { seedInviteeGroup(store, now: now) }
+        if DemoScreens.isReplyMemberGroup { seedReplyMemberGroup(store, now: now) }
         if DemoScreens.isInviteeWelcome { seedInviteeWelcome(store) }
         store.connection = .online
         store.caughtUp = true

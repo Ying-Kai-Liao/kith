@@ -29,8 +29,8 @@ public enum DemoScreens {
             BotGuest(botId: "bg_act", name: "Rex Sr", state: .active, ownerPerson: "sam", ownerName: "Sam", agents: ["ada", "remy"],
                      limits: BotGuestLimits(ratePerHour: 60, concurrent: 2), connected: true, createdAt: now - 80 * hour,
                      joinedAt: now - 79 * hour, decidedAt: now - 78 * hour, decidedBy: "kai", lastSeenAt: now - 600_000, personId: "bot-1",
-                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestChatId : nil,
-                                                          threadRoot: DemoScreens.name?.hasPrefix("botguest") == true ? DemoScreens.botGuestRoot : nil,
+                     conversations: [BotGuestConversation(conversation: "c1", agent: "ada", chatBotId: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestChatId : nil,
+                                                          threadRoot: DemoScreens.seedsBotGuestChat ? DemoScreens.botGuestRoot : nil,
                                                           originLabel: "Dinner plans", lastAt: now - hour)]),
             BotGuest(botId: "bg_inv", name: "Nova Bot", state: .invited, agents: ["pip"], createdAt: now - hour),
             BotGuest(botId: "bg_join", name: "Joiner", state: .joining, agents: ["pip"], createdAt: now - hour),
@@ -41,15 +41,19 @@ public enum DemoScreens {
 
     /// The `botguest-*` demos: Rex (Sam's Grok bot) asked "personal"; its chat row and one conversation, shaped like a real host's.
     public static let botGuestChatId = "personal"
+    /// The demos where a bot's page has a chat to open (its Message pill): the `botguest-*` shots and the bot pages.
+    static var seedsBotGuestChat: Bool { name?.hasPrefix("botguest") == true || name == "bots-detail" || name == "bots-page" }
     public static let botGuestRoot = "bg-root"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
     public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : isTask ? "video" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
     public static var query: String { name == "crew-typing" ? "co" : "" }
     /// The demos that show more than one computer: a Mac that's offline and one that turned the phone away.
-    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers }
+    static var showsProblems: Bool { name == "problem" || name == "account-devices" || name == "machine" || isComputers || isComputerPage }
     /// The Computers page demo and its scrolled variant.
     public static var isComputers: Bool { name == "computers" || name == "computers-bottom" }
+    /// The one-Mac page demos (`computer-one`, `-bottom`, `-busy`, `-offline`, `-denied`): the Computers list with that Mac's page pushed.
+    public static var isComputerPage: Bool { name?.hasPrefix("computer-") == true }
     /// Simulator shots against a real host: `SIMCTL_CHILD_KITH_OPEN_<what>=<value>` opens that screen
     /// (`SPEND=architect` or `architect/limit`, `BOARD=1`, `SHARE=1`, `USAGE_SCROLL=spend`).
     public static func open(_ what: String) -> String? { ProcessInfo.processInfo.environment["KITH_OPEN_\(what)"] }
@@ -148,7 +152,18 @@ extension AccountStore {
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
-        if DemoScreens.name == "machine" { store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000) }
+        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" {
+            store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000)
+        } else if DemoScreens.isComputerPage {
+            store.machineHealth = demoHealth(state: .ok, holding: false, free: 188_000_000_000, cpu: 12)
+        }
+        // The Show screen pill needs a screen helper on the Mac.
+        if DemoScreens.isComputerPage {
+            var screen = ScreenState()
+            screen.enabled = true
+            screen.connected = true
+            store.screen = screen
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if DemoScreens.isInvitee {
             seedInvitee(accounts, store, now: now)
@@ -187,15 +202,17 @@ extension AccountStore {
             DemoTopics.seed(store, now: now)
         } else if DemoScreens.isTask {
             seedTaskChat(store, now: now, asked: false)
+        } else if DemoScreens.isReply {
+            seedReply(store, now: now)
         } else {
             seedChat(store, now: now)
         }
         seedBoard(store, now: now)
         seedRoom(store, now: now)
-        if DemoScreens.name?.hasPrefix("bots-") == true || DemoScreens.name?.hasPrefix("botguest") == true {
+        if (DemoScreens.name?.hasPrefix("bots-") == true && DemoScreens.name != "bots-empty") || DemoScreens.name?.hasPrefix("botguest") == true {
             store.botGuests.seedDemo(DemoScreens.demoBots(now: now))
         }
-        if DemoScreens.name?.hasPrefix("botguest") == true { seedBotGuestChat(store, now: now) }
+        if DemoScreens.seedsBotGuestChat { seedBotGuestChat(store, now: now) }
         store.connection = .online
         store.caughtUp = true
         return accounts
@@ -509,8 +526,8 @@ private struct DemoPeopleHost: PeopleHost {
 }
 
 /// A made-up `hostHealth` answer for the machine demo: busy and holding (62 Claude processes) or low on space.
-@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64) -> HostContract.HostHealth {
-    let cpu: HostContract.JSONValue = .object(["percent": .double(92), "cores": .int(10), "load1": .double(104)])
+@MainActor private func demoHealth(state: HostContract.HostState, holding: Bool, free: Int64, cpu percent: Double = 92) -> HostContract.HostHealth {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(percent), "cores": .int(10), "load1": .double(percent > 50 ? 104 : 1.4)])
     return HostContract.HostHealth(
         at: Int64(Date().timeIntervalSince1970 * 1000), cpu: cpu,
         memory: HostContract.HostMemory(pressure: holding ? .warn : .normal, usedBytes: 13_000_000_000, totalBytes: 16_000_000_000,

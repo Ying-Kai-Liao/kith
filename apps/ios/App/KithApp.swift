@@ -176,7 +176,7 @@ private struct DebugHooks: ViewModifier {
                 switch youScreen {
                 case "you-display": DisplayPage()
                 case "you-privacy": PrivacyPage()
-                case "you-hidden": HiddenAgentsPage()
+                case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
@@ -262,6 +262,13 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "notif-preprompt" {
                 NotificationsPrePromptView(owner: "Kai", agent: "Ada", turnOn: {}, notNow: {}).background(Palette.background)
             }
+            // Add a Mac, as the sheet over Computers: `add-mac`, `add-mac-paste`, `add-mac-error`, `add-mac-success`.
+            if DemoScreens.name?.hasPrefix("add-mac") == true {
+                AddMacSheet()
+                    .environment(app)
+                    .environment(app.account)
+                    .background(Palette.background)
+            }
             if let screen = DemoScreens.name, screen.hasPrefix("pairing-") {
                 Group {
                     if screen == "pairing-welcome" { WelcomeView {} } else { PairingView(onSkip: {}) { BackButton {} } }
@@ -291,7 +298,8 @@ private struct DebugHooks: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 switch screen {
                 case "settings": youScreen = "you"
-                case "computers", "computers-bottom", "account", "account-devices", "machine": app.showComputers = true
+                case "computers", "computers-bottom", "account", "account-devices", "machine",
+                     "computer-one", "computer-one-bottom", "computer-busy", "computer-offline", "computer-denied": app.showComputers = true
                 case "problem": youScreen = "you"
                 case "widgets": youScreen = "you-widgets"
                 case "chat", "asks-chat", "task-owner", "task-owner-open", "task-invitee", "chatbugs", "chatbugs-scroll", "mermaid", "news", "mainchat", "mainchat-top":
@@ -345,10 +353,18 @@ private struct DebugHooks: ViewModifier {
                 case "people-confirm":
                     // A link asks first, on its own over the home screen.
                     app.openLinkAdd(code: DemoPeopleCloud.benCode)
+                case "reply-agent-composer", "reply-agent-sent", "reply-group-composer", "reply-group-sent",
+                     "reply-member-group-composer", "reply-member-group-sent":
+                    let chat = screen.hasPrefix("reply-member-group") ? DemoScreens.inviteeGroupId
+                        : screen.hasPrefix("reply-group") ? DemoScreens.replyGroupId : DemoScreens.chatBotId
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: chat)
+                    }
+                case "reply-person-sent": app.accounts.selection = PersonChatRoute.ref("ben")
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
@@ -365,9 +381,8 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
                 case "bots-share": shareScreen = "share-sheet"
-                case "bots-settings": youScreen = "you-bots"
-                case "bots-people", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "bots-people", "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
+                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }
@@ -463,6 +478,7 @@ final class AppStore {
             if DemoScreens.isPersonAgents { personChats = DemoScreens.personAgentsStore() }
             if DemoScreens.isPeopleAdded { personChats = DemoScreens.peopleAddedStore() }
             if DemoScreens.isPeopleShare { personChats = DemoScreens.peopleShareStore() }
+            if DemoScreens.name == "reply-person-sent" { personChats = DemoScreens.replyPersonStore() }
             return
         }
         #endif

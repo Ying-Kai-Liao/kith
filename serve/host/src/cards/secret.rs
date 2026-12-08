@@ -733,6 +733,27 @@ pub async fn revoke_key(agent: &str, service: &str, profile: &str) -> anyhow::Re
     Ok(json!({"ok": true}))
 }
 
+/// `grantKey {agent, service, profile}`: lets one agent use a key that already exists. The counterpart of `revoke_key`;
+/// names only, no value passes. It is one `kith-auth grant --add` of the one profile: kith-auth adds it to what the agent
+/// holds and requires it to exist, in the same locked write, so a revoke that lands first is never undone (the host reads
+/// nothing and writes the union itself).
+pub async fn grant_key(agent: &str, service: &str, profile: &str) -> anyhow::Result<Value> {
+    if !agent_ok(agent)
+        || agent.contains(['@', ','])
+        || !label_ok(service)
+        || split_profile(profile).is_none_or(|(s, _)| s != service)
+    {
+        // `agent@person` is that person's own slot, not an agent of the owner's; kith-auth splits a name on commas, so one
+        // call would grant several agents.
+        return Err(UserError("That key can't be given".into()).into());
+    }
+    let ran = kith_auth(&["grant", agent, service, profile, "--add", "--json"], None).await;
+    if !ran.is_some_and(|r| r.ok) {
+        return Err(UserError("Couldn't give access right now".into()).into());
+    }
+    Ok(json!({"ok": true}))
+}
+
 // ---- the owner's own entry point
 
 /// The owner's chat a key card for `agent` lands in: their chat with it when it is a chat agent (and the answer resumes
