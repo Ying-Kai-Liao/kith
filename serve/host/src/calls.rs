@@ -263,7 +263,7 @@ pub fn chat_of(hub: &Hub, agent: &str, person: Option<&str>) -> Option<String> {
 }
 
 /// An agent rings its person. `bot_id` is the chat the agent works in, which also says who is called. The answer's
-/// `status` is `ringing`, `busy`, `rate-limited` or `not-allowed`. `from` is the agent a run says it is (`kith-call`
+/// `status` is `ringing`, `busy`, `rate-limited`, `quiet` or `not-allowed`. `from` is the agent a run says it is (`kith-call`
 /// sends `KITH_AGENT`): a label for the call screen only.
 #[cfg(test)]
 fn ring(hub: &Arc<Hub>, bot_id: &str, reason: &str, from: Option<&str>) -> Result<Value> {
@@ -396,6 +396,15 @@ pub fn greet(hub: &Arc<Hub>, who: Option<&str>, id: &str) -> Result<Value> {
     Ok(json!({}))
 }
 
+/// The answer for a call a follow-up the agent set itself may not make (`quiet`, with a plain reason), or `None`. `ask` is the
+/// run's token (`KITH_ASK_TOKEN`) when it sent one: it names the run, and so the follow-up row the call comes from. A call
+/// without one, or from a run that is no follow-up's, is not held. The limits above still apply to every call that rings.
+pub fn held(hub: &Hub, ask: Option<&str>) -> Option<Value> {
+    let (agent, session) = crate::runauth::table().session_of(ask?)?;
+    let reason = crate::buzz::quiet_call(&hub.store, &agent, &session, now_ms())?;
+    Some(json!({"status": "quiet", "reason": reason}))
+}
+
 /// `callPerson` and the `call_person` tool, after the caller has said which chat it is. With `wait` the answer holds
 /// until the person answered or the ring ended: `status` then is `accepted`, `declined` or `missed`.
 pub async fn ring_and_wait(
@@ -437,7 +446,7 @@ pub async fn ring_and_wait_with(
 pub fn tool() -> Value {
     json!({
         "name": "call_person",
-        "description": "Ring the person you work for, as a phone call in their open Kith app. Use it only when something needs their voice now; it can be used once per 10 minutes and 6 times a day. The answer's status is ringing (the call is on their screen; if they decline or miss it, your reason shows in the chat), busy, rate-limited or not-allowed. Don't wait for it or call again.",
+        "description": "Ring the person you work for, as a phone call in their open Kith app. Use it only when something needs their voice now; it can be used once per 10 minutes and 6 times a day. The answer's status is ringing (the call is on their screen; if they decline or miss it, your reason shows in the chat), busy, rate-limited, quiet (a follow-up you set yourself doesn't ring; post to the Feed instead) or not-allowed. Don't wait for it or call again.",
         "inputSchema": {
             "type": "object",
             "properties": {"reason": {"type": "string", "description": "Why you are calling, in a few words. The person reads it on the call screen."}},

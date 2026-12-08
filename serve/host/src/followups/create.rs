@@ -17,6 +17,8 @@ pub struct Who<'a> {
     pub run_id: &'a str,
     pub session: &'a str,
     pub interactive: bool,
+    /// The job this run is a turn of, `<agent>:<job>:<engine>` (the token's, fixed where it was issued).
+    pub schedule: Option<&'a str>,
     /// An owner token (`TokenScope::OwnerAsk`).
     pub owner: bool,
     /// Whether the token names a room.

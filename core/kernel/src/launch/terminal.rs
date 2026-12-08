@@ -41,6 +41,8 @@ pub struct Term<'a> {
     pub held: bool,
     /// The kith program that is running (where the stub sits beside).
     pub kbin: Option<PathBuf>,
+    /// The `kithpermit` MCP server's config (JSON), for the follow-up tools of an interactive owner session.
+    pub permit_mcp: String,
     pub ctx: &'a Ctx<'a>,
     pub deps: &'a Deps<'a>,
 }
@@ -63,6 +65,19 @@ fn has_denied_hook(settings: &str) -> bool {
         l.find("permit")
             .is_some_and(|i| l[i..].contains(" denied --dir"))
     })
+}
+
+/// The `kithpermit` server's config limited to the follow-up tools (`KITH_PERMIT_TOOLS`); the token comes from the run's own
+/// environment, as for a `claude -p` run. `None` when the program is unknown (no config to extend).
+fn followup_mcp(permit_mcp: &str) -> Option<String> {
+    let mut doc: serde_json::Value = serde_json::from_str(permit_mcp).ok()?;
+    let entry = doc["mcpServers"]["kithpermit"].as_object_mut()?;
+    let tools = crate::permit::FOLLOW_UP_TOOLS.join(",");
+    entry.insert(
+        "env".to_owned(),
+        serde_json::json!({"KITH_PERMIT_TOOLS": tools}),
+    );
+    Some(doc.to_string())
 }
 
 /// `$PWD` as a shell names it (a symlinked folder keeps its own name), else the physical folder.
@@ -91,6 +106,7 @@ pub fn claude(t: Term<'_>, taker: &Taker<'_>, pid: i64) -> i32 {
         alone,
         held: want_held,
         kbin,
+        permit_mcp,
         ctx,
         deps,
     } = t;
@@ -181,12 +197,18 @@ pub fn claude(t: Term<'_>, taker: &Taker<'_>, pid: i64) -> i32 {
         let out = permit_run(
             &asking,
             kernel,
-            &["issue", agent, &session, &pid.to_string()],
+            // a tty launch of the owner's own session: the one place that says `--interactive` (design follow-ups 5)
+            &["issue", agent, &session, &pid.to_string(), "--interactive"],
         );
         eprint!("{}", out.stderr);
         if out.code == 0 {
             for (k, v) in session::exports(&out.stdout) {
                 env.insert(k, v);
+            }
+            // The token is the owner's, and this session is the owner's own: it may set its follow-ups. Only those tools: the
+            // entry is limited to them, so no other tool of the server shows up in an ordinary terminal session.
+            if let Some(cfg) = followup_mcp(&permit_mcp) {
+                args.extend(["--mcp-config".to_owned(), cfg]);
             }
         }
     }
@@ -304,6 +326,21 @@ fn adapter_run(me: &str, harness: &str, flags: Vec<String>, env: &Env, how: Engi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_terminal_session_gets_the_permit_server_limited_to_the_follow_up_tools() {
+        let cfg =
+            r#"{"mcpServers":{"kithpermit":{"command":"/b/kith","args":["kernel","permit"]}}}"#;
+        let got: serde_json::Value = serde_json::from_str(&followup_mcp(cfg).unwrap()).unwrap();
+        let e = &got["mcpServers"]["kithpermit"];
+        assert_eq!(e["command"], "/b/kith");
+        assert_eq!(
+            e["env"]["KITH_PERMIT_TOOLS"],
+            "follow_up,follow_ups,follow_up_cancel"
+        );
+        assert!(followup_mcp("").is_none() && followup_mcp("{}").is_none());
+    }
 
     #[test]
     fn the_denied_hook_is_the_one_the_settings_write() {

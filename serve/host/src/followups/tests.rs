@@ -81,7 +81,7 @@ fn store() -> Store {
 }
 
 fn who(session: &str) -> Who<'_> {
-    Who { agent: "personal", run_id: "r1", session, interactive: false, owner: true, room: false }
+    Who { agent: "personal", run_id: "r1", session, interactive: false, schedule: None, owner: true, room: false }
 }
 
 fn req(at: i64, key: &str) -> Request {
@@ -211,6 +211,30 @@ fn a_terminal_session_and_the_owners_own_routine_count_and_an_edit_of_the_routin
     // A job nobody marked is the agent's.
     c.put("personal", &json!({"id": "wake-1", "task": "wake", "trigger": {"type": "once", "at": 1}})).unwrap();
     assert!(create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 30 * DAY, "w"), NOW).is_err());
+}
+
+/// The kernel keeps a job run's token on its own session (a card's resume reads it as a Claude session) and names the job in
+/// `schedule`: the routine signal reads that, so a parked run still resumes and a routine's follow-up still counts.
+#[test]
+fn a_job_run_is_known_by_its_schedule_field_while_its_session_stays_its_own() {
+    let (s, c) = (store(), Fake::new());
+    let task = "plan the week";
+    c.put("personal", &json!({"id": "weekly", "task": task, "trigger": {"type": "once", "at": 1}})).unwrap();
+    s.routine_mark_put("personal", "weekly", &task_hash(task), NOW).unwrap();
+    let sid = "3f2a9c1e-0000-4000-8000-000000000000";
+    let session = format!("run:o:{sid}");
+    let mut run = who(&session);
+    run.schedule = Some("personal:weekly:claude");
+    let made = create(&s, &c, &run, &req(NOW + 30 * DAY, "r"), NOW).unwrap();
+    assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
+    // the same session with no schedule field is the agent's own
+    run.schedule = None;
+    assert!(create(&s, &c, &run, &req(NOW + 30 * DAY, "r2"), NOW).is_err());
+    // and that session is a Claude session id a card's resume takes as it always did
+    assert!(crate::terminal::claim::safe_session(sid));
+    // a `schedule:...` session is not one: a card parked under it would be ended unanswered (cards/resume.rs), which is why the
+    // job rides beside the session and not in it
+    assert!(!crate::terminal::claim::safe_session("schedule:personal:weekly:claude"));
 }
 
 #[test]
