@@ -37,6 +37,7 @@ The Windows job was the critical path of a pull request run (19 to 20 minutes ag
 ## Packages
 
 1. screens-on-demand: screens.yml stops running on every PR.
+   - screens-fewer: a label runs once (no re-run on push), shoots only the screens named (`screens:` line in the PR body or the dispatch input), light by default.
 2. drop-windows and cache hygiene: remove the Windows jobs and workflows; PR runs restore the npm cache but never save it.
 3. main-push dedupe: a push to main re-runs ios and desktop the batch run just passed.
 4. desktop job speed.
