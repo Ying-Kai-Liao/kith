@@ -1,7 +1,9 @@
 //! What a person has of an agent in one group room (multi-agent people, host half): the agent given to them (`Given`), the
 //! agent the owner let them use in this room only (`Allowed`, the core's `people.roomGrant`), or nothing but the room's
 //! reader answer (`Reader`: seated, may not start a turn of it). The core is the truth for all three; the host keeps a
-//! plain list of the allows it made (`kv` key [`KEY`]) only so the owner can list them and take one back.
+//! plain list of the allows it made (`kv` key [`KEY`]) only so the owner can list them and take one back: it never seats
+//! anyone. A seat by an allow is the core's `Allowed` for an agent in the room now (`room_people::live_seat`), and the
+//! synchronous check ([`allowed_now`]) reads what the last live check found, kept in memory only.
 //!
 //! A revoke or a removal needs nothing from here: the core refuses a revoked person before it looks at a grant, and the
 //! host drops her holds and allows first (`room_hold::drop_person`).
@@ -11,6 +13,7 @@ use crate::hub::Hub;
 use crate::store::Store;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 /// The kv key of the list of room allows the host made.
@@ -71,9 +74,35 @@ fn edit(store: &Store, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
     store.kv_set(KEY, &serde_json::to_string(&all)?)
 }
 
-/// Whether the owner let a person (under any of `ids`) use an agent in `room`, from the host's own list of allows.
-pub fn has_allow(store: &Store, ids: &[String], room: &str) -> bool {
-    list(store).iter().any(|g| g["room"] == room && ids.iter().any(|id| g["person"] == id.as_str()))
+/// What the last live check (or allow) found per (room, person id): the agents the core said `Allowed` for. In memory
+/// only, so a host start knows none and the synchronous check fails closed until a live check has run.
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+/// (room, person id) -> the agents found `Allowed`.
+type Seen = HashMap<(String, String), BTreeSet<String>>;
+
+fn seen<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
+    let mut g = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(g.get_or_insert_with(HashMap::new))
+}
+
+/// Records what a live check of every agent of `room` found: `allowed` replaces what was known for each of `ids`.
+pub fn note_allowed(room: &str, ids: &[String], allowed: &BTreeSet<String>) {
+    seen(|m| {
+        for id in ids {
+            m.insert((room.to_owned(), id.clone()), allowed.clone());
+        }
+    });
+}
+
+/// Whether the last live check found the core `Allowed` a person (under any of `ids`) for one of `agents` (the room's
+/// agents now) in `room`. An agent that left the room no longer counts, whatever the core keeps.
+pub fn allowed_now(ids: &[String], room: &str, agents: &[String]) -> bool {
+    seen(|m| {
+        ids.iter()
+            .filter_map(|id| m.get(&(room.to_owned(), id.clone())))
+            .any(|allowed| agents.iter().any(|a| allowed.contains(a)))
+    })
 }
 
 /// What the owner set `person` as a monthly limit on `agent`, in dollars: theirs on the agent, else the fixed fallback.
@@ -102,6 +131,7 @@ pub async fn allow(hub: &Hub, room: &str, person: &str, agent: &str, budget: f64
     let params =
         json!({"agent": agent, "person": person, "room": room, "budget": budget.to_string(), "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    seen(|m| m.entry((room.to_owned(), person.to_owned())).or_default().insert(agent.to_owned()));
     edit(&hub.store, |all| {
         all.retain(|g| !(g["room"] == room && g["person"] == person && g["agent"] == agent));
         all.push(
@@ -117,6 +147,14 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
     }
     let params = json!({"agent": agent, "person": person, "room": room, "remove": true, "viaSwitch": true});
     crate::api::authority::owner_call("people.roomGrant", params, false).await?;
+    // Under every id of anyone in the room: fail closed until the next live check reads the core again.
+    seen(|m| {
+        for ((r, _), allowed) in m.iter_mut() {
+            if r == room {
+                allowed.remove(agent);
+            }
+        }
+    });
     let mut had = false;
     edit(&hub.store, |all| {
         let before = all.len();
@@ -129,6 +167,7 @@ pub async fn disallow(hub: &Hub, room: &str, person: &str, agent: &str) -> Resul
 /// The allows of `person` (under any of `ids`) are forgotten here; the core forgets them on a removal itself and keeps them
 /// across a revoke.
 pub fn forget_person(store: &Store, ids: &[String]) {
+    seen(|m| m.retain(|(_, id), _| !ids.contains(id)));
     let _ = edit(store, |all| all.retain(|g| !ids.iter().any(|id| g["person"] == id.as_str())));
 }
 

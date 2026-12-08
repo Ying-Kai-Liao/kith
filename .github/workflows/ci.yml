@@ -360,6 +360,9 @@ jobs:
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/store/room_people.rs'
               - 'serve/host/src/remote/core_revokes.rs'
+              # RoomSeat.tla: the host's seat by a room allow (live_seat, seat_now, the record of what the core allowed)
+              - 'serve/host/src/chat/room_access.rs'
+              - 'serve/host/src/chat/room_post.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
