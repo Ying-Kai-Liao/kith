@@ -18,6 +18,9 @@ public struct CallPush: Equatable, Sendable {
 
     /// Longest this app rings from the moment the push arrives.
     public static let maxRing: TimeInterval = 90
+    /// Shortest ring for a push that arrived with its deadline already past: APNs drops a voip push after 60 s, so one
+    /// that arrives is live, and a small clock skew must not end it at once.
+    public static let minRing: TimeInterval = 30
 
     /// nil when the payload is not a readable call push; the caller still has to report it to CallKit.
     public static func parse(_ payload: [AnyHashable: Any], now: Date = .now) -> CallPush? {
@@ -83,7 +86,7 @@ public struct CallLedger: Sendable {
 
     public enum Add: Equatable, Sendable {
         case new(UUID)
-        /// A second push for a call already shown, or one already past its deadline.
+        /// A second push for a call already shown.
         case rejected
     }
 
@@ -96,7 +99,9 @@ public struct CallLedger: Sendable {
     public func owns(key: String) -> Bool { entry(key: key) != nil }
 
     public mutating func add(_ push: CallPush, uuid: UUID = UUID(), now: Date = .now) -> Add {
-        guard entry(key: push.key) == nil, push.deadline > now else { return .rejected }
+        guard entry(key: push.key) == nil else { return .rejected }
+        var push = push
+        if push.deadline <= now { push.deadline = now.addingTimeInterval(CallPush.minRing) }
         entries[uuid] = Entry(uuid: uuid, push: push, phase: .ringing)
         return .new(uuid)
     }
