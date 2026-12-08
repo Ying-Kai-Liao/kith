@@ -12,7 +12,7 @@
 # appearance on one macOS runner, and the free plan has 5 macOS slots for the account):
 #   - on a branch:  gh workflow run screens.yml -f ref=<branch> -f screens="demo-feed demo-crew-typing" -f appearance=both
 #       screens    mode names from `modes` in apps/ios/tools/screens.sh, space or comma separated, "demo-" prefix optional;
-#                  empty = every mode (avoid). An unknown name fails and lists the valid ones.
+#                  empty fails the run; the literal `all` = every mode (avoid). An unknown name fails and lists the valid ones.
 #       appearance light (default) | dark | both
 #   - on a PR:      put a line `screens: demo-feed demo-crew-typing` (and optionally `appearance: both`) in the PR body,
 #                   then gh pr edit <n> --add-label screens. It runs ONCE for that label; a push starts nothing, and
@@ -28,7 +28,7 @@ on:
         required: false
         default: ''
       screens:
-        description: 'iOS modes to shoot, e.g. "demo-feed demo-crew-typing" (empty = all)'
+        description: 'iOS modes to shoot, e.g. "demo-feed demo-crew-typing" (empty fails; the literal all = every mode)'
         required: false
         default: ''
       appearance:
@@ -73,12 +73,18 @@ jobs:
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
             screens="$IN_SCREENS"; appearance="${IN_APPEARANCE:-light}"; run=true
+            if [ -z "$(echo "$screens" | tr -d ' ,')" ]; then
+              echo "::error::screens is empty. Name the screens (e.g. \"demo-feed demo-crew-typing\") or pass the literal all for every mode."
+              exit 1
+            fi
           else
             screens=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Ss]creens:[[:space:]]*//p' | head -n 1)
             appearance=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Aa]ppearance:[[:space:]]*//p' | head -n 1)
             appearance="${appearance:-light}"
             if [ -n "$screens" ]; then run=true; else run=false; echo "No 'screens: <modes>' line in the PR body: nothing to shoot."; fi
           fi
+          # The literal `all` is the full set; screens.sh reads an empty list as every mode.
+          [ "$(echo "$screens" | tr -d ' ,')" = all ] && screens=""
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "screens=$screens" >> "$GITHUB_OUTPUT"
           echo "appearance=$appearance" >> "$GITHUB_OUTPUT"
