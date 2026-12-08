@@ -364,7 +364,7 @@ struct YouView: View {
     @ViewBuilder private func destination(_ route: YouRoute) -> some View {
         switch route {
         case .account: AccountSwitcherView(pushed: true)
-        case .usage: YouComputerPage("Usage") { UsageView().environment($0).id($0.computer.id) }
+        case .usage: YouUsagePage()
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
@@ -619,6 +619,29 @@ private struct YouSectionPage<Content: View>: View {
     var body: some View {
         CardForm { content }
             .page(title, pushed: true)
+    }
+}
+
+/// Usage draws its own InnerPage header, so this picks the computer like YouComputerPage without a second header.
+private struct YouUsagePage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            UsageView(
+                computers: accounts.ownedComputers.count > 1 ? accounts.ownedComputers : [],
+                pick: { id in
+                    picked = id
+                    accounts.storage.lastComputerId = id
+                    WidgetCenter.shared.reloadTimelines(ofKind: "KithUsage")
+                }
+            )
+            .environment(store).id(store.computer.id)
+        } else {
+            YouComputerPage("Usage") { _ in EmptyView() }
+        }
     }
 }
 
