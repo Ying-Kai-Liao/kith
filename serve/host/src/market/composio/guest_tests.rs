@@ -916,3 +916,26 @@ async fn an_unreadable_row_keeps_every_kept_key_and_the_map_is_never_overwritten
     assert!(guest::stash_key(&store, "ak_THIRD").is_err());
     assert!(guest::prune_retired(&store, &[], &[]).is_err());
 }
+
+#[tokio::test]
+async fn a_change_that_fails_after_the_new_key_was_saved_still_keeps_the_old_key_and_closes_the_guests() {
+    let fake = Fake::start(drive_fake("ACTIVE")).await;
+    let (store, core) = (guest_store(), FakeCore::new(view()));
+    let (profile, inc) = with_account(&core, &store);
+    set_pending(&store, &pending("pat"));
+    let out = own_accounts::around_key_change(&store, &core, "ak_NEW", async {
+        // the key is saved, then the first read with it fails
+        let mut c = config(&store)?;
+        c.key = "ak_NEW".into();
+        save(&store, &c)?;
+        Err::<(), _>(anyhow!("Composio's answer had no list of connected apps. Try again."))
+    })
+    .await;
+    assert!(out.unwrap_err().to_string().contains("no list of connected apps"), "the change's own error is returned");
+    assert_eq!(core.methods(), ["people.ownAccountDisconnect", "people.secretDrop"], "the guests were closed");
+    assert_eq!(guest::pendings_of(&store, "pat"), Vec::<Pending>::new(), "the open sign-in was owed and paid");
+    assert_eq!(guest::owed(&store), Vec::<String>::new());
+    assert!(guest::read_slot(&store, &profile, &inc).unwrap().is_none());
+    let keys = fake.keys_of("DELETE", "/connected_accounts/ca_ben");
+    assert!(!keys.is_empty() && keys.iter().all(|k| k == KEY), "paid with the old key: {keys:?}");
+}

@@ -385,7 +385,8 @@ pub async fn retire_key(store: &Store, core: &impl OwnCore) {
 
 /// Runs `change` (the owner's key change at the Composio setup) with the guests' accounts looked after around it: the key in
 /// use is kept before, and again once the change worked (a sweep may have dropped the first copy meanwhile, and a sign-in
-/// may have started under that key), and only then are the guests closed and owed. A change that fails closes nothing.
+/// may have started under that key), and only then are the guests closed and owed. This holds when the change fails after
+/// the new key was saved; one that fails with the key unchanged closes nothing.
 pub async fn around_key_change<T>(
     store: &Store,
     core: &impl OwnCore,
@@ -397,10 +398,16 @@ pub async fn around_key_change<T>(
     if old.is_some() {
         guest::stash_current_key(store)?;
     }
-    let out = change.await?;
-    if let Some(old) = old {
-        guest::stash_key(store, &old)?;
+    let out = change.await;
+    // Whatever the change returned: the new key may already be saved (it can fail after, on the first read with it), so what
+    // counts is the key in use now. If it is no longer the old one, the old one is kept again and the guests are closed.
+    if let Some(old) = old
+        && guest::current_fp(store).as_deref() != Some(guest::key_fp(&old).as_str())
+    {
+        if let Err(e) = guest::stash_key(store, &old) {
+            tracing::warn!(error = format!("{e:#}"), "couldn't keep the old Composio key again; the early copy stands");
+        }
         retire_key(store, core).await;
     }
-    Ok(out)
+    out
 }
