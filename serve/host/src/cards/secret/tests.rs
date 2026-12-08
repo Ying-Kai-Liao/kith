@@ -746,7 +746,12 @@ async fn only_the_owner_provides_lists_or_revokes() {
     assert_eq!(gone, json!({"ok": true}));
     assert!(f.log("calls.log").contains(r#"["revoke", "house", "github", "--profile", "github/work"]"#));
     // Nothing but well-formed names reach kith-auth.
-    for bad in [("-x", "github", "github/work"), ("house", "github", "slack/work"), ("house", "Git", "git/work")] {
+    for bad in [
+        ("-x", "github", "github/work"),
+        ("house", "github", "slack/work"),
+        ("house", "Git", "git/work"),
+        ("coder,house", "github", "github/home"),
+    ] {
         assert!(revoke_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
     }
 }
