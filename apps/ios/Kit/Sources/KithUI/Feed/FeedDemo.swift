@@ -59,7 +59,7 @@ public enum FeedDemo {
     }
 
     public static let bots = [bot("mira", "Mira", color: "kith:violet"), bot("otto", "Otto", color: "kith:teal"),
-                              bot("juno", "Juno", color: "kith:sun"), bot("main", "Main", color: "kith:sky"), bot("coder", "Coder", color: "kith:teal"),
+                              bot("juno", "Juno", color: "kith:sun"), bot("main", "Main", color: "kith:sky"), bot("coder", "Coder", color: "kith:sky"),
                               bot("crew", "Studio", color: "", group: ["mira", "otto"])]
 
     static func post(_ id: String, _ agent: String, _ kind: String, _ title: String, _ line: String, minutes: Int64,
@@ -89,6 +89,10 @@ public enum FeedDemo {
         case "feed-open-message", "feed-message-gone":
             pages = [post("p10", "coder", "update", "Nightly backup", "Done: 214 files, 3.1 GB, no errors.", minutes: 12, chat: DemoScreens.chatBotId,
                           entry: DemoScreens.name == "feed-message-gone" ? "removed-entry" : DemoScreens.feedTargetEntry)]
+        // A post from a topic room: a tap opens that room on the message.
+        case "feed-open-room":
+            pages = [post("p12", "coder", "update", "Migrations run once", "The lock is taken before the first file.", minutes: 66, chat: DemoTopics.agents,
+                          entry: DemoTopics.feedTargetEntry)]
         // Links in a line (one marked, one bare) and the link card of a claude.ai artifact.
         case "feed-link":
             pages = [post("p11", "mira", "update", "Trip plan is ready",

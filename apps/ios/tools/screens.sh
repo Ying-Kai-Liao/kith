@@ -97,6 +97,7 @@ modes=(
   "demo-feed-page-failed|-kithDemoScreens feed-page-failed"
   "demo-feed-open-message|-kithDemoScreens feed-open-message"
   "demo-feed-message-gone|-kithDemoScreens feed-message-gone"
+  "demo-feed-open-room|-kithDemoScreens feed-open-room"
   "demo-feed-link|-kithDemoScreens feed-link"
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"

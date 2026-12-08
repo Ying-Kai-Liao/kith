@@ -227,6 +227,9 @@ private struct ConversationCollection: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.parent?.focused?()
                 self?.view.layoutIfNeeded()
+                // Rows were laid out at estimated heights when the first scroll ran (a chat just opened): centre again
+                // now that they have their real ones, or the message lands off its place, even at the top.
+                if let path = self?.dataSource.indexPath(for: id) { self?.view.scrollToItem(at: path, at: .centeredVertically, animated: false) }
                 guard let cell = self?.view.cellForItem(at: path) else { return }
                 cell.contentView.flash()
                 UIAccessibility.post(notification: .layoutChanged, argument: cell)
