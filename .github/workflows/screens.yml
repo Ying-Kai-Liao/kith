@@ -8,9 +8,15 @@
 #   2. In apps/ios/tools/screens.sh, add one line to `modes`: "demo-<name>|-kithDemoScreens <name>" (shards pick modes by index, nothing else to do).
 #   3. Optionally map its file to a mock in `mock_for` in scripts/screens-summary.sh.
 #
-# Screens runs only when asked (it is a long macOS run, and the free plan has 5 macOS slots for the account):
-#   - on a PR:      gh pr edit <n> --add-label screens   (runs now, and again on every later push while the label is on)
-#   - on a branch:  gh workflow run screens.yml -f ref=<branch>
+# How to ask for shots (Screens runs only when asked, and only the screens named: the full set is 126+ shots per
+# appearance on one macOS runner, and the free plan has 5 macOS slots for the account):
+#   - on a branch:  gh workflow run screens.yml -f ref=<branch> -f screens="demo-feed demo-crew-typing" -f appearance=both
+#       screens    mode names from `modes` in apps/ios/tools/screens.sh, space or comma separated, "demo-" prefix optional;
+#                  empty = every mode (avoid). An unknown name fails and lists the valid ones.
+#       appearance light (default) | dark | both
+#   - on a PR:      put a line `screens: demo-feed demo-crew-typing` (and optionally `appearance: both`) in the PR body,
+#                   then gh pr edit <n> --add-label screens. It runs ONCE for that label; a push starts nothing, and
+#                   the label with no `screens:` line starts no macOS job. To shoot again, remove and re-add the label.
 # A plain push, another label, or a flow/batch-* PR starts no macOS job.
 name: Screens
 
@@ -21,8 +27,16 @@ on:
         description: 'Branch, tag or sha to screenshot (default: the selected ref)'
         required: false
         default: ''
+      screens:
+        description: 'iOS modes to shoot, e.g. "demo-feed demo-crew-typing" (empty = all)'
+        required: false
+        default: ''
+      appearance:
+        description: 'light | dark | both'
+        required: false
+        default: 'light'
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [labeled, reopened]
 
 # Runs for the same branch/ref cancel the older one; different refs run side by side (unasked runs get their own group).
 concurrency:
@@ -43,14 +57,39 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'screens'))
     runs-on: ubuntu-latest
     timeout-minutes: 1
+    outputs:
+      run: ${{ steps.pick.outputs.run }}
+      screens: ${{ steps.pick.outputs.screens }}
+      appearance: ${{ steps.pick.outputs.appearance }}
+    env:
+      EVENT: ${{ github.event_name }}
+      IN_SCREENS: ${{ inputs.screens }}
+      IN_APPEARANCE: ${{ inputs.appearance }}
+      PR_BODY: ${{ github.event.pull_request.body }}
     steps:
-      - run: echo "Screens asked for"
+      # Dispatch: the inputs. PR label: the `screens:` / `appearance:` lines of the PR body; no `screens:` line = nothing to
+      # shoot, so no macOS job (mapping changed files to screens is not cheap: no file-to-mode convention exists).
+      - id: pick
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            screens="$IN_SCREENS"; appearance="${IN_APPEARANCE:-light}"; run=true
+          else
+            screens=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Ss]creens:[[:space:]]*//p' | head -n 1)
+            appearance=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[Aa]ppearance:[[:space:]]*//p' | head -n 1)
+            appearance="${appearance:-light}"
+            if [ -n "$screens" ]; then run=true; else run=false; echo "No 'screens: <modes>' line in the PR body: nothing to shoot."; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "screens=$screens" >> "$GITHUB_OUTPUT"
+          echo "appearance=$appearance" >> "$GITHUB_OUTPUT"
+          echo "run=$run screens='$screens' appearance=$appearance"
 
   # Screens must not sit in the account's 5 macOS slots while a batch (or main) run still waits for its own: GitHub hands
   # runners out roughly first-come, so a Screens job created earlier gets ahead of the batch's. This ubuntu job (free)
   # waits while a ci.yml run on flow/batch-* or main has a macOS job queued, up to 45 min, then lets Screens go anyway.
   yield:
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -83,6 +122,7 @@ jobs:
   # The shot set is the same; the artifact keeps the name screens-ios-0 so ios-merge and the summary are unchanged.
   ios:
     needs: [gate, yield]
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -106,6 +146,9 @@ jobs:
           CODE_SIGNING_ALLOWED=NO
       # screens.sh retakes blank shots and exits non-zero naming any that stay blank; the upload below still runs (if: always()).
       - name: Screenshots
+        env:
+          SCREENS: ${{ needs.gate.outputs.screens }}
+          APPEARANCE: ${{ needs.gate.outputs.appearance }}
         run: bash apps/ios/tools/screens.sh build/dd screens 0 1
       - uses: actions/upload-artifact@v4
         if: always()
@@ -161,6 +204,7 @@ jobs:
 
   desktop:
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
