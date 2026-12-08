@@ -98,7 +98,7 @@ async fn declining_and_ringing_out_leave_a_line_in_the_chat() {
     assert_eq!(lines[0]["callState"], "declined");
     assert!(rpc(&r, &Caller::Local, "callDecline", json!({"id": id})).await.is_err(), "decline after the fact");
 
-    // Nobody answers: it rings out. A different agent, so the rate limit isn't what is tested.
+    // Nobody answers: it rings out.
     r.hub.calls.set_ring_ms(40);
     let money = r.owner_bot("money");
     let out = ring_and_wait(&r.hub, &money, "late", None, true).await.unwrap();
@@ -110,7 +110,7 @@ async fn declining_and_ringing_out_leave_a_line_in_the_chat() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_person_is_on_one_call_and_an_agent_rings_rarely() {
+async fn a_person_is_on_one_call_and_an_agent_may_ring_again() {
     let r = Rig::new().await;
     let (house, money) = (r.owner_bot("house"), r.owner_bot("money"));
     let id = ring_for(&r, &house, "one")["id"].as_str().unwrap().to_owned();
@@ -118,50 +118,17 @@ async fn a_person_is_on_one_call_and_an_agent_rings_rarely() {
     assert_eq!(ring_for(&r, &house, "again")["status"], "busy", "the same agent twice quickly");
     decline_now(&r, &id);
 
-    // Declined, so nobody is busy, but `house` rang a minute ago.
-    let out = ring_for(&r, &house, "pester");
-    assert_eq!(out["status"], "rate-limited");
-    assert!(out["retryAfterSeconds"].as_i64().unwrap() > 500);
-    let calm = ring_for(&r, &money, "different agent");
-    assert_eq!(calm["status"], "ringing");
-    decline_now(&r, calm["id"].as_str().unwrap());
-
-    // Ten minutes on it may ring again; the sixth in a day is the last.
-    let now = now_ms();
-    let hours = |h: i64| now - h * 60 * 60 * 1000;
-    r.hub.calls.inner.locked().rung.insert(rate_key(&house, None), (1..=5).rev().map(hours).collect());
-    let sixth = ring_for(&r, &house, "sixth");
-    assert_eq!(sixth["status"], "ringing");
-    decline_now(&r, sixth["id"].as_str().unwrap());
-    r.hub
-        .calls
-        .inner
-        .locked()
-        .rung
-        .get_mut(&rate_key(&house, None))
-        .unwrap()
-        .iter_mut()
-        .for_each(|t| *t -= 11 * 60 * 1000);
-    assert_eq!(ring_for(&r, &house, "seventh")["status"], "rate-limited", "six in the last day");
+    // Declined, so nobody is busy: the same agent may ring again at once, however often it has.
+    for n in 0..8 {
+        let again = ring_for(&r, &house, "again");
+        assert_eq!(again["status"], "ringing", "ring {n}");
+        decline_now(&r, again["id"].as_str().unwrap());
+    }
     assert_eq!(ring(&r.hub, "unknown", "x", None).unwrap(), json!({"status": "not-allowed"}));
 }
 
 fn decline_now(r: &Rig, id: &str) {
     settle(&r.hub, id, State::Declined, None).unwrap();
-}
-
-#[tokio::test]
-async fn the_ring_history_survives_a_restart() {
-    let dir = std::env::temp_dir().join(format!("kith-calls-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("calls.json");
-    let first = Calls::open(Some(path.clone()), RING_MS);
-    let rung = HashMap::from([("house".to_owned(), vec![now_ms() - 1000])]);
-    first.save(&rung);
-    let again = Calls::open(Some(path), RING_MS);
-    assert_eq!(again.inner.locked().rung["house"].len(), 1);
-    assert!(Calls::open(None, RING_MS).inner.locked().rung.is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -182,7 +149,6 @@ async fn a_call_reaches_only_the_person_whose_chat_it_is() {
     }
     decline_now(&r, &id);
 
-    r.hub.calls.inner.locked().rung.clear();
     // Sam's call: only Sam's devices; the owner's stream and answers are shut out. Sam being called is not busy for the owner.
     let sams = ring_for(&r, &theirs, "sam only");
     assert_eq!(sams["status"], "ringing");
@@ -223,7 +189,6 @@ async fn every_kind_of_run_rings_only_the_person_it_serves() {
     assert_eq!(calls_seen(&r, &owner_phone).await.len(), 1);
     assert_eq!(calls_seen(&r, &phone).await, Vec::<Value>::new());
     r.hub.calls.inner.locked().calls.clear();
-    r.hub.calls.inner.locked().rung.clear();
 
     // A channel run for the owner gets the owner's chat; for an invitee, that invitee's.
     let owner_channel = run_env(&r.hub, "house", None);
@@ -231,7 +196,6 @@ async fn every_kind_of_run_rings_only_the_person_it_serves() {
     assert_eq!(cli(&r, &owner_channel, "owner channel").await["status"], "ringing");
     assert_eq!(calls_seen(&r, &Caller::Local).await.len(), 1);
     r.hub.calls.inner.locked().calls.clear();
-    r.hub.calls.inner.locked().rung.clear();
 
     let sam_channel = run_env(&r.hub, "house", Some("sam"));
     assert_eq!(env_of(&sam_channel).0, theirs);
@@ -243,7 +207,6 @@ async fn every_kind_of_run_rings_only_the_person_it_serves() {
         "an invitee's channel run never reaches the owner"
     );
     r.hub.calls.inner.locked().calls.clear();
-    r.hub.calls.inner.locked().rung.clear();
 
     // A person with no app chat with the agent, or an agent they don't have: no key at all.
     assert_eq!(run_env(&r.hub, "house", Some("kim")), Vec::<(String, String)>::new());
@@ -283,7 +246,7 @@ async fn a_forged_or_mismatched_key_rings_nobody() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_run_naming_another_agent_is_shown_but_not_counted_separately() {
+async fn a_run_naming_another_agent_is_shown_by_name() {
     let r = Rig::new().await;
     let mine = r.owner_bot("house");
     let (key_chat, key) = env_of(&env_for(&r.hub, &mine));
@@ -293,10 +256,11 @@ async fn a_run_naming_another_agent_is_shown_but_not_counted_separately() {
     let name = r.hub.calls.ringing(&r.hub)[0]["call"]["name"].as_str().unwrap().to_owned();
     assert!(name.starts_with("coder (for "), "{name}");
     decline_now(&r, first["id"].as_str().unwrap());
-    // A different `from` buys no extra call: the chat rang a minute ago.
+    // Whatever `from` it names, the screen says who rang and the chat is still the one called.
     for from in ["architect", "x", "house"] {
         let out = rpc(&r, &Caller::Local, "callPerson", body(from)).await.unwrap();
-        assert_eq!(out["status"], "rate-limited", "{from}");
+        assert_eq!(out["status"], "ringing", "{from}");
+        decline_now(&r, out["id"].as_str().unwrap());
     }
 }
 
@@ -433,14 +397,12 @@ async fn a_ringing_call_is_pushed_to_its_persons_devices_only_and_even_while_the
     assert_eq!(open_got, [("owner-ipad".to_owned(), false), ("owner-phone".to_owned(), true)]);
     decline_now(&r, &open_id);
 
-    r.hub.calls.inner.locked().rung.clear();
     let id = ring_for(&r, &mine, "owner only")["id"].as_str().unwrap().to_owned();
     let mut got = rung_for(&id);
     got.sort();
     assert_eq!(got, [("owner-ipad".to_owned(), false), ("owner-phone".to_owned(), true)]);
     decline_now(&r, &id);
 
-    r.hub.calls.inner.locked().rung.clear();
     let sid = ring_for(&r, &theirs, "sam only")["id"].as_str().unwrap().to_owned();
     assert_eq!(rung_for(&sid), [("sam-phone".to_owned(), false)]);
 
@@ -467,28 +429,26 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     r.hub.phone_left(None);
 
     // Sam's app is open; the owner's call still reaches the owner's VoIP ticket.
-    r.hub.calls.inner.locked().rung.clear();
     r.hub.phone_joined(Some("sam"));
     let id = ring_for(&r, &mine, "for the owner")["id"].as_str().unwrap().to_owned();
     assert_eq!(rung_for(&id), [("owner-phone".to_owned(), true)]);
     decline_now(&r, &id);
 
     // ...and Sam's own open app no longer holds Sam's call.
-    r.hub.calls.inner.locked().rung.clear();
     let held = ring_for(&r, &theirs, "app open")["id"].as_str().unwrap().to_owned();
     assert_eq!(rung_for(&held), [("sam-phone".to_owned(), false)]);
     r.hub.phone_left(Some("sam"));
 }
 
-/// No follow-up gate any more: a call rings whatever run it comes from, and the 10 minute gap still applies.
+/// No follow-up gate and no gap: a call rings whatever run it comes from, and a second one right after goes through.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_call_is_held_only_by_the_call_limits() {
+async fn a_call_is_not_held_by_a_follow_up_gate_or_a_gap() {
     let r = Rig::new().await;
     let bot = r.owner_bot("house");
     let first = ring_for(&r, &bot, "first");
     assert_eq!(first["status"], "ringing");
-    // Answered, so the person is free: what stops the next ring is the gap, not a call in progress.
+    // Answered, so the person is free: the next ring goes straight through.
     rpc(&r, &Caller::Local, "callDecline", json!({"id": first["id"]})).await.unwrap();
-    assert_eq!(ring_for(&r, &bot, "second")["status"], "rate-limited");
+    assert_eq!(ring_for(&r, &bot, "second")["status"], "ringing");
 }
