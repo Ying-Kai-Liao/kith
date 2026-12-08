@@ -7,7 +7,7 @@
 # touching them since, and exits 1. With none it prints one line saying the model still describes them and exits 0.
 # Exit 2: SYNC is not in this clone.
 # After you have read the changes, updated RegistryStep.tla / base.consts if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/registry-step/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # The commit at which the model was last read against the code below: transcripts P3, the cutover module. P1 (#1040) is the
@@ -33,7 +33,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}" && [[ -z $(git ls-files --others --exclude-standard -- "${paths[@]}") ]]; then
   echo "no covered file differs from $SYNC: the model still describes them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'When you change covered code'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   git ls-files --others --exclude-standard -- "${paths[@]}" | sed 's/^/ new, untracked: /'
   echo

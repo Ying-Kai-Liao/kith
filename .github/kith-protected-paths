@@ -31,7 +31,8 @@ serve/host/crates/wire/src/rpc.rs
 serve/contract/
 serve/cloud/
 
-# the verify skills, their models and every file they cover (.claude/skills/*/SKILL.md, verification/*/drift.sh)
+# the verification models and the list of every file each covers (verification/*/drift.sh); skills stay listed so a returning
+# verify skill is protected from its first commit
 .claude/skills/
 verification/
 # revoke-access
@@ -47,7 +48,7 @@ serve/host/src/run_outbox.rs
 serve/host/src/doors.rs
 kernel/tests/kith-auth-props
 kernel/tests/kith-auth-props.py
-# the verify skills' test scripts
+# test scripts of the verification models
 kernel/tests/kith-auth-secret-check
 kernel/tests/kith-recall-check
 kernel/tests/kith-auth-revoke-check
@@ -84,7 +85,7 @@ kernel/bin/project-id
 kernel/lib/kith_runsocket.py
 kernel/lib/kith_recall.py
 serve/host/src/runauth_props.rs
-# invitee-access
+# invitee access (roles_props, botguests_props)
 serve/host/src/agent/folder.rs
 serve/host/src/api/mod.rs
 serve/host/src/api/events.rs
@@ -99,7 +100,7 @@ serve/host/src/api/roles_props.rs
 serve/host/src/api/botguests_props.rs
 serve/host/src/api/peers_tests.rs
 serve/host/src/api/room_secrets_props.rs
-# named by the verify skills since this list was last checked (kith-protected-paths-check)
+# files the verification models cover
 kernel/bin/kith-cost
 kernel/lib/core-switched.txt
 kernel/lib/kith_registry.py
@@ -114,7 +115,7 @@ serve/host/src/chat/room_people.rs
 serve/host/src/detached/core_runs.rs
 serve/host/src/terminal/core_holders.rs
 serve/host/src/threads_cmd.rs
-# the Rust core's gates and the files the verify skills name there (kith-protected-paths-check)
+# the Rust core's gates and the files the verification models cover there
 core/kernel/src/permit/
 core/kernel/src/launch/guard.rs
 core/kernel/src/launch/settings.rs

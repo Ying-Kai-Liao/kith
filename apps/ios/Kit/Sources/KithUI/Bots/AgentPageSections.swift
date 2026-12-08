@@ -9,10 +9,12 @@ struct AgentGlance: View {
     let usageEnabled: Bool
     let people: [AccessTab.Person]?
     let peopleEnabled: Bool
-    let info: KithInfo?
+    let topics: AgentTopics?
+    let topicsFailed: Bool
+    let topicsEnabled: Bool
     let openUsage: () -> Void
     let openPeople: () -> Void
-    let openMemory: () -> Void
+    let openTopics: () -> Void
 
     var body: some View {
         GlanceCards {
@@ -22,10 +24,10 @@ struct AgentGlance: View {
             .disabled(!usageEnabled)
             GlanceCard(title: "People", status: peopleStatus, action: openPeople) { faces }
                 .disabled(!peopleEnabled)
-            // Topics per agent aren't on the page's data yet (they live in Work); Memory stands in.
-            GlanceCard(title: "Memory", status: memoryStatus, action: openMemory) {
-                Image(systemName: "brain").font(.title2).foregroundStyle(Palette.text).frame(height: 40)
+            GlanceCard(title: "Topics", status: topicsStatus, action: openTopics) {
+                big(topics.map { String($0.count) } ?? (topicsFailed ? "–" : "…"))
             }
+            .disabled(!topicsEnabled)
         }
     }
 
@@ -60,9 +62,9 @@ struct AgentGlance: View {
         return people.isEmpty ? "Only you" : people.count == 1 ? "1 person" : "\(people.count) people"
     }
 
-    private var memoryStatus: String {
-        guard let count = info?.memory?.files.count, count > 0 else { return "What it knows" }
-        return count == 1 ? "1 note" : "\(count) notes"
+    private var topicsStatus: String {
+        guard let topics else { return topicsFailed ? "Unavailable" : "…" }
+        return topics.status
     }
 }
 
@@ -200,5 +202,38 @@ struct AddConnectorSheet: View {
             }
         }
         .background(Palette.background)
+    }
+}
+
+/// The agent's newest topics, read-only: what the Topics card counts. Work has the whole list.
+struct AgentTopicsPage: View {
+    let name: String
+    let topics: AgentTopics?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let topics, !topics.newest.isEmpty {
+                ForEach(topics.newest) { topic in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(topic.title.isEmpty ? "Untitled" : topic.title)
+                            .font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Text(subtitle(topic)).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if topics.count > topics.newest.count {
+                    PageEmptyLine("The rest are in Work.")
+                }
+            } else {
+                PageEmptyLine("\(name) has no topics yet.")
+            }
+        }
+    }
+
+    private func subtitle(_ topic: WorkTopic) -> String {
+        if let ask = topic.ask { return "Waiting on you: \(ask.text)" }
+        return topic.lastLine.isEmpty ? "No messages yet" : topic.lastLine
     }
 }

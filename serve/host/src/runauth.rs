@@ -345,17 +345,6 @@ impl TokenTable {
         self.entries.locked().len()
     }
 
-    /// The agent and session a live token stands for, without the peer check: for an answer that only holds something back
-    /// (a held call), where an unknown token is the same as none.
-    pub fn session_of(&self, token: &str) -> Option<(String, String)> {
-        let entries = self.entries.locked();
-        let e = entries.get(&digest(token))?;
-        if e.expires.is_some_and(|t| t <= Instant::now()) {
-            return None;
-        }
-        Some((e.identity.agent.clone(), e.identity.session.clone()))
-    }
-
     /// The one place a token becomes an identity: the token must be live and the peer must be the run's own process
     /// or below it. Unknown, revoked, unbound and foreign peers are all `None`.
     pub fn resolve(&self, token: &str, peer: PeerInfo) -> Option<RunIdentity> {
@@ -1829,6 +1818,8 @@ mod tests {
         }
     }
 
+    // `followUp`, `followUps`, `followUpCancel` (runauth/followups.rs) have no room exception: a guest, a room person and a
+    // room-named owner token are refused, and agent, chat and `ownerRequested` in a request are never read.
     #[test]
     fn follow_up_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
         let t = open_table();

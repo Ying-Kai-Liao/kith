@@ -115,12 +115,6 @@ impl Store {
         list(&c, "WHERE job_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1", [job_id]).ok()?.pop()
     }
 
-    /// The newest row of a job id in any state: a post or call of a run judges by its stored origin, the row may have ended since.
-    pub fn fu_for_job(&self, job_id: &str) -> Option<FollowUp> {
-        let c = self.db.locked();
-        list(&c, "WHERE job_id = ?1 ORDER BY created_at DESC, id LIMIT 1", [job_id]).ok()?.pop()
-    }
-
     /// The live row of `(agent, key)`.
     pub fn fu_set_for_key(&self, agent: &str, key: &str) -> Result<Option<FollowUp>> {
         let c = self.db.locked();
@@ -143,17 +137,6 @@ impl Store {
     pub fn fu_ended_since(&self, since: i64) -> Result<Vec<FollowUp>> {
         let c = self.db.locked();
         list(&c, "WHERE state = 'ended' AND ended_at >= ?1 ORDER BY ended_at, id", [since])
-    }
-
-    /// How many agent-initiated rows the agent made since `since` (a failed write does not count; a cancel does not refund).
-    pub fn fu_agent_made_since(&self, agent: &str, since: i64) -> Result<i64> {
-        let c = self.db.locked();
-        Ok(c.query_row(
-            "SELECT COUNT(*) FROM follow_ups WHERE agent = ?1 AND owner_requested = 0 AND created_at >= ?2
-               AND COALESCE(ended_kind, '') NOT IN ('failed', 'replaced')",
-            params![agent, since],
-            |r| r.get(0),
-        )?)
     }
 
     /// `setting` -> `set`; the row it replaces (same key) ends as `replaced` in the same transaction.

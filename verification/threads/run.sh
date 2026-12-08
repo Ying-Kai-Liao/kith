@@ -9,7 +9,7 @@
 #   verification/threads/run.sh --list           the rows
 #
 # Exit 0 only when every row came out as checks.tsv expects. A row that changes (a finding fixed, or a new break)
-# exits 1: that is the signal to read the skill (.claude/skills/thread-writers/SKILL.md), not to edit the table.
+# exits 1: that is the signal to read checks.tsv and the model, not to edit the table.
 #
 # Tools (pinned, sha256-checked, cached under ${XDG_CACHE_HOME:-$HOME/.cache}/kith-verify/; nothing else on disk):
 #   tla2tools.jar  TLA+ tools v1.7.4 (MIT), https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4
