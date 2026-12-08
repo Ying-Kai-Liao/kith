@@ -29,6 +29,11 @@ print(max(devs, key=rank)["udid"])
 echo "simulator $udid, app $bundle"
 xcrun simctl boot "$udid" || true
 xcrun simctl bootstatus "$udid" -b
+# The first keyboard of a fresh simulator shows a "Speed up your typing" intro that covers the screen; mark it seen.
+for key in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
+  xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences "$key" -bool true || true
+done
+xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences KeyboardContinuousPathEnabled -bool false || true
 xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 xcrun simctl install "$udid" "$app"
 
@@ -164,6 +169,18 @@ modes=(
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
   "demo-people-share-person|-kithDemoScreens people-share-person"
+  "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
+  "demo-share-ext-pick-photo|-kithDemoScreens share-ext-pick-photo"
+  "demo-share-ext-pick-photos|-kithDemoScreens share-ext-pick-photos"
+  "demo-share-ext-pick-video|-kithDemoScreens share-ext-pick-video"
+  "demo-share-ext-pick-mixed|-kithDemoScreens share-ext-pick-mixed"
+  "demo-share-ext-to-link|-kithDemoScreens share-ext-to-link"
+  "demo-share-ext-to-photo|-kithDemoScreens share-ext-to-photo"
+  "demo-share-ext-to-photos|-kithDemoScreens share-ext-to-photos"
+  "demo-share-ext-to-video|-kithDemoScreens share-ext-to-video"
+  "demo-share-ext-to-mixed|-kithDemoScreens share-ext-to-mixed"
+  "demo-share-ext-to-macs|-kithDemoScreens share-ext-to-macs-link"
+  "demo-share-ext-pick-big|-kithDemoScreens share-ext-pick-big"
   "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"
@@ -258,7 +275,13 @@ shoot() { # name args appearance
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
     t1=$SECONDS
-    sleep 5
+    # A sheet the demo opens itself (after its own 1 s task delay and the slide-up) is not on screen at 5 s on a slow
+    # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
+    # (The share extension's composer is such a sheet too.)
+    case "$name" in
+      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      *) sleep 5 ;;
+    esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do

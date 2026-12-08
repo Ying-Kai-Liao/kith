@@ -118,6 +118,8 @@ private struct DebugHooks: ViewModifier {
     @State private var agentScreen: String?
     /// The share sheet demo shots (`share-sheet`, `share-link`).
     @State private var shareScreen: String?
+    /// The share extension's composer over the app (`share-ext-<opening>-<content>`, see ShareDemo).
+    @State private var shareExtScreen: String?
     /// The invite sheet demo shots (`invite`, `invite-agent`, `invite-link`).
     @State private var inviteScreen: String?
     /// The invitee's invite screen and wait box (`invitee-invite`, `invitee-wait`).
@@ -155,6 +157,16 @@ private struct DebugHooks: ViewModifier {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil)
                     .personChats(app.personChats)
+            }
+        }
+        .sheet(isPresented: Binding(get: { shareExtScreen != nil }, set: { if !$0 { shareExtScreen = nil } })) {
+            if let name = shareExtScreen, let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id),
+               let shot = ShareDemo.shot(name) {
+                let chats = store.bots.values.filter { !$0.hidden }.sorted { $0.lastAt > $1.lastAt }.map { BotSnapshot(computerId: computer.id, bot: $0) }
+                let macs = shot.twoMacs ? [computer.id: computer.name, "demo-second": "Studio"] : [computer.id: computer.name]
+                ShareComposeView(content: shot.content, chats: chats, accountId: nil, macNames: macs, lastTarget: nil,
+                                 preselected: shot.preselect ? BotReference(accountId: nil, computerId: computer.id, botId: "ada") : nil,
+                                 queue: { _ in }, finish: { shareExtScreen = nil }, cancel: { shareExtScreen = nil })
             }
         }
         .kithSheet(isPresented: Binding(get: { youScreen != nil }, set: { if !$0 { youScreen = nil } })) {
@@ -315,6 +327,7 @@ private struct DebugHooks: ViewModifier {
                 case "invite", "invite-agent", "invite-link": inviteScreen = screen
                 case "invitee-invite", "invitee-wait": inviteeJoinScreen = screen
                 case "share-sheet", "share-link": shareScreen = screen
+                case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
                 case "person", "person-paused", "people-share-person": personScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
@@ -626,20 +639,27 @@ final class AppStore {
     /// a computer this account no longer has can't go anywhere and is dropped with the expired ones.
     func deliverShares() {
         let context = storage
+        let shareFiles = ShareFiles.appGroup
         var done = Set<String>()
         var last: BotReference?
         for share in context.pendingShares {
             if share.isExpired(at: .now) || share.target.accountId != context.accountID {
                 done.insert(share.id)
             } else if let store = accounts.store(for: share.target.computerId) {
-                store.send(share.text, to: share.target.botId)
+                // Mapped, not read: a video is not held in memory until it is uploaded. A file that is gone is left out.
+                let files = share.files.compactMap { file in
+                    shareFiles.url(for: file).flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+                        .map { OutgoingFile(name: file.name, data: $0) }
+                }
+                if !share.text.isEmpty || !files.isEmpty { store.send(share.text, to: share.target.botId, files: files) }
                 done.insert(share.id)
                 last = share.target
             } else if !accounts.computers.contains(where: { $0.id == share.target.computerId }) {
                 done.insert(share.id)
             }
         }
-        context.clearShares(ids: done)
+        context.clearShares(ids: done, files: shareFiles)
+        shareFiles.removeStale()
         if let last { openBot(last) }
     }
 

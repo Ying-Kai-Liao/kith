@@ -68,7 +68,7 @@ struct ChatRow: View {
             .padding(.top, groupStart ? 12 : 4)
         case "agent" where RoomInviteLogic.isOutcomeLine(entry):
             // The owner's answer to a proposal to let someone in, said by the host: a centred note, not a message.
-            GroupNoteLine(lead: entry.data.text ?? "").padding(.top, 8)
+            GroupNoteLine(lead: RoomInviteLogic.outcomeText(entry)).padding(.top, 8)
         case "agent" where entry.data.unanswered == true:
             UnansweredLine(entry: entry).padding(.top, 8)
         case "agent":
@@ -147,9 +147,12 @@ struct ChatRow: View {
                 PersonLine(entry: entry).padding(.top, 10)
             } else if !model.isOwner, model.myRooms[entry.botId] != nil, MemberGroupLogic.isPointer(entry) {
                 MemberPointerRow(entry: entry).padding(.top, 8)
-            } else if model.isOwner, let note = RoomInviteLogic.ownerNote(for: entry) {
-                GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
-            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }) {
+            } else if model.isOwner, RoomInviteLogic.isInvitePointer(entry) {
+                // No note while the card beside it waits (the card says it); never the host's own text as a notice.
+                if let note = RoomInviteLogic.ownerNote(for: entry, entries: model.chat(entry.botId)) {
+                    GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
+                }
+            } else if model.isOwner, let note = MemberGroupLogic.ownerNote(for: entry, person: entry.data.waitingOn.flatMap { model.knownPersonName($0) }, agentName: entry.data.agent.flatMap { model.bots[$0]?.name }) {
                 // A question that waits on a person in the room, or a hold that waits on the owner.
                 GroupNoteLine(lead: note.lead, emphasis: note.waiting).padding(.top, 8)
             } else if model.isOwner, let agent = RoomPeopleLogic.waitingAgent(entry) {
