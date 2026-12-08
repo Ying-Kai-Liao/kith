@@ -141,7 +141,7 @@ public struct BotGuestPageRow: View {
         // Active and invited bots have a page (an invite's page holds New link and Remove); the rest only report.
         let hasPage = model.actions.contains(.chevron) || bot.state == .invited
         PageRow(title: model.title, subtitle: line, shorter: shorterLines(model),
-                trailing: hasPage ? .chevron : (model.actions.contains(.spinner) ? .busy : .none),
+                trailing: hasPage ? .chevron : .none, // no spinner on a page: "Joining…" already says it
                 dimmed: bot.state.isEnded, open: hasPage ? { open(bot) } : nil) {
             BotGuestAvatar(provider: bot.provider, size: 46)
         }
