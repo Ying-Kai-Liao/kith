@@ -462,29 +462,50 @@ settings look (`CardSection`: an uppercase label over a filled group with hairli
   on a pushed page; they stay inside task sheets, for form fields.
 
 #### Inner pages
-One shell, `InnerPage(_ title, root:, picture:, context:, actions:, trailing:, content:)` (KithUI/PageStyle).
-- **Structure:** `PageScroll { IdentityHeader; content }`, with `ScreenHeader` in `.safeAreaInset(.top)` on the page
-  ground and `.hidesSystemNavigationBar()`. The bar holds `BackButton` on the left and never a title: the title lives
-  in the header. `root: true` (the first page of a sheet) drops Back and puts `IconButton("Close", "xmark")` on the
-  right. The only other things allowed on the right are a ••• menu or a busy `ThinkingOrb`: no text buttons, no
-  accent. `.refreshable` on the page passes through. Chat, Feed and Work tab roots keep their own bars (sky only
-  there).
-- **Picture:** a page opened from a row uses that row's `TileIcon` at 36 pt. A page about one thing uses its own
-  picture at 56 pt (agent face, person face, service logo).
-- **Context line:** `PageContextLine("This iPhone")` for phone settings; `ComputerContextMenu` for one computer's
-  data (one computer: the name; two or more: a menu, caller supplies `pick`); a short fact for a thing.
-- **Sections and rows:** `PageSection(title, accessory:)` holding `PageGrid`; `PageFooter` closes. Navigation rows are
-  `PageRow` (46 pt picture, one-line title and subtitle, one trailing slot). Control rows are `SettingRow`,
-  `SettingToggleRow`, `SettingMenuRow`. The page's one create action is a `PagePill` in the header's `actions`, never
-  an accent "+" row. Destructive or rare actions go last as `PageEndButton(title, role:)`.
+One shell, `InnerPage(_ title, root:, back:, thing:, create:, picture:, context:, content:)` (KithUI/PageStyle), with the
+optional slots chained on: `.summary { }`, `.actions { }`, `.alert { }`, `.menu { }`, `.trailing { }`. Board: You details
+v5 and Routines v4 (Kai and kith:designer, 2026-12-08). This replaces the 12-07 shell: no bare Back, no create pill in the
+header, no 20 pt gap.
+- **Structure:** `PageScroll(top: 16) { IdentityHeader; summary; actions; alert; content }`, with `ScreenHeader` in
+  `.safeAreaInset(.top)` on the page ground (52 pt, never grows with Dynamic Type) and `.hidesSystemNavigationBar()`.
+  `.refreshable` on the page passes through. Chat, Feed and Work tab roots keep their own bars (sky only there).
+- **Bar:** Back on the left, **no title** (the title lives in the header), and **at most one action** on the right,
+  always a `BarButton` (32 pt panel circle, ink glyph, 44 pt hit area): `create:` is "+", `.menu` is "•••", Edit, or a
+  busy `ThinkingOrb` through `.trailing`. A sheet's first page (`root: true`) drops Back and shows
+  `BarButton("Close", "xmark", prominent: false)` as its one action. No text buttons, no accent.
+- **Back names the page before it:** `back: "You"` draws "‹ You" (`BackButton(label:)`, 19 pt chevron + `.body`); if the
+  label does not fit the bar it falls back to "Back", and VoiceOver reads "Back to You". With no `back:` it is the bare
+  chevron (older pages, sheets inside sheets).
+- **Order under the bar:** header 16 pt under the bar; then the summary line (`SummaryRow`, 16 pt under the title row:
+  faces 26 pt overlapping 8, `.subheadline` semibold primary, " · warning" in attention, `.footnote` secondary; a
+  chevron and a tap only when it has an `action`); then any problem alert (`PageAlert`, 20 pt down: panel block,
+  attention icon, title and detail, the button under the text); then the action pills (`PagePillPair`, 20 pt down: two
+  equal 44 pt capsules, ink primary and panel secondary); then the page's sections 28 apart; the red end button last.
+- **Picture:** a page opened from a row uses that row's `TileIcon` at 36 pt. A page about one thing passes `thing: true`
+  and a 64 pt picture 14 pt from the title: `TileIcon(systemName:, size: 64)` (radius 0.26 × size, glyph 28), a face, a logo
+  or a sky. Title stays `.title2` semibold. `IdentityHeader`'s own default (picture gap 10, top 28) is unchanged for the
+  hub pages that use it without a bar.
+- **Context line:** `PageContextLine("This iPhone")`; `ComputerContextMenu` for one computer's data (one: the name; two
+  or more: a menu, caller supplies `pick`); `PageStatus("Online", dot: .ok | .attention | .off)` for a thing's state (8 pt
+  dot, 6 pt gap; attention turns the text attention colour too).
+- **Sections and rows:** `PageSection(title, accessory:)` or `PageSection(title, picture:)` (a 26 pt face before the title)
+  holding `PageGrid`; `PageFooter` closes. Navigation rows are `PageRow` (46 pt picture, one-line title and subtitle, one
+  trailing slot: `.pill`, `.done`, `.busy`, `.text`, `.chevron`, `.external` for a link out). `PageRow(dot:)` puts a state
+  dot before the subtitle; `dimmed:` makes the subtitle tertiary (a paused item). Spending rows are `PageMeterRow` (46 pt
+  picture, title and value, 6 pt bar, detail; attention colour from 80%). A routine's time is `TimeTile` (46 or 64 pt).
+  Control rows are `SettingRow`, `SettingToggleRow(subtitle:)`, `SettingMenuRow`. **Switches are ink** (`.kithInk`: ink
+  track, ground-coloured knob), not green. The page's one create action is the bar "+", never a pill or an accent "+" row.
+- **End button:** `PageEndButton(title, role: .destructive, confirm: (title:, message:, action:))`: a panel-filled 48 pt
+  button, 20 pt above, danger text. Every red button asks first (a Kith dialog with the destructive choice and Cancel).
 - **States:** loading is `PageSkeleton` under the section title (no spinner or "Loading…" row); empty is one
-  `PageEmptyLine` sentence; error is `PageErrorLine(text, retry:)` with an ink "Try again"; offline is one
-  `PageEmptyLine` under the header naming the Mac. Gutter is always `PageScroll`'s 20 pt.
+  `PageEmptyLine(text, hint:)` sentence with an optional `.footnote` hint; a page that failed is `PageErrorState(text,
+  retry:)` (callout line, "Try again" pill at the right); an error inside one section is `PageErrorLine(text, retry:)`;
+  offline is one `PageEmptyLine` under the header naming the Mac. Gutter is always `PageScroll`'s 20 pt.
 - **Push or sheet:** push = going deeper (a thing's page, more of a list, settings), inside the person's current
   `NavigationStack` so swipe-back works. Sheet = a task that ends (create, edit, share, pick, confirm, sign in,
   install): `ModalHeader` plus close and a pinned full-width ink button. Hubs opened from a chat (agent, person,
   room info) are sheets whose root is `InnerPage(root: true)`; their sub-pages push inside. Never close a sheet to
-  open another. One close control: `IconButton("Close", "xmark")`.
+  open another. One close control: `BarButton("Close", "xmark", prominent: false)`.
 - **Text:** no pronouns for people; every row an old page had stays reachable; titles fit one line at 393 pt.
 
 ### Colour, type and motion
