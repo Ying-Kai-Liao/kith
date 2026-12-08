@@ -279,7 +279,7 @@ private func agents(_ pairs: (String, Bool)...) -> [HostContract.OwnAccountAgent
         #expect(OwnAccountWords.leaveMessage(agents: ["designer", "coder"], owner: "Kai", service: "Google Drive")
                 == "designer and coder leave your Kith, and your Google Drive sign-in is deleted from Kai's side. Your chat with Kai stays.")
         #expect(OwnAccountWords.removedLine(owner: "Kai", service: "Google Drive")
-                == "Kai stopped sharing agents with you. Your Google Drive sign-in was deleted from Kai's side.")
+                == "Kai stopped sharing agents with you. Any Google Drive sign-in connected for Kai's agents was deleted.")
     }
 }
 
