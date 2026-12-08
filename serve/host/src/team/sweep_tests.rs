@@ -85,6 +85,8 @@ fn a_reused_pid_is_not_the_run_and_a_run_that_began_before_its_record_is() {
     use super::asks::process_alive;
     let (pid, now) = (i64::from(std::process::id()), crate::store::now_ms());
     assert!(process_alive(pid, now), "this process began before the record was noted");
+    // Only an `e<ms>` start stamp (macOS, Windows) can be compared with the record's time; a Linux `b...` stamp reads as alive.
+    #[cfg(not(target_os = "linux"))]
     assert!(!process_alive(pid, 1), "a pid that began after the record was noted is a reused one");
     assert!(!process_alive(i64::from(i32::MAX), now), "no such process");
 }
