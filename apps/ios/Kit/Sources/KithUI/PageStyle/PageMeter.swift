@@ -42,7 +42,7 @@ public struct PageMeterRow<Picture: View>: View {
                 .frame(height: 6)
                 .padding(.top, 6)
                 if let detail {
-                    Text(detail).font(.footnote).foregroundStyle(warn && attention ? Palette.attention : Palette.secondary).lineLimit(1)
+                    Text(detail).font(.footnote).foregroundStyle(warn ? Palette.attention : Palette.secondary).lineLimit(1)
                         .padding(.top, 3)
                 }
             }
@@ -73,15 +73,17 @@ public struct TimeTile: View {
 
     public var body: some View {
         VStack(spacing: size * 0.02) {
+            // Room at the sides so a long day ("MON-FRI") shrinks instead of touching the tile's edge. Only the top
+            // line scales: the times stay one size, "17:00" no smaller than "8:00".
             Text(top).font(.system(size: size * 0.22, weight: .semibold)).textCase(.uppercase).tracking(size * 0.22 * 0.04)
                 .foregroundStyle(dimmed ? Palette.tertiary : Palette.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, size * 0.1)
             Text(big).font(.system(size: size * 0.31, weight: .semibold).monospacedDigit())
                 .foregroundStyle(dimmed ? Palette.tertiary : Palette.text)
+                .lineLimit(1)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        // Room at the sides so a long day ("MON-FRI") shrinks instead of touching the tile's edge.
-        .padding(.horizontal, size * 0.1)
         .frame(width: size, height: size)
         .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
         .accessibilityElement(children: .ignore)

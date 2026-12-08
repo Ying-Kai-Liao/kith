@@ -478,9 +478,9 @@ header, no 20 pt gap.
   chevron (older pages, sheets inside sheets).
 - **Order under the bar:** header 16 pt under the bar; then the summary line (`SummaryRow`, 16 pt under the title row:
   faces 26 pt overlapping 8, `.subheadline` semibold primary, " · warning" in attention, `.footnote` secondary; a
-  chevron and a tap only when it has an `action`); then the action pills (`PagePillPair`, 20 pt down: two equal 44 pt
-  capsules, ink primary and panel secondary); then any problem alert first (`PageAlert`, 20 pt down: panel block, attention
-  icon, title and detail, the button under the text); then the page's sections 28 apart; the red end button last.
+  chevron and a tap only when it has an `action`); then any problem alert (`PageAlert`, 20 pt down: panel block,
+  attention icon, title and detail, the button under the text); then the action pills (`PagePillPair`, 20 pt down: two
+  equal 44 pt capsules, ink primary and panel secondary); then the page's sections 28 apart; the red end button last.
 - **Picture:** a page opened from a row uses that row's `TileIcon` at 36 pt. A page about one thing passes `thing: true`
   and a 64 pt picture 14 pt from the title: `TileIcon(systemName:, size: 64)` (radius 0.26 × size, glyph 28), a face, a logo
   or a sky. Title stays `.title2` semibold. `IdentityHeader`'s own default (picture gap 10, top 28) is unchanged for the

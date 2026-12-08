@@ -5,7 +5,7 @@ import SwiftUI
 /// with the content, and the bar holds only Back (named for the previous page: "‹ You") and at most one action at
 /// the right: a create "+", a ••• menu, a busy orb, or Close on a sheet's first page. The bar never carries a
 /// title; the title lives in the header, 16 pt under the bar. Under the header, in order: the summary line, the
-/// action pills, a problem alert. The red end button goes last, in the content.
+/// problem alert, the action pills. The red end button goes last, in the content.
 ///
 /// The three required slots are the init's; the rest are chained: `InnerPage(...) { }.summary { }.actions { }`.
 /// `.refreshable` on the page passes through.
@@ -57,14 +57,14 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         return copy
     }
 
-    /// The action pills, 20 pt under the header (a `PagePillPair`).
+    /// The action pills, 20 pt down, after any alert (a `PagePillPair`).
     public func actions<V: View>(@ViewBuilder _ view: () -> V) -> Self {
         var copy = self
         copy.actionsSlot = AnyView(view())
         return copy
     }
 
-    /// A problem block, the first thing after the header, 20 pt down (a `PageAlert`).
+    /// A problem block, the first thing after the summary line, 20 pt down (a `PageAlert`).
     public func alert<V: View>(@ViewBuilder _ view: () -> V) -> Self {
         var copy = self
         copy.alertSlot = AnyView(view())
@@ -90,8 +90,8 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 IdentityHeader(name: title, top: 0, pictureGap: thing ? 14 : 10) { picture } context: { context }
                 if let summarySlot { summarySlot.padding(.top, 16) }
-                if let actionsSlot { actionsSlot.padding(.top, 20) }
                 if let alertSlot { alertSlot.padding(.top, 20) }
+                if let actionsSlot { actionsSlot.padding(.top, 20) }
             }
             content
         }

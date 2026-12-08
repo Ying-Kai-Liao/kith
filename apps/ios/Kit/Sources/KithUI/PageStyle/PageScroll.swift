@@ -217,7 +217,7 @@ public struct PageErrorLine: View {
     }
 }
 
-/// A whole page that failed to load: one `.callout` secondary line and an ink "Try again" pill at the right.
+/// A whole page that failed to load: one `.callout` secondary line and a panel "Try again" `PagePill` at the right.
 /// `PageErrorLine` stays for an error inside one section.
 public struct PageErrorState: View {
     let text: String
