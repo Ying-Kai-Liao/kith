@@ -317,7 +317,7 @@ export const ACCOUNTS_SWITCH_SUB = 'Like Google Drive, read only'
 /** The privacy line under the switch, shown while it is on. Names no email: the owner never sees one. */
 export const accountsPrivacyLine = (name: string, agent: string, computer: string) =>
   `${name} signs in on ${name}'s own device, read only. The sign-in is kept in your Composio account; what ${agent} reads for ${name} is saved on ${computer}. ${agent} uses it in ${name}'s chats only.`
-export const accountsServiceLine = (service: string, name: string, agent: string) => `${service} · ${name} chose it for ${agent}`
+export const accountsChoseLine = (name: string, agent: string) => `${name} chose it for ${agent}`
 export const turnOffTitle = (agent: string, name: string) => `Stop ${agent} using ${name}'s accounts?`
 export const turnOffBody = (agent: string, name: string, service: string) => `${agent} stops reading ${name}'s ${service} now. ${name} stays connected and sees it's off.`
 /** The agent row's second line on a person, when the switch is on for that share. */

@@ -16,7 +16,7 @@ import { GuestAccountsModel } from '../store/guest-accounts'
 import { peopleFor } from '../store/people-store'
 import { ShareModel, type ShareDeps } from '../store/share-agents'
 import { OwnAccountsModel } from '../web/own-accounts'
-import { SharedWithYouPage } from '../web/SharedWithYou'
+import { SharedWithYouPage, SharedWithYouRow } from '../web/SharedWithYou'
 import { ShareAgentPage } from '../views/people/OwnAccounts'
 import { ShareToContact } from '../views/ShareAgentSheet'
 
@@ -40,13 +40,14 @@ const data: Record<string, MyAccounts> = {
   mixed: { accounts: [account('connected', ['designer'])], agents: agentsOn('designer') },
   signedout: { accounts: [account('signedOut', ['designer'])], agents: agentsOn('designer', 'coder') },
   off: { accounts: [account('connected')], agents: agentsOn() },
+  failed: { accounts: [account('failed')], agents: agentsOn('designer', 'coder') },
 }
 
 /** A host the shot steps: `window.__host.next` is what myAccounts answers next; `block` makes the new tab fail. */
 const host = { current: data.notconnected!, block: false, opened: [] as string[] }
 Object.assign(window, { __host: host })
 
-function guest(key: string, view: 'page' | 'account' | 'connect') {
+function guest(key: string, view: 'page' | 'account' | 'connect' | 'wide') {
   host.current = structuredClone(data[key] ?? data.connected!)
   const model = new OwnAccountsModel({
     myAccounts: async () => structuredClone(host.current),
@@ -58,12 +59,28 @@ function guest(key: string, view: 'page' | 'account' | 'connect') {
   model.data = structuredClone(host.current)
   model.loaded = true
   Object.assign(window, { __model: model })
-  void view
-  return (
-    <div style={{ width: 460, height: 900, background: 'var(--background)' }} className="web-shell">
+  const page = (
       <SharedWithYouPage computerId="mac-1" ownerName="Kai" store={guestStore} model={model} onBack={() => {}} onAskOwner={() => false} />
-    </div>
   )
+  if (view === 'wide') {
+    // The web window at desktop width: the chat list beside the page.
+    return (
+      <div className="web-shell" style={{ width: 1240, height: 760, background: 'var(--background)', border: '1px solid var(--kith-line, rgba(128,128,128,.25))' }}>
+        <div className="web-main" data-view="list">
+          <nav className="web-list">
+            <section className="web-computer">
+              <div className="web-computer-head"><span className="web-computer-name">Kai</span></div>
+              <SharedWithYouRow selected onOpen={() => {}} />
+              <button className="web-chat">designer</button>
+              <button className="web-chat">coder</button>
+            </section>
+          </nav>
+          <section className="web-thread">{page}</section>
+        </div>
+      </div>
+    )
+  }
+  return <div style={{ width: 460, height: 900, background: 'var(--background)' }} className="web-shell">{page}</div>
 }
 
 // ---- Kai's side ----
@@ -101,5 +118,5 @@ function owner(key: string) {
   return <div style={frame}><ShareAgentPage store={ownerStore} personId="ben" agent="designer" agentName="designer" accounts={accounts} onBack={() => {}} /></div>
 }
 
-const body = scene.startsWith('own-') ? owner(scene) : guest(scene.replace(/^(account|connect)-/, ''), scene.startsWith('account-') ? 'account' : scene.startsWith('connect-') ? 'connect' : 'page')
+const body = scene.startsWith('own-') ? owner(scene) : scene === 'wide' ? guest('connected', 'wide') : guest(scene.replace(/^(account|connect)-/, ''), scene.startsWith('account-') ? 'account' : scene.startsWith('connect-') ? 'connect' : 'page')
 createRoot(document.getElementById('root')!).render(<div style={{ background: 'var(--kith-ground, var(--background))', color: 'var(--text)', padding: 24, display: 'flex', justifyContent: 'center' }} data-shot={scene}>{body}</div>)

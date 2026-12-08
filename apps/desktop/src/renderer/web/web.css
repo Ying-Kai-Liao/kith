@@ -284,7 +284,6 @@
 .web-acct-pill { flex: none; border: 1px solid var(--kith-line, var(--border)); background: none; color: inherit; font: inherit; font-weight: 600; font-size: var(--text-footnote); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 .web-acct-page { display: flex; flex-direction: column; gap: 18px; }
 .web-acct-head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
-.web-kept > li { align-items: baseline; }
 .web-kept a { color: inherit; }
 button.web-danger.web-danger { color: var(--danger); }
 button.web-ink.web-ink { background: var(--kith-ink, #14161b); color: var(--kith-ground, #fff); }
@@ -292,7 +291,6 @@ button.web-ink.web-ink:disabled { opacity: 0.4; }
 .web-link { border: 0; background: none; color: var(--secondary); font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
 .web-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 999px; background: var(--kith-ink, #14161b); color: var(--kith-ground, #fff); font-size: var(--text-callout); }
 .web-connect { padding: 24px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
-.web-connect-lines > li { flex-direction: column; align-items: flex-start; gap: 2px; }
 .web-connect-wait { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
 .web-connect-wait p { margin: 0; }
 /* Switches here are ink, not the accent purple. */
@@ -598,3 +596,14 @@ button.web-ink.web-ink:disabled { opacity: 0.4; }
   color: var(--secondary);
 }
 .web-acct-use .switch { width: auto; flex: none; }
+.web-page-head-owner { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding-top: 4px; }
+.web-page-list > .web-agent-row, .web-page-list > .web-acct-use, .web-page-list.web-kept > li, .web-page-list.web-connect-lines > li { justify-content: flex-start; }
+.web-grow { flex: 1; min-width: 0; }
+.web-state-line { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-footnote); color: var(--secondary); }
+.web-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tertiary); }
+.web-dot.ok { background: var(--success, #2f9e5f); }
+.web-dot.warn { background: var(--warning, #b7791f); }
+.web-ext { color: inherit; text-decoration: none; }
+.web-buttons.web-buttons-end { flex-direction: row; justify-content: flex-end; gap: 8px; }
+.web-page-list.web-connect-lines > li { align-items: flex-start; flex-direction: row; }
+.web-connect-lines .web-acct-text { gap: 2px; }

@@ -46,7 +46,7 @@ test('every host state maps to its row: connecting, connected with the email, si
   assert.equal(accountLine(of('signedOut'), 'Kai'), 'Signed out at Google')
   assert.equal(accountAction(of('signedOut').state), 'Sign in')
   assert.equal(of('failed').state, 'failed')
-  assert.equal(accountAction('failed'), 'Sign in')
+  assert.equal(accountAction('failed'), 'Try again')
 })
 
 test('Kai turning the switch off shows "Kai turned this off" with Ask Kai, whatever Google says', () => {
@@ -65,10 +65,18 @@ test('Use with: a switch where Kai allows it, a line with no control where not; 
 })
 
 test('the copy names the owner, computer and agent', () => {
-  const lines = connectLines('designer', 'Google Drive', 'Kai', 'Studio Mac')
+  const lines = connectLines(['designer'], 'Google Drive', 'Kai', 'Studio Mac')
   assert.equal(lines.title, 'Let designer read your Google Drive')
   assert.equal(lines.kept.body, "What designer reads is saved on Studio Mac. The sign-in sits in Kai's Composio account, so Kai could open your Drive too.")
   assert.equal(usedByLine([]), 'Used by no agent')
   assert.equal(usedByLine(['designer', 'coder']), 'Used by designer and coder')
   assert.equal(askOwnerDraft('designer', 'Google Drive'), 'Could designer use my Google Drive again?')
+})
+
+test("the connect copy follows the switches: one agent is named, two or more read as the owner's agents", () => {
+  const many = connectLines(['designer', 'coder'], 'Google Drive', 'Kai', 'Studio Mac')
+  assert.equal(many.title, "Let Kai's agents read your Google Drive")
+  assert.equal(many.read.body, "They can find and read files. They can't change, share or delete them.")
+  assert.equal(many.kept.body, "What they read is saved on Studio Mac. The sign-in sits in Kai's Composio account, so Kai could open your Drive too.")
+  assert.equal(connectLines(['designer'], 'Google Drive', 'Kai', 'Studio Mac').read.body, "designer can find and read files. It can't change, share or delete them.")
 })

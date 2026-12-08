@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { accountsPrivacyLine, accountsServiceLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
+import { accountsPrivacyLine, accountsChoseLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
+import drive from '../../assets/google-drive.png'
 import { Switch } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'
@@ -90,8 +91,11 @@ export function ShareAgentPage({ store, personId, agent, agentName, accounts: gi
             <OwnAccountsSwitch userId={person.userId} name={person.name} on={on} disabled={accounts.busy} onChange={switchTo} />
             {on ? services.map((s) => (
               <div key={s} className="people-row">
-                <Icon name="link" size={20} color="var(--secondary)" />
-                <span className="people-row-text"><span className="people-row-name">{accountsServiceLine(serviceLabel(s), person.name, agentName)}</span></span>
+                {s === 'composio-googledrive' ? <img src={drive} alt="" width={28} height={28} style={{ borderRadius: 7 }} /> : <Icon name="link" size={20} color="var(--secondary)" />}
+                <span className="people-row-text">
+                  <span className="people-row-name">{serviceLabel(s)}</span>
+                  <span className="people-row-sub">{accountsChoseLine(person.name, agentName)}</span>
+                </span>
               </div>
             )) : null}
             {on ? <OwnAccountsFoot name={person.name} agent={agentName} computer={store.hostName} /> : null}

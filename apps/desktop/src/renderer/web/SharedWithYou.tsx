@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import drive from '../assets/google-drive.png'
 import { Button, Spinner, Switch } from '../components/Controls'
 import { Icon } from '../components/Icon'
-import { Dialog, Sheet } from '../components/Overlay'
+import { SkyPatch } from '../components/kith/BotAvatar'
+import { Dialog, ModalHeader, Sheet } from '../components/Overlay'
 import { useModel } from '../lib/observable'
 import type { BotStore } from '../store/bot-store'
+import { AgentFace } from '../views/people/AgentFace'
 import { OwnAccountsModel, type AccountsDeps } from './own-accounts'
 import {
-  accountAction, accountLine, agentList, askOwnerDraft, connectLines, GOOGLE_CONNECTIONS_URL, LEVELS_EXPLAINED, mockSharedWithYou, ownerDecidesLine,
-  removedLine, serviceName, sharedAgentRows, useWithRows, usedByLine, yourAccountsFoot, type AccountRow, type SharedWithYouProvider,
+  accountAction, accountLine, agentList, askOwnerDraft, connectLines, GOOGLE_CONNECTIONS_URL, mockSharedWithYou, ownerDecidesLine,
+  removedLine, serviceName, sharedAgentRows, useWithRows, yourAccountsFoot, type AccountRow, type SharedWithYouProvider,
 } from './shared-with-you'
 
 /** The host calls of the page, on the owner's computer this account was shared. */
@@ -93,7 +95,7 @@ export function SharedWithYouPage({ ownerName, store, model: given, provider = m
   }
   const act = (row: AccountRow) => {
     const a = accountAction(row.state)
-    if (a === 'Connect' || a === 'Sign in') setConnecting(row.connector)
+    if (a === 'Connect' || a === 'Sign in' || a === 'Try again') setConnecting(row.connector)
     else if (a === 'Ask') ask(row)
   }
 
@@ -101,7 +103,7 @@ export function SharedWithYouPage({ ownerName, store, model: given, provider = m
     <div className="web-page" data-screen="shared-with-you">
       <button className="web-back web-page-back" onClick={account ? () => setAccount(null) : onBack}>
         <Icon name="chevron.left" size={16} weight="semibold" />
-        <span>{account ? 'Shared with you' : 'Chats'}</span>
+        <span>{account ? ownerName : 'Chats'}</span>
       </button>
 
       {open ? (
@@ -117,8 +119,8 @@ export function SharedWithYouPage({ ownerName, store, model: given, provider = m
         />
       ) : (
         <>
-          <h1 className="web-page-title">Shared with you</h1>
-          <section className="web-page-section">
+          <section className="web-page-head-owner">
+            <SkyPatch id={ownerName} size={56} />
             <p className="web-page-line"><strong>From {ownerName}</strong></p>
             <p className="web-fine">{`On ${computer} · ${ownerName} pays`}</p>
           </section>
@@ -127,9 +129,12 @@ export function SharedWithYouPage({ ownerName, store, model: given, provider = m
             {rows.length === 0 && rooms.length === 0 ? <p className="web-fine">Nothing shared with you yet.</p> : null}
             <ul className="web-page-list">
               {rows.map((r) => (
-                <li key={r.key}>
-                  <span>{r.name}</span>
-                  {r.level ? <span className="web-level">{r.level}</span> : null}
+                <li key={r.key} className="web-agent-row">
+                  <AgentFace agent={r.key} size={32} />
+                  <span className="web-acct-text">
+                    <span className="web-acct-name">{r.name}</span>
+                    {r.level ? <span className="web-acct-sub">{r.level}</span> : null}
+                  </span>
                 </li>
               ))}
               {rooms.map((n) => (
@@ -139,7 +144,6 @@ export function SharedWithYouPage({ ownerName, store, model: given, provider = m
                 </li>
               ))}
             </ul>
-            <p className="web-fine">{LEVELS_EXPLAINED}</p>
           </section>
           {model.gone ? <p className="web-page-note" role="status">{removedLine(ownerName)} <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noreferrer">Check at Google</a></p> : null}
           {view.visible && !model.gone ? (
@@ -185,9 +189,11 @@ function AccountListRow({ row, owner, onOpen, onAct }: { row: AccountRow; owner:
   const action = accountAction(row.state)
   const line = accountLine(row, owner)
   const label = action === 'Ask' ? `Ask ${owner}` : action
+  // A sign-in that didn't finish has no account page: its button is Try again.
+  const opens = row.state === 'connected' || row.state === 'signedOut' || row.state === 'off'
   return (
     <li className="web-acct-row" data-state={row.state}>
-      <button className="web-acct-main" onClick={row.state === 'connected' || row.state === 'signedOut' || row.state === 'off' ? onOpen : undefined} disabled={row.state === 'notConnected' || row.state === 'connecting'}>
+      <button className="web-acct-main" onClick={opens ? onOpen : undefined} disabled={!opens}>
         <Logo />
         <span className="web-acct-text">
           <span className="web-acct-name">{row.name}</span>
@@ -209,22 +215,25 @@ function AccountPage({ row, owner, computer, model, uses, onSignIn, onAsk, onDis
   onAsk: () => void
   onDisconnect: () => void
 }) {
-  const names = uses.filter((u) => u.on).map((u) => u.name)
-  const signedOut = row.state === 'signedOut' || row.state === 'failed'
+  const signedOut = row.state === 'signedOut'
+  const tone = row.state === 'connected' ? 'ok' : signedOut ? 'warn' : 'off'
+  const kept: { icon: string; head: ReactNode; sub: string }[] = [
+    { icon: 'lock.shield', head: 'Read only', sub: 'No changing or deleting' },
+    { icon: 'key', head: 'Sign-in', sub: `In ${owner}'s Composio account` },
+    { icon: 'desktopcomputer', head: 'What agents read', sub: `Saved on ${owner}'s ${computer}` },
+  ]
   return (
     <div className="web-acct-page" data-screen="account">
       <div className="web-acct-head">
         <Logo size={64} />
         <h1 className="web-page-title">{row.name}</h1>
-        <p className={`web-fine${signedOut ? ' warn' : ''}`}>
-          {row.state === 'connected' ? `Connected · ${row.email ?? 'your account'}` : signedOut ? 'Signed out' : row.state === 'off' ? `${owner} turned this off` : accountLine(row, owner)}
-        </p>
-        <p className="web-fine">{usedByLine(names)}</p>
+        <p className="web-state-line"><span className={`web-dot ${tone}`} aria-hidden />{row.state === 'connected' ? `Connected · ${row.email ?? 'your account'}` : signedOut ? 'Signed out' : `${owner} turned this off`}</p>
       </div>
       {signedOut ? (
         <div className="web-page-note" role="alert">
           <strong>{`${row.name} signed out`}</strong>
-          <span>{`${agentList(uses.filter((u) => u.allowed).map((u) => u.name)) || 'Agents'} can't read your ${row.name === 'Google Drive' ? 'Drive' : row.name} until you sign in again.`}</span>
+          {/* Only the agents actually switched on are named: the others couldn't read it anyway. */}
+          <span>{`${agentList(uses.filter((u) => u.on).map((u) => u.name)) || 'Agents'} can't read your ${row.name === 'Google Drive' ? 'Drive' : row.name} until you sign in again.`}</span>
           <button className="web-acct-pill" onClick={onSignIn}>Sign in</button>
         </div>
       ) : null}
@@ -239,7 +248,8 @@ function AccountPage({ row, owner, computer, model, uses, onSignIn, onAsk, onDis
         <ul className="web-page-list">
           {uses.map((u) => (
             <li key={u.agent} className="web-acct-use">
-              <span>{u.name}</span>
+              <AgentFace agent={u.agent} size={28} />
+              <span className="web-acct-name web-grow">{u.name}</span>
               {u.allowed ? <Switch className="ink" on={u.on} label={`Use with ${u.name}`} onChange={(on) => void model.setUse(u.agent, row.connector, on)} /> : <span className="web-fine">{`${owner} hasn't allowed it`}</span>}
             </li>
           ))}
@@ -248,12 +258,19 @@ function AccountPage({ row, owner, computer, model, uses, onSignIn, onAsk, onDis
       <section className="web-page-section">
         <h2 className="web-page-head">{"Where it's kept"}</h2>
         <ul className="web-page-list web-kept">
-          <li><span>Read only</span><span className="web-level">No changing or deleting</span></li>
-          <li><span>Sign-in</span><span className="web-level">{`In ${owner}'s Composio account`}</span></li>
-          <li><span>What agents read</span><span className="web-level">{`Saved on ${owner}'s ${computer}`}</span></li>
+          {kept.map((k) => (
+            <li key={k.head as string}>
+              <Icon name={k.icon} size={18} color="var(--secondary)" />
+              <span className="web-acct-text web-grow"><span className="web-acct-name">{k.head}</span><span className="web-acct-sub">{k.sub}</span></span>
+            </li>
+          ))}
           <li>
-            <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noreferrer">Remove access at Google</a>
-            <span className="web-level">In your Google Account</span>
+            <Icon name="globe" size={18} color="var(--secondary)" />
+            <a className="web-acct-text web-grow web-ext" href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noreferrer">
+              <span className="web-acct-name">Remove access at Google</span>
+              <span className="web-acct-sub">In your Google Account</span>
+            </a>
+            <Icon name="arrow.up.right.square" size={16} color="var(--secondary)" />
           </li>
         </ul>
         <p className="web-fine">{`${owner} could open your ${row.name === 'Google Drive' ? 'Drive' : row.name} through Composio. Disconnect any time.`}</p>
@@ -263,7 +280,7 @@ function AccountPage({ row, owner, computer, model, uses, onSignIn, onAsk, onDis
   )
 }
 
-/** Connect as a dialog: what the agent gets, Use with, then Google in a new tab and the waiting, done and failed states. */
+/** Connect as a dialog: what the agents get, Use with, then Google in a new tab and the waiting, done and failed states. */
 function ConnectDialog({ connector, model, owner, computer, agents, nameOf, onClose }: {
   connector: string | null
   model: OwnAccountsModel
@@ -277,25 +294,35 @@ function ConnectDialog({ connector, model, owner, computer, agents, nameOf, onCl
   const phase = model.phase
   const service = connector ? serviceName(connector) : ''
   const on = agents.filter((a) => !off.includes(a))
-  const lines = connectLines(nameOf(agents[0] ?? 'the agent'), service, owner, computer)
+  // The copy follows the switches left on.
+  const lines = connectLines(on.map(nameOf), service, owner, computer)
+  const form = phase.kind === 'idle' || phase.kind === 'refused' || phase.kind === 'starting'
+  const icons = { read: 'eye', chats: 'bubble.left', kept: 'desktopcomputer' } as const
   return (
     <Sheet open={connector !== null} onClose={onClose} width={400}>
       <div className="web-connect" data-screen="connect" data-phase={phase.kind}>
+        <ModalHeader title={`Connect ${service}`} onClose={onClose} />
         <div className="web-acct-head">
           <Logo size={64} />
           <h2 className="web-page-title">{phase.kind === 'done' ? `Connected. ${agentList(phase.agents.map(nameOf)) || 'Agents'} can read your Drive now.` : phase.kind === 'failed' ? `Signing in to ${service} didn't finish.` : phase.kind === 'off' ? `${owner} turned this off` : lines.title}</h2>
         </div>
-        {phase.kind === 'idle' || phase.kind === 'refused' || phase.kind === 'starting' ? (
+        {form ? (
           <>
             <ul className="web-page-list web-connect-lines">
-              {[lines.read, lines.chats, lines.kept].map((l) => <li key={l.head}><strong>{l.head}</strong><span className="web-fine">{l.body}</span></li>)}
+              {(['read', 'chats', 'kept'] as const).map((k) => (
+                <li key={k}>
+                  <Icon name={icons[k]} size={18} color="var(--secondary)" />
+                  <span className="web-acct-text web-grow"><strong>{lines[k].head}</strong><span className="web-fine">{lines[k].body}</span></span>
+                </li>
+              ))}
             </ul>
             <section className="web-page-section">
               <h3 className="web-page-head">Use with</h3>
               <ul className="web-page-list">
                 {agents.map((a) => (
                   <li key={a} className="web-acct-use">
-                    <span>{nameOf(a)}</span>
+                    <AgentFace agent={a} size={28} />
+                    <span className="web-acct-name web-grow">{nameOf(a)}</span>
                     <Switch className="ink" on={!off.includes(a)} label={`Use with ${nameOf(a)}`} onChange={(v) => setOff(v ? off.filter((x) => x !== a) : [...off, a])} />
                   </li>
                 ))}
@@ -303,9 +330,9 @@ function ConnectDialog({ connector, model, owner, computer, agents, nameOf, onCl
             </section>
             <p className="web-fine">{lines.fine}</p>
             {phase.kind === 'refused' ? <p className="web-error" role="alert">{phase.text}</p> : null}
-            <div className="web-buttons">
-              <Button kind="secondary" className="web-wide" onClick={onClose}>Not now</Button>
-              <Button className="web-wide web-ink" disabled={phase.kind === 'starting' || !connector || agents.length === 0} onClick={() => connector && void model.beginConnect(connector, on)}>{phase.kind === 'starting' ? 'Opening…' : 'Continue to Google'}</Button>
+            <div className="web-buttons web-buttons-end">
+              <Button kind="secondary" onClick={onClose}>Not now</Button>
+              <Button className="web-ink" disabled={phase.kind === 'starting' || !connector || agents.length === 0} onClick={() => connector && void model.beginConnect(connector, on)}>{phase.kind === 'starting' ? 'Opening…' : 'Continue to Google'}</Button>
             </div>
           </>
         ) : null}
@@ -314,7 +341,7 @@ function ConnectDialog({ connector, model, owner, computer, agents, nameOf, onCl
             <p>Finish signing in in the Google tab.</p>
             <p className="web-fine">This updates by itself when you're done.</p>
             {model.tooLong ? <p className="web-fine">Still waiting. Open the sign-in page again, or close this and try later.</p> : <Spinner size={16} />}
-            {phase.blocked ? <p className="web-fine">Your browser blocked the new tab. <a href={phase.url} target="_blank" rel="noreferrer">Open the sign-in page</a></p> : <button className="web-link" onClick={() => model.reopen()}>Open the sign-in page again</button>}
+            {phase.blocked ? <p className="web-fine">Your browser blocked the Google tab. <a href={phase.url} target="_blank" rel="noreferrer">Open the sign-in page</a></p> : <button className="web-link" onClick={() => model.reopen()}>Open the sign-in page again</button>}
           </div>
         ) : null}
         {phase.kind === 'done' ? (

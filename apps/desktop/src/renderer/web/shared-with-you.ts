@@ -108,9 +108,9 @@ export function accountLine(row: AccountRow, owner: string): string {
   }
 }
 
-/** The action a row offers: Connect, Sign in again, or Ask <owner> (a button). */
-export const accountAction = (state: AccountState): 'Connect' | 'Sign in' | 'Ask' | null =>
-  state === 'notConnected' ? 'Connect' : state === 'signedOut' || state === 'failed' ? 'Sign in' : state === 'off' ? 'Ask' : null
+/** The action a row offers: Connect, Sign in again, Try again (a sign-in that didn't finish), or Ask <owner> (a button). */
+export const accountAction = (state: AccountState): 'Connect' | 'Sign in' | 'Try again' | 'Ask' | null =>
+  state === 'notConnected' ? 'Connect' : state === 'signedOut' ? 'Sign in' : state === 'failed' ? 'Try again' : state === 'off' ? 'Ask' : null
 
 export const yourAccountsFoot = (owner: string) => `Only agents ${owner} allows can use them, in your chats only.`
 export const ownerDecidesLine = (owner: string) => `${owner} decides which agents can use your accounts.`
@@ -118,14 +118,18 @@ export const askOwnerDraft = (agent: string, service: string) => `Could ${agent}
 export const DISCONNECTED_TOAST = 'Disconnected. The sign-in is deleted.'
 export const removedLine = (owner: string) => `${owner} stopped sharing agents with you. Your Google Drive sign-in was deleted from ${owner}'s side.`
 
-/** The connect dialog's lines. `agent` is the agent the sheet names (the first allowed one). */
-export const connectLines = (agent: string, service: string, owner: string, computer: string) => {
+/** The connect dialog's lines. One agent on is named; two or more read as "<owner>'s agents", so the copy follows the switches. */
+export const connectLines = (agents: readonly string[], service: string, owner: string, computer: string) => {
   const drive = service === 'Google Drive' ? 'Drive' : service
+  const many = agents.length > 1
+  const who = many ? `${owner}'s agents` : agents[0] ?? 'the agent'
+  const they = many ? 'They' : who
+  const reads = many ? 'What they read' : `What ${who} reads`
   return {
-    title: `Let ${agent} read your ${service}`,
-    read: { head: 'Read only', body: `${agent} can find and read files. It can't change, share or delete them.` },
+    title: `Let ${who} read your ${service}`,
+    read: { head: 'Read only', body: `${they} can find and read files. ${many ? "They can't" : "It can't"} change, share or delete them.` },
     chats: { head: 'In your chats only', body: `Not in ${owner}'s chats, rooms or anyone else's.` },
-    kept: { head: `Kept on ${owner}'s side`, body: `What ${agent} reads is saved on ${computer}. The sign-in sits in ${owner}'s Composio account, so ${owner} could open your ${drive} too.` },
+    kept: { head: `Kept on ${owner}'s side`, body: `${reads} is saved on ${computer}. The sign-in sits in ${owner}'s Composio account, so ${owner} could open your ${drive} too.` },
     fine: 'Google will ask you to allow Composio, the service Kith signs in with. Take it back any time, here or at Google.',
   }
 }
