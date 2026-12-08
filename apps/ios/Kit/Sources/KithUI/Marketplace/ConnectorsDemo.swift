@@ -6,7 +6,7 @@ import SwiftUI
 /// `who-can-use`, `installed`, `agent-connectors` and the `composio-*` ones (apps, connect, connected, manage,
 /// manage-signedout). Nothing here connects to a host.
 enum ConnectorsDemo {
-    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors",
+    static let screens: Set<String> = ["keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-skills", "extensions-connectors", "who-can-use", "installed", "agent-connectors",
                                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout"]
     static var on: Bool { DemoScreens.name.map(screens.contains) ?? false }
     static let connectorId = "notion"
@@ -162,12 +162,14 @@ public struct DemoKeysScreen: View {
         case "keys-connector": .connector(ConnectorsDemo.connectorId)
         // The problem state: a signed-out connector's page, alert and Sign in first.
         case "keys-connector-signedout": .connector("linear")
+        case "keys-keychain": .keychain
+        case "keys-onepassword": .onePassword
         default: nil
         }
     }
 
     public var body: some View {
-        KeysAndAccountsView(keys: keys, hostName: store.hostName, route: route)
+        KeysAndAccountsView(keys: keys, hostName: store.hostName, route: route, scrollToManagers: screen == "keys-managers")
     }
 }
 
