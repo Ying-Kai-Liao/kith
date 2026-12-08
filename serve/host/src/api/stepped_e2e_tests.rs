@@ -264,6 +264,7 @@ fn guest(person: &str) -> RunIdentity {
         members: Vec::new(),
         trigger: None,
         interactive: false,
+        schedule: None,
     }
 }
 
