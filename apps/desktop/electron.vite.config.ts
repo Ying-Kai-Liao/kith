@@ -10,7 +10,8 @@ if (process.platform === 'darwin') {
 
 export default defineConfig({
   main: {},
-  preload: {},
+  // The page window's preload (kith-page://) is its own small file; the app's preload never reaches it.
+  preload: { build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), page: resolve('src/preload/page.ts') } } } },
   renderer: {
     resolve: { alias: { '@shared': resolve('src/shared') } },
     plugins: [react()],
