@@ -227,10 +227,10 @@ extension PersonChatStore {
             }
             persist()
         } catch let error as URLError where Self.isOffline(error) {
-            setReason("this phone has no connection", row)
+            setReason("offline", row)
         } catch let error as HostError where error.isTransient {
             // The relay saying the computer is off is the one true "Mac is off"; a dropped link is not.
-            if case .computerOffline = error { setReason(nil, row) } else { setReason("the connection dropped", row) }
+            if case .computerOffline = error { setReason(nil, row) } else { setReason("dropped", row) }
         } catch where Self.isRemovedRefusal(error) {
             // Never a red error and never a card: the row stays, and its card says why.
             mutate(row.contactId) { st in

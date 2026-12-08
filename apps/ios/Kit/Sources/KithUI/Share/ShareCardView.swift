@@ -210,7 +210,7 @@ public struct ShareOutboxCardView: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                Text(row.waitingLine(sending: sending)).kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
+                Text(row.waitingLine(sending: sending)).lineLimit(1).kithText(.secondary).foregroundStyle(Palette.muted).padding(.trailing, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

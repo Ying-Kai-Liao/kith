@@ -213,7 +213,7 @@ extension DemoScreens {
             state.items = [PersonChatItem(id: "m0", contactId: id, kind: .addedByMe, text: "scan", at: now - 600_000, epoch: 1)]
             state.outbox = [ShareOutboxRow(requestId: "demo", contactId: id, userId: id, agents: [.init(agent: "designer", name: "Designer", level: .ask)],
                                            at: now - 5_000, refusal: name == "people-share-outbox-removed" ? "removed" : nil,
-                                           reason: name == "people-share-outbox-why" ? "the connection dropped" : nil)]
+                                           reason: name == "people-share-outbox-why" ? "dropped" : nil)]
         default:
             // The person page reads "Added 6 Dec"; the other shots just added Ben.
             let added = name == "people-share-person" || name == "person-accounts" ? Int64(1_796_551_200_000) : now - 5_000

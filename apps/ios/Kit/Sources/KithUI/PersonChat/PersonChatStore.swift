@@ -91,7 +91,7 @@ public final class PersonChatStore {
     /// Finds the computer that can share into a contact's chat, for sends that don't come from its own screen (the outbox
     /// retry). Nil result: no computer reachable now.
     public var shareHost: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
-    /// Asked when `shareHost` found nothing: why, in plain words, when an owned computer is on (or coming on) and so the
+    /// Asked when `shareHost` found nothing: why, as a row reason code ("connecting", "noAnswer"), when an owned computer is on (or coming on) and so the
     /// card must not say the Mac is off; nil when none is, or when this isn't set.
     public var shareHostMissing: (@MainActor (_ contactId: String) -> String?)?
     /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.

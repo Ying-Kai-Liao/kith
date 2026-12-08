@@ -174,10 +174,15 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends when your Mac is on")
     #expect(store.outbox("ct_1")[0].waitingLine(sending: true) == "Sending…")
     // A Mac is on but doesn't list the chat: the row says so.
-    store.shareHostMissing = { _ in "your Mac didn't answer for this chat" }
+    store.shareHostMissing = { _ in "noAnswer" }
     await store.flushShareOutbox()
-    #expect(store.outbox("ct_1")[0].reason == "your Mac didn't answer for this chat")
-    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Couldn't reach your Mac: your Mac didn't answer for this chat")
+    #expect(store.outbox("ct_1")[0].reason == "noAnswer")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Your Mac didn't answer · trying again")
+    var r = store.outbox("ct_1")[0]
+    for (code, line) in [("offline", "Sends when you're back online"), ("connecting", "Connecting to your Mac…"), ("dropped", "Couldn't reach your Mac · trying again"), ("future", "Couldn't reach your Mac · trying again")] {
+        r.reason = code
+        #expect(r.waitingLine(sending: false) == line)
+    }
     // The reason goes with the row once the share is sent.
     let macHost = Mac()
     macHost.up = true
@@ -194,7 +199,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     store.shareHost = { _ in macHost }
     let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
     #expect(await store.share(agents, with: "ct_1"))
-    #expect(store.outbox("ct_1")[0].reason == "the connection dropped")
+    #expect(store.outbox("ct_1")[0].reason == "dropped")
     // The relay saying the computer is off is the true "Mac is off".
     macHost.refuse = HostError.computerOffline(lastSeen: nil)
     await store.flushShareOutbox()
