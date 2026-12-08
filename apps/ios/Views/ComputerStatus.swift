@@ -365,7 +365,7 @@ private struct PlansSection: View {
 
     var body: some View {
         let rows = (accounts ?? []).flatMap { account in
-            account.windows.compactMap { window in window.percent.map { (account, window, $0) } }
+            account.windows.sorted { $0.name == "seven_day" && $1.name != "seven_day" }.compactMap { window in window.percent.map { (account, window, $0) } }
         }
         Group {
             if !rows.isEmpty {
@@ -373,7 +373,7 @@ private struct PlansSection: View {
                     PageGrid {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             let (account, window, percent) = row
-                            PageMeterRow(title: "\(account.account.isEmpty ? account.id : account.account) · \(window.name)",
+                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.windowLabel(window.name))",
                                          value: "\(Int(percent.rounded()))%",
                                          fraction: percent / 100,
                                          detail: window.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" }) {
