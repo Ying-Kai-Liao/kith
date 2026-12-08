@@ -109,7 +109,7 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
     let from_followup = !owner_requested && runs_for_followup(who);
     let today =
         from_followup.then(|| i64::try_from(followup_run_made(store, who.agent, now).len()).unwrap_or(i64::MAX));
-    match caps::judge(owner_requested, req.at, now, i64::try_from(pending).unwrap_or(i64::MAX), today) {
+    match caps::judge(req.at, now, i64::try_from(pending).unwrap_or(i64::MAX), today) {
         Verdict::Ok => {}
         Verdict::Past => {
             return Err(Refused::new("past", "that time is too soon or already past; pick a time a few minutes ahead"));
@@ -177,7 +177,7 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
     Ok(Created { id, job_id: job, at: req.at, owner_requested, replaced: old.is_some() })
 }
 
-/// Whether the run is a turn of a follow-up's own job (`schedule:<agent>:fu-...:<engine>`, the id `buzz::origin_of` reads).
+/// Whether the run is a turn of a follow-up's own job (`schedule:<agent>:fu-...:<engine>`).
 fn runs_for_followup(who: &Who<'_>) -> bool {
     let rest = who.schedule.or_else(|| who.session.strip_prefix("run:o:schedule:"));
     let mut parts = rest.unwrap_or_default().split(':');

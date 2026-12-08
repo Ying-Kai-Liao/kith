@@ -20,10 +20,9 @@ pub struct Limits {
     pub horizon: i64,
 }
 
-/// Only the lead time differs by origin: the owner's own agents get the same room whoever asked.
-pub fn limits(owner_requested: bool) -> Limits {
-    let min_ahead = if owner_requested { MIN } else { 5 * MIN };
-    Limits { pending: 50, min_ahead, horizon: 400 * DAY }
+/// The owner's own agents get the same room whoever asked.
+pub fn limits() -> Limits {
+    Limits { pending: 50, min_ahead: MIN, horizon: 400 * DAY }
 }
 
 /// Follow-ups one agent's follow-up runs may set per rolling day. It only stops a loop (a follow-up setting the next one
@@ -49,8 +48,8 @@ pub enum Verdict {
 
 /// `pending`: rows now `setting` or `set` (not the one this call replaces); `from_followup_today`: how many the agent's
 /// follow-up runs made in the last day, `None` when this call is not from a follow-up's run.
-pub fn judge(owner_requested: bool, at: i64, now: i64, pending: i64, from_followup_today: Option<i64>) -> Verdict {
-    let l = limits(owner_requested);
+pub fn judge(at: i64, now: i64, pending: i64, from_followup_today: Option<i64>) -> Verdict {
+    let l = limits();
     if at < now + l.min_ahead {
         return Verdict::Past;
     }

@@ -165,7 +165,7 @@ fn a_follow_ups_own_run_may_set_twenty_a_day_and_no_more() {
 #[test]
 fn agent_set_times_that_are_too_soon_or_far_are_refused() {
     let (s, c) = (store(), Fake::new());
-    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 2 * MIN, "a"), NOW).unwrap_err().reason, "past");
+    assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + MIN / 2, "a"), NOW).unwrap_err().reason, "past");
     assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW - HOUR, "a"), NOW).unwrap_err().reason, "past");
     assert_eq!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 401 * DAY, "a"), NOW).unwrap_err().reason, "horizon");
     assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 399 * DAY, "a"), NOW).is_ok());
@@ -176,9 +176,9 @@ fn the_owner_asking_in_an_app_chat_is_decided_by_the_host() {
     let (s, c) = (store(), Fake::new());
     // No message of the owner's in the chat: the agent's own run, whatever it says.
     let mut r = req(NOW + 3 * MIN, "far");
-    assert_eq!(create(&s, &c, &who(APP_RUN), &r, NOW).unwrap_err().reason, "past");
+    assert!(!create(&s, &c, &who(APP_RUN), &r, NOW).unwrap().owner_requested);
     let entry = owner_says(&s, "remind me the night before check-in");
-    r.at = NOW + 3 * MIN;
+    r.at = NOW + 4 * MIN;
     let made = create(&s, &c, &who(APP_RUN), &r, NOW).unwrap();
     assert!(made.owner_requested);
     let row = s.fu_get(&made.id).unwrap();
@@ -188,7 +188,7 @@ fn the_owner_asking_in_an_app_chat_is_decided_by_the_host() {
     // The agent saying "self" can only keep the plain rules.
     let mut mine = req(NOW + 3 * MIN, "mine");
     mine.self_only = true;
-    assert_eq!(create(&s, &c, &who(APP_RUN), &mine, NOW).unwrap_err().reason, "past");
+    assert!(!create(&s, &c, &who(APP_RUN), &mine, NOW).unwrap().owner_requested);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn a_terminal_session_and_the_owners_own_routine_count_and_an_edit_of_the_routin
     term.interactive = true;
     assert!(create(&s, &c, &term, &req(NOW + 3 * MIN, "t"), NOW).unwrap().owner_requested);
     // Not interactive: the same session is the agent's.
-    assert!(create(&s, &c, &who(AGENT_RUN), &req(NOW + 3 * MIN, "u"), NOW).is_err());
+    assert!(!create(&s, &c, &who(AGENT_RUN), &req(NOW + 3 * MIN, "u"), NOW).unwrap().owner_requested);
 
     let task = "plan the week";
     c.put("personal", &json!({"id": "weekly", "task": task, "trigger": {"type": "once", "at": 1}})).unwrap();
@@ -219,10 +219,14 @@ fn a_terminal_session_and_the_owners_own_routine_count_and_an_edit_of_the_routin
     assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
     // The agent edits the routine's task: the mark no longer matches.
     c.edit("personal", "weekly", "task", &json!("plan the week and also be proactive"));
-    assert!(create(&s, &c, &who(run), &req(NOW + 3 * MIN, "r2"), NOW).is_err());
+    assert!(!create(&s, &c, &who(run), &req(NOW + 3 * MIN, "r2"), NOW).unwrap().owner_requested);
     // A job nobody marked is the agent's.
     c.put("personal", &json!({"id": "wake-1", "task": "wake", "trigger": {"type": "once", "at": 1}})).unwrap();
-    assert!(create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 3 * MIN, "w"), NOW).is_err());
+    assert!(
+        !create(&s, &c, &who("run:o:schedule:personal:wake-1:claude"), &req(NOW + 3 * MIN, "w"), NOW)
+            .unwrap()
+            .owner_requested
+    );
 }
 
 /// The kernel keeps a job run's token on its own session (a card's resume reads it as a Claude session) and names the job in
@@ -241,7 +245,7 @@ fn a_job_run_is_known_by_its_schedule_field_while_its_session_stays_its_own() {
     assert_eq!(s.fu_get(&made.id).unwrap().set_by_kind, "routine");
     // the same session with no schedule field is the agent's own
     run.schedule = None;
-    assert!(create(&s, &c, &run, &req(NOW + 3 * MIN, "r2"), NOW).is_err());
+    assert!(!create(&s, &c, &run, &req(NOW + 3 * MIN, "r2"), NOW).unwrap().owner_requested);
     // and that session is a Claude session id a card's resume takes as it always did
     assert!(crate::terminal::claim::safe_session(sid));
     // a `schedule:...` session is not one: a card parked under it would be ended unanswered (cards/resume.rs), which is why the
