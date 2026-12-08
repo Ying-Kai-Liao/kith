@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below: P1 (the sweep), 2026-12-08, after run.sh was as expected.
-SYNC=6a87a03457f4f07a30c7c041c0724958882fb3c2
+SYNC=4dfb524c51a3099124cafdb4e90806722c9adaad
 
 FILES=(
   serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop
