@@ -187,6 +187,10 @@ enum ShareAgents {
 
     /// Why `host` found nothing while an owned computer is on or coming on; nil when none is (the Mac really is off).
     static func missing(accounts: AccountStore) -> String? {
+        #if DEBUG
+        // A shot shows the row as the demo made it (the demo's Mac is "online", which would say it didn't answer).
+        if DemoScreens.active { return DemoScreens.name == "people-share-outbox-why" ? "dropped" : nil }
+        #endif
         let states = accounts.ownedComputers.compactMap { accounts.store(for: $0.id)?.connection }
         if states.contains(.online) { return "noAnswer" }
         if states.contains(.connecting) { return "connecting" }
