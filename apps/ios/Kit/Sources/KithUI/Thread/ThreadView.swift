@@ -279,6 +279,7 @@ public struct ThreadView: View {
                        showsContext: contextLineEntry == e.id,
                        toggleContext: { contextLineEntry = ContextLineToggle.tapped(e.id, open: contextLineEntry) },
                        lateQuote: lateQuote(e),
+                       quoteOrigin: quoteOrigin(e),
                        gistMode: gistMode,
                        // A search result or jump lands on the reply itself, so it opens.
                        gistOpened: gistOpened.contains(e.id) || model.focusEntry.map { $0.chat == botId && $0.entry == e.id } == true,
@@ -290,12 +291,22 @@ public struct ThreadView: View {
             }
     }
 
+    /// Names over quotes only in groups and rooms: in a 1:1 chat there are two speakers and the bubble side says which.
+    private var namesQuotes: Bool { bot?.isGroup == true || model.myRooms[botId] != nil }
+
     /// What a late reply answers: the first line of the message that opened its conversation, when both are known.
-    func lateQuote(_ entry: Entry) -> String? {
+    func lateQuote(_ entry: Entry) -> ReplyOrigin? {
         guard entry.data.isLate, let id = entry.data.conversation,
               let opening = model.roomConversations.conversation(id)?.opening,
-              let message = model.allEntries(botId).first(where: { $0.id == opening }) else { return nil }
-        return ReplyQuote.line(of: message)
+              let message = model.allEntries(botId).first(where: { $0.id == opening }),
+              let line = ReplyQuote.line(of: message) else { return nil }
+        return ReplyOrigin(quote: line, entry: message.id, author: namesQuotes ? model.replyName(of: message) : nil)
+    }
+
+    /// Where the quote at the top of one's own reply came from: the newest earlier message that quotes as that line.
+    func quoteOrigin(_ entry: Entry) -> ReplyOrigin? {
+        guard entry.kind == "user", let quote = ReplyQuote.split(entry.data.text ?? "").quote else { return nil }
+        return model.replyOrigin(of: entry, quote: quote, inGroup: namesQuotes)
     }
 
     /// Reply goes to the composer, so it needs one: not a read-only chat, nor a message in a thread a terminal holds

@@ -64,18 +64,18 @@ struct RoomBotLabel: View {
 
 /// The bubble of a late reply: outlined, not filled, with what it answers over the words. No red, no dimming.
 struct LateBubble<Content: View>: View {
-    /// The message it answers, first line; nil when that message isn't known.
-    let quote: String?
+    /// The message it answers; nil when that message isn't known.
+    let quote: ReplyOrigin?
+    /// The room the reply is in: where a tap on the quote jumps.
+    var chat: String?
     @ViewBuilder let content: Content
+    @Environment(BotStore.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             if let quote {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12))
-                    Text(quote).kithText(.secondary).lineLimit(1)
-                }
-                .foregroundStyle(Palette.muted)
+                let jump: (() -> Void)? = quote.entry.flatMap { id in chat.map { chat in { model.focusEntry = BotStore.FocusEntry(chat: chat, entry: id) } } }
+                ReplyQuoteBlock(quote: quote.quote, author: quote.author, jump: jump)
             }
             content
         }

@@ -29,8 +29,10 @@ struct ChatRow: View {
     /// (one at a time, closed by scrolling), so the row only gets whether it is this one.
     var showsContext = false
     var toggleContext: () -> Void = {}
-    /// A late reply: the first line of the message it answers, when that is known.
-    var lateQuote: String?
+    /// A late reply: the message it answers, when that is known.
+    var lateQuote: ReplyOrigin?
+    /// A reply of one's own: where its quote came from (see `BotStore.replyOrigin`).
+    var quoteOrigin: ReplyOrigin?
     /// The chat folds long replies to their gist; `gistOpened` is this reply opened on its own, `toggleGist` flips that.
     var gistMode = false
     var gistOpened = false
@@ -59,8 +61,9 @@ struct ChatRow: View {
                 .padding(.top, groupStart ? 12 : 4)
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
-                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction,
-                           fold: gistMode ? OwnGist.folded(entry.data.text ?? "") : nil, opened: gistOpened, toggleFold: toggleGist)
+                // The fold counts what was typed, not the quote above it.
+                UserBubble(entry: entry, botWorking: chat?.isWorking == true, reply: reply, makeTopic: topicAction, origin: quoteOrigin,
+                           fold: gistMode ? OwnGist.folded(ReplyQuote.split(entry.data.text ?? "").body) : nil, opened: gistOpened, toggleFold: toggleGist)
                 ReactionsRow(entry: entry)
                 if entry.data.hiddenFrom?.isEmpty == false { HiddenMarker(entry: entry) }
             }
@@ -261,6 +264,8 @@ struct UserBubble: View {
     let botWorking: Bool
     var reply: (() -> Void)?
     var makeTopic: (() -> Void)?
+    /// Where the quote above the words came from, when the message is a reply and the original is known.
+    var origin: ReplyOrigin?
     /// Set while the chat is in Gist mode and the message is long (see `OwnGist`): the gist unless `opened`.
     var fold: (gist: String, lines: Int)?
     var opened = false
@@ -281,34 +286,42 @@ struct UserBubble: View {
     }
 
     private var text: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if OwnGist.isTerminal(entry) {
-                Text(OwnGist.terminalTag).font(.caption2.italic()).foregroundStyle(Palette.muted)
+        let parts = ReplyQuote.split(entry.data.text ?? "")
+        return VStack(alignment: .leading, spacing: 6) {
+            if let quote = parts.quote {
+                let jump: (() -> Void)? = origin?.entry.map { id in { model.focusEntry = BotStore.FocusEntry(chat: entry.botId, entry: id) } }
+                ReplyQuoteBlock(quote: quote, author: origin?.author, jump: jump)
             }
-            if let fold, !opened {
-                Text(fold.gist).kithText(.body).foregroundStyle(Palette.ink).transition(.opacity)
-                GistToggle(title: OwnGist.moreTitle(lines: fold.lines), hint: "Shows the whole message", action: toggleFold)
-            } else {
-                Text(entry.data.text ?? "").kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled).transition(.opacity)
-                if fold != nil { GistToggle(title: "less", hint: "Shows only the first sentence", action: toggleFold) }
+            VStack(alignment: .leading, spacing: 4) {
+                if OwnGist.isTerminal(entry) {
+                    Text(OwnGist.terminalTag).font(.caption2.italic()).foregroundStyle(Palette.muted)
+                }
+                if let fold, !opened {
+                    Text(fold.gist).kithText(.body).foregroundStyle(Palette.ink).transition(.opacity)
+                    GistToggle(title: OwnGist.moreTitle(lines: fold.lines), hint: "Shows the whole message", action: toggleFold)
+                } else {
+                    Text(parts.body).kithText(.body).foregroundStyle(Palette.ink).textSelection(.enabled).transition(.opacity)
+                    if fold != nil { GistToggle(title: "less", hint: "Shows only the first sentence", action: toggleFold) }
+                }
             }
         }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Palette.bubbleUser, in: RoundedRectangle(cornerRadius: KithRadius.card + 4, style: .continuous))
                 .contextActions(reactions: model.reactionPick(entry)) {
+                    // Copy and Select Text leave the quote out: it is the other message's words.
                     var items = [
-                        MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(entry.data.text) },
+                        MenuItem("Copy", icon: "square.on.square") { Pasteboard.copy(parts.body) },
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
-                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
+                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
                     if entry.data.status == "queued" {
-                        items.append(MenuItem("Unsend", icon: "arrow.uturn.backward") { model.unsend(entry) })
+                        items.append(MenuItem("Unsend", icon: "arrow.uturn.backward", divider: true) { model.unsend(entry) })
                     }
                     return items
                 }
-                .kithSheet(isPresented: $selecting) { SelectTextSheet(text: entry.data.text ?? "") }
+                .kithSheet(isPresented: $selecting) { SelectTextSheet(text: parts.body) }
     }
 
     @ViewBuilder private var status: some View {
@@ -358,7 +371,7 @@ struct AgentBubble: View {
     var makeTopic: (() -> Void)?
     /// A late reply: outlined, with the line it answers when that is known.
     var late = false
-    var lateQuote: String?
+    var lateQuote: ReplyOrigin?
     /// Set while the chat is in Gist mode and this reply is long: it shows only its first sentence unless `opened`.
     var fold: FoldReason?
     var opened = false
@@ -389,7 +402,7 @@ struct AgentBubble: View {
                 } else if let page, page.text.isEmpty, !page.links.isEmpty {
                     EmptyView()
                 } else if late {
-                    LateBubble(quote: lateQuote) {
+                    LateBubble(quote: lateQuote, chat: entry.botId) {
                         MarkdownText(text, cached: entry.data.status != "streaming").equatable().fixedSize(horizontal: false, vertical: true)
                     }
                 } else if case let .gist(gist)? = fold, !opened {
@@ -413,7 +426,7 @@ struct AgentBubble: View {
                         MenuItem("Select Text", icon: "selection.pin.in.out") { selecting = true },
                     ]
                     if let reply { items.insert(MenuItem("Reply", icon: "arrowshape.turn.up.left", action: reply), at: 0) }
-                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", action: makeTopic)) }
+                    if let makeTopic { items.append(MenuItem("Make a topic from here", detail: "This and the replies after it", icon: "rectangle.stack", divider: true, action: makeTopic)) }
                     return items
                 }
                 .kithSheet(isPresented: $selecting) { SelectTextSheet(text: MarkdownText.plain(entry.data.text ?? "")) }
@@ -429,14 +442,14 @@ struct AgentBubble: View {
 struct RoomBotRow: View {
     let entry: Entry
     let groupStart: Bool
-    var lateQuote: String?
+    var lateQuote: ReplyOrigin?
 
     var body: some View {
         let late = entry.data.isLate
         VStack(alignment: .leading, spacing: 4) {
             if let sender = entry.data.roomBot, groupStart || late { RoomBotLabel(sender: sender, late: late) }
             if late {
-                LateBubble(quote: lateQuote) { text }
+                LateBubble(quote: lateQuote, chat: entry.botId) { text }
                 LateReasonLine(reason: entry.data.lateReason)
             } else {
                 text
@@ -691,7 +704,7 @@ extension ChatRow: @MainActor Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.entry == b.entry && a.groupStart == b.groupStart && a.chat?.isGroup == b.chat?.isGroup
             && a.chat?.isWorking == b.chat?.isWorking && (a.onReply == nil) == (b.onReply == nil)
-            && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote
+            && a.showsContext == b.showsContext && a.lateQuote == b.lateQuote && a.quoteOrigin == b.quoteOrigin
             && (a.onMakeTopic == nil) == (b.onMakeTopic == nil)
             && a.gistMode == b.gistMode && a.gistOpened == b.gistOpened
     }
