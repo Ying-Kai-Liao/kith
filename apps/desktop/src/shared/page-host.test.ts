@@ -30,6 +30,10 @@ test('markdown gets marked, highlight and the escaped source in a script', () =>
   assert.equal(out.match(/<\/script/gi)?.length, 5)
 })
 
+test('markdown also escapes an HTML comment opener', () => {
+  assert.ok(composePage('md', 'n.md', bytes('a <!-- b'), '').includes('a <\\!-- b</script>'))
+})
+
 test('text decodes as UTF-8, a BOM is dropped, and other bytes fall back to Latin-1', () => {
   assert.equal(decodeText(bytes('café')), 'café')
   assert.equal(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])), 'hi')

@@ -125,4 +125,4 @@ ipcRenderer.on('kith-page:zoom', (_e, what: unknown) => {
   if (what === 'in' || what === 'out' || what === 'fit') act?.(what)
 })
 
-contextBridge.exposeInMainWorld('kithPage', { ready: true, openDiagram })
+contextBridge.exposeInMainWorld('kithPage', { ready: (_msg?: unknown) => {}, openDiagram })

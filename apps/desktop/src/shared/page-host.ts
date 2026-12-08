@@ -67,7 +67,7 @@ export const escapeHTML = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, 
 export function composePage(kind: PageKind, name: string, bytes: Uint8Array, css: string): string {
   const text = decodeText(bytes)
   if (kind === 'html') return prelude(css) + text
-  const md = text.replace(/<\/script/gi, '<\\/script')
+  const md = text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--')
   return `${prelude(css)}${hostScript('marked.min.js')}${hostScript('highlight.min.js')}<title>${escapeHTML(name)}</title><body><script type="text/markdown" id="kith-md">${md}</script>`
 }
 
