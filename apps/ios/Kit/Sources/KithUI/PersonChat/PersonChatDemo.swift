@@ -84,7 +84,7 @@ extension DemoScreens {
         state.items = [
             PersonChatItem(id: "m1", contactId: id, kind: .theirs, text: "Are the slides ready for Friday?", at: now - 300_000, epoch: 1),
             PersonChatItem(id: "m2", contactId: id, kind: .mine, text: mine, at: now - 240_000, epoch: 1, delivery: .sent),
-            PersonChatItem(id: "m3", contactId: id, kind: .theirs, text: ReplyQuote.compose(quote: mine, text: "Great. Send them over once the chart is done."),
+            PersonChatItem(id: "m3", contactId: id, kind: .theirs, text: ReplyQuote.compose(quote: mine, text: "Great. Send the slides over once the chart is done."),
                            at: now - 60_000, epoch: 1),
         ]
         state.lastEpoch = 1
