@@ -39,6 +39,11 @@ public struct ShareCard: Codable, Equatable, Sendable {
     /// Nothing on the card can be opened any more.
     public var allStopped: Bool { !agents.isEmpty && agents.allSatisfy { isStopped($0.agent) } }
 
+    /// The receiver's chat says their sign-in went when the owner stopped every agent on the card. A card doesn't record whether
+    /// the guest had an own account (the host deletes it on every end path), so every full stop on the receiver's side shows it;
+    /// stopping one agent of several leaves only the per-agent line. Derived from `stoppedAgents`, so a repeated event shows it once.
+    public var showsAccountRemovedLine: Bool { !ownerSide && allStopped }
+
     /// The line's id in a chat: a card is one line however many events it gets.
     public var itemId: String { Self.itemId(card) }
     public static func itemId(_ card: String) -> String { "card-\(card)" }

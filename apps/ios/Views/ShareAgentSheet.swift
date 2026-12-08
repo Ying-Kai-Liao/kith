@@ -28,7 +28,7 @@ struct ShareAgentSheet: View {
 
     /// The rest are for the DEBUG demo screens; the app passes none.
     init(store: BotStore, agent: String, name: String, people: PeopleStore? = nil, created: CreatedInvite? = nil,
-         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false) {
+         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false, failed: Bool = false) {
         self.store = store
         demoPage = page
         demoConfirm = confirming
@@ -40,6 +40,7 @@ struct ShareAgentSheet: View {
         let people = people ?? PeopleStore(store: store)
         _service = State(initialValue: HostSharingService(people: people, agents: { agentsOffered(on: store, plus: [agent]) }))
         _created = State(initialValue: created)
+        if failed { _failure = State(initialValue: "Shared \(name) with Ben, but Ben's accounts didn't turn on. Turn the switch on to try again.") }
     }
 
     /// Everyone the owner has a live contact with, whoever added whom, and the people the owner removed (shown as Removed).
@@ -104,6 +105,7 @@ struct ShareAgentSheet: View {
                                 isOn: host.map { guest.isOn(agent: agent, person: $0.personId) } ?? accountsOn,
                                 inUse: host.map { guest.services(agent: agent, person: $0.personId) } ?? [],
                                 enabled: !guest.busy) { on in
+                if on { failure = nil }
                 if let host { Task { await guest.set(on, agent: agent, person: host.personId) } } else { accountsOn = on }
             }
             .padding(.top, 14)
@@ -118,7 +120,7 @@ struct ShareAgentSheet: View {
         if let host = hostPerson(contact) { applied = await guest.set(true, agent: agent, person: host.personId) }
         guard applied else {
             let who = PersonChatNames.display(contact)
-            failure = "Shared \(name) with \(who), but \(OwnAccountWords.possessive(who)) accounts didn't turn on. Tap \(who) under Has \(name) to try again."
+            failure = "Shared \(name) with \(who), but \(OwnAccountWords.possessive(who)) accounts didn't turn on. Turn the switch on to try again."
             return false
         }
         return true

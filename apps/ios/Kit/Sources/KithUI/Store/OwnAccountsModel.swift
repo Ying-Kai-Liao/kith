@@ -423,7 +423,7 @@ public enum OwnAccountWords {
 
     /// The chat line when the owner stops sharing, and the leave sheet.
     public static func removedLine(owner: String, service: String) -> String {
-        "\(owner) stopped sharing agents with you. Your \(service) sign-in was deleted from \(possessive(owner)) side."
+        "Any \(service) sign-in connected for \(possessive(owner)) agents was deleted."
     }
     public static func leaveTitle(owner: String) -> String { "Leave \(possessive(owner)) agents?" }
     public static func leaveMessage(agents: [String], owner: String, service: String) -> String {
