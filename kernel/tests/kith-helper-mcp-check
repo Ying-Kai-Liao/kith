@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # kith-helper-mcp-check — a kith:<agent> helper shares its caller's MCP servers; `kith-auth helper-mcp` (its PreToolUse
 # hook) answers a kith MCP service's tool with the helper's own grant for the run's person: none is ask in the owner's
-# session and deny in anyone else's, and a check that fails refuses too. In a throwaway auth.json, never ~/.kith.
+# session and deny in anyone else's (a guest's session: always deny, the connectors there are the guest's own), and a check that fails refuses too. In a throwaway auth.json, never ~/.kith.
 #
 #   kernel/tests/kith-helper-mcp-check     a second or two; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-helper-mcp-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-helper-mcp-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export KITH_AUTH=$T/auth.json HOME=$T/home KITH_HOME=$T/kith
 unset KITH_STATE HQ_STATE KITH_PERSON KITH_AGENT HQ_HOME
@@ -47,7 +47,7 @@ d['profiles']['jev-browser/mia'] = {'person': 'mia'}
 d['grants']['house@mia'] = {'jev-browser': 'jev-browser/mia'}
 json.dump(d, open(sys.argv[1], 'w'))
 EOF2
-check "a guest's session: the helper's grant row for the guest, naming the guest's own profile, passes" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = pass ] && [ \"\$(KITH_PERSON=mia H garden deny mcp__jev-browser__navigate)\" = deny ]"
+check "a guest's session: a helper gets none of the guest's connectors, even with a grant row for the guest naming the guest's own profile" "[ \"\$(KITH_PERSON=mia H house deny mcp__jev-browser__navigate)\" = deny ] && [ \"\$(KITH_PERSON=mia H garden deny mcp__jev-browser__navigate)\" = deny ]"
 python3 - "$KITH_AUTH" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1])); d['profiles']['jev-browser/main']['person'] = 'kai'; d['grants'].pop('house@mia'); json.dump(d, open(sys.argv[1], 'w'))

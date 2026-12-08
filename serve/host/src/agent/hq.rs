@@ -1226,15 +1226,25 @@ impl Launch {
 
     /// What an invited person's session runs with, as one digest of what [`Launch::meta`] gives it: the settings with
     /// the mode (the sandbox and the permission rules, so also the grants of escape cards and of "always" the kernel
-    /// put in them), the extra folders, the allowed tools and bypass switched off. Not the prompt, the servers or the
-    /// model. A session loaded with another digest is loaded again with this launch before its turn (`agent::bot::hq`).
+    /// put in them), the extra folders, the allowed tools, the names of the MCP servers and bypass switched off. Not the prompt, the
+    /// servers' arguments or the model. A session loaded with another digest is loaded again with this launch before its turn (`agent::bot::hq`).
     pub fn profile_digest(&self) -> String {
         use sha2::{Digest as _, Sha256};
         use std::fmt::Write as _;
         let meta = self.meta();
         let o = &meta["claudeCode"]["options"];
-        let profile =
-            json!([o["settings"], o["additionalDirectories"], o["allowedTools"], o["allowDangerouslySkipPermissions"]]);
+        // The servers' names only (a guest's own connectors start with a grant and stop with one, so the set must reload the
+        // session): never their arguments, which carry a port and a chat key that change with no change of profile.
+        let mut servers: Vec<&str> =
+            o["mcpServers"].as_object().map(|m| m.keys().map(String::as_str).collect()).unwrap_or_default();
+        servers.sort_unstable();
+        let profile = json!([
+            o["settings"],
+            o["additionalDirectories"],
+            o["allowedTools"],
+            o["allowDangerouslySkipPermissions"],
+            servers
+        ]);
         Sha256::digest(profile.to_string().as_bytes()).iter().fold(String::with_capacity(64), |mut out, byte| {
             let _ = write!(out, "{byte:02x}");
             out

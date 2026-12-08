@@ -41,7 +41,8 @@ pub fn defs() -> Vec<Value> {
              as what you will do then, self-contained: you start with no memory of this conversation. Give a stable `key` for the \
              same promise: setting it again with that key moves or rewrites the follow-up instead of adding a second one (without a \
              key one is made from the task). `urgent` is only for what must reach the person in time, like a wake-up call or a \
-             check-in. Agent-set follow-ups are limited (a few pending, a few days ahead); when the person asked for the follow-up \
+             check-in. Prefer not to notify between 22:00 and 07:00 unless it is due early (before 09:00); avoid more than 2 a day on \
+             one topic unless it is due soon (within 3 hours). Agent-set follow-ups are limited (a few pending, a few days ahead); when the person asked for the follow-up \
              in this conversation the limits are wider, and you do not have to say so (`requestedBy: \"self\"` only ever lowers \
              them). The answer says whether it was set; a refusal says what to do.",
             json!({"at": {"description": "when to run: epoch milliseconds (a number), or an ISO-8601 time with an offset, e.g. 2026-12-09T09:00:00+11:00. At least a few minutes ahead."},

@@ -36,12 +36,15 @@ pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
 mod call;
 mod feed;
 mod followup;
+mod team;
 pub use followup::TOOLS as FOLLOW_UP_TOOLS;
 #[cfg(all(test, unix))]
 mod feed_tests;
 #[cfg(all(test, unix))]
 mod followup_tests;
 mod host;
+#[cfg(all(test, unix))]
+mod team_tests;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.
 pub use host::call_host_ask;
 mod issue;
@@ -180,6 +183,7 @@ pub fn run(env: &Env, kernel: &Path, args: &[String], stdin: &mut dyn Read) -> O
             }
         }
         ["feed-post", rest @ ..] => feed::cli(rest, env),
+        ["team", rest @ ..] => team::cli(rest, env, stdin),
         #[cfg(unix)]
         ["apply", file] => apply::apply(env, kernel, file),
         #[cfg(windows)]
@@ -213,7 +217,7 @@ pub fn is_verb(args: &[String]) -> bool {
             | ["issue", _, _, _, "--interactive"]
             | ["denied" | "once", "--dir", _]
             | ["apply", _]
-            | ["feed-post", ..]
+            | ["feed-post" | "team", ..]
     )
 }
 

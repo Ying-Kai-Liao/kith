@@ -270,6 +270,7 @@ mod tests {
             project: None,
             person: None,
             merged_into: None,
+            lead: None,
             created_at: 0,
         };
         s.save_bot(&cfg).unwrap();
