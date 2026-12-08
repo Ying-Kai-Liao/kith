@@ -190,6 +190,7 @@ modes=(
   "demo-you-display|-kithDemoScreens you-display"
   "demo-you-privacy|-kithDemoScreens you-privacy"
   "demo-you-hidden|-kithDemoScreens you-hidden"
+  "demo-you-hidden-empty|-kithDemoScreens you-hidden-empty"
   "demo-you-about|-kithDemoScreens you-about"
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
   "demo-reply-agent-composer|-kithDemoScreens reply-agent-composer"
