@@ -5,14 +5,14 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated Threads.tla / base.consts if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/thread-writers/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below: origin/main after #1173 (R3a, `kith kernel
 # launch-exec`, shipped off), the re-sync of 2026-11-25: every change to the files below since f9b5e509 (#1015-#1017) re-read,
 # the claim files as before (#324) and the core writer (CoreWriter in Threads.tla: the claim is a core row, the stub's lock the
 # second layer); the Rust takers (R5) and the one-shot in one process (R3a) are the same steps. What that read did not cover is
-# in the skill ("Re-sync 2026-11-25 (R3a)").
+# in the commit that moved SYNC here.
 SYNC=b7a965f99ab55841bba314ea714f80fe5edfbfe7
 
 FILES=(
@@ -89,7 +89,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
   echo "no covered file differs from $SYNC: the model still describes them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'Update the model'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   echo
   echo "commits touching them since:"

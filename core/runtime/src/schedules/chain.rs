@@ -1,5 +1,4 @@
-//! The plan, checked again inside the fire's transaction (model row `int` of `verification/schedule-fire/Fire.tla`; the
-//! skill `.claude/skills/schedule-fire`).
+//! The plan, checked again inside the fire's transaction (model row `int` of `verification/schedule-fire/Fire.tla`).
 //!
 //! The tick plans an interval slot before its transaction, from the job's newest timed row (or its anchor, or when it was
 //! first indexed) and the interval it read. An edit of the interval, or another fire of the job, can land in between. So

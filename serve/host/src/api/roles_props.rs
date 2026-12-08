@@ -1,7 +1,7 @@
 //! Property tests for `roles`: whatever the method, body, store and kith-auth answer, an invited person never gets
 //! more than they were granted. The real `roles` functions run against a real store and a stand-in `kith-auth`
 //! (a shell script answering from a table written per case), so the subprocess path is the product's own.
-//! Method: `.claude/skills/invitee-access/SKILL.md`. Run only these: `cargo test roles_props`.
+//! Run only these: `cargo test roles_props`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-// The relay protocol's cryptography (docs/reference/remote-relay.md §5, §6), checked field by field
+// The relay protocol's cryptography (test vectors: serve/docs/reference/fixtures/remote-relay-vectors.json), checked field by field
 // against docs/reference/fixtures/remote-relay-vectors.json (`kith/*` labels). Labels are ASCII without a trailing NUL.
 
 extension Data {

@@ -6,7 +6,7 @@
 #   kernel/tests/kith-group-check     ~20 seconds; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-group.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-group.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 SRV=
 trap '[[ -n $SRV ]] && kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_SERVE_DIR=$T/serve KITH_GROUP_IDLE_S=0.4 KITH_AUTH=$T/auth.json
