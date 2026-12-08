@@ -4,8 +4,8 @@
 //! `personLeft` line in the room's main lane, written with the line under [`group::membership_lock`], the lock a bot's
 //! join and a room edit already use, so the room has one lock and one gen space.
 //!
-//! Whether a person may be there is never stored. [`room_member_may`] asks the authority live (`roles::may_use`, which
-//! answers for the switched core and for kith-auth alike): an open stay AND a yes for at least one agent in the room. A revoke
+//! Whether a person may be there is never stored. [`room_member_may`] asks the authority live (`room_access::standing`, which
+//! answers for the switched core and for kith-auth alike): an open stay AND a given or allowed agent of the room now. A revoke
 //! writes no room row, so an undo gives back exactly what was there.
 //!
 //! The room's people are Kai's to set (owner-only methods in `api/room_people.rs`), and the whole feature is behind the
@@ -18,7 +18,6 @@
 //! under any of them. Two joins that read the ids on either side of a rename still write one stay (`RoomsRename.tla`).
 
 use super::group::membership_lock;
-use crate::api::roles::may_use;
 use crate::hub::Hub;
 use crate::remote::core_revokes::{Held, held};
 use crate::store::{Stay, Store};
@@ -98,25 +97,40 @@ pub async fn live_seat(store: &Store, person: &str, room: &str) -> Option<Seat> 
 pub async fn live_seat_held(store: &Store, person: &str, held: &Held, room: &str) -> Option<Seat> {
     let (under, joined) = store.room_open_stay(room, &held.ids)?;
     let agents = room_agents(store, room).ok()?;
-    let mut given = false;
-    for agent in &agents {
-        if may_use(person, agent).await {
-            given = true;
-            break;
+    let may = may_run_one(person, &held.ids, room, &agents).await;
+    seated(store, &held.ids, may).then(|| Seat { joined, agents, under, ids: held.ids.clone() })
+}
+
+/// Whether the core lets `person` run at least one of `agents` (the room's agents now) in `room`: given it, or allowed it
+/// in this room by the owner (`room_access::standing`). Asks about every agent, and records which ones were `Allowed`
+/// for the synchronous check ([`super::room_access::allowed_now`]), unless a take-back or removal landed while it asked.
+async fn may_run_one(person: &str, ids: &[String], room: &str, agents: &[String]) -> bool {
+    let taken = super::room_access::epoch(room);
+    let mut may = false;
+    let mut allowed = BTreeSet::new();
+    for agent in agents {
+        match super::room_access::standing(person, agent, room).await {
+            Some(super::room_access::Standing::Given) => may = true,
+            Some(super::room_access::Standing::Allowed) => {
+                may = true;
+                allowed.insert(agent.clone());
+            }
+            Some(super::room_access::Standing::Reader) | None => {}
         }
     }
-    seated(store, &held.ids, room, given).then(|| Seat { joined, agents, under, ids: held.ids.clone() })
+    super::room_access::note_allowed(room, ids, &allowed, taken);
+    may
 }
 
 /// The one seat rule, for the live check above and the synchronous one ([`super::room_post::seat_now`]): not set aside under
-/// any of the person's ids (a fact about the person, never only "every agent answers no"), and either given at least one
-/// agent of the room (`any_given`) or allowed one in this room by the owner. An agent she was not given is met in the room
-/// as its reader, so it does not keep her out.
-pub fn seated(store: &Store, ids: &[String], room: &str, any_given: bool) -> bool {
-    !ids.iter().any(|id| store.is_suspended(id)) && (any_given || super::room_access::has_allow(store, ids, room))
+/// any of the person's ids (a fact about the person, never only "every agent answers no"), and the core lets her run at
+/// least one agent in the room now (`may_run`: given, or allowed in this room). An agent she was not given is met in the
+/// room as its reader, so it does not keep her out, nor does it seat her.
+pub fn seated(store: &Store, ids: &[String], may_run: bool) -> bool {
+    !ids.iter().any(|id| store.is_suspended(id)) && may_run
 }
 
-/// Whether `person` may be in `room` right now: an open stay AND the live may(person, agent) for at least one agent in it,
+/// Whether `person` may be in `room` right now: an open stay AND the live standing Given or Allowed for one agent in it,
 /// and a room that takes people at all. Never stored; fails closed on any doubt. The member side asks this before
 /// every read, post and event (the events through `Authority`, which answers the same question synchronously).
 pub async fn room_member_may(store: &Store, person: &str, room: &str) -> bool {
@@ -164,15 +178,8 @@ pub async fn add_person_for(hub: &Arc<Hub>, room: &str, person: &str, part: Opti
     // room that changed meanwhile is checked again.
     for _ in 0..3 {
         let agents = room_agents(&hub.store, room)?;
-        let mut given = false;
-        for agent in &agents {
-            if may_use(person, agent).await {
-                given = true;
-                break;
-            }
-        }
         // The same seat rule as `seated`: an agent given, or one the owner allowed in this room only (`room_access`).
-        if !given && !super::room_access::has_allow(&hub.store, &held.ids, room) {
+        if !may_run_one(person, &held.ids, room, &agents).await {
             bail!("{person} isn't granted any agent in this room; a room's people need at least one.");
         }
         if let Some(change) = commit(hub, room, &held, true, Some(&agents), part)? {
