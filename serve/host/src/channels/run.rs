@@ -32,6 +32,14 @@ const WAITING_EVERY: Duration = Duration::from_secs(3);
 /// The room a channel run is for, as `KITH_ROOM`: a DM is the 1:1 of the agent and the person (the owner when `None`);
 /// any other chat is a group room named by its `<connection>:<chat>`. Unknown: none, and the kernel reads a group VIA
 /// without a room as shared only.
+/// Whether a turn answers the owner's own message in a one-to-one channel thread (`RunIdentity::owner_channel`, what lets
+/// a follow-up the agent sets count as the owner's request). All of: the thread has a person and they are the owner (an
+/// invited person's or a bot guest's thread never), the thread is marked private (a group room, or no mark, never), and the
+/// batch holds a line that is not a wake's note (a card's resume or an ask's answer is the host's, however late).
+fn owner_channel(person: &str, owner: bool, private: Option<bool>, batch: &[String]) -> bool {
+    !person.is_empty() && owner && private == Some(true) && batch.iter().any(|m| !m.starts_with("[kith wake "))
+}
+
 fn run_room(agent: &str, person: Option<&str>, private: bool, chat: &str) -> Option<String> {
     if private {
         return Some(crate::agent::hq::room_of(agent, person, None));
@@ -235,12 +243,13 @@ impl Core {
         let owner = if person.is_empty() { true } else { hq::resolve(&self.paths, &person, agent).await.owner };
         // The owner asked when this is the owner's own one-to-one thread and the batch holds a line they sent: a batch of
         // wake notes alone (a card's resume, an ask's answer) is the host's, however late (`followups`' `owner_channel`).
-        let owner_channel = !person.is_empty()
-            && owner
-            && self.with(|i| {
-                i.st.threads.get(key).and_then(|t| t.get("private")).and_then(Value::as_bool) == Some(true)
-                    && i.busy.get(wk).is_some_and(|b| b.batch.iter().any(|m| !m.starts_with("[kith wake ")))
-            });
+        let (private_flag, batch) = self.with(|i| {
+            (
+                i.st.threads.get(key).and_then(|t| t.get("private")).and_then(Value::as_bool),
+                i.busy.get(wk).map(|b| b.batch.clone()).unwrap_or_default(),
+            )
+        });
+        let owner_channel = owner_channel(&person, owner, private_flag, &batch);
         let still = Recheck {
             paths: self.paths.clone(),
             person: (!owner).then(|| person.clone()),
@@ -770,6 +779,22 @@ fn run_args(agent: &str, backup: Option<&str>, prompt: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::owner_channel;
+
+    #[test]
+    fn only_the_owners_private_thread_with_a_line_of_theirs_is_the_owners_ask() {
+        let line = || vec!["remind me tomorrow".to_owned()];
+        let wake = || "[kith wake run-9] the box is ready".to_owned();
+        assert!(owner_channel("kai", true, Some(true), &line()));
+        assert!(!owner_channel("kai", true, Some(true), &[wake()]), "a wake-only batch");
+        assert!(owner_channel("kai", true, Some(true), &[wake(), "and then?".to_owned()]), "a wake beside a line");
+        assert!(!owner_channel("", true, Some(true), &line()), "no person on the thread");
+        assert!(!owner_channel("ann", false, Some(true), &line()), "an invited person or a bot guest");
+        assert!(!owner_channel("kai", true, Some(false), &line()), "a group room");
+        assert!(!owner_channel("kai", true, None, &line()), "no private mark");
+        assert!(!owner_channel("kai", true, Some(true), &[]), "an empty batch");
+    }
+
     use super::{depleted, inherited, run_args, run_room};
     use serde_json::json;
 
