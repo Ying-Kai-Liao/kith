@@ -109,7 +109,13 @@ fn a_nested_launch_does_not_keep_the_enclosing_agents_values() {
     let mut b_env = a_env.clone();
     scrub(&mut b_env);
     apply(&mut b_env, Vec::new());
-    for k in ["JEV_BROWSER", "JEV_BROWSER_PROFILE", "WHO", MARK, "HQ_SERVICE_ENV"] {
+    for k in [
+        "JEV_BROWSER",
+        "JEV_BROWSER_PROFILE",
+        "WHO",
+        MARK,
+        "HQ_SERVICE_ENV",
+    ] {
         assert!(!b_env.contains_key(k), "{k}");
     }
     assert!(!format!("{b_env:?}").contains(&a_profile));
@@ -133,7 +139,10 @@ fn a_mark_from_the_caller_never_takes_out_what_the_launch_sets() {
     // The caller sets the mark itself, naming what the launch protects with: plan.rs scrubs the inherited env first, then
     // sets the box and owner, then applies its exports. Nothing the launch set is gone, and HOME stays.
     let mut env = Env::from([
-        (MARK.to_owned(), "KITH_RUN_BOX,KITH_OWNER,HOME,PATH,HQ_OWNER,LEFTOVER".to_owned()),
+        (
+            MARK.to_owned(),
+            "KITH_RUN_BOX,KITH_OWNER,HOME,PATH,HQ_OWNER,LEFTOVER".to_owned(),
+        ),
         ("HOME".to_owned(), "/home/k".to_owned()),
         ("PATH".to_owned(), "/usr/bin".to_owned()),
         ("LEFTOVER".to_owned(), "from A".to_owned()),
@@ -142,7 +151,10 @@ fn a_mark_from_the_caller_never_takes_out_what_the_launch_sets() {
     scrub(&mut env);
     env.insert("KITH_RUN_BOX".to_owned(), "reader".to_owned());
     env.insert("KITH_OWNER".to_owned(), "1".to_owned());
-    apply(&mut env, vec![("JEV_BROWSER".to_owned(), "chrome".to_owned())]);
+    apply(
+        &mut env,
+        vec![("JEV_BROWSER".to_owned(), "chrome".to_owned())],
+    );
     assert_eq!(env["KITH_RUN_BOX"], "reader");
     assert_eq!(env["KITH_OWNER"], "1");
     assert_eq!(env["HOME"], "/home/k");
