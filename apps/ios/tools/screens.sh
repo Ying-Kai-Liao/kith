@@ -207,7 +207,7 @@ PY
 }
 
 failed=()
-# Ready = the first screenshot that is not blank, 3 s after launch (a blank retries every second for 16 polls, then relaunches).
+# Ready = the first screenshot that is not blank, 5 s after launch (a blank retries every second for 16 polls, then relaunches).
 # Measured on CI: waiting for two identical frames never settled on 46% of shots and each poll costs ~2.5 s, so it
 # averaged 12.9 s/shot (15.4 s with 8 polls); the old fixed 5 s sleep plus 3 s blank retries was ~17 s.
 shoot() { # name args appearance
@@ -217,7 +217,7 @@ shoot() { # name args appearance
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
     t1=$SECONDS
-    sleep 3
+    sleep 5
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
