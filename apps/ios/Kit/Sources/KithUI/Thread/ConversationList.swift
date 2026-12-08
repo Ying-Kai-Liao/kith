@@ -488,9 +488,13 @@ private final class ConversationContainer: UIView {
         list.frame = bounds.inset(by: UIEdgeInsets(top: -outsets.top, left: 0, bottom: -outsets.bottom, right: 0))
         let insets = UIEdgeInsets(top: outsets.top + hold, left: 0, bottom: outsets.bottom, right: 0)
         if list.contentInset != insets {
+            // A reader resting at the end stays there when the bottom grows (a composer gaining its tag row after the
+            // first layout, the keyboard): else the last row, an ask card say, ends up under the composer. Not
+            // following isn't enough to tell: a jump to a message leaves the list not following, near the end.
+            let atEnd = list.bounds.height > 0 && abs(list.endOffset - list.contentOffset.y) < ConversationCollectionView.nearEnd
             list.contentInset = insets
             list.verticalScrollIndicatorInsets = outsets
-            if list.following { list.pinToEnd() }
+            if list.following || atEnd { list.pinToEnd() }
         }
     }
 

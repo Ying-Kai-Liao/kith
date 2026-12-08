@@ -93,18 +93,9 @@ struct UsageView: View {
             let windows = account.provider.windows.sorted { ($0.label == "Weekly" ? 0 : 1) < ($1.label == "Weekly" ? 0 : 1) }
             return windows.map { w in
                 let pct = w.percent.rounded()
-                return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(windowName(w.label))", value: "\(Int(pct))%",
+                return PlanRow(id: "\(account.id)/\(w.id)", title: "\(account.title) · \(PlanMeters.shortWindowLabel(w.label))", value: "\(Int(pct))%",
                                fraction: pct / 100, detail: detail(pct, resetLine(w)), provider: account.provider)
             }
-        }
-    }
-
-    /// Short window names: "Claude · school · this session" truncated beside 91%.
-    private func windowName(_ label: String) -> String {
-        switch label {
-        case "Weekly": "week"
-        case "5-hour": "session"
-        default: label
         }
     }
 

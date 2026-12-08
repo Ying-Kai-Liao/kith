@@ -106,10 +106,12 @@ private struct FocusJumpDriver: ViewModifier {
                 if model.messageGone {
                     Text(FocusJump.goneText)
                         .font(.footnote)
-                        .foregroundStyle(Palette.secondary)
+                        // Ink and a hairline: the grey on grey of the plain frost vanished over dark bubbles.
+                        .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .frosted(in: Capsule())
+                        .overlay(Capsule().strokeBorder(Palette.ink.opacity(0.28), lineWidth: 1))
                         // Under the header.
                         .padding(.top, 100)
                         .transition(.opacity)
