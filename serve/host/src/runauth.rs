@@ -115,6 +115,11 @@ pub struct RunIdentity {
     /// prefix. Said by the kernel when it issues the token, fixed there, never from a request. The token's `session` stays the
     /// run's own (a card's resume reads it as a Claude session), so the follow-ups' routine signal reads this instead.
     pub schedule: Option<String>,
+    /// An owner run of a chat channel's one-to-one thread (Telegram, Slack, Discord) answering a message the owner sent:
+    /// the channels decide it when they start the run (the thread's person resolves to the owner, the thread is private and the
+    /// batch holds a line the owner sent, not only a wake's note). One of the signals the host takes for "the owner asked"
+    /// (`followups`); fixed when the token is issued, never from a request; false for everything else.
+    pub owner_channel: bool,
 }
 
 /// The `kith ask` a run was started by: its id (the asker's mailbox) and the agent that asked, none for a terminal.
@@ -220,6 +225,7 @@ impl TokenTable {
                         "runId": e.identity.run_id,
                         "interactive": e.identity.interactive,
                         "schedule": e.identity.schedule,
+                        "ownerChannel": e.identity.owner_channel,
                         "replyTo": reply.map(|r| &r.to),
                         "askedBy": reply.and_then(|r| r.asked_by.as_ref()),
                     })
@@ -417,6 +423,7 @@ fn load_saved(path: &Path, alive: fn(u32) -> bool) -> HashMap<[u8; 32], Entry> {
             trigger: None,
             interactive: r["interactive"].as_bool() == Some(true),
             schedule: field("schedule"),
+            owner_channel: r["ownerChannel"].as_bool() == Some(true),
         };
         entries.insert(key, Entry { identity, pid: Some(pid), expires: Some(now + left) });
     }
@@ -647,6 +654,7 @@ pub fn ask_identity(agent: &str, session: &str, reply: Option<AskReply>) -> RunI
         trigger: None,
         interactive: false,
         schedule: None,
+        owner_channel: false,
     }
 }
 
@@ -657,8 +665,19 @@ pub fn owner_ask_grant(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<(RunGrant, Vec<(String, String)>)> {
+    owner_ask_grant_for(agent, session, reply, false)
+}
+
+/// [`owner_ask_grant`] with the channels' say-so that the run answers the owner's own message in a one-to-one thread.
+fn owner_ask_grant_for(
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+) -> Option<(RunGrant, Vec<(String, String)>)> {
     let socket = SOCKET.get()?;
-    let grant = RunGrant::issue(table(), ask_identity(agent, session, reply)).ok()?;
+    let identity = RunIdentity { owner_channel, ..ask_identity(agent, session, reply) };
+    let grant = RunGrant::issue(table(), identity).ok()?;
     let vars = grant.env(socket);
     Some((grant, vars))
 }
@@ -672,6 +691,17 @@ pub fn grant_for_env(
     agent: &str,
     session: &str,
     reply: Option<AskReply>,
+) -> Option<RunGrant> {
+    grant_for_env_with(env, agent, session, reply, false)
+}
+
+/// [`grant_for_env`] with `owner_channel`: only the owner's list (no `KITH_PERSON`) takes it; a person's run never does.
+fn grant_for_env_with(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
 ) -> Option<RunGrant> {
     let get = |name: &str| env.iter().rev().find(|(k, _)| k == name).and_then(|(_, v)| v.to_str()).map(str::to_owned);
     let (grant, vars) = if let Some(person) = get("KITH_PERSON").filter(|p| !p.is_empty()) {
@@ -692,7 +722,7 @@ pub fn grant_for_env(
             get("KITH_PROJECT").as_deref(),
         )?
     } else {
-        owner_ask_grant(agent, session, reply)?
+        owner_ask_grant_for(agent, session, reply, owner_channel)?
     };
     env.extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
     Some(grant)
@@ -705,9 +735,20 @@ pub async fn grant_for_env_async(
     session: &str,
     reply: Option<AskReply>,
 ) -> Option<RunGrant> {
+    grant_for_env_async_with(env, agent, session, reply, false).await
+}
+
+/// [`grant_for_env_async`] for a chat channel's run, which says whether it answers the owner's own message (`owner_channel`).
+pub async fn grant_for_env_async_with(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    agent: &str,
+    session: &str,
+    reply: Option<AskReply>,
+    owner_channel: bool,
+) -> Option<RunGrant> {
     let (mut own, agent, session) = (std::mem::take(env), agent.to_owned(), session.to_owned());
     let done = tokio::task::spawn_blocking(move || {
-        let grant = grant_for_env(&mut own, &agent, &session, reply);
+        let grant = grant_for_env_with(&mut own, &agent, &session, reply, owner_channel);
         (grant, own)
     })
     .await;
@@ -1290,6 +1331,7 @@ mod tests {
             trigger: None,
             interactive: false,
             schedule: None,
+            owner_channel: false,
         }
     }
 
@@ -1757,6 +1799,7 @@ mod tests {
             trigger: Some("e-1".into()),
             interactive: false,
             schedule: None,
+            owner_channel: false,
             ..id(person)
         };
         let g = RunGrant::issue(&t, room_id("room-grp1-9", &["ann"])).unwrap();
@@ -1845,6 +1888,7 @@ mod tests {
             trigger: Some("e-1".into()),
             interactive: false,
             schedule: None,
+            owner_channel: false,
             ..id("room-grp1-9")
         };
         let g = RunGrant::issue(&t, who).unwrap();

@@ -233,6 +233,14 @@ impl Core {
             i.st.threads.get(key).and_then(|t| t.get("person")).and_then(Value::as_str).unwrap_or("").to_owned()
         });
         let owner = if person.is_empty() { true } else { hq::resolve(&self.paths, &person, agent).await.owner };
+        // The owner asked when this is the owner's own one-to-one thread and the batch holds a line they sent: a batch of
+        // wake notes alone (a card's resume, an ask's answer) is the host's, however late (`followups`' `owner_channel`).
+        let owner_channel = !person.is_empty()
+            && owner
+            && self.with(|i| {
+                i.st.threads.get(key).and_then(|t| t.get("private")).and_then(Value::as_bool) == Some(true)
+                    && i.busy.get(wk).is_some_and(|b| b.batch.iter().any(|m| !m.starts_with("[kith wake ")))
+            });
         let still = Recheck {
             paths: self.paths.clone(),
             person: (!owner).then(|| person.clone()),
@@ -323,7 +331,20 @@ impl Core {
                 w.set_sid(session.as_deref());
             }
             let attempt = match self
-                .attempt(ad, agent, wk, task, conv, outbox, &still, run_env, account.as_deref(), fresh_backup, carry)
+                .attempt(
+                    ad,
+                    agent,
+                    wk,
+                    task,
+                    conv,
+                    outbox,
+                    &still,
+                    run_env,
+                    account.as_deref(),
+                    fresh_backup,
+                    owner_channel,
+                    carry,
+                )
                 .await?
             {
                 Attempt::Stopped(ended) => return Ok(ended),
@@ -399,11 +420,26 @@ impl Core {
         env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         account: Option<&str>,
         fresh_backup: bool,
+        owner_channel: bool,
         wake: Option<&Arc<ChannelWake>>,
     ) -> Result<Attempt> {
         let mut seen = Seen::default();
         let ran = self
-            .attempt_run(ad, agent, wk, task, conv, outbox, still, env, account, fresh_backup, wake, &mut seen)
+            .attempt_run(
+                ad,
+                agent,
+                wk,
+                task,
+                conv,
+                outbox,
+                still,
+                env,
+                account,
+                fresh_backup,
+                owner_channel,
+                wake,
+                &mut seen,
+            )
             .await;
         // Whatever the attempt came to (a refusal before the spawn included), the claim is read for what the launch did with it.
         if let (Some(w), Some(hub)) = (wake, crate::runauth::hub()) {
@@ -425,11 +461,12 @@ impl Core {
         mut env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
         account: Option<&str>,
         fresh_backup: bool,
+        owner_channel: bool,
         wake: Option<&Arc<ChannelWake>>,
         seen: &mut Seen,
     ) -> Result<Attempt> {
         // A person's run (the env names one) gets a token of its own, revoked when this attempt ends.
-        let grant = crate::runauth::grant_for_env_async(&mut env, agent, wk, None).await;
+        let grant = crate::runauth::grant_for_env_async_with(&mut env, agent, wk, None, owner_channel).await;
         if let Some(ended) = self.with(|i| i.busy.get(wk).and_then(|b| b.ended)) {
             self.wake_not_run(task, false);
             return Ok(Attempt::Stopped(ended)); // stopped before the process existed

@@ -12,6 +12,7 @@ use std::sync::Mutex;
 pub(super) static LOCK: Mutex<()> = Mutex::new(());
 
 /// Whom the token stands for, as the host fixed it when the token was issued.
+#[allow(clippy::struct_excessive_bools)] // one flag per signal the token carries
 pub struct Who<'a> {
     pub agent: &'a str,
     pub run_id: &'a str,
@@ -19,6 +20,8 @@ pub struct Who<'a> {
     pub interactive: bool,
     /// The job this run is a turn of, `<agent>:<job>:<engine>` (the token's, fixed where it was issued).
     pub schedule: Option<&'a str>,
+    /// A chat channel's one-to-one thread answering the owner's own message (the token's, fixed where it was issued).
+    pub owner_channel: bool,
     /// An owner token (`TokenScope::OwnerAsk`).
     pub owner: bool,
     /// Whether the token names a room.

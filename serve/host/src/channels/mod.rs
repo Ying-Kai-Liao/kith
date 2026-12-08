@@ -115,11 +115,6 @@ pub fn has_work_key(wk: &str) -> bool {
     wk.rsplit_once('#').is_some_and(|(key, _)| CORE.get().is_some_and(|core| core.has_thread(key)))
 }
 
-/// Whether the thread behind `wk` is a channel's one-to-one chat (a Telegram, Slack or Discord DM), not a group room.
-pub fn is_private_work_key(wk: &str) -> bool {
-    wk.rsplit_once('#').is_some_and(|(key, _)| CORE.get().is_some_and(|core| core.is_private_thread(key)))
-}
-
 /// The Claude sessions of the thread behind `wk`; none without channels.
 pub fn thread_sessions(wk: &str) -> Vec<String> {
     CORE.get().map_or_else(Vec::new, |core| core.thread_sessions(wk))

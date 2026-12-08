@@ -1,10 +1,11 @@
-//! Where a run came from, as the host knows it (design sections 2 and 5). Everything here is read from the token's session,
-//! the host's own chat store and the owner's own marks: nothing from the request, and nothing an agent's flag can change.
+//! Where a run came from, as the host knows it (design sections 2 and 5). Everything here is read from the token (what the host or the kernel
+//! fixed when it was issued), the host's own chat store and the owner's own marks: nothing from the request.
 //!
 //! The owner asked when the run is (a) a turn of an app chat of the owner's, answering a message the owner wrote there, (b) an
 //! interactive terminal session (`interactive` on the token, set by the kernel only for a tty launch), (c) the owner's own
-//! one-to-one chat in a Telegram, Slack or Discord channel (an owner token whose session is that thread's work key: an
-//! invited person's or a bot guest's run holds a guest token, `run:g:`, so it never gets here), or (d) a run of a job
+//! one-to-one chat in a Telegram, Slack or Discord channel (`owner_channel` on the token, set by the channels only for the
+//! owner's private thread and a batch that holds a line the owner sent; a person's or bot guest's run holds a guest token and
+//! never has it), or (d) a run of a job
 //! the owner made themselves (their save left a mark of agent + job + task hash, and the task is still that one). Anything
 //! else is the agent's own doing, and the agent saying "the owner asked" changes nothing.
 
@@ -40,16 +41,6 @@ impl Origin {
 }
 
 pub fn origin(store: &Store, jobs: &dyn Jobs, who: &Who<'_>) -> Result<Origin, Refused> {
-    origin_with(store, jobs, who, &crate::channels::is_private_work_key)
-}
-
-/// [`origin`] with the channels' answer (whether a work key is a channel's one-to-one chat) given, so a test can name it.
-pub(super) fn origin_with(
-    store: &Store,
-    jobs: &dyn Jobs,
-    who: &Who<'_>,
-    channel_dm: &dyn Fn(&str) -> bool,
-) -> Result<Origin, Refused> {
     let Some(session) = who.session.strip_prefix("run:o:") else { return Ok(Origin::agent()) };
     if let Some((chat, thread)) = session.strip_prefix("acp:").and_then(|s| s.split_once(':')) {
         return app_chat(store, chat, Some(thread).filter(|t| !t.is_empty()));
@@ -58,9 +49,8 @@ pub(super) fn origin_with(
     if let Some(rest) = who.schedule.or_else(|| session.strip_prefix("schedule:")) {
         return Ok(scheduled(store, jobs, who, rest));
     }
-    // A channel thread's work key is `<thread>#<agent>`; the token is the owner's, so the thread is theirs, and only a
-    // one-to-one chat counts (a group room has other people's lines in it).
-    if session.contains('#') && channel_dm(session) {
+    // The channels said so when they issued the token: the owner's one-to-one thread, answering a line the owner sent.
+    if who.owner_channel {
         return Ok(Origin { kind: "owner_channel", owner_requested: true, ..Origin::agent() });
     }
     if who.interactive {
@@ -94,8 +84,13 @@ fn app_chat(store: &Store, chat: &str, thread: Option<&str>) -> Result<Origin, R
     Ok(o)
 }
 
+/// How long after the owner's line a turn may still be answering it. A card resume or a wake shares the chat's session and
+/// speaks under the line's own turn number, so the turn number cannot tell it from the answer; the turn is only the owner's
+/// ask when it follows the line closely.
+const ANSWER_WINDOW_MS: i64 = 30 * 60_000;
+
 /// The owner's line this turn answers, or none when the session cannot tell. The lane's newest user line must be the owner's
-/// own (not host-written, not a person's or a bot's), and no agent line from an earlier turn may sit after it: the
+/// own (not host-written, not a person's or a bot's), recent, and no agent line from an earlier turn may sit after it: the
 /// turn answering it speaks under the line's own turn number, a wake or a resume after a reply does not.
 fn owner_message(store: &Store, chat: &str, thread: Option<&str>) -> Option<crate::store::Entry> {
     let entries = match thread {
@@ -106,7 +101,8 @@ fn owner_message(store: &Store, chat: &str, thread: Option<&str>) -> Option<crat
     let line = &entries[at];
     let owner = is_person_message(line) && line.data["person"].is_null() && line.data["from"].as_str() != Some("host");
     let answered = entries[at + 1..].iter().any(|e| e.kind == EntryKind::Agent.as_str() && e.turn != line.turn);
-    (owner && !answered).then(|| line.clone())
+    let fresh = crate::store::now_ms() - line.created_at <= ANSWER_WINDOW_MS;
+    (owner && !answered && fresh).then(|| line.clone())
 }
 
 /// `schedule:<agent>:<job>:<engine>`: a run of a job. The owner asked only when the owner made the job and its task is the

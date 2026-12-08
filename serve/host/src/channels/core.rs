@@ -217,12 +217,6 @@ impl Core {
         self.with(|i| i.st.threads.contains_key(key))
     }
 
-    /// Whether the thread is a one-to-one chat (not a group room, where others may speak). The caller has the owner's own
-    /// token for it: an invited person's run holds a guest token and never reaches here.
-    pub fn is_private_thread(&self, key: &str) -> bool {
-        self.with(|i| i.st.threads.get(key).and_then(|t| t.get("private")).and_then(Value::as_bool) == Some(true))
-    }
-
     /// The Claude sessions behind a work key (`<thread>#<agent>`), for ending what they delegated.
     pub fn thread_sessions(&self, wk: &str) -> Vec<String> {
         self.with(|i| i.st.sessions_of(wk))
