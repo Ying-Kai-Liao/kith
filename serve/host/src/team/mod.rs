@@ -4,17 +4,19 @@
 //! - `scope.rs`: who is a lead, and the `team` a lead turn's run token carries (T8).
 //! - `asks.rs`: the way to `kith ask`, behind a trait so tests stand in for it.
 //! - `lock.rs`: the goal lock every write of a goal takes (T6.4), reusable by the sweep.
-//! - `verbs.rs`: the run-socket verbs (`teamGoal`, `teamHand`, ...) and Kai's Stop.
+//! - `verbs.rs`: the run-socket verbs (`teamGoal`, `teamHand`, `teamTrack`, ...) and Kai's Stop.
 //! - `deliver.rs`: T5, the notice and its mark in one transaction, then the lead's kick.
 //! - `sweep.rs`: T6, the one pass per goal (results, lost, adopt, rekick, quiet, stuck, paused) and its timer.
 //! - `api.rs`: the owner's `setRoomLead` and `teamStopGoal`.
-//!
-//! P2 (PR items) adds a file here and calls `lock::lock`; its results join the sweep's pass.
+//! - `pr.rs`: T6.2, the tracked PRs (`kith team track`): one `gh pr view` per PR per 10 minutes, delivered like any result.
 
 pub mod api;
 pub mod asks;
 pub mod deliver;
 pub mod lock;
+pub mod pr;
+#[cfg(test)]
+mod pr_tests;
 pub mod scope;
 pub mod sweep;
 #[cfg(test)]

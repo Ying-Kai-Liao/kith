@@ -33,6 +33,10 @@ pub trait Asks: Send + Sync {
     fn alive(&self, pid: i64, pid_ms: i64) -> bool {
         process_alive(pid, pid_ms)
     }
+    /// Where the sweep reads GitHub (T6.2). None: no PR is read (the tests that do not look at PRs).
+    fn gh(&self) -> Option<&dyn super::pr::Gh> {
+        None
+    }
 }
 
 /// `kith ask`'s own rule (`started_before` in kernel/bin/kith-ask): the run began no later than its record noted the pid, give
@@ -94,7 +98,7 @@ fn run(args: &[&str], agent: Option<&str>, budget: Duration) -> Result<String, S
     if status.success() { Ok(out) } else { Err(format!("kith ask failed: {}", err.trim())) }
 }
 
-fn read_all(r: Option<&mut impl std::io::Read>) -> String {
+pub(super) fn read_all(r: Option<&mut impl std::io::Read>) -> String {
     let mut s = String::new();
     if let Some(r) = r {
         let _ = r.read_to_string(&mut s);
@@ -103,6 +107,10 @@ fn read_all(r: Option<&mut impl std::io::Read>) -> String {
 }
 
 impl Asks for KernelAsks {
+    fn gh(&self) -> Option<&dyn super::pr::Gh> {
+        Some(&super::pr::KernelGh)
+    }
+
     fn start(&self, req: &AskStart) -> Result<String, String> {
         let mut args = vec!["ask", "--bg", req.member.as_str(), "-c", "--as", req.name.as_str()];
         if let Some(p) = &req.project {

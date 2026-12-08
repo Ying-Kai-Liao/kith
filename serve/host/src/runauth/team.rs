@@ -1,10 +1,10 @@
 //! The lead's team verbs on the run socket (designs/2026-12-08-team-agents T3, T8): `teamGoal`, `teamHand`, `teamMore`,
-//! `teamDrop`, `teamDone`, `teamAskKai`, `teamShow`. Owner token only, and only one that carries `identity.team` (a lead's turn:
+//! `teamDrop`, `teamDone`, `teamAskKai`, `teamShow`, `teamTrack`. Owner token only, and only one that carries `identity.team` (a lead's turn:
 //! see `team::scope`); whether the caller is the goal's lead is the host's check (`team::verbs`). The goal, room and lead come
 //! from the token, never from the request: whatever a request names besides the fields below is not read.
 //!
 //! Request lines: `{"token", "method": "teamGoal", "title", "project"?}`, `teamHand {"member", "title", "brief"}`, `teamMore
-//! {"item", "text"}`, `teamDrop {"item"}`, `teamDone {"outcome"}`, `teamAskKai {"question"}`, `teamShow {}`. Answers are
+//! {"item", "text"}`, `teamDrop {"item"}`, `teamTrack {"item", "pr"}`, `teamDone {"outcome"}`, `teamAskKai {"question"}`, `teamShow {}`. Answers are
 //! `{"ok": true, "goal"|"item"...}` or `{"ok": false, "error", "message"}`.
 
 use super::{MAX_ARG_LEN, Response, RunIdentity, TokenScope};
@@ -15,7 +15,10 @@ use serde_json::Value;
 const TEXT_MAX: usize = 16 * 1024;
 
 pub fn is_team_method(method: &str) -> bool {
-    matches!(method, "teamGoal" | "teamHand" | "teamMore" | "teamDrop" | "teamDone" | "teamAskKai" | "teamShow")
+    matches!(
+        method,
+        "teamGoal" | "teamHand" | "teamMore" | "teamDrop" | "teamTrack" | "teamDone" | "teamAskKai" | "teamShow"
+    )
 }
 
 /// Checks a team request line. No token that is not a lead's gets further: the refusal reads as any other "not authorized".
@@ -46,6 +49,7 @@ pub fn parse(method: &str, req: &Value, identity: &RunIdentity) -> Result<Verb, 
         },
         "teamMore" => Verb::More { item: text("item", MAX_ARG_LEN)?, text: text("text", TEXT_MAX)? },
         "teamDrop" => Verb::Drop { item: text("item", MAX_ARG_LEN)? },
+        "teamTrack" => Verb::Track { item: text("item", MAX_ARG_LEN)?, pr: text("pr", MAX_ARG_LEN)? },
         "teamDone" => Verb::Done { outcome: text("outcome", TEXT_MAX)? },
         "teamAskKai" => Verb::AskKai { question: text("question", TEXT_MAX)? },
         "teamShow" => Verb::Show,
@@ -73,7 +77,7 @@ mod tests {
     #[test]
     fn only_an_owner_token_that_carries_a_team_scope_gets_a_verb() {
         let owner = ask_identity("pm", "s", None);
-        for m in ["teamGoal", "teamHand", "teamMore", "teamDrop", "teamDone", "teamAskKai", "teamShow"] {
+        for m in ["teamGoal", "teamHand", "teamMore", "teamDrop", "teamDone", "teamAskKai", "teamShow", "teamTrack"] {
             assert!(is_team_method(m));
             let r = parse(m, &json!({}), &owner);
             assert_eq!(r, Err(Response::refused("not authorized")), "{m} with no team scope");

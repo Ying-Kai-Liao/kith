@@ -106,12 +106,30 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_29(c)?;
     migrate_30(c)?;
     migrate_31(c)?;
-    migrate_32(c)
+    migrate_32(c)?;
+    migrate_33(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 33: team agents P2 (PR items): what the sweep needs of a tracked PR beyond its ref, head and state: the checks as last read
+/// (`pr_checks`), when the PR was last read (`pr_checked_at`, so a restart does not read again at once), when its head or checks
+/// last changed (`pr_changed_at`, the stall clock) and when a read first found it missing (`pr_missing_since`, T6.2) and why the last read failed (`pr_error`).
+fn migrate_33(c: &Connection) -> Result<()> {
+    add_column(c, "team_items", "pr_checks", "TEXT")?;
+    add_column(c, "team_items", "pr_checked_at", "INTEGER")?;
+    add_column(c, "team_items", "pr_changed_at", "INTEGER")?;
+    add_column(c, "team_items", "pr_missing_since", "INTEGER")?;
+    add_column(c, "team_items", "pr_error", "TEXT")?;
+    c.execute_batch(
+        "BEGIN;
+         INSERT INTO kv(k, v) VALUES('schema', '33') ON CONFLICT(k) DO UPDATE SET v = '33';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 32: team agents P1 (the sweep): the newest seq of the goal thread when the lead's last turn started (`lead_seen_seq`: a
 /// notice or a line of Kai's above it is unseen, T5), why a goal is stuck (`stuck_reason`, NULL for the quiet bound) and when
@@ -760,7 +778,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert_eq!(s.device("old").unwrap().person_id, None, "an old device is the owner's");
         assert!(s.invites().unwrap().is_empty() && s.people().unwrap().is_empty());
     }
@@ -781,7 +799,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         let lane = crate::store::Lane::main("g");
         assert_eq!(s.lane_epoch(&lane), 0);
         let conv = s.open_conversation(&lane, 10, "owner").unwrap();
@@ -804,7 +822,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert!(s.peers_in().unwrap().is_empty() && s.peers_out().unwrap().is_empty());
     }
 
@@ -824,7 +842,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert!(s.thread("b", "root", 10).unwrap().is_empty(), "entries have a thread column");
         assert!(s.push_tickets().is_empty(), "push tickets have a voip column");
         drop(s);
@@ -853,13 +871,13 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert_eq!(s.membership_epoch("m1").unwrap(), None, "a binding from before contacts has no epoch");
         // A repeat of the step (the version set back) leaves the columns and tables as they are.
         drop(s);
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '21' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert_eq!(s.contacts().unwrap(), vec![]);
         let c = Connection::open(&db).unwrap();
         for table in ["suspended_memberships", "memberships"] {
@@ -894,7 +912,7 @@ mod tests {
             .unwrap();
             }
             let s = Store::open(&db).unwrap();
-            assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+            assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
             assert_eq!(s.entry("old").unwrap().topic_id, None, "old rows are plain chat");
             let job = s.job_topic("b", "daily", "daily").unwrap();
             drop(s);
@@ -915,7 +933,7 @@ mod tests {
             c.execute_batch("DROP TABLE invite_addresses; UPDATE kv SET v = '26' WHERE k = 'schema';").unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         drop(s);
         let c = Connection::open(&db).unwrap();
         let tables: i64 = c
@@ -958,7 +976,7 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert!(s.membership_seated("sam", "i1") && s.membership_seated("sam", "i2"));
         assert!(s.membership_seated("ben", "i3"), "a member with no device is still a member");
         drop(s);
@@ -971,7 +989,7 @@ mod tests {
         // The step run again (the version set back) keeps what it set: seated_at is the join day, not now.
         Connection::open(&db).unwrap().execute_batch("UPDATE kv SET v = '27' WHERE k = 'schema';").unwrap();
         let s = Store::open(&db).unwrap();
-        assert_eq!(s.kv_get("schema").as_deref(), Some("32"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("33"));
         assert_eq!(seated("SELECT membership_id, seated_at FROM memberships ORDER BY 1").len(), 3);
         assert!(seated("SELECT membership_id, seated_at FROM memberships").iter().all(|(_, t)| *t == 7));
     }

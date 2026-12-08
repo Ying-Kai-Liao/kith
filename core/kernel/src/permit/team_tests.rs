@@ -61,11 +61,14 @@ fn the_other_verbs_shape_their_lines() {
 #[test]
 fn show_prints_a_table() {
     let r = json!({"goal": {"id": "g1", "title": "T", "state": "open", "project": "kith"},
-        "items": [{"id": "i1", "member": "coder", "title": "Fix", "state": "done", "result": "PR 5\nmore"}],
+        "items": [{"id": "i1", "member": "coder", "title": "Fix", "state": "done", "result": "PR 5\nmore",
+                    "pr": {"ref": "o/r#5", "state": "PR red"}},
+                   {"id": "i2", "member": "coder", "title": "Plain", "state": "working", "pr": null}],
         "kaiLines": [{"seq": 4, "text": "go on"}]});
     let t = table(r.as_object().unwrap());
     assert!(t.starts_with("goal g1 [open] T (kith)\n"));
-    assert!(t.contains("  i1 coder done Fix -> PR 5\n"));
+    assert!(t.contains("  i1 coder done Fix [PR red o/r#5] -> PR 5\n"));
+    assert!(t.contains("  i2 coder working Plain\n"));
     assert!(t.contains("  4 go on"));
 }
 

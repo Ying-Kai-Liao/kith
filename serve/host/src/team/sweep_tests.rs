@@ -346,6 +346,11 @@ async fn thirty_items_in_an_hour_turn_the_goal_stuck_until_kai_writes() {
             pr_ref: None,
             pr_head: None,
             pr_state: None,
+            pr_checks: None,
+            pr_checked_at: None,
+            pr_changed_at: None,
+            pr_missing_since: None,
+            pr_error: None,
             created_at: now,
         };
         hub.store.team_item_add(&item, now).unwrap();
