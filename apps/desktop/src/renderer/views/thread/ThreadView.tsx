@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { botGuestReadOnlyLine } from '@shared/bot-guest-chat'
-import { draftOf, isGroup, isWorkingIn, type Bot, type BotDraft } from '@shared/models'
+import { isGroup, isWorkingIn, type Bot } from '@shared/models'
 import { isTask, taskTitle, workingThreadIn } from '@shared/tasks'
 import { ownerNameOf } from '@shared/room-people'
 import { BotAvatar, GroupAvatar } from '../../components/Avatar'
@@ -39,7 +39,6 @@ import { useReading } from './reading'
 import { PlaceFolderControl } from '../bots/PlaceFolderPicker'
 import { GroupEditorView } from '../bots/GroupEditorView'
 import { isFlagged, NativeBotNotice } from '../bots/NativeBotNotice'
-import { BotTemplateView } from '../bots/BotTemplateView'
 import { CallView } from '../call/CallView'
 import { START_CALL_EVENT } from '../../lib/call-event'
 import { callBlockedReason } from '../call/call-availability'
@@ -75,7 +74,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
   const [addingPerson, setAddingPerson] = useState<{ preset: PersonPreset | null } | null>(null)
   const [sharing, setSharing] = useState(false)
   const canShare = useCanShareAgent(store, bot)
-  const [templateDraft, setTemplateDraft] = useState<BotDraft | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [detailsTab, setDetailsTab] = useState<DetailsTab>('details')
   const [compactDetails, setCompactDetails] = useState(false)
@@ -208,10 +206,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
       editGroup={() => setEditingGroup(true)}
       addMember={() => setAddingMember(true)}
       addPerson={(preset) => setAddingPerson({ preset: preset ?? null })}
-      share={() => {
-        setCompactDetails(false)
-        if (bot) setTemplateDraft(draftOf(bot))
-      }}
       close={() => {
         setShowSettings(false)
         setCompactDetails(false)
@@ -323,9 +317,6 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
       </Sheet>
       <Sheet open={botChat !== null} onClose={() => setBotChat(null)} width={620} height={560}>
         {botChat ? <BotConversationView botId={botId} peerId={botChat} /> : null}
-      </Sheet>
-      <Sheet open={templateDraft !== null} onClose={() => setTemplateDraft(null)}>
-        {templateDraft ? <BotTemplateView draft={templateDraft} /> : null}
       </Sheet>
       {bot && canShare ? <ShareAgentSheet store={store} bot={bot} open={sharing} onClose={() => setSharing(false)} /> : null}
       <Sheet open={addingMember} onClose={() => setAddingMember(false)} width={420} height={620}>

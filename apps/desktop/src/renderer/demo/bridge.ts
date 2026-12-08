@@ -117,6 +117,7 @@ const bridge: KithBridge = {
     reportError() {},
     openExternal: (url) => void window.open(url, '_blank', 'noopener'),
     openMemoryFile: () => {},
+    stopDiagramFrame: async () => {},
     copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
     pickFiles: async () => [],
     pickFolder: async () => null,
