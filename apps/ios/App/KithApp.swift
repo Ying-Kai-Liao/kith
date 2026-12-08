@@ -157,7 +157,7 @@ private struct DebugHooks: ViewModifier {
                 ShareAgentSheet(store: store, agent: "ada", name: "Ada", people: PeopleStore.demo(),
                                 created: screen == "share-link" ? DemoScreens.demoInvite : nil, guest: DemoScreens.guestAccounts,
                                 picked: screen.hasPrefix("share-accounts-") ? DemoScreens.peopleShareContactId : nil,
-                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm", confirming: screen == "share-accounts-confirm")
+                                page: screen == "share-accounts-page" || screen == "share-accounts-confirm", confirming: screen == "share-accounts-confirm", failed: screen == "share-accounts-failed")
                     .personChats(app.personChats)
             }
         }
@@ -339,7 +339,7 @@ private struct DebugHooks: ViewModifier {
                 case "share-sheet", "share-link": shareScreen = screen
                 case _ where screen.hasPrefix("share-ext-"): shareExtScreen = screen
                 case "person", "person-paused", "people-share-person", "person-accounts": personScreen = screen
-                case "share-accounts-off", "share-accounts-on", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
+                case "share-accounts-off", "share-accounts-on", "share-accounts-failed", "share-accounts-page", "share-accounts-confirm": shareScreen = screen
                 case "people-share-sheet", "people-share-removed", "people-share-outbox-removed", "people-share-owner", "people-share-opened", "people-share-receiver", "people-share-stopped", "people-share-outbox":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleShareContactId)
                     if screen == "people-share-sheet" || screen == "people-share-removed" {

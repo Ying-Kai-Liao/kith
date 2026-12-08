@@ -107,6 +107,10 @@ public struct ShareCardView: View {
                 Text("\(ownerName) shared \(names) with you").kithText(.body).fontWeight(.semibold).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(agents, id: \.agent) { agent in agentRow(agent) }
+                if card.showsAccountRemovedLine {
+                    Text(OwnAccountWords.removedLine(owner: ownerName, service: OwnService.googleDrive.name))
+                        .kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 if let note {
                     Text(note).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }

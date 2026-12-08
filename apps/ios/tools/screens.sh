@@ -72,6 +72,7 @@ modes=(
   "demo-share-accounts-on|-kithDemoScreens share-accounts-on"
   "demo-share-accounts-page|-kithDemoScreens share-accounts-page"
   "demo-share-accounts-confirm|-kithDemoScreens share-accounts-confirm"
+  "demo-share-accounts-failed|-kithDemoScreens share-accounts-failed"
   "demo-person-accounts|-kithDemoScreens person-accounts"
   "demo-page-kit|-kithDemoScreens page-kit"
   "demo-page-host-a|-kithDemoScreens page-host-a"

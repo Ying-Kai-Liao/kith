@@ -71,7 +71,7 @@ extension DemoScreens {
 
     /// The owner's shares of "ada" with Ben: the switch on or off, Google Drive chosen when it is on.
     static var demoGuestShares: HostContract.GuestAccounts {
-        let on = name == "share-accounts-on" || name == "share-accounts-page" || name == "share-accounts-confirm" || name == "person-accounts"
+        let on = name == "share-accounts-on" || name == "share-accounts-failed" || name == "share-accounts-page" || name == "share-accounts-confirm" || name == "person-accounts"
         return .init(shares: [.init(agent: "ada", person: "ben", ownAccounts: on, services: on && name != "share-accounts-on" ? [OwnService.googleDrive.connector] : [])])
     }
 

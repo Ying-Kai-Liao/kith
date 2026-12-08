@@ -28,7 +28,7 @@ struct ShareAgentSheet: View {
 
     /// The rest are for the DEBUG demo screens; the app passes none.
     init(store: BotStore, agent: String, name: String, people: PeopleStore? = nil, created: CreatedInvite? = nil,
-         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false) {
+         guest: GuestAccountsModel? = nil, picked: String? = nil, page: Bool = false, confirming: Bool = false, failed: Bool = false) {
         self.store = store
         demoPage = page
         demoConfirm = confirming
@@ -40,6 +40,7 @@ struct ShareAgentSheet: View {
         let people = people ?? PeopleStore(store: store)
         _service = State(initialValue: HostSharingService(people: people, agents: { agentsOffered(on: store, plus: [agent]) }))
         _created = State(initialValue: created)
+        if failed { _failure = State(initialValue: "Shared \(name) with Ben, but Ben's accounts didn't turn on. Tap Ben under Has \(name) to try again.") }
     }
 
     /// Everyone the owner has a live contact with, whoever added whom, and the people the owner removed (shown as Removed).
