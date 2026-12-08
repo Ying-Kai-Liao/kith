@@ -199,7 +199,7 @@ struct AskSheet: View {
 
     private func folded(_ outcome: String, tint: AgentTint) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.positive)
+            DoneMark().kithText(.secondary)
             Text(outcome).kithText(.secondary).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }
