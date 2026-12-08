@@ -64,12 +64,19 @@ pub fn owner_trigger(store: &Store, conversation: Option<&str>) -> Option<String
 }
 
 /// A room's lead stays only while it is a member: an edit that takes it out of the room clears it (`update_bot`).
-pub fn lead_stays(store: &Store, cfg: &mut BotConfig) {
+/// Refused while the room has a live goal, as changing the lead is (`setRoomLead`).
+pub fn lead_stays(store: &Store, cfg: &mut BotConfig) -> anyhow::Result<()> {
     if let Some(lead) = cfg.lead.clone()
         && member_bot(store, cfg, &lead).is_none()
     {
+        if store.team_goals_live()?.iter().any(|g| g.room == cfg.id) {
+            anyhow::bail!(
+                "{lead} leads a goal in progress in this room: stop it or finish it before taking {lead} out"
+            );
+        }
         cfg.lead = None;
     }
+    Ok(())
 }
 
 /// The line a lead's room turn is told so it knows it leads (the kernel skill `kith-team` triggers on it). Only a turn that

@@ -379,3 +379,29 @@ fn a_goal_opens_only_on_a_line_the_owner_opened_a_conversation_with() {
     assert_eq!(super::scope::owner_trigger(&hub.store, None), None);
     assert_eq!(super::scope::owner_trigger(&hub.store, Some("no-such-conversation")), None);
 }
+
+#[test]
+fn a_kick_queued_before_a_person_joins_does_not_start_its_turn() {
+    use crate::chat::room_turn::RoomBasis;
+    let hub = hub();
+    // The basis the kick carries is the owner-level room as it was when it was queued.
+    let queued = RoomBasis::read(&hub.store, ROOM);
+    assert!(RoomBasis::read(&hub.store, ROOM).still_composed_for(Some(&queued), false), "an unchanged room starts it");
+    hub.store.join_room_person(ROOM, "sam", &json!({"text": "Sam joined", "notice": "personJoined"})).unwrap();
+    let now = RoomBasis::read(&hub.store, ROOM);
+    assert!(!now.still_composed_for(Some(&queued), false), "begin_room_turn refuses it: the room's people changed");
+    assert!(!now.still_composed_for(Some(&queued), true));
+}
+
+#[tokio::test]
+async fn an_edit_that_takes_the_lead_out_of_the_room_is_refused_while_a_goal_is_live() {
+    let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
+    let (goal, _lead) = open(&hub, &asks).await;
+    let r = hub.update_bot(&json!({"id": ROOM, "members": ["b-coder", "b-designer"]}));
+    assert!(r.is_err(), "pm leads a goal in progress");
+    let room = hub.store.bot(ROOM).unwrap().unwrap().config;
+    assert_eq!((room.lead.as_deref(), room.members.len()), (Some("pm"), 3), "nothing changed");
+    stop_goal(&hub, asks.as_ref(), &goal.id).unwrap();
+    hub.update_bot(&json!({"id": ROOM, "members": ["b-coder", "b-designer"]})).unwrap();
+    assert_eq!(hub.store.bot(ROOM).unwrap().unwrap().config.lead, None);
+}

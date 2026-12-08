@@ -85,10 +85,10 @@ fn with_goal(
         other => return Err(format!("the goal is {other}")),
     }
     // The lead may have been changed or taken out of the room since the token was minted.
+    in_owner_room(&hub.store, &goal.room)?;
     if !super::scope::is_lead(&hub.store, &goal.room, &who.agent) {
         return Err("not authorized".into());
     }
-    in_owner_room(&hub.store, &goal.room)?;
     f(&goal)
 }
 

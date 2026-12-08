@@ -391,7 +391,7 @@ impl Hub {
         }
         if cfg.is_group() {
             cfg.members = crate::chat::group::valid_members(&self.store, &cfg.id, &cfg.members)?;
-            crate::team::lead_stays(&self.store, &mut cfg);
+            crate::team::lead_stays(&self.store, &mut cfg)?;
         }
         cfg.clean_avatar_source();
         cfg.clean_project();
