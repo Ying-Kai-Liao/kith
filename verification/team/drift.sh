@@ -8,8 +8,8 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below: P1 (the sweep), 2026-12-08, after run.sh was as expected.
-SYNC=b951c9a8af90842a6b88675ca5b3ab532f240be8
+# The commit at which the model was confirmed to describe the files below: P2 (PR items), 2026-12-08, after run.sh was as expected.
+SYNC=df7af912e2d9f8a8829559f1d61b41a050ce7e1e
 
 FILES=(
   serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop
