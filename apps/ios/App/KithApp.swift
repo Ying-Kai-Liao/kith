@@ -249,6 +249,9 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
+            if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                FollowUpChipDemo(store: store)
+            }
             if DemoScreens.name == "people-menu" { DemoComposeMenu() }
             if let mode = ProfileImagePickerPreview.mode { ProfileImagePickerPreview.view(mode).background(Palette.background) }
             // First-run and pairing shots sit over the demo account's home: `-kithDemoScreens pairing-<welcome|scan|install|success|error>`.

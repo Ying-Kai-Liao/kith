@@ -51,6 +51,7 @@ import { plainFirstLine } from '@shared/topics'
 import './others-fold.css'
 import { artifactLinks } from './artifact-links'
 import { ArtifactCards } from './ArtifactCards'
+import { FollowUpChips, FollowUpReplyLine } from './FollowUpChip'
 
 /** The first line of the message that opened the run a reply belongs to, for a late reply to quote; null when unknown. */
 export function lateQuoteOf(store: BotStore, entry: Entry): string | null {
@@ -118,6 +119,7 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
           <UserBubble entry={entry} botWorking={!!chat && isWorking(chat)} reply={reply} focused={focused} />
           <ReactionsRow entry={entry} />
+          <FollowUpChips entry={entry} />
           {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
         </VStack>
       )
@@ -129,10 +131,12 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, chat, lateQuot
       return (
         <VStack align="flex-start" gap={4} className={groupStart || late ? 'chat-row group-start' : 'chat-row'}>
           {groupStart || late ? <AuthorLabel botId={entry.data.author ?? entry.botId}>{late ? <LateTag /> : null}</AuthorLabel> : null}
+          <FollowUpReplyLine entry={entry} />
           {card ? <AgentCard entry={entry} card={card} reply={reply} /> : late ? <LateBubble entry={entry} reason={late.reason} quote={lateQuote} reply={reply} /> : <AgentBubble entry={entry} reply={reply} />}
           <VStack gap={4} className={chat && isGroup(chat) ? 'chat-row-indent' : undefined}>
             <AnsweredBy answeredBy={entry.data.answeredBy} />
             <ReactionsRow entry={entry} />
+            <FollowUpChips entry={entry} />
             {entry.data.hiddenFrom?.length ? <HiddenMarker entry={entry} /> : null}
           </VStack>
         </VStack>
