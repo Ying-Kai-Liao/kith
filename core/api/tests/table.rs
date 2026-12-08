@@ -523,6 +523,23 @@ fn the_people_rows_of_m2_2_are_served_experimental_owner_only_unreleased_and_par
             "people secret-repoint github --from github/host --to github/default --to-inc c1",
             "people.secretRepoint",
         ),
+        ("people own-accounts echo ann --off", "people.ownAccounts"),
+        (
+            "people own-profile-create ann googledrive/g-1 ann",
+            "people.ownProfileCreate",
+        ),
+        (
+            "people own-account-use echo ann googledrive/g-1",
+            "people.ownAccountUse",
+        ),
+        (
+            "people own-account-unuse echo ann googledrive",
+            "people.ownAccountUnuse",
+        ),
+        (
+            "people own-account-disconnect ann googledrive/g-1",
+            "people.ownAccountDisconnect",
+        ),
         ("people link telegram 42 ABC234", "people.link"),
         ("people revision", "people.revision"),
         ("people ledger --person ann", "people.ledger"),
