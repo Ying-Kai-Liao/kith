@@ -4,7 +4,7 @@
 use serde_json::Value;
 use std::time::Duration;
 
-pub const DEFAULT_MAX_RUNNING: usize = 2;
+pub const DEFAULT_MAX_RUNNING: usize = 4;
 pub const DEFAULT_MIN_FREE_PERCENT: f64 = 25.0;
 pub const DEFAULT_MAX_SWAP_GB: f64 = 3.0;
 pub const DEFAULT_IDLE_MINUTES: u64 = 10;

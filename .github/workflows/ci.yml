@@ -178,7 +178,6 @@ jobs:
               - 'scripts/ci/**'
               - 'scripts/install.sh'
               - '.github/kith-protected-paths'
-              - '.claude/skills/**'
               - '.github/workflows/ci.yml'
               # kith-model-keys-check reads the model keys and each model's run.sh, smoke.txt and checks.tsv.
               - 'verification/model-keys.*'
@@ -206,10 +205,9 @@ jobs:
               - 'apps/ios/Kit/Sources/KithUI/Resources/PageHost/**'
               - 'apps/shared/page-host/**'
               - '.github/workflows/ci.yml'
-            # The TLA+ model of one writer per thread and the code it covers (the list in the thread-writers skill).
+            # The TLA+ model of one writer per thread and the code it covers (the list in verification/threads/drift.sh).
             threads:
               - 'verification/threads/**'
-              - '.claude/skills/thread-writers/**'
               - 'kernel/bin/kith-sessions'
               - 'kernel/bin/kith-wake'
               - 'kernel/bin/kith'
@@ -240,15 +238,14 @@ jobs:
               - 'serve/host/src/launch_cmd.rs'
               - 'serve/host/src/core_front.rs'
               - 'kernel/lib/core-switched.txt'
-            # The TLA+ models of the writer lock and the holder's claim rules and the code they cover (the list in the writer-lock skill),
+              - 'core/winsys/src/procs.rs'
+            # The TLA+ models of the writer lock and the holder's claim rules and the code they cover (the list in verification/writer-lock/drift.sh),
             # plus the thread-writers code (the writer lock is what makes one thread have one writer). A filter here runs the model's
             # job and its drift report; whether the job runs the full rows is the model's pass key (Model pass keys below), so no
             # model filter lists ci.yml: a workflow edit that changes how full rows run bumps MODEL_PASS_SALT instead.
             writer_lock:
               - 'verification/writer-lock/**'
               - 'verification/threads/run.sh'
-              - '.claude/skills/writer-lock/**'
-              - '.claude/skills/thread-writers/**'
               - 'core/runtime/src/asks/mod.rs'
               - 'core/runtime/src/wake/**'
               - 'core/stub/**'
@@ -284,11 +281,10 @@ jobs:
               - 'core/kernel/src/threads.rs'
               - 'core/kernel/src/threads/**'
               - 'kernel/tests/kith-threads-race'
-            # The TLA+ model of revoking a person and the code it covers (the list in the revoke-access skill).
+            # The TLA+ model of revoking a person and the code it covers (the list in verification/revoke/drift.sh).
             revoke:
               - 'verification/revoke/**'
               - 'verification/threads/run.sh'
-              - '.claude/skills/revoke-access/**'
               - 'kernel/bin/kith-auth'
               - 'kernel/bin/kith'
               - 'kernel/bin/kith-permit'
@@ -324,11 +320,12 @@ jobs:
               # the access rules (cut_off, held, may, take_once) the core and the Rust kith-auth both call
               - 'core/kernel/src/access.rs'
               - 'core/kernel/src/access/**'
-            # The TLA+ model of one secret card's steps and the code it covers (the list in the secret-cards skill).
+              - 'core/kernel/src/launch/terminal.rs'
+              - 'core/kernel/src/launch/held.rs'
+            # The TLA+ model of one secret card's steps and the code it covers (the list in verification/secrets/drift.sh).
             secrets:
               - 'verification/secrets/**'
               - 'verification/threads/run.sh'
-              - '.claude/skills/secret-cards/**'
               - 'serve/host/src/cards/secret.rs'
               - 'serve/host/src/cards/mod.rs'
               - 'serve/host/src/store/cards.rs'
@@ -341,7 +338,7 @@ jobs:
               - 'core/runtime/src/authority/secret_writes.rs'
               - 'core/api/src/table/cards.rs'
             # The TLA+ models of rooms with people (what a room turn reads, stamps and is reused for; what a revoke ends) and
-            # the code they cover (the room parts of the invitee-access and revoke-access skills).
+            # the code they cover (the room parts of the revoke model and the roles property tests).
             rooms:
               - 'verification/rooms/**'
               - 'verification/threads/run.sh'
@@ -361,34 +358,33 @@ jobs:
               - 'serve/host/src/store/room_people.rs'
               - 'serve/host/src/remote/core_revokes.rs'
               - '.github/workflows/ci.yml'
-            # The TLA+ model of the holder lease and the code it covers (the list in the holder-lease skill).
+            # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
               - 'verification/lease/**'
               - 'verification/threads/run.sh'
-              - '.claude/skills/holder-lease/**'
               - 'core/holder/src/holder.rs'
               - 'core/holder/src/proto.rs'
               - 'core/holder/src/client.rs'
               - 'core/holder/src/clock.rs'
               - 'core/runtime/src/holder_link.rs'
-            # The TLA+ model of the holder's unacked exit records and its idle exit, and the code it covers (the list in the holder-idle skill).
+            # The TLA+ model of the holder's unacked exit records and its idle exit, and the code it covers (the list in verification/holder-idle/drift.sh).
             holder_idle:
               - 'verification/holder-idle/**'
-              - '.claude/skills/holder-idle/**'
               - 'core/holder/src/holder.rs'
               - 'core/runtime/src/holder_link.rs'
               - 'core/runtime/src/conversations/claims.rs'
               - 'core/runtime/src/conversations/reconcile.rs'
-            # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in the guest-accounts skill).
+            # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in drift.sh).
             guest_accounts:
               - 'verification/guest-accounts/**'
-              - '.claude/skills/guest-accounts/**'
               - 'core/kernel/src/secrets/grants.rs'
               - 'core/kernel/src/secrets/mcp.rs'
               - 'core/kernel/src/launch/mcp.rs'
               - 'core/kernel/src/launch/plan.rs'
               - 'serve/host/src/market/access.rs'
               - 'serve/host/src/market/composio.rs'
+              - 'serve/host/src/market/composio/guest.rs'
+              - 'serve/host/src/market/own_accounts.rs'
               - 'core/runtime/src/authority/revoke.rs'
               - 'core/runtime/src/authority/secret_writes.rs'
               - 'core/runtime/src/authority/own_accounts.rs'
@@ -399,12 +395,11 @@ jobs:
               - 'kernel/lib/kith_procstart.py'
               - 'kernel/tests/kith-procstart-check'
               - '.github/workflows/ci.yml'
-            # The TLA+ model of the transcripts registry cutover and the code it covers (the list in the registry-step skill).
+            # The TLA+ model of the transcripts registry cutover and the code it covers (the list in verification/registry/drift.sh).
             # Not ci.yml: the full table takes about a minute on CI (47 s on run 44039852733).
             registry:
               - 'verification/registry/**'
               - 'core/runtime/src/daemon.rs'
-              - '.claude/skills/registry-step/**'
               - 'kernel/bin/kith-sessions'
               - 'kernel/lib/kith_registry.py'
               - 'kernel/bin/kith-sched'
@@ -412,11 +407,10 @@ jobs:
               - 'core/runtime/src/import/transcripts.rs'
               - 'core/runtime/src/cutover/modules/transcripts*.rs'
               - 'core/kernel/src/threads/registry.rs'
-            # The TLA+ model of the schedule fire protocol and the code it covers (the list in the schedule-fire skill).
+            # The TLA+ model of the schedule fire protocol and the code it covers (the list in verification/schedule-fire/drift.sh).
             schedule_fire:
               - 'verification/schedule-fire/**'
               - 'verification/lease/run.sh'
-              - '.claude/skills/schedule-fire/**'
               - 'core/runtime/src/schedules/**'
               - 'core/runtime/src/migrations/schedules/**'
               - 'core/runtime/src/conversations/claims.rs'
@@ -431,6 +425,7 @@ jobs:
               - 'core/procstart/**'
               - 'serve/host/src/agent/bot/writer_turn.rs'
               - 'kernel/bin/kith-sched'
+              - 'serve/host/src/detached/run_door.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.
@@ -630,6 +625,8 @@ jobs:
               Footguns check|kernel/tests/kith-footguns-check
               CI names check (every kernel/tests/kith-*-check is run here or exempt with a reason)|kernel/tests/kith-ci-names-check
               CI names self-test (a check dropped from ci.yml fails it)|kernel/tests/kith-ci-names-check --selftest
+              Test tmp check (every mktemp in kernel/tests stops the script when it fails, so its trap never deletes the checkout)|kernel/tests/kith-test-tmp-check
+              Test tmp self-test (an unguarded mktemp fails it)|kernel/tests/kith-test-tmp-check --selftest
               Model pass keys (each model run.sh reads only its key's inputs; every model job saves a pass)|kernel/tests/kith-model-keys-check
               Model pass keys self-test (a run.sh reading outside its key fails it)|kernel/tests/kith-model-keys-check --selftest
               Install drain check|kernel/tests/kith-install-drain-check
@@ -2003,9 +2000,26 @@ jobs:
   # The single check to require: passes when every needed job passed or was
   # skipped by the filter, fails on any failure or cancellation.
   # Skipped when the run itself is cancelled (a re-push superseded it), so it reports no failing `ci`. A job cancelled or timed out inside a live run still fails it through RESULTS.
+  # Every change, seconds, no build: the skills stay small and current, CLAUDE.md short, every doc, section and link
+  # that code or markdown cites exists, and every file a model covers (its drift.sh FILES) exists and re-runs it here.
+  agent-text:
+    if: ${{ inputs.mode != 'check' && inputs.mode != 'model' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Agent text check
+        run: kernel/tests/kith-agent-text-check
+      - name: Agent text self-test (each rule fails on a deliberate break)
+        run: kernel/tests/kith-agent-text-check --selftest
+      - name: Model coverage check
+        run: kernel/tests/kith-model-coverage-check
+      - name: Model coverage self-test (a dropped filter path and a missing covered file both fail)
+        run: kernel/tests/kith-model-coverage-check --selftest
+
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

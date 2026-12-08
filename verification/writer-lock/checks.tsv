@@ -21,7 +21,7 @@ WriterLock4	r4-parkclaim-takeover	pass	-	fast
 # --- WriterLock4: M3-0a, open question s.11 Q2 (an idle warm process when a terminal turn arrives), default: kill it first ---
 WriterLock4	r4-killidle	pass	-	fast
 WriterLock4	r4-keepidle	fail	P7_NoWarmBesideRegisteredTerminal	fast
-# --- Holder: the claim rules of core/holder (what each row says is in the skill) ---
+# --- Holder: the claim rules of core/holder ---
 Holder	holder-code	fail	RunOnce	fast
 Holder	holder-code-stale	fail	RunOnce	fast
 Holder	holder-refuseolder	fail	RunOnce	fast

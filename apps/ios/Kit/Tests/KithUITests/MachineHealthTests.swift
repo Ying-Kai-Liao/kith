@@ -69,3 +69,26 @@ private func health(state: HostContract.HostState? = .ok, holding: Bool? = nil, 
     #expect(MachineHealth.updated(2) == "Updated just now")
     #expect(MachineHealth.updated(12) == "Updated 12 s ago")
 }
+
+@Test func nowRowsSplitTheValueFromTheFigures() {
+    let cpu: HostContract.JSONValue = .object(["percent": .double(98), "cores": .int(10), "load1": .double(104)])
+    let busy = MachineHealth.nowRows(health(state: .busy, holding: true, waiting: 3, pressure: .warn,
+                                           disks: [disk(kith: ["machine", "agents"])], cpu: cpu))
+    #expect(busy.map(\.title) == ["Agents", "CPU", "Claude processes", "Memory", "Macintosh HD"])
+    #expect(busy[0].value == "3 running of 4 · 3 waiting")
+    #expect(busy[1].detail == "Load 104 on 10 cores" && busy[1].strained)
+    #expect(busy[2].value == "62" && busy[2].fraction == nil)
+    #expect(busy[3].value == "Tight" && busy[3].detail == "12 of 16 GB · swap 3 GB" && busy[3].strained)
+    #expect(busy[4].value == "42 GB free" && busy[4].detail == "of 500 GB")
+
+    let calm = MachineHealth.nowRows(health(state: .ok, disks: [disk(kith: ["machine"])], cpu: cpu))
+    #expect(!calm.map(\.title).contains("Claude processes"))
+    #expect(calm.first { $0.title == "CPU" }?.detail == nil)
+    #expect(calm.first { $0.title == "Memory" }?.detail == "12 of 16 GB")
+}
+
+@Test func theSectionsAgoWords() {
+    #expect(MachineHealth.ago(2) == "Just now")
+    #expect(MachineHealth.ago(12) == "12 s ago")
+    #expect(MachineHealth.ago(130) == "2 min ago")
+}

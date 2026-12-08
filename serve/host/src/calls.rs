@@ -355,15 +355,6 @@ pub fn greet(hub: &Arc<Hub>, who: Option<&str>, id: &str) -> Result<Value> {
     Ok(json!({}))
 }
 
-/// The answer for a call a follow-up the agent set itself may not make (`quiet`, with a plain reason), or `None`. `ask` is the
-/// run's token (`KITH_ASK_TOKEN`) when it sent one: it names the run, and so the follow-up row the call comes from. A call
-/// without one, or from a run that is no follow-up's, is not held.
-pub fn held(hub: &Hub, ask: Option<&str>) -> Option<Value> {
-    let (agent, session) = crate::runauth::table().session_of(ask?)?;
-    let reason = crate::buzz::quiet_call(&hub.store, &agent, &session, now_ms())?;
-    Some(json!({"status": "quiet", "reason": reason}))
-}
-
 /// `callPerson` and the `call_person` tool, after the caller has said which chat it is. With `wait` the answer holds
 /// until the person answered or the ring ended: `status` then is `accepted`, `declined` or `missed`.
 pub async fn ring_and_wait(

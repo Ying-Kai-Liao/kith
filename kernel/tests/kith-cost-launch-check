@@ -12,7 +12,7 @@ set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 REAL=${KITH_DIFFTEST_BIN:-}
 if [ -z "$REAL" ] || [ ! -x "$REAL" ]; then echo "skip: no Rust program (KITH_DIFFTEST_BIN)"; exit 0; fi
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-cost-launch-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-cost-launch-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 export HOME=$T/home KITH_AUTH=$T/auth.json TZ=UTC
 unset CARGO_TARGET_DIR KITH_STATE HQ_STATE KITH_PROJECT KITH_PERSON KITH_AGENT KITH_CORE KITH_BIN HQ_HOME KITH_PERMISSION_MODE CLAUDE_CONFIG_DIR KITH_RUN_TOKEN KITH_RUN_SOCKET KITH_HOME KITH_STORE KITH_PERSON_WAS

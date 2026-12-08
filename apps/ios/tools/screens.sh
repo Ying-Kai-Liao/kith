@@ -29,6 +29,11 @@ print(max(devs, key=rank)["udid"])
 echo "simulator $udid, app $bundle"
 xcrun simctl boot "$udid" || true
 xcrun simctl bootstatus "$udid" -b
+# The first keyboard of a fresh simulator shows a "Speed up your typing" intro that covers the screen; mark it seen.
+for key in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
+  xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences "$key" -bool true || true
+done
+xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences KeyboardContinuousPathEnabled -bool false || true
 xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
 xcrun simctl install "$udid" "$app"
 
@@ -60,6 +65,7 @@ modes=(
   "demo-inner-page-times|-kithDemoScreens inner-page-times"
   "demo-inner-page-states|-kithDemoScreens inner-page-states"
   "demo-usage|-kithDemoScreens usage"
+  "demo-done-marks|-kithDemoScreens done-marks"
   "demo-routines|-kithDemoScreens routines"
   "demo-crew-typing|-kithDemoScreens crew-typing"
   "demo-crew-people|-kithDemoScreens crew-people"
@@ -113,6 +119,7 @@ modes=(
   "demo-agent-keys|-kithDemoScreens agent-keys"
   "demo-agent-keys-give|-kithDemoScreens agent-keys-give"
   "demo-agent-keys-new|-kithDemoScreens agent-keys-new"
+  "demo-agent-topics|-kithDemoScreens agent-topics"
   "demo-keys-access|-kithDemoScreens keys-access"
   "demo-keys-key|-kithDemoScreens keys-key"
   "demo-keys-replace|-kithDemoScreens keys-replace"
@@ -164,6 +171,18 @@ modes=(
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
   "demo-people-share-person|-kithDemoScreens people-share-person"
+  "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
+  "demo-share-ext-pick-photo|-kithDemoScreens share-ext-pick-photo"
+  "demo-share-ext-pick-photos|-kithDemoScreens share-ext-pick-photos"
+  "demo-share-ext-pick-video|-kithDemoScreens share-ext-pick-video"
+  "demo-share-ext-pick-mixed|-kithDemoScreens share-ext-pick-mixed"
+  "demo-share-ext-to-link|-kithDemoScreens share-ext-to-link"
+  "demo-share-ext-to-photo|-kithDemoScreens share-ext-to-photo"
+  "demo-share-ext-to-photos|-kithDemoScreens share-ext-to-photos"
+  "demo-share-ext-to-video|-kithDemoScreens share-ext-to-video"
+  "demo-share-ext-to-mixed|-kithDemoScreens share-ext-to-mixed"
+  "demo-share-ext-to-macs|-kithDemoScreens share-ext-to-macs-link"
+  "demo-share-ext-pick-big|-kithDemoScreens share-ext-pick-big"
   "notif-preprompt|-kithDemoScreens notif-preprompt"
   "pairing-welcome|-kithDemoScreens pairing-welcome"
   "pairing-scan|-kithDemoScreens pairing-scan"
@@ -173,8 +192,24 @@ modes=(
   "demo-you-display|-kithDemoScreens you-display"
   "demo-you-privacy|-kithDemoScreens you-privacy"
   "demo-you-hidden|-kithDemoScreens you-hidden"
+  "demo-you-hidden-empty|-kithDemoScreens you-hidden-empty"
   "demo-you-about|-kithDemoScreens you-about"
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
+  "demo-reply-agent-composer|-kithDemoScreens reply-agent-composer"
+  "demo-reply-agent-sent|-kithDemoScreens reply-agent-sent"
+  "demo-reply-group-composer|-kithDemoScreens reply-group-composer"
+  "demo-reply-group-sent|-kithDemoScreens reply-group-sent"
+  "demo-reply-member-group-composer|-kithDemoScreens reply-member-group-composer"
+  "demo-reply-member-group-sent|-kithDemoScreens reply-member-group-sent"
+  "demo-reply-person-sent|-kithDemoScreens reply-person-sent"
+  "demo-computer-one|-kithDemoScreens computer-one"
+  "demo-computer-one-bottom|-kithDemoScreens computer-one-bottom"
+  "demo-computer-busy|-kithDemoScreens computer-busy"
+  "demo-computer-offline|-kithDemoScreens computer-offline"
+  "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-add-mac|-kithDemoScreens add-mac"
+  "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
+  "demo-add-mac-error|-kithDemoScreens add-mac-error"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
@@ -258,7 +293,13 @@ shoot() { # name args appearance
     # shellcheck disable=SC2086
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" $args >/dev/null
     t1=$SECONDS
-    sleep 5
+    # A sheet the demo opens itself (after its own 1 s task delay and the slide-up) is not on screen at 5 s on a slow
+    # cold run; the list behind it is a non-blank shot, so the capture loop would take it. Wait for the sheet first.
+    # (The share extension's composer is such a sheet too.)
+    case "$name" in
+      demo-share-ext-*|demo-people-share-new|demo-people-share-agent|demo-people-share-sheet|demo-people-share-removed) sleep 12 ;;
+      *) sleep 5 ;;
+    esac
     # Overwrites the same file every time, so a retry never leaves a duplicate. If the app is still undrawn, keep
     # waiting before relaunching: the cause of the blanks was a capture before the first frame.
     for waited in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do

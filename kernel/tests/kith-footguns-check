@@ -9,7 +9,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-footguns-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-footguns-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_KITH=${KITH_BIN:-$(command -v kith || true)}   # the fake program below hands `kernel paths` (bin/kith's folders) to it

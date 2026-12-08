@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The pages an agent's page opens (mock keys a:, agadv:, agkeys:, perms:, aga:, and the memory and routines lists).
 enum AgentSubpage: Hashable {
-    case advanced, keys, permissions, people, memory, routines
+    case advanced, keys, permissions, people, memory, routines, topics
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum AgentSubpage: Hashable {
         case .people: "People"
         case .memory: "Memory"
         case .routines: "Routines"
+        case .topics: "Topics"
         }
     }
 }
@@ -35,6 +36,8 @@ struct AgentPageView: View {
     @State private var tools: AgentToolsStore
     @State private var usage: AgentUsage?
     @State private var usageFailed = false
+    @State private var topics: AgentTopics?
+    @State private var topicsFailed = false
     @State private var pickingLook = false
     @State private var editingInstructions = false
     @State private var showingUsage = false
@@ -88,6 +91,7 @@ struct AgentPageView: View {
             await store.load()
         }
         .task(id: "usage/\(agent)") { await loadUsage() }
+        .task(id: "topics/\(agent)") { await loadTopics() }
         .onChange(of: draft) { _, draft in autosave(draft) }
         .kithSheet(isPresented: $pickingLook) {
             if let binding = Binding($draft) { ColourSheet(draft: binding, editsName: true) }
@@ -138,8 +142,9 @@ struct AgentPageView: View {
                     PageEmptyLine("\(model.hostName) is offline. Rows that need it are off until it's back.")
                 }
                 AgentGlance(usage: usage, usageFailed: usageFailed, usageEnabled: !offline && usage != nil,
-                            people: peopleList, peopleEnabled: access?.available != false, info: kith?.info,
-                            openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openMemory: { subpage = .memory })
+                            people: peopleList, peopleEnabled: access?.available != false,
+                            topics: topics, topicsFailed: topicsFailed, topicsEnabled: !offline && topics != nil,
+                            openUsage: { showingUsage = true }, openPeople: { subpage = .people }, openTopics: { subpage = .topics })
                 FollowUpsSection(followUps: KithFollowUps.group(jobs: kith?.info?.schedules ?? [], ended: kith?.info?.followUpsEnded ?? [], botId: botId), store: model, botId: botId) { kith?.adopt($0) }
                 AgentRoutinesSection(kith: kith) { subpage = .routines }
                 AgentExtensionsSection(info: kith?.info, tools: tools, offline: offline, seeAll: { browsingExtensions = true },
@@ -318,6 +323,8 @@ struct AgentPageView: View {
             if let access { AccessTabView(store: access, kith: kith).people }
         case .memory:
             HqMemoryCard(botId: botId, kith: kith)
+        case .topics:
+            AgentTopicsPage(name: name, topics: topics)
         case .routines:
             RoutinesView(botId: botId, initialId: routineId, leave: { dismiss() }, kithSchedules: KithFollowUps.plain(kith?.info?.schedules ?? []), kith: kith,
                          schedulesUnreadable: kith?.info?.errors["schedules"] != nil, botName: name)
@@ -361,6 +368,23 @@ struct AgentPageView: View {
             usageFailed = false
         } catch {
             if usage == nil { usageFailed = true }
+        }
+    }
+
+    /// Owner only (this page is); an older host without Work leaves the card unavailable.
+    private func loadTopics() async {
+        guard !agent.isEmpty else { return }
+        #if DEBUG
+        if let demo = DemoAgent.topics { topics = demo; return }
+        #endif
+        do {
+            let host = try await model.ready()
+            // Built here, not in the call: the ownership check reads the main-actor bot list.
+            let answer = try await host.workItems(project: nil, agent: agent)
+            topics = AgentTopics(answer) { chat in chat == botId || model.bots[chat]?.hqAgent == agent }
+            topicsFailed = false
+        } catch {
+            if topics == nil { topicsFailed = true }
         }
     }
 

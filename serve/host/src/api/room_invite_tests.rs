@@ -1,7 +1,9 @@
 //! A person in a room asks the owner to let someone in (`proposeRoomInvite`, multi-agent people, host half): one card in the room
 //! and the owner's Feed, never in an agent's chat; only the owner's answer makes an invite (this room only, the proposer's agents
 //! as guest); a repeat joins the open card; the cap; a leave, a removal and a revoke close it; the answer asks again what the
-//! proposal assumed.
+//! proposal assumed. `proposeRoomInvite` is on `MEMBER_METHODS` only (a live seat and at least one room agent given, so a person
+//! in through an allow alone cannot propose) and on no bot list; the invite link is never stored on the card or the pointer; an
+//! invite already made stays the owner's to revoke (`drop_left`, `drop_person` close only open cards).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

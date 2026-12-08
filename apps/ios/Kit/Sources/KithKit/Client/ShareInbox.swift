@@ -8,18 +8,45 @@ public struct PendingShare: Codable, Hashable, Sendable, Identifiable {
     /// The message exactly as it will be sent.
     public var text: String
     public var createdAt: Date
+    /// Photos and videos copied into the App Group by the share extension (`ShareFiles`). Shares queued by an older
+    /// version have none.
+    public var files: [ShareAttachment]
 
     /// A share nobody opened Kith for this long is dropped rather than arriving out of the blue.
     public static let lifetime: TimeInterval = 7 * 24 * 3600
 
-    public init(id: String = UUID().uuidString, target: BotReference, text: String, createdAt: Date = .now) {
+    public init(id: String = UUID().uuidString, target: BotReference, text: String, createdAt: Date = .now,
+                files: [ShareAttachment] = []) {
         self.id = id
         self.target = target
         self.text = text
         self.createdAt = createdAt
+        self.files = files
+    }
+
+    // Shares queued by an older version have no `files`.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        target = try values.decode(BotReference.self, forKey: .target)
+        text = try values.decode(String.self, forKey: .text)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        files = try values.decodeIfPresent([ShareAttachment].self, forKey: .files) ?? []
     }
 
     public func isExpired(at now: Date) -> Bool { now.timeIntervalSince(createdAt) > Self.lifetime }
+}
+
+public extension BotReference {
+    /// The chat a share-sheet suggestion stands for: the app donates it as "<computerId>/<botId>" (the same
+    /// `conversationIdentifier` as a push's `fromBot`). Nil for anything else.
+    init?(conversationIdentifier: String?, accountId: String?) {
+        guard let conversationIdentifier, let slash = conversationIdentifier.lastIndex(of: "/") else { return nil }
+        let computer = String(conversationIdentifier[..<slash])
+        let bot = String(conversationIdentifier[conversationIdentifier.index(after: slash)...])
+        guard !computer.isEmpty, !bot.isEmpty else { return nil }
+        self.init(accountId: accountId, computerId: computer, botId: bot)
+    }
 }
 
 /// What a share sheet hands over, turned into the message the chat gets.
@@ -62,8 +89,10 @@ public extension SharedStore.Context {
         lastShareTarget = share.target
     }
 
-    func clearShares(ids: Set<String>) {
+    /// Drops the shares and their files. The files go after the list is saved, so a share still queued never loses its files.
+    func clearShares(ids: Set<String>, files: ShareFiles = .appGroup) {
         guard !ids.isEmpty else { return }
         pendingShares = pendingShares.filter { !ids.contains($0.id) }
+        for id in ids { files.remove(shareId: id) }
     }
 }
