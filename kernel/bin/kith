@@ -225,8 +225,9 @@ case $1 in
                       # `kith team ...` is the program's `kernel permit team` (Rust only): a room lead's verbs, one line each on this run's owner token;
                       # the host judges who leads. Stdin stays open: a brief of `-` is read from it.
                       . "$KITH/lib/kith-core.sh"
-                      if [[ -n ${KITH_ASK_TOKEN:-} ]] && pbin=$(kith_core_bin permit) && kith_core_lists permit-team; then exec "$pbin" kernel permit --kernel "$KITH" team "$@"; fi
-                      echo "kith team runs only in a team lead's room turn" >&2; exit 1 ;;
+                      [[ -n ${KITH_ASK_TOKEN:-} ]] || { echo "kith team runs only in a team lead's room turn" >&2; exit 1; }
+                      if pbin=$(kith_core_bin permit) && kith_core_lists permit-team; then exec "$pbin" kernel permit --kernel "$KITH" team "$@"; fi
+                      echo "kith team: this Mac's kith program has no team verbs yet (update it)" >&2; exit 1 ;;
   init)               shift; exec "$KITH/bin/kith-init" "$@" ;;
   doctor)             shift; exec "$KITH/bin/kith-doctor" "$@" ;;
   backup)             case ${2:-} in list|add|remove) shift; . "$KITH/lib/kith-core.sh"; kith_core_exec account --kernel "$KITH" backup "$@" || true

@@ -18,7 +18,7 @@ judges every call from your run's token; you only say what you want.
 - On a result turn, read `<kernel>/bin/kith team show` (`--json` for scripts) instead of re-reading the thread: the goal,
   each item's member, state and result, and the owner's lines you have not answered.
 - A result is good: leave it. Not yet: `<kernel>/bin/kith team more ITEM -- WHAT TO CHANGE`. No longer needed:
-  `<kernel>/bin/kith team drop ITEM`. A handed item that ends in a PR: `<kernel>/bin/kith team track ITEM --pr OWNER/REPO#N`.
+  `<kernel>/bin/kith team drop ITEM`.
 - Ask the owner only for a product decision, with `<kernel>/bin/kith team ask-kai "QUESTION"`. One question, with your default.
 - When nothing is open, finish with `<kernel>/bin/kith team done "OUTCOME"` (the host refuses while an item is open). The
   outcome is what the owner got, in a line or two.
