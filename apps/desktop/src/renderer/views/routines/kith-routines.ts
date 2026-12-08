@@ -2,6 +2,8 @@
 // `kithScheduleRuns`; this file parses what they say and says it in plain words. Lenient on purpose: a host a little
 // newer or older than the app still draws what it can.
 
+import { parseFollowUp, parseFollowUps, type KithFollowUp } from '@shared/kith-info'
+
 export type RoutineTriggerSpec =
   | { type: 'cron'; expr: string; tz: string | null }
   | { type: 'interval'; every: number }
@@ -25,10 +27,14 @@ export interface KithRoutine {
   nextRun: number | null
   /** An imported job's edit may be refused by the core; the host's own words say why. */
   source: string | null
+  /** Set when the job is a follow-up an agent made: it shows under Follow-ups, not with the routines. */
+  followUp: KithFollowUp | null
 }
 
 export interface KithRoutineListing {
   routines: KithRoutine[]
+  /** Every agent's follow-ups that ended today. */
+  followUpsEnded: KithFollowUp[]
   /** Bot id → why that agent's routines couldn't be read. */
   errors: Record<string, string>
   fetchedAt: number | null
@@ -80,6 +86,7 @@ export function parseKithRoutine(raw: unknown, fallbackBot = ''): KithRoutine | 
     lastStatus: str(raw.last_status),
     nextRun: num(raw.next_run),
     source: str(raw.source),
+    followUp: parseFollowUp(raw.followUp),
   }
 }
 
@@ -88,7 +95,7 @@ export function parseKithRoutineListing(raw: unknown): KithRoutineListing {
   const routines = (Array.isArray(r.schedules) ? r.schedules : []).flatMap((s) => parseKithRoutine(s) ?? [])
   const errors: Record<string, string> = {}
   if (isObject(r.errors)) for (const [k, v] of Object.entries(r.errors)) errors[k] = typeof v === 'string' ? v : String(v)
-  return { routines, errors, fetchedAt: num(r.fetchedAt) }
+  return { routines, followUpsEnded: parseFollowUps(r.followUpsEnded), errors, fetchedAt: num(r.fetchedAt) }
 }
 
 /** `kithSchedule` answers the agent's read-back or an `error`; `kithScheduleSave` adds the job's `id`. */
