@@ -7,6 +7,8 @@ import { normalizeBot } from '@shared/models'
 import { StoreContext } from '../store/context'
 import { BotStore } from '../store/bot-store'
 import { DetailsPanel } from '../views/thread/DetailsPanel'
+// ThreadView imports this in the app; without it the close x has no ring.
+import '../views/thread/chat-controls.css'
 
 const bot = normalizeBot({ id: 'designer', hqAgent: 'designer', name: 'Designer', description: 'Layouts, colours and type', backend: 'claude', model: 'sonnet' })
 // A real store that never connects: `ready()` waits, then fails, so every host read stays empty. A hand-made fake
