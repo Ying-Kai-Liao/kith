@@ -22,7 +22,7 @@ public struct FollowUpChipDemo: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            agent("p1", "Flights to Lisbon are all above your limit today. I'll look at them again later.")
+            agent("p1", "Flights to Lisbon are all above your limit today. I'll look at the flights again later.")
             agent("p2", "The dentist hasn't answered yet. I'll check for a reply from the dentist.")
             reply
             Spacer(minLength: 0)
