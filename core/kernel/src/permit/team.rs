@@ -111,7 +111,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// `show` without `--json`: the goal line, one line per item, then Kai's unanswered lines.
+/// `show` without `--json`: the goal line, one line per item, then the owner's unanswered lines.
 pub fn table(reply: &Map<String, Value>) -> String {
     let goal = reply.get("goal").unwrap_or(&Value::Null);
     let project = match s(goal, "project") {
@@ -149,7 +149,7 @@ pub fn table(reply: &Map<String, Value>) -> String {
         .and_then(Value::as_array)
         .filter(|l| !l.is_empty());
     if let Some(lines) = lines {
-        out.push_str("Kai's unanswered lines:\n");
+        out.push_str("The owner's unanswered lines:\n");
         for l in lines {
             let seq = l.get("seq").map(ToString::to_string).unwrap_or_default();
             out.push_str(&format!("  {seq} {}\n", s(l, "text")));
@@ -179,7 +179,7 @@ fn short(method: &str, reply: &Map<String, Value>) -> String {
         ),
         "teamDrop" => format!("item {} dropped", field("item", "id")),
         "teamDone" => format!("goal {} {}", field("goal", "id"), field("goal", "state")),
-        "teamAskKai" => format!("goal {} asked Kai", field("goal", "id")),
+        "teamAskKai" => format!("goal {} asked the owner", field("goal", "id")),
         "teamTrack" => format!(
             "item {} tracks {}",
             field("item", "id"),

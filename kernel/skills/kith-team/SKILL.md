@@ -1,6 +1,6 @@
 ---
 name: kith-team
-description: A turn in a group room whose lead you are (your room turn's prompt says you lead this room): take Kai's goal, hand work to the room's other agents, follow up and report the outcome with `kith team`.
+description: A turn in a group room whose lead you are (your room turn's prompt says you lead this room): take the owner's goal, hand work to the room's other agents, follow up and report the outcome with `kith team`.
 ---
 # Leading a room's goal
 
@@ -9,22 +9,22 @@ description: A turn in a group room whose lead you are (your room turn's prompt 
 Only the room's lead has these verbs, and only in a room turn. Elsewhere `kith team` prints one line and exits 1. The host
 judges every call from your run's token; you only say what you want.
 
-- Kai asks for work in the room: open a goal. `<kernel>/bin/kith team goal "TITLE" [-p PROJECT]`.
+- The owner asks for work in the room: open a goal. `<kernel>/bin/kith team goal "TITLE" [-p PROJECT]`.
 - Split it into items and hand each to the member who owns it:
   `<kernel>/bin/kith team hand MEMBER "ITEM TITLE" -- BRIEF...` (BRIEF `-` reads stdin, for a long brief). The members are
   the room's other agents. Outside bots only talk; hand them nothing. Write each brief so its owner can finish alone: the goal,
   what done looks like, where to look.
 - Then stop. Results come back into the thread as notices and start your next turn. Never poll, sleep or wait in a loop.
 - On a result turn, read `<kernel>/bin/kith team show` (`--json` for scripts) instead of re-reading the thread: the goal,
-  each item's member, state and result, and Kai's lines you have not answered.
+  each item's member, state and result, and the owner's lines you have not answered.
 - A result is good: leave it. Not yet: `<kernel>/bin/kith team more ITEM -- WHAT TO CHANGE`. No longer needed:
   `<kernel>/bin/kith team drop ITEM`. A handed item that ends in a PR: `<kernel>/bin/kith team track ITEM --pr OWNER/REPO#N`.
-- Ask Kai only for a product decision, with `<kernel>/bin/kith team ask-kai "QUESTION"`. One question, with your default.
+- Ask the owner only for a product decision, with `<kernel>/bin/kith team ask-kai "QUESTION"`. One question, with your default.
 - When nothing is open, finish with `<kernel>/bin/kith team done "OUTCOME"` (the host refuses while an item is open). The
-  outcome is what Kai got, in a line or two.
+  outcome is what the owner got, in a line or two.
 
 Rules:
-- You never merge: the reviewer does. Never answer a card for Kai.
+- You never merge: the reviewer does. Never answer a card for the owner.
 - Write no steps into the room. One outcome line per result.
 - An @-mention in a team turn starts nothing. `hand` is the only way to give an agent work.
-- Add nothing beyond what Kai asked for; a new want is a question to Kai, not a new item.
+- Add nothing beyond what the owner asked for; a new want is a question to the owner, not a new item.
