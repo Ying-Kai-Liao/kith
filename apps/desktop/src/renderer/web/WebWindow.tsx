@@ -23,6 +23,7 @@ import { PeopleSection, PersonChatView, usePersonChatSync } from './PersonChatVi
 import { ShareOpener } from './share-open'
 import { webSession } from './session'
 import { SharedWithYouPage, SharedWithYouRow } from './SharedWithYou'
+import { ownerChat } from './shared-with-you'
 import './web.css'
 
 /**
@@ -398,12 +399,12 @@ function MemberApp() {
               store={app.store(sharedOpen)!}
               onBack={() => setSharedOpen(null)}
               onAskOwner={(draft) => {
-                const owner = macs.computers.find((c) => c.computerId === sharedOpen)?.name.toLowerCase()
-                const found = personChat?.contacts.filter((c) => c.live && c.other.name?.toLowerCase() === owner) ?? []
-                if (!personChat || found.length !== 1) return false
-                void personChat.setDraft(found[0]!.contactId, draft)
+                // The owner's chat is the contact whose computer this is, never a name match.
+                const found = personChat ? ownerChat(personChat.contacts, { computerId: sharedOpen }) : null
+                if (!personChat || !found) return false
+                void personChat.setDraft(found.contactId, draft)
                 setSharedOpen(null)
-                setPersonOpen(found[0]!.contactId)
+                setPersonOpen(found.contactId)
                 return true
               }}
             />

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { accountsPrivacyLine, accountsChoseLine, ACCOUNTS_SWITCH_SUB, accountsSwitchTitle, levelName, serviceLabel, turnOffBody, turnOffTitle } from '@shared/people-share'
 import type { Person, Role } from '@shared/people'
-import drive from '../../assets/google-drive.png'
+import drive from '../../assets/google-drive.svg'
 import { Switch } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { SkyPatch } from '../../components/kith/BotAvatar'

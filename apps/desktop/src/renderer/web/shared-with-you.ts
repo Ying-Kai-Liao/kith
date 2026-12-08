@@ -142,3 +142,14 @@ export function agentList(names: readonly string[]): string {
 
 /** What an account says about who uses it. */
 export const usedByLine = (names: readonly string[]) => (names.length === 0 ? 'Used by no agent' : `Used by ${agentList(names)}`)
+
+/**
+ * The chat with the owner: the one live contact who is the owner's user, or who has the computer the agents run on.
+ * Never the display name, which anyone can set. No match, or two, is no chat (the caller copies the draft instead).
+ */
+export function ownerChat<C extends { live: boolean; other: { userId: string }; directory?: { computers: readonly { computerId: string }[] } | null }>(
+  contacts: readonly C[], owner: { userId?: string | null; computerId: string },
+): C | null {
+  const hits = contacts.filter((c) => c.live && ((owner.userId && c.other.userId === owner.userId) || c.directory?.computers.some((m) => m.computerId === owner.computerId)))
+  return hits.length === 1 ? hits[0]! : null
+}

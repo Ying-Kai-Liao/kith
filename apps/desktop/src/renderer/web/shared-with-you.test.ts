@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { MyAccounts } from '../../shared/host-contract.gen.ts'
-import { accountAction, accountLine, accountsView, askOwnerDraft, connectLines, levelLabel, mockSharedWithYou, sharedAgentRows, useWithRows, usedByLine } from './shared-with-you.ts'
+import { accountAction, accountLine, accountsView, askOwnerDraft, connectLines, levelLabel, ownerChat, mockSharedWithYou, sharedAgentRows, useWithRows, usedByLine } from './shared-with-you.ts'
 
 test('role maps to the two levels, unknown to none', () => {
   assert.equal(levelLabel('guest'), 'Can ask')
@@ -71,6 +71,16 @@ test('the copy names the owner, computer and agent', () => {
   assert.equal(usedByLine([]), 'Used by no agent')
   assert.equal(usedByLine(['designer', 'coder']), 'Used by designer and coder')
   assert.equal(askOwnerDraft('designer', 'Google Drive'), 'Could designer use my Google Drive again?')
+})
+
+test('Ask Kai finds the owner chat by computer or user id, never by name', () => {
+  const c = (id: string, name: string, computer?: string, live = true) => ({ id, live, other: { userId: id, name }, directory: computer ? { computers: [{ computerId: computer }] } : null })
+  const contacts = [c('a', 'Kai'), c('b', 'K', 'mac-1')]
+  assert.equal(ownerChat(contacts, { computerId: 'mac-1' })?.id, 'b')
+  assert.equal(ownerChat(contacts, { computerId: 'mac-9' }), null)
+  assert.equal(ownerChat(contacts, { computerId: 'mac-9', userId: 'a' })?.id, 'a')
+  assert.equal(ownerChat([c('b', 'K', 'mac-1', false)], { computerId: 'mac-1' }), null)
+  assert.equal(ownerChat([c('b', 'K', 'mac-1'), c('d', 'D', 'mac-1')], { computerId: 'mac-1' }), null)
 })
 
 test("the connect copy follows the switches: one agent is named, two or more read as the owner's agents", () => {

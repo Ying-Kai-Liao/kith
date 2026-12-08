@@ -607,3 +607,8 @@ button.web-ink.web-ink:disabled { opacity: 0.4; }
 .web-buttons.web-buttons-end { flex-direction: row; justify-content: flex-end; gap: 8px; }
 .web-page-list.web-connect-lines > li { align-items: flex-start; flex-direction: row; }
 .web-connect-lines .web-acct-text { gap: 2px; }
+
+/* Buttons in the connect sheet's result phases sit in the same right-aligned row as the form's, not centred like the text above. */
+.web-connect-wait .web-buttons { align-self: stretch; }
+/* The Shared-with-you column is centred on wide web. */
+.web-page[data-screen="shared-with-you"] { width: 100%; max-width: 520px; margin-inline: auto; }
