@@ -19,3 +19,8 @@ test('blocks: headings, nested lists, rules, tables and code', () => {
 test('a pipe line without its rule stays text', () => {
   assert.deepEqual(parseMarkdown('| not a table'), [{ kind: 'paragraph', text: '| not a table' }])
 })
+
+test('a fence still waiting for its end is marked open', () => {
+  assert.deepEqual(parseMarkdown('```mermaid\ngraph TD'), [{ kind: 'code', text: 'graph TD', language: 'mermaid', open: true }])
+  assert.deepEqual(parseMarkdown('```mermaid\ngraph TD\n```'), [{ kind: 'code', text: 'graph TD', language: 'mermaid' }])
+})

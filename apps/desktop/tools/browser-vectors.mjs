@@ -1,22 +1,31 @@
-// Runs the relay vectors (src/shared/relay-core/vectors.ts) in a real Chromium: builds tools/browser-vectors with Vite,
-// serves it over loopback and reads the page's verdict. `npm run test:browser`. Needs Playwright's Chromium once:
+// Runs a test page in a real Chromium: builds tools/<page> with Vite, serves it over loopback and reads the page's
+// verdict. `npm run test:browser` runs the relay vectors (tools/browser-vectors, src/shared/relay-core/vectors.ts);
+// `npm run test:browser -- browser-mermaid` the chat's diagrams. A request that leaves the loopback server or a console
+// error (other than a CSP refusing a load, which is the page doing its job) fails the run. Needs Playwright's Chromium
+// once:
 //   npx playwright-core install chromium
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
+import react from '@vitejs/plugin-react'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
 
-const root = resolve(import.meta.dirname, 'browser-vectors')
+const root = resolve(import.meta.dirname, process.argv[2] ?? 'browser-vectors')
 const out = mkdtempSync(join(tmpdir(), 'kith-browser-vectors-'))
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' }
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css' }
 
 let server
 let browser
 let failed = false
 try {
-  await build({ root, base: './', logLevel: 'warn', configFile: false, build: { outDir: out, emptyOutDir: true, target: 'es2022' } })
+  await build({
+    root, base: './', logLevel: 'warn', configFile: false,
+    resolve: { alias: { '@shared': resolve(import.meta.dirname, '../src/shared') } },
+    plugins: [react()],
+    build: { outDir: out, emptyOutDir: true, target: 'es2022' },
+  })
   server = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname
     try {
@@ -32,7 +41,16 @@ try {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(`http://127.0.0.1:${server.address().port}/`)
+  page.on('console', (m) => m.type() === 'error' && !m.text().includes('Content Security Policy') && errors.push(m.text()))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const outside = []
+  await page.route('**/*', (route) => {
+    const url = route.request().url()
+    if (url.startsWith(`${origin}/`) || url.startsWith('data:')) return route.continue()
+    outside.push(url)
+    return route.abort()
+  })
+  await page.goto(`${origin}/`)
   await page.waitForFunction(() => window.__vectors?.done, null, { timeout: 30_000 }).catch(() => {})
   const verdict = await page.evaluate(() => window.__vectors)
   console.log(`browser: Chromium ${browser.version()}`)
@@ -44,6 +62,9 @@ try {
     failed = verdict.results.some((r) => !r.ok) || verdict.results.length === 0
     console.log(`${verdict.results.filter((r) => r.ok).length}/${verdict.results.length} passed`)
   }
+  for (const url of outside) console.error(`FAIL a request left the page: ${url}`)
+  for (const e of errors) console.error(`FAIL console: ${e}`)
+  failed ||= outside.length > 0 || errors.length > 0
 } finally {
   await browser?.close()
   server?.close()
