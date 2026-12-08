@@ -170,6 +170,25 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE person_id = ?1"), [person])?;
         }
         tx.execute("DELETE FROM people WHERE person_id = ?1", [person])?;
+        // A guest's open sign-ins (their own accounts). Each one's account at Composio is owed a delete before the row goes,
+        // so nothing is forgotten while it still holds a token; one that finishes after this lands nowhere, because the
+        // finish re-reads its row under the lock this runs under (`market::own_accounts::finish`).
+        let pending = format!("{}{person}@", crate::market::composio::guest::PENDING);
+        let rows: Vec<String> = {
+            let mut st = tx.prepare("SELECT v FROM kv WHERE substr(k, 1, length(?1)) = ?1")?;
+            st.query_map([&pending], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in rows {
+            let Some(v) = serde_json::from_str::<serde_json::Value>(&raw).ok() else { continue };
+            if let Some(account) = v["accountId"].as_str() {
+                let owed = format!("{}{account}", crate::market::composio::guest::OWED);
+                let row = serde_json::json!({"accountId": account, "keyFp": v["keyFp"].as_str().unwrap_or_default()});
+                tx.execute("INSERT OR REPLACE INTO kv(k, v) VALUES(?1, ?2)", [&owed, &row.to_string()])?;
+            }
+        }
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [&pending])?;
+        let rate = format!("{}{person}@", crate::market::composio::guest::RATE);
+        tx.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", [rate])?;
         tx.commit()?;
         Ok(open)
     }

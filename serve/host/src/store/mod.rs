@@ -135,6 +135,11 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes `k` only while it still holds exactly `v` (one statement): false when it holds another value or none.
+    pub fn kv_delete_if(&self, k: &str, v: &str) -> Result<bool> {
+        Ok(self.db.locked().execute("DELETE FROM kv WHERE k = ?1 AND v = ?2", params![k, v])? > 0)
+    }
+
     /// Keys whose value starts with `prefix` (the old vault's records). A failed read is an error, not "none": the caller
     /// reports what it could not see.
     pub fn kv_with_value_prefix(&self, prefix: &str) -> Result<Vec<String>> {

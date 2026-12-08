@@ -141,7 +141,7 @@ switched	PROPERTY	R5c	pass
 switched	PROPERTY	R6	pass
 switched	PROPERTY	R6c	pass
 switched	INVARIANT	NeverCoreRevoked	fail
-# The window a rollback leaves: the host caches switched() for GATE_EVERY (2 s), so a revoke made right after `kith rollback authority` goes to the core, not the file the host is back on (a FINDING, see the skill's Re-sync 2026-11-06 (2))
+# The window a rollback leaves: the host caches switched() for GATE_EVERY (2 s), so a revoke made right after `kith rollback authority` goes to the core, not the file the host is back on (a FINDING)
 broken-switch-lag	INVARIANT	CoreInStep	fail
 broken-switch-lag	PROPERTY	R6	fail
 # A core-only write of the revoked fact (a hand-run core-call; no production writer) while UNSWITCHED: the latch answers from the stale copy until its next parity ask (the window #876 named); a gate that checks parity per request has none

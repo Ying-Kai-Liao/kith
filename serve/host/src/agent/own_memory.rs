@@ -1,6 +1,6 @@
 //! The harnesses' own memory, turned off wherever Kith can, so a bot has one memory and the user sees all of it:
-//! every bot unless the user keeps its harness's memory on, and Kith's background jobs
-//! ([design](../../../docs/design/bot-memory.md#instructions-in-every-harness)). Claude Code also gets its settings
+//! every bot unless the user keeps its harness's memory on, and Kith's background jobs.
+//! Claude Code also gets its settings
 //! through `_meta` (see `agent::bot`).
 
 use crate::store::BotConfig;

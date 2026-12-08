@@ -4,7 +4,7 @@
 #   kernel/tests/kith-sched-prune-check
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 python3 -I - "$here/../bin/kith-sched" "$tmp" <<'PY'
 import importlib.machinery, importlib.util, os, subprocess, sys, time
 from pathlib import Path

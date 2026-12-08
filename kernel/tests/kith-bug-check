@@ -10,7 +10,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-bug-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-bug-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 PIDS=()
 trap 'for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
