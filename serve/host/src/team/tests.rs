@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::too_many_arguments)]
 
 use super::asks::{AskStart, Asks};
+use super::pr::{Gh, GhError, PrView};
 use super::scope::{TeamScope, scope_for};
 use super::verbs::{Verb, answer, stop_goal};
 use crate::hub::Hub;
@@ -26,6 +27,35 @@ pub(super) struct FakeAsks {
     pub(super) on_start: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// The pids whose run is gone.
     pub(super) dead: Mutex<Vec<i64>>,
+    pub(super) gh: FakeGh,
+}
+
+/// `gh pr view` as a script: what the next reads answer, and how many were made.
+pub(super) struct FakeGh {
+    pub(super) answer: Mutex<Result<PrView, GhError>>,
+    pub(super) reads: Mutex<Vec<String>>,
+}
+
+impl Default for FakeGh {
+    fn default() -> Self {
+        Self { answer: Mutex::new(Err(GhError::Failed("no gh".into()))), reads: Mutex::new(Vec::new()) }
+    }
+}
+
+impl FakeGh {
+    pub(super) fn says(&self, answer: Result<PrView, GhError>) {
+        *self.answer.lock().unwrap() = answer;
+    }
+    pub(super) fn count(&self) -> usize {
+        self.reads.lock().unwrap().len()
+    }
+}
+
+impl Gh for FakeGh {
+    fn view(&self, owner: &str, repo: &str, number: u64) -> Result<PrView, GhError> {
+        self.reads.lock().unwrap().push(format!("{owner}/{repo}#{number}"));
+        self.answer.lock().unwrap().clone()
+    }
 }
 
 impl FakeAsks {
@@ -58,6 +88,9 @@ impl Asks for FakeAsks {
     }
     fn answer(&self, id: &str) -> Result<String, String> {
         self.answers.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, a)| a.clone()).ok_or("not settled".into())
+    }
+    fn gh(&self) -> Option<&dyn Gh> {
+        Some(&self.gh)
     }
     fn alive(&self, pid: i64, _pid_ms: i64) -> bool {
         !self.dead.lock().unwrap().contains(&pid)
@@ -190,6 +223,7 @@ async fn every_verb_refuses_without_a_team_scope_and_for_a_non_lead() {
             hand("coder", "do it"),
             Verb::More { item: "i".into(), text: "x".into() },
             Verb::Drop { item: "i".into() },
+            Verb::Track { item: "i".into(), pr: "o/r#1".into() },
             Verb::Done { outcome: "x".into() },
             Verb::AskKai { question: "q".into() },
             Verb::Show,

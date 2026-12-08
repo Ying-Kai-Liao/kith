@@ -20,6 +20,10 @@ CONSTANTS
   SeqMax,         \* only for the v6 constraint
   RekickKai,      \* the sweep's level-triggered rekick also covers Kai's unseen line (finding F2)
   StartFails,     \* a lead start can fail (usage out, signed out, a kernel refusal, a lead gone from the room)
+  PrItems,        \* the items that may get a tracked PR (one is enough to show the rule)
+  MaxStall,       \* pr-stalled notices, at most (the 6 h clock is a step enabled while the PR is open)
+  PrStalls,       \* v10 = FALSE: no pr-stalled notice, so a goal waiting on a PR is never told anything
+  PrBlocksQuiet,  \* v9 = FALSE: an open tracked PR does not stop the goal being quiet (T6.3)
   StartBound      \* v8 = FALSE: the sweep rekicks an unseen frontier for ever instead of marking the goal stuck
 
 NoSnap == 99    \* no sweep pass in progress
@@ -34,15 +38,16 @@ VARIABLES
   kaiUnseen, personIn,
   snapSeq, snapQ, snapQuiet,      \* sweep pass snapshot (in memory)
   pend,                           \* split-delivery half done (in memory, v2/v5)
+  pr, prUnseen, stallN,           \* P2: tracked PR per item (none|open|resolved|told), an unseen PR notice, stall notices posted
   rekicks,                        \* rekicks of this unseen frontier (in memory); 3 = stuck: the lead didn't start
   kaiN, restartN, joinN, stopN
 
-vars == <<goal, seq, quietN, row, ask, alive, delivered, notice, posts,
+vars == <<pr, prUnseen, stallN, goal, seq, quietN, row, ask, alive, delivered, notice, posts,
           qUnseen, qSince, turnRunning, kickPending, kaiUnseen, personIn,
           snapSeq, snapQ, snapQuiet, pend, rekicks, kaiN, restartN, joinN, stopN>>
 
 Settled(i) == ask[i] \in {"answered", "lost"}
-UnseenNotice == (\E i \in Items : notice[i] = "unseen") \/ qUnseen
+UnseenNotice == (\E i \in Items : notice[i] = "unseen") \/ qUnseen \/ prUnseen
 
 TypeOK ==
   /\ goal \in {"open", "stuck", "done", "dropped", "paused"}
@@ -55,6 +60,7 @@ TypeOK ==
   /\ turnRunning \in BOOLEAN /\ kickPending \in BOOLEAN
   /\ kaiUnseen \in BOOLEAN /\ personIn \in BOOLEAN
   /\ pend \in [Items -> BOOLEAN] /\ rekicks \in 0..3
+  /\ pr \in [Items -> {"none", "open", "resolved", "told"}] /\ prUnseen \in BOOLEAN /\ stallN \in 0..MaxStall
 
 Init ==
   /\ goal = "open" /\ seq = 0 /\ quietN = 0
@@ -66,6 +72,7 @@ Init ==
   /\ kickPending = FALSE /\ kaiUnseen = FALSE /\ personIn = FALSE
   /\ snapSeq = NoSnap /\ snapQ = 0 /\ snapQuiet = FALSE
   /\ pend = [i \in Items |-> FALSE] /\ rekicks = 0
+  /\ pr = [i \in Items |-> "none"] /\ prUnseen = FALSE /\ stallN = 0
   /\ kaiN = 0 /\ restartN = 0 /\ joinN = 0 /\ stopN = 0
 
 -----------------------------------------------------------------------------
@@ -77,9 +84,9 @@ LeadTurnStart ==
   /\ goal # "paused" /\ ~personIn
   /\ turnRunning' = TRUE /\ kickPending' = FALSE
   /\ notice' = [i \in Items |-> IF notice[i] = "unseen" THEN "seen" ELSE notice[i]]
-  /\ qUnseen' = FALSE /\ kaiUnseen' = FALSE
+  /\ qUnseen' = FALSE /\ kaiUnseen' = FALSE /\ prUnseen' = FALSE
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, posts, qSince,
-                 personIn, snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN>>
+                 personIn, snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, pr, stallN>>
 
 LeadHand(i) ==
   /\ turnRunning /\ goal = "open" /\ ~personIn /\ ~row[i]
@@ -88,20 +95,20 @@ LeadHand(i) ==
   /\ rekicks' = 0
   /\ seq' = seq + 1 /\ quietN' = 0 /\ qSince' = 0
   /\ UNCHANGED <<goal, delivered, notice, posts, qUnseen, turnRunning, kickPending,
-                 kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN>>
+                 kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 LeadDone ==
   /\ turnRunning /\ goal = "open" /\ \A i \in Items : ask[i] # "working"
   /\ goal' = "done"
   /\ UNCHANGED <<seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 LeadTurnEnd ==
   /\ turnRunning /\ turnRunning' = FALSE
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 -----------------------------------------------------------------------------
 (* Members *)
@@ -110,14 +117,14 @@ MemberSettle(i) ==
   /\ ask' = [ask EXCEPT ![i] = "answered"] /\ alive' = [alive EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<goal, seq, quietN, row, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 MemberDie(i) ==
   /\ ask[i] = "working" /\ alive[i]
   /\ alive' = [alive EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<goal, seq, quietN, row, ask, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 -----------------------------------------------------------------------------
 (* Delivery (T5) *)
@@ -136,7 +143,7 @@ DeliverAtomic(i) ==
   /\ DeliverMode = "atomic" /\ CanDeliver(i)
   /\ PostNotice(i) /\ delivered' = [delivered EXCEPT ![i] = TRUE]
   /\ UNCHANGED <<row, ask, alive, qUnseen, turnRunning, kaiUnseen, personIn,
-                 snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN>>
+                 snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 \* v2a: mark delivered, then (later) post
 MarkFirstA(i) ==
@@ -144,25 +151,25 @@ MarkFirstA(i) ==
   /\ delivered' = [delivered EXCEPT ![i] = TRUE] /\ pend' = [pend EXCEPT ![i] = TRUE]
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 MarkFirstB(i) ==
   /\ DeliverMode = "markFirst" /\ pend[i] /\ goal \in {"open", "stuck"} /\ ~personIn
   /\ PostNotice(i) /\ pend' = [pend EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<row, ask, alive, delivered, qUnseen, turnRunning, kaiUnseen, personIn,
-                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN>>
+                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 \* v2b: post, then (later) mark delivered
 PostFirstA(i) ==
   /\ DeliverMode = "postFirst" /\ CanDeliver(i) /\ ~pend[i]
   /\ PostNotice(i) /\ pend' = [pend EXCEPT ![i] = TRUE]
   /\ UNCHANGED <<row, ask, alive, delivered, qUnseen, turnRunning, kaiUnseen, personIn,
-                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN>>
+                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 PostFirstB(i) ==
   /\ DeliverMode = "postFirst" /\ pend[i]
   /\ delivered' = [delivered EXCEPT ![i] = TRUE] /\ pend' = [pend EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 \* v5: check the room in one action, post in a later one without re-checking
 CheckFirstA(i) ==
@@ -170,13 +177,13 @@ CheckFirstA(i) ==
   /\ pend' = [pend EXCEPT ![i] = TRUE]
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 CheckFirstB(i) ==
   /\ DeliverMode = "checkFirst" /\ pend[i]
   /\ PostNotice(i) /\ delivered' = [delivered EXCEPT ![i] = TRUE]
   /\ pend' = [pend EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<row, ask, alive, qUnseen, turnRunning, kaiUnseen, personIn,
-                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN>>
+                 snapSeq, snapQ, snapQuiet, kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 Deliver(i) ==
   \/ DeliverAtomic(i) \/ MarkFirstA(i) \/ MarkFirstB(i)
@@ -189,7 +196,7 @@ SweepLost(i) ==
   /\ ask' = [ask EXCEPT ![i] = "lost"]
   /\ UNCHANGED <<goal, seq, quietN, row, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 SweepRekick ==
   /\ Rekick /\ (UnseenNotice \/ (RekickKai /\ kaiUnseen)) /\ ~turnRunning /\ ~kickPending
@@ -198,7 +205,7 @@ SweepRekick ==
   /\ rekicks' = IF StartBound THEN rekicks + 1 ELSE rekicks
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN>>
+                 kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 \* A lead start that fails (StartFails): the kick is spent and nothing is seen. The host writes an error notice, not a result.
 LeadStartFails ==
@@ -206,7 +213,7 @@ LeadStartFails ==
   /\ kickPending' = FALSE
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend, rekicks,
-                 kaiN, restartN, joinN, stopN>>
+                 kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 \* After two rekicks of one unseen frontier with nothing seen and no progress, the goal is stuck once ("the lead didn't start").
 SweepNoStart ==
@@ -215,12 +222,13 @@ SweepNoStart ==
   /\ goal' = "stuck" /\ rekicks' = 3
   /\ UNCHANGED <<seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, stopN>>
+                 kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 QuietNow ==
   /\ goal = "open"
   /\ \A i \in Items : ask[i] # "working"
   /\ \A i \in Items : Settled(i) => delivered[i]
+  /\ (~PrBlocksQuiet \/ \A i \in Items : pr[i] # "open")
   /\ QuietIgnores = "notice" \/ ~UnseenNotice
   /\ ~turnRunning /\ ~kickPending
   /\ QuietIgnores = "kai" \/ ~kaiUnseen
@@ -231,7 +239,7 @@ SweepRead ==
                 ELSE snapSeq' = NotQuiet /\ snapQ' = 0 /\ snapQuiet' = FALSE
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, personIn, pend,
-                 kaiN, restartN, joinN, stopN, rekicks>>
+                 kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
 
 \* The pass writes the quiet_n it computed from its snapshot (with CAS that equals the row's).
 CommitOK == (~CAS \/ snapSeq = seq) /\ snapQuiet /\ (~CommitRecheck \/ goal = "open")
@@ -245,11 +253,52 @@ SweepCommit ==
           /\ UNCHANGED goal
      ELSE IF CommitOK
      THEN /\ goal' = "stuck"
-          /\ UNCHANGED <<qUnseen, quietN, qSince, kickPending, rekicks>>
-     ELSE UNCHANGED <<goal, qUnseen, quietN, qSince, kickPending, rekicks>>
+          /\ UNCHANGED <<qUnseen, quietN, qSince, kickPending, rekicks, pr, prUnseen, stallN>>
+     ELSE UNCHANGED <<goal, qUnseen, quietN, qSince, kickPending, rekicks, pr, prUnseen, stallN>>
   /\ snapQ' = 0 /\ snapQuiet' = FALSE
   /\ UNCHANGED <<seq, row, ask, alive, delivered, notice, posts, turnRunning, kaiUnseen,
-                 personIn, pend, kaiN, restartN, joinN, stopN, rekicks>>
+                 personIn, pend, kaiN, restartN, joinN, stopN, rekicks, pr, prUnseen, stallN>>
+
+-----------------------------------------------------------------------------
+(* PR items (P2: T3 track, T4, T6.2). The lead tracks a PR of an item; GitHub resolves it (merged or closed) whenever it likes; *)
+(* the sweep delivers the resolution, and tells the lead of an open PR that has not moved for 6 h. Delivery is the same one      *)
+(* transaction as any result (notice, mark and the item's PR columns), so it is one atomic step here as DeliverAtomic is.      *)
+PrCanDeliver == goal \in {"open", "stuck"} /\ ~personIn
+
+\* a PR notice is a team notice: durable, progress, stuck -> open, kick
+PrNotice ==
+  /\ prUnseen' = TRUE /\ kickPending' = TRUE
+  /\ seq' = seq + 1 /\ quietN' = 0 /\ qSince' = 0
+  /\ goal' = IF goal = "stuck" /\ rekicks # 3 THEN "open" ELSE goal
+  /\ rekicks' = IF rekicks = 3 THEN 3 ELSE 0
+
+LeadTrack(i) ==
+  /\ i \in PrItems /\ turnRunning /\ goal = "open" /\ ~personIn /\ row[i] /\ pr[i] = "none"
+  /\ pr' = [pr EXCEPT ![i] = "open"]
+  /\ seq' = seq + 1 /\ quietN' = 0 /\ qSince' = 0 /\ rekicks' = 0
+  /\ UNCHANGED <<goal, row, ask, alive, delivered, notice, posts, qUnseen, turnRunning, kickPending, kaiUnseen,
+                 personIn, snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, prUnseen, stallN>>
+
+\* GitHub: the PR is merged or closed (no fairness: it may never be)
+PrResolve(i) ==
+  /\ pr[i] = "open" /\ pr' = [pr EXCEPT ![i] = "resolved"]
+  /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince, turnRunning,
+                 kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend, rekicks,
+                 kaiN, restartN, joinN, stopN, prUnseen, stallN>>
+
+\* T6.2: pr-merged / pr-closed, once
+PrDeliver(i) ==
+  /\ pr[i] = "resolved" /\ PrCanDeliver /\ PrNotice
+  /\ pr' = [pr EXCEPT ![i] = "told"]
+  /\ UNCHANGED <<row, ask, alive, delivered, notice, posts, qUnseen, turnRunning, kaiUnseen, personIn,
+                 snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, stallN>>
+
+\* T6.2: pr-stalled, an open PR with no change (pr-red is the same step for the model: a PR notice while the PR is open)
+PrStalled(i) ==
+  /\ PrStalls /\ pr[i] = "open" /\ stallN < MaxStall /\ PrCanDeliver /\ PrNotice
+  /\ stallN' = stallN + 1
+  /\ UNCHANGED <<row, ask, alive, delivered, notice, posts, qUnseen, turnRunning, kaiUnseen, personIn,
+                 snapSeq, snapQ, snapQuiet, pend, kaiN, restartN, joinN, stopN, pr>>
 
 -----------------------------------------------------------------------------
 (* Environment: Kai, a person, a restart *)
@@ -260,7 +309,7 @@ KaiMessage ==
   /\ kickPending' = TRUE   \* the message is queued on the lane (in memory)
   /\ goal' = IF goal = "stuck" THEN "open" ELSE goal
   /\ UNCHANGED <<row, ask, alive, delivered, notice, posts, qUnseen, turnRunning,
-                 personIn, snapSeq, snapQ, snapQuiet, pend, restartN, joinN, stopN>>
+                 personIn, snapSeq, snapQ, snapQuiet, pend, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 KaiStop ==
   /\ stopN < MaxStop /\ goal \notin {"done", "dropped"} /\ stopN' = stopN + 1
@@ -268,10 +317,10 @@ KaiStop ==
   /\ IF StopEnds
      THEN /\ ask' = [i \in Items |-> IF ask[i] = "working" THEN "ended" ELSE ask[i]]
           /\ alive' = [i \in Items |-> IF ask[i] = "working" THEN FALSE ELSE alive[i]]
-     ELSE UNCHANGED <<ask, alive, rekicks>>
+     ELSE UNCHANGED <<ask, alive, rekicks, pr, prUnseen, stallN>>
   /\ UNCHANGED <<seq, quietN, row, delivered, notice, posts, qUnseen, qSince, turnRunning,
                  kickPending, kaiUnseen, personIn, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, joinN, rekicks>>
+                 kaiN, restartN, joinN, rekicks, pr, prUnseen, stallN>>
 
 PersonJoin ==
   /\ joinN < MaxJoin /\ ~personIn /\ joinN' = joinN + 1
@@ -279,14 +328,14 @@ PersonJoin ==
   /\ goal' = IF goal \in {"open", "stuck"} THEN "paused" ELSE goal
   /\ UNCHANGED <<seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, snapSeq, snapQ, snapQuiet, pend,
-                 kaiN, restartN, stopN, rekicks>>
+                 kaiN, restartN, stopN, rekicks, pr, prUnseen, stallN>>
 
 PersonLeave ==
   /\ personIn /\ personIn' = FALSE
   /\ goal' = IF goal = "paused" THEN (IF rekicks = 3 THEN "stuck" ELSE "open") ELSE goal
   /\ UNCHANGED <<seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
                  turnRunning, kickPending, kaiUnseen, snapSeq, snapQ, snapQuiet, pend, rekicks,
-                 kaiN, restartN, joinN, stopN>>
+                 kaiN, restartN, joinN, stopN, pr, prUnseen, stallN>>
 
 HostRestart ==
   /\ restartN < MaxRestart /\ restartN' = restartN + 1
@@ -294,12 +343,13 @@ HostRestart ==
   /\ rekicks' = IF rekicks = 3 THEN 3 ELSE 0   \* the count is in memory; the stuck mark (stuck_reason) is stored
   /\ pend' = [i \in Items |-> FALSE]
   /\ UNCHANGED <<goal, seq, quietN, row, ask, alive, delivered, notice, posts, qUnseen, qSince,
-                 kaiUnseen, personIn, kaiN, joinN, stopN>>
+                 kaiUnseen, personIn, kaiN, joinN, stopN, pr, prUnseen, stallN>>
 
 -----------------------------------------------------------------------------
 Next ==
   \/ LeadTurnStart \/ LeadDone \/ LeadTurnEnd
   \/ \E i \in Items : LeadHand(i) \/ MemberSettle(i) \/ MemberDie(i) \/ Deliver(i) \/ SweepLost(i)
+  \/ \E i \in Items : LeadTrack(i) \/ PrResolve(i) \/ PrDeliver(i) \/ PrStalled(i)
   \/ SweepRekick \/ SweepRead \/ SweepCommit \/ LeadStartFails \/ SweepNoStart
   \/ KaiMessage \/ KaiStop \/ PersonJoin \/ PersonLeave \/ HostRestart
 
@@ -311,6 +361,7 @@ Fairness ==
                        /\ WF_vars(PostFirstA(i)) /\ WF_vars(PostFirstB(i))
                        /\ WF_vars(CheckFirstA(i)) /\ WF_vars(CheckFirstB(i))
   /\ WF_vars(SweepRekick) /\ WF_vars(SweepRead) /\ WF_vars(SweepCommit) /\ WF_vars(SweepNoStart)
+  /\ \A i \in Items : WF_vars(PrDeliver(i)) /\ WF_vars(PrStalled(i))
   /\ WF_vars(PersonLeave)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -324,7 +375,19 @@ NoLostResult ==
   \A i \in Items : Settled(i) ~> (notice[i] = "seen" \/ goal \in {"done", "dropped"})
 
 \* 2. NoSilentStall (T6.3-5): the goal ends up done, dropped, stuck (Kai told) or paused.
-NoSilentStall == <>[](goal \in {"done", "dropped", "stuck", "paused"})
+\* An open goal with an open PR is not idle (T6.3): it waits on the PR, and PrStalled is what tells the lead.
+NoSilentStall == <>[](goal \in {"done", "dropped", "stuck", "paused"} \/ \E i \in Items : pr[i] = "open")
+
+\* 2b. NoSilentPr (T6.2): a goal open on an open PR is told of it (or the PR resolves, or the goal ends) once its stall is due.
+NoSilentPr ==
+  (goal = "open" /\ (\E i \in Items : pr[i] = "open"))
+    ~> (prUnseen \/ goal # "open" \/ (\A i \in Items : pr[i] # "open") \/ stallN = MaxStall)
+
+\* 2c. NoLostPr (T6.2): a resolved PR reaches the lead, unless the goal ended first.
+NoLostPr == \A i \in Items : (pr[i] = "resolved") ~> (pr[i] = "told" \/ goal \in {"done", "dropped"})
+
+\* 2d. NeverStuckWhilePr: an open tracked PR is work in flight, so the quiet bound never turns the goal stuck over it.
+NeverStuckWhilePr == goal = "stuck" /\ rekicks # 3 => \A i \in Items : pr[i] # "open"
 
 \* 3. BoundedWakes (G1)
 BoundedWakes == quietN <= 2 /\ qSince <= 2

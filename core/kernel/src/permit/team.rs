@@ -13,7 +13,7 @@ const CALL_S: u64 = 30;
 
 const NO_LEAD: &str = "kith team runs only in a team lead's room turn";
 
-const USAGE: &str = "usage: kith team goal \"TITLE\" [-p PROJECT]\n       kith team hand MEMBER \"TITLE\" -- BRIEF...   (BRIEF - reads stdin)\n       kith team more ITEM -- TEXT...   (TEXT - reads stdin)\n       kith team drop ITEM\n       kith team done \"OUTCOME\"\n       kith team ask-kai \"QUESTION\"\n       kith team show [--json]\n       kith team track ITEM --pr OWNER/REPO#N   (later: the host refuses it for now)\n       (--json on any verb prints the host's reply)\n";
+const USAGE: &str = "usage: kith team goal \"TITLE\" [-p PROJECT]\n       kith team hand MEMBER \"TITLE\" -- BRIEF...   (BRIEF - reads stdin)\n       kith team more ITEM -- TEXT...   (TEXT - reads stdin)\n       kith team drop ITEM\n       kith team done \"OUTCOME\"\n       kith team ask-kai \"QUESTION\"\n       kith team show [--json]\n       kith team track ITEM --pr OWNER/REPO#N  \n       (--json on any verb prints the host's reply)\n";
 
 /// One verb as the host's method and line.
 #[derive(Debug, PartialEq)]
@@ -136,8 +136,14 @@ pub fn table(reply: &Map<String, Value>) -> String {
         } else {
             format!(" -> {first}")
         };
+        let pr = it
+            .get("pr")
+            .filter(|p| !p.is_null())
+            .map_or(String::new(), |p| {
+                format!(" [{} {}]", s(p, "state"), s(p, "ref"))
+            });
         out.push_str(&format!(
-            "  {} {} {} {}{result}\n",
+            "  {} {} {} {}{pr}{result}\n",
             s(it, "id"),
             s(it, "member"),
             s(it, "state"),

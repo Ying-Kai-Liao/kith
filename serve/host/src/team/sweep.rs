@@ -9,6 +9,7 @@
 //!   membership lock itself (a delivery, a hand, a wake), so a join that lands before the pass pauses anything is still seen;
 //! - T6.1 results: every settled ask is delivered once (`deliver::pass_goal`); an open ask whose run is gone is ended and
 //!   delivered as `lost`; an agent taken out of the room has its open asks ended (T8 Revoke, they deliver as `ended`);
+//! - T6.2 PRs (`pr.rs`): a tracked PR is read, and its merge, close, red checks or stall delivered like a result;
 //! - T6.6 adopt (every 2 minutes) and G4, the churn tripwire;
 //! - T5 rekick, level-triggered: the lane idle and a team notice or a line of Kai's above the lead's last turn start;
 //! - T6.3 quiet and T6.4 the compare-and-set: the wake, or after two wakes without progress the goal turns `stuck` (T6.5, G1).
@@ -196,6 +197,12 @@ fn pass_locked(
     if let Some(d) = pass_goal(hub, asks, &rows, &goal.id, policy) {
         return Some(d);
     }
+    // T6.2: the tracked PRs, read at most every 10 minutes each.
+    if let Some(gh) = asks.gh()
+        && let Some(d) = super::pr::pass(hub, gh, &goal, now_ms())
+    {
+        return Some(d);
+    }
     goal = store.team_goal(goal_id).unwrap_or(goal);
     if slow && goal.state != "paused" {
         adopt(hub, &rows, &goal);
@@ -232,6 +239,7 @@ fn pass_locked(
         && !goal.waiting_on_kai
         && !working
         && !owes(store, &goal)
+        && !super::pr::in_flight(store, &items)
         && !store.team_card_open(&goal, &all_asks)
         && lane_idle(hub, &goal)
         && now_ms() - goal.updated_at >= policy.quiet_after;
@@ -397,6 +405,10 @@ fn adopt(hub: &Hub, rows: &[Delegation], goal: &TeamGoal) {
                         pr_ref: None,
                         pr_head: None,
                         pr_state: None,
+                        pr_checks: None,
+                        pr_checked_at: None,
+                        pr_changed_at: None,
+                        pr_missing_since: None,
                         created_at: now,
                     },
                     now,
