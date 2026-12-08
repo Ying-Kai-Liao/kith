@@ -184,7 +184,7 @@ public struct KeysAndAccountsView: View {
                                 TileIcon(systemName: "lock.shield")
                             }
                         }
-                        PageEmptyLine("Every key is kept in one of these. Agents use keys without seeing them.")
+                        PageEmptyLine("Every key is kept in one of these. Agents use keys without ever seeing the values.")
                     }
                     .id("password-managers")
                 }

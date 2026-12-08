@@ -25,7 +25,7 @@ struct KeychainDetail: View {
                 } context: {
                     PageContextLine("On \(hostName)")
                 }
-                Text("Kith keeps keys on \(hostName), encrypted with a key held in its Keychain. Agents use them without seeing them.")
+                Text("Kith keeps keys on \(hostName), encrypted with a key held in its Keychain. Agents use the keys without ever seeing the values.")
                     .font(.subheadline).foregroundStyle(Palette.secondary)
                 PageSection("Keys", accessory: { if !entries.isEmpty { PageSectionCount(text: "\(entries.count)") } }) {
                     if entries.isEmpty {
