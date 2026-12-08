@@ -287,6 +287,8 @@ const bridge: KithBridge = {
       if (isSafeExternalURL(url)) window.open(url, '_blank', 'noopener,noreferrer')
     },
     openMemoryFile: () => {},
+    // The web client draws no diagrams.
+    stopDiagramFrame: async () => {},
     copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
     pickFiles,
     pickFolder: async () => null,
