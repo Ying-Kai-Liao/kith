@@ -203,6 +203,7 @@ jobs:
               - 'scripts/notices/**'
               - 'apps/ios/Kit/Sources/KithKit/Resources/ThirdPartyNotices/**'
               - 'apps/ios/Kit/Sources/KithUI/Resources/Mermaid/**'
+              - 'apps/ios/Kit/Sources/KithUI/Resources/PageHost/**'
               - 'apps/shared/page-host/**'
               - '.github/workflows/ci.yml'
             # The TLA+ model of one writer per thread and the code it covers (the list in the thread-writers skill).
@@ -1623,6 +1624,15 @@ jobs:
           cmp $d/node_modules/marked/lib/marked.umd.js $d/vendor/marked.min.js
           cmp $d/node_modules/@highlightjs/cdn-assets/highlight.min.js $d/vendor/highlight.min.js
           cmp $d/vendor/mermaid.min.js apps/ios/Kit/Sources/KithUI/Resources/Mermaid/mermaid.min.js
+      - name: The iOS page host's copies are the shared files (SwiftPM cannot reach outside its package)
+        run: |
+          d=apps/shared/page-host
+          t=apps/ios/Kit/Sources/KithUI/Resources/PageHost
+          cmp $d/page-host.css $t/page-host.css
+          cmp $d/page-host.js $t/page-host.js
+          cmp $d/vendor/marked.min.js $t/marked.min.js
+          cmp $d/vendor/highlight.min.js $t/highlight.min.js
+          for f in $d/fixtures/*; do cmp "$f" "$t/Fixtures/$(basename "$f")"; done
 
   relay:
     needs: changes

@@ -13,7 +13,7 @@ struct SharedFileView: View {
     var body: some View {
         if ImageGridPlan.isInline(file) {
             SharedImage(entry: entry, file: file)
-        } else if ArtifactLinks.isHTMLFile(file.name) {
+        } else if ArtifactLinks.isPageFile(file.name) {
             ChatPageCard(entry: entry, file: file)
         } else {
             FileDownloadCard(entry: entry, file: file)
