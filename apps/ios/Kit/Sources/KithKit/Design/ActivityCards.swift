@@ -14,14 +14,14 @@ public extension BotActivityPresentation {
         switch phase {
         case .needsInput: Palette.ink
         case .failed: Palette.negative
-        case .completed: Palette.positive
+        case .completed: Palette.ink
         case .sending, .queued, .stale, .waiting: Palette.muted
         case .working: Palette.ink
         }
     }
 
     /// The caption stays quiet while the bot works and takes the state's color otherwise.
-    var captionTint: Color { phase == .working ? Palette.secondary : tint }
+    var captionTint: Color { phase == .working || phase == .completed ? Palette.secondary : tint }
 
     var mood: CharacterAvatar.Mood {
         switch phase {
@@ -326,7 +326,7 @@ public struct ActivityCompactLabel: View {
             } else {
                 Text(state.title)
                     .font(WidgetStyle.label(12, .semibold))
-                    .foregroundStyle(state.phase == .failed ? Palette.negative : state.phase == .completed ? Palette.positive : Color(hex: 0xB4BAC4))
+                    .foregroundStyle(state.phase == .failed ? Palette.negative : Color(hex: 0xB4BAC4))
                     .frame(maxWidth: 46, alignment: .trailing)
             }
         }

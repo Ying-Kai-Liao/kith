@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+pub mod guest;
+#[cfg(test)]
+mod guest_tests;
+
 const API: &str = "https://backend.composio.dev/api/v3.1";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the cached accounts count as fresh: a tool call or a status poll inside it asks Composio nothing.
@@ -198,7 +202,7 @@ fn checked_slug(s: &str) -> Result<&str> {
 }
 
 /// `google_calendar` → `Google Calendar`.
-pub(super) fn title_case(s: &str) -> String {
+pub fn title_case(s: &str) -> String {
     s.split(['_', '-'])
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -448,7 +452,10 @@ async fn auth_configs(key: &str, slug: &str) -> Result<Vec<Value>> {
 /// One it doesn't manage uses an enabled config the owner made in the Composio dashboard, or is refused with what to do.
 async fn auth_config_for(key: &str, slug: &str, managed: bool, name: &str) -> Result<String> {
     let all = auth_configs(key, slug).await?;
-    let existing = all.iter().filter(|a| enabled(a)).find(|a| !managed || a["is_composio_managed"] == true);
+    let existing = all
+        .iter()
+        .filter(|a| enabled(a) && !guest::is_guest_config(a))
+        .find(|a| !managed || a["is_composio_managed"] == true);
     if let Some(id) = existing.and_then(|a| text(&a["id"])) {
         return Ok(id);
     }
@@ -633,12 +640,23 @@ async fn tool(key: &str, slug: &str) -> Result<Value> {
 
 /// A tool call from `kith serve mcp composio --connector <id>`: `search_tools`, `get_tool` or `execute`, all on the
 /// connector's app. Runs with this Mac's key and its one Composio user.
-pub async fn call(store: &Store, connector: &str, name: &str, args: &Value) -> Result<Value> {
+pub async fn call(
+    store: &Store,
+    connector: &str,
+    name: &str,
+    args: &Value,
+    held: &super::access::Held,
+) -> Result<Value> {
     let toolkit = connector
         .strip_prefix(PREFIX)
         .map(str::to_lowercase)
         .filter(|t| checked_slug(t).is_ok())
         .ok_or_else(|| anyhow!("`{connector}` isn't a Composio connector"))?;
+    // A guest's call runs as their own Composio user and account (the slot beside their profile), never as this
+    // computer's user or "the toolkit's one account": nothing below is reachable for them.
+    if held.guest {
+        return guest::call(store, &toolkit, held, name, args).await;
+    }
     let c = config(store)?;
     // The cache serves while it is under a minute old and when Composio can't be reached; an account that is not usable
     // there is looked up once more, since the app may have been signed in since.
@@ -842,26 +860,35 @@ mod tests {
     use super::super::removal;
     use std::sync::{Arc, Mutex};
 
-    type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+    pub(super) type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
     /// A Composio on loopback: `answer(method, path, body)` gives the status and JSON; every request is kept. Holding it
     /// holds the one fake that the module-wide base address allows.
-    struct Fake {
-        seen: Seen,
+    pub(super) struct Fake {
+        pub(super) seen: Seen,
+        /// The API key each request came with, in order (a fingerprint is enough to tell which key paid a delete).
+        pub(super) keys: Arc<Mutex<Vec<(String, String, String)>>>,
         _serial: tokio::sync::MutexGuard<'static, ()>,
     }
 
     impl Fake {
-        async fn start(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static) -> Self {
+        pub(super) async fn start(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static) -> Self {
             static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
             let serial = SERIAL.lock().await;
             let seen: Seen = Arc::default();
+            let keys: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+            let key_log = keys.clone();
             let log = seen.clone();
             let answer = Arc::new(answer);
             let app = axum::Router::new().fallback(
-                move |method: axum::http::Method, uri: axum::http::Uri, body: axum::body::Bytes| {
-                    let (log, answer) = (log.clone(), answer.clone());
+                move |method: axum::http::Method,
+                      uri: axum::http::Uri,
+                      headers: axum::http::HeaderMap,
+                      body: axum::body::Bytes| {
+                    let (log, answer, key_log) = (log.clone(), answer.clone(), key_log.clone());
                     async move {
+                        let key = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+                        key_log.lock().unwrap().push((method.to_string(), uri.path().to_owned(), key));
                         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                         let path = uri.path().to_owned();
                         log.lock().unwrap().push((method.to_string(), path.clone(), body.clone()));
@@ -873,10 +900,21 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             *TEST_API.lock().unwrap() = Some(format!("http://{}", listener.local_addr().unwrap()));
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            Fake { seen, _serial: serial }
+            Fake { seen, keys, _serial: serial }
         }
 
-        fn count(&self, method: &str, path: &str) -> usize {
+        /// The keys the requests of `method` `path` came with.
+        pub(super) fn keys_of(&self, method: &str, path: &str) -> Vec<String> {
+            self.keys
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p, _)| m == method && p == path)
+                .map(|(_, _, k)| k.clone())
+                .collect()
+        }
+
+        pub(super) fn count(&self, method: &str, path: &str) -> usize {
             self.seen.lock().unwrap().iter().filter(|(m, p, _)| m == method && p == path).count()
         }
     }
@@ -887,9 +925,9 @@ mod tests {
         }
     }
 
-    const KEY: &str = "ak_SECRETKEY";
+    pub(super) const KEY: &str = "ak_SECRETKEY";
 
-    fn store_with(connections: Vec<Connection>, refreshed_at: i64) -> Store {
+    pub(super) fn store_with(connections: Vec<Connection>, refreshed_at: i64) -> Store {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
         save(&store, &Config { key: KEY.into(), user_id: "u1".into(), connections, refreshed_at, generation: 0 })
             .unwrap();
@@ -1085,7 +1123,12 @@ mod tests {
         let store = store_with(vec![conn("ca1", "gmail", "active")], crate::store::now_ms());
         let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
         for _ in 0..3 {
-            assert_eq!(call(&store, "composio-gmail", "execute", &args).await.unwrap(), json!({"n": 1}));
+            assert_eq!(
+                call(&store, "composio-gmail", "execute", &args, &crate::market::access::Held::default())
+                    .await
+                    .unwrap(),
+                json!({"n": 1})
+            );
         }
         assert_eq!(fake.count("GET", "/connected_accounts"), 0);
     }
@@ -1096,7 +1139,7 @@ mod tests {
         let store = store_with(vec![], 0);
         let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
         for _ in 0..3 {
-            call(&store, "composio-gmail", "execute", &args).await.unwrap();
+            call(&store, "composio-gmail", "execute", &args, &crate::market::access::Held::default()).await.unwrap();
         }
         assert_eq!(fake.count("GET", "/connected_accounts"), 1);
     }
@@ -1106,7 +1149,10 @@ mod tests {
         let fake = Fake::start(tool_fake()).await;
         let store = store_with(vec![conn("ca0", "gmail", "expired")], crate::store::now_ms());
         let args = json!({"slug": "GMAIL_FETCH", "arguments": {}});
-        assert_eq!(call(&store, "composio-gmail", "execute", &args).await.unwrap(), json!({"n": 1}));
+        assert_eq!(
+            call(&store, "composio-gmail", "execute", &args, &crate::market::access::Held::default()).await.unwrap(),
+            json!({"n": 1})
+        );
         assert_eq!(fake.count("GET", "/connected_accounts"), 1);
     }
 

@@ -18,8 +18,11 @@ struct FoldedCard<Full: View>: View {
                 withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: fold.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(fold.ok ? Palette.positive : Palette.negative)
+                    if fold.ok {
+                        DoneMark().kithText(.secondary)
+                    } else {
+                        Image(systemName: "xmark").kithText(.secondary).fontWeight(.semibold).foregroundStyle(Palette.negative)
+                    }
                     label
                         .lineLimit(1)
                         .truncationMode(.middle)

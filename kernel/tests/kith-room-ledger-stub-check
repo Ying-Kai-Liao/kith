@@ -9,7 +9,7 @@
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 STUB=$KERNEL/bin/kith-room-ledger
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-room-ledger-stub-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-room-ledger-stub-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home/agents/echo/memory/rooms/grp1" "$T/home/agents/echo/memory/other" "$T/bin" "$T/target" "$T/outside/rooms"

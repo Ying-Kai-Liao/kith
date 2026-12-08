@@ -27,7 +27,7 @@ if [[ -z $STUB ]]; then
 fi
 [[ -n $STUB && -x $STUB ]] || { echo "skip: no kith-stub program (set KITH_STUB_BIN)"; exit 0; }
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-direct-lock-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-direct-lock-check.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
 trap 'touch "$T/go" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 export HOME=$T/home KITH_HOME=$T/kith KITH_STATE=$T/state KITH_MACHINE=$T/state CLAUDE_CONFIG_DIR=$T/claude KITH_STUB_BIN=$STUB

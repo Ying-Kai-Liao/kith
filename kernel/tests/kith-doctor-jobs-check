@@ -7,7 +7,7 @@
 #   kernel/tests/kith-doctor-jobs-check     a second or two; prints each check, exits 1 when one fails
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-jobs-check.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-doctor-jobs-check.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export KITH_HOME=$T/kith HOME=$T/home
 LA=$HOME/Library/LaunchAgents
