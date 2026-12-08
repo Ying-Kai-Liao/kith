@@ -22,6 +22,12 @@ struct HomeTopBar<Trailing: View>: View {
     }
 }
 
+/// A topic room opened from a Feed post.
+private struct FeedTopicRoom: Hashable {
+    var computerId: ComputerID
+    var topicId: String
+}
+
 /// The Feed place: its own navigation stack under the shared sky and top bar, showing the owner's Feed.
 struct HomeFeedStack: View {
     @Binding var tab: HomeTab
@@ -37,6 +43,7 @@ struct HomeFeedStack: View {
     @State private var pickingCamera = false
     @State private var picking: AgentPick?
     @State private var calling: BotListView.CallTarget?
+    @State private var topicRoom: FeedTopicRoom?
 
     /// The feed is the owner's: the first computer you own.
     private var feedStore: BotStore? {
@@ -61,7 +68,7 @@ struct HomeFeedStack: View {
 
     private static var isDemo: Bool {
         #if DEBUG
-        DemoScreens.name.map { ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
+        DemoScreens.name.map { ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-link", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty", "asks-key-keyboard"].contains($0) } == true
         #else
         false
         #endif
@@ -71,6 +78,11 @@ struct HomeFeedStack: View {
     /// A Feed post's `thread` and `factAt` come along when the card passes them (see `BotStore.jump`).
     private func openChat(_ store: BotStore, chat: String, entry: String?, thread: String? = nil, factAt: Date? = nil) {
         store.jump(chat: chat, entry: entry, thread: thread, factAt: factAt)
+        // A post from a topic room opens that room, pushed from the Feed; RoomView lands on the jump itself.
+        if store.isTopicRoom(chat: chat) {
+            topicRoom = FeedTopicRoom(computerId: store.computer.id, topicId: chat)
+            return
+        }
         app.openBot(BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: chat))
     }
 
@@ -89,14 +101,14 @@ struct HomeFeedStack: View {
                     }
                     if let store = feedStore {
                         FeedView(store: store, stores: ownedStores, members: members, attach: attach(store),
-                                 memberAsks: memberStores.map { FeedAskSource(store: $0) }, onOpenAsk: openAsk) { chat, entry in
-                            openChat(store, chat: chat, entry: entry)
+                                 memberAsks: memberStores.map { FeedAskSource(store: $0) }, onOpenAsk: openAsk) { chat, entry, thread, factAt in
+                            openChat(store, chat: chat, entry: entry, thread: thread, factAt: factAt)
                         }
                         .id(store.computer.id)
                     } else {
                         // Invited only: no owner Feed, no box. Her posts are the chats she is in; nothing opens from a ring.
                         FeedView(store: nil, stores: [], members: members, memberAsks: memberStores.map { FeedAskSource(store: $0) },
-                                 onOpenAsk: openAsk) { _, _ in }
+                                 onOpenAsk: openAsk) { _, _, _, _ in }
                     }
                 } else {
                     Text("Connect a computer to see the Feed.").foregroundStyle(Palette.secondary)
@@ -107,6 +119,9 @@ struct HomeFeedStack: View {
                 HomeTopBar(tab: $tab) { Color.clear.frame(width: 44, height: 44) }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $topicRoom) { room in
+                if let store = accounts.store(for: room.computerId) { RoomScreen(store: store, topicId: room.topicId) }
+            }
         }
         .tint(Palette.text)
         .modifier(feedSheets)
@@ -221,7 +236,7 @@ private struct FeedSheets: ViewModifier {
 /// `-kithDemoScreens feed`: the Feed over invented posts.
 private struct FeedDemoScreen: View {
     @State private var parts = FeedDemo.make()
-    var body: some View { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
+    var body: some View { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _, _, _ in } }
 }
 #endif
 

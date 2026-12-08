@@ -12,7 +12,7 @@ struct FeedPageRoute: Identifiable, Equatable {
 struct FeedPageReader: View {
     let route: FeedPageRoute
     let feed: FeedStore
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
 
     private var post: HostContract.Post { route.post }
     private var agentBot: Bot? { feed.agentBot(post.agent) }
@@ -27,8 +27,7 @@ struct FeedPageReader: View {
                 load: { await feed.pageBytes(for: post, file: route.file) }),
             fromChat: removed ? nil : PageFromChat(
                 name: feed.chat(post.source.chat)?.name ?? agentName,
-                // TODO(#1761): switch to BotStore.focusEntry (a centred, flashed jump) once feed-taps lands it.
-                open: { onOpenChat(post.source.chat, post.source.entry) }),
+                open: { onOpenChat(post.source.chat, post.source.entry, post.source.thread, FeedOpen.factDate(post)) }),
             canAsk: !removed
         ) { closeBar, _ in
             FeedReplyBar(post: post, feed: feed, onClose: closeBar)

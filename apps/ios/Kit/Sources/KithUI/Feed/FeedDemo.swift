@@ -59,15 +59,15 @@ public enum FeedDemo {
     }
 
     public static let bots = [bot("mira", "Mira", color: "kith:violet"), bot("otto", "Otto", color: "kith:teal"),
-                              bot("juno", "Juno", color: "kith:sun"), bot("main", "Main", color: "kith:sky"),
+                              bot("juno", "Juno", color: "kith:sun"), bot("main", "Main", color: "kith:sky"), bot("coder", "Coder", color: "kith:teal"),
                               bot("crew", "Studio", color: "", group: ["mira", "otto"])]
 
     static func post(_ id: String, _ agent: String, _ kind: String, _ title: String, _ line: String, minutes: Int64,
                      attachment: HostContract.JSONValue? = nil, items: [HostContract.JSONValue] = [], streak: Int64 = 0,
-                     chat: String? = nil, liked: Bool = false) -> HostContract.Post {
+                     chat: String? = nil, liked: Bool = false, entry: String? = nil) -> HostContract.Post {
         let at = now - minutes * 60_000
         return .init(id: id, rev: 1, agent: agent, kind: kind, title: title, line: line, attachment: attachment, items: items,
-                     factAt: at, streak: streak, source: .init(chat: chat ?? agent, thread: nil, entry: "e-\(id)"), by: "agent",
+                     factAt: at, streak: streak, source: .init(chat: chat ?? agent, thread: nil, entry: entry ?? "e-\(id)"), by: "agent",
                      createdAt: at, updatedAt: at, liked: liked, hidden: false)
     }
 
@@ -85,6 +85,15 @@ public enum FeedDemo {
         case "feed-page-noshot": pages = [post("p8", "mira", "page", "Tide chart for the week", "No picture yet.", minutes: 3, attachment: page("tide-chart.html", shot: false), chat: "crew")]
         case "feed-page-failed": pages = [post(failingShotPost, "mira", "page", "Tide chart for the week", "The picture would not load.", minutes: 3, attachment: page("tide-chart.html", shot: true), chat: "crew")]
         case "feed-page": pages = [post("p4", "mira", "page", "Tide chart for the week", "A page with the sailing windows.", minutes: 3, attachment: page("tide-chart.html", shot: true), chat: "crew")]
+        // The post a tap opens: its chat is the demo account's "coder" chat, which holds `DemoScreens.feedTargetEntry`.
+        case "feed-open-message", "feed-message-gone":
+            pages = [post("p10", "coder", "update", "Nightly backup", "Done: 214 files, 3.1 GB, no errors.", minutes: 12, chat: DemoScreens.chatBotId,
+                          entry: DemoScreens.name == "feed-message-gone" ? "removed-entry" : DemoScreens.feedTargetEntry)]
+        // Links in a line (one marked, one bare) and the link card of a claude.ai artifact.
+        case "feed-link":
+            pages = [post("p11", "mira", "update", "Trip plan is ready",
+                          "Read the [packing notes](https://www.example.com/trip/packing) or the long version at https://www.example.com/trip/2026/summer/itinerary-and-bookings.",
+                          minutes: 3, attachment: .object(["type": .string("link"), "url": .string("https://claude.ai/public/artifacts/7d1f3c52-trip-plan")]))]
         default: pages = []
         }
         let rest = [
@@ -162,7 +171,7 @@ public enum FeedDemo {
 private struct FeedPreviewHost: View {
     let parts = FeedDemo.make()
     var body: some View {
-        NavigationStack { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _ in } }
+        NavigationStack { FeedView(feed: parts.feed, composer: parts.composer, asks: [parts.asks]) { _, _, _, _ in } }
     }
 }
 

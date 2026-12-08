@@ -42,6 +42,8 @@ public enum DemoScreens {
     /// The `botguest-*` demos: Rex (Sam's Grok bot) asked "personal"; its chat row and one conversation, shaped like a real host's.
     public static let botGuestChatId = "personal"
     public static let botGuestRoot = "bg-root"
+    /// The entry the `feed-open-message` demo's post points at (a Feed post's `source.entry`).
+    public static let feedTargetEntry = "feed-target"
     /// The bot the `chat` demo opens. The `mainchat` demo has its own, so entries an earlier demo cached for "coder" don't mix in.
     public static var chatBotId: String { name == "mainchat" ? "folder" : name == "mainchat-top" ? "folder-top" : isTask ? "video" : "coder" }
     /// What the Crew dock starts with: `crew-typing` shows it mid-search.
@@ -461,6 +463,16 @@ extension AccountStore {
             ]]
             list = [entry("agent", ago: 1, data: ["text": "Morning brief: five items.", "final": true, "richCard": card])].compactMap { $0 }
             threads = [:]
+        }
+        if DemoScreens.name == "feed-open-message" || DemoScreens.name == "feed-message-gone" {
+            // The chat a Feed post opens: older lines above the post's message, a few after it, nothing earlier on the host.
+            let older = (1...14).compactMap { reply(nil, ago: Int64(30 - $0), "Line \($0): the quick brown fox jumps over the lazy dog while the build runs.") }
+            let target: Entry? = decode(["id": DemoScreens.feedTargetEntry, "seq": 1000, "botId": id, "rev": 1000, "kind": "agent", "turn": 1000,
+                                         "data": ["text": "Nightly backup is done: 214 files, 3.1 GB, no errors.", "final": true],
+                                         "createdAt": now - 12 * minute, "updatedAt": now - 12 * minute])
+            let newer = (1...5).compactMap { reply(nil, ago: Int64(10 - $0), "Later line \($0): nothing else to report.") }
+            list += older + [target].compactMap { $0 } + newer
+            store.historyComplete.insert(id)
         }
         store.entries[id] = list
         store.threadFolders.merge(threads) { $1 }

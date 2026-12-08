@@ -284,6 +284,14 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId)
                     }
+                case "feed-open-message", "feed-message-gone":
+                    // The tap on the post, driven here: the Feed shows first, then the chat opens on the post's message. The extra wait
+                    // puts the flash (it lasts under 2 s) where the shot, taken about 5 s after launch, sees it.
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        try? await Task.sleep(for: .seconds(3))
+                        store.jump(chat: DemoScreens.chatBotId, entry: screen == "feed-message-gone" ? "removed-entry" : DemoScreens.feedTargetEntry)
+                        app.openBot(BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.chatBotId))
+                    }
                 case "botguest-chat", "botguest-thread", "botguest-chat-other", "botguest-thread-other":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.botGuestChatId)

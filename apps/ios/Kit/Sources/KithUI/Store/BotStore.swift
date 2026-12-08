@@ -75,6 +75,11 @@ public final class BotStore {
     public func canOpen(chat: String) -> Bool {
         bots[chat] != nil || myRooms[chat] != nil || work.items[chat] != nil
     }
+    /// Whether a Feed post's chat is a topic room (opened with `RoomScreen`) rather than an agent's chat or a group room
+    /// (opened with `AppStore.openBot`). A bot or group id wins if both tables ever hold it.
+    public func isTopicRoom(chat: String) -> Bool {
+        FeedOpen.isTopicRoom(isBot: bots[chat] != nil, isGroupRoom: myRooms[chat] != nil, isTopic: work.items[chat] != nil)
+    }
     var catchUpRev = Int64.max
     /// The `since` this connection's events stream was opened with; the `hello` that opens its
     /// catch-up reads it (after a mirror reset `rev` no longer says what was requested).
