@@ -441,6 +441,36 @@ fn a_wake_after_the_owner_line_and_a_reply_is_the_agents_own() {
 }
 
 #[test]
+fn the_owners_own_channel_dm_counts_and_nothing_else_in_a_channel_does() {
+    use super::source::origin_with;
+    let (s, c) = (store(), Fake::new());
+    let dm = |wk: &str| wk == "telegram:1:9#personal";
+    let o = origin_with(&s, &c, &who("run:o:telegram:1:9#personal"), &dm).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("owner_channel", true));
+    // A group room (the channels say it is not one-to-one), or a thread the channels don't know.
+    let o = origin_with(&s, &c, &who("run:o:telegram:2:5#personal"), &dm).unwrap();
+    assert_eq!((o.kind, o.owner_requested), ("agent", false));
+    // An invited person's or a bot guest's run holds a `run:g:` token: never the owner's, whatever the thread.
+    let o = origin_with(&s, &c, &who("run:g:2:ab:telegram:1:9#personal"), &|_| true).unwrap();
+    assert!(!o.owner_requested);
+    // A session without a work key is not a channel's, even if the channels would say yes to anything.
+    let o = origin_with(&s, &c, &who(AGENT_RUN), &|_| true).unwrap();
+    assert!(!o.owner_requested);
+}
+
+#[test]
+fn an_old_owner_line_still_counts_while_no_reply_follows_it_and_a_person_line_never_does() {
+    let (s, c) = (store(), Fake::new());
+    let main = Lane::main("b");
+    // No clock: a resume hours after the line answers it as much as the first turn did.
+    s.insert_entry_at(&main, EntryKind::User, 1, &json!({"text": "remind me"}), NOW - 3 * DAY).unwrap();
+    assert!(create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "a"), NOW).unwrap().owner_requested);
+    let (s, c) = (store(), Fake::new());
+    s.insert_entry(&main, EntryKind::User, 1, &json!({"text": "remind me", "person": "ann"})).unwrap();
+    assert!(!create(&s, &c, &who(APP_RUN), &req(NOW + HOUR, "b"), NOW).unwrap().owner_requested);
+}
+
+#[test]
 fn the_two_classes_have_pending_caps_of_their_own() {
     let (s, c) = (store(), Fake::new());
     for i in 0..10 {
