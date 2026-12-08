@@ -229,7 +229,18 @@ private struct ConversationCollection: UIViewRepresentable {
                 self?.view.layoutIfNeeded()
                 // Rows were laid out at estimated heights when the first scroll ran (a chat just opened): centre again
                 // now that they have their real ones, or the message lands off its place, even at the top.
-                if let path = self?.dataSource.indexPath(for: id) { self?.view.scrollToItem(at: path, at: .centeredVertically, animated: false) }
+                // A row near the end can't centre (the offset stops at the end), and the rows that scroll into view
+                // below it then replace their estimated heights: the end moves down while the offset stays, so the last
+                // row (an ask card) ends up under the composer. Repeat until the content stops growing.
+                if let self {
+                    for _ in 0..<4 {
+                        guard let path = self.dataSource.indexPath(for: id) else { break }
+                        let before = self.view.contentSize.height
+                        self.view.scrollToItem(at: path, at: .centeredVertically, animated: false)
+                        self.view.layoutIfNeeded()
+                        if abs(self.view.contentSize.height - before) < 0.5 { break }
+                    }
+                }
                 // The owner's `focused` re-renders the row (a reply it opens); a wash put on the cell before that is
                 // wiped with the old content (the chat's shot showed none), so it goes on once the row has settled.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -488,13 +499,9 @@ private final class ConversationContainer: UIView {
         list.frame = bounds.inset(by: UIEdgeInsets(top: -outsets.top, left: 0, bottom: -outsets.bottom, right: 0))
         let insets = UIEdgeInsets(top: outsets.top + hold, left: 0, bottom: outsets.bottom, right: 0)
         if list.contentInset != insets {
-            // A reader resting at the end stays there when the bottom grows (a composer gaining its tag row after the
-            // first layout, the keyboard): else the last row, an ask card say, ends up under the composer. Not
-            // following isn't enough to tell: a jump to a message leaves the list not following, near the end.
-            let atEnd = list.bounds.height > 0 && abs(list.endOffset - list.contentOffset.y) < ConversationCollectionView.nearEnd
             list.contentInset = insets
             list.verticalScrollIndicatorInsets = outsets
-            if list.following || atEnd { list.pinToEnd() }
+            if list.following { list.pinToEnd() }
         }
     }
 
