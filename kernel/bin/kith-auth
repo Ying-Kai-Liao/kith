@@ -669,7 +669,8 @@ def granted(auth, agent, svc, person=None):
     # a connector is the person's own account or nothing: never the agent's own row (the owner's account), because a
     # key-injected server starts without asking the host (guest-own-connectors I2)
     own_only = not is_owner(auth, person) and is_connector(svc, agent)
-    profile = (auth['grants'].get(f'{agent}@{person}', {}).get(svc) if person else None) \
+    # the row is the person's current id's: after a rename a run may still carry the first one
+    profile = (auth['grants'].get(f'{agent}@{canonical(auth, person)}', {}).get(svc) if person else None) \
         or (None if own_only else auth['grants'].get(agent, {}).get(svc))
     if isinstance(profile, list):   # several (the channels' bots): the first, unless the caller picks one (--profile)
         pick = os.environ.get('KITH_AUTH_PROFILE')
@@ -682,6 +683,12 @@ def granted(auth, agent, svc, person=None):
         mine = auth['profiles'].get(profile, {}).get('person')
         if not mine or canonical(auth, mine) != canonical(auth, person):
             return None, f"{profile} is not {person}'s own account for {svc}", True
+    # G6: an owner run never holds an account that is a guest's (not empty, not the owner's, not shared '*')
+    if not own_only and is_owner(auth, person):
+        theirs = auth['profiles'].get(profile, {}).get('person')
+        if theirs and theirs != '*' and not is_owner(auth, canonical(auth, theirs)):
+            return None, (f"{profile} is {canonical(auth, theirs)}'s account, not the owner's, so {agent} can't use it "
+                          f"for {svc} in an owner run"), True
     belongs = owner_of(auth, profile)
     lent = auth['profiles'].get(profile, {}).get('with', [])
     # (an own-only run already proved the profile is theirs above, by canonical id)
@@ -1001,7 +1008,8 @@ def cmd_helper_mcp(agent, decision):
     """PreToolUse hook of a kith:<agent> helper (the Claude Code plugin registers it). A helper runs in its caller's
     session with the caller's MCP servers, so a tool of a kith MCP service (kernel/services, or any agent's services/)
     that the helper's own role isn't granted for this run's person gets `decision`: ask in the owner's session, deny in
-    anyone else's. Other servers pass. Fails closed: when the grant can't be checked, the tool gets `decision` too."""
+    anyone else's. In a guest's session every such tool gets it, grant or not (they are the guest's own connectors).
+    Other servers pass. Fails closed: when the grant can't be checked, the tool gets `decision` too."""
     name = 'this tool'
     try:
         name = json.load(sys.stdin)['tool_name']
@@ -1015,9 +1023,16 @@ def cmd_helper_mcp(agent, decision):
         f = files.get(server)
         if not f or json.loads(f.read_text()).get('kind') != 'mcp':
             return
-        if granted(read_auth(), agent, f.stem)[0]:   # on the tombstone: the core's tables, or the check fails and the tool gets `decision`
+        auth = read_auth()   # on the tombstone: the core's tables, or the check fails and the tool gets `decision`
+        person = acting(auth)
+        if person and not is_owner(auth, person):
+            # a guest's own connectors are started for the guest's session alone (guest-own-connectors I2): a helper shares
+            # that session's servers but is never the guest, so whatever it is granted, it gets none of them
+            why = f"a guest's connector is the guest's own, not {agent}'s"
+        elif granted(auth, agent, f.stem)[0]:
             return
-        why = f'{agent} has no grant for {f.stem} in this run (kith-auth grant {agent} {f.stem} <profile>)'
+        else:
+            why = f'{agent} has no grant for {f.stem} in this run (kith-auth grant {agent} {f.stem} <profile>)'
     except (Exception, SystemExit):
         why = f"can't check whether {agent} may use {name}"
     print(json.dumps({'hookSpecificOutput': {
