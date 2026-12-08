@@ -1,6 +1,6 @@
 //! The stdio MCP server (`kith-permit` with no verb): one JSON-RPC message per line in, one reply per line out. It is the
 //! permission prompt tool of every `claude -p` run kith starts, and offers `approve`, `request_access`, `report_bug` and, to a run
-//! with a host to ask, `request_secret`; to a guest's run, `ask_helper` and `run_door`; to an owner's run with no `KITH_PERSON`, `feed_post`.
+//! with a host to ask, `request_secret`; to a guest's run, `ask_helper` and `run_door`; to an owner's run with no `KITH_PERSON`, `feed_post` and the follow-up tools.
 
 use super::Env;
 use super::access::{request_access, request_secret};
@@ -11,6 +11,7 @@ use super::decide::{decide, deny};
 #[cfg(unix)]
 use super::door::run_door;
 use super::feed::{self, feed_post};
+use super::followup;
 #[cfg(unix)]
 use super::helper::ask_helper;
 use super::host::{ask_credentials, credentials};
@@ -111,7 +112,7 @@ fn call_def() -> Value {
     tool(
         "call_person",
         "Ring the person you work for on their phone, for something that cannot wait for them to look at the Feed (a wake-up, \
-         something urgent). With wait (the default) the answer is `accepted`, `declined`, `missed`, `busy` or `rate-limited`, or \
+         something urgent). With wait (the default) the answer is `accepted`, `declined`, `missed` or `busy`, or \
          `ringing` when no answer came yet; do not ring again on `ringing`. Give one short reason: they see it on the call.",
         json!({"reason": {"type": "string", "description": "short, what the call is for"},
                "wait": {"type": "boolean", "description": "hold for the answer (default true)"}}),
@@ -202,6 +203,10 @@ pub fn handle(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Opti
             {
                 tools.push(feed_def());
             }
+            // an owner's own run (an owner pair, no person) may set its follow-ups; the host judges the token again
+            if followup::offered(env) {
+                tools.extend(followup::defs());
+            }
             // the call pair is only in the entry of an owner's codex run (exec.rs `codex_feed`); the host judges it again
             if has_pair(env) {
                 tools.push(call_def());
@@ -255,6 +260,14 @@ fn call(msg: &Map<String, Value>, env: &Env, kernel: &Path) -> Result<Value, Cra
         Some("request_secret") => args(|m, e, _| request_secret(m, e)),
         Some("feed_post") => args(|m, e, _| feed_post(m, e)),
         Some("call_person") => args(call_person),
+        Some(n) if followup::TOOLS.contains(&n) && !followup::offered(env) => {
+            Ok(text("Follow-ups are not available to this run."))
+        }
+        Some("follow_up") if followup::offered(env) => args(|m, e, _| followup::follow_up(m, e)),
+        Some("follow_ups") if followup::offered(env) => args(|m, e, _| followup::follow_ups(m, e)),
+        Some("follow_up_cancel") if followup::offered(env) => {
+            args(|m, e, _| followup::follow_up_cancel(m, e))
+        }
         Some("ask_helper") => args(ask_helper),
         Some("run_door") => args(run_door),
         Some("report_bug") => args(report_bug),

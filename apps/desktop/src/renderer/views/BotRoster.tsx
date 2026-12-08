@@ -13,6 +13,7 @@ import type { useComputerRoster } from '../store/computer-roster'
 import { StoreContext, useApp } from '../store/context'
 import { BotRow } from './BotRow'
 import { ComputerRosterSection } from './ComputerRosterSection'
+import { MachineNotice } from './settings/MachineNow'
 import { GuestPromptList } from './GuestPromptList'
 import { CliNoticeCard } from './CliNoticeCard'
 import { KernelNotice } from './KernelNotice'
@@ -171,6 +172,7 @@ export function BotRoster({ roster, compact, onContext }: {
         {store.mismatch ? <StoreContext.Provider value={store}><UpdateNeededCard /></StoreContext.Provider> : null}
         {store === app.local ? <CliNoticeCard /> : null}
         {store.isOwner ? <KernelNotice store={store} /> : null}
+        {store.isOwner ? <MachineNotice store={store} /> : null}
       </>
     ) : null
     const rows = ordered(computer.id, items).map((item) => row(item, items))

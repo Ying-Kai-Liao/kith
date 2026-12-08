@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import type { CloudStatus, PairingInfo } from '@shared/models'
-import { Button, IconButton, Spinner } from '../components/Controls'
+import { Button, IconButton } from '../components/Controls'
 import { Icon } from '../components/Icon'
 import { HStack } from '../components/Stack'
 import './pairing-window.css'
@@ -97,8 +97,11 @@ export function PairingCode({ load, cloud: liveCloud, reloadOnReview = false }: 
     )
   }
   return (
-    <div className="pairing pairing-loading">
-      <Spinner size={20} />
+    <div className="pairing" aria-busy="true">
+      <div className="pairing-qr">
+        <div className="pairing-qr-empty" />
+      </div>
+      <div className="pairing-heading">Scan with your iPhone</div>
     </div>
   )
 }

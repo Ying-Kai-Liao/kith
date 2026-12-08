@@ -1,6 +1,7 @@
 import type { Contact, ContactAddVia } from '../../shared/cloud-contract.gen'
 import { account } from './account'
 import type { AddPeopleDeps } from './add-people'
+import { cacheMyCode, cachedMyCode } from './my-code-cache'
 import type { BotStore } from './bot-store'
 import { call } from './cloud'
 import type { ShareDeps } from './share-agents'
@@ -35,4 +36,18 @@ export function appAddPeopleDeps(): AddPeopleDeps {
     myUserId: () => account.user?.userId ?? null,
     signedIn: () => account.isSignedIn,
   }
+}
+
+/** Once the account is signed in, fetches its code into the cache so the first open of Add people has it. */
+export function prefetchMyCodeOnSignIn() {
+  let last: string | null = null
+  const run = () => {
+    const id = account.user?.userId ?? null
+    if (id === last) return
+    last = id
+    if (!id || cachedMyCode(id)) return
+    peopleCloud.myCode().then((code) => cacheMyCode(id, code), () => {})
+  }
+  account.subscribe(run)
+  run()
 }

@@ -120,6 +120,7 @@ jobs:
       secrets_key: ${{ steps.keys.outputs.secrets_key }}
       procstart: ${{ steps.f.outputs.procstart }}
       ios: ${{ steps.h.outputs.ios }}
+      ios_kit: ${{ steps.h.outputs.ios_kit }}
       desktop: ${{ steps.h.outputs.desktop }}
       relay: ${{ steps.h.outputs.relay }}
       e2e: ${{ steps.h.outputs.e2e }}
@@ -202,6 +203,8 @@ jobs:
               - 'scripts/notices/**'
               - 'apps/ios/Kit/Sources/KithKit/Resources/ThirdPartyNotices/**'
               - 'apps/ios/Kit/Sources/KithUI/Resources/Mermaid/**'
+              - 'apps/ios/Kit/Sources/KithUI/Resources/PageHost/**'
+              - 'apps/shared/page-host/**'
               - '.github/workflows/ci.yml'
             # The TLA+ model of one writer per thread and the code it covers (the list in the thread-writers skill).
             threads:
@@ -467,6 +470,11 @@ jobs:
             ios:
               # The Kit tests read serve/contract and serve/docs/reference/fixtures (HostContractTests, RelayVectorsTests, ...).
               - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,serve/docs/reference/fixtures/**,.github/workflows/ci.yml}'
+              - '!**/README.md'
+            ios_kit:
+              # The pull request leg of the ios job (Kit tests only): the iOS code and what the Kit tests read, without
+              # ci.yml, so a workflow-only change takes no Mac.
+              - '{apps/ios/**,apps/shared/**,apps/Kith.xcodeproj/**,apps/project.yml,serve/contract/**,serve/docs/reference/fixtures/**}'
               - '!**/README.md'
             desktop:
               # Feeds desktop (the Mac build, which compiles kith, kith-serve, kith-tts, kith-stub and kith-holder from serve/host) and
@@ -984,7 +992,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.guest_accounts_full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40  # design-ren2 and the two ownonly rows take 9-12 minutes each, side by side
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -1589,17 +1597,18 @@ jobs:
             serve/cloud/package-lock.json
             serve/relay/package-lock.json
             apps/ios/Kit/Mermaid/package-lock.json
+            apps/shared/page-host/package-lock.json
       # A PR's own ref cannot be read by any other run, and each save is ~320 MB of the 10 GB repo cache, so a PR only restores.
       - uses: actions/cache/restore@v4
         if: github.ref != 'refs/heads/main'
         with:
           path: ~/.npm
-          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json', 'serve/relay/package-lock.json', 'apps/ios/Kit/Mermaid/package-lock.json') }}
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('apps/desktop/package-lock.json', 'serve/cloud/package-lock.json', 'serve/relay/package-lock.json', 'apps/ios/Kit/Mermaid/package-lock.json', 'apps/shared/page-host/package-lock.json') }}
           restore-keys: node-cache-${{ runner.os }}-x64-npm-
       # The npm licenses are read from node_modules; scripts stay off, nothing is built.
       - name: Install npm dependencies
         run: |
-          for d in apps/desktop serve/cloud serve/relay apps/ios/Kit/Mermaid; do
+          for d in apps/desktop serve/cloud serve/relay apps/ios/Kit/Mermaid apps/shared/page-host; do
             npm ci --prefix "$d" --ignore-scripts --no-audit --no-fund
           done
       - name: Notices generator tests
@@ -1608,6 +1617,22 @@ jobs:
         run: node scripts/notices/generate.mjs --check
       - name: The iOS app's mermaid.js is the pinned package's
         run: cmp apps/ios/Kit/Mermaid/node_modules/mermaid/dist/mermaid.min.js apps/ios/Kit/Sources/KithUI/Resources/Mermaid/mermaid.min.js
+      - name: The page host's vendored files are the pinned packages' (and one mermaid everywhere)
+        run: |
+          d=apps/shared/page-host
+          cmp $d/node_modules/mermaid/dist/mermaid.min.js $d/vendor/mermaid.min.js
+          cmp $d/node_modules/marked/lib/marked.umd.js $d/vendor/marked.min.js
+          cmp $d/node_modules/@highlightjs/cdn-assets/highlight.min.js $d/vendor/highlight.min.js
+          cmp $d/vendor/mermaid.min.js apps/ios/Kit/Sources/KithUI/Resources/Mermaid/mermaid.min.js
+      - name: The iOS page host's copies are the shared files (SwiftPM cannot reach outside its package)
+        run: |
+          d=apps/shared/page-host
+          t=apps/ios/Kit/Sources/KithUI/Resources/PageHost
+          cmp $d/page-host.css $t/page-host.css
+          cmp $d/page-host.js $t/page-host.js
+          cmp $d/vendor/marked.min.js $t/marked.min.js
+          cmp $d/vendor/highlight.min.js $t/highlight.min.js
+          for f in $d/fixtures/*; do cmp "$f" "$t/Fixtures/$(basename "$f")"; done
 
   relay:
     needs: changes
@@ -1637,11 +1662,25 @@ jobs:
       - name: Test
         run: npm test
 
+  # Three parts, three runners at once, so the job takes as long as the slowest part (the Release archive, ~9 minutes)
+  # instead of their sum (~25). The compilation cache cannot shorten a serial run on a batch: it hits the SDK's clang
+  # modules and the third-party packages, but every first-party module (KithKit, KithUI, the app, the extensions)
+  # misses whenever the batch touched iOS sources, and the three builds use different flags (Debug with testability,
+  # DevDebug, Release -O whole-module), so one build's results do not serve the next. The `ci` gate needs `ios`, which
+  # waits for every part.
   ios:
     needs: changes
-    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.heavy == 'true'
+    # Heavy runs do all of it. A light pull request that changes iOS code runs only the Kit tests (macOS runners are
+    # scarce), so a Kit failure shows on the PR and not first in the batch. The build and archive stay heavy-only.
+    if: (needs.changes.outputs.ios == 'true' && needs.changes.outputs.heavy == 'true') || (github.event_name == 'pull_request' && needs.changes.outputs.ios_kit == 'true')
     runs-on: macos-26
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # A light pull request that changes iOS code starts only the kit leg, so no dev or release runner sits idle.
+        part: ${{ fromJSON(needs.changes.outputs.heavy == 'true' && '["kit","dev","release"]' || '["kit"]') }}
+    name: ios (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v4
       # Restored on every run, saved only on main (a PR ref's cache is unreadable by other refs, and each save is a new
@@ -1653,7 +1692,8 @@ jobs:
           path: build/dd/SourcePackages
           key: ${{ runner.os }}-ios-packages-${{ hashFiles('apps/ios/Kit/Package.swift', 'apps/Kith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       # Xcode 26 compilation caching: a module whose sources, flags and compiler are unchanged is not compiled again,
-      # across the three builds and across runs. Keyed by the Xcode build, so a new runner image starts clean.
+      # across runs. Keyed by the part (each part has its own flags, so its own entries, and the three saves together
+      # are the size of the one save before) and by the Xcode build, so a new runner image starts clean.
       - name: Xcode version
         id: xcode
         run: echo "build=$(xcodebuild -version | tr -d '\n ')" >> "$GITHUB_OUTPUT"
@@ -1661,10 +1701,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/xcode-cc
-          key: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
+          key: ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-${{ github.sha }}
+          # The second prefix is the single cache every part shared before the split; it seeds each part until main saves its own.
+          restore-keys: |
+            ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-
+            ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
       # The Kit package's unit tests (KithKitTests, KithUITests) need a simulator, so xcodebuild, not swift test.
       - name: Test the Kit package on the simulator
+        if: matrix.part == 'kit'
         working-directory: apps/ios/Kit
         # xcodebuild hands TEST_RUNNER_* to the test process without the prefix: MermaidRendererTests reads it to skip
         # the pixel check, because this headless simulator returns blank web view snapshots.
@@ -1703,7 +1747,7 @@ jobs:
       # A test host that dies leaves only "Restarting after unexpected exit" in the log; the result bundle and the
       # crash reports hold the stack.
       - name: Upload the Kit test results and crash reports
-        if: always()
+        if: always() && matrix.part == 'kit'
         uses: actions/upload-artifact@v4
         with:
           name: ios-kit-test-results
@@ -1713,7 +1757,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # The project is committed (xcodegen output), so there is nothing to generate.
+      # arm64 only: the runners and every simulator in use are Apple silicon, and the default for this generic
+      # destination also compiled an x86_64 slice, which doubled the Swift compile.
       - name: Build iOS Dev for the simulator
+        if: matrix.part == 'dev'
         run: >-
           xcodebuild build
           -project apps/Kith.xcodeproj
@@ -1721,12 +1768,15 @@ jobs:
           -configuration DevDebug
           -derivedDataPath build/dd
           -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64
+          ONLY_ACTIVE_ARCH=NO
           CODE_SIGNING_ALLOWED=NO
           COMPILATION_CACHE_ENABLE_CACHING=YES
           COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
       # DEBUG-only code compiles in DevDebug, so only a Release build catches it (TestFlight failed after #1300).
       # Same scheme and configuration as the TestFlight archive (project.yml: iOS, archive config Release).
       - name: Archive iOS Release for a device (unsigned), as TestFlight does
+        if: matrix.part == 'release'
         run: >-
           xcodebuild archive
           -project apps/Kith.xcodeproj
@@ -1739,9 +1789,10 @@ jobs:
           COMPILATION_CACHE_ENABLE_CACHING=YES
           COMPILATION_CACHE_CAS_PATH=${{ github.workspace }}/build/xcode-cc
       - name: Cache size
+        if: needs.changes.outputs.heavy == 'true'
         run: du -sh build/xcode-cc build/dd/SourcePackages || true
       - uses: actions/cache/save@v4
-        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: always() && steps.spm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && matrix.part == 'kit'
         with:
           path: build/dd/SourcePackages
           key: ${{ steps.spm.outputs.cache-primary-key }}

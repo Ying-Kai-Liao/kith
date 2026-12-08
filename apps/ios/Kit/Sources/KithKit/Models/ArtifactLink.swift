@@ -31,10 +31,20 @@ public enum ArtifactLinks {
         return lower.hasSuffix(".html") || lower.hasSuffix(".htm")
     }
 
-    /// The file name without .html/.htm, for the card's title.
+    /// A markdown note an agent shared: the page host reads it like a page.
+    public static func isMarkdownFile(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".md") || lower.hasSuffix(".markdown")
+    }
+
+    /// A file the page reader opens: html or markdown.
+    public static func isPageFile(_ name: String) -> Bool { isHTMLFile(name) || isMarkdownFile(name) }
+
+    /// The file name without its page extension (.html, .htm, .md, .markdown), for the card's title.
     public static func pageTitle(fileName: String) -> String {
-        guard isHTMLFile(fileName) else { return fileName }
-        let stem = String(fileName.dropLast(fileName.lowercased().hasSuffix(".htm") ? 4 : 5))
+        let lower = fileName.lowercased()
+        guard let ext = [".html", ".htm", ".markdown", ".md"].first(where: lower.hasSuffix) else { return fileName }
+        let stem = String(fileName.dropLast(ext.count))
         return stem.isEmpty ? fileName : stem
     }
 

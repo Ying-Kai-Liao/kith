@@ -278,6 +278,7 @@ const bridge: KithBridge = {
   shares: { takePending: async () => null },
   updates: { state: async () => updates, onChange: none, check() {}, install() {}, setAutoCheck() {}, setAutoDownload() {} },
   files: { begin: unavailable, write: async () => {}, finish: async () => {}, cancel: async () => {} },
+  pages: { open: unavailable },
   app: {
     // Nothing leaves the page: an error report could carry what an agent wrote.
     reportError() {},
@@ -286,6 +287,8 @@ const bridge: KithBridge = {
       if (isSafeExternalURL(url)) window.open(url, '_blank', 'noopener,noreferrer')
     },
     openMemoryFile: () => {},
+    // The web client draws no diagrams.
+    stopDiagramFrame: async () => {},
     copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
     pickFiles,
     pickFolder: async () => null,

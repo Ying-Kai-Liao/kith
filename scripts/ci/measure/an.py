@@ -1,6 +1,6 @@
 import json, statistics as st
 from datetime import datetime
-d=json.load(open("runs.json"))
+d=json.load(open(__import__("sys").argv[1] if len(__import__("sys").argv)>1 else "runs.json"))
 T=lambda s: datetime.fromisoformat(s.replace("Z","+00:00")) if s else None
 def pct(xs,p):
     xs=sorted(xs); 

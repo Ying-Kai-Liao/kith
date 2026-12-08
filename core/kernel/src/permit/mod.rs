@@ -35,8 +35,12 @@ mod hooks;
 pub use hooks::{NO_VERDICT, ONCE_KEEP_S, SHORT_ONCE_S, host_once_key};
 mod call;
 mod feed;
+mod followup;
+pub use followup::TOOLS as FOLLOW_UP_TOOLS;
 #[cfg(all(test, unix))]
 mod feed_tests;
+#[cfg(all(test, unix))]
+mod followup_tests;
 mod host;
 // `kith page fill` sends a run's fill on the owner's run socket, as `feed post` sends a card.
 pub use host::call_host_ask;
@@ -154,6 +158,9 @@ pub fn run(env: &Env, kernel: &Path, args: &[String], stdin: &mut dyn Read) -> O
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["issue", agent, session, pid] => issue::issue(env, kernel, agent, session, pid),
+        ["issue", agent, session, pid, "--interactive"] => {
+            issue::issue_with(env, kernel, agent, session, pid, true)
+        }
         [hook @ ("denied" | "once"), "--dir", dir] => {
             let mut raw = Vec::new();
             let _ = stdin.read_to_end(&mut raw);
@@ -202,7 +209,11 @@ pub fn is_verb(args: &[String]) -> bool {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     matches!(
         a.as_slice(),
-        ["issue", _, _, _] | ["denied" | "once", "--dir", _] | ["apply", _] | ["feed-post", ..]
+        ["issue", _, _, _]
+            | ["issue", _, _, _, "--interactive"]
+            | ["denied" | "once", "--dir", _]
+            | ["apply", _]
+            | ["feed-post", ..]
     )
 }
 
