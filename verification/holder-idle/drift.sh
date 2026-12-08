@@ -5,7 +5,7 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated WinKeeper.tla / the cfgs if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/holder-idle/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (the fix: should_idle_out, sweep before record).
@@ -26,7 +26,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
   echo "no covered file differs from $SYNC: the model still describes them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'When you change covered code'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   echo
   echo "commits touching them since:"

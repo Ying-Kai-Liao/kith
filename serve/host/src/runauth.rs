@@ -1786,6 +1786,8 @@ mod tests {
         }
     }
 
+    // `followUp`, `followUps`, `followUpCancel` (runauth/followups.rs) have no room exception: a guest, a room person and a
+    // room-named owner token are refused, and agent, chat and `ownerRequested` in a request are never read.
     #[test]
     fn follow_up_methods_are_for_an_owner_token_alone_and_take_nothing_of_who_from_the_request() {
         let t = open_table();

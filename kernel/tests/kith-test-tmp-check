@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# kith-test-tmp-check — a test script that makes a throwaway folder with mktemp must stop when mktemp fails. Most
+# checks do `T=$(mktemp -d ...); T=$(cd "$T" && pwd -P); trap 'rm -rf "$T"' EXIT`: if mktemp fails (TMPDIR missing,
+# disk full), T becomes the current folder and the trap deletes it, which is the checkout the check ran from. So every
+# `NAME=$(mktemp ...)` line under kernel/tests/ ends its command with `|| exit 1` (or another `|| ...exit`).
+#
+#   kernel/tests/kith-test-tmp-check              under a second; names each unguarded line
+#   kernel/tests/kith-test-tmp-check --selftest   an unguarded line in a copy must fail, by name
+set -uo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+
+if [ "${1:-}" = "--selftest" ]; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-test-tmp.XXXXXX") || exit 1
+  trap 'rm -rf "$T"' EXIT
+  mkdir "$T/tests"; cp "$0" "$T/tests/kith-test-tmp-check"
+  printf '#!/usr/bin/env bash\nT=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX"); T=$(cd "$T" && pwd -P)\ntrap '"'"'rm -rf "$T"'"'"' EXIT\n' > "$T/tests/kith-bad-check"
+  printf '#!/usr/bin/env bash\nT=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)\n' > "$T/tests/kith-good-check"
+  out=$("$T/tests/kith-test-tmp-check" 2>&1); code=$?
+  if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'kith-bad-check:2' && ! printf '%s\n' "$out" | grep -q 'kith-good-check'; then
+    echo "ok   an unguarded mktemp fails by file and line; a guarded one passes"; exit 0
+  fi
+  echo "FAIL the selftest was not caught as expected (exit $code): $out"; exit 1
+fi
+
+python3 -I - "$DIR" <<'PY'
+import os, re, sys
+d = sys.argv[1]
+line_re = re.compile(r'^\s*(?:local\s+|export\s+)?[A-Za-z_][A-Za-z0-9_]*=\$\(mktemp\b[^)]*\)(.*)$')
+bad = []
+for f in sorted(os.listdir(d)):
+    p = os.path.join(d, f)
+    if not os.path.isfile(p): continue
+    try: lines = open(p, encoding='utf-8').read().splitlines()
+    except (UnicodeDecodeError, OSError): continue
+    if not lines or not lines[0].startswith('#!') or 'sh' not in lines[0]: continue
+    for i, l in enumerate(lines, 1):
+        m = line_re.match(l)
+        if m and not re.match(r'\s*\|\|[^;]*\bexit\b', m.group(1)):
+            bad.append(f'{f}:{i}: {l.strip()[:100]}')
+for b in bad: print('FAIL ' + b + '  (add `|| exit 1`: a failed mktemp would make the trap delete the current folder)')
+if not bad: print('ok   every mktemp in kernel/tests stops the script when it fails')
+sys.exit(1 if bad else 0)
+PY

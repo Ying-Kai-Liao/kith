@@ -5,11 +5,11 @@
 #
 # Prints the covered files that differ and a diff stat. No output of changed files = nothing to re-read.
 # After you have read the changes, updated Fire.tla / base.consts if needed, and run.sh is as expected,
-# set SYNC below to the commit you checked (and in .claude/skills/schedule-fire/SKILL.md).
+# set SYNC below to the commit you checked.
 set -euo pipefail
 
 # The commit at which the models were confirmed to describe the files below: origin/rust-rebuild after M4-5 packages A1
-# (#1033), B (#1042), E (#1043) and C (#1044), with the code tables in the skill and the model headers checked. The commit
+# (#1033), B (#1042), E (#1043) and C (#1044), with the model headers checked. The commit
 # is #1052's last code commit (the architect-review fixes); its later commits only moved this line and merged rust-rebuild.
 SYNC=fa89dc2f512d4867203fbed82903ddeeec8b7492
 
@@ -43,7 +43,7 @@ git cat-file -e "$SYNC^{commit}" 2>/dev/null || { echo "drift.sh: $SYNC is not i
 if git diff --quiet "$SYNC" -- "${paths[@]}"; then
   echo "no covered file differs from $SYNC: the model still describes them"
 else
-  echo "covered files that differ from $SYNC (read each change; see the skill, 'When you change covered code'):"
+  echo "covered files that differ from $SYNC (read each change; CLAUDE.md, TLA+ models):"
   git diff --stat "$SYNC" -- "${paths[@]}"
   echo
   echo "commits touching them since:"

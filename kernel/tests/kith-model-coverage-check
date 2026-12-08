@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# kith-model-coverage-check — each TLA+ model's covered code (the FILES list of verification/<model>/drift.sh) is the one
+# list of what the model covers. Every entry must exist, and every entry must be matched by the model's path filter in
+# .github/workflows/ci.yml, so a change to covered code always re-runs the model and reports drift. A skill or doc that
+# repeats the list is not checked here: it should point at drift.sh instead.
+#
+#   kernel/tests/kith-model-coverage-check              under a second; exits 1 naming each gap
+#   kernel/tests/kith-model-coverage-check --selftest   a covered file dropped from a copy of ci.yml, and a FILES entry
+#                                                       that does not exist, must each fail
+#   kernel/tests/kith-model-coverage-check --ci FILE    check FILE instead of the repo's ci.yml
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+CI="$ROOT/.github/workflows/ci.yml"
+
+if [ "${1:-}" = "--selftest" ]; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/kith-model-coverage.XXXXXX") || exit 1
+  trap 'rm -rf "$T"' EXIT
+  fails=0
+  grep -v "'core/holder/src/holder.rs'" "$CI" > "$T/ci.yml"
+  out=$("$0" --ci "$T/ci.yml" 2>&1); code=$?
+  if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'core/holder/src/holder.rs'; then
+    echo "ok   a covered file missing from its model's ci.yml filter fails, by name"
+  else echo "FAIL a covered file dropped from ci.yml was not caught (exit $code): $out"; fails=1; fi
+  cp -R "$ROOT/verification" "$T/verification"
+  python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read()
+open(p, "w").write(s.replace("FILES=(\n", "FILES=(\n  core/holder/src/no_such_file.rs   # selftest\n", 1))' "$T/verification/holder-idle/drift.sh"
+  out=$(VERIFICATION_DIR="$T/verification" "$0" 2>&1); code=$?
+  if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'no_such_file.rs'; then
+    echo "ok   a FILES entry that does not exist fails, by name"
+  else echo "FAIL a missing FILES entry was not caught (exit $code): $out"; fails=1; fi
+  exit "$fails"
+fi
+[ "${1:-}" = "--ci" ] && CI=$2
+
+python3 -I - "$ROOT" "$CI" "${VERIFICATION_DIR:-$ROOT/verification}" <<'EOF'
+import fnmatch, glob, os, re, subprocess, sys
+root, ci, vdir = sys.argv[1:4]
+# verification/<dir> -> the dorny/paths-filter name in the `changes` job
+FILTER = {'guest-accounts': 'guest_accounts', 'holder-idle': 'holder_idle', 'lease': 'lease', 'registry': 'registry', 'revoke': 'revoke',
+          'schedule-fire': 'schedule_fire', 'secrets': 'secrets', 'threads': 'threads', 'writer-lock': 'writer_lock'}
+text = open(ci).read()
+filters, cur = {}, None
+for line in text.splitlines():
+    m = re.match(r"^ {12}([a-z_]+):\s*$", line)
+    if m:
+        cur = m.group(1); filters[cur] = []; continue
+    m = re.match(r"^ {14}- '([^']+)'", line)
+    if m and cur:
+        filters[cur].append(m.group(1))
+    elif cur and line.strip() and not line.startswith(' ' * 14):
+        cur = None
+tracked = set(subprocess.run(['git', '-C', root, 'ls-files'], capture_output=True, text=True).stdout.split('\n'))
+def exists(p):
+    return os.path.exists(os.path.join(root, p)) or p in tracked
+def matched(p, globs):
+    for g in globs:
+        if fnmatch.fnmatchcase(p, g) or (g.endswith('/**') and p.startswith(g[:-2])) or p == g.rstrip('/'):
+            return True
+    return False
+fails = 0
+drifts = sorted(glob.glob(os.path.join(vdir, '*', 'drift.sh')))
+for d in drifts:
+    model = os.path.basename(os.path.dirname(d))
+    src = open(d).read()
+    m = re.search(r'^FILES=\((.*?)^\)', src, re.S | re.M)
+    if not m:
+        print(f'FAIL {model}: drift.sh has no FILES=( ... ) list'); fails += 1; continue
+    files = [l.split('#', 1)[0].strip() for l in m.group(1).splitlines()]
+    files = [f for f in files if f]
+    name = FILTER.get(model)
+    if name is None:
+        print(f'FAIL {model}: no ci.yml filter known for this model (add it to FILTER in this check)'); fails += 1; continue
+    if name not in filters:
+        print(f'FAIL {model}: ci.yml has no `{name}` path filter'); fails += 1; continue
+    bad_missing, bad_filter = [], []
+    for f in files:
+        # A glob entry stands for the files it matches; a folder for any file under it.
+        hits = [os.path.relpath(h, root) for h in glob.glob(os.path.join(root, f))] if any(c in f for c in '*?[') else [f]
+        if not hits or not all(exists(h) for h in hits):
+            bad_missing.append(f); continue
+        for h in hits:
+            probe = h.rstrip('/') + '/x.rs' if os.path.isdir(os.path.join(root, h)) else h
+            if not matched(probe, filters[name]):
+                bad_filter.append(h)
+    for f in bad_missing:
+        print(f'FAIL {model}: drift.sh covers {f}, which does not exist (drop it or fix the path)'); fails += 1
+    for f in bad_filter:
+        print(f'FAIL {model}: drift.sh covers {f}, but the ci.yml `{name}` filter does not match it'); fails += 1
+    if not bad_missing and not bad_filter:
+        print(f'ok   {model}: {len(files)} covered files exist and re-run the model in CI')
+sys.exit(1 if fails else 0)
+EOF

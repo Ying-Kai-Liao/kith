@@ -1,6 +1,6 @@
 # Kith cloud
 
-Cloudflare Worker for accounts and the off-LAN relay (spec: [docs/reference/remote-relay.md](../docs/reference/remote-relay.md)).
+Cloudflare Worker for accounts and the off-LAN relay.
 
 - **`/v1` API** (`src/api.ts`, route groups in `src/routes/`): Clerk-authenticated account routes (devices, claims, computers, access
   requests, grants), `Kith-Sig`-authenticated host routes (`/v1/host/*`), the Clerk webhook, and a
@@ -90,7 +90,7 @@ Cloudflare login; the rest are one-line commands. Nothing secret goes in the rep
 6. `npx wrangler secret put CLERK_SECRET_KEY --env kith` (paste the `sk_...` key when asked) **[Kai]**
 7. **[Kai]** Clerk > Webhooks > Add endpoint: `https://kith-cloud.<your-account>.workers.dev/v1/webhooks/clerk`, events `user.deleted` and `user.updated`. Copy the **Signing secret** (`whsec_...`), then `npx wrangler secret put CLERK_WEBHOOK_SECRET --env kith`. (Deploy once first, step 9, to learn the URL; set the webhook and this secret after.)
 8. `npx wrangler d1 migrations apply kith --env kith --remote`
-9. `npx wrangler deploy --env kith`, then `curl https://kith-cloud.<your-account>.workers.dev/v1/health`
+9. `npm run deploy:main` (builds the web pages first; a bare `wrangler deploy` 404s every invite link), then `curl https://kith-cloud.<your-account>.workers.dev/v1/health`
 10. App builds: set `KITH_CLERK_PUBLISHABLE_KEY=pk_...` and `KITH_CLOUD_URL=https://kith-cloud.<your-account>.workers.dev` in the environment when you build the desktop and iOS apps (the apps pick them up at build time; see `apps/README.md`).
 11. On each Mac, keep a kith-auth owner person (`kith-auth person <you> owner`). When the Mac is claimed, the host binds `kith <clerk user id>` to that person; leaving the account removes it. The Settings "Link Telegram" button asks the host for `linkCode`.
 
@@ -108,7 +108,7 @@ and never reaches the cloud). A landing page comes later.
   lists in Cloudflare DNS as **DNS only** (grey cloud, not proxied), or Clerk cannot verify or issue certificates.
 - Main app builds use `KITH_CLOUD_URL=https://api.kithbot.app` with the `pk_live_...` publishable key from the Clerk dashboard (never committed). A Main host
   also defaults to `https://api.kithbot.app` when no URL is set.
-- Deploy: `npx wrangler deploy --env kith`.
+- Deploy: `npm run deploy:main` (never a bare `wrangler deploy --env kith`: it skips `build:web` and `/join` 404s).
 
 ### Kith accounts on kith-dev
 
@@ -225,5 +225,4 @@ mailbox message (an offline Mac fails fast), and can never use a pairing offer. 
 signed host belonging to an active account. The host first checks the calling
 device's screen permission. The Worker requires `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`
 (server-only secrets) and `TURN_LIMITER` (12 issuances per account per minute).
-The credentials are never cached in HTTP caches or stored in D1. See
-[Remote screen setup and verification](../docs/features/remote-screen.md).
+The credentials are never cached in HTTP caches or stored in D1.
