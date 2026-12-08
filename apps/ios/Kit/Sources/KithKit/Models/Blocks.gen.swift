@@ -5,7 +5,7 @@ import Foundation
 
 /// The blocks contract these types were made from.
 public enum Blocks {
-    public static let sha256 = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e"
+    public static let sha256 = "4631752aacb99b559324c971ff07b4dd406de93aa8f4b6ec0f01e94256a88102"
 }
 
 extension Blocks {
@@ -703,6 +703,8 @@ extension Blocks {
         public static let fieldOptionsMax = 12
         public static let progressBlockTotalMin = 1
         public static let progressBlockTotalMax = 1000000
+        public static let choiceBlockUntilMin = 0
+        public static let choiceBlockUntilMax = 9007199254740991
         public static let progressBlockLabelMinChars = 1
         public static let progressBlockLabelMaxChars = 60
         public static let progressBlockUnitMaxChars = 16

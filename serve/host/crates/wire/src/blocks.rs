@@ -2,7 +2,7 @@
 //! contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 
 /// The sha256 of the contract this schema was made from.
-pub const CONTRACT_SHA256: &str = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e";
+pub const CONTRACT_SHA256: &str = "4631752aacb99b559324c971ff07b4dd406de93aa8f4b6ec0f01e94256a88102";
 
 /// The contract as data, for `crate::check` (the producer's strict check and the consumer's).
 pub static SCHEMA: crate::check::Schema = crate::check::Schema {

@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e'
+export const CONTRACT_SHA256 = '4631752aacb99b559324c971ff07b4dd406de93aa8f4b6ec0f01e94256a88102'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -442,6 +442,10 @@ export const LIMITS = {
   "ProgressBlock.total": {
     "min": 1,
     "max": 1000000
+  },
+  "ChoiceBlock.until": {
+    "min": 0,
+    "max": 9007199254740991
   },
   "ProgressBlock.label": {
     "minChars": 1,

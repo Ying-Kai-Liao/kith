@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e";
+pub const CONTRACT_SHA256: &str = "4631752aacb99b559324c971ff07b4dd406de93aa8f4b6ec0f01e94256a88102";
 
 /// Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -857,6 +857,10 @@ pub const FIELD_OPTIONS_MAX: usize = 12;
 pub const PROGRESS_BLOCK_TOTAL_MIN: usize = 1;
 /// `ProgressBlock.total` max.
 pub const PROGRESS_BLOCK_TOTAL_MAX: usize = 1_000_000;
+/// `ChoiceBlock.until` min.
+pub const CHOICE_BLOCK_UNTIL_MIN: usize = 0;
+/// `ChoiceBlock.until` max.
+pub const CHOICE_BLOCK_UNTIL_MAX: usize = 9_007_199_254_740_991;
 /// `ProgressBlock.label` minChars.
 pub const PROGRESS_BLOCK_LABEL_MIN_CHARS: usize = 1;
 /// `ProgressBlock.label` maxChars.

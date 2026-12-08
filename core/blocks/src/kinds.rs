@@ -729,7 +729,18 @@ fn choice(cx: &mut Cx, m: &M) -> M {
     put_all(&mut o, "options", options(cx, "", m, &l).0);
     put(&mut o, "multi", cx.boolean("", m, "multi"));
     // Whether `until` is past is the caller's: it has the clock.
-    put(&mut o, "until", cx.int("", m, "until", false, 0, i64::MAX));
+    put(
+        &mut o,
+        "until",
+        cx.int(
+            "",
+            m,
+            "until",
+            false,
+            n(CHOICE_BLOCK_UNTIL_MIN),
+            n(CHOICE_BLOCK_UNTIL_MAX),
+        ),
+    );
     o
 }
 
