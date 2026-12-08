@@ -1692,7 +1692,10 @@ jobs:
         with:
           path: build/xcode-cc
           key: ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-
+          # The second prefix is the single cache every part shared before the split; it seeds each part until main saves its own.
+          restore-keys: |
+            ${{ runner.os }}-ios-cc-${{ matrix.part }}-${{ steps.xcode.outputs.build }}-
+            ${{ runner.os }}-ios-cc-${{ steps.xcode.outputs.build }}-
       # The Kit package's unit tests (KithKitTests, KithUITests) need a simulator, so xcodebuild, not swift test.
       - name: Test the Kit package on the simulator
         if: matrix.part == 'kit'
