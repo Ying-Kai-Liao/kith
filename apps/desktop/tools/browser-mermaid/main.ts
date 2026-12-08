@@ -1,8 +1,9 @@
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
+import frameURL from '../../src/renderer/views/thread/mermaid-frame.html?url&no-inline'
 import { MarkdownText } from '../../src/renderer/views/thread/Markdown.tsx'
-import { cachedDiagram, drawDiagram, type Diagram } from '../../src/renderer/views/thread/mermaid.ts'
+import { cachedDiagram, drawDiagram, limits, type Diagram } from '../../src/renderer/views/thread/mermaid.ts'
 
 // The chat's mermaid fences in a real Chromium with the bundled mermaid (`npm run test:browser -- browser-mermaid`):
 // a fence draws as an image, a bad or still-open fence stays code, and strict mode keeps a diagram's links and
@@ -23,6 +24,12 @@ const clicks = [
 ].join('\n')
 // mermaid fetches an image node's picture while it lays the diagram out.
 const imageNode = 'flowchart TD\n  A@{ img: "https://example.com/node.png", label: "x", w: 60, h: 60 }'
+
+// Coloured terminal output pasted into a label: mermaid draws it, but the SVG isn't XML.
+const ansi = 'graph LR\n  A["\x1b[31mred\x1b[0m"] --> B'
+const control = 'graph LR\n  A["a\x01b"] --> B'
+// Within the source limit, and far longer than any time limit to lay out.
+const mindmap = ['mindmap', '  root', ...Array.from({ length: 2400 }, (_, i) => `    n${i}`)].join('\n').slice(0, 20_000)
 
 declare global {
   interface Window {
@@ -122,6 +129,58 @@ const checks: Record<string, () => Promise<void>> = {
     assert(img.width > 0 && img.complete, 'image not shown')
     root.unmount()
     host.remove()
+  },
+  'a label an image cannot hold stays code, not a broken picture': async () => {
+    for (const source of [ansi, control]) assert((await drawDiagram(source, false)) === null, `drew ${JSON.stringify(source)}`)
+  },
+  // It runs the script it is handed, and the web build ships the file: with an origin it must do nothing.
+  'the drawing page does nothing outside its sandbox': async () => {
+    const frame = document.createElement('iframe')
+    let heard = 0
+    const listen = (e: MessageEvent) => {
+      if (e.source === frame.contentWindow) heard++
+    }
+    window.addEventListener('message', listen)
+    frame.src = new URL(frameURL, document.baseURI).href
+    await new Promise((resolve) => {
+      frame.onload = resolve
+      document.body.append(frame)
+    })
+    frame.contentWindow!.postMessage({ load: 'parent.document.title = "ran"' }, '*')
+    await new Promise((r) => setTimeout(r, 300))
+    window.removeEventListener('message', listen)
+    frame.remove()
+    assert(heard === 0 && document.title !== 'ran', `it answered ${heard} times, title ${document.title}`)
+  },
+  // Last: nothing here can end the frame's process (the app's main process does), so it keeps laying out.
+  'a large mindmap never holds the page up, and its frame is stopped': async () => {
+    let stops = 0
+    const before = window.kith
+    window.kith = { platform: 'darwin', app: { stopDiagramFrame: async () => void stops++ } } as unknown as typeof window.kith
+    const draw = limits.draw
+    limits.draw = 3_000
+    let last = performance.now()
+    let worst = 0
+    const beat = () => {
+      const now = performance.now()
+      worst = Math.max(worst, now - last)
+      last = now
+    }
+    const timer = setInterval(beat, 50)
+    try {
+      const started = performance.now()
+      assert((await drawDiagram(mindmap, false)) === null, 'drew it')
+      beat()
+      const took = performance.now() - started
+      assert(worst < 1_000, `the page stood still for ${Math.round(worst)} ms`)
+      assert(took < 6_000, `gave up after ${Math.round(took)} ms`)
+      assert(stops === 1, `stopped ${stops} times`)
+      assert(!document.querySelector('iframe'), 'the frame is still there')
+    } finally {
+      clearInterval(timer)
+      limits.draw = draw
+      window.kith = before
+    }
   },
 }
 

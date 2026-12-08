@@ -163,6 +163,7 @@ const bridge: KithBridge = {
   app: {
     reportError: (report) => ipcRenderer.send('app:reportError', report),
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
+    stopDiagramFrame: () => ipcRenderer.invoke('app:stopDiagramFrame'),
     openMemoryFile: (path) => ipcRenderer.send('app:openMemoryFile', path),
     linkPreview: (url) => ipcRenderer.invoke('app:linkPreview', url),
     copy: (text) => ipcRenderer.send('app:copy', text),

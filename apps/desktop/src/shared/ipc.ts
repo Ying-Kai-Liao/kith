@@ -289,6 +289,8 @@ export interface KithBridge {
     /** Error tracking: an uncaught error in this window (shared/error-report.ts). */
     reportError(report: ErrorReport): void
     openExternal(url: string): void
+    /** Ends the process the chat's drawing frame runs in: a diagram that takes too long (views/thread/mermaid.ts). */
+    stopDiagramFrame(): Promise<void>
     /** A News row's preview picture and icon as data: URLs, fetched and cached by the main process. */
     linkPreview(url: string): Promise<LinkPreview>
     /** A long-form memory note in the user's editor; only paths inside a memory folder open. */

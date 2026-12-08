@@ -37,7 +37,9 @@ try {
     }
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  browser = await chromium.launch()
+  // The app's Chromium gives a sandboxed frame a process of its own (the chat's diagrams need that); Playwright's
+  // headless shell only does when asked.
+  browser = await chromium.launch({ args: ['--site-per-process', '--enable-features=IsolateSandboxedIframes'] })
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -51,8 +53,9 @@ try {
     return route.abort()
   })
   await page.goto(`${origin}/`)
-  await page.waitForFunction(() => window.__vectors?.done, null, { timeout: 30_000 }).catch(() => {})
-  const verdict = await page.evaluate(() => window.__vectors)
+  // A page that never finished may be stuck in a loop, and asking it anything would wait for that.
+  const done = await page.waitForFunction(() => window.__vectors?.done, null, { timeout: 30_000 }).then(() => true, () => false)
+  const verdict = done ? await page.evaluate(() => window.__vectors) : undefined
   console.log(`browser: Chromium ${browser.version()}`)
   if (!verdict) {
     console.error('the page never finished', errors)
