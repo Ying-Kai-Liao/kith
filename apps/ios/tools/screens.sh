@@ -169,6 +169,8 @@ modes=(
   "pairing-success|-kithDemoScreens pairing-success"
   "pairing-error|-kithDemoScreens pairing-error"
   "demo-you-display|-kithDemoScreens you-display"
+  "demo-you-voice|-kithDemoScreens you-voice"
+  "demo-you-voice-live|-kithDemoScreens you-voice-live"
   "demo-you-privacy|-kithDemoScreens you-privacy"
   "demo-you-hidden|-kithDemoScreens you-hidden"
   "demo-you-about|-kithDemoScreens you-about"

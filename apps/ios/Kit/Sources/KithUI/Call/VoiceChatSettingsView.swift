@@ -2,18 +2,21 @@ import AVFoundation
 import KithKit
 import SwiftUI
 
-/// Voice chat settings: which voice carries calls (Apple's on this device, Kith's on the computer, or OpenAI /
+/// Voice and calls: which voice carries calls (Apple's on this device, Kith's on the computer, or OpenAI /
 /// Gemini on the user's own key kept by the computer), the voice and the keys. Opened from a call's gear
-/// (a sheet) and from a computer's page in settings (pushed); the computer is the `BotStore` in the environment,
-/// and a segmented control picks another when the account has two or more.
+/// (a sheet) and from You (pushed); the computer is the `BotStore` in the environment, and the header's menu
+/// picks another when the account has two or more.
 public struct VoiceChatSettingsView: View {
     var pushed = false
+    var back = "You"
     @Environment(BotStore.self) private var store
     @Environment(AccountStore.self) private var accounts
-    @Environment(\.dismiss) private var pop
     @State private var chosen: ComputerID?
 
-    public init(pushed: Bool = false) { self.pushed = pushed }
+    public init(pushed: Bool = false, back: String = "You") {
+        self.pushed = pushed
+        self.back = back
+    }
 
     /// Computers whose keys and voice this person can change: their own, and online to be asked.
     private var choices: [BotStore] {
@@ -25,193 +28,140 @@ public struct VoiceChatSettingsView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            if pushed {
-                ScreenHeader {
-                    BackButton { pop() }
-                } title: {
-                    Text("Voice chat").font(.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                } trailing: {
-                    EmptyView()
-                }
-            } else {
-                ModalHeader("Voice chat")
-            }
-            CardForm {
-                if choices.count > 1 {
-                    SegmentedChoice(selection: Binding(get: { active.computer.id }, set: { chosen = $0 }),
-                                    options: choices.map { (id: $0.computer.id, label: $0.hostName) })
-                }
-                VoiceChatSettingsBody(store: active)
-                    .environment(active)
-                    .id(active.computer.id)
-            }
+        InnerPage("Voice and calls", root: !pushed, back: back) {
+            TileIcon(systemName: "waveform").frame(width: 36, height: 36)
+        } context: {
+            ComputerContextMenu(hostName: active.hostName, computers: choices.map(\.computer)) { chosen = $0 }
+        } content: {
+            VoiceChatSettingsBody(store: active)
+                .environment(active)
+                .id(active.computer.id)
         }
-        .background(Palette.background)
-        .modifier(HidesNavigationBarWhenPushed(pushed: pushed))
     }
 }
 
-private struct HidesNavigationBarWhenPushed: ViewModifier {
-    let pushed: Bool
-
-    func body(content: Content) -> some View {
-        if pushed { content.hidesSystemNavigationBar() } else { content }
-    }
-}
-
-/// One computer's voice settings: engine, voice, keys.
+/// One computer's voice settings: how a call works, the engine and voice, the model, the keys.
 private struct VoiceChatSettingsBody: View {
     @AppStorage(VoiceSettings.engineKey) private var engine = "device"
     @AppStorage(OnDeviceEngine.rateKey) private var rate = Double(AVSpeechUtteranceDefaultSpeechRate)
     @AppStorage(OnDeviceEngine.languageKey) private var language = ""
     @State private var languages = OnDeviceEngine.languageOptions
     @Environment(BotStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keys: [VoiceKeyModel]
+    @State private var kith: KithVoiceModel
+    @State private var open: ApiKeysRoute?
 
     init(store: BotStore) {
         _keys = State(initialValue: VoiceProvider.allCases.map { VoiceKeyModel(provider: $0, store: store) })
+        _kith = State(initialValue: KithVoiceModel(store: store))
     }
 
-    var body: some View {
-        Group {
-            CardSection("Engine", footer: engineFooter) {
-                ForEach(engines, id: \.id) { option in
-                    Button { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { engine = option.id } } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "checkmark")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Palette.text)
-                                .opacity(engine == option.id ? 1 : 0)
-                                .frame(width: 16)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(option.title).foregroundStyle(Palette.text)
-                                Text(option.detail).font(.caption).foregroundStyle(Palette.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(engine == option.id ? .isSelected : [])
-                }
-            }
+    private enum ApiKeysRoute: Hashable { case list, key(VoiceProvider) }
 
-            CardSection("Voice") {
-                if let provider = VoiceProvider(rawValue: engine) {
-                    ModeRows(provider: provider).id(provider)
-                } else if engine == VoiceSettings.kithEngine {
-                    languageRow
-                    PauseRow()
-                } else {
-                    ValueRow("Language", detail: "The language you speak in calls.") {
-                        ChoicePicker(selection: $language, options: languages)
+    private var provider: VoiceProvider? { VoiceProvider(rawValue: engine) }
+
+    var body: some View {
+        // One column: the page's own stack spaces its blocks, and `.id` wraps this body as one view.
+        VStack(alignment: .leading, spacing: 28) {
+            if let provider, let key = keys.first(where: { $0.provider == provider }) {
+                ProviderCallSections(provider: provider, key: key, engineRow: engineRow, pauseRow: pauseRow).id(provider)
+            } else {
+                PageSection("Voice") {
+                    PageGrid {
+                        engineRow
+                        if engine == VoiceSettings.kithEngine {
+                            kithVoiceRow
+                            languageRow
+                        } else {
+                            languageRow
+                            SettingMenuRow("Reading speed", icon: "speedometer", selection: $rate, options: [
+                                (0.42, "Slower"), (Double(AVSpeechUtteranceDefaultSpeechRate), "Normal"), (0.56, "Faster"),
+                            ])
+                        }
+                        pauseRow
                     }
-                    ValueRow("Reading speed") {
-                        ChoicePicker(selection: $rate, options: [
-                            (0.42, "Slower"), (Double(AVSpeechUtteranceDefaultSpeechRate), "Normal"), (0.56, "Faster"),
-                        ])
-                    }
-                    PauseRow()
                 }
             }
             if engine == VoiceSettings.kithEngine {
-                KithVoiceSettings()
+                KithVoiceSection(model: kith)
             }
-            if let provider = VoiceProvider(rawValue: engine), let key = keys.first(where: { $0.provider == provider }) {
-                ProviderVoiceSettings(provider: provider, key: key).id(provider)
+            PageSection("API keys") {
+                PageGrid {
+                    if let provider, let key = keys.first(where: { $0.provider == provider }) {
+                        PageRow(title: "\(provider.name) key", subtitle: key.detail, trailing: .chevron, open: { open = .key(provider) }) {
+                            TileIcon(systemName: "key")
+                        }
+                    } else {
+                        PageRow(title: "API keys", subtitle: VoiceProvider.allCases.map(\.name).joined(separator: ", "), trailing: .chevron,
+                                open: { open = .list }) { TileIcon(systemName: "key") }
+                    }
+                }
             }
-
-            ApiKeysSection(keys: keys)
+        }
+        .task { for key in keys { await key.load() } }
+        .navigationDestination(item: $open) { route in
+            switch route {
+            case .list: ApiKeysPage(keys: keys)
+            case .key(let provider):
+                if let key = keys.first(where: { $0.provider == provider }) { ApiKeyPage(key: key, back: "Voice and calls") }
+            }
         }
     }
 
-    private var engines: [(id: String, title: String, detail: String)] {
-        [
-            ("device", "On device", "private, works offline, simpler voice"),
-            (VoiceSettings.kithEngine, "Kith voice", "runs on \(store.hostName) · live captions"),
-            (VoiceProvider.openAI.rawValue, "OpenAI Realtime", "needs an API key"),
-            (VoiceProvider.gemini.rawValue, "Gemini Live", "needs an API key"),
-        ]
+    private var engineRow: SettingMenuRow<String> {
+        SettingMenuRow("Engine", icon: "waveform", selection: $engine, options: [
+            ("device", "On device"),
+            (VoiceSettings.kithEngine, "Kith voice"),
+            (VoiceProvider.openAI.rawValue, "OpenAI Realtime"),
+            (VoiceProvider.gemini.rawValue, "Gemini Live"),
+        ])
     }
 
     private var languageRow: some View {
-        ValueRow("Language", detail: "The language you speak in calls. The voice speaks English.") {
-            ChoicePicker(selection: $language, options: languages)
-        }
+        SettingMenuRow("Language", icon: "globe", selection: $language, options: languages)
     }
 
-    private var engineFooter: String {
-        if engine == VoiceSettings.kithEngine {
-            return "Apple speech on this device to listen, a voice that runs on your computer to talk. Applies from the next call."
+    private var pauseRow: PauseRow { PauseRow() }
+
+    /// The Kith voice's own voice, once the computer lists some.
+    @ViewBuilder private var kithVoiceRow: some View {
+        if let status = kith.status, status.available, !status.voices.isEmpty {
+            SettingMenuRow("Voice", icon: "mic", selection: Binding(get: { kith.voice }, set: { kith.choose($0) }),
+                           options: status.voices.map { ($0, $0) })
         }
-        guard let provider = VoiceProvider(rawValue: engine) else {
-            return "Apple speech, on this device. Applies from the next call."
-        }
-        return "Your own \(provider.name) key, billed by \(provider.name). Applies from the next call."
+    }
+}
+
+/// How long a silence ends what you say, before it's sent.
+private struct PauseRow: View {
+    @AppStorage(OnDeviceEngine.pauseKey) private var pause = 1.5
+
+    var body: some View {
+        SettingMenuRow("Send after a pause of", icon: "clock", selection: $pause, options: [(1.0, "1 s"), (1.5, "1.5 s"), (2.5, "2.5 s")])
     }
 }
 
 /// Kith voice: the computer's Phonon model (state, download) and the voice. The computer is asked,
 /// so an older one shows why it can't.
-private struct KithVoiceSettings: View {
-    @Environment(BotStore.self) private var store
-    @State private var status: LocalVoiceStatus?
+@MainActor
+@Observable
+private final class KithVoiceModel {
+    let store: BotStore
+    var status: LocalVoiceStatus?
     /// Why the voice can't be used, when the computer can't say.
-    @State private var problem: String?
-    @State private var voice = ""
+    var problem: String?
+    var voice = ""
 
-    private var downloading: Bool { status?.state == .downloading }
+    init(store: BotStore) { self.store = store }
 
-    var body: some View {
-        CardSection("Kith voice model", footer: hint ?? "About 65 MB, downloaded once.") {
-            ValueRow("Voice model", detail: stateText) {
-                if downloading {
-                    ProgressView(value: status?.progress ?? 0)
-                        .frame(width: 80)
-                        .accessibilityLabel("Downloading the voice")
-                } else if let status, status.available, status.state != .ready {
-                    Button(status.state == .error ? "Retry" : "Download") { Task { await refresh(prepare: true) } }
-                        .buttonStyle(.primary)
-                }
-            }
-            if let status, status.available, !status.voices.isEmpty {
-                ValueRow("Voice") {
-                    ChoicePicker(selection: $voice, options: status.voices.map { ($0, $0) })
-                }
-            }
-        }
-        .task { await refresh(prepare: false) }
-        .task(id: downloading) {
-            // Progress while the model downloads.
-            while downloading, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                await refresh(prepare: false)
-            }
-        }
-        .onChange(of: voice) { _, v in
-            if !v.isEmpty { UserDefaults.standard.set(v, forKey: VoiceSettings.kithVoiceKey) }
-        }
+    var downloading: Bool { status?.state == .downloading }
+
+    func choose(_ next: String) {
+        voice = next
+        if !next.isEmpty { UserDefaults.standard.set(next, forKey: VoiceSettings.kithVoiceKey) }
     }
 
-    private var stateText: String {
-        switch status?.state {
-        case .ready: "Ready"
-        case .downloading: "Downloading…"
-        case .error: "Failed"
-        default: status?.available == false ? "Unavailable" : "Not downloaded"
-        }
-    }
-
-    private var hint: String? {
-        if let problem { return problem }
-        guard let status else { return nil }
-        if !status.available { return "Kith voice isn't available on \(store.hostName)." }
-        return status.state == .error ? (status.error ?? "The voice couldn't be downloaded.") : nil
-    }
-
-    private func refresh(prepare: Bool) async {
+    func refresh(prepare: Bool) async {
         guard let client = store.client else {
             problem = "Not connected to \(store.hostName)."
             return
@@ -227,32 +177,55 @@ private struct KithVoiceSettings: View {
     }
 }
 
-/// A provider's mode, and the pause that ends what you say when it's Speech.
-private struct ModeRows: View {
-    @AppStorage private var mode: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(provider: VoiceProvider) {
-        _mode = AppStorage(wrappedValue: "realtime", VoiceSettings.modeKey(provider))
-    }
+/// "On this iPhone": the Kith voice model, ready, downloading or still to download.
+private struct KithVoiceSection: View {
+    let model: KithVoiceModel
 
     var body: some View {
-        ValueRow("Mode", detail: mode == "speech" ? "Sent when you pause, replies read aloud." : "A live conversation. Talk over replies.") {
-            ChoicePicker(selection: $mode.animation(Motion.reduced(Motion.layout, reduceMotion)),
-                         options: [("realtime", "Realtime"), ("speech", "Speech")])
+        PageSection("On this iPhone") {
+            PageGrid {
+                SettingRow("Kith voice model", subtitle: subtitle, icon: "internaldrive") {
+                    if let status = model.status, status.available, status.state != .ready, !model.downloading {
+                        PagePill(title: status.state == .error ? "Retry" : "Download") { Task { await model.refresh(prepare: true) } }
+                    } else {
+                        Text(stateText).font(.subheadline).foregroundStyle(Palette.secondary)
+                    }
+                }
+            }
+            if let hint { PageErrorLine(hint) }
         }
-        if mode == "speech" { PauseRow() }
+        .task { await model.refresh(prepare: false) }
+        .task(id: model.downloading) {
+            // Progress while the model downloads.
+            while model.downloading, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                await model.refresh(prepare: false)
+            }
+        }
     }
-}
 
-/// How long a silence ends what you say, before it's sent.
-private struct PauseRow: View {
-    @AppStorage(OnDeviceEngine.pauseKey) private var pause = 1.5
-
-    var body: some View {
-        ValueRow("Send after a pause of", detail: "Longer leaves time to think mid-sentence.") {
-            ChoicePicker(selection: $pause, options: [(1.0, "1 s"), (1.5, "1.5 s"), (2.5, "2.5 s")])
+    private var subtitle: String? {
+        switch model.status?.state {
+        case .downloading: "\(Int((model.status?.progress ?? 0) * 100))%"
+        case .ready: nil
+        default: model.status?.available == false ? nil : "About 65 MB"
         }
+    }
+
+    private var stateText: String {
+        switch model.status?.state {
+        case .ready: "Ready · 65 MB"
+        case .downloading: "Downloading…"
+        case .error: "Failed"
+        default: model.status?.available == false ? "Unavailable" : "Not downloaded"
+        }
+    }
+
+    private var hint: String? {
+        if let problem = model.problem { return problem }
+        guard let status = model.status else { return nil }
+        if !status.available { return "Kith voice isn't available on \(model.store.hostName)." }
+        return status.state == .error ? (status.error ?? "The voice couldn't be downloaded.") : nil
     }
 }
 
@@ -367,119 +340,78 @@ private final class VoiceKeyModel {
 }
 
 /// API keys: one row per provider; a row opens that key's page.
-private struct ApiKeysSection: View {
+private struct ApiKeysPage: View {
     let keys: [VoiceKeyModel]
     @State private var open: VoiceProvider?
 
     var body: some View {
-        CardSection("API keys", footer: "Keys are saved on the computer, never on this iPhone.") {
-            ForEach(keys, id: \.provider) { key in
-                Button { open = key.provider } label: { ApiKeyRow(key: key) }
-                    .buttonStyle(.plain)
+        InnerPage("API keys", back: "Voice and calls") {
+            TileIcon(systemName: "key").frame(width: 36, height: 36)
+        } context: {
+            EmptyView()
+        } content: {
+            PageSection("Providers") {
+                PageGrid {
+                    ForEach(keys, id: \.provider) { key in
+                        PageRow(title: key.provider.name, subtitle: key.detail, trailing: .chevron, open: { open = key.provider }) {
+                            TileIcon(systemName: "lock")
+                        }
+                    }
+                }
             }
+            PageFooter("Keys are saved on the computer, never on this iPhone.")
         }
-        .task { for key in keys { await key.load() } }
         .navigationDestination(item: $open) { provider in
-            if let key = keys.first(where: { $0.provider == provider }) { ApiKeyPage(key: key) }
+            if let key = keys.first(where: { $0.provider == provider }) { ApiKeyPage(key: key, back: "API keys") }
         }
-    }
-}
-
-private struct ApiKeyRow: View {
-    let key: VoiceKeyModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "lock")
-                .foregroundStyle(Palette.tertiary)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(key.provider.name).foregroundStyle(Palette.text)
-                Text(key.detail).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if VoiceKeyModel.canEditKey {
-                Text(key.hasKey ? "Replace" : "Add").foregroundStyle(Palette.accent)
-            } else {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
-            }
-        }
-        .contentShape(Rectangle())
     }
 }
 
 /// One key's page: Test, and where the key is replaced or removed.
 private struct ApiKeyPage: View {
     @Bindable var key: VoiceKeyModel
-    @Environment(\.dismiss) private var pop
+    let back: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton { pop() }
-            } title: {
-                Text("\(key.provider.name) key").font(.body.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-            } trailing: {
-                EmptyView()
-            }
-            CardForm {
-                CardSection(footer: footer) {
-                    if key.hasKey && !key.replacing {
-                        HStack(spacing: 10) {
-                            Image(systemName: "key.fill").foregroundStyle(Palette.secondary).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("Key saved").foregroundStyle(Palette.text).lineLimit(1)
-                                Text("Stays on \(key.store.hostName)").font(.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
-                            }
-                            Spacer(minLength: 8)
-                            if key.busy { Spinner() }
+        InnerPage("\(key.provider.name) key", back: back) {
+            TileIcon(systemName: "key").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(key.store.hostName)
+        } content: {
+            if key.hasKey && !key.replacing {
+                PageSection("Key") {
+                    PageGrid {
+                        PageRow(title: "Key saved", subtitle: key.detail, trailing: key.busy ? .busy : .pill("Test", action: key.test)) {
+                            TileIcon(systemName: "key.fill")
                         }
-                        Button(action: key.test) { Label("Test key", systemImage: "checkmark.seal").frame(maxWidth: .infinity, alignment: .leading) }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Palette.accent)
-                            .disabled(key.busy)
                         if VoiceKeyModel.canEditKey {
-                            Button { key.replacing = true; key.result = nil } label: {
-                                Label("Replace key", systemImage: "pencil").frame(maxWidth: .infinity, alignment: .leading)
+                            PageRow(title: "Replace key", subtitle: "Paste a new one", trailing: .chevron, open: { key.replacing = true; key.result = nil }) {
+                                TileIcon(systemName: "pencil")
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Palette.accent)
-                            Button(role: .destructive, action: key.remove) {
-                                Label("Remove key", systemImage: "trash").frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Palette.danger)
-                            .disabled(key.busy)
                         }
-                    } else if VoiceKeyModel.canEditKey {
-                        keyEntry
-                    } else if key.saved == false {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("No \(key.provider.name) key on \(key.store.hostName)").foregroundStyle(Palette.text)
-                            Text("Add it in Kith on that computer: Computers & devices, then Voice chat.")
-                                .font(.caption)
-                                .foregroundStyle(Palette.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if let result = key.result {
-                        Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(result.ok ? Palette.secondary : Palette.danger)
-                            .transition(.opacity)
                     }
                 }
+            } else if VoiceKeyModel.canEditKey {
+                PageSection("Key") { keyEntry }
+            } else if key.saved == false {
+                PageEmptyLine("No \(key.provider.name) key on \(key.store.hostName)",
+                              hint: "Add it in Kith on that computer: Computers & devices, then Voice and calls.")
             }
-            .animation(Motion.reduced(Motion.layout, reduceMotion), value: key.replacing)
-            .animation(Motion.reduced(Motion.fade, reduceMotion), value: key.result?.text)
+            if let result = key.result {
+                if result.ok { PageFooter(result.text) } else { PageErrorLine(result.text) }
+            }
+            if key.hasKey && !key.replacing && VoiceKeyModel.canEditKey {
+                PageEndButton("Remove key", role: .destructive,
+                              confirm: (title: "Remove the \(key.provider.name) key?", message: "Calls on \(key.provider.name) stop until you add one.", action: "Remove")) {
+                    key.remove()
+                }
+            }
+            PageFooter("Keys are saved on the computer, never on this iPhone.")
         }
-        .background(Palette.background)
-        .hidesSystemNavigationBar()
+        .animation(Motion.reduced(Motion.layout, reduceMotion), value: key.replacing)
+        .animation(Motion.reduced(Motion.fade, reduceMotion), value: key.result?.text)
     }
-
-    private var footer: String { "Keys are saved on the computer, never on this iPhone." }
 
     /// Paste a key; the computer checks it with the provider before keeping it.
     private var keyEntry: some View {
@@ -489,11 +421,8 @@ private struct ApiKeyPage: View {
                     .plainTextInput()
                     .textFieldStyle(.plain)
                     .onSubmit(key.test)
-                if key.busy {
-                    Spinner()
-                } else {
-                    Button("Save", action: key.test)
-                        .buttonStyle(.primary)
+                if !key.busy {
+                    PagePill(title: "Save", action: key.test)
                         .disabled(key.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -511,11 +440,15 @@ private struct ApiKeyPage: View {
     }
 }
 
-/// One provider's models, voice and this month's minutes. Only usable once its key is saved.
-private struct ProviderVoiceSettings: View {
+/// A provider's call mode as two cards, and its rows: the engine, model, voice and this month's minutes.
+/// Only usable once its key is saved.
+private struct ProviderCallSections: View {
     let provider: VoiceProvider
     let key: VoiceKeyModel
+    let engineRow: SettingMenuRow<String>
+    let pauseRow: PauseRow
     @Environment(BotStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage private var mode: String
     @State private var voice = ""
     @State private var model = ""
@@ -523,9 +456,11 @@ private struct ProviderVoiceSettings: View {
     @State private var speechModel = ""
     @State private var models = VoiceModels(models: [], transcribe: [], speech: [])
 
-    init(provider: VoiceProvider, key: VoiceKeyModel) {
+    init(provider: VoiceProvider, key: VoiceKeyModel, engineRow: SettingMenuRow<String>, pauseRow: PauseRow) {
         self.provider = provider
         self.key = key
+        self.engineRow = engineRow
+        self.pauseRow = pauseRow
         _mode = AppStorage(wrappedValue: "realtime", VoiceSettings.modeKey(provider))
     }
 
@@ -533,19 +468,34 @@ private struct ProviderVoiceSettings: View {
     private var hasKey: Bool { key.hasKey }
 
     var body: some View {
-        CardSection("\(provider.name) models", footer: hasKey ? nil : "Add a key to choose from \(provider.name)'s models.") {
-            Group {
-                if speechMode {
-                    ValueRow("Speech to text") { picker($transcribeModel, models.transcribe) }
-                    ValueRow("Text to speech") { picker($speechModel, models.speech) }
-                } else {
-                    ValueRow("Model") { picker($model, models.models) }
+        VStack(alignment: .leading, spacing: 28) {
+            PageSection("How a call works") {
+                HStack(spacing: 10) {
+                    CallModeCard(icon: "waveform", title: "Live", detail: "Talk over replies, like a call", on: !speechMode) { choose("realtime") }
+                    CallModeCard(icon: "arrowshape.turn.up.left", title: "Turn by turn", detail: "Sends when you pause, reads replies", on: speechMode) { choose("speech") }
                 }
-                ValueRow("Voice") { ChoicePicker(selection: $voice, options: provider.voices.map { ($0, $0) }) }
-                ValueRow("This month", value: "≈ \(VoiceUsage.minutes(for: provider)) min")
             }
-            .disabled(!hasKey)
-            .opacity(hasKey ? 1 : 0.55)
+            PageSection("Voice") {
+                PageGrid {
+                    engineRow
+                    Group {
+                        if speechMode {
+                            SettingMenuRow("Speech to text", icon: "mic", selection: $transcribeModel, options: options($transcribeModel, models.transcribe))
+                            SettingMenuRow("Text to speech", icon: "speaker.wave.2", selection: $speechModel, options: options($speechModel, models.speech))
+                        } else {
+                            SettingMenuRow("Model", icon: "cpu", selection: $model, options: options($model, models.models))
+                        }
+                        SettingMenuRow("Voice", icon: "mic", selection: $voice, options: provider.voices.map { ($0, $0) })
+                    }
+                    .disabled(!hasKey)
+                    .opacity(hasKey ? 1 : 0.55)
+                    if speechMode { pauseRow }
+                    SettingRow("This month", icon: "calendar") {
+                        Text("≈ \(VoiceUsage.minutes(for: provider)) min").font(.subheadline).foregroundStyle(Palette.secondary)
+                    }
+                }
+                if !hasKey { PageFooter("Add a key to choose from \(provider.name)'s models.") }
+            }
         }
         .task(id: hasKey) { await load() }
         .onChange(of: voice) { _, v in UserDefaults.standard.set(v, forKey: VoiceSettings.voiceKey(provider)) }
@@ -558,10 +508,14 @@ private struct ProviderVoiceSettings: View {
         }
     }
 
-    private func picker(_ selection: Binding<String>, _ list: [String]) -> some View {
-        // The current choice stays listed before the provider's list arrives.
-        let options = list.contains(selection.wrappedValue) ? list : [selection.wrappedValue] + list
-        return ChoicePicker(selection: selection, options: options.map { ($0, $0) })
+    private func choose(_ next: String) {
+        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { mode = next }
+    }
+
+    /// The current choice stays listed before the provider's list arrives.
+    private func options(_ selection: Binding<String>, _ list: [String]) -> [(String, String)] {
+        let all = list.contains(selection.wrappedValue) ? list : [selection.wrappedValue] + list
+        return all.map { ($0, $0) }
     }
 
     private func load() async {
@@ -581,5 +535,38 @@ private struct ProviderVoiceSettings: View {
         transcribeModel = VoiceSettings.transcribeModel(provider)
         speechModel = VoiceSettings.speechModel(provider)
         UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: VoiceSettings.modelsKey(provider))
+    }
+}
+
+/// One of the two ways a call can go (page-local, board v5 `.opt2`): a glyph, a name and a line, ringed in ink when chosen.
+private struct CallModeCard: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .top) {
+                    Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(Palette.text)
+                    Spacer(minLength: 0)
+                    if on {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(Palette.text)
+                    }
+                }
+                Spacer(minLength: 10)
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(detail).font(.footnote).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 13)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+            .background(on ? Palette.bubbleAgent : Palette.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(on ? Palette.text : Palette.border, lineWidth: 1.5))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(PressScale())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

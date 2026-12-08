@@ -161,6 +161,10 @@ private struct DebugHooks: ViewModifier {
             NavigationStack {
                 switch youScreen {
                 case "you-display": DisplayPage()
+                case "you-voice", "you-voice-live":
+                    if let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
+                        VoiceChatSettingsView(pushed: true).environment(store)
+                    }
                 case "you-privacy": PrivacyPage()
                 case "you-hidden": HiddenAgentsPage()
                 case "you-about": AboutPage()
@@ -332,6 +336,10 @@ private struct DebugHooks: ViewModifier {
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
                 case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-about": youScreen = screen
+                case "you-voice", "you-voice-live":
+                    // The live shot shows the provider's cards; the other keeps the on-device engine.
+                    UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
+                    youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-group", "invitee-group-add", "invitee-group-invite", "invitee-group-asked":
                     if let computer = app.accounts.computers.first {

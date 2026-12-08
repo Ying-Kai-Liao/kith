@@ -1,3 +1,4 @@
+import ActivityKit
 import KithKit
 import KithUI
 import SwiftUI
@@ -18,6 +19,8 @@ struct WidgetGalleryView: View {
     @State private var showDemo = false
     /// nil until asked, false once turned off in the Settings app. Not asked during onboarding: offered here.
     @State private var notificationsAllowed: Bool?
+    @AppStorage("liveActivitiesEnabled") private var liveActivities = true
+    @State private var liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
     @AppStorage(SharedStore.usageIconStyleKey, store: UserDefaults(suiteName: SharedStore.appGroup))
     private var usageIconStyle = UsageIconStyle.character.rawValue
 
@@ -50,157 +53,108 @@ struct WidgetGalleryView: View {
     private var shownSize: String { kind == "team" ? "small" : kind == "limits" && size == "large" ? "medium" : size }
 
     var body: some View {
-        CardForm {
-            Text("Your bots and usage, on every surface.")
-                .kithText(.body).foregroundStyle(Palette.muted)
-
-            VStack(alignment: .leading, spacing: 14) {
-                preview
-                if kind != "team" {
-                    SegmentedChoice(selection: $size, options: sizes)
-                }
-                if kind == "provider" {
-                    if typeSize.isAccessibilitySize || providers.count > 3 {
-                        ChoicePicker(selection: $providerID, options: providers)
-                    } else {
-                        SegmentedChoice(selection: $providerID, options: providers)
+        let base = InnerPage("Widgets", back: "You") {
+            TileIcon(systemName: "square.grid.2x2").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine("This iPhone")
+        } content: {
+            preview
+            PageSection("Look") {
+                PageGrid {
+                    SettingMenuRow("Widget", icon: "square.grid.2x2", selection: $kind, options: Self.looks.map { ($0.id, $0.title) })
+                    if kind != "team" {
+                        SettingMenuRow("Size", icon: "arrow.up.left.and.arrow.down.right",
+                                       selection: Binding(get: { shownSize }, set: { size = $0 }),
+                                       options: sizes.map { ($0.id, $0.label) })
                     }
-                }
-                previewDescription
-            }
-
-            CardSection("Choose the look") {
-                ForEach(Self.looks, id: \.id) { look in
-                    Button { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { kind = look.id } } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: look.symbol).frame(width: 24).foregroundStyle(Palette.muted)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(look.title).foregroundStyle(Palette.ink)
-                                Text(look.detail).font(.caption).foregroundStyle(Palette.muted)
-                            }
-                            Spacer(minLength: 8)
-                            if kind == look.id {
-                                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
-                            }
-                        }
-                        .contentShape(Rectangle())
+                    if kind == "provider" {
+                        SettingMenuRow("Provider", icon: "gauge.with.dots.needle.33percent", selection: $providerID,
+                                       options: providers.map { ($0.id, $0.label) })
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(kind == look.id ? .isSelected : [])
+                    SettingMenuRow("Usage icon", icon: "person.crop.square", selection: $usageIconStyle,
+                                   options: [(UsageIconStyle.character.rawValue, "Character"), (UsageIconStyle.original.rawValue, "Original icon")])
                 }
             }
-
-            CardSection("Usage icon", footer: "Applies to Usage in the app. Widgets name the provider in text.") {
-                ForEach([(UsageIconStyle.character, "Character"), (UsageIconStyle.original, "Original icon")], id: \.0) { style, title in
-                    Button {
-                        usageIconStyle = style.rawValue
-                        WidgetCenter.shared.reloadTimelines(ofKind: "KithProviderUsage")
-                    } label: {
-                        HStack {
-                            Text(title).foregroundStyle(Palette.ink)
-                            Spacer(minLength: 8)
-                            if usageIconStyle == style.rawValue {
-                                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
-                            }
-                        }
-                        .contentShape(Rectangle())
+            PageSection("On this iPhone") {
+                PageGrid {
+                    SettingRow("Widgets", subtitle: checkDetail, icon: installed?.isEmpty == false ? "checkmark" : "square.grid.2x2") {
+                        if widgetCheckFailed { PagePill(title: "Check again") { checkWidgets() } }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(usageIconStyle == style.rawValue ? .isSelected : [])
+                    PageRow(title: "On the Home Screen", subtitle: "Touch and hold, Edit, Add widget", trailing: .chevron,
+                            open: { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { showDemo.toggle() } }) {
+                        TileIcon(systemName: "sparkles")
+                    }
+                    PageRow(title: "On the Lock Screen", subtitle: "Customize, then the widget area", trailing: .chevron,
+                            open: { page = .lockScreen }) { TileIcon(systemName: "lock.rectangle") }
+                    SettingToggleRow("Notifications", icon: "bell",
+                                     isOn: Binding(get: { notificationsAllowed == true }, set: { _ in turnOnNotifications() }))
+                }
+                if showDemo { WidgetSetupDemo() }
+            }
+            PageSection("Live Activities") {
+                PageGrid {
+                    SettingToggleRow("Live Activities", subtitle: "Running agents, live", icon: "dot.radiowaves.left.and.right",
+                                     isOn: $liveActivities)
+                    PageRow(title: "Lock Screen", subtitle: "Preview", trailing: .chevron, open: { page = .liveActivity }) {
+                        TileIcon(systemName: "rectangle.on.rectangle")
+                    }
+                    PageRow(title: "Dynamic Island", subtitle: "Preview", trailing: .chevron, open: { page = .island }) {
+                        TileIcon(systemName: "capsule")
+                    }
                 }
             }
-
-            CardSection("Add it", footer: "Widgets show the latest report. Open Kith for live updates and approvals.") {
-                Button { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { showDemo.toggle() } } label: {
-                    stepRow("On the Home Screen", "touch and hold → Edit → Add widget → Kith", symbol: "sparkles")
-                }
-                .buttonStyle(.plain)
-                Button { page = .lockScreen } label: {
-                    HStack {
-                        stepRow("On the Lock Screen", "Customize → Lock Screen → widget area", symbol: "lock.rectangle")
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Toggle(isOn: Binding(get: { notificationsAllowed == true }, set: { _ in turnOnNotifications() })) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "bell").frame(width: 24).foregroundStyle(Palette.muted)
-                        Text("Notifications").foregroundStyle(Palette.ink)
-                    }
-                }
-                .toggleStyle(.kithGreen)
-                .accessibilityHint("Know when a bot is done or needs you.")
-            }
-
-            if showDemo { WidgetSetupDemo() }
-
-            CardSection("Check") {
-                HStack(spacing: 12) {
-                    Image(systemName: installed?.isEmpty == false ? "checkmark" : "circle")
-                        .frame(width: 24).foregroundStyle(installed?.isEmpty == false ? Palette.positive : Palette.muted)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Widgets").foregroundStyle(Palette.ink)
-                        Text(checkDetail).font(.caption).foregroundStyle(Palette.muted)
-                    }
-                    Spacer(minLength: 8)
-                    if widgetCheckFailed {
-                        Button("Check again") { checkWidgets() }.buttonStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
+            PageFooter("Touch and hold the Home Screen to add one.")
         }
+        // The alert only exists while iOS has Live Activities off, so an empty slot adds no gap.
+        let shown = liveActivitiesAllowed ? base : base.alert {
+            PageAlert(title: "Live Activities are off in Settings", detail: "Agents can't show progress on the Lock Screen until you turn them on.",
+                      action: .init("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) })
+        }
+        return shown
         .navigationDestination(item: $page) { page in
             switch page {
             case .lockScreen: LockWidgetGalleryView()
+            case .liveActivity: ActivityGalleryPage(forms: [.lockScreen])
+            case .island: ActivityGalleryPage(forms: [.compact, .minimal, .expanded])
             }
         }
-        .hidesSystemNavigationBar()
         .task {
             checkWidgets()
             await checkNotifications()
         }
         .onChange(of: kind) { _, _ in if !sizes.contains(where: { $0.id == size }) { size = "small" } }
+        .onChange(of: usageIconStyle) { _, _ in WidgetCenter.shared.reloadTimelines(ofKind: "KithProviderUsage") }
+        .onChange(of: liveActivities) { _, value in if !value { LiveActivities.shared.endAll() } }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
+            liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
             checkWidgets()
             Task { await checkNotifications() }
         }
     }
 
-    private enum Page: Hashable { case lockScreen }
+    private enum Page: Hashable { case lockScreen, liveActivity, island }
 
     private var checkDetail: String {
-        if widgetCheckFailed { return "Couldn't check your widgets. You can still add one with the steps above." }
+        if widgetCheckFailed { return "Couldn't check your widgets. You can still add one from the Home Screen." }
         guard let installed else { return "Checking your widgets…" }
         return installed.isEmpty ? "None added yet" : "\(installed.count) added · \(installed.joined(separator: ", "))"
     }
 
-    private var previewDescription: some View {
-        Text(kind == "provider" ? "Small shows up to three windows. Medium and large add reset times and more windows."
-             : kind == "limits" ? "Small shows the highest limit with its bar. Medium adds every provider's windows."
-             : kind == "team" ? "Four bots with a name and state. Touch and hold the widget, then Edit Widget to choose who sits in each spot; empty spots show the bots that need you first."
-             : "See who needs you and who's still working. Large shows up to six bots.")
-            .kithText(.secondary).foregroundStyle(Palette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     /// The widget on a soft wallpaper, as it would sit on the Home Screen.
     private var preview: some View {
-        ZStack(alignment: .topTrailing) {
-            LinearGradient(colors: [Color(light: 0xCFE0FB, dark: 0x252E4A), Color(light: 0xE4D8F7, dark: 0x2E2748), Color(light: 0xFBDCCB, dark: 0x3A2B3B)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            widget
-                .padding(18)
-                .frame(maxWidth: .infinity)
-            Text("Sample data")
-                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.muted)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(WidgetStyle.ground.opacity(0.85), in: Capsule())
-                .padding(10)
+        PreviewSky {
+            ZStack(alignment: .topTrailing) {
+                widget
+                    .padding(18)
+                    .frame(maxWidth: .infinity)
+                Text("Sample data")
+                    .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(WidgetStyle.ground.opacity(0.85), in: Capsule())
+                    .padding(10)
+            }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder private var widget: some View {
@@ -227,18 +181,6 @@ struct WidgetGalleryView: View {
         .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(shownSize.capitalized) widget preview")
-    }
-
-    private func stepRow(_ title: String, _ detail: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 24).foregroundStyle(Palette.muted)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).foregroundStyle(Palette.ink)
-                Text(detail).font(.caption).foregroundStyle(Palette.muted).lineLimit(2)
-            }
-            Spacer(minLength: 8)
-        }
-        .contentShape(Rectangle())
     }
 
     private func checkNotifications() async {
@@ -279,5 +221,26 @@ struct WidgetGalleryView: View {
         var seen: [String] = []
         for kind in kinds.sorted() { if let name = names[kind], !seen.contains(name) { seen.append(name) } }
         return seen
+    }
+}
+
+/// A Live Activity or Dynamic Island preview, pushed from Widgets.
+private struct ActivityGalleryPage: View {
+    let forms: [BotActivityPreview.Form]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHeader {
+                BackButton(label: "Widgets") { dismiss() }
+            } title: {
+                EmptyView()
+            } trailing: {
+                EmptyView()
+            }
+            ActivityGalleryView(forms: forms)
+        }
+        .background(Palette.background)
+        .hidesSystemNavigationBar()
     }
 }
