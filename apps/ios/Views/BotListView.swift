@@ -284,14 +284,11 @@ struct BotListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: peopleKey) { await crewPeople.load(allStores) }
-        .task {
-            // A share waiting for a sleeping Mac goes out with the same request id on every launch and every connect.
-            chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
-            await chats?.refresh()
-        }
         .onChange(of: onlineOwned) { old, now in if !Set(now).subtracting(old).isEmpty { Task { await chats?.flushShareOutbox() } } }
-        // Foreground: refresh, then keep trying waiting shares while the app is active, since the connection comes back after the instant of foreground.
+        // Launch and foreground: a share waiting for a sleeping Mac goes out with the same request id, tried again with a backoff
+        // while the app is active, since the connection comes back after the instant of launch or foreground.
         .task(id: scenePhase) {
+            chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
             guard scenePhase == .active else { return }
             await chats?.refresh()
             await chats?.retryShareOutbox()
