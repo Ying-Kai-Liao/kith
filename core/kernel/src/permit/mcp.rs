@@ -112,7 +112,7 @@ fn call_def() -> Value {
     tool(
         "call_person",
         "Ring the person you work for on their phone, for something that cannot wait for them to look at the Feed (a wake-up, \
-         something urgent). With wait (the default) the answer is `accepted`, `declined`, `missed`, `busy` or `rate-limited`, or \
+         something urgent). With wait (the default) the answer is `accepted`, `declined`, `missed` or `busy`, or \
          `ringing` when no answer came yet; do not ring again on `ringing`. Give one short reason: they see it on the call.",
         json!({"reason": {"type": "string", "description": "short, what the call is for"},
                "wait": {"type": "boolean", "description": "hold for the answer (default true)"}}),
