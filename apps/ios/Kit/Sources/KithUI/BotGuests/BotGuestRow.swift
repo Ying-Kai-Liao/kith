@@ -116,3 +116,34 @@ public struct EndedBots: View {
         }
     }
 }
+
+/// One bot in a page list (Your bots), on the v5 page rows. The bot's own avatar, its provider and state line, and a
+/// chevron when the bot has a page. Ended bots (denied, removed) are dimmed: the host has no pause for a bot guest, so
+/// they are the only ones that go quiet.
+public struct BotGuestPageRow: View {
+    let bot: BotGuest
+    let viewer: BotViewer
+    let store: BotStore
+    let open: (BotGuest) -> Void
+
+    public init(bot: BotGuest, viewer: BotViewer, store: BotStore, open: @escaping (BotGuest) -> Void) {
+        self.bot = bot
+        self.viewer = viewer
+        self.store = store
+        self.open = open
+    }
+
+    public var body: some View {
+        let model = BotGuestRowModel(bot, viewer: viewer, ownerName: store.ownerCalled,
+                                     agentName: { AgentName.display($0, in: store.bots.values) })
+        // An invited bot may have no provider yet: no dangling " · ".
+        let line = model.provider.isEmpty ? model.line : "\(model.provider) · \(model.line)"
+        // Active and invited bots have a page (an invite's page holds New link and Remove); the rest only report.
+        let hasPage = model.actions.contains(.chevron) || bot.state == .invited
+        PageRow(title: model.title, subtitle: line, shorter: [model.line],
+                trailing: hasPage ? .chevron : (model.actions.contains(.spinner) ? .busy : .none),
+                dimmed: bot.state.isEnded, open: hasPage ? { open(bot) } : nil) {
+            BotGuestAvatar(provider: bot.provider, size: 46)
+        }
+    }
+}

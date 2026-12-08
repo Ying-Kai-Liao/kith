@@ -192,7 +192,7 @@ extension AccountStore {
         }
         seedBoard(store, now: now)
         seedRoom(store, now: now)
-        if DemoScreens.name?.hasPrefix("bots-") == true || DemoScreens.name?.hasPrefix("botguest") == true {
+        if (DemoScreens.name?.hasPrefix("bots-") == true && DemoScreens.name != "bots-empty") || DemoScreens.name?.hasPrefix("botguest") == true {
             store.botGuests.seedDemo(DemoScreens.demoBots(now: now))
         }
         if DemoScreens.name?.hasPrefix("botguest") == true { seedBotGuestChat(store, now: now) }

@@ -44,53 +44,95 @@ public extension View {
     }
 }
 
-/// An invited person's bots: one section per computer they are a member of, each with the bots they invited there.
+/// One bot's page, pushed from the list.
+private struct BotRoute: Hashable {
+    let computerId: ComputerID
+    let bot: BotGuest
+}
+
+/// An invited person's bots: the bots they invited, grouped by computer when they are a member of several. Pushed
+/// from You (`root: false`, Back "You") or the root of a sheet (Close); a bot opens as a page pushed onto it.
 public struct BotsView: View {
     let stores: [BotStore]
+    let root: Bool
     @State private var target: BotSheetTarget?
+    @State private var opened: BotRoute?
 
-    public init(stores: [BotStore]) { self.stores = stores }
+    public init(stores: [BotStore], root: Bool = true) {
+        self.stores = stores
+        self.root = root
+    }
+
+    /// The computer a new invite goes to: the first that has agents to offer.
+    private var inviteStore: BotStore? { stores.first { !$0.botAgentChoices.isEmpty } }
 
     public var body: some View {
-        CardForm {
+        if root {
+            NavigationStack { page }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        let any = stores.contains { !$0.botGuests.bots.isEmpty }
+        return InnerPage("Your bots", root: root, back: "You",
+                         create: inviteStore.map { store in (label: "Invite a bot", action: { target = .invite(on: store) }) }) {
+            TileIcon(systemName: "bubbles.and.sparkles").frame(width: 36, height: 36)
+        } context: {
+            EmptyView()
+        } content: {
+            if !any {
+                PageEmptyLine("No bots yet.", hint: "Tap + to invite one.")
+            }
             ForEach(stores, id: \.computer.id) { store in
-                BotsComputerSection(store: store, target: $target)
+                BotsComputerSection(store: store, titled: stores.count > 1) { bot in
+                    opened = BotRoute(computerId: store.computer.id, bot: bot)
+                }
             }
         }
-        .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
         .refreshable { for store in stores { await store.botGuests.refresh() } }
+        .navigationDestination(item: $opened) { route in
+            if let store = stores.first(where: { $0.computer.id == route.computerId }) {
+                BotDetailView(bot: route.bot, viewer: .invitee, store: store, root: false)
+            }
+        }
         .botSheets($target, viewer: .invitee)
     }
 }
 
 private struct BotsComputerSection: View {
     let store: BotStore
-    @Binding var target: BotSheetTarget?
+    /// With several computers each group is named; with one the page title is enough.
+    let titled: Bool
+    let open: (BotGuest) -> Void
 
     private var guests: BotGuestStore { store.botGuests }
 
     var body: some View {
         let live = BotGuestStore.live(guests.bots)
-        CardSection(store.hostName,
-                    footer: "\(BotGuestRowModel.sentenceCase(store.ownerCalled)) can see what your bots ask, and may need to allow them first.") { // pronoun-ok: about bots, agents or things
-            ForEach(live) { bot in
-                BotGuestRow(bot: bot, viewer: .invitee, store: store,
-                            open: { target = BotSheetTarget(store: store, kind: .detail($0)) },
-                            newLink: { bot in Task { if let next = await BotSheetTarget.newLink(for: bot, on: store) { target = next } } })
-            }
-            Button { target = .invite(on: store) } label: {
-                Label("Invite a bot", systemImage: "plus")
-                    .foregroundStyle(Palette.accent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(store.botAgentChoices.isEmpty)
-            EndedBots(bots: BotGuestStore.ended(guests.bots), viewer: .invitee, store: store)
+        let ended = BotGuestStore.ended(guests.bots)
+        if titled {
+            PageSection(store.hostName) { liveRows(live) }
+        } else if !live.isEmpty {
+            liveRows(live)
         }
-        if let error = guests.error {
-            Text(error).font(.footnote).foregroundStyle(Palette.danger)
+        if !ended.isEmpty {
+            PageSection("Ended") {
+                PageGrid {
+                    ForEach(ended) { bot in BotGuestPageRow(bot: bot, viewer: .invitee, store: store, open: open) }
+                }
+            }
+        }
+        if !live.isEmpty || !ended.isEmpty {
+            PageFooter("\(BotGuestRowModel.sentenceCase(store.ownerCalled)) can see what your bots ask, and may need to allow them first.") // pronoun-ok: about bots, agents or things
+        }
+        if let error = guests.error { PageErrorLine(error) }
+    }
+
+    private func liveRows(_ live: [BotGuest]) -> some View {
+        PageGrid {
+            ForEach(live) { bot in BotGuestPageRow(bot: bot, viewer: .invitee, store: store, open: open) }
         }
     }
 }

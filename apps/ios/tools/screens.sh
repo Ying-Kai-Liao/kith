@@ -173,6 +173,10 @@ modes=(
   "demo-you-hidden|-kithDemoScreens you-hidden"
   "demo-you-about|-kithDemoScreens you-about"
   "demo-computers-bottom|-kithDemoScreens computers-bottom"
+  "demo-bots-list|-kithDemoScreens bots-settings"
+  "demo-bots-empty|-kithDemoScreens bots-empty"
+  "demo-bots-page|-kithDemoScreens bots-page"
+  "demo-bots-detail|-kithDemoScreens bots-detail"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.

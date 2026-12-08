@@ -1,24 +1,27 @@
 import KithKit
 import SwiftUI
 
-/// One bot from outside: what it can ask, how it stands, its conversations (the computer's owner only), and the way to
-/// remove it. What it can ask is fixed: to change it, remove the bot and invite it again.
+/// One bot from outside: how it stands, its conversations (the computer's owner only), and the way to remove it.
+/// What it can ask is fixed when it is invited: to change it, remove the bot and invite it again. Pushed from Your bots
+/// (`root: false`, Back "Your bots") or the root of a sheet (Close).
 public struct BotDetailView: View {
     let botId: String
     let viewer: BotViewer
     let store: BotStore
+    let root: Bool
+    @Environment(\.dismiss) private var pop
     @Environment(\.dismissModal) private var dismiss
     @Environment(AccountStore.self) private var accounts: AccountStore?
-    @State private var confirmRemove: Bool
-    /// The last row seen, so the sheet still reads after the bot leaves the list.
+    @State private var sheet: BotSheetTarget?
+    /// The last row seen, so the page still reads after the bot leaves the list.
     @State private var last: BotGuest
 
-    /// `askRemove` opens the remove dialog at once (screenshots).
-    public init(bot: BotGuest, viewer: BotViewer, store: BotStore, askRemove: Bool = false) {
-        _confirmRemove = State(initialValue: askRemove)
+    /// `askRemove` is kept for the People demo shots; the end button owns its dialog now, so it no longer opens it.
+    public init(bot: BotGuest, viewer: BotViewer, store: BotStore, root: Bool = true, askRemove: Bool = false) {
         botId = bot.botId
         self.viewer = viewer
         self.store = store
+        self.root = root
         _last = State(initialValue: bot)
     }
 
@@ -28,65 +31,85 @@ public struct BotDetailView: View {
 
     public var body: some View {
         let bot = bot
-        CardForm {
-            BotGuestAvatar(provider: bot.provider, size: 48)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-            CardSection("Can ask", footer: "To change this, remove \(bot.name) and invite it again.") {
-                ForEach(bot.agents, id: \.self) { agent in
-                    HStack(spacing: 12) {
-                        agentAvatar(agent)
-                        Text(AgentName.display(agent, in: store.bots.values)).foregroundStyle(Palette.text)
-                    }
-                }
-            }
-            CardSection("Status", footer: BotGuestRowModel.limits(bot)) {
-                ValueRow("State", value: stateWord(bot))
-                if let joined = bot.joined {
-                    ValueRow("Joined", value: joined.formatted(date: .abbreviated, time: .shortened))
-                }
-                if let seen = bot.lastSeen {
-                    ValueRow("Last asked", value: seen.formatted(date: .abbreviated, time: .shortened))
-                }
-                if let by = BotGuestRowModel.allowedBy(bot, viewer: viewer, ownerName: ownerName) {
-                    ValueRow("Allowed by", value: by)
-                }
-            }
+        InnerPage(bot.name, root: root, back: "Your bots", thing: true) {
+            BotGuestAvatar(provider: bot.provider, size: 64)
+        } context: {
+            PageStatus(stateWord(bot), dot: dot(bot))
+        } content: {
             if viewer == .owner, !bot.conversations.isEmpty {
-                CardSection("Conversations") {
-                    ForEach(bot.conversations) { conversation in conversationRow(conversation) }
+                PageSection("In chats") {
+                    PageGrid { ForEach(bot.conversations) { conversation in conversationRow(conversation) } }
                 }
             }
-            if let error = guests.error {
-                Text(error).font(.footnote).foregroundStyle(Palette.danger)
-            }
-            if !bot.state.isEnded {
-                CardSection {
-                    Button { confirmRemove = true } label: {
-                        Label("Remove \(bot.name)", systemImage: "trash")
-                            .foregroundStyle(Palette.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+            let details = facts(bot)
+            if !details.isEmpty {
+                PageSection("Details") {
+                    PageGrid {
+                        ForEach(details, id: \.title) { fact in
+                            SettingRow(fact.title, icon: fact.icon) { Text(fact.value).font(.subheadline).foregroundStyle(Palette.secondary) }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(guests.busy)
                 }
             }
-        }
-        .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            ModalHeader(title: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(bot.name)
-                    Text(subtitle(bot)).font(.caption).fontWeight(.regular).foregroundStyle(Palette.secondary)
+            if let error = guests.error { PageErrorLine(error) }
+            PageFooter("\(bot.name) can ask your agents for work. It can't see your files.")
+            if !bot.state.isEnded {
+                PageEndButton("Remove \(bot.name)", role: .destructive,
+                              confirm: (title: "Remove \(bot.name)?", message: removeMessage(bot), action: "Remove")) {
+                    Task { if await guests.remove(botId) { leave() } }
                 }
-            }, trailing: { EmptyView() })
+                .disabled(guests.busy)
+            }
         }
+        .summary { SummaryRow(primary: subtitle(bot)) }
+        .actions { actions(bot) }
         .onChange(of: guests.bot(botId)) { _, new in if let new { last = new } }
-        .kithDialog("Remove \(bot.name)?", isPresented: $confirmRemove, message: removeMessage(bot)) {
-            [DialogAction("Remove", destructive: true) {
-                Task { if await guests.remove(botId) { dismiss() } }
-            }]
+        .botSheets($sheet, viewer: viewer)
+    }
+
+    /// Back to where the page came from: the list it was pushed from, or closing the sheet it is the root of.
+    private func leave() { if root { dismiss() } else { pop() } }
+
+    /// One pill: the host has no pause for a bot guest, so there is no Pause to pair with it. An invite that is still
+    /// waiting gets a new link instead.
+    @ViewBuilder private func actions(_ bot: BotGuest) -> some View {
+        if bot.state == .invited {
+            BotPagePill(title: "New link", systemImage: "link") {
+                Task { if let next = await BotSheetTarget.newLink(for: bot, on: store) { sheet = next } }
+            }
+            .disabled(guests.busy)
+        } else if let chat = latestChat(bot) {
+            BotPagePill(title: "Message", systemImage: "bubble.left") { openChat(chat) }
+        }
+    }
+
+    /// The bot's newest conversation whose chat this computer has.
+    private func latestChat(_ bot: BotGuest) -> BotGuestConversation? {
+        bot.conversations.filter { BotGuestRowModel.opens($0, chats: store.bots) }.max { ($0.last ?? .distantPast) < ($1.last ?? .distantPast) }
+    }
+
+    private func openChat(_ conversation: BotGuestConversation) {
+        guard let accounts, let chat = conversation.chatBotId else { return }
+        dismiss()
+        // The chat shows the conversation's notice with its chip; this goes straight to the thread.
+        store.pendingThread = conversation.threadRoot.map { PendingThread(chat: chat, root: $0) }
+        accounts.selection = BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: chat)
+    }
+
+    private func facts(_ bot: BotGuest) -> [(title: String, icon: String, value: String)] {
+        var rows: [(title: String, icon: String, value: String)] = []
+        if let joined = bot.joined { rows.append(("Joined", "calendar", joined.formatted(date: .abbreviated, time: .shortened))) }
+        if let seen = bot.lastSeen { rows.append(("Last asked", "clock", seen.formatted(date: .abbreviated, time: .shortened))) }
+        if let by = BotGuestRowModel.allowedBy(bot, viewer: viewer, ownerName: ownerName) { rows.append(("Allowed by", "checkmark.shield", by)) }
+        if let limits = BotGuestRowModel.limits(bot) { rows.append(("Limits", "gauge", limits)) }
+        return rows
+    }
+
+    private func dot(_ bot: BotGuest) -> PageStatusDot {
+        switch bot.state {
+        case .active: bot.connected ? .ok : .off
+        case .pending: .attention
+        default: .off
         }
     }
 
@@ -117,35 +140,44 @@ public struct BotDetailView: View {
         return text
     }
 
-    @ViewBuilder private func agentAvatar(_ agent: String) -> some View {
-        if let room = store.bots.values.first(where: { $0.hqAgent == agent }) {
-            CharacterAvatar(bot: room, size: 24, animated: false)
-        } else {
-            Circle().fill(Palette.ink.opacity(0.06)).frame(width: 24, height: 24)
+    @ViewBuilder private func conversationRow(_ conversation: BotGuestConversation) -> some View {
+        let opens = BotGuestRowModel.opens(conversation, chats: store.bots)
+        PageRow(title: conversation.originLabel ?? conversation.agent,
+                subtitle: AgentName.display(conversation.agent, in: store.bots.values),
+                trailing: conversation.last.map { PageRowTrailing.text(RelativeTime.day($0)) } ?? PageRowTrailing.none,
+                open: opens ? { openChat(conversation) } : nil) {
+            agentAvatar(conversation.agent, size: 46)
         }
     }
 
-    @ViewBuilder private func conversationRow(_ conversation: BotGuestConversation) -> some View {
-        let opens = BotGuestRowModel.opens(conversation, chats: store.bots)
-        Button {
-            guard let accounts, let chat = conversation.chatBotId, opens else { return }
-            dismiss()
-            // The chat shows the conversation's notice with its chip; this goes straight to the thread.
-            store.pendingThread = conversation.threadRoot.map { PendingThread(chat: chat, root: $0) }
-            accounts.selection = BotReference(accountId: accounts.accountId, computerId: store.computer.id, botId: chat)
-        } label: {
-            HStack(spacing: 12) {
-                agentAvatar(conversation.agent)
-                Text(conversation.originLabel ?? conversation.agent)
-                    .foregroundStyle(Palette.text).lineLimit(1)
-                Spacer(minLength: 8)
-                if let last = conversation.last {
-                    Text(RelativeTime.day(last)).font(.subheadline).foregroundStyle(Palette.secondary)
-                }
-            }
-            .contentShape(Rectangle())
+    @ViewBuilder private func agentAvatar(_ agent: String, size: CGFloat) -> some View {
+        if let room = store.bots.values.first(where: { $0.hqAgent == agent }) {
+            CharacterAvatar(bot: room, size: size, animated: false)
+        } else {
+            Circle().fill(Palette.ink.opacity(0.06)).frame(width: size, height: size)
         }
-        .buttonStyle(.plain)
-        .disabled(!opens)
+    }
+}
+
+/// The page's single action pill (Message, New link): ink, like the first of a `PagePillPair`.
+private struct BotPagePill: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: systemImage).font(.system(size: 14, weight: .semibold))
+                Text(title).lineLimit(1)
+            }
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Palette.background)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Palette.text, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScale())
     }
 }
