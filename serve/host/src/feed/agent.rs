@@ -124,11 +124,6 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
             hub.post_fills.add_detached(&p.source_chat, agent, &p.id, now_ms());
         }
     }
-    // A follow-up run's post lands whatever the gate says; its verdict is for the push, and kept on the row (the Feed has no
-    // push of its own yet, so nothing is held or silenced here).
-    if put.is_some() && !room_run {
-        let _ = crate::buzz::on_post(&hub.store, agent, &who.session, None, now_ms());
-    }
     Ok(match put {
         Some(p) => format!("Posted to the Feed: {} ({})", p.title, p.id),
         None => "Already on the Feed: nothing changed.".to_owned(),
