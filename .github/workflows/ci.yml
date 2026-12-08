@@ -434,6 +434,8 @@ jobs:
               - '.claude/skills/team-agents/**'
               - 'serve/host/src/team/**'
               - 'serve/host/src/chat/room_people.rs'
+              - 'serve/host/src/chat/group.rs'
+              - 'serve/host/src/agent/bot/hq.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.

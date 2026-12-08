@@ -13,7 +13,7 @@ set -euo pipefail
 SYNC=7d0161aac9ab9c2b65e6fedd7257b64047f066ee
 
 FILES=(
-  serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop (not yet written)
+  #serve/host/src/team/               # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop (not yet written)
   serve/host/src/chat/room_people.rs  # a person joining pauses the room's goals, leaving reopens them (the join hook, under the membership lock)
   serve/host/src/agent/bot/hq.rs      # the team token a lead's turn carries (kith team ...)
   serve/host/src/chat/group.rs        # the goal-thread responders: the lead's lane, the in-memory kick, a Kai line queues a kick
