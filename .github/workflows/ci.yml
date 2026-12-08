@@ -441,6 +441,8 @@ jobs:
               - 'verification/threads/run.sh'
               - '.claude/skills/team-agents/**'
               - 'serve/host/src/team/**'
+              - 'serve/host/src/store/team.rs'
+              - 'serve/host/src/agent/bot/team.rs'
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/chat/group.rs'
               - 'serve/host/src/agent/bot/hq.rs'

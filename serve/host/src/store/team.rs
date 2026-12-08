@@ -10,6 +10,9 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
+/// Why a goal is stuck when its lead never started a turn for what it was told (the sweep, `team::sweep`).
+pub const NOSTART_REASON: &str = "the lead didn't start";
+
 /// A goal as stored. `thread` is the room thread (its root entry's id) the goal lives in, `topic` that thread's topic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TeamGoal {
@@ -30,6 +33,13 @@ pub struct TeamGoal {
     pub outcome: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The newest seq of the goal thread when the lead's last turn started: a team notice or a line of Kai's above it is one
+    /// the lead has not seen (T5). Written by the turn's start, never by the sweep.
+    pub lead_seen_seq: i64,
+    /// Why the goal is `stuck` when it is not the quiet bound (G4's churn). The hook for the apps' "your turn".
+    pub stuck_reason: Option<String>,
+    /// The items opened before this ms do not count towards G4 (a reopened goal starts its hour again).
+    pub churn_from: i64,
 }
 
 /// An item as stored: what the host alone writes (the ask ids, the result line, the P2 PR columns).
@@ -50,7 +60,7 @@ pub struct TeamItem {
 }
 
 const GOAL_COLS: &str = "id, room, thread, topic, lead, title, project, state, progress_seq, quiet_n, waiting_on_kai, \
-    asked_seq, outcome, created_at, updated_at";
+    asked_seq, outcome, created_at, updated_at, lead_seen_seq, stuck_reason, churn_from";
 const ITEM_COLS: &str = "id, goal, member, title, brief_hash, ask_ids, result, pr_ref, pr_head, pr_state, created_at";
 
 fn goal_row(r: &Row<'_>) -> rusqlite::Result<TeamGoal> {
@@ -70,6 +80,9 @@ fn goal_row(r: &Row<'_>) -> rusqlite::Result<TeamGoal> {
         outcome: r.get(12)?,
         created_at: r.get(13)?,
         updated_at: r.get(14)?,
+        lead_seen_seq: r.get(15)?,
+        stuck_reason: r.get(16)?,
+        churn_from: r.get(17)?,
     })
 }
 
@@ -124,7 +137,7 @@ impl Store {
     pub fn team_goal_add(&self, g: &TeamGoal) -> Result<bool> {
         let c = self.db.locked();
         let n = c.execute(
-            &format!("INSERT OR IGNORE INTO team_goals({GOAL_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
+            &format!("INSERT OR IGNORE INTO team_goals({GOAL_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"),
             params![
                 g.id,
                 g.room,
@@ -140,7 +153,10 @@ impl Store {
                 g.asked_seq,
                 g.outcome,
                 g.created_at,
-                g.updated_at
+                g.updated_at,
+                g.lead_seen_seq,
+                g.stuck_reason,
+                g.churn_from
             ],
         )?;
         Ok(n == 1)
@@ -172,7 +188,8 @@ impl Store {
         let list = from.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
         let n = c.execute(
             &format!(
-                "UPDATE team_goals SET state = ?3, outcome = COALESCE(?4, outcome), {PROGRESS}
+                "UPDATE team_goals SET state = ?3, outcome = COALESCE(?4, outcome),
+                        stuck_reason = CASE WHEN ?3 = 'open' THEN NULL ELSE stuck_reason END, {PROGRESS}
                  WHERE id = ?1 AND state IN ({list})"
             ),
             params![id, now, to, outcome],
@@ -280,22 +297,169 @@ impl Store {
             "INSERT INTO team_deliveries(item, ask, kind, head, at) VALUES(?1, ?2, ?3, ?4, ?5)",
             params![d.item, d.ask, d.kind, d.head, now],
         )?;
-        // No `origin_gen`: no person is ever shown a team notice (chat::room_turn).
         let id = format!("team-{}-{}-{}-{}", d.item, d.ask, d.kind, d.head);
-        let (entry, added) = insert_entry_in(&tx, &id, d.lane, EntryKind::Notice, 0, d.data, now, None, None, false)?;
-        ensure!(added, "the notice of this result is there already");
-        let entry = match d.topic {
-            Some(topic) => {
-                let rev = next_rev(&tx)?;
-                tx.execute("UPDATE entries SET topic_id = ?2, rev = ?3 WHERE id = ?1", params![entry.id, topic, rev])?;
-                tx.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?1"), [&entry.id], row_entry)?
-            }
-            None => entry,
-        };
+        let entry = notice_in(&tx, &id, d.lane, d.topic, d.data, now)?;
         if let Some(result) = d.result {
             tx.execute("UPDATE team_items SET result = ?2 WHERE id = ?1", params![d.item, result])?;
         }
         tx.execute(&format!("UPDATE team_goals SET {PROGRESS} WHERE id = ?1"), params![d.goal, now])?;
+        tx.commit()?;
+        Ok(Some(entry))
+    }
+
+    /// The newest seq of a goal's thread, with the goal's `progress_seq`: what a pass reads first.
+    pub fn team_snapshot(&self, goal: &TeamGoal) -> Snapshot {
+        let c = self.db.locked();
+        let progress_seq = c
+            .query_row("SELECT progress_seq FROM team_goals WHERE id = ?1", [&goal.id], |r| r.get(0))
+            .unwrap_or(goal.progress_seq);
+        Snapshot { progress_seq, thread_seq: thread_seq(&c, &goal.room, &goal.thread) }
+    }
+
+    /// The lead's turn started: everything in the goal thread so far is seen (T5). Never moves back.
+    /// A goal stuck as "the lead didn't start" is open again: it started, only late. Any other reason is Kai's to clear.
+    pub fn team_lead_seen(&self, goal: &str) -> Result<()> {
+        let c = self.db.locked();
+        c.execute(
+            "UPDATE team_goals SET lead_seen_seq = MAX(lead_seen_seq, COALESCE(
+                (SELECT MAX(seq) FROM entries WHERE entries.bot_id = team_goals.room AND entries.thread_id = team_goals.thread), 0)),
+                state = CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN 'open' ELSE state END,
+                progress_seq = progress_seq + CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN 1 ELSE 0 END,
+                stuck_reason = CASE WHEN state = 'stuck' AND stuck_reason = ?2 THEN NULL ELSE stuck_reason END
+             WHERE id = ?1",
+            params![goal, NOSTART_REASON],
+        )?;
+        Ok(())
+    }
+
+    /// The team notices and Kai's lines of a goal's thread above `after`, oldest first: what the lead has not seen. A line is
+    /// Kai's when no `sender` is on it (an outside bot's ask carries one, `scope::owner_trigger`'s test).
+    pub fn team_unseen(&self, room: &str, thread: &str, after: i64) -> Result<Vec<Entry>> {
+        let c = self.db.locked();
+        let mut st = c.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries
+             WHERE bot_id = ?1 AND thread_id = ?2 AND seq > ?3
+               AND ((kind = 'notice' AND json_extract(data, '$.team') IS NOT NULL
+                     AND COALESCE(json_extract(data, '$.team.cause'), '') <> 'stuck')
+                    OR (kind = 'user' AND json_extract(data, '$.sender') IS NULL))
+             ORDER BY seq"
+        ))?;
+        Ok(st.query_map(params![room, thread, after], row_entry)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether a card of the goal is open: one a run of its items asked, or one in its thread.
+    pub fn team_card_open(&self, goal: &TeamGoal, asks: &[String]) -> bool {
+        self.team_cards(goal, asks, "state IN ('pending','live','parked')", None)
+    }
+
+    /// Whether a card of the goal was answered after `since` ms.
+    pub fn team_card_answered(&self, goal: &TeamGoal, asks: &[String], since: i64) -> bool {
+        self.team_cards(goal, asks, "answered_at > ?3 AND state NOT IN ('pending','live','parked')", Some(since))
+    }
+
+    fn team_cards(&self, goal: &TeamGoal, asks: &[String], cond: &str, since: Option<i64>) -> bool {
+        let c = self.db.locked();
+        let list = asks.iter().map(|a| format!("'{}'", a.replace('\'', "''"))).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT 1 FROM cards WHERE {cond} AND (reply_to IN ({list}) OR entry_id IN
+                (SELECT id FROM entries WHERE bot_id = ?1 AND thread_id = ?2)) LIMIT 1"
+        );
+        let found = if let Some(since) = since {
+            c.query_row(&sql, params![goal.room, goal.thread, since], |_| Ok(())).optional()
+        } else {
+            c.query_row(&sql, params![goal.room, goal.thread], |_| Ok(())).optional()
+        };
+        found.ok().flatten().is_some()
+    }
+
+    /// How many items of the goal were opened since `since` ms (G4).
+    pub fn team_items_since(&self, goal: &str, since: i64) -> i64 {
+        let c = self.db.locked();
+        c.query_row("SELECT COUNT(*) FROM team_items WHERE goal = ?1 AND created_at > ?2", params![goal, since], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0)
+    }
+
+    /// A person joined the room: an open or stuck goal pauses (T8). The state moves and the quiet count stays, so the goal
+    /// comes back where it was.
+    pub fn team_goal_pause(&self, id: &str, now: i64) -> Result<bool> {
+        let c = self.db.locked();
+        let n = c.execute(
+            "UPDATE team_goals SET state = 'paused', progress_seq = progress_seq + 1, updated_at = ?2
+             WHERE id = ?1 AND state IN ('open', 'stuck')",
+            params![id, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The room is the owner's again: a paused goal is open. Its `quiet_n` is kept (a goal that was stuck is stuck at its next
+    /// quiet moment without more wakes).
+    pub fn team_goal_resume(&self, id: &str, now: i64) -> Result<bool> {
+        let c = self.db.locked();
+        let n = c.execute(
+            "UPDATE team_goals SET state = CASE WHEN stuck_reason IS NULL THEN 'open' ELSE 'stuck' END,
+                progress_seq = progress_seq + 1, updated_at = ?2
+             WHERE id = ?1 AND state = 'paused'",
+            params![id, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// A line of Kai's in the goal thread (T6.4): progress, the wait on him ends, and a stuck goal is open again with its
+    /// churn count started over. A paused goal stays paused.
+    pub fn team_goal_kai_line(&self, id: &str, now: i64) -> Result<()> {
+        let c = self.db.locked();
+        c.execute(
+            "UPDATE team_goals SET waiting_on_kai = 0, progress_seq = progress_seq + 1, quiet_n = 0, updated_at = ?2,
+                churn_from = CASE WHEN state = 'stuck' THEN ?2 ELSE churn_from END,
+                stuck_reason = CASE WHEN state = 'stuck' THEN NULL ELSE stuck_reason END,
+                state = CASE WHEN state = 'stuck' THEN 'open' ELSE state END
+             WHERE id = ?1 AND state IN ('open', 'stuck', 'paused')",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// T6.3 + T6.4: the quiet wake. In one transaction, only while the goal is still `open` and neither its `progress_seq` nor
+    /// its thread's newest seq moved since `seen` was read: the notice (its id carries the stretch and the count, so a restart
+    /// cannot post it twice) and `quiet_n + 1`. `None` when any of it moved. The caller holds the goal lock and the membership
+    /// lock, and has checked the room has no person.
+    pub fn team_quiet_wake(&self, goal: &TeamGoal, seen: Snapshot, wake: &Wake<'_>, now: i64) -> Result<Option<Entry>> {
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        if !still(&tx, goal, seen)? {
+            return Ok(None);
+        }
+        let entry = notice_in(&tx, &wake.id, wake.lane, wake.topic, wake.data, now)?;
+        tx.execute(
+            "UPDATE team_goals SET quiet_n = quiet_n + 1, updated_at = ?2 WHERE id = ?1",
+            params![goal.id, now],
+        )?;
+        tx.commit()?;
+        Ok(Some(entry))
+    }
+
+    /// T6.5 / G4: the goal is `stuck` with one notice, under the same compare-and-set as the wake. `reason` is none for the
+    /// quiet bound. No progress: the stretch's count stays.
+    pub fn team_goal_stuck(
+        &self,
+        goal: &TeamGoal,
+        seen: Snapshot,
+        reason: Option<&str>,
+        wake: &Wake<'_>,
+        now: i64,
+    ) -> Result<Option<Entry>> {
+        let mut c = self.db.locked();
+        let tx = c.transaction()?;
+        if !still(&tx, goal, seen)? {
+            return Ok(None);
+        }
+        let entry = notice_in(&tx, &wake.id, wake.lane, wake.topic, wake.data, now)?;
+        tx.execute(
+            "UPDATE team_goals SET state = 'stuck', stuck_reason = ?3, updated_at = ?2 WHERE id = ?1",
+            params![goal.id, now, reason],
+        )?;
         tx.commit()?;
         Ok(Some(entry))
     }
@@ -355,6 +519,58 @@ impl Store {
         )
         .unwrap_or(0)
     }
+}
+
+/// A team notice in a goal's thread: no `origin_gen`, so no person is ever shown it (`chat::room_turn`). Its id is the key of the
+/// result or the wake it tells, so the same one cannot be posted twice.
+fn notice_in(tx: &Connection, id: &str, lane: &Lane, topic: Option<&str>, data: &Value, now: i64) -> Result<Entry> {
+    let (entry, added) = insert_entry_in(tx, id, lane, EntryKind::Notice, 0, data, now, None, None, false)?;
+    ensure!(added, "the notice of this result is there already");
+    Ok(match topic {
+        Some(topic) => {
+            let rev = next_rev(tx)?;
+            tx.execute("UPDATE entries SET topic_id = ?2, rev = ?3 WHERE id = ?1", params![entry.id, topic, rev])?;
+            tx.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?1"), [&entry.id], row_entry)?
+        }
+        None => entry,
+    })
+}
+
+fn thread_seq(c: &Connection, room: &str, thread: &str) -> i64 {
+    c.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM entries WHERE bot_id = ?1 AND thread_id = ?2",
+        params![room, thread],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// What a quiet wake or a stuck mark is made against (T6.4): the goal's `progress_seq` and the newest entry seq of its thread,
+/// read at the start of the pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub progress_seq: i64,
+    pub thread_seq: i64,
+}
+
+/// The notice the sweep posts with a change of the goal (a quiet wake, `stuck`): its id is the idempotency key.
+pub struct Wake<'a> {
+    pub id: String,
+    pub lane: &'a Lane,
+    pub topic: Option<&'a str>,
+    pub data: &'a Value,
+}
+
+/// The goal is still `open` and nothing moved since `seen`.
+fn still(c: &Connection, goal: &TeamGoal, seen: Snapshot) -> Result<bool> {
+    let row: Option<(String, i64)> = c
+        .query_row("SELECT state, progress_seq FROM team_goals WHERE id = ?1", [&goal.id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    Ok(row.is_some_and(|(state, progress)| {
+        state == "open" && progress == seen.progress_seq && thread_seq(c, &goal.room, &goal.thread) == seen.thread_seq
+    }))
 }
 
 fn delivered(c: &Connection, item: &str, ask: &str, kind: &str, head: &str) -> Result<bool> {

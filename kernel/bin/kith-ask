@@ -376,7 +376,40 @@ def view(mid, reg, costs, cap):
             'chain_cost_micro_usd': micro(costs.get(reg['chain'], 0)), 'cap_micro_usd': micro(cap),
             'started_ms': ms(reg.get('at')) or 0, 'answered_ms': ms(reg.get('answered_at')),
             'capped_ms': ms(reg.get('capped_at')), 'cap_card_ms': ms(reg.get('cap_card_at')),
-            'brief': reg.get('brief') or None, 'session': job_sid(mid)}
+            'brief': reg.get('brief') or None, 'session': job_sid(mid), **liveness(mid, reg)}
+
+
+def liveness(mid, reg):
+    """What the host reads of an open ask's run, as keys that are there only when they have a value (the contract's mayOmit):
+    the `--as` name of its conversation, the pid its run holds with the ms it was noted at (a reused pid began after it), and
+    whether it is parked on a card (its process is gone, the record stays open)."""
+    if reg['state'] != 'open':
+        return {}
+    out = {}
+    key = (job_of(mid) or {}).get('key') or ''
+    if '|as:' in key:
+        out['name'] = key.split('|as:', 1)[1]
+    if reg.get('pid') and reg.get('pid_claimed'):   # a --bg record holds its launcher's pid until the run claims its own
+        out['pid'] = int(reg['pid'])
+        out['pid_ms'] = ms_of(reg.get('pid_at') or reg.get('at'))
+    if box(mid, 'parked').exists():
+        out['parked'] = True
+    if not reg.get('pid_claimed') and bg_died(mid):
+        out['gone'] = True
+    return out
+
+
+def bg_died(mid):
+    """A --bg run that ended with a failure before it claimed its pid: its wrapper wrote ID.exit (not 0) and the record stayed open.
+    Exit 0 is the run that handed its words to the conversation's running job (`kith ask --to`), whose answer is the other's."""
+    try:
+        return (BG / (mid + '.exit')).read_text().strip() not in ('', '0')
+    except OSError:
+        return False
+
+
+def ms_of(t):
+    return int(t * 1000) if t else 0
 
 
 def job_sid(mid):
@@ -521,7 +554,7 @@ def claim_pid(mid):
     with box_locked():
         if (read_reg(mid) or {}).get('ended_at'):   # an end came between the record and this claim: the run must not start
             sys.exit(0)
-        patch_reg(mid, pid=os.getpid(), pid_at=time.time())
+        patch_reg(mid, pid=os.getpid(), pid_at=time.time(), pid_claimed=True)
 
 
 def started_before(pid, t):
