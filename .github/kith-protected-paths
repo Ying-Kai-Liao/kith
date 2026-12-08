@@ -109,6 +109,7 @@ kernel/tests/kith-sessions-core-check
 kernel/tests/kith-threads-race
 serve/host/src/api/access_core_tests.rs
 serve/host/src/api/roles_props/rooms.rs
+serve/host/src/chat/group.rs
 serve/host/src/chat/room_people.rs
 serve/host/src/detached/core_runs.rs
 serve/host/src/terminal/core_holders.rs
