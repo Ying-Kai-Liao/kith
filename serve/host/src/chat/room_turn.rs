@@ -76,6 +76,13 @@ impl RoomBasis {
         Self { room: room.to_owned(), people, room_gen, join_gen, floor }
     }
 
+    /// Whether a turn queued under `composed` (the basis its prompt was made for, none for a turn no conversation composed)
+    /// may start in the room as it is now (`self`) on an actor that is a room person's (`room_actor`) or the owner's: the room's
+    /// people are the same and the actor is the one for that level. A kick queued before a person joined fails this.
+    pub fn still_composed_for(&self, composed: Option<&RoomBasis>, room_actor: bool) -> bool {
+        self.people == composed.map_or(&[][..], |b| &b.people[..]) && room_actor == (self.level() == Level::Room)
+    }
+
     pub fn level(&self) -> Level {
         if self.people.is_empty() { Level::Owner } else { Level::Room }
     }

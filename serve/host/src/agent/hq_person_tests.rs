@@ -222,6 +222,7 @@ async fn a_persons_launch_with_access_carries_what_their_conversation_was_given(
             interactive: false,
             schedule: None,
             owner_channel: false,
+            team: None,
         };
         let grant = RunGrant::issue(&table, identity).unwrap();
         let env = grant.env(&sock);

@@ -32,6 +32,10 @@ use crate::store::{
     BotConfig, BotGuest, BotKind, BotState, Charge, ConvState, Conversation, EndedWhy, Entry, EntryKind, Lane, Stay,
     Store, is_person_message, now_ms,
 };
+mod responders;
+
+pub(crate) use responders::{responders, responders_in};
+
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -426,10 +430,18 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
                     break;
                 }
                 let since_user = since_last_user_message(hub, conv)?;
-                let mut speakers: Vec<String> = responders(&members, &since_user, basis.level() == Level::Room)
-                    .into_iter()
-                    .map(|m| m.id.clone())
-                    .collect();
+                // In a goal's thread a line that names nobody is the lead's (team agents T2).
+                let goal_lead = lane
+                    .thread
+                    .as_deref()
+                    .and_then(|t| hub.store.team_goal_in(&group_id, t))
+                    .filter(|g| matches!(g.state.as_str(), "open" | "stuck"))
+                    .map(|g| g.lead);
+                let mut speakers: Vec<String> =
+                    responders_in(&members, &since_user, basis.level() == Level::Room, goal_lead.as_deref())
+                        .into_iter()
+                        .map(|m| m.id.clone())
+                        .collect();
                 // The person message this round answers: an outside bot that joined after it never saw it.
                 let trigger = since_user.first().map_or(0, |e| e.seq);
                 speakers.retain(|id| sees(hub, &group_id, id, trigger));
@@ -539,8 +551,15 @@ async fn run_steps(hub: &Arc<Hub>, conv: &mut Conversation) -> Result<()> {
             conv.queue.spoke += 1;
             // Agents the reply @-mentions are woken after everyone already queued.
             let latest = latest_message_seq(hub, &lane);
+            // Not from the lead's reply in a goal's thread: team turns don't chain, handing work is `kith team hand`.
+            let leads_here = lane
+                .thread
+                .as_deref()
+                .and_then(|t| hub.store.team_goal_in(&group_id, t))
+                .is_some_and(|g| member.hq_agent.as_deref() == Some(g.lead.as_str()));
             let woken: Vec<String> = members
                 .iter()
+                .filter(|_| !leads_here)
                 .filter(|m| m.id != member.id && !conv.queue.waiting.contains(&m.id))
                 .filter(|m| handles(&m.name).iter().any(|h| mentions(&text, h)))
                 .filter(|m| sees(hub, &group_id, &m.id, latest))
@@ -891,22 +910,6 @@ fn since_last_user_message(hub: &Hub, conv: &Conversation) -> Result<Vec<Entry>>
     });
     let start = recent.iter().rposition(is_person_message).unwrap_or(0);
     Ok(recent[start..].to_vec())
-}
-
-/// Who answers: the members @-mentioned since the user's last message, or everyone
-/// when nobody (or `@all` / `@everyone`) is.
-///
-/// In a room with people (`with_people`) only a member somebody @-mentions answers, never everyone: no mention starts
-/// nothing, and `@all` is not a mention (rule 6; the author is not asked to pay for a whole room).
-pub(crate) fn responders<'a>(members: &'a [BotConfig], messages: &[Entry], with_people: bool) -> Vec<&'a BotConfig> {
-    let texts: Vec<&str> = messages.iter().filter_map(|e| e.data["text"].as_str()).collect();
-    let named: Vec<&BotConfig> =
-        members.iter().filter(|m| texts.iter().any(|t| handles(&m.name).iter().any(|h| mentions(t, h)))).collect();
-    if with_people {
-        return named;
-    }
-    let everyone = texts.iter().any(|t| mentions(t, "all") || mentions(t, "everyone"));
-    if everyone || named.is_empty() { members.iter().collect() } else { named }
 }
 
 /// Ways to @-mention a bot: its full name, without spaces, or its first word (lowercased).

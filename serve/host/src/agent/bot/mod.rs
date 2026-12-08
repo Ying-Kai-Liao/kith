@@ -31,6 +31,7 @@ mod queue;
 mod room;
 mod room_turn;
 mod session;
+mod team;
 mod turn;
 mod updates;
 mod writer;
@@ -229,6 +230,7 @@ pub fn spawn(hub: Arc<Hub>, cfg: BotConfig, home: Lane, tidier: mpsc::UnboundedS
         conn_room: String::new(),
         conn_members: crate::agent::hq::Members::Unknown,
         conn_gen: 0,
+        conn_team: false,
         backup_sessions: HashMap::new(),
         preface: None,
         attempt_prompt: None,
@@ -463,6 +465,8 @@ struct Actor {
     /// only while it is still the room's gen, so a join then a leave, which leaves the members as they were, still
     /// starts it again.
     conn_gen: i64,
+    /// Whether the process was started with a lead's team token (see `ensure_hq_session`).
+    conn_team: bool,
     /// The sessions a backup entry holds for this actor, by (entry, thread root or empty). Kept in memory only: the
     /// stored sessions are the agent's own, which come back when its limit lifts.
     backup_sessions: HashMap<(String, String), String>,

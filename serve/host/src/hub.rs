@@ -261,6 +261,7 @@ impl Hub {
         hq::start(self);
         crate::feed::like::start(self);
         crate::followups::start(self);
+        crate::team::start(self);
         crate::feed::shot::backfill(self);
         crate::terminal::start(self);
         Ok(())
@@ -362,6 +363,8 @@ impl Hub {
         cfg.person.clone_from(&row.config.person);
         // A bot an agent rename folded into another stays folded and out of sight (see `BotRow::is_hq_live`).
         cfg.merged_into.clone_from(&row.config.merged_into);
+        // A room's lead is the owner's to set (`setRoomLead`); an edit of the room keeps it, unless that lead left the room.
+        cfg.lead.clone_from(&row.config.lead);
         cfg.hidden |= cfg.merged_into.is_some();
         if cfg.is_hq() {
             refuse_cli_owned(&row.config, &cfg)?;
@@ -388,6 +391,7 @@ impl Hub {
         }
         if cfg.is_group() {
             cfg.members = crate::chat::group::valid_members(&self.store, &cfg.id, &cfg.members)?;
+            crate::team::lead_stays(&self.store, &mut cfg)?;
         }
         cfg.clean_avatar_source();
         cfg.clean_project();
