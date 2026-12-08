@@ -155,7 +155,7 @@ def cmd_done(a):
         kith_chain.update(LEDGER, sig, noted=True, why='called: ' + status)
         print(status)
         return 0
-    # No call went (rate-limited, busy, no key, host down): the result is the note.
+    # No call went (busy, no key, host down): the result is the note.
     if note('Health check: %s. PR: %s (I could not call: %s)' % (summary_of(ent), url, status or 'no answer')):
         kith_chain.update(LEDGER, sig, noted=True, why='noted: ' + (status or 'call failed'))
     print('noted (%s)' % (status or 'call failed'))
