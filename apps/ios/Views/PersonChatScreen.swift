@@ -3,7 +3,7 @@ import KithUI
 import SwiftUI
 import os
 
-private let bindLog = Logger(subsystem: "com.yingkailiao.kith.ios", category: "PersonChat")
+private let bindLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Kith", category: "PersonChat")
 
 extension View {
     /// Hands the account's person chats to everything below, when it has any.
