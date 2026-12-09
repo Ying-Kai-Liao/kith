@@ -232,9 +232,11 @@ struct ChatRow: View {
 /// A chat's time separator: Today 3:27 AM.
 struct TimeSeparator: View {
     let date: Date
+    /// The divider holds a whole day (the room's), so it names the day and no time.
+    var dayOnly = false
 
     var body: some View {
-        Text(RelativeTime.separator(date))
+        Text(dayOnly ? RelativeTime.day(date) : RelativeTime.separator(date))
             .kithText(.secondary)
             .foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity)
