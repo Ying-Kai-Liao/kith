@@ -142,6 +142,15 @@ public enum RelativeTime {
         return day + " " + date.formatted(date: .omitted, time: .shortened)
     }
 
+    /// A day on its own, for dividers that stand for a whole day (a room's): Today · Yesterday · Sep 16. The time is left
+    /// out because the divider holds the day's start, which would read "Today 12:00 AM".
+    public static func day(_ date: Date) -> String {
+        let cal = Calendar.current
+        return cal.isDateInToday(date) ? String(localized: "Today")
+            : cal.isDateInYesterday(date) ? String(localized: "Yesterday")
+            : date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
     public static func until(_ date: Date, now: Date = .now) -> String {
         let s = max(0, date.timeIntervalSince(now))
         let h = Int(s / 3600), m = Int(s.truncatingRemainder(dividingBy: 3600) / 60)

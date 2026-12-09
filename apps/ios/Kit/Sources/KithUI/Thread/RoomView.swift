@@ -119,7 +119,7 @@ struct RoomView: View {
     @ViewBuilder private func rowView(_ row: RoomRow) -> some View {
         switch row {
         case .day(let date):
-            TimeSeparator(date: date)
+            TimeSeparator(date: date, dayOnly: true)
         case .prompt(_, let who, let text, _):
             PromptLine(who: who, text: text, lines: nil).padding(.top, 12)
         case .user(let entry):
