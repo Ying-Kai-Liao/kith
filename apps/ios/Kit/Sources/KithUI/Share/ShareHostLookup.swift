@@ -23,6 +23,7 @@ public struct ShareHostCandidate {
     }
 }
 
+@MainActor
 public enum ShareHostLookup {
     /// `candidates` are only the owner's own computers (never a guest's, a bot's or a shared one): a share is owner-only on
     /// the Mac. With one, the share goes straight to it, since the Mac itself refuses a contact it doesn't list; with

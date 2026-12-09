@@ -542,10 +542,10 @@ private func candidate(_ host: Mac, connecting: Bool = false, ids: [String]?, as
     }
 }
 
-private func outcome(_ o: ShareHostOutcome) -> (found: Bool, reason: String?) {
+private func outcome(_ o: ShareHostOutcome) -> (found: Bool, reason: String?, host: Mac?) {
     switch o {
-    case .found: return (true, nil)
-    case .missing(let reason): return (false, reason)
+    case .found(let host): return (true, nil, host as? Mac)
+    case .missing(let reason): return (false, reason, nil)
     }
 }
 
@@ -560,7 +560,8 @@ private func outcome(_ o: ShareHostOutcome) -> (found: Bool, reason: String?) {
     let a = Mac(), b = Mac()
     // Only the second lists it.
     let found = await ShareHostLookup.resolve([candidate(a, ids: ["ct_9"]), candidate(b, ids: ["ct_1"])], contactId: "ct_1")
-    if case .found(let host) = found { #expect((host as AnyObject) === b) } else { Issue.record("not found") }
+    #expect(outcome(found).found)
+    #expect(outcome(found).host === b)
     // The list call fails on one and answers without the contact on the other: the call failed.
     #expect(outcome(await ShareHostLookup.resolve([candidate(a, ids: nil), candidate(b, ids: [])], contactId: "ct_1")).reason == "noAnswer")
     // A failed list on one and the contact on the other still finds it.
