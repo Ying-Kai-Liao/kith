@@ -156,6 +156,26 @@ extension PersonChatStore {
         }
     }
 
+    /// Whether a share is still waiting to be sent: a row the Mac's removal refusal hasn't stopped (that one waits for add back).
+    public var hasWaitingShares: Bool {
+        snapshot.contacts.values.contains { ($0.outbox ?? []).contains { !$0.removedByYou } }
+    }
+
+    /// Keeps trying the waiting shares until none is left or the caller's task is cancelled (its screen went away): after
+    /// 2s, 4s, 8s ... up to a minute between tries, with no cap on tries. Every try is `flushShareOutbox`, so each row keeps
+    /// its `requestId` and `shareSending` stops two tries running at once. A single flush at connect or foreground isn't
+    /// enough: the connection or the Mac's chat list may not be answering yet at that moment, and nothing else would try again.
+    public func retryShareOutbox() async {
+        var wait = Duration.seconds(2)
+        while hasWaitingShares {
+            await pause(wait)
+            // `pause` swallows its own cancellation, so look here.
+            if Task.isCancelled { return }
+            await flushShareOutbox()
+            wait = min(wait * 2, .seconds(60))
+        }
+    }
+
     /// The Mac's refusal while this account's own removal of the person stands (package D). Matched by words until the code is fixed.
     static func isRemovedRefusal(_ error: Error) -> Bool {
         guard case let HostError.http(_, message) = error else { return false }
@@ -195,8 +215,8 @@ extension PersonChatStore {
         var found = given
         if found == nil { found = await shareHost?(row.contactId) }
         if found == nil { found = await hostFor?(row.contactId) }
-        // No computer now: the row stays, and so does the card that says so.
-        guard let host = found else { return }
+        // No computer now: the row stays, and so does the card that says so (or why a computer that is on wasn't used).
+        guard let host = found else { return setReason(shareHostMissing?(row.contactId), row) }
         do {
             let result = try await host.shareAgent(userId: row.userId, agents: row.items, requestId: row.requestId)
             // The answer clears the row, whether or not the card has reached the cloud yet (`sent`): the Mac keeps it.
@@ -207,9 +227,10 @@ extension PersonChatStore {
             }
             persist()
         } catch let error as URLError where Self.isOffline(error) {
-            return
+            setReason("offline", row)
         } catch let error as HostError where error.isTransient {
-            return
+            // The relay saying the computer is off is the one true "Mac is off"; a dropped link is not.
+            if case .computerOffline = error { setReason(nil, row) } else { setReason("dropped", row) }
         } catch where Self.isRemovedRefusal(error) {
             // Never a red error and never a card: the row stays, and its card says why.
             mutate(row.contactId) { st in
@@ -221,6 +242,14 @@ extension PersonChatStore {
             persist()
             self.error = (error as? HostError)?.errorDescription ?? "Couldn't share that. Try again."
         }
+    }
+
+    /// Keeps why the last try didn't go on the row, so its card never says the Mac is off when it isn't.
+    private func setReason(_ reason: String?, _ row: ShareOutboxRow) {
+        mutate(row.contactId) { st in
+            if let i = st.outbox?.firstIndex(where: { $0.requestId == row.requestId }) { st.outbox?[i].reason = reason }
+        }
+        persist()
     }
 
     private func clear(_ row: ShareOutboxRow) {
