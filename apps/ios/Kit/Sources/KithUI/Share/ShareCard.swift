@@ -104,7 +104,7 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     public var at: Int64
     /// The Mac refused: "removed" while this account's own removal of the person stands. The row waits for Add back.
     public var refusal: String?
-    /// Why the last try didn't go, as a short code: "offline", "connecting", "dropped" or "noAnswer" (`waitingLine` words them). Nil before
+    /// Why the last try didn't go, as a short code: "offline", "connecting", "dropped", "noAnswer" (the call to the Mac failed) or "notOnMac" (the Mac doesn't list this person) (`waitingLine` words them). Nil before
     /// any try and when no owned Mac is on, the case the card calls waiting for the Mac. Cleared when the share is sent.
     public var reason: String?
 
@@ -130,6 +130,7 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
         case nil, "": return "Sends when your Mac is on"
         case "offline": return "Sends when you're back online"
         case "connecting": return "Connecting to your Mac…"
+        case "notOnMac": return "Sends when this chat's Mac is on"
         case "noAnswer": return "Your Mac didn't answer · trying again"
         default: return "Couldn't reach your Mac · trying again"
         }
