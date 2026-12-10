@@ -115,6 +115,21 @@ pub fn has_work_key(wk: &str) -> bool {
     wk.rsplit_once('#').is_some_and(|(key, _)| CORE.get().is_some_and(|core| core.has_thread(key)))
 }
 
+/// What an owner run of a channel thread carries as its token's room (`run::owner_token_room`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ThreadRoom {
+    /// A private thread: no room.
+    Private,
+    /// Any other: the group's `<connection>:<chat>`, or `channel:<key>` when the chat is unknown.
+    Group(String),
+}
+
+/// The room an owner run of the thread behind `wk` carries in its token; `None` when `wk` is no channel thread. Every door
+/// that starts a run of the thread (its channel run, a card's resume, the wake clock) reads it here, so they agree.
+pub fn owner_thread_room(wk: &str) -> Option<ThreadRoom> {
+    CORE.get()?.owner_thread_room(wk)
+}
+
 /// The Claude sessions of the thread behind `wk`; none without channels.
 pub fn thread_sessions(wk: &str) -> Vec<String> {
     CORE.get().map_or_else(Vec::new, |core| core.thread_sessions(wk))

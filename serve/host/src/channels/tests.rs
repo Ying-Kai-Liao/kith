@@ -1226,3 +1226,21 @@ async fn what_the_agent_sends_is_not_delivered_once_access_is_lost_during_the_tu
     let outboxes = std::fs::read_dir(r.dir.join("data/outbox")).map_or(0, Iterator::count);
     assert_eq!(outboxes, 0, "the run's outbox is removed, posts and all");
 }
+
+// A card's resume and the wake clock read an owner token's room from the thread record (`owner_thread_room`), the same
+// `private` and `room` the thread's channel run reads: a group thread's chat, a private one's none, an unmarked thread with
+// no chat `channel:<key>`, and a key no thread has: not a channel thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_tokens_room_comes_from_the_thread_record() {
+    let r = Rig::new();
+    r.core.with(|i| {
+        i.st.threads.insert("g".into(), json!({"person": "kai", "private": false, "room": "telegram:-100"}));
+        i.st.threads.insert("p".into(), json!({"person": "kai", "private": true, "room": "telegram:42"}));
+        i.st.threads.insert("u".into(), json!({"person": "kai"}));
+    });
+    assert_eq!(r.core.owner_thread_room("g#echo"), Some(super::ThreadRoom::Group("telegram:-100".into())));
+    assert_eq!(r.core.owner_thread_room("p#echo"), Some(super::ThreadRoom::Private));
+    assert_eq!(r.core.owner_thread_room("u#echo"), Some(super::ThreadRoom::Group("channel:u".into())));
+    assert_eq!(r.core.owner_thread_room("x#echo"), None);
+    assert_eq!(r.core.owner_thread_room("no-agent"), None);
+}

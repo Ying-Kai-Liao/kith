@@ -42,6 +42,7 @@
 //! neighbouring run. The peer pid of the connection must descend from the pid the run's process was started as.
 
 use crate::LockExt as _;
+use crate::channels::ThreadRoom;
 use anyhow::{Context, Result};
 use kith_kernel::permit;
 use serde_json::{Value, json};
@@ -720,10 +721,15 @@ fn owner_env_identity(
     RunIdentity { room, owner_channel, ..ask_identity(agent, session, reply) }
 }
 
-/// The group room an owner run's `KITH_ROOM` names: any room but a one-to-one (`1:1:<agent>:<person>`,
-/// `agent::hq::room_of`). A private thread's run is in its 1:1 and gets none; a channel group's gets its `<connection>:<chat>`.
-fn owner_group_room(room: Option<String>) -> Option<String> {
-    room.filter(|r| !r.is_empty() && !r.starts_with("1:1:"))
+/// The group room an owner run is in. A channel thread's (`thread`, from `channels::owner_thread_room`) wins, so a card's
+/// resume and the wake clock, which set no `KITH_ROOM`, carry the same room as the thread's own run. Otherwise any room
+/// `KITH_ROOM` names but a one-to-one (`1:1:<agent>:<person>`, `agent::hq::room_of`); an empty or missing one is none.
+fn owner_group_room(thread: Option<ThreadRoom>, kith_room: Option<String>) -> Option<String> {
+    match thread {
+        Some(ThreadRoom::Private) => None,
+        Some(ThreadRoom::Group(room)) => Some(room),
+        None => kith_room.filter(|r| !r.is_empty() && !r.starts_with("1:1:")),
+    }
 }
 
 /// For a run started from an environment list (channel runs): when it names a person, issues a grant and adds the
@@ -766,7 +772,8 @@ fn grant_for_env_with(
             get("KITH_PROJECT").as_deref(),
         )?
     } else {
-        owner_ask_grant_for(agent, session, reply, owner_channel, owner_group_room(get("KITH_ROOM")))?
+        let room = owner_group_room(crate::channels::owner_thread_room(session), get("KITH_ROOM"));
+        owner_ask_grant_for(agent, session, reply, owner_channel, room)?
     };
     env.extend(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
     Some(grant)
@@ -1882,29 +1889,44 @@ mod tests {
         }
     }
 
-    // An owner channel run in a group (`channels::run`: KITH_ROOM is the group's `<connection>:<chat>`) carries the room in
-    // its token, so a follow-up set from it is refused; the same owner's private thread (KITH_ROOM is its 1:1) still sets one.
+    // An owner run of a group channel thread carries the room in its token, so a follow-up set from it is refused: its own
+    // channel run (KITH_ROOM is the group's `<connection>:<chat>`), a card's resume or a wake (no KITH_ROOM; the room comes
+    // from the thread record), and a thread with no private mark and no chat (`channel:<key>`). The owner's private thread
+    // (KITH_ROOM its 1:1, or a resume of it) still sets one.
     #[test]
     fn an_owner_run_in_a_group_carries_the_room_and_cannot_set_a_follow_up() {
         let t = open_table();
         let group = crate::agent::hq::room_of("echo", None, Some("telegram:-1001"));
         let private = crate::agent::hq::room_of("echo", None, None);
-        assert_eq!(owner_group_room(Some(private.clone())), None, "a 1:1 is no group");
-        assert_eq!(owner_group_room(Some(String::new())), None);
-        assert_eq!(owner_group_room(None), None);
-        let ask = |room: &str, owner_channel: bool, pid: u32| {
-            let who = owner_env_identity("echo", "wk#1", None, owner_channel, owner_group_room(Some(room.to_owned())));
-            let token = t.insert_ask(who, pid, Duration::from_secs(60)).unwrap();
+        assert_eq!(owner_group_room(None, Some(private.clone())), None, "a 1:1 is no group");
+        assert_eq!(owner_group_room(None, Some(String::new())), None);
+        assert_eq!(owner_group_room(None, None), None);
+        assert_eq!(owner_group_room(Some(ThreadRoom::Private), Some(group.clone())), None, "the thread record wins");
+        let pid = std::cell::Cell::new(10);
+        let ask = |room: Option<String>, owner_channel: bool| {
+            pid.set(pid.get() + 1);
+            let who = owner_env_identity("echo", "wk#1", None, owner_channel, room);
+            let token = t.insert_ask(who, pid.get(), Duration::from_secs(60)).unwrap();
             let l =
                 json!({"token": token, "method": "followUp", "at": 1_900_000_000_000_i64, "reason": "r", "task": "t"});
-            authorize(&t, l.to_string().as_bytes(), peer(pid))
+            authorize(&t, l.to_string().as_bytes(), peer(pid.get()))
         };
-        let Err(Response::Line(got)) = ask(&group, false, 11) else {
-            panic!("a group run's follow-up was not refused")
+        let refused = |room: Option<String>, what: &str| {
+            let Err(Response::Line(got)) = ask(room, false) else { panic!("{what}: the follow-up was not refused") };
+            assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some("room")), "{what}");
         };
-        assert_eq!((got["ok"].clone(), got["reason"].as_str()), (json!(false), Some("room")));
-        let job = ask(&private, true, 12).expect("the owner's private thread sets a follow-up");
+        refused(owner_group_room(None, Some(group.clone())), "the group's channel run");
+        refused(owner_group_room(Some(ThreadRoom::Group(group.clone())), None), "a resumed group thread");
+        refused(
+            owner_group_room(Some(ThreadRoom::Group("channel:t:1".to_owned())), None),
+            "a thread with no mark and no chat",
+        );
+        let job =
+            ask(owner_group_room(None, Some(private)), true).expect("the owner's private thread sets a follow-up");
         assert_eq!((job.identity.room, job.identity.owner_channel), (None, true));
+        let job = ask(owner_group_room(Some(ThreadRoom::Private), None), false)
+            .expect("a resumed private thread sets a follow-up");
+        assert_eq!(job.identity.room, None);
     }
 
     // `followUp`, `followUps`, `followUpCancel` (runauth/followups.rs) have no room exception: a guest, a room person and a
