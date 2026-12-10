@@ -110,7 +110,7 @@ async fn declining_and_ringing_out_leave_a_line_in_the_chat() {
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn a_person_is_on_one_call_and_an_agent_may_ring_again() {
+async fn a_person_is_on_one_call_and_the_owners_chat_may_ring_again() {
     let r = Rig::new().await;
     let (house, money) = (r.owner_bot("house"), r.owner_bot("money"));
     let id = ring_for(&r, &house, "one")["id"].as_str().unwrap().to_owned();
@@ -118,7 +118,7 @@ async fn a_person_is_on_one_call_and_an_agent_may_ring_again() {
     assert_eq!(ring_for(&r, &house, "again")["status"], "busy", "the same agent twice quickly");
     decline_now(&r, &id);
 
-    // Declined, so nobody is busy: the same agent may ring again at once, however often it has.
+    // Declined, so nobody is busy: the owner's chat may ring again at once, however often it has.
     for n in 0..8 {
         let again = ring_for(&r, &house, "again");
         assert_eq!(again["status"], "ringing", "ring {n}");
@@ -129,6 +129,77 @@ async fn a_person_is_on_one_call_and_an_agent_may_ring_again() {
 
 fn decline_now(r: &Rig, id: &str) {
     settle(&r.hub, id, State::Declined, None).unwrap();
+}
+
+/// Moves every ring the floor remembers for `chat` this far into the past.
+fn age(r: &Rig, chat: &str, ms: i64) {
+    r.hub.calls.inner.locked().rung.get_mut(chat).unwrap().iter_mut().for_each(|t| *t -= ms);
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn an_invited_persons_chat_rings_once_per_ten_minutes_and_six_times_a_day() {
+    let r = Rig::new().await;
+    let mine = r.owner_bot("house");
+    let (_, theirs) = sam(&r).await;
+    let sam_run = env_for(&r.hub, &theirs);
+
+    let first = cli(&r, &sam_run, "first").await;
+    assert_eq!(first["status"], "ringing");
+    decline_now(&r, first["id"].as_str().unwrap());
+    // Sam is free again, but the chat rang just now: the second within 10 minutes is refused, whatever `from` it names.
+    let second = cli(&r, &sam_run, "second").await;
+    assert_eq!(second["status"], "rate-limited");
+    assert!(second["retryAfterSeconds"].as_i64().unwrap() > 500, "{second}");
+    let (chat, key) = env_of(&sam_run);
+    let other_from = json!({"chat": chat, "key": key, "reason": "x", "from": "architect"});
+    assert_eq!(rpc(&r, &Caller::Local, "callPerson", other_from).await.unwrap()["status"], "rate-limited");
+    // The owner's chat with the same agent is not held by Sam's floor.
+    let owners = ring_for(&r, &mine, "owner");
+    assert_eq!(owners["status"], "ringing");
+    decline_now(&r, owners["id"].as_str().unwrap());
+
+    // Ten minutes on, Sam's chat rings again, up to six in a day; the seventh is refused until the oldest is a day old.
+    age(&r, &theirs, 11 * 60 * 1000);
+    for n in 2..=6 {
+        let out = cli(&r, &sam_run, "again").await;
+        assert_eq!(out["status"], "ringing", "call {n}");
+        decline_now(&r, out["id"].as_str().unwrap());
+        age(&r, &theirs, 11 * 60 * 1000);
+    }
+    let seventh = cli(&r, &sam_run, "seventh").await;
+    assert_eq!(seventh["status"], "rate-limited", "six in the last day");
+    let wait = seventh["retryAfterSeconds"].as_i64().unwrap();
+    assert!(wait > 22 * 60 * 60, "waits for the oldest call to be a day old: {wait}");
+    age(&r, &theirs, wait * 1000);
+    assert_eq!(cli(&r, &sam_run, "next day").await["status"], "ringing");
+}
+
+/// The floor is the chat's: a person renamed in the chat's row (or any change of the id it names) starts no new count.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn the_floor_follows_the_chat_not_the_persons_id() {
+    let r = Rig::new().await;
+    let (_, theirs) = sam(&r).await;
+    let first = ring_for(&r, &theirs, "first");
+    decline_now(&r, first["id"].as_str().unwrap());
+    let mut row = r.hub.store.bot(&theirs).unwrap().unwrap();
+    row.config.person = Some("samuel".into());
+    r.hub.store.save_bot(&row.config).unwrap();
+    assert_eq!(ring_for(&r, &theirs, "renamed")["status"], "rate-limited");
+}
+
+#[tokio::test]
+async fn the_ring_history_survives_a_restart() {
+    let dir = std::env::temp_dir().join(format!("kith-calls-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("call-floor.json");
+    let first = Calls::open(Some(path.clone()), RING_MS);
+    first.save(&HashMap::from([("sams-chat".to_owned(), vec![now_ms() - 1000])]));
+    let again = Calls::open(Some(path), RING_MS);
+    assert_eq!(again.inner.locked().rung["sams-chat"].len(), 1);
+    assert!(Calls::open(None, RING_MS).inner.locked().rung.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
@@ -434,13 +505,15 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     assert_eq!(rung_for(&id), [("owner-phone".to_owned(), true)]);
     decline_now(&r, &id);
 
-    // ...and Sam's own open app no longer holds Sam's call.
+    // ...and Sam's own open app no longer holds Sam's call (ten minutes on, past the floor).
+    age(&r, &theirs, 11 * 60 * 1000);
     let held = ring_for(&r, &theirs, "app open")["id"].as_str().unwrap().to_owned();
     assert_eq!(rung_for(&held), [("sam-phone".to_owned(), false)]);
     r.hub.phone_left(Some("sam"));
 }
 
-/// No follow-up gate and no gap: a call rings whatever run it comes from, and a second one right after goes through.
+/// No follow-up gate and, in the owner's chat, no gap: a call rings whatever run it comes from, and a second one right
+/// after goes through.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
 async fn a_call_is_not_held_by_a_follow_up_gate_or_a_gap() {

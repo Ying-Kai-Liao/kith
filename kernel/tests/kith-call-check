@@ -12,7 +12,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 echo secret-token > "$tmp/token"
 cat > "$tmp/host.py" <<'PY'
 import http.server, json, sys
-answers = {'a': {'status': 'ringing', 'id': '1'}, 'c': {'status': 'busy'}, 'd': {'status': 'not-allowed'}, 'e': {'status': 'declined'}}
+answers = {'a': {'status': 'ringing', 'id': '1'}, 'b': {'status': 'rate-limited', 'retryAfterSeconds': 540},
+           'c': {'status': 'busy'}, 'd': {'status': 'not-allowed'}, 'e': {'status': 'declined'}}
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -61,10 +62,11 @@ code=0; "$call" --result >/dev/null 2>&1 || code=$?; [[ $code == 2 ]] || fail "-
 code=0; env -u KITH_CALL_KEY -u HQ_CALL_KEY "$call" "a" >/dev/null 2>&1 || code=$?
 [[ $code == 7 ]] || fail "a run without the key should be not-allowed (7), got $code"
 
-for pair in "c:5" "d:7" "e:3"; do
+for pair in "b:6" "c:5" "d:7" "e:3"; do
   code=0; out=$("$call" "${pair%%:*}") || code=$?
   [[ $code == ${pair##*:} ]] || fail "'${pair%%:*}' exited $code ($out), wanted ${pair##*:}"
 done
+[[ $("$call" b || true) == "rate-limited (try again in 540 s)" ]] || fail "retry hint missing"
 
 code=0; "$call" >/dev/null 2>&1 || code=$?; [[ $code == 2 ]] || fail "no reason should be a usage error, got $code"
 code=0; KITH_SERVE_DIR="$tmp/none" "$call" "a" >/dev/null 2>&1 || code=$?; [[ $code == 1 ]] || fail "unreachable host should exit 1, got $code"

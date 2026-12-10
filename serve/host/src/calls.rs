@@ -1,7 +1,8 @@
 //! An agent calling its person: a pending incoming call that every open app of that person shows full screen.
 //!
-//! The call lives in memory (a host restart drops it). There is no limit on how often an agent may ring; a person is
-//! only on one call at a time (`busy`). It reaches apps as a `call` event on the ordinary event stream, so the relay
+//! The call lives in memory (a host restart drops it). A person is only on one call at a time (`busy`). The owner's
+//! chats may ring as often as they like; a chat with an invited person rings at most once per 10 minutes and 6 times a
+//! day (`rate-limited`), and that ring history is kept on disk so a restart doesn't reset it. It reaches apps as a `call` event on the ordinary event stream, so the relay
 //! carries it too, and `event_for` routes it by the chat's owner: the owner's devices for an owner chat, only that
 //! person's devices for an invitee's. Accepting starts an ordinary Kith voice call in the app; declining or letting
 //! it ring out leaves a line in the chat. An app that isn't open is pushed to (`push::ring`) even when a phone
@@ -15,12 +16,17 @@ use crate::store::{EntryKind, Lane, now_ms};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long a call rings before it counts as missed.
 pub const RING_MS: i64 = 45_000;
+/// A chat with an invited person rings once per this long, and at most `PER_DAY` times in any 24 hours.
+const MIN_GAP_MS: i64 = 10 * 60 * 1000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const PER_DAY: usize = 6;
 /// An accepted call counts as active (so another agent's call is busy) until the app logs its end, or this long.
 const ACTIVE_MS: i64 = 30 * 60 * 1000;
 /// An accepted call counts as dropped when the app hasn't started its voice call (`callGreet`) within this long.
@@ -82,21 +88,30 @@ impl Call {
 #[derive(Default)]
 struct Inner {
     calls: HashMap<String, Call>,
+    /// Chat with an invited person -> when its calls rang in the last day, oldest first. Owner chats aren't kept.
+    rung: HashMap<String, Vec<i64>>,
 }
 
 pub struct Calls {
     ring_ms: AtomicI64,
+    path: Option<PathBuf>,
     inner: Mutex<Inner>,
 }
 
 impl Calls {
-    pub fn open(ring_ms: i64) -> Self {
-        Self { ring_ms: AtomicI64::new(ring_ms), inner: Mutex::new(Inner { calls: HashMap::new() }) }
+    pub fn open(path: Option<PathBuf>, ring_ms: i64) -> Self {
+        let rung = path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self { ring_ms: AtomicI64::new(ring_ms), path, inner: Mutex::new(Inner { calls: HashMap::new(), rung }) }
     }
 
-    /// The host's own.
+    /// The host's own: the ring history lives in its data folder (not in unit tests, whose hubs share one).
     pub fn for_host() -> Self {
-        Self::open(RING_MS)
+        let path = (!cfg!(test)).then(|| crate::service::data_dir().join("call-floor.json"));
+        Self::open(path, RING_MS)
     }
 
     fn ring_ms(&self) -> i64 {
@@ -106,6 +121,18 @@ impl Calls {
     #[cfg(test)]
     fn set_ring_ms(&self, ms: i64) {
         self.ring_ms.store(ms, Ordering::Relaxed);
+    }
+
+    fn save(&self, rung: &HashMap<String, Vec<i64>>) {
+        let Some(path) = &self.path else { return };
+        let tmp = path.with_extension("tmp");
+        let written = serde_json::to_vec(rung)
+            .map_err(std::io::Error::other)
+            .and_then(|b| std::fs::write(&tmp, b))
+            .and_then(|()| std::fs::rename(&tmp, path));
+        if let Err(error) = written {
+            tracing::warn!(%error, "couldn't save the call history");
+        }
     }
 
     /// The calls still ringing, as events, for an app that just connected.
@@ -232,7 +259,7 @@ pub fn chat_of(hub: &Hub, agent: &str, person: Option<&str>) -> Option<String> {
 }
 
 /// An agent rings its person. `bot_id` is the chat the agent works in, which also says who is called. The answer's
-/// `status` is `ringing`, `busy`, `quiet` or `not-allowed`. `from` is the agent a run says it is (`kith-call`
+/// `status` is `ringing`, `busy`, `rate-limited`, `quiet` or `not-allowed`. `from` is the agent a run says it is (`kith-call`
 /// sends `KITH_AGENT`): a label for the call screen only.
 #[cfg(test)]
 fn ring(hub: &Arc<Hub>, bot_id: &str, reason: &str, from: Option<&str>) -> Result<Value> {
@@ -257,6 +284,23 @@ fn ring_with(hub: &Arc<Hub>, bot_id: &str, reason: &str, from: Option<&str>, res
         // A person is on one call at a time, whoever it is with.
         if g.calls.values().any(|c| c.person == person && c.live(now)) {
             return Ok(json!({"status": "busy"}));
+        }
+        // The floor counts by chat, never by the person's id (a rename must not reset it) or the `from` a run picks.
+        // Only the owner's own chat (no person) is exempt; a group never gets here.
+        g.rung.retain(|_, ts| {
+            ts.retain(|t| now - t < DAY_MS);
+            !ts.is_empty()
+        });
+        if person.is_some() {
+            let rung = g.rung.entry(bot_id.to_owned()).or_default();
+            let gap = rung.last().map(|t| MIN_GAP_MS - (now - t)).filter(|w| *w > 0);
+            if gap.is_some() || rung.len() >= PER_DAY {
+                let retry = gap.unwrap_or_else(|| DAY_MS - (now - rung[rung.len() - PER_DAY]));
+                return Ok(json!({"status": "rate-limited", "retryAfterSeconds": retry / 1000 + 1}));
+            }
+            rung.push(now);
+            // Saved under the lock, so two rings can't write the file out of order.
+            hub.calls.save(&g.rung);
         }
         let call = Call {
             id: uuid::Uuid::new_v4().to_string(),
@@ -396,7 +440,7 @@ pub async fn ring_and_wait_with(
 pub fn tool() -> Value {
     json!({
         "name": "call_person",
-        "description": "Ring the person you work for, as a phone call in their open Kith app. Use it only when something needs their voice now. The answer's status is ringing (the call is on their screen; if they decline or miss it, your reason shows in the chat), busy, quiet (a follow-up you set yourself doesn't ring; post to the Feed instead) or not-allowed. Don't wait for it or call again.",
+        "description": "Ring the person you work for, as a phone call in their open Kith app. Use it only when something needs their voice now. The answer's status is ringing (the call is on their screen; if they decline or miss it, your reason shows in the chat), busy, rate-limited (an invited person can be rung once per 10 minutes and 6 times a day), quiet (a follow-up you set yourself doesn't ring; post to the Feed instead) or not-allowed. Don't wait for it or call again.",
         "inputSchema": {
             "type": "object",
             "properties": {"reason": {"type": "string", "description": "Why you are calling, in a few words. The person reads it on the call screen."}},
