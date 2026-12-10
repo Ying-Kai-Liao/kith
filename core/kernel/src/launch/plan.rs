@@ -213,6 +213,9 @@ pub fn plan_in(
     let a = parse_args(argv);
     let mut env = env0;
     sync_env(&mut env);
+    // What an enclosing launch exported for its own agent goes before this launch sets anything (the mark is the caller's,
+    // so it may only take out inherited values); this launch's own exports are set further down.
+    secrets::scrub_service_env(&mut env);
     // Windows: a process has `USERPROFILE`, and `HOME` only under Git Bash, which spells it `/c/Users/x` (no drive: not a
     // path here). Every rule below reads the home as `HOME`, so it is the profile folder unless it is already a Windows path.
     #[cfg(not(unix))]
@@ -1351,14 +1354,17 @@ pub fn plan_in(
         None
     };
     // The non-secret env of the services this agent opted into (`env_from`), for an engine whose sandbox can't ask the core.
-    // Owner runs only; a name already set stays as it is.
-    if p_owner {
+    // Owner runs only; a name already set stays as it is. What an enclosing launch exported was taken out at the top.
+    let service_vars = if p_owner {
         let mut sctx = secrets::Ctx::from_process(kernel);
         sctx.person = Some(person.clone()).filter(|p| !p.is_empty());
         let made = secrets::service_env(&sctx, &env, agent);
         made.notes.iter().for_each(|n| say(n));
-        secrets::apply_service_env(&mut env, made.vars);
-    }
+        made.vars
+    } else {
+        Vec::new()
+    };
+    secrets::apply_service_env(&mut env, service_vars);
     let merged = mcp::merged(
         p_owner,
         permit_bin.as_deref(),

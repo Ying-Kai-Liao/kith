@@ -373,7 +373,7 @@ private struct PlansSection: View {
                     PageGrid {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             let (account, window, percent) = row
-                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.windowLabel(window.name))",
+                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.shortWindowLabel(window.name))",
                                          value: "\(Int(percent.rounded()))%",
                                          fraction: percent / 100,
                                          detail: window.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" }) {

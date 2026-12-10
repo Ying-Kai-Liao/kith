@@ -104,11 +104,15 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     public var at: Int64
     /// The Mac refused: "removed" while this account's own removal of the person stands. The row waits for Add back.
     public var refusal: String?
+    /// Why the last try didn't go, as a short code: "offline", "connecting", "dropped" or "noAnswer" (`waitingLine` words them). Nil before
+    /// any try and when no owned Mac is on, the case the card calls waiting for the Mac. Cleared when the share is sent.
+    public var reason: String?
 
     public var id: String { requestId }
 
-    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64, refusal: String? = nil) {
+    public init(requestId: String, contactId: String, userId: String, agents: [Agent], at: Int64, refusal: String? = nil, reason: String? = nil) {
         self.refusal = refusal
+        self.reason = reason
         self.requestId = requestId
         self.contactId = contactId
         self.userId = userId
@@ -117,6 +121,19 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var removedByYou: Bool { refusal == "removed" }
+
+    /// The line under a waiting card: "Sends when your Mac is on" only while no owned Mac is on (no `reason`); a code from a
+    /// newer build reads as a dropped link.
+    public func waitingLine(sending: Bool) -> String {
+        if sending { return "Sending…" }
+        switch reason {
+        case nil, "": return "Sends when your Mac is on"
+        case "offline": return "Sends when you're back online"
+        case "connecting": return "Connecting to your Mac…"
+        case "noAnswer": return "Your Mac didn't answer · trying again"
+        default: return "Couldn't reach your Mac · trying again"
+        }
+    }
 
     /// What goes to the host.
     public var items: [HostContract.ShareAgentItem] { agents.map { HostContract.ShareAgentItem(agent: $0.agent, level: $0.level) } }

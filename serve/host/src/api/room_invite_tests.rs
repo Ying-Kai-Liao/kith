@@ -238,3 +238,47 @@ async fn the_answer_asks_again_when_her_agent_was_taken_away_while_it_waited() {
     assert_eq!(r.hub.store.entry(&card.id).unwrap().data["status"], "cancelled");
     assert!(r.hub.store.invite_rooms_todo().is_empty(), "no invite for someone who can no longer vouch");
 }
+
+/// Nobody is given anything: what [`crate::chat::room_post::seat_now`] then sees is the room allow alone.
+struct NoneGiven;
+
+impl crate::api::authority::Authority for NoneGiven {
+    fn granted(&self, _person: &str, _agent: &str) -> bool {
+        false
+    }
+}
+
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_seat_by_an_allow_goes_when_the_allowed_agent_leaves_the_room() {
+    let (r, room, phone) = rig().await;
+    let _core = Core::start_stepped(&r);
+    propose(&r, &phone, &room, "Ben").await.unwrap();
+    let card = open(&r).remove(0);
+    let made = call(&r, &Caller::Local, "respondPermission", answer(&card, "allow")).await.unwrap();
+    let ben = made["personId"].as_str().unwrap().to_owned();
+    call(&r, &Caller::Local, "addRoomPerson", json!({"room": room, "person": ben})).await.unwrap();
+    let ids = vec![ben.clone()];
+    let seat = crate::chat::room_people::live_seat(&r.hub.store, &ben, &room).await;
+    assert!(seat.is_some(), "seated by the allow on house");
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_some());
+    // The owner takes house out of the room: the allow was for house here, so nothing seats Ben any more.
+    call(&r, &Caller::Local, "updateBot", json!({"id": room, "members": [r.owner_bot("coder")]})).await.unwrap();
+    assert!(crate::chat::room_people::live_seat(&r.hub.store, &ben, &room).await.is_none(), "the seat outlived house");
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none());
+    assert!(!crate::chat::room_people::room_member_may(&r.hub.store, &ben, &room).await);
+    // house back in the room: the core still has the allow, so the seat is back.
+    let both = json!([r.owner_bot("house"), r.owner_bot("coder")]);
+    call(&r, &Caller::Local, "updateBot", json!({"id": room, "members": both})).await.unwrap();
+    assert!(crate::chat::room_people::live_seat(&r.hub.store, &ben, &room).await.is_some());
+    // A live check that read the core before the owner takes the allow back can't write it back (its epoch moved).
+    let taken = room_access::epoch(&room);
+    let remove = json!({"room": room, "person": ben, "agent": "house", "remove": true});
+    call(&r, &Caller::Local, "roomGrants", remove).await.unwrap();
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none(), "taken back");
+    let house: std::collections::BTreeSet<String> = ["house".to_owned()].into();
+    room_access::note_allowed(&room, &ids, &house, taken);
+    let agents = vec!["house".to_owned(), "coder".to_owned()];
+    assert!(!room_access::allowed_now(&ids, &room, &agents), "a stale check wrote the allow back");
+    assert!(crate::chat::room_post::seat_now(&NoneGiven, &r.hub.store, &ben, &ids, &room).is_none());
+}
