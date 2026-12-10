@@ -1,3 +1,5 @@
+# Known gaps (what the model leaves out; from the guest-accounts skill deleted in b5cba622a): rooms; bots; the Leave and
+#   undo stamp rules.
 # cfg	expected	(what it shows; the properties are in the cfg)
 # the design: every property holds (design-ren2 is the slow row: 7.25M states, about 12 minutes)
 design	pass

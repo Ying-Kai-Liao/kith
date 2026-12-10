@@ -1,3 +1,6 @@
+# Known gaps (what the model leaves out; from the team-agents skill's "Not modeled"): the crash window between kith ask
+#   and the item row; PR spacing, per-head keys, the 24 h not-found, unreadable PRs; more/drop/a second PR/capped/cards;
+#   G2-G4; run tokens and the membership lock; room deletion; a member's revoke; one goal per room; P5.
 # variant	cfg	property	expected
 # property "all" runs the cfg as it is (every INVARIANT and PROPERTY in it); a name runs the cfg with only that one.
 # --- the design with both fixes (F1 CommitRecheck, F2 RekickKai): 77,177 distinct states, every property holds ---

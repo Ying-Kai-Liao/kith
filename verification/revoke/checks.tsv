@@ -1,3 +1,19 @@
+# Known gaps (what the model leaves out or no longer matches; read at d00476f44, SYNC not moved: see drift.sh):
+# - the sync lease: the model reads the cloud atomically; a Mac whose link died keeps serving up to LEASE (120 s)
+# - a launch's in-sync read and its claim are two steps; a revoke not yet pulled can land between them
+# - GrantWrite: the core refuses a grant to a revoked or suspended agent@P (authority/secret_writes.rs, own_accounts.rs);
+#   kernel/bin/kith-auth do_grant checks only need_person; the model's guard is only GrantNoPerson or not gone
+# - Remove: forget_whole (remote/forget.rs) removes a person who may not be revoked here; a run started between cut_off
+#   and person --rm is not swept again; person_remove also drops room grants and own accounts (no variable for either)
+# - task grants (cards/mod.rs withdraw_person) survive a revoke and come back on undo; the model withdraws every card
+# - guest connector calls (market/access.rs check) read the revoked fact but take no sync hold: a Helper with no
+#   HelperGate, the shape broken-helper-no-sync fails (open, architect)
+# - person-chat agent runs (api/person_agents.rs) reach the contact gated by the host store's binding, not may()
+# - peer-link asks (remote/peer_asks, peers.rs) and kill_resend.rs: no action, not in FILES
+# - run_open (revoke_order.rs): an undo between its read and the claim sweep still sweeps once (one stop too many)
+# - import record_suspends, and the open row's refusals (addPerson/addBot/rename during a removal): no action
+# - the owed sweep (core_holders.rs) is dropped only if the person was suspended in the host store
+# - bounds: two Macs, one person, one bot, revoke and undo at most once, no time; nothing sweeps while serve is down
 # variant	kind	property	expected
 # --- the code as built: every rule holds -------------------------------------
 code	INVARIANT	TypeOK	pass

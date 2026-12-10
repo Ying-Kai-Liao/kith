@@ -1,3 +1,5 @@
+# Known gaps (what the model leaves out; from the holder-idle skill deleted in b5cba622a): EXIT_KEEP's length; the lease
+#   itself (verification/lease); WinKeeper's TermUnlisted is an abstraction.
 # cfg	expected	(what it shows; the properties are in the cfg)
 # today: no expiry, the core gone for good: the holder never idles out (HolderIdles FAILS). The open item.
 idle-today-live	fail

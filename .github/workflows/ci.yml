@@ -325,6 +325,8 @@ jobs:
               - 'core/kernel/src/access/**'
               - 'core/kernel/src/launch/terminal.rs'
               - 'core/kernel/src/launch/held.rs'
+              - 'serve/host/src/remote/forget.rs'
+              - 'core/runtime/src/conversations/claims.rs'
             # The TLA+ model of one secret card's steps and the code it covers (the list in verification/secrets/drift.sh).
             secrets:
               - 'verification/secrets/**'
@@ -340,8 +342,9 @@ jobs:
               - 'core/runtime/src/secrets/**'
               - 'core/runtime/src/authority/secret_writes.rs'
               - 'core/api/src/table/cards.rs'
+              - 'serve/host/src/store/agent_rename.rs'
             # The TLA+ models of rooms with people (what a room turn reads, stamps and is reused for; what a revoke ends) and
-            # the code they cover (the room parts of the revoke model and the roles property tests).
+            # the code they cover (the list in verification/rooms/drift.sh).
             rooms:
               - 'verification/rooms/**'
               - 'verification/threads/run.sh'
@@ -356,6 +359,8 @@ jobs:
               - 'core/runtime/src/runtools.rs'
               - 'core/runtime/src/call.rs'
               - 'core/kernel/src/launch/room.rs'
+              - 'core/kernel/src/access/rules/room.rs'
+              - 'core/runtime/src/authority/rooms.rs'
               # RoomsRename.tla: a join, a removal and a leave over every id held_under returns (R-rename)
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/store/room_people.rs'
@@ -400,6 +405,7 @@ jobs:
               - 'serve/host/src/store/share.rs'
               - 'serve/host/src/remote/members.rs'
               - 'serve/host/src/api/people.rs'
+              - 'kernel/bin/kith-auth'
             # kith-procstart on macOS, in macos-checks (the other jobs read the process table on Linux only).
             procstart:
               - 'core/procstart/**'
@@ -438,7 +444,7 @@ jobs:
               - 'serve/host/src/agent/bot/writer_turn.rs'
               - 'kernel/bin/kith-sched'
               - 'serve/host/src/detached/run_door.rs'
-            # The TLA+ model of team agents (a lead and its agents work a goal in a room) and the code it covers (the list in the team-agents skill).
+            # The TLA+ model of team agents (a lead and its agents work a goal in a room) and the code it covers (the list in verification/team/drift.sh).
             team:
               - 'verification/team/**'
               - 'verification/threads/run.sh'
@@ -449,6 +455,8 @@ jobs:
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/chat/group.rs'
               - 'serve/host/src/agent/bot/hq.rs'
+              - 'serve/host/src/runauth/team.rs'
+              - 'core/kernel/src/permit/team.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.
@@ -588,11 +596,13 @@ jobs:
           done
           echo "shards=[${miss:-\"smoke\"}]" >> "$GITHUB_OUTPUT"
           echo "revoke shards to run: [${miss:-smoke}]"
-  # Writes nothing, fails nothing: when a change touches code a model covers, says which model to re-read
-  # (verification/<m>/drift.sh: covered code changed since its SYNC). A drift.sh that cannot run is an error here.
+  # Writes nothing. When a change touches code a model covers, says which model to re-read (verification/<m>/drift.sh:
+  # covered code changed since its SYNC). On a pull request that touched a covered file and left SYNC where its base
+  # had it, it fails unless the PR body or a commit says "model unchanged" (verification/model-keys.sh drift). A
+  # drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -602,6 +612,8 @@ jobs:
       - name: Covered code changed since SYNC
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MODEL_DRIFT_STRICT: ${{ github.event_name == 'pull_request' && '1' || '' }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           THREADS: ${{ needs.changes.outputs.threads }}
           WRITER_LOCK: ${{ needs.changes.outputs.writer_lock }}
           REVOKE: ${{ needs.changes.outputs.revoke }}
@@ -611,6 +623,8 @@ jobs:
           GUEST_ACCOUNTS: ${{ needs.changes.outputs.guest_accounts }}
           SCHEDULE_FIRE: ${{ needs.changes.outputs.schedule_fire }}
           TEAM: ${{ needs.changes.outputs.team }}
+          REGISTRY: ${{ needs.changes.outputs.registry }}
+          ROOMS: ${{ needs.changes.outputs.rooms }}
         run: |
           models=()
           [ "$THREADS" != true ] || models+=(threads)
@@ -622,6 +636,8 @@ jobs:
           [ "$GUEST_ACCOUNTS" != true ] || models+=(guest-accounts)
           [ "$SCHEDULE_FIRE" != true ] || models+=(schedule-fire)
           [ "$TEAM" != true ] || models+=(team)
+          [ "$REGISTRY" != true ] || models+=(registry)
+          [ "$ROOMS" != true ] || models+=(rooms)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
   # runs exactly once; a shard runs all its checks even after one fails, then fails naming each failed check.

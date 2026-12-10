@@ -1,3 +1,6 @@
+# Known gaps (what the model leaves out; from the registry skill deleted in b5cba622a): one sid; a record's content beyond
+#   its key; the compact startedAt rule; more than two steps; the readers' Phase B; an old-kernel kith-sched pruning after
+#   a downgrade.
 # variant	kind	property	expected
 # --- the design with the fixes: every property holds ------------------------------------------------
 fixed	INVARIANT	TypeOK	pass

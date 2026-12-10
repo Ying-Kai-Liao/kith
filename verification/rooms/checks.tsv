@@ -1,3 +1,7 @@
+# Known gaps (what the models leave out): a person's ids and a suspension in RoomSeat (RoomsRename and RoomGrants hold
+#   them); one live check in flight at a time; budgets; RoomSeat's Allow is one step, but room_access::allow writes the
+#   record after the core call with no epoch check, so an allow answered after a take-back re-seats the agent until the
+#   next live check (architect 12-10, open); Rooms2, RoomJobs, RoomsRename and RoomGrants had no SYNC before 12-10.
 # variant	module	expected	what it is (the states TLC found when the model was checked, 2026-11-12/13)
 # --- the design as built (PR C): every one of its invariants holds ---------------------------------------
 fixed-A	Rooms2	pass	reads, replies, owner level, no widening, removal (1,783,558 states)

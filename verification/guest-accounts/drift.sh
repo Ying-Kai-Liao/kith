@@ -28,6 +28,7 @@ FILES=(
   serve/host/src/store/share.rs         # forget_person_rows, ended_people
   serve/host/src/remote/members.rs      # end_access: the last membership gone ends their accounts
   serve/host/src/api/people.rs          # revoke_person: a Remove ends their accounts
+  kernel/bin/kith-auth                  # exec's core read at start (AccountGrants s2a), set, revoke of the agent@person row
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

@@ -1,3 +1,6 @@
+# Known gaps (what the model leaves out; from the threads skill deleted in b5cba622a): liveness (lost end reports, ending
+#   claims, refused hand-overs); a stub crash between take and redeem; a core restart; a gate flip; time; unclaimed runs;
+#   bounds (one thread, two terminal runs, at most two sends, two session ids); import contents, memory, the main lane.
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
 code	INVARIANT	TypeOK	pass

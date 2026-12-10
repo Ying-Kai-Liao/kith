@@ -1,3 +1,7 @@
+# Known gaps (what the model leaves out; from the schedule-fire skill deleted in b5cba622a): which process ends a claim;
+#   pid/redeem; Crash or HostAdopt mid-transaction; cron arithmetic; a webhook's payload; the 6 h window; output
+#   delivery; claim fencing; several jobs; a second core; run-now and webhook TTLs; the jobs.json hash; the watermark as a
+#   UTC ms instant.
 # variant	kind	property	expected
 # --- the design: one transaction per fire, every property holds ----------------------------------
 fixed	INVARIANT	TypeOK	pass

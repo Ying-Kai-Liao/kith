@@ -9,7 +9,8 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below: P2 (PR items), 2026-12-08, after run.sh was as expected.
-SYNC=4706e47ff0ae6b61b880cc312740227039eeecae
+# 2026-12-10: room_people.rs's seat rule changed (5e8394889, e906de1d1); the join/leave poke the model reads did not.
+SYNC=d00476f449e072288fd883a8dc1e2bca4330b9a8
 
 FILES=(
   serve/host/src/team/                # the goal row, hand, the sweep (read, commit, rekick), delivery, done, Stop/drop
@@ -18,6 +19,8 @@ FILES=(
   serve/host/src/chat/room_people.rs  # a person joining or leaving pokes the sweep, whose next pass pauses or opens the room's goals
   serve/host/src/agent/bot/hq.rs      # the team token a lead's turn carries (kith team ...)
   serve/host/src/chat/group.rs        # the goal-thread responders: the lead's lane, the in-memory kick, a Kai line queues a kick
+  serve/host/src/runauth/team.rs      # the lead's team verbs on the run socket, judged from the token (run tokens: a Known gap in checks.tsv)
+  core/kernel/src/permit/team.rs      # kith team ...: shapes a verb's arguments for the run socket (likewise)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

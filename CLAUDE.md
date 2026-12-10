@@ -10,7 +10,10 @@ What no check decides:
 - TLA+ models (`verification/<model>/`). If your change touches a file in a model's `drift.sh` FILES list, decide whether
   the model still describes the code. Update the model from the code (never to make a row pass), run that model's
   `run.sh`, and only then move `SYNC` in `drift.sh`. A row whose result changed is drift or a bug: say which in the PR.
-  CI re-runs a model on covered changes; it cannot tell you the model now describes something else.
+  CI's model-drift job fails a pull request that touches a covered file and leaves `SYNC` where it was, unless the PR
+  body or a commit says "model unchanged" (the model still describes the code; say why). The model's rows re-run only
+  when its own inputs change (`verification/model-keys.tsv`), not the code: CI cannot tell you the model now describes something else. What a model
+  leaves out is the "Known gaps" comment at the top of its `checks.tsv`.
 - Access is default-deny. A person, bot or guest gets nothing they were not granted. A new API method, run tool or
   socket verb is owner-only unless the PR says why a member or bot needs it.
 - When a rule matters, write the test or check, not a paragraph. History goes in commit messages.
