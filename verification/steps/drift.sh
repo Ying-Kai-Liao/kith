@@ -16,6 +16,8 @@ FILES=(
   core/kernel/src/steps/serve.rs      # the broker: step_ and call_ tools, the call count, a call's start under the lock and record
   core/kernel/src/steps/status.rs     # run.json (the record a pass kills by) and the last-status rows
   core/kernel/src/lifecycle/proc.rs   # parked_to: the parked child in its own group, the go byte
+  core/kernel/src/secrets/exec.rs     # step_grant: the owner and grant test (CheckGrant), then the secret read (ReadSecret)
+  serve/host/src/steps.rs             # the host's timer: one pass at a time (TimerPass, flight)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

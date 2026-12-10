@@ -13,6 +13,9 @@
      is written, then the go byte; so the record is atomic with the start (AtomicRecord = TRUE);
    - VerbKill / VerbFinish = run::go_and_wait (kill the group at the deadline, clear the record);
    - VerbCrash on a slot is the verb or the broker dying mid-step or mid-call; its group keeps the lock and the record.
+   - vKey = the verb holds the service's key: from ReadSecret (step_grant's secrets in the Job, kept for redacting the
+     output) until the Job is dropped after go_and_wait (VerbFinish), or the process dies (VerbCrash). Step_ and call_
+     run inside the long-lived broker, so KeepKey there means the broker keeps the key past the call (P6).
    CallRecorded = FALSE is the broker before 2026-12-10: a call (BCall .. BExit) took no lock and wrote no record, so a
    broker that died mid-call (BCrash) left a child no pass could find (P4 fails, row p4_call_unrecorded).
    The 60 s gap between broker steps (serve.rs STEP_GAP) is a rate, not a safety rule: not modelled. Both tools count
@@ -48,7 +51,7 @@ VARIABLES
   gph,                                                  \* grant phase 0 never, 1 granted, 2 ungranted
   rev, synced, pushed, fin,                             \* outbox row
   now, passes, flight, crashes, restarts,               \* time, timer passes left, host in-memory flight
-  vpc, vorig, vcause, vver, vHold, vgs, vchk, vhost,    \* verb processes
+  vpc, vorig, vcause, vver, vHold, vgs, vchk, vhost, vKey, \* verb processes
   cst, cKey, cHold, dl, cver, ct, cph, cr, late, ccause, cgs, cchk, rec, \* step children + state file
   bs, bver, bpc, bKey, bct, bcalls, bcause, bchk, bgs,  \* broker
   bOrph, bdl, bLate,                                    \* an unrecorded call child whose broker died, its deadline
@@ -57,7 +60,7 @@ VARIABLES
 PKG   == <<wcTaint, aLive, reviewed, nres, good, vT, stA, stR>>
 ROW   == <<rev, synced, pushed, fin>>
 TM    == <<now, passes, flight, crashes, restarts>>
-VERB  == <<vpc, vorig, vcause, vver, vHold, vgs, vchk, vhost>>
+VERB  == <<vpc, vorig, vcause, vver, vHold, vgs, vchk, vhost, vKey>>
 CHILD == <<cst, cKey, cHold, dl, cver, ct, cph, cr, late, ccause, cgs, cchk, rec>>
 BRK   == <<bs, bver, bpc, bKey, bct, bcalls, bcause, bchk, bgs, bOrph, bdl, bLate>>
 GH    == <<staleRead, staleSpawn, startedBy, guestPosts>>
@@ -77,7 +80,7 @@ Init ==
   /\ vpc = [p \in Slots |-> "none"] /\ vorig = [p \in Slots |-> "timer"]
   /\ vcause = [p \in Slots |-> "timer"] /\ vver = [p \in Slots |-> 0]
   /\ vHold = [p \in Slots |-> FALSE] /\ vgs = [p \in Slots |-> 0]
-  /\ vchk = [p \in Slots |-> FALSE] /\ vhost = [p \in Slots |-> FALSE]
+  /\ vchk = [p \in Slots |-> FALSE] /\ vhost = [p \in Slots |-> FALSE] /\ vKey = [p \in Slots |-> FALSE]
   /\ cst = [p \in Slots |-> "none"] /\ cKey = [p \in Slots |-> FALSE]
   /\ cHold = [p \in Slots |-> FALSE] /\ dl = [p \in Slots |-> 0]
   /\ cver = [p \in Slots |-> 0] /\ ct = [p \in Slots |-> FALSE]
@@ -123,11 +126,12 @@ Tick == /\ now < MaxNow /\ now' = now + 1
         /\ UNCHANGED <<PKG, gph, ROW, passes, flight, crashes, restarts, VERB, CHILD, BRK, GH>>
 HostRestart == /\ restarts < 1 /\ restarts' = restarts + 1
                /\ flight' = FALSE /\ vhost' = [p \in Slots |-> FALSE]   \* verb processes survive
-               /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, vpc, vorig, vcause, vver, vHold, vgs, vchk, CHILD, BRK, GH>>
+               /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, vpc, vorig, vcause, vver, vHold, vgs, vchk, vKey, CHILD, BRK, GH>>
 VerbCrash(p) == /\ crashes < MaxCrash /\ vpc[p] # "none"
                 /\ crashes' = crashes + 1
                 /\ vpc' = [vpc EXCEPT ![p] = "none"]
                 /\ vHold' = [vHold EXCEPT ![p] = FALSE]       \* child (if any) keeps running, and its lock fd
+                /\ vKey' = [vKey EXCEPT ![p] = FALSE]          \* the key goes with the process
                 /\ flight' = ClearFlight(p)
                 /\ UNCHANGED <<PKG, gph, ROW, now, passes, restarts, vorig, vcause, vver, vgs, vchk, vhost, CHILD, BRK, GH>>
 
@@ -138,7 +142,7 @@ TimerPass(p) ==
   /\ vpc' = [vpc EXCEPT ![p] = "try"] /\ vorig' = [vorig EXCEPT ![p] = "timer"]
   /\ vcause' = [vcause EXCEPT ![p] = "timer"] /\ vgs' = [vgs EXCEPT ![p] = gph]
   /\ vhost' = [vhost EXCEPT ![p] = TRUE]
-  /\ UNCHANGED <<PKG, gph, ROW, now, crashes, restarts, vver, vHold, vchk, CHILD, BRK, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, now, crashes, restarts, vver, vHold, vchk, vKey, CHILD, BRK, GH>>
 
 BrokerStepNow(p, who) ==                       \* step_<service>: same locked runner, started by a broker call
   /\ bs /\ bcalls < MaxCalls /\ who \in BWho /\ vpc[p] = "none" /\ cst[p] = "none"
@@ -146,7 +150,7 @@ BrokerStepNow(p, who) ==                       \* step_<service>: same locked ru
   /\ vpc' = [vpc EXCEPT ![p] = "try"] /\ vorig' = [vorig EXCEPT ![p] = "brk"]
   /\ vcause' = [vcause EXCEPT ![p] = who] /\ vgs' = [vgs EXCEPT ![p] = gph]
   /\ vhost' = [vhost EXCEPT ![p] = FALSE]
-  /\ UNCHANGED <<PKG, gph, ROW, TM, vver, vHold, vchk, CHILD, bs, bver, bpc, bKey, bct, bcause, bchk, bgs, bOrph, bdl, bLate, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, TM, vver, vHold, vchk, vKey, CHILD, bs, bver, bpc, bKey, bct, bcause, bchk, bgs, bOrph, bdl, bLate, GH>>
 
 BrokerCallNow(p, who) ==                       \* call_<service> since 2026-12-10: the step's start, from the broker's pin
   /\ CallRecorded /\ bs /\ bcalls < MaxCalls /\ who \in BWho /\ vpc[p] = "none" /\ cst[p] = "none"
@@ -154,7 +158,7 @@ BrokerCallNow(p, who) ==                       \* call_<service> since 2026-12-1
   /\ vpc' = [vpc EXCEPT ![p] = "try"] /\ vorig' = [vorig EXCEPT ![p] = "call"]
   /\ vcause' = [vcause EXCEPT ![p] = who] /\ vgs' = [vgs EXCEPT ![p] = gph]
   /\ vhost' = [vhost EXCEPT ![p] = FALSE]
-  /\ UNCHANGED <<PKG, gph, ROW, TM, vver, vHold, vchk, CHILD, bs, bver, bpc, bKey, bct, bcause, bchk, bgs, bOrph, bdl, bLate, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, TM, vver, vHold, vchk, vKey, CHILD, bs, bver, bpc, bKey, bct, bcause, bchk, bgs, bOrph, bdl, bLate, GH>>
 
 TryLock(p) ==
   /\ vpc[p] = "try"
@@ -162,7 +166,7 @@ TryLock(p) ==
        THEN vpc' = [vpc EXCEPT ![p] = "busy"] /\ vHold' = vHold
        ELSE vpc' = [vpc EXCEPT ![p] = "lockd"] /\ vHold' = [vHold EXCEPT ![p] = UseFileLock]
   /\ bLate' = IF bOrph /\ now >= bdl THEN bLate + 1 ELSE bLate   \* an unrecorded call child past its deadline: no pass has a record to kill it by
-  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vgs, vchk, vhost, CHILD, bs, bver, bpc, bKey, bct, bcalls, bcause, bchk, bgs, bOrph, bdl, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vgs, vchk, vhost, vKey, CHILD, bs, bver, bpc, bKey, bct, bcalls, bcause, bchk, bgs, bOrph, bdl, GH>>
 
 GoneEff(p) ==
   /\ cst' = [cst EXCEPT ![p] = "none"] /\ cKey' = [cKey EXCEPT ![p] = FALSE]
@@ -177,7 +181,7 @@ BusyPass(p) ==
        THEN GoneEff(rec.slot)
        ELSE UNCHANGED <<cst, cKey, cHold, cph, cr, rec>>
   /\ vpc' = [vpc EXCEPT ![p] = "none"] /\ flight' = ClearFlight(p)
-  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vver, vHold, vgs, vchk, vhost,
+  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vver, vHold, vgs, vchk, vhost, vKey,
                  dl, cver, ct, ccause, cgs, cchk, BRK, GH>>
 
 VerbEnd(p) == /\ vpc' = [vpc EXCEPT ![p] = "none"] /\ vHold' = [vHold EXCEPT ![p] = FALSE]
@@ -189,7 +193,7 @@ ReadGood(p) ==
        THEN /\ vver' = [vver EXCEPT ![p] = IF vorig[p] = "call" THEN bver ELSE IF RunFromWC THEN WC ELSE good]
             /\ vpc' = [vpc EXCEPT ![p] = "read"] /\ vHold' = vHold /\ flight' = flight
        ELSE /\ VerbEnd(p) /\ vver' = vver
-  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vgs, vchk, vhost, CHILD, BRK, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vgs, vchk, vhost, vKey, CHILD, BRK, GH>>
 
 CheckGrant(p) ==
   /\ vpc[p] = "read"
@@ -200,11 +204,11 @@ CheckGrant(p) ==
               ELSE VerbEnd(p) /\ vchk' = vchk
        ELSE vchk' = [vchk EXCEPT ![p] = FALSE] /\ vpc' = [vpc EXCEPT ![p] = "chk"]
             /\ vHold' = vHold /\ flight' = flight
-  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vver, vgs, vhost, CHILD, BRK, GH>>
+  /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vver, vgs, vhost, vKey, CHILD, BRK, GH>>
 
 ReadSecret(p) ==
   /\ vpc[p] = "chk"
-  /\ vpc' = [vpc EXCEPT ![p] = "key"] /\ staleRead' = (staleRead \/ gph # 1)
+  /\ vpc' = [vpc EXCEPT ![p] = "key"] /\ vKey' = [vKey EXCEPT ![p] = TRUE] /\ staleRead' = (staleRead \/ gph # 1)
   /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vHold, vgs, vchk, vhost, CHILD, BRK, staleSpawn, startedBy, guestPosts>>
 
 Spawn(p) ==
@@ -219,13 +223,13 @@ Spawn(p) ==
   /\ rec' = IF AtomicRecord THEN [slot |-> p, dl |-> now + D] ELSE NoRec
   /\ vpc' = [vpc EXCEPT ![p] = IF AtomicRecord THEN "wait" ELSE "spawned"]
   /\ startedBy' = startedBy \cup {vcause[p]} /\ staleSpawn' = (staleSpawn \/ gph # 1)
-  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vHold, vgs, vchk, vhost, BRK, staleRead, guestPosts>>
+  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vHold, vgs, vchk, vhost, vKey, BRK, staleRead, guestPosts>>
 
 RecordState(p) ==
   /\ vpc[p] = "spawned"
   /\ rec' = IF cst[p] = "run" THEN [slot |-> p, dl |-> dl[p]] ELSE rec
   /\ vpc' = [vpc EXCEPT ![p] = "wait"]
-  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vHold, vgs, vchk, vhost,
+  /\ UNCHANGED <<PKG, gph, ROW, TM, vorig, vcause, vver, vHold, vgs, vchk, vhost, vKey,
                  cst, cKey, cHold, dl, cver, ct, cph, cr, late, ccause, cgs, cchk, BRK, GH>>
 
 VerbKill(p) ==
@@ -234,6 +238,7 @@ VerbKill(p) ==
 
 VerbFinish(p) ==
   /\ vpc[p] = "wait" /\ cst[p] = "none" /\ VerbEnd(p)
+  /\ vKey' = [vKey EXCEPT ![p] = KeepKey /\ vorig[p] \in {"call", "brk"}]   \* drop(job); a timer pass exits anyway
   /\ UNCHANGED <<PKG, gph, ROW, now, passes, crashes, restarts, vorig, vcause, vver, vgs, vchk, vhost, CHILD, BRK, GH>>
 
 (* ---------------- Step child: push the outbox ---------------- *)
@@ -299,6 +304,6 @@ P3 == Cardinality({p \in Slots : cst[p] = "run"}) <= 1
 P4 == (\A p \in Slots : cst[p] = "run" => late[p] = 0) /\ (bOrph => bLate = 0)   \* no child runs on past a pass after its deadline
 P5 == synced <= pushed
 P5q == (fin /\ ~(\E p \in Slots : cst[p] = "run" /\ cph[p] \in {"read", "pushed"} /\ cr[p] < MaxW)) => synced = MaxW
-P6 == bKey => bpc \in {"key", "run"}
+P6 == (bKey => bpc \in {"key", "run"}) /\ (\A p \in Slots : vKey[p] => vpc[p] \in {"key", "spawned", "wait"})
 P7 == startedBy \subseteq {"timer", "ownerRun"}
 =======================================================================

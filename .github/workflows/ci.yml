@@ -391,6 +391,8 @@ jobs:
               - 'core/kernel/src/steps/serve.rs'
               - 'core/kernel/src/steps/status.rs'
               - 'core/kernel/src/lifecycle/proc.rs'
+              - 'core/kernel/src/secrets/exec.rs'
+              - 'serve/host/src/steps.rs'
             # The TLA+ model of a shared agent using a guest's own connector account, and the code it covers (the list in drift.sh).
             guest_accounts:
               - 'verification/guest-accounts/**'

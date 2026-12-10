@@ -536,9 +536,7 @@ fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_d
         Outcome::Busy,
         "this pass skips too, after killing"
     );
-    wait_until("the group to be killed", || {
-        !os::pid_probe(-pgid) || group_is_zombies(pgid)
-    });
+    wait_until("the group to be killed", || !group_has_live_member(pgid));
     // and the next pass runs
     proc::reap(started.parked.pid, None, true);
     wait_until("the lock to be free", || {
@@ -546,14 +544,18 @@ fn a_verb_killed_mid_step_leaves_the_group_for_the_next_pass_to_kill_after_the_d
     });
 }
 
-fn group_is_zombies(pgid: i64) -> bool {
+// a member of the group that is not a zombie; lists every process and filters on the group, since `ps -g` selects a
+// process group on macOS but a session or group name on Linux
+fn group_has_live_member(pgid: i64) -> bool {
     let out = std::process::Command::new("/bin/ps")
-        .args(["-o", "stat=", "-g", &pgid.to_string()])
+        .args(["-A", "-o", "pgid=,stat="])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .all(|l| l.trim().starts_with('Z'))
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+        let mut cols = l.split_whitespace();
+        cols.next().and_then(|g| g.parse::<i64>().ok()) == Some(pgid)
+            && cols.next().is_some_and(|s| !s.starts_with('Z'))
+    })
 }
 
 #[test]
@@ -975,8 +977,7 @@ fn a_broker_killed_mid_call_leaves_a_recorded_group_the_next_pass_kills_after_it
     let pid = i32::try_from(broker.id()).unwrap();
     let mut rec = None;
     wait_until("the call to be recorded and started", || {
-        rec = status::read_running(&lab.state(), "echo")
-            .filter(|r| os::pid_probe(-r.pgid) && !group_is_zombies(r.pgid));
+        rec = status::read_running(&lab.state(), "echo").filter(|r| group_has_live_member(r.pgid));
         rec.is_some()
     });
     let rec = rec.unwrap();
@@ -994,7 +995,7 @@ fn a_broker_killed_mid_call_leaves_a_recorded_group_the_next_pass_kills_after_it
     status::write_running(&lab.state(), &r).unwrap();
     assert_eq!(lab.pass(&lab.fast())[0].outcome, Outcome::Busy);
     wait_until("the group to be killed", || {
-        !os::pid_probe(-rec.pgid) || group_is_zombies(rec.pgid)
+        !group_has_live_member(rec.pgid)
     });
     wait_until("the lock to be free", || {
         run::take_lock(&lab.state(), "echo").unwrap().is_some()

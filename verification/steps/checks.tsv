@@ -25,6 +25,7 @@ p3_nolockinherit	fail	full
 p3_nofilelock	fail	full
 p5_base	pass	full
 p5_now	fail	ci
+# P6 (S10) with calls recorded: a step_ or call_ runs inside the long-lived broker, which must drop the key with the job
 p6_base	pass	full
 p6_keepkey	fail	ci
 p7_base	pass	full

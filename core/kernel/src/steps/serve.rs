@@ -40,7 +40,8 @@ use crate::secrets::{self, StepRefusal};
 pub const MODULE: &str = "steps-broker-v1";
 /// The broker's name among a run's MCP servers (its tools are `mcp__kith-steps__step_notion` and the like).
 pub const SERVER: &str = "kith-steps";
-/// Tool calls (steps and calls alike) one broker session answers; the next is refused.
+/// Tool calls (steps and calls alike) one broker session answers; the next is refused. A call holds the agent's lock while it
+/// runs, so a run that loops on calls can make the host's timer passes answer busy, for at most this many calls a session.
 pub const MAX_CALLS: u32 = 40;
 /// A call that runs past this is killed, with everything it started.
 pub const CALL_DEADLINE: Duration = Duration::from_secs(60);
@@ -238,7 +239,8 @@ impl<'a> Broker<'a> {
         let row = run::step_now(self.ctx, &self.agent, service, &opts);
         let mut answer = row.json();
         if matches!(row.outcome, Outcome::Busy | Outcome::Recent) {
-            // not an error: another pass is running it or just ran it, and what it last did is what there is to say
+            // not an error: another pass or a call is running (busy) or the step just ran (recent), and what it last did is
+            // what there is to say
             answer["last"] = status::last_row(self.ctx.pkg.state.as_path(), &self.agent, service)
                 .unwrap_or(Value::Null);
         }
