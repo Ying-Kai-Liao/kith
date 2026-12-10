@@ -6,22 +6,27 @@
 //! child's environment alone, waits, redacts and answers. What the run chooses is only the arguments:
 //!
 //! - `step_<service>`: the declared step now, under the same per-agent lock as the host's timer (`run::step_now`); a pass that
-//!   holds the lock answers `busy` with the step's last status, and nothing waits;
+//!   holds the lock answers `busy` with the step's last status, and nothing waits. A step that started less than [`STEP_GAP`]
+//!   ago (by this server, another or the timer) is not run again: it answers `recent` with that status, so a run that loops on
+//!   the tool does not push again and again with the key;
 //! - `call_<service>` with `args: [string]`: the declared program, from the PINNED snapshot's `tools/`, as `PROGRAM DECLARED... --
 //!   ARGS...`. The program maps the arguments onto its own grammar (S9); this server only bounds them (eight, 500 bytes each, no
 //!   NUL or newline), starts it with a fixed environment and working folder (S2), gives it 60 s, returns at most 32 KB of each
-//!   of stdout and stderr with every secret value replaced (S6), and refuses the 41st call of the session.
+//!   of stdout and stderr with every secret value replaced (S6).
+//!
+//! Both start their program the way the runner does (S4, TLC P4): under the agent's lock, which the program's group inherits, and
+//! recorded in the agent's `run.json` before it may exec. So a call is busy while a step runs (and the other way round), and a
+//! server killed in the middle of one leaves a recorded group that the next pass finding the lock held kills once its deadline
+//! is past. Each tool call of either kind counts: the session answers [`MAX_CALLS`] and refuses the rest.
 //!
 //! Only the owner has this server (the launch adds it for owner runs, never a guest's, a bot guest's, a room's or a helper's, S5),
 //! and it refuses to start when its own environment names a run or a person.
 
 use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -30,16 +35,21 @@ use super::run::{self, Ctx, Opts};
 use super::status::{self, Outcome};
 use super::{Step, program_in};
 use crate::secrets::{self, StepRefusal};
-use crate::threads::os;
 
 /// The capability token of this server in `kernel version`.
 pub const MODULE: &str = "steps-broker-v1";
 /// The broker's name among a run's MCP servers (its tools are `mcp__kith-steps__step_notion` and the like).
 pub const SERVER: &str = "kith-steps";
-/// Calls one broker session answers; the next is refused.
+/// Tool calls (steps and calls alike) one broker session answers; the next is refused.
 pub const MAX_CALLS: u32 = 40;
 /// A call that runs past this is killed, with everything it started.
 pub const CALL_DEADLINE: Duration = Duration::from_secs(60);
+/// Between TERM and KILL for a call at its deadline.
+const CALL_GRACE: Duration = Duration::from_secs(2);
+/// How long a call waits for the agent's lock before it answers `busy`.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+/// A `step_<service>` asked less than this after the step last started answers `recent` instead of running it.
+pub const STEP_GAP: Duration = Duration::from_secs(60);
 const MAX_ARGS: usize = 8;
 const MAX_ARG_BYTES: usize = 500;
 /// What a call answers of each of stdout and stderr (the last of it).
@@ -159,8 +169,8 @@ impl<'a> Broker<'a> {
             tools.push(json!({
                 "name": tool_name("step", &s.service),
                 "description": format!(
-                    "Run {}'s declared step for {} now (it holds the service's secret, you never see it). Answers how it ended and what it printed, or busy with the last status when another pass is running it.",
-                    self.agent, s.service
+                    "Run {}'s declared step for {} now (it holds the service's secret, you never see it). Answers how it ended and what it printed, or busy with the last status when another pass is running it, or recent with the last status when it started less than {}s ago. Counts toward the {MAX_CALLS} calls a session.",
+                    self.agent, s.service, STEP_GAP.as_secs()
                 ),
                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             }));
@@ -169,7 +179,7 @@ impl<'a> Broker<'a> {
             tools.push(json!({
                 "name": tool_name("call", &c.service),
                 "description": format!(
-                    "Call {}'s declared {} program with these arguments (it holds the service's secret, you never see it). The program checks the arguments against its own grammar. At most {MAX_ARGS} arguments of {MAX_ARG_BYTES} bytes, {MAX_CALLS} calls a session.",
+                    "Call {}'s declared {} program with these arguments (it holds the service's secret, you never see it). The program checks the arguments against its own grammar. At most {MAX_ARGS} arguments of {MAX_ARG_BYTES} bytes, {MAX_CALLS} calls a session; busy while a step of this agent runs.",
                     self.agent, c.service
                 ),
                 "inputSchema": {
@@ -184,6 +194,23 @@ impl<'a> Broker<'a> {
     }
 
     fn call_tool(&mut self, name: &str, args: &Value) -> Value {
+        let known = self
+            .steps
+            .iter()
+            .any(|s| tool_name("step", &s.service) == name)
+            || self
+                .calls
+                .iter()
+                .any(|c| tool_name("call", &c.service) == name);
+        if known {
+            self.calls_made += 1;
+            if self.calls_made > MAX_CALLS {
+                return text(
+                    true,
+                    &format!("refused: {MAX_CALLS} calls are the most one session makes"),
+                );
+            }
+        }
         if let Some(s) = self
             .steps
             .iter()
@@ -204,10 +231,14 @@ impl<'a> Broker<'a> {
     }
 
     fn step(&self, service: &str) -> Value {
-        let row = run::step_now(self.ctx, &self.agent, service, &Opts::default());
+        let opts = Opts {
+            min_gap: Some(STEP_GAP),
+            ..Opts::default()
+        };
+        let row = run::step_now(self.ctx, &self.agent, service, &opts);
         let mut answer = row.json();
-        if row.outcome == Outcome::Busy {
-            // not an error: the timer's pass is running it, and what it last did is what there is to say
+        if matches!(row.outcome, Outcome::Busy | Outcome::Recent) {
+            // not an error: another pass is running it or just ran it, and what it last did is what there is to say
             answer["last"] = status::last_row(self.ctx.pkg.state.as_path(), &self.agent, service)
                 .unwrap_or(Value::Null);
         }
@@ -218,14 +249,7 @@ impl<'a> Broker<'a> {
         text(bad, &answer.to_string())
     }
 
-    fn call(&mut self, call: &Step, args: &Value) -> Value {
-        self.calls_made += 1;
-        if self.calls_made > MAX_CALLS {
-            return text(
-                true,
-                &format!("refused: {MAX_CALLS} calls are the most one session makes"),
-            );
-        }
+    fn call(&self, call: &Step, args: &Value) -> Value {
         let args = match args_of(args) {
             Ok(a) => a,
             Err(why) => return text(true, &format!("refused: {why}")),
@@ -239,6 +263,26 @@ impl<'a> Broker<'a> {
                 ),
             );
         };
+        let state = self.ctx.pkg.state.as_path();
+        let lock = match take_lock_soon(state, &self.agent) {
+            Ok(Some(l)) => l,
+            Ok(None) => {
+                run::kill_overdue(state, &self.agent, CALL_GRACE);
+                return text(
+                    true,
+                    &json!({"outcome": "busy", "why": format!("a step or call of {} is running; ask again in a minute", self.agent)})
+                        .to_string(),
+                );
+            }
+            Err(e) => {
+                return text(
+                    true,
+                    &json!({"outcome": "failed", "why": format!("the lock: {e}")}).to_string(),
+                );
+            }
+        };
+        // The lock is ours, so nothing of this agent runs: a record that is left is from a process that died.
+        status::clear_running(state, &self.agent);
         // The grant is read again on every call, and nothing of the service is read before it answers.
         let grant = match secrets::step_grant(
             &self.ctx.secrets,
@@ -260,36 +304,66 @@ impl<'a> Broker<'a> {
         let mut env = run::child_env(self.ctx, &self.agent, &call.service, &grant.own);
         env.retain(|(k, _)| k != "KITH_STEP");
         env.push(("KITH_CALL".into(), call.service.clone().into()));
-        let mut cmd = Command::new(&program);
-        cmd.args(&call.args)
-            .arg("--")
-            .args(&args)
-            .current_dir(&self.snap)
-            .env_clear()
-            .envs(env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let ran = run_bounded(cmd, self.deadline, &grant.secrets);
-        drop(grant);
+        let mut command: Vec<OsString> = vec![program.into_os_string()];
+        command.extend(call.args.iter().map(OsString::from));
+        command.push("--".into());
+        command.extend(args);
+        let opts = Opts {
+            deadline: self.deadline,
+            grace: CALL_GRACE,
+            min_gap: None,
+        };
+        let job = run::Job {
+            ctx: self.ctx,
+            agent: &self.agent,
+            service: &call.service,
+            version: &self.version,
+            snap: &self.snap,
+            argv: command,
+            env,
+            secrets: grant.secrets,
+            opts: &opts,
+        };
+        let ran = run::spawn_parked(&job, &lock, true).and_then(|s| {
+            let out = reader(s.capture_fd);
+            let err = reader(s.err_fd.unwrap_or(-1));
+            let (exit, late) = run::go_and_wait(&job, &s)?;
+            let take = |rx: mpsc::Receiver<Vec<u8>>| {
+                rx.recv_timeout(Duration::from_secs(3))
+                    .map(|b| shown(&b, &job.secrets))
+                    .unwrap_or_default()
+            };
+            Ok((exit, late, take(out), take(err)))
+        });
+        drop(job);
+        drop(lock);
         match ran {
-            Ok(r) => {
-                let outcome = match (r.timed_out, r.exit) {
+            Ok((exit, late, stdout, stderr)) => {
+                let outcome = match (late, exit) {
                     (true, _) => "timeout",
                     (false, Some(0)) => "ok",
                     _ => "failed",
                 };
                 text(
                     outcome != "ok",
-                    &json!({"outcome": outcome, "exit": r.exit, "stdout": r.stdout, "stderr": r.stderr})
+                    &json!({"outcome": outcome, "exit": exit, "stdout": stdout, "stderr": stderr})
                         .to_string(),
                 )
             }
-            Err(why) => text(
-                true,
-                &json!({"outcome": "failed", "why": format!("could not start: {why}")}).to_string(),
-            ),
+            Err(why) => text(true, &json!({"outcome": "failed", "why": why}).to_string()),
+        }
+    }
+}
+
+/// The agent's lock, waiting up to [`LOCK_WAIT`] for a holder that is just letting go (a pass at its end, a fork elsewhere in this
+/// process that has the descriptor until it execs); `None` when it is still held.
+fn take_lock_soon(state: &Path, agent: &str) -> std::io::Result<Option<std::fs::File>> {
+    let end = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match run::take_lock(state, agent)? {
+            Some(l) => return Ok(Some(l)),
+            None if std::time::Instant::now() >= end => return Ok(None),
+            None => std::thread::sleep(Duration::from_millis(25)),
         }
     }
 }
@@ -335,62 +409,10 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-struct Ran {
-    exit: Option<i32>,
-    timed_out: bool,
-    stdout: String,
-    stderr: String,
-}
-
-/// Starts `cmd` (already its own process group), waits at most `deadline` (then TERM to the group, two seconds, KILL), and
-/// returns what it printed with `secrets` redacted.
-fn run_bounded(mut cmd: Command, deadline: Duration, secrets: &[String]) -> Result<Ran, String> {
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let pgid = i64::from(child.id());
-    let out = reader(child.stdout.take());
-    let err = reader(child.stderr.take());
-    let end = Instant::now() + deadline;
-    let mut late = false;
-    let mut termed: Option<Instant> = None;
-    let exit = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => {
-                break st
-                    .code()
-                    .or_else(|| std::os::unix::process::ExitStatusExt::signal(&st).map(|s| -s));
-            }
-            Ok(None) => {}
-            Err(_) => break None,
-        }
-        let now = Instant::now();
-        if termed.is_none() && now >= end {
-            late = true;
-            os::signal_group(pgid, os::SIGTERM);
-            termed = Some(now);
-        }
-        if termed.is_some_and(|t| now >= t + Duration::from_secs(2)) {
-            os::signal_group(pgid, os::SIGKILL);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // whatever the program left running goes with it, so the pipes end
-    os::signal_group(pgid, os::SIGKILL);
-    let take = |rx: mpsc::Receiver<Vec<u8>>| {
-        rx.recv_timeout(Duration::from_secs(3))
-            .map(|b| shown(&b, secrets))
-            .unwrap_or_default()
-    };
-    Ok(Ran {
-        exit,
-        timed_out: late,
-        stdout: take(out),
-        stderr: take(err),
-    })
-}
-
-/// Reads a pipe to its end on a thread, keeping the last `MAX_OUT + SLACK` bytes.
-fn reader(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+/// Reads a pipe (a descriptor this takes; negative: none) to its end on a thread, keeping the last `MAX_OUT + SLACK` bytes.
+fn reader(fd: i32) -> mpsc::Receiver<Vec<u8>> {
     let (tx, rx) = mpsc::channel();
+    let pipe = (fd >= 0).then(|| super::sys::own(fd));
     std::thread::spawn(move || {
         let mut buf: Vec<u8> = Vec::new();
         if let Some(mut p) = pipe {
