@@ -293,8 +293,7 @@ fn a_row_group_is_optional_and_short() {
 
 #[test]
 fn the_words_guard_reaches_the_new_text_fields() {
-    let labelled =
-        json!([{"type": "checklist", "id": "c", "items": [{"id": "a", "label": "Approve the access"}]}]);
+    let labelled = json!([{"type": "checklist", "id": "c", "items": [{"id": "a", "label": "Approve the access"}]}]);
     assert_eq!(
         refused(Place::Feed, &labelled),
         vec![(Some(0), "items[0].label".to_string(), Code::HostCardWords)]

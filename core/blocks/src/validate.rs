@@ -210,7 +210,11 @@ fn block(
     // A tick is kept against a checklist's id (post, block, item), so in the Feed the agent names it: a filled
     // `b{i}` would move when a block is put above it and the ticks would be lost.
     if rules.place == Place::Feed && sent == "checklist" && !m.contains_key("id") {
-        cx.refuse("id", Code::Missing, "a Feed checklist needs an id of its own");
+        cx.refuse(
+            "id",
+            Code::Missing,
+            "a Feed checklist needs an id of its own",
+        );
     }
     let id = cx.id("", m, &format!("b{i}"), BLOCK_ID_MAX_CHARS, seen);
     let mut o: M = kinds::body(cx, sent, m);

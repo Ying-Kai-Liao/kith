@@ -138,7 +138,9 @@ fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
     let Some(m) = cx.object(
         path,
         v,
-        &["lead", "title", "sub", "trail", "tone", "open", "group", "at"],
+        &[
+            "lead", "title", "sub", "trail", "tone", "open", "group", "at",
+        ],
     ) else {
         return Value::Null;
     };
