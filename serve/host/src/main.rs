@@ -8,8 +8,6 @@
     allow(dead_code, unused_imports, clippy::unused_async, clippy::unused_async_trait_impl, clippy::unnecessary_wraps)
 )]
 
-#[cfg(test)]
-mod flaky_demo;
 mod access;
 mod account_store;
 mod agent;
