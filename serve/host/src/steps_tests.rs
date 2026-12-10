@@ -8,6 +8,12 @@ struct Fake {
 }
 
 impl Sink for Fake {
+    fn pending(&self, agent: &str, service: &str) -> Vec<String> {
+        let id = format!("card-{agent}-{service}");
+        let open = self.opened.borrow().iter().filter(|o| **o == id).count();
+        let shut = self.closed.borrow().iter().filter(|c| **c == id).count();
+        if open > shut { vec![id] } else { vec![] }
+    }
     fn open(&self, row: &Row, _fails: u32) -> Option<String> {
         let id = format!("card-{}-{}", row.agent, row.service);
         self.opened.borrow_mut().push(id.clone());
@@ -77,6 +83,76 @@ fn an_unreadable_pass_raises_and_closes_nothing() {
     settle(&mut fresh, Pass::Unreadable("x".into()), &sink2, &told);
     fresh.observe(&[row("failed")], &sink2);
     assert_eq!(sink2.opened.borrow().len(), 1);
+}
+
+#[test]
+fn not_granted_and_gone_are_not_failures_and_close_the_card() {
+    let (mut t, sink) = (Tracker::default(), Fake::default());
+    for outcome in ["failed", "failed", "not-granted", "gone", "failed", "failed"] {
+        t.observe(&[row(outcome)], &sink);
+    }
+    assert!(sink.opened.borrow().is_empty(), "a step no longer granted did not fail");
+    t.observe(&[row("failed")], &sink);
+    t.observe(&[row("gone")], &sink);
+    assert_eq!(*sink.closed.borrow(), ["card-personal-notion"], "a step that no longer runs closes its card");
+}
+
+mod on_a_hub {
+    use super::*;
+    use crate::remote::identity::Identity;
+    use crate::store::Store;
+
+    fn hub() -> Arc<Hub> {
+        let dir = std::env::temp_dir().join(format!("kith-steps-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        Hub::new(store, "t".into(), Identity::load_or_create(&dir).unwrap(), "t".into(), 0)
+    }
+
+    fn open_cards(hub: &Hub) -> usize {
+        hub.store.pending_step_cards("personal", "notion").len()
+    }
+
+    #[test]
+    fn a_host_restart_with_a_failing_step_leaves_one_card_and_an_ok_row_closes_it() {
+        let hub = hub();
+        let sink = Cards(hub.clone());
+        let mut before = Tracker::default();
+        for _ in 0..4 {
+            before.observe(&[row("failed")], &sink);
+        }
+        assert_eq!(open_cards(&hub), 1);
+        // the host restarts: a new tracker, the same store
+        let mut after = Tracker::default();
+        for _ in 0..5 {
+            after.observe(&[row("timeout")], &sink);
+        }
+        assert_eq!(open_cards(&hub), 1, "the open card is found, not a second one opened");
+        // the first ok row after the restart closes the card opened before it
+        after.observe(&[row("ok")], &sink);
+        assert_eq!(open_cards(&hub), 0);
+    }
+
+    #[test]
+    fn the_owners_got_it_closes_the_card_until_the_step_is_ok_again() {
+        let hub = hub();
+        let sink = Cards(hub.clone());
+        let mut t = Tracker::default();
+        for _ in 0..3 {
+            t.observe(&[row("failed")], &sink);
+        }
+        let id = sink.pending("personal", "notion").remove(0);
+        respond(&hub, &hub.store.entry(&id).unwrap(), Some("ok"));
+        for _ in 0..3 {
+            t.observe(&[row("failed")], &sink);
+        }
+        assert_eq!(open_cards(&hub), 0, "the owner was told; the same failing run does not ask again");
+        t.observe(&[row("ok")], &sink);
+        for _ in 0..3 {
+            t.observe(&[row("failed")], &sink);
+        }
+        assert_eq!(open_cards(&hub), 1, "a new failing run after an ok is told");
+    }
 }
 
 #[test]
