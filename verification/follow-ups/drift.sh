@@ -8,9 +8,9 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was last confirmed to describe the files below (main, 2026-12-10, with replace, the run's
+# The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
 # end marking by row id and the owner channel run in a group).
-SYNC=PENDING
+SYNC=ecc99622edf7b91d63a0719e73992e76d0ba3335
 
 FILES=(
   serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)
