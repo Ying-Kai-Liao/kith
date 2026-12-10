@@ -200,6 +200,12 @@ pub struct Running {
 }
 
 impl Running {
+    /// Still running at `at`, past twice its time limit (`deadline - started`): the kill that ends a step at its deadline
+    /// did not, and the step's lock is held until someone ends the group. `kith doctor` says so.
+    pub fn overdue(&self, at: f64) -> bool {
+        at > self.started + 2.0 * (self.deadline - self.started)
+    }
+
     fn json(&self) -> Value {
         json!({
             "agent": self.agent,
@@ -251,7 +257,7 @@ fn agents(state: &Path) -> Vec<String> {
 }
 
 /// `kith kernel steps status`: `{"steps": [rows], "running": [what runs now]}`. `agent` narrows it. A run record counts as
-/// running only while `alive` says its group is.
+/// running only while `alive` says its group is; `overdue` marks one past twice its time limit.
 pub fn report(state: &Path, agent: Option<&str>, alive: &dyn Fn(&Running) -> bool) -> Value {
     let mut rows = Vec::new();
     let mut running = Vec::new();
@@ -271,7 +277,9 @@ pub fn report(state: &Path, agent: Option<&str>, alive: &dyn Fn(&Running) -> boo
         files.sort();
         rows.extend(files.iter().filter_map(|p| read_json(p)));
         if let Some(r) = read_running(state, a).filter(|r| alive(r)) {
-            running.push(r.json());
+            let mut row = r.json();
+            row["overdue"] = r.overdue(now()).into();
+            running.push(row);
         }
     }
     json!({"steps": rows, "running": running})
