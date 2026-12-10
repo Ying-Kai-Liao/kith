@@ -1,7 +1,16 @@
 # The engine layer: every Kith feature, whatever the harness
 
-Status: design, for Kai to read. No code in this PR. Written 2026-11-27 against `origin/main` at `38e7bc465`
-(file:line below are at that sha; lines that move when an open PR lands are marked **moves**).
+Status (2026-12-10): design record, not agreed, nothing built. Written 2026-11-27 against `origin/main` at `38e7bc465`
+(file:line below are at that sha; many have moved since). Read it as a record of the design, not as a description of the code.
+
+- The PRs the body marks open or **moves** (#1220, #1221, #1222, #1227, #1228, #1229) have all merged.
+- Windows support was dropped 2026-11-30 (Mac only), so Windows rows and notes are historical.
+- Phases 1-3 stand after the architect's MUSTs; phases 4-5 need the architect's redesign (section 5) before any brief.
+- Q1-Q6 stay open for Kai until someone builds this.
+- Before building phase 1, re-run the inventory against current main.
+- Files named in the body that still exist at origin/main (2026-12-10): `core/kernel/src/engines.rs`,
+  `core/kernel/src/launch/plan.rs`, `launch/exec.rs`, `launch/start.rs`, `serve/host/src/engine_run.rs`, `kernel/bin/kith`.
+  None moved or were removed; their line numbers have shifted.
 
 Kai, 2026-11-26: "I think the proxy layer should be able to work with multiple harnesses." Asked which layer, he chose the
 **engine/adapter layer**: the code that starts and talks to an agent's harness (Claude Code, Codex, an ACP adapter, Hermes),
