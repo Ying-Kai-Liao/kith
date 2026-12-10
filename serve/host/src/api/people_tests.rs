@@ -244,3 +244,21 @@ async fn a_failed_invites_undo_keeps_what_another_live_invite_relies_on() {
     assert!(r.allowed("ben", "house"), "B's role was kept");
     assert!(r.hub.store.person("ben").is_some(), "B's person was kept");
 }
+
+/// S7: a used invite's row keeps the agents it offered after the owner takes one away, so it must not keep a grant that
+/// a later, failed invite made fresh.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_failed_invites_undo_does_not_keep_a_grant_only_a_used_invite_once_offered() {
+    let r = Rig::new().await;
+    let u = call(&r, "createInvite", json!({"name": "Ben", "agents": {"house": "member"}})).await.unwrap();
+    assert!(r.hub.store.use_invite(u["inviteId"].as_str().unwrap(), now_ms()).unwrap());
+    call(&r, "setPersonAccess", json!({"personId": "ben", "agents": {"money": "member"}})).await.unwrap();
+    assert!(!r.allowed("ben", "house"), "the owner took house away");
+    r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
+    let e = call(&r, "createInvite", json!({"personId": "ben", "agents": {"house": "member"}})).await.unwrap_err();
+    assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
+    assert!(!r.allowed("ben", "house"), "the failed invite's fresh grant was undone");
+    assert!(r.allowed("ben", "money"), "access the owner set stays");
+    assert!(r.hub.store.person("ben").is_some(), "the person with a used invite stays");
+}

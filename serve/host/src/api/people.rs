@@ -167,8 +167,9 @@ struct Undo {
 
 impl Undo {
     /// Run under `AUTH_WRITES`. The lock was let go for the cloud post, so another invite or access change may have come to
-    /// rely on what this one made: an agent another live invite of the person offers, or the host's mirror now lists, stays
-    /// granted, and a person with another live invite stays (S7).
+    /// rely on what this one made: an agent another open invite of the person offers, or the host's mirror now lists, stays
+    /// granted, and a person with another open or used invite stays (S7). A used invite never keeps an agent: its row keeps
+    /// the agents it offered after the owner takes one away, so only the mirror (which follows kith-auth) speaks for it.
     async fn run(self, hub: &Hub, bin: &Path) {
         if let Some(i) = &self.invite {
             hub.store.delete_invite(i).ok();
@@ -183,7 +184,7 @@ impl Undo {
             .filter(|i| i.revoked_at.is_none() && (i.used_at.is_some() || i.expires_at > now))
             .collect();
         let relied = |person: &str, agent: &str| {
-            others.iter().any(|i| i.person_id == person && i.agents.contains_key(agent))
+            others.iter().any(|i| i.used_at.is_none() && i.person_id == person && i.agents.contains_key(agent))
                 || hub.store.person(person).is_some_and(|p| p.agents.contains_key(agent))
         };
         for (person, agent) in &self.agents {

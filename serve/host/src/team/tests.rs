@@ -407,9 +407,9 @@ async fn a_person_who_joins_while_an_ask_starts_gets_no_item_and_the_ask_ends() 
 }
 
 #[tokio::test]
-async fn the_lead_cannot_change_while_a_goal_is_live() {
+async fn the_lead_cannot_change_while_a_goal_is_live_and_a_replaced_lead_loses_its_verbs() {
     let (hub, asks) = (hub(), Arc::new(FakeAsks::default()));
-    let (_goal, lead) = open(&hub, &asks).await;
+    let (goal, lead) = open(&hub, &asks).await;
     assert!(super::api::set_lead(&hub, ROOM, Some("coder")).is_err(), "a goal is in progress");
     assert!(super::api::set_lead(&hub, ROOM, None).is_err());
     // Nor by a write that skipped those checks: the store refuses it under the lock the goal insert takes (S6).
@@ -421,6 +421,11 @@ async fn the_lead_cannot_change_while_a_goal_is_live() {
     assert_eq!(hub.store.bot(ROOM).unwrap().unwrap().config.lead.as_deref(), Some("pm"));
     let r = call(&hub, &asks, &lead, Verb::Show).await;
     assert_eq!(r["ok"], true, "{r}");
+    // Once the goal is over the lead can change, and a token minted before it no longer works.
+    stop_goal(&hub, asks.as_ref(), &goal.id).unwrap();
+    assert_eq!(super::api::set_lead(&hub, ROOM, Some("coder")).unwrap().as_deref(), Some("coder"));
+    let r = call(&hub, &asks, &lead, Verb::Show).await;
+    assert_eq!(r["ok"], false, "{r}");
 }
 
 /// S6, the other half: a goal whose lead lost the room between `is_lead` and the insert is not written.
