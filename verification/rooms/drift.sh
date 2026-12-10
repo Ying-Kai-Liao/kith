@@ -8,9 +8,9 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the models were last confirmed to describe the files below: RoomSeat.tla's review fix (PR #1902,
-# 2026-12-09). Rooms2, RoomJobs, RoomsRename and RoomGrants were checked by the architect when they were written
-# (2026-11-12 to 11-16) and had no SYNC before this file; see checks.tsv, Known gaps.
+# Only RoomSeat.tla was confirmed to describe its files at this commit (its review fix, PR #1902, 2026-12-09). For
+# Rooms2, Rooms3, RoomJobs and RoomsRename (written 2026-11-12 to 11-16) and RoomGrants (12-01) it is an unreviewed
+# baseline: they had no SYNC before this file, so drift is reported from here on only.
 SYNC=e906de1d1bee61ee542b072089935b3b68825f7b
 
 FILES=(
@@ -19,6 +19,7 @@ FILES=(
   serve/host/src/chat/group.rs          # Rooms2: steer, warm reuse across a join
   serve/host/src/hub/room_turns.rs      # Rooms2: the room turn queue
   serve/host/src/agent/bot/room_turn.rs # Rooms2: a bot's room turn
+  serve/host/src/agent/hq.rs            # Rooms3: a door a turn runs carries the turn's start gen (ROOM_GEN_ENV)
   serve/host/src/runauth/room.rs        # Rooms2/RoomJobs: the room run's basis
   core/runtime/src/runs.rs              # RoomJobs: a room person's token, the basis rules, a member's revoke
   core/runtime/src/runtools.rs          # RoomJobs: the room door's tool run

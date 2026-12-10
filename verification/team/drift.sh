@@ -19,6 +19,7 @@ FILES=(
   serve/host/src/chat/room_people.rs  # a person joining or leaving pokes the sweep, whose next pass pauses or opens the room's goals
   serve/host/src/agent/bot/hq.rs      # the team token a lead's turn carries (kith team ...)
   serve/host/src/chat/group.rs        # the goal-thread responders: the lead's lane, the in-memory kick, a Kai line queues a kick
+  serve/host/src/chat/group/responders.rs  # who answers a goal-thread line (moved out of group.rs)
   serve/host/src/runauth/team.rs      # the lead's team verbs on the run socket, judged from the token (run tokens: a Known gap in checks.tsv)
   core/kernel/src/permit/team.rs      # kith team ...: shapes a verb's arguments for the run socket (likewise)
 )

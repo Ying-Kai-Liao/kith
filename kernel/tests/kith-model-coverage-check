@@ -2,16 +2,19 @@
 # kith-model-coverage-check — each TLA+ model's covered code (the FILES list of verification/<model>/drift.sh) is the one
 # list of what the model covers. Every model folder with a run.sh must have a drift.sh, and a checks.tsv whose top says
 # what the model leaves out (a "# Known gaps" comment). Every FILES entry must exist and be matched by the model's path
-# filter in .github/workflows/ci.yml, so a change to covered code always reaches the model-drift job, which fails a pull
-# request that touches covered code without moving SYNC (verification/model-keys.sh drift). A skill or doc that repeats
-# the list is not checked here: it should point at drift.sh instead.
+# filter in .github/workflows/ci.yml, and the model-drift job there must list the model, so a change to covered code
+# always reaches that job, which fails a pull request that touches covered code without moving SYNC
+# (verification/model-keys.sh drift). A skill or doc that repeats the list is not checked here: it should point at
+# drift.sh instead.
 #
 #   kernel/tests/kith-model-coverage-check              under a second; exits 1 naming each gap
-#   kernel/tests/kith-model-coverage-check --selftest   a covered file dropped from a copy of ci.yml, a FILES entry that
-#                                                       does not exist, a model with run.sh but no drift.sh, and a checks.tsv
-#                                                       with no Known gaps must each fail; model-keys.sh drift in strict
-#                                                       mode must fail a covered change that leaves SYNC, and pass one that
-#                                                       moves SYNC, carries the waiver, or touches no covered file
+#   kernel/tests/kith-model-coverage-check --selftest   a covered file dropped from a copy of ci.yml, a model dropped
+#                                                       from its model-drift job, a FILES entry that does not exist, a model
+#                                                       with run.sh but no drift.sh, and a checks.tsv with no Known gaps
+#                                                       must each fail; model-keys.sh drift in strict mode must fail a
+#                                                       covered change, deletion or move that leaves SYNC, and a waiver for
+#                                                       another model, and pass a moved SYNC, a waiver naming the model,
+#                                                       and a change that touches no covered file
 #   kernel/tests/kith-model-coverage-check --ci FILE    check FILE instead of the repo's ci.yml
 set -uo pipefail
 
@@ -27,6 +30,11 @@ if [ "${1:-}" = "--selftest" ]; then
   if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'core/holder/src/holder.rs'; then
     echo "ok   a covered file missing from its model's ci.yml filter fails, by name"
   else echo "FAIL a covered file dropped from ci.yml was not caught (exit $code): $out"; fails=1; fi
+  grep -v 'models+=(lease)' "$CI" > "$T/ci.yml"
+  out=$("$0" --ci "$T/ci.yml" 2>&1); code=$?
+  if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q "FAIL lease: ci.yml's model-drift does not check it"; then
+    echo "ok   a model the model-drift job does not list fails, by name"
+  else echo "FAIL a model dropped from model-drift was not caught (exit $code): $out"; fails=1; fi
   cp -R "$ROOT/verification" "$T/verification"
   python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read()
 open(p, "w").write(s.replace("FILES=(\n", "FILES=(\n  core/holder/src/no_such_file.rs   # selftest\n", 1))' "$T/verification/holder-idle/drift.sh"
@@ -47,35 +55,48 @@ open(p, "w").write(s.replace("FILES=(\n", "FILES=(\n  core/holder/src/no_such_fi
     echo "ok   a checks.tsv without a Known gaps header fails, by name"
   else echo "FAIL a checks.tsv without Known gaps was not caught (exit $code): $out"; fails=1; fi
 
-  # model-keys.sh drift in strict mode, on a scratch repo with one model covering src/a.rs
-  R="$T/repo"; mkdir -p "$R/verification/m" "$R/src"
+  # model-keys.sh drift in strict mode, on a scratch repo with one model covering src/a.rs and the folder src/dir/
+  R="$T/repo"; mkdir -p "$R/verification/m" "$R/src/dir"
   g() { git -C "$R" -c user.name=selftest -c user.email=selftest@invalid "$@" >/dev/null; }
-  g init -q; echo 1 > "$R/src/a.rs"; echo 1 > "$R/src/b.rs"; g add -A; g commit -qm one; c0=$(git -C "$R" rev-parse HEAD)
+  g init -q; echo 1 > "$R/src/a.rs"; echo 1 > "$R/src/b.rs"; echo 'fn c() {}' > "$R/src/dir/c.rs"; echo 1 > "$R/src/dir/d.rs"
+  g add -A; g commit -qm one; c0=$(git -C "$R" rev-parse HEAD)
   cp "$ROOT/verification/model-keys.sh" "$R/verification/"
   printf 'm\tmodel-m\tverification/m\n' > "$R/verification/model-keys.tsv"
   sed -e "s/^SYNC=.*/SYNC=$c0/" -e '/^FILES=(/,/^)/c\
 FILES=(\
   src/a.rs\
+  src/dir/\
 )' "$ROOT/verification/rooms/drift.sh" > "$R/verification/m/drift.sh"; chmod +x "$R/verification/m/drift.sh"
   g add -A; g commit -qm base; base=$(git -C "$R" rev-parse HEAD)
   run() { (cd "$R" && MODEL_DRIFT_STRICT=1 PR_BODY="${2:-}" verification/model-keys.sh drift "$1" m 2>&1); }
+  caught() {   # caught FILE WHAT: strict drift from $base must fail naming FILE
+    out=$(run "$base"); code=$?
+    if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q "::error title=model drift::m: this change touched covered code ($1)"; then
+      echo "ok   strict drift: $2 that leaves SYNC fails, naming the file"
+    else echo "FAIL strict drift: $2 with SYNC left was not caught (exit $code): $out"; fails=1; fi
+  }
+  passes() {   # passes WHAT [PR_BODY]
+    if out=$(run "$base" "${2:-}"); then echo "ok   strict drift: $1 passes"
+    else echo "FAIL strict drift: $1 still failed: $out"; fails=1; fi
+  }
   echo 2 > "$R/src/a.rs"; g commit -qam 'change a'
-  out=$(run "$base"); code=$?
-  if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '::error title=model drift::m: this change touched covered code (src/a.rs)'; then
-    echo "ok   strict drift: a covered change that leaves SYNC fails, naming the file"
-  else echo "FAIL strict drift: a covered change with SYNC left was not caught (exit $code): $out"; fails=1; fi
-  w="model"; w="$w unchanged"
-  if out=$(run "$base" "Refactor; $w: same transitions."); then
-    echo "ok   strict drift: the waiver in the PR body passes"
-  else echo "FAIL strict drift: the waiver in the PR body still failed: $out"; fails=1; fi
-  g commit -q --allow-empty -m "$w"
-  if out=$(run "$base"); then echo "ok   strict drift: the waiver in a commit message passes"
-  else echo "FAIL strict drift: the waiver in a commit message still failed: $out"; fails=1; fi
+  caught src/a.rs 'a covered change'
+  passes 'a waiver naming the model in the PR body' 'Refactor.
+model unchanged: m (same transitions)'
+  g commit -q --allow-empty -m 'model unchanged: other, m'
+  passes 'a waiver naming the model in a commit message'
   g reset -q --hard HEAD~1
+  g commit -q --allow-empty -m 'model unchanged: other'; g commit -q --allow-empty -m 'model unchanged, a refactor of m'
+  caught src/a.rs 'a waiver for another model, or one naming none,'
+  g reset -q --hard HEAD~2
   c1=$(git -C "$R" rev-parse HEAD); sed -i.bak "s/^SYNC=.*/SYNC=$c1/" "$R/verification/m/drift.sh"; rm "$R/verification/m/drift.sh.bak"
   g commit -qam 'move SYNC'
-  if out=$(run "$base"); then echo "ok   strict drift: a covered change that moves SYNC passes"
-  else echo "FAIL strict drift: a change that moved SYNC failed: $out"; fails=1; fi
+  passes 'a covered change that moves SYNC'
+  g reset -q --hard "$base"; g rm -q src/a.rs; grep -v '^  src/a.rs$' "$R/verification/m/drift.sh" > "$T/drift.sh"
+  cp "$T/drift.sh" "$R/verification/m/drift.sh"; g commit -qam 'delete a and its FILES line'
+  caught src/a.rs 'a deleted covered file with its FILES line'
+  g reset -q --hard "$base"; g mv src/dir/c.rs src/moved.rs; g commit -qm 'move c out of the covered folder'
+  caught src/dir/c.rs 'a file moved out of a covered folder'
   g reset -q --hard "$base"; echo 3 > "$R/src/a.rs"; g commit -qam 'drift on main'; base=$(git -C "$R" rev-parse HEAD)
   echo 2 > "$R/src/b.rs"; g commit -qam 'change b'
   out=$(run "$base"); code=$?
@@ -107,6 +128,21 @@ for line in text.splitlines():
 tracked = set(subprocess.run(['git', '-C', root, 'ls-files'], capture_output=True, text=True).stdout.split('\n'))
 def exists(p):
     return os.path.exists(os.path.join(root, p)) or p in tracked
+# The model-drift job: a model it does not list is never checked on a pull request, however good its filter.
+job = re.search(r'^  model-drift:\n(.*?)(?=^  \S|\Z)', text, re.S | re.M)
+job = job.group(1) if job else ''
+def unwired(model, name):
+    missing = []
+    if not re.search(r'^      %s: \$\{\{ steps\.f\.outputs\.%s \}\}' % (name, name), text, re.M):
+        missing.append("the `changes` job's outputs")
+    if f"needs.changes.outputs.{name} == 'true'" not in job:
+        missing.append('its if:')
+    var = re.search(r'^ +([A-Z_]+): \$\{\{ needs\.changes\.outputs\.%s \}\}' % name, job, re.M)
+    if not var:
+        missing.append('its env')
+    if not var or f'[ "${var.group(1)}" != true ] || models+=({model})' not in job:
+        missing.append('its models+= line')
+    return missing
 def matched(p, globs):
     for g in globs:
         if fnmatch.fnmatchcase(p, g) or (g.endswith('/**') and p.startswith(g[:-2])) or p == g.rstrip('/'):
@@ -134,6 +170,9 @@ for d in drifts:
         print(f'FAIL {model}: no ci.yml filter known for this model (add it to FILTER in this check)'); fails += 1; continue
     if name not in filters:
         print(f'FAIL {model}: ci.yml has no `{name}` path filter'); fails += 1; continue
+    missing = unwired(model, name)
+    if missing:
+        print(f"FAIL {model}: ci.yml's model-drift does not check it (missing from {', '.join(missing)})"); fails += 1
     bad_missing, bad_filter = [], []
     for f in files:
         # A glob entry stands for the files it matches; a folder for any file under it.
@@ -148,7 +187,7 @@ for d in drifts:
         print(f'FAIL {model}: drift.sh covers {f}, which does not exist (drop it or fix the path)'); fails += 1
     for f in bad_filter:
         print(f'FAIL {model}: drift.sh covers {f}, but the ci.yml `{name}` filter does not match it'); fails += 1
-    if not bad_missing and not bad_filter:
+    if not bad_missing and not bad_filter and not missing:
         print(f'ok   {model}: {len(files)} covered files exist and re-run the model in CI')
 sys.exit(1 if fails else 0)
 EOF

@@ -353,6 +353,7 @@ jobs:
               - 'serve/host/src/chat/group.rs'
               - 'serve/host/src/hub/room_turns.rs'
               - 'serve/host/src/agent/bot/room_turn.rs'
+              - 'serve/host/src/agent/hq.rs'
               - 'serve/host/src/runauth/room.rs'
               # a room person's token is the core's now: the basis rules, the revoke of a member and the tool run
               - 'core/runtime/src/runs.rs'
@@ -454,6 +455,7 @@ jobs:
               - 'serve/host/src/agent/bot/team.rs'
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/chat/group.rs'
+              - 'serve/host/src/chat/group/responders.rs'
               - 'serve/host/src/agent/bot/hq.rs'
               - 'serve/host/src/runauth/team.rs'
               - 'core/kernel/src/permit/team.rs'
@@ -1116,7 +1118,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.team_full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # 17 rows, about 35 s on a laptop
+    timeout-minutes: 45   # 22 rows: 12 minutes on run 48064415210, still running at 20 on run 48448305598
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
