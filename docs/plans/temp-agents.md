@@ -61,7 +61,7 @@ Edges:
   (one reminder at 3), re-checking in its own transaction that the state is still `done`: **archive**. Delete is never a
   default.
 - **Deleted while a run or PR is open.** Delete refuses while anything runs, using the same busy test as
-  `kith rename` (now Rust, `core/kernel/src/rename/`) (live claim, warm process, open door, running scheduled job). `--stop` stops them first, including warm
+  `kith rename` (`busy()` in `core/runtime/src/authority/agents.rs:519`; the verb is in `core/kernel/src/rename/`) (live claim, warm process, open door, running scheduled job). `--stop` stops them first, including warm
   processes, which hold no claim row. To close the window of a run that already passed its check, delete sets `deleting`
   in one transaction and the claim transaction checks for it. Open PRs are not touched; delete lists them.
 - **Delete pressed twice.** The record is kept as a tombstone (`deleted`, id, name, time), so the second call answers
@@ -159,8 +159,7 @@ Rule: **a temp agent never gets more than its creator allowed.** Checked live on
   and an owner card before it is created. No member method can create an agent today (open decision 4).
 - **Reopened after the creator's grants shrank.** Reopen re-evaluates: access the creator no longer has is removed and
   printed; a task that needs it asks again through the Access card. A revoked creator: reopen refuses.
-- Its asks use the existing cards and the Needs you ring and sheet (PR #1537). A team lead's workers get no more than
-  itself.
+- Its asks use the existing cards and the Needs you ring and sheet (PR #1537). In a team, team-agents T3 holds: each item runs as an ordinary ask with the member's own permissions. Team v1 is owner-only rooms, so an invitee's temp agent is in no team.
 
 ## 7. Cost limits
 
