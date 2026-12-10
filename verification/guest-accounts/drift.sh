@@ -8,8 +8,10 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below (origin/main when the model was added; the design is docs/plans/guest-own-connectors.md).
-SYNC=9761b01b5b18442461c2cf16fbdf7e09cf7e2535
+# The commit at which the model was confirmed to describe the files below (the design is docs/plans/guest-own-connectors.md).
+# Re-read 2026-12-10: #1805 built what the model assumes (the row of the person's id now, no fallback to the owner's
+# account, only servers the host checks per call); the other changes since 9761b01b5 narrow it or are outside it.
+SYNC=d00476f449e072288fd883a8dc1e2bca4330b9a8
 
 FILES=(
   core/kernel/src/secrets/grants.rs   # granted: the agent@person row, no fallback for a guest
