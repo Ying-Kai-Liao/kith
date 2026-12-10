@@ -7,7 +7,10 @@ fixed	INVARIANT	NoEngineForEnded	pass
 fixed	INVARIANT	PowersOnlyWhileMatch	pass
 fixed	INVARIANT	NoLiveJobUnderEndedRow	pass
 fixed	PROPERTY	SettlesSetting	pass
+fixed	INVARIANT	ReplacementNotFiredByOther	pass
+fixed	INVARIANT	LiveReplacementKeepsJob	pass
 fixed	PROPERTY	EndedJobGoes	pass
+fixed	PROPERTY	EndedJobGoes2	pass
 # --- each guard is needed: take one away and its property breaks ---
 any-caller	INVARIANT	OnlyOwnerCreates	fail
 trust-claim	INVARIANT	OwnerReqFromHost	fail
@@ -18,3 +21,9 @@ no-launch-check	INVARIANT	NoEngineForEnded	fail
 no-launch-check	INVARIANT	PowersOnlyWhileMatch	pass
 no-settle	PROPERTY	SettlesSetting	fail
 no-ended-sweep	PROPERTY	EndedJobGoes	fail
+# the run's end marks by job id: the replacing row (same job id) ends fired, and the sweep then drops its job
+mark-by-job	INVARIANT	ReplacementNotFiredByOther	fail
+# an owner channel run in a group with no room on its token creates as the owner
+no-channel-room	INVARIANT	OnlyOwnerCreates	fail
+# the sweep drops the job of a `replaced` row though the replacing row holds it
+no-live-hold	INVARIANT	LiveReplacementKeepsJob	fail

@@ -12,7 +12,15 @@
 (*     never a live job under an ended row;                                    *)
 (*   - the launch check before an engine starts;                               *)
 (*   - a create that stops between its row and its job write is settled by     *)
-(*     the sweep.                                                              *)
+(*     the sweep;                                                              *)
+(*   - a replace: a create with the same key while the row is live (its own    *)
+(*     fired run setting the next one) makes a second row on the SAME job id;  *)
+(*     the first ends `replaced`. The second row's own run is not modelled:    *)
+(*     it ends only by another run's mark (RunEnd), which must not happen;     *)
+(*   - the run's end marking its row fired (sched_launch.rs Fired, the outbox's *)
+(*     reply in run_outbox.rs): by the row the run fired for, never by job id; *)
+(*   - an owner run on a channel's group thread (other people's text in its    *)
+(*     context): its token names the room, so the create is refused.           *)
 (* A crash is a step not taken: an action never runs again unless it is fair. *)
 (* Switches turn one guard off at a time (verification/follow-ups/checks.tsv). *)
 (***************************************************************************)
@@ -25,56 +33,70 @@ CONSTANTS AnyCaller,    \* TRUE: a guest, bot or room token may create too (the 
           MatchPowers,  \* TRUE: powers hold only while the job is as the row set it
           Settle,       \* TRUE: the sweep settles a row left `setting`
           EndedSweep,   \* TRUE: the sweep drops the job an ended row left behind
+          MarkById,     \* TRUE: the run's end marks the row it fired for; FALSE: the live row of the job id
+          ChannelRoom,  \* TRUE: an owner channel run in a group carries room=<group> (runauth ask_identity)
+          LiveHold,     \* TRUE: the sweep keeps a job a `replaced` row or a live row holds (sweep.rs ended-row pass)
           MaxEdits
 
-Callers == {"owner", "guest", "bot", "room"}
-\* What the host can see of the run: an owner's app message, a tty, an owner's routine; or nothing.
-Signals == {"app", "term", "routine", "none"}
-HostSignals == {"app", "term", "routine"}
+\* ownerGroup: the owner's own token, from a channel run on a group thread (others' text steers it).
+Callers == {"owner", "ownerGroup", "guest", "bot", "room"}
+\* What the host can see of the run: an owner's app message, a tty, an owner's routine, the owner's one-to-one channel
+\* thread (owner_channel on the token); or nothing.
+Signals == {"app", "term", "routine", "channel", "none"}
+HostSignals == {"app", "term", "routine", "channel"}
+\* The two triggers a replace may set: the same time as the first row (0), or a new one (2, past any agent edit).
+Times == {0, 2}
 
 VARIABLES state,      \* "none" | "setting" | "set" | "ended"
           creator, signal, ownerReq,
           rT, rK,     \* the trigger and task the row set (versions)
           jx, jT, jK, \* the job exists; its trigger and task
           edits, gone, cancelAsked, cancelPc, endedBy,
-          eng, engState, engMatch
+          eng, engState, engMatch,
+          runEnded,   \* the fired run is over (its end marked a row)
+          s2, rT2, end2  \* the replacing row: "none" | "set" | "ended"; its trigger; how it ended ("none" | "fired")
 
-vars == <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+vars == <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch,
+          runEnded, s2, rT2, end2>>
+r2 == <<runEnded, s2, rT2, end2>>
 
 Match == jx /\ jT = rT /\ jK = rK
+\* The job is as the replacing row set it (same task as the first: rK).
+Match2 == jx /\ jT = rT2 /\ jK = rK
 
 Init == /\ state = "none" /\ creator = "none" /\ signal = "none" /\ ownerReq = FALSE
         /\ rT = 0 /\ rK = 0 /\ jx = FALSE /\ jT = 0 /\ jK = 0 /\ edits = 0
         /\ gone = FALSE /\ cancelAsked = FALSE /\ cancelPc = "idle" /\ endedBy = "none"
         /\ eng = "none" /\ engState = "none" /\ engMatch = FALSE
+        /\ runEnded = FALSE /\ s2 = "none" /\ rT2 = 0 /\ end2 = "none"
 
 Create(c, s, claim) ==
   /\ state = "none"
-  /\ (AnyCaller \/ c = "owner")
+  /\ (AnyCaller \/ c = "owner" \/ (c = "ownerGroup" /\ ~ChannelRoom))
   /\ state' = "setting" /\ creator' = c /\ signal' = s
   /\ ownerReq' = IF TrustClaim THEN (s \in HostSignals \/ claim) ELSE s \in HostSignals
-  /\ UNCHANGED <<rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+  /\ UNCHANGED <<rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 Put == /\ state = "setting" /\ ~jx
        /\ jx' = TRUE /\ jT' = rT /\ jK' = rK
-       /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+       /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 MarkSet == /\ state = "setting" /\ Match
            /\ state' = "set"
-           /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+           /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 \* The agent edits the job's trigger or task in its own jobs.json.
 AgentEdit == /\ jx /\ edits < MaxEdits
              /\ edits' = edits + 1
              /\ \/ jT' = jT + 1 /\ jK' = jK
                 \/ jK' = jK + 1 /\ jT' = jT
-             /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+             /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 \* The environment: Kai cancels in Routines, or the reason is gone (source deleted, card answered, expires_at).
 OwnerAsksCancel == /\ ~cancelAsked /\ cancelAsked' = TRUE
-                   /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelPc, endedBy, eng, engState, engMatch>>
+                   /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 ReasonGone == /\ ~gone /\ gone' = TRUE
-              /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+              /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 Wants == cancelAsked \/ gone
 
@@ -83,27 +105,28 @@ DropJob == /\ Wants /\ cancelPc = "idle"
            /\ IF DropFirst THEN state = "set" ELSE (state = "ended" /\ endedBy = "cancel")
            /\ jx' = IF Match THEN FALSE ELSE jx
            /\ cancelPc' = "dropped"
-           /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jT, jK, edits, gone, cancelAsked, endedBy, eng, engState, engMatch>>
+           /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jT, jK, edits, gone, cancelAsked, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 EndRow == /\ state = "set" /\ Wants
           /\ IF DropFirst THEN cancelPc = "dropped" ELSE cancelPc = "idle"
           /\ state' = "ended" /\ endedBy' = "cancel"
-          /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>>
+          /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>> /\ UNCHANGED r2
 
 \* A set row whose job is gone or edited ends (an edited job is a plain job now: it is not dropped).
 SweepNoJob == /\ state = "set" /\ ~Match
               /\ state' = "ended" /\ endedBy' = "cancel"
-              /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>>
+              /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>> /\ UNCHANGED r2
 
 \* A row left `setting` (a crash between its row and its mark): the job is there as written, or it never was.
 SettleStale == /\ Settle /\ state = "setting"
                /\ IF Match THEN state' = "set" ELSE state' = "ended"
                /\ endedBy' = IF Match THEN endedBy ELSE "cancel"
-               /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>>
+               /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>> /\ UNCHANGED r2
 
 \* The sweep drops the job an ended row left behind (a launch ended the row).
-SweepEndedJob == /\ EndedSweep /\ state = "ended" /\ Match
+\* Not a row ended `replaced`, nor a job a live row holds (the same job id, a replace with the same time and task).
+SweepEndedJob == /\ EndedSweep /\ state = "ended" /\ Match /\ (~LiveHold \/ (endedBy # "replaced" /\ s2 # "set"))
                  /\ jx' = FALSE
-                 /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+                 /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>> /\ UNCHANGED r2
 
 Valid == state = "set" /\ Match /\ ~gone
 
@@ -112,20 +135,52 @@ Fire == /\ jx /\ eng = "none"
         /\ IF LaunchChecks THEN Valid ELSE TRUE
         /\ eng' = IF ownerReq /\ state = "set" /\ (~MatchPowers \/ Match) THEN "powers" ELSE "plain"
         /\ engState' = state /\ engMatch' = Match
-        /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy>>
+        /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy>> /\ UNCHANGED r2
 \* A row no longer valid ends at the launch (the job is the sweep's to drop).
 LaunchRefuse == /\ LaunchChecks /\ jx /\ eng = "none" /\ state = "set" /\ ~Valid
                 /\ state' = "ended" /\ endedBy' = "launch"
-                /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>>
+                /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch>> /\ UNCHANGED r2
+
+\* An owner run sets the same key while the row is live (create.rs: one LOCK over row, job write and mark): the job keeps its
+\* id and takes the new trigger, the new row is set and the first ends `replaced` in one transaction (fu_mark_set).
+Replace(t) == /\ state = "set" /\ s2 = "none"
+              /\ jx' = TRUE /\ jT' = t /\ jK' = rK
+              /\ s2' = "set" /\ rT2' = t
+              /\ state' = "ended" /\ endedBy' = "replaced"
+              /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch,
+                             runEnded, end2>>
+
+\* The fired run ends (the Fired guard is dropped; the outbox's reply marks the same way): its row ends fired if still live.
+RunEnd == /\ eng # "none" /\ ~runEnded
+          /\ runEnded' = TRUE
+          /\ IF MarkById \/ state = "set"
+                THEN /\ state' = IF state = "set" THEN "ended" ELSE state
+                     /\ endedBy' = IF state = "set" THEN "fired" ELSE endedBy
+                     /\ UNCHANGED <<s2, end2>>
+                \* By job id: the live row of the job is the replacing one.
+                ELSE /\ s2' = IF s2 = "set" THEN "ended" ELSE s2
+                     /\ end2' = IF s2 = "set" THEN "fired" ELSE end2
+                     /\ UNCHANGED <<state, endedBy>>
+          /\ UNCHANGED <<creator, signal, ownerReq, rT, rK, jx, jT, jK, edits, gone, cancelAsked, cancelPc, eng, engState, engMatch,
+                         rT2>>
+
+\* The sweep drops the job an ended replacing row left behind.
+SweepEndedJob2 == /\ EndedSweep /\ s2 = "ended" /\ Match2
+                  /\ jx' = FALSE
+                  /\ UNCHANGED <<state, creator, signal, ownerReq, rT, rK, jT, jK, edits, gone, cancelAsked, cancelPc, endedBy, eng, engState, engMatch>>
+                  /\ UNCHANGED r2
 
 Next == \/ \E c \in Callers, s \in Signals, claim \in BOOLEAN : Create(c, s, claim)
         \/ Put \/ MarkSet \/ AgentEdit \/ OwnerAsksCancel \/ ReasonGone
         \/ DropJob \/ EndRow \/ SweepNoJob \/ SettleStale \/ SweepEndedJob \/ Fire \/ LaunchRefuse
+        \/ \E t \in Times : Replace(t)
+        \/ RunEnd \/ SweepEndedJob2
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(SettleStale) /\ WF_vars(SweepEndedJob)
+Spec == Init /\ [][Next]_vars /\ WF_vars(SettleStale) /\ WF_vars(SweepEndedJob) /\ WF_vars(SweepEndedJob2)
 
 TypeOK == /\ state \in {"none", "setting", "set", "ended"} /\ creator \in Callers \cup {"none"} /\ signal \in Signals
-          /\ eng \in {"none", "plain", "powers"} /\ endedBy \in {"none", "cancel", "launch"}
+          /\ eng \in {"none", "plain", "powers"} /\ endedBy \in {"none", "cancel", "launch", "fired", "replaced"}
+          /\ s2 \in {"none", "set", "ended"} /\ end2 \in {"none", "fired"} /\ rT2 \in Times
 
 \* Only an owner token creates one.
 OnlyOwnerCreates == state # "none" => creator = "owner"
@@ -138,8 +193,14 @@ PowersOnlyWhileMatch == eng = "powers" => engMatch
 \* Cancel and sweep leave no live job under the row they ended (drop first, then end).
 NoLiveJobUnderEndedRow == endedBy = "cancel" => ~(state = "ended" /\ Match)
 
+\* M1: the replacing row is never ended by the run of the row it replaced (it has no run of its own here), so it keeps its job.
+ReplacementNotFiredByOther == end2 # "fired"
+LiveReplacementKeepsJob == s2 = "set" => jx
+
 \* F3: a row never stays `setting` (the sweep settles it).
 SettlesSetting == [](state = "setting" => <>(state # "setting"))
 \* F4: an ended row's job is gone by a later sweep (or it was edited into a plain job).
-EndedJobGoes == [](state = "ended" /\ Match => <>(~Match))
+\* (Not while a replacing row was made: that row holds the job, or the job is its leftover.)
+EndedJobGoes == [](state = "ended" /\ Match /\ s2 = "none" => <>(~Match))
+EndedJobGoes2 == [](s2 = "ended" /\ Match2 => <>(~Match2))
 =============================================================================

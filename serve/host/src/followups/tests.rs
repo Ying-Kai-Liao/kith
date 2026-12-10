@@ -397,7 +397,7 @@ fn the_launch_check_passes_a_valid_row_and_ends_a_late_one() {
 fn ended_follow_ups_stay_listed_until_local_midnight_with_how_they_ended() {
     let (s, c) = (store(), Fake::new());
     let made = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "k"), NOW).unwrap();
-    mark_fired(&s, &made.job_id, Some(("b", "e1")), NOW + HOUR);
+    mark_fired(&s, &made.id, Some(("b", "e1")), NOW + HOUR);
     let mut shown = json!({"schedules": []});
     annotate(&s, "personal", &mut shown, NOW + HOUR);
     let f = &shown["followUpsEnded"][0];
@@ -445,6 +445,29 @@ fn a_job_the_core_ran_ends_as_fired_and_one_it_did_not_as_missed() {
     assert_eq!(s.fu_get(&missed.id).unwrap().state, "set", "no run: still waiting out its grace");
     sweep_once(&s, &c, NOW + 4 * HOUR);
     assert_eq!(s.fu_get(&missed.id).unwrap().ended_why.as_deref(), Some("missed: its time passed"));
+}
+
+#[test]
+fn a_fired_run_that_sets_the_same_key_again_keeps_the_new_row_live_and_its_job() {
+    let (s, c) = (store(), Fake::new());
+    let first = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "daily"), NOW).unwrap();
+    let fired = still_valid(&s, &c, &first.job_id, NOW + HOUR).unwrap();
+    // The fired run sets tomorrow's under the same key: the same job id, a new row.
+    let session = format!("run:o:schedule:personal:{}:claude", first.job_id);
+    let next = create(&s, &c, &who(&session), &req(NOW + DAY, "daily"), NOW + HOUR).unwrap();
+    assert!(next.replaced && next.job_id == first.job_id);
+    c.edit("personal", &first.job_id, "last", &json!({"at": "slot", "running": false}));
+    // The run ends, then its reply is drained: both name the row the run fired for.
+    mark_fired(&s, &fired.id, None, NOW + HOUR + MIN);
+    mark_fired(&s, &fired.id, Some(("b", "e1")), NOW + HOUR + MIN);
+    let new = s.fu_get(&next.id).unwrap();
+    assert_eq!((new.state.as_str(), new.reply_entry.as_deref()), ("set", None), "the new row is live and has no reply");
+    let old = s.fu_get(&first.id).unwrap();
+    assert_eq!((old.ended_kind.as_deref(), old.reply_entry.as_deref()), (Some("replaced"), Some("e1")));
+    // Past the hour an ended row's job is kept for: the sweep keeps the job the live row holds.
+    sweep_once(&s, &c, NOW + 3 * HOUR);
+    assert_eq!(s.fu_get(&next.id).unwrap().state, "set");
+    assert_eq!(c.ids("personal"), vec![first.job_id.clone()]);
 }
 
 #[test]

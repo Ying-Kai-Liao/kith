@@ -58,18 +58,20 @@ pub fn cancelled_by_owner(store: &Store, agent: &str, job_id: &str, now: i64) {
     }
 }
 
-/// The launch ran (P3): the row ends as fired, with the reply the run made when it is known. The run's end (no reply yet) and
-/// the outbox's reply come in either order, and a restart may repeat either: a row already fired takes a reply it has none of.
-pub fn mark_fired(store: &Store, job_id: &str, reply: Option<(&str, &str)>, now: i64) {
+/// The launch of row `row_id` ran (P3): the row ends as fired if still live, and takes the reply the run made when it is
+/// known. The run's end (no reply yet) and the outbox's reply come in either order, and a restart may repeat either: a row
+/// keeps its first reply. By the row, never by job id: a run that set the same key again made a new row on the same job id,
+/// which is live and must stay so (it ended this one `replaced`, which still takes this run's reply).
+pub fn mark_fired(store: &Store, row_id: &str, reply: Option<(&str, &str)>, now: i64) {
     let _lock = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let row = store.fu_set_for_job(job_id).or_else(|| {
-        store.fu_last_for_job(job_id).filter(|r| r.ended_kind.as_deref() == Some("fired") && r.reply_entry.is_none())
-    });
-    if let Some(row) = row {
+    let Some(row) = store.fu_get(row_id) else { return };
+    if row.state == "set" {
         let _ = store.fu_end(&row.id, "fired", "fired", now);
-        if let Some((chat, entry)) = reply {
-            let _ = store.fu_reply(&row.id, chat, entry);
-        }
+    }
+    if let Some((chat, entry)) = reply
+        && row.reply_entry.is_none()
+    {
+        let _ = store.fu_reply(&row.id, chat, entry);
     }
 }
 
