@@ -1,7 +1,18 @@
+# Known gaps (what the model leaves out, or what the code does not do yet):
+# - an owner run on a channel's group thread has no room on its token (ask_identity in runauth.rs gives room: None), so it
+#   creates a follow-up as the owner: `fixed` OnlyOwnerCreates FAILS. PR #1916 adds the room; when it is in, set
+#   ChannelRoom TRUE in `fixed`, expect pass, and drop the channel-room row.
+# - SweepFiredByLast sees every run of the job; the code does not yet. The core's `schedule.jobs` shows as `last` only
+#   the runs imported from kith-sched (core schedules/call.rs job_row reads sched_runs; seen 12-10: null after a real
+#   fire), so on a switched Mac a row whose launch never marked it ends "missed", not fired.
+# - what the replacing row's own launch does (Fire2 only records the run); minutes (the sweep's five after a time).
 # variant	kind	property	expected
-# --- the design: every property holds ---
+# --- the code: every property holds but the known gap ---
 fixed	INVARIANT	TypeOK	pass
-fixed	INVARIANT	OnlyOwnerCreates	pass
+# the known gap above
+fixed	INVARIANT	OnlyOwnerCreates	fail
+# with the room on the token (#1916) it holds
+channel-room	INVARIANT	OnlyOwnerCreates	pass
 fixed	INVARIANT	OwnerReqFromHost	pass
 fixed	INVARIANT	NoEngineForEnded	pass
 fixed	INVARIANT	PowersOnlyWhileMatch	pass
@@ -23,8 +34,7 @@ no-settle	PROPERTY	SettlesSetting	fail
 no-ended-sweep	PROPERTY	EndedJobGoes	fail
 # the run's end marks by job id: the replacing row (same job id) ends fired, and the sweep then drops its job
 mark-by-job	INVARIANT	ReplacementNotFiredByOther	fail
-# an owner channel run in a group with no room on its token creates as the owner
-# (the fixed model's ChannelRoom=TRUE is M2's, job 20261210-group-run-room: at this SYNC ask_identity still gives room None)
-no-channel-room	INVARIANT	OnlyOwnerCreates	fail
 # the sweep drops the job of a `replaced` row though the replacing row holds it
 no-live-hold	INVARIANT	LiveReplacementKeepsJob	fail
+# the sweep takes any finished run of the job as the row's: the replacing row ends fired from the first row's run
+any-slot	INVARIANT	ReplacementNotFiredByOther	fail

@@ -9,9 +9,8 @@
 set -euo pipefail
 
 # The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
-# end marking by row id and the owner channel run in a group).
-# Not in code at this SYNC: the model's ChannelRoom=TRUE (an owner run in a group carries the room on its token) is
-# job 20261210-group-run-room's (M2); here ask_identity in runauth.rs still gives room: None. Re-read when M2 lands.
+# end marking by row id and the sweep counting only a run of the row's own time). What it leaves out, and what the code
+# does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
 SYNC=ecc99622edf7b91d63a0719e73992e76d0ba3335
 
 FILES=(

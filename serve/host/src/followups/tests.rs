@@ -430,12 +430,21 @@ fn an_empty_job_list_is_not_read_as_every_job_gone() {
     assert_eq!(s.fu_get(&made.id).unwrap().state, "set", "left for a pass that can read the file");
 }
 
+/// A finished run as `schedule.jobs` shows it in `last`, for a time of `at` ms: the core's slot is the minute it fires,
+/// the time rounded up.
+fn finished_run(at: i64) -> Value {
+    let minute = (at + MIN - 1).div_euclid(MIN) * MIN;
+    let slot = chrono::DateTime::from_timestamp_millis(minute).unwrap().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    json!({"slot": slot, "running": false})
+}
+
 #[test]
 fn a_job_the_core_ran_ends_as_fired_and_one_it_did_not_as_missed() {
     let (s, c) = (store(), Fake::new());
-    let ran = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "ran"), NOW).unwrap();
+    // A time inside a minute: its slot is the next whole one.
+    let ran = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR + 1, "ran"), NOW).unwrap();
     let missed = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "missed"), NOW).unwrap();
-    c.edit("personal", &ran.job_id, "last", &json!({"at": "slot", "running": false}));
+    c.edit("personal", &ran.job_id, "last", &finished_run(NOW + HOUR + 1));
     // Not before a few minutes past its time: the launch's own check comes first.
     sweep_once(&s, &c, NOW + HOUR + MIN);
     assert_eq!(s.fu_get(&ran.id).unwrap().state, "set");
@@ -456,7 +465,7 @@ fn a_fired_run_that_sets_the_same_key_again_keeps_the_new_row_live_and_its_job()
     let session = format!("run:o:schedule:personal:{}:claude", first.job_id);
     let next = create(&s, &c, &who(&session), &req(NOW + DAY, "daily"), NOW + HOUR).unwrap();
     assert!(next.replaced && next.job_id == first.job_id);
-    c.edit("personal", &first.job_id, "last", &json!({"at": "slot", "running": false}));
+    c.edit("personal", &first.job_id, "last", &finished_run(NOW + HOUR));
     // The run ends, then its reply is drained: both name the row the run fired for.
     mark_fired(&s, &fired.id, None, NOW + HOUR + MIN);
     mark_fired(&s, &fired.id, Some(("b", "e1")), NOW + HOUR + MIN);
@@ -468,6 +477,21 @@ fn a_fired_run_that_sets_the_same_key_again_keeps_the_new_row_live_and_its_job()
     sweep_once(&s, &c, NOW + 3 * HOUR);
     assert_eq!(s.fu_get(&next.id).unwrap().state, "set");
     assert_eq!(c.ids("personal"), vec![first.job_id.clone()]);
+}
+
+#[test]
+fn a_replacing_row_is_not_ended_as_fired_by_the_run_of_the_row_it_replaced() {
+    let (s, c) = (store(), Fake::new());
+    let first = create(&s, &c, &who(AGENT_RUN), &req(NOW + HOUR, "daily"), NOW).unwrap();
+    // The first ran; the same key is then set again for tomorrow. The job keeps its id, so the core still shows that run.
+    let next = create(&s, &c, &who(AGENT_RUN), &req(NOW + DAY, "daily"), NOW + HOUR).unwrap();
+    assert!(next.replaced && next.job_id == first.job_id);
+    c.edit("personal", &next.job_id, "last", &finished_run(NOW + HOUR));
+    // Tomorrow's time passes with no launch (the Mac was asleep).
+    sweep_once(&s, &c, NOW + DAY + 6 * MIN);
+    let row = s.fu_get(&next.id).unwrap();
+    assert_eq!((row.state.as_str(), row.ended_kind.as_deref()), ("set", None), "it never ran");
+    assert_eq!(c.ids("personal"), vec![next.job_id.clone()]);
 }
 
 #[test]

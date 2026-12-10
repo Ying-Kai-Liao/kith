@@ -19,9 +19,15 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How long after its time a follow-up's finished run counts as it having fired.
 const FIRED_AFTER_MS: i64 = 5 * 60_000;
 
-/// Whether the core ran the job and the run is over (`schedule.jobs` shows the job's last run).
-fn ran(def: &serde_json::Value) -> bool {
-    def["last"].is_object() && def["last"]["running"] != true
+/// Whether the core ran the job at the row's time and that run is over (`schedule.jobs` shows the job's last run). The
+/// core keeps runs by agent and job id, so after a replace the last run may be the replaced row's: it counts only when its
+/// slot is this row's time, rounded up to the minute the core fires on.
+/// Today `schedule.jobs` shows only the runs imported from kith-sched (a core fire shows in `schedule.runs`), so for a
+/// follow-up's job this is false and the launch's own mark is what ends the row as fired.
+fn ran(row: &FollowUp, def: &serde_json::Value) -> bool {
+    let last = &def["last"];
+    let slot = last["slot"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    last["running"] != true && slot.is_some_and(|t| (row.at_ms..row.at_ms + 60_000).contains(&t.timestamp_millis()))
 }
 
 /// How far back ended rows are looked at for a job they left behind.
@@ -156,9 +162,9 @@ pub fn sweep_once(store: &Store, jobs: &dyn Jobs, now: i64) -> usize {
         let ended = match def {
             None => store.fu_end(&row.id, "expired", "its job is gone", now).is_ok(),
             Some(d) if !matches(row, d) => store.fu_end(&row.id, "expired", "its job was edited", now).is_ok(),
-            // The core ran the job (its last run is there and over): fired, whether or not the launch marked it. Given a few
-            // minutes past the time, so the launch's own check, which follows the core's claim, is never ended under.
-            Some(d) if ran(d) && now >= row.at_ms + FIRED_AFTER_MS => {
+            // The core ran the job at this row's time and the run is over: fired, whether or not the launch marked it. Given a
+            // few minutes past the time, so the launch's own check, which follows the core's claim, is never ended under.
+            Some(d) if ran(row, d) && now >= row.at_ms + FIRED_AFTER_MS => {
                 // The job stays an hour more (its run may still be using its conversation); the ended-row pass below drops it.
                 store.fu_end(&row.id, "fired", "fired", now).is_ok()
             }
