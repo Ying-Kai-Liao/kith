@@ -1,0 +1,19 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "weather",
+      "place": "Hobart",
+      "days": [
+        {
+          "day": "Wed 9",
+          "sky": "sun",
+          "hi": 24,
+          "lo": 15
+        }
+      ],
+      "fallback": "Weather in Hobart:\nWed 9: sunny, 24/15"
+    }
+  ]
+}

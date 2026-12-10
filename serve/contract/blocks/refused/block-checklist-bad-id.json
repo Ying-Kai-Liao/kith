@@ -1,0 +1,24 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "checklist",
+      "id": "list0",
+      "title": "Bring",
+      "items": [
+        {
+          "id": "Rain Jacket",
+          "label": "Rain jacket",
+          "done": true
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "items[0].id",
+      "code": "BadId"
+    }
+  ]
+}
