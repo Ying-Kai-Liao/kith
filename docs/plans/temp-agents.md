@@ -1,10 +1,11 @@
 # Plan: temporary agents
 
-Status: **draft, design only, HOLD for Kai's approval.** No code until he approves.
-Inputs: Kai's words (below), main's proposal of 2026-12-03, `docs/plans/one-bot-model.md` (C1, `kith scratch keep`),
+Status: **proposed design, not agreed.** No code. The open lines in section 10 are Kai's to decide when building starts.
+Refreshed 2026-12-10 against origin/main d00476f44 (written 2026-12-03 at 3370617d3); cited code re-checked, design unchanged.
+Inputs: Kai's words (below), main's proposal of 2026-12-03, `docs/plans/team-agents.md` (agreed 2026-12-08), `docs/plans/one-bot-model.md` (C1, `kith scratch keep`),
 `docs/plans/dynamic-ui.md` (project pages, approved 2026-12-02), PR #1537 (the "Needs you" ring and sheet, option C),
 the access code (`core/kernel/src/access/rules.rs` `may`, `serve/host/src/api/roles.rs` `may_use` / `granted_agents`,
-`kernel/bin/kith-auth`), the cost ledger (`kith cost`, `kith-cost limit`), `kernel/bin/kith-new`, `kernel/bin/kith-scratch`.
+`kernel/bin/kith-auth`), the cost ledger (`kith cost`, Rust `core/kernel/src/cost/`; the Python `kith-cost` is retired), `kernel/bin/kith-new`, `kernel/bin/kith-scratch`.
 
 ## Kai's words
 
@@ -13,8 +14,9 @@ rebuild agent, which is a temp agent? and could eb reserved or deleted?" Then: "
 
 ## Visuals
 
-Visuals: https://claude.ai/artifact/8p87gNhSZJNvEvJbCzfvqX (private; create, working project page, done Keep / Delete /
-Make permanent, archived list, reopen)
+The designer's board: https://claude.ai/artifact/8p87gNhSZJNvEvJbCzfvqX (drawn 2026-12-03, private, not built): create, working
+project page, done with Keep / Delete / Make permanent, archived list, reopen. The designer's two opens are in section 10
+(learnings on the timeout default, owner-only creation).
 
 ## 1. The idea
 
@@ -30,9 +32,12 @@ Not the same as:
   become temp agents (note only; nothing migrates).
 - **A permanent agent** (coder, designer, ...): keeps its role and memory forever and serves many projects.
 
-Lineage: `docs/plans/team-agents.md` does **not** exist on main (checked 2026-12-03). The "team agents" idea of
-2026-11-26 (stalled agent PRs, agents working flow-style) was only a memory note. This plan is the seed of that idea
-(section 10, decision 2).
+Team agents (`docs/plans/team-agents.md`, agreed by Kai 2026-12-08) is a separate, agreed design. It covers a **lead**
+(an existing agent: product-lead for the Kith build room, pm for client rooms; no new agent) working a **goal** in an
+owner's room, handing **items** (`kith ask --bg`) to existing member agents, with host-side delivery and a sweep. It makes
+no agents and has no lifespan. A temp agent would add what it lacks: a *member with a lifespan* (made for one goal,
+archived or deleted when done, with its own budget and Keep / Delete card). The two compose (a temp agent could be a
+member or a lead) but neither needs the other. Nothing here is built.
 
 ## 2. Lifecycle
 
@@ -55,8 +60,8 @@ Edges:
 - **Done but Kai never answers.** The ask is a normal card (Needs you ring). A core tick applies the default after 7 days
   (one reminder at 3), re-checking in its own transaction that the state is still `done`: **archive**. Delete is never a
   default.
-- **Deleted while a run or PR is open.** Delete refuses while anything runs, using the same `busy()` test as
-  `kith rename` (live claim, warm process, open door, running scheduled job). `--stop` stops them first, including warm
+- **Deleted while a run or PR is open.** Delete refuses while anything runs, using the same busy test as
+  `kith rename` (now Rust, `core/kernel/src/rename/`) (live claim, warm process, open door, running scheduled job). `--stop` stops them first, including warm
   processes, which hold no claim row. To close the window of a run that already passed its check, delete sets `deleting`
   in one transaction and the claim transaction checks for it. Open PRs are not touched; delete lists them.
 - **Delete pressed twice.** The record is kept as a tombstone (`deleted`, id, name, time), so the second call answers
@@ -74,29 +79,28 @@ Same layout as every agent: `agents/<name>/` with `role/`, `memory/`, `data/`, `
 **The record lives in the authority, not a new table.** The core has no agents table; an agent exists because its folder
 does (`kernel/bin/kith-pkg` `installed()`), and everything stored under its name is in the authority's maps (`members`,
 `grants` for `agent` and `agent@person`, `agent_access`, `env`, `room_grants`, `agent_groups`, `agent_renames`;
-`core/runtime/src/authority/agents.rs`). The temp record joins them so archive, delete and revoke change it in the
+`core/runtime/src/authority/agents.rs`; `clear_leftovers` and `agent_renames` are still there at 2026-12-10). The temp record joins them so archive, delete and revoke change it in the
 same transaction as the grant rows: `state`, `id` (never reused), `creator` (a person, stored under her first id or
 resolved on read, since a person rename does not rewrite it), `created_by_agent`, `budget_micro_usd`, `end_default`,
 `created_at`, `finished_at`, `archived_at`, `reopened_at`, `spent_micro_usd` (a running total, see section 7).
 `agent.md` keeps only `lifespan: temp` and the goal: cheap for `kith-pkg list`, and it travels with the role repo.
 
-Both readers must see the record: the Rust `may` and the Python `kith-auth`, which still answers where the authority is
-not switched. Where it is not switched, `kith temp` refuses, as `kith rename` does. Core state is per Mac: an agent
+Both readers must see the record: the Rust `may` and the Python `kith-auth` (still in `kernel/bin`, with `may` and `granted`),
+which still answers where the authority is not switched. Where it is not switched, `kith temp` refuses, as `kith rename` does. Core state is per Mac: an agent
 archived on one Mac is still working on another until archived there too (the CLI output says so).
 
 **Archive and the tools that walk agents.** Each walker reads the disk its own way, so each gets a rule:
 `kith ls` (via `kith-pkg list`) and the host's agent list hide `archived` unless `--all`; `kith-memory lives()` skips
 archived unless `--archived`; `kith-state dump` (backup) per section 5; schedules are paused on archive; and **the
 launch refuses an archived or deleting agent**. The launch is the one point every run passes, owner runs included
-(`may` returns early for the owner, so a check there would miss them).
+(`may` in `access/rules.rs` returns early for the owner, so a check there would miss them).
 
 Renames: a temp agent can be renamed; the record joins the `agents.rename` transaction. `kith-new` refuses the name
 `temp` (as it does `kith` and `rename`), and `temp` joins `SUBCOMMANDS` in `bin/kith`.
 
 ## 4. CLI-first verbs
 
-New group `kith temp` ("job" already means a scheduled job). `kith new` has no Rust version, so the core either ports
-`kernel/bin/kith-new` or calls it, writing the `creating` record first.
+New group `kith temp` ("job" already means a scheduled job). `kith new` has no Rust version (`kernel/bin/kith-new` is still a script), so the core either ports it or calls it, writing the `creating` record first.
 
 | Verb | Does |
 |---|---|
@@ -193,7 +197,9 @@ The existing limit does not fit as it is, so the design says what changes (`cost
 2. **T2 host and walkers:** host methods, `kith ls` / memory / backup / schedules rules, revoke and invitee-access cases.
 3. **T3 Work and app:** the template section, Archived, the Keep / Delete card, the tag.
 4. **T4 creators:** Kai's main agent creates temp agents when it splits work; learnings to permanent agents.
-5. **T5 teams (if approved):** a temp agent leading workers and handing PRs to a reviewer.
+5. **T5 temp agents in teams (if approved):** a temp agent as a member or lead of a team-agents goal. The lead seat, items,
+   delivery and sweep are team agents' P0-P2, not repeated here; T5 adds only the lifespan and budget of the agent in that
+   seat, and the check that the lead's `kith team` verbs refuse an archived or deleting agent. Needs team agents P0.
 
 T1 can start after Kai's approval and the model check; T3 needs the dynamic pages template phase.
 
@@ -201,8 +207,9 @@ T1 can start after Kai's approval and the model check; T3 needs the dynamic page
 
 - open: who creates temp agents. Recommended: **both** Kai (by asking, or `kith temp new`) and his main agent when it
   splits work (T4).
-- open: can a temp agent lead a team (start workers, hand PRs to a reviewer, like a flow manager)? Recommended: **yes**,
-  as T5; it is the seed of the 11-26 team-agents idea.
+- open: can a temp agent be a lead or member of a team (`docs/plans/team-agents.md`: a lead is today an existing agent set on
+  a room, product-lead or pm; items are `kith ask --bg` to member agents)? Team agents already covers the lead, goals, items,
+  delivery and stuck handling; a temp agent would add only the lifespan. Recommended: **yes**, as T5, after team agents P0.
 - open: the default at the end when Kai never answers. Recommended: **archive** after 7 days (reminder at 3); delete is
   never a default.
 - open: may **invited people** create temp agents at all? Recommended: **not in T1**; owner only first, then invitees
@@ -214,6 +221,9 @@ T1 can start after Kai's approval and the model check; T3 needs the dynamic page
   `budget=`.
 - open: after delete, is the name freed by clearing everything, or reserved by the tombstone? Recommended: **freed once
   cleared**, tombstone kept for the id.
+- open (designer): learnings are not saved when the Keep / Delete card times out on its default. Recommended: the timeout
+  archives and offers the learnings again on reopen; they are filed only on a yes.
+- open (designer): creation is owner-only. Same as the invitee line above; the designer drew the owner path only.
 - open: verb names. Recommended `kith temp new|finish|archive|reopen|keep|delete|ls` (`wake` is taken).
 
 ## 11. Edge cases checked
