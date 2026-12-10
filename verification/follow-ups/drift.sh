@@ -11,7 +11,7 @@ set -euo pipefail
 # The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
 # end marking by row id and the sweep counting only a run of the row's own time). What it leaves out, and what the code
 # does not do yet (the room on a group run's token, PR #1916), is under Known gaps in checks.tsv.
-SYNC=ecc99622edf7b91d63a0719e73992e76d0ba3335
+SYNC=5996952121c012772977d51a3b7a44df9a71ecc1
 
 FILES=(
   serve/host/src/followups/            # create (owner token, replace), fire (launch check, powers), sweep (cancel, settle, ended jobs, mark_fired)
