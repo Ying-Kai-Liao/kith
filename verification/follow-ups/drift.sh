@@ -10,6 +10,8 @@ set -euo pipefail
 
 # The commit at which the model was last confirmed to describe the files below (coder/20261210-followups-replace, 2026-12-10, with replace, the run's
 # end marking by row id and the owner channel run in a group).
+# Not in code at this SYNC: the model's ChannelRoom=TRUE (an owner run in a group carries the room on its token) is
+# job 20261210-group-run-room's (M2); here ask_identity in runauth.rs still gives room: None. Re-read when M2 lands.
 SYNC=ecc99622edf7b91d63a0719e73992e76d0ba3335
 
 FILES=(
@@ -19,6 +21,7 @@ FILES=(
   serve/host/src/detached/sched_launch.rs  # the launch asks the row; the Fired guard marks the row the run fired for
   serve/host/src/run_outbox.rs         # the reply marks the row named in the outbox meta (followUp.id)
   serve/host/src/channels/run.rs       # an owner channel run: owner_channel on its token
+  serve/host/src/runauth.rs            # ask_identity: the room an owner run's token carries (ChannelRoom)
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

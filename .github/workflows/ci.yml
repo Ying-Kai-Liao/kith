@@ -462,6 +462,7 @@ jobs:
               - 'serve/host/src/detached/sched_launch.rs'
               - 'serve/host/src/run_outbox.rs'
               - 'serve/host/src/channels/run.rs'
+              - 'serve/host/src/runauth.rs'
       # 'every': a file must match the whole list, so each filter is one brace pattern plus a markdown
       # exclusion. A docs-only change then runs no heavy job. The only markdown that ships is
       # apps/ios/WhatsNew.md (an iOS resource), so ios excludes just READMEs.

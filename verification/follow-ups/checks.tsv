@@ -24,6 +24,7 @@ no-ended-sweep	PROPERTY	EndedJobGoes	fail
 # the run's end marks by job id: the replacing row (same job id) ends fired, and the sweep then drops its job
 mark-by-job	INVARIANT	ReplacementNotFiredByOther	fail
 # an owner channel run in a group with no room on its token creates as the owner
+# (the fixed model's ChannelRoom=TRUE is M2's, job 20261210-group-run-room: at this SYNC ask_identity still gives room None)
 no-channel-room	INVARIANT	OnlyOwnerCreates	fail
 # the sweep drops the job of a `replaced` row though the replacing row holds it
 no-live-hold	INVARIANT	LiveReplacementKeepsJob	fail
