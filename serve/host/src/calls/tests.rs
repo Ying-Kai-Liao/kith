@@ -180,6 +180,7 @@ async fn an_invited_persons_chat_rings_once_per_ten_minutes_and_six_times_a_day(
 #[tokio::test]
 async fn the_floor_follows_the_chat_not_the_persons_id() {
     let r = Rig::new().await;
+    r.owner_bot("house");
     let (_, theirs) = sam(&r).await;
     let first = ring_for(&r, &theirs, "first");
     decline_now(&r, first["id"].as_str().unwrap());
