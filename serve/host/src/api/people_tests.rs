@@ -225,3 +225,22 @@ async fn removing_the_person_during_the_invite_post_leaves_no_live_invite() {
     assert!(r.hub.store.invites().unwrap().iter().all(|i| !i.open(now_ms())), "no open invite");
     assert!(!r.allowed("ben", "house"));
 }
+
+/// S7: invite A's undo runs after invite B for the same person came to rely on what A made (B found the grant already
+/// there, so B's own undo would not list it). A's undo keeps B's grant and the person.
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_failed_invites_undo_keeps_what_another_live_invite_relies_on() {
+    let r = Rig::new().await;
+    let (a, release) = invite_held(&r, json!({"name": "Ben", "agents": {"house": "member"}})).await;
+    // A waits on the cloud with the auth lock let go; B goes through meanwhile.
+    *r.fake.stall_invites.lock().unwrap() = None;
+    let b = call(&r, "createInvite", json!({"personId": "ben", "agents": {"house": "member"}})).await.unwrap();
+    r.fake.refuse_invites.store(true, std::sync::atomic::Ordering::Relaxed);
+    release.notify_one();
+    let e = a.await.unwrap().unwrap_err();
+    assert!(format!("{e:#}").contains("didn't take the invite"), "{e:#}");
+    assert!(r.hub.store.invite(b["inviteId"].as_str().unwrap()).unwrap().open(now_ms()), "B is still open");
+    assert!(r.allowed("ben", "house"), "B's role was kept");
+    assert!(r.hub.store.person("ben").is_some(), "B's person was kept");
+}

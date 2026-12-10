@@ -166,16 +166,35 @@ struct Undo {
 }
 
 impl Undo {
+    /// Run under `AUTH_WRITES`. The lock was let go for the cloud post, so another invite or access change may have come to
+    /// rely on what this one made: an agent another live invite of the person offers, or the host's mirror now lists, stays
+    /// granted, and a person with another live invite stays (S7).
     async fn run(self, hub: &Hub, bin: &Path) {
         if let Some(i) = &self.invite {
             hub.store.delete_invite(i).ok();
         }
+        let now = now_ms();
+        let others: Vec<Invite> = hub
+            .store
+            .invites()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| self.invite.as_ref() != Some(&i.invite_id))
+            .filter(|i| i.revoked_at.is_none() && (i.used_at.is_some() || i.expires_at > now))
+            .collect();
+        let relied = |person: &str, agent: &str| {
+            others.iter().any(|i| i.person_id == person && i.agents.contains_key(agent))
+                || hub.store.person(person).is_some_and(|p| p.agents.contains_key(agent))
+        };
         for (person, agent) in &self.agents {
-            super::authority::run_auth(bin, &["member", agent, person, "--rm"]).await.ok();
+            if !relied(person, agent) {
+                super::authority::run_auth(bin, &["member", agent, person, "--rm"]).await.ok();
+            }
         }
         // No link went out, so the id isn't retired (--unused, which kith-auth refuses if they have anything). Refused,
         // they stay in both: a retry with the same name finds them again.
         if let Some(p) = &self.person
+            && !others.iter().any(|i| &i.person_id == p)
             && super::authority::run_auth(bin, &["person", p, "--rm", "--unused"]).await.is_ok()
         {
             hub.store.delete_person(p).ok();
