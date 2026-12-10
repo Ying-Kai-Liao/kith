@@ -334,7 +334,8 @@ def _member_audiences(pid, agent, room):
 def _caller():
     """{who, agent, audiences}: from the environment, except that inside a guest's sandbox nobody is the owner (a guest
     run asks the host with its token instead). audiences None = everything of the agent (the owner); a list = the exact
-    audience values the caller may see; [] = nothing (fails closed)."""
+    audience values the caller may see; [] = nothing (fails closed). A bot guest sees `shared` and its own `person:<bot id>`
+    (its own record and threads), and only `shared` in a group room."""
     agent = os.environ.get('KITH_AGENT') or ''
     person = os.environ.get('KITH_PERSON') or ''
     nobody = {'who': person or '-', 'agent': agent, 'audiences': []}

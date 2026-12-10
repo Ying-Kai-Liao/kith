@@ -25,7 +25,7 @@ struct FeedFace: View {
 struct FeedCard: View {
     let post: HostContract.Post
     let feed: FeedStore
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
     var onOpenPage: ((FeedPageRoute) -> Void)?
     @State private var replying = false
     @State private var heart = 0
@@ -42,24 +42,30 @@ struct FeedCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(post.title).font(KithText.topBar.font).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
                     if !post.line.isEmpty {
-                        Text(post.line).font(KithText.body.font).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                        // Links in the line open through the one link rule; the underline is the only mark.
+                        Text(FeedLinks.attributed(post.line)).font(KithText.body.font).foregroundStyle(Palette.ink2).tint(Palette.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .environment(\.openURL, OpenURLAction { url in FeedLinkOpener.open(url); return .handled })
                     }
                 }
                 FeedAttachmentView(post: post, feed: feed, onOpenPage: onOpenPage)
                 FeedFailingRow(post: post, removed: removed, onOpen: open)
                 actions
-                if replying { FeedReplyBar(post: post, feed: feed, onClose: { replying = false }) }
+                if replying {
+                    FeedReplyBar(post: post, feed: feed, agentName: agentName, onOpenChat: onOpenChat, onClose: { replying = false })
+                }
             }
         }
         .padding(.horizontal, KithSpacing.gutter)
         .padding(.vertical, 12)
         .contentShape(Rectangle())
+        // Inner buttons and links win over the body. A removed chat has nothing to open: no tap. The pressed wash is left for later (unproven against scroll and the context menu).
         .onTapGesture(perform: open)
         .contextMenu {
             if case let .page(file?, _, _)? = post.feedAttachment, let onOpenPage {
                 Button("Open page", systemImage: "doc.text") { onOpenPage(FeedPageRoute(post: post, file: file)) }
             }
-            Button("Open in chat", systemImage: "bubble.left", action: open).disabled(removed)
+            if !removed { Button("Open in chat", systemImage: "bubble.left", action: open) }
             Button("Hide", systemImage: "eye.slash", role: .destructive) { Task { await feed.hide(post.id) } }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 0.5) }
@@ -67,7 +73,7 @@ struct FeedCard: View {
     }
 
     private func open() {
-        if !removed { onOpenChat(post.source.chat, post.source.entry) }
+        if !removed { onOpenChat(post.source.chat, post.source.entry, post.source.thread, FeedOpen.factDate(post)) }
     }
 
     private var header: some View {
@@ -139,4 +145,16 @@ struct FeedFailingRow: View {
         let day = Date(timeIntervalSince1970: Double(first) / 1000).formatted(.dateTime.weekday(.abbreviated))
         return "\(times) since \(day) · this post updates"
     }
+}
+
+/// What a Feed tap hands the app: the chat, and the post's own entry, thread and time so the chat can land on the
+/// message (see `BotStore.jump`). Rings and the box have no post: they pass nil for both.
+public typealias FeedOpenChat = (_ chat: String, _ entry: String?, _ thread: String?, _ factAt: Date?) -> Void
+
+enum FeedOpen {
+    /// A post's `factAt` as a date: the fallback for a post with no entry or thread (the agent's first message at or after it).
+    static func factDate(_ post: HostContract.Post) -> Date { Date(timeIntervalSince1970: Double(post.factAt) / 1000) }
+
+    /// A post's chat is a topic room only when no bot chat or group room holds the id too (those open through `AppStore.openBot`).
+    static func isTopicRoom(isBot: Bool, isGroupRoom: Bool, isTopic: Bool) -> Bool { !isBot && !isGroupRoom && isTopic }
 }

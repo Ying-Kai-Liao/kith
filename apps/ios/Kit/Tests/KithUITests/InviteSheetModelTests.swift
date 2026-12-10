@@ -38,7 +38,6 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
                    sent: Sent = Sent(), online: Bool = true) async -> InviteSheetModel {
     let people = PeopleStore(host: { FakeHost(sent: sent, held: held) })
     await people.load()
-    await people.loadProjects()
     return InviteSheetModel(people: people, offered: [helper, writer], rooms: rooms, prefill: prefill, online: online)
 }
 
@@ -46,90 +45,74 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
     @Test func emptyStartsWithNothingOnAndCannotCreate() async {
         let m = await model()
         #expect(m.roles.isEmpty && m.ticked.isEmpty && !m.canCreate)
-        m.name = "Sam"
-        #expect(!m.canCreate)
         m.setAgent("helper", on: true)
         #expect(m.canCreate)
     }
 
-    @Test func aPresetAgentComesOnAsCanAskAndAskedByName() async {
+    @Test func aNewPersonHasNoNameAndIsCalledSomeoneNew() async {
         let m = await model(prefill: .agent("helper"))
-        m.name = "  Sam "
-        #expect(m.request == InviteRequest(name: "Sam", personId: nil, agents: ["helper": .guest], rooms: []))
-    }
-
-    @Test func theNoteIsSentOnlyWhenFilledAndCappedAtTheLimit() async {
-        let m = await model(prefill: .agent("helper"))
-        m.name = "Sam"
-        #expect(m.request.note == nil)
-        m.note = "  \n "
-        #expect(m.request.note == nil)
-        m.note = " Welcome aboard "
-        #expect(m.request.note == "Welcome aboard")
-        m.note = String(repeating: "a", count: 400)
-        #expect(m.request.note?.count == InviteSheetModel.noteLimit)
-    }
-
-    @Test func theToFieldIsSentAsAnAddressOnlyWhenFilled() async {
-        let m = await model(prefill: .agent("helper"))
-        m.name = "Sam"
-        #expect(m.request.address == nil)
-        m.address = "   "
-        #expect(m.request.address == nil)
-        m.address = " Sam@Example.com "
-        #expect(m.request.address == "Sam@Example.com")
+        #expect(m.who == "Someone new")
+        #expect(m.request == InviteRequest(personId: nil, agents: ["helper": .guest], rooms: []))
     }
 
     @Test func aPresetRoomTicksItAndSwitchesItsAgentsOnAsCanAsk() async {
         let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
-        m.name = "Jo"
-        #expect(m.request == InviteRequest(name: "Jo", personId: nil, agents: ["helper": .guest, "writer": .guest], rooms: ["studio"]))
+        #expect(m.request == InviteRequest(personId: nil, agents: ["helper": .guest, "writer": .guest], rooms: ["studio"]))
     }
 
-    @Test func switchingARoomsAgentOffTurnsTheRoomOffAndLevelsRideAlong() async {
-        let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
-        m.name = "Jo"
+    @Test func switchingARoomsAgentOffBlocksCreateAndSaysWhy() async {
+        let sent = Sent()
+        let m = await model(prefill: InvitePrefill(rooms: ["studio"]), sent: sent)
         m.roles["helper"] = .member
         m.setAgent("writer", on: false)
-        #expect(m.request.agents == ["helper": .member])
-        #expect(m.request.rooms.isEmpty)
+        #expect(m.roomBlock == "Studio needs Writer")
+        #expect(!m.canCreate)
+        await m.create()
+        #expect(await sent.invites.isEmpty && m.created == nil && m.updated == nil)
+        // Levels ride along, and switching it back on frees Create with the room still asked.
+        m.setAgent("writer", on: true)
+        #expect(m.roomBlock == nil && m.canCreate)
+        #expect(m.request == InviteRequest(personId: nil, agents: ["helper": .member, "writer": .guest], rooms: ["studio"]))
     }
 
-    @Test func anExistingPersonSendsTheIdNeverTheNameAndKeepsWhatTheyHold() async {
+    @Test func anExistingPersonSendsTheIdAndKeepsWhatTheyHold() async {
         let sam = HostPerson(personId: "sam", name: "Sam", agents: ["helper": .member], joined: true)
         let m = await model(held: [sam], prefill: InvitePrefill(agents: ["writer": .guest], personId: "sam"))
-        m.name = "ignored"
         #expect(m.isHeld("helper") && !m.isHeld("writer"))
-        #expect(m.request == InviteRequest(name: nil, personId: "sam", agents: ["helper": .member, "writer": .guest], rooms: []))
+        #expect(m.request == InviteRequest(personId: "sam", agents: ["helper": .member, "writer": .guest], rooms: []))
         // A held agent can't be switched off here.
         m.setAgent("helper", on: false)
         #expect(m.roles["helper"] == .member)
     }
 
-    @Test func createSendsTheRequestOnceAndShowsTheResult() async {
+    @Test func createSendsTheRequestOnceWithNoNameAndShowsTheResult() async {
         let sent = Sent()
         let m = await model(prefill: .agent("helper"), sent: sent)
-        m.name = "Sam"
         await m.create()
         await m.create()
         let invites = await sent.invites
         #expect(invites.count == 1)
-        #expect(invites[0].name == "Sam" && invites[0].personId == nil && invites[0].agents == ["helper": .guest])
+        #expect(invites[0].name == nil && invites[0].personId == nil && invites[0].agents == ["helper": .guest])
         #expect(m.created?.inviteId == "i")
     }
 
     @Test func offlineNeverCreates() async {
         let sent = Sent()
         let m = await model(prefill: .agent("helper"), sent: sent, online: false)
-        m.name = "Sam"
         #expect(!m.canCreate)
         await m.create()
         #expect(await sent.invites.isEmpty)
     }
 
-    @Test func theResultNamesTheRoomsThePersonJoins() async {
+    @Test func theResultOfANewPersonNamesTheRoomWithoutAName() async {
         let m = await model(prefill: InvitePrefill(rooms: ["studio"]))
-        m.name = "Jo"
+        await m.create()
+        #expect(m.joinsLine == "Studio gets a new person when the link is used.")
+    }
+
+    @Test func theResultOfANamedPersonNamesTheRoomTheyJoin() async {
+        let jo = HostPerson(personId: "jo", name: "Jo", agents: ["helper": .guest], joined: false)
+        let m = await model(held: [jo], prefill: InvitePrefill(rooms: ["studio"], personId: "jo"))
         await m.create()
         #expect(m.joinsLine == "Jo joins Studio when Jo accepts.")
     }
@@ -138,12 +121,11 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
         let sent = Sent()
         let sam = HostPerson(personId: "sam", name: "Sam", agents: ["helper": .member], projects: ["old"], joined: true)
         let m = await model(held: [sam], prefill: InvitePrefill(agents: ["writer": .guest], personId: "sam"), sent: sent)
-        m.setProject("notes", on: true)
         await m.create()
         #expect(await sent.invites.isEmpty)
         let access = await sent.access
         #expect(access.count == 1)
-        #expect(access[0].personId == "sam" && access[0].agents == ["helper": .member, "writer": .guest] && access[0].projects == ["old", "notes"])
+        #expect(access[0].personId == "sam" && access[0].agents == ["helper": .member, "writer": .guest])
         #expect(m.updated == "sam" && m.created == nil)
     }
 
@@ -156,18 +138,5 @@ private func model(held: [HostPerson] = [], prefill: InvitePrefill = InvitePrefi
         #expect(invites.count == 1 && invites[0].personId == "jo")
         #expect(await sent.access.isEmpty)
         #expect(m.created != nil && m.updated == nil)
-    }
-
-    @Test func projectsAreOfferedAndFollowANewInviteAsAccess() async {
-        let sent = Sent()
-        let m = await model(prefill: .agent("helper"), sent: sent)
-        #expect(m.projects == ["notes"])
-        m.name = "Sam"
-        m.setProject("notes", on: true)
-        #expect(m.request.projects == ["notes"])
-        await m.create()
-        // The fake host never lists the new person, so the rooms can't be added yet: the owner is told, the link stays.
-        #expect(m.created != nil)
-        #expect(m.people.error?.contains("until Sam joins") == true)
     }
 }

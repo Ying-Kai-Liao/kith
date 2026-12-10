@@ -8,6 +8,8 @@ public enum DemoTopics {
     public static let routine = "job-archive"
     public static let agents = "pr-migrations"
     public static let ask = "ask-crop"
+    /// The message the `feed-open-room` demo's Feed post points at, in the `agents` room.
+    public static let feedTargetEntry = "ag-7"
 
     /// The topic a `topic-*` demo opens, nil for any other screen.
     public static func topic(for screen: String) -> String? {
@@ -15,11 +17,12 @@ public enum DemoTopics {
         case "topic-routine": routine
         case "topic-agents": agents
         case "topic-ask": ask
+        case "feed-open-room": agents
         default: nil
         }
     }
 
-    public static func seeds(_ screen: String?) -> Bool { screen == "mainchat" || screen == "mainchat-top" || screen?.hasPrefix("topic-") == true }
+    public static func seeds(_ screen: String?) -> Bool { screen == "mainchat" || screen == "mainchat-top" || screen == "feed-open-room" || screen?.hasPrefix("topic-") == true }
 
     private static func decode<T: Decodable>(_ json: [String: Any]) -> T? {
         (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }

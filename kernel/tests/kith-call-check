@@ -6,7 +6,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 call="$here/../bin/kith-call"
-tmp=$(mktemp -d); trap '{ kill ${srv:-0}; wait ${srv:-0}; } 2>/dev/null || true; rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d) || exit 1; trap '{ kill ${srv:-0}; wait ${srv:-0}; } 2>/dev/null || true; rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 echo secret-token > "$tmp/token"

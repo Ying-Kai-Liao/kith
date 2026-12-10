@@ -140,6 +140,16 @@
       "doc": "Whether a section has blocks to draw: `filled`, or `empty` (nothing filled yet, or what was filled no longer fits the section). One this version doesn't know reads as empty.",
       "values": ["filled", "empty"],
       "unknown": "empty"
+    },
+    "OwnAccountState": {
+      "doc": "Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again.",
+      "values": [
+        "connected",
+        "connecting",
+        "signedOut",
+        "failed"
+      ],
+      "unknown": "failed"
     }
   },
   "types": {
@@ -857,13 +867,13 @@
       "fields": { "agent": "string", "why": "string", "others": "[string]" }
     },
     "PersonChatMessage": {
-      "doc": "One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.",
+      "doc": "One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.",
       "fields": {
         "msgId": "string", "contactId": "string", "epoch": "int", "senderUserId": "string", "mine": "bool",
         "senderDevice": "string?", "text": "string?", "state": "string", "sentAt": "int", "receivedAt": "int",
-        "author": "PersonChatAuthor?", "system": "PersonChatSystem?"
+        "author": "PersonChatAuthor?", "system": "PersonChatSystem?", "share": "ShareSystemEvent?"
       },
-      "mayOmit": ["author", "system"]
+      "mayOmit": ["author", "system", "share"]
     },
     "PersonChatAuthor": {
       "doc": "Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender.",
@@ -955,6 +965,69 @@
     "ListedPeople": {
       "doc": "The invited people on this computer.",
       "fields": { "people": "[ListedPerson]" }
+    },
+    "OwnAccount": {
+      "doc": "One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now.",
+      "fields": {
+        "connector": "string",
+        "name": "string",
+        "state": "OwnAccountState",
+        "email": "string?",
+        "usedBy": "[string]"
+      },
+      "mayOmit": [
+        "email"
+      ]
+    },
+    "OwnAccountAgent": {
+      "doc": "An agent shared with the guest where the owner allows their own accounts (allowed), or where the guest still has an account and the owner turned it off (allowed false: shown as \"turned off\").",
+      "fields": {
+        "agent": "string",
+        "allowed": "bool"
+      }
+    },
+    "MyAccounts": {
+      "doc": "A guest's own accounts and the agents that may use them. Both lists are empty until the owner allows own accounts on a share.",
+      "fields": {
+        "accounts": "[OwnAccount]",
+        "agents": "[OwnAccountAgent]"
+      }
+    },
+    "MyAccountLink": {
+      "doc": "The sign-in page to open for a guest's own account. The connection is read as the app asks myAccounts again.",
+      "fields": {
+        "connector": "string",
+        "url": "string"
+      }
+    },
+    "MyAccountDone": {
+      "doc": "A guest's own-account change done.",
+      "fields": {
+        "ok": "bool"
+      }
+    },
+    "GuestShare": {
+      "doc": "One share and the owner's switch for it. services are the apps the guest chose for this agent: never the guest's email.",
+      "fields": {
+        "agent": "string",
+        "person": "string",
+        "ownAccounts": "bool",
+        "services": "[string]"
+      }
+    },
+    "GuestAccounts": {
+      "doc": "The owner's view of which shares let a guest use their own accounts.",
+      "fields": {
+        "shares": "[GuestShare]"
+      }
+    },
+    "GuestAccountsSet": {
+      "doc": "The switch after the change. Turning it off also took the guest's rows for this agent away (dropped).",
+      "fields": {
+        "person": "string",
+        "ownAccounts": "bool",
+        "dropped": "int"
+      }
     }
   },
   "methods": {
@@ -1549,6 +1622,69 @@
         "personId": "string"
       },
       "result": "PersonLimit"
+    },
+    "myAccounts": {
+      "doc": "Member: the apps they connected themselves (their own Google Drive) and the shared agents that may use them. Reading also finishes a sign-in that completed. Only their own rows, from the caller's person; nothing else is nameable.",
+      "who": [
+        "member"
+      ],
+      "params": {},
+      "result": "MyAccounts"
+    },
+    "myAccountConnect": {
+      "doc": "Member: begins signing in their own account of an app (connector, e.g. composio-googledrive), read only. Refused until the owner allows own accounts on at least one agent shared with them. Returns the page to open.",
+      "who": [
+        "member"
+      ],
+      "params": {
+        "connector": "string"
+      },
+      "result": "MyAccountLink"
+    },
+    "myAccountUse": {
+      "doc": "Member: lets one agent shared with them use (on) or stop using (off) their own account of an app, in their chats only. Refused unless the owner allows it on that share.",
+      "who": [
+        "member"
+      ],
+      "params": {
+        "agent": "string",
+        "connector": "string",
+        "on": "bool"
+      },
+      "result": "MyAccountDone"
+    },
+    "myAccountDisconnect": {
+      "doc": "Member: disconnects their own account of an app: every agent stops using it, then the sign-in is deleted and revoked at Composio and Google. Asking again is done.",
+      "who": [
+        "member"
+      ],
+      "params": {
+        "connector": "string"
+      },
+      "result": "MyAccountDone"
+    },
+    "guestAccounts": {
+      "doc": "The owner's read of every share's own-accounts switch and the apps each guest chose for it (service names only).",
+      "who": [
+        "owner"
+      ],
+      "params": {
+        "agent": "string?",
+        "person": "string?"
+      },
+      "result": "GuestAccounts"
+    },
+    "setGuestAccounts": {
+      "doc": "The owner's switch for one share: may the guest use their own accounts on this agent. Off takes the guest's rows for it away at once; on again does not bring them back.",
+      "who": [
+        "owner"
+      ],
+      "params": {
+        "agent": "string",
+        "person": "string",
+        "on": "bool"
+      },
+      "result": "GuestAccountsSet"
     }
   }
 }

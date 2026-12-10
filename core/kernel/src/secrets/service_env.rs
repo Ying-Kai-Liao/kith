@@ -1,9 +1,10 @@
 //! The non-secret env of the services an agent opted into (`env_from: [svc]` in its capabilities.yaml), exported at launch for
 //! a run that cannot ask the core for it itself (a Codex sandbox refuses every Unix socket, so `kith-auth env` fails there).
 //!
-//! What is exported is what `Session::settings` would hand a server (spec `mcp.env`, the agent's own overrides, the browser
-//! profile), minus everything that could be a secret: every variable the spec lists in `secrets`, and every value that is a
-//! reference (`keychain:`, `op:`, `env-file:`, `env:`). Nothing is resolved and nothing is created on disk: a pure read of the
+//! What is exported is the spec's `mcp.env` names only: their spec values, an agent's own override of one of those names
+//! (kith-auth `env`), the browser profile. A name the spec does not list is never exported, whatever the table holds (the
+//! `env` writer takes any name and value, so a key pasted there must not reach the engine). Left out too: every variable
+//! the spec lists in `secrets`, and every value that is a reference (`keychain:`, `op:`, `env-file:`, `env:`). Nothing is resolved and nothing is created on disk: a pure read of the
 //! tables and the spec files. `$VAR` expands only from a fixed set (the agent, the paths, the browser), never from the
 //! launcher's environment.
 
@@ -77,7 +78,11 @@ fn one(s: &Session<'_>, agent: &str, svc: &str) -> R<Vec<(String, String)>> {
         _ => Map::new(),
     };
     if let Value::Object(own) = get(get(get(s.auth, "env"), agent), svc) {
-        env.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+        for (k, v) in own {
+            if env.contains_key(k) {
+                env.insert(k.clone(), v.clone());
+            }
+        }
     }
     let mut out = Vec::new();
     for (k, v) in env {
@@ -96,12 +101,39 @@ fn one(s: &Session<'_>, agent: &str, svc: &str) -> R<Vec<(String, String)>> {
     Ok(out)
 }
 
-/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is.
+/// Where a launch records the names it exported, so a run that launches another (a nested kith) can take them back out.
+pub const MARK: &str = "KITH_SERVICE_ENV";
+
+/// Takes out what an enclosing launch exported (named in [`MARK`]), so a nested run never keeps another agent's service
+/// settings. Runs on the inherited environment, before the launch sets anything of its own (plan.rs, right after the first
+/// `sync_env`): the mark comes from the caller, so it may only remove inherited values, never what the launch sets. A name
+/// the launcher reads itself (`HOME`, `PATH`, `USERPROFILE`, any `KITH_` or `HQ_` name) is never taken out: [`apply`]
+/// records only names that were unset, so a real mark never names one.
+pub fn scrub(env: &mut Env) {
+    let mark = env.remove(MARK).or_else(|| env.remove("HQ_SERVICE_ENV"));
+    env.remove("HQ_SERVICE_ENV");
+    for k in mark.iter().flat_map(|m| m.split(',')) {
+        let own = ["HOME", "PATH", "USERPROFILE"].contains(&k)
+            || k.starts_with("KITH_")
+            || k.starts_with("HQ_");
+        if !own {
+            env.remove(k);
+        }
+    }
+}
+
+/// Puts the exported variables into a launch's environment; a name that is already set (non-empty) stays as it is. Records
+/// the names it set in [`MARK`], for [`scrub`] in a launch started inside this run.
 pub fn apply(env: &mut Env, vars: Vec<(String, String)>) {
+    let mut set = Vec::new();
     for (k, v) in vars {
         if env.get(&k).is_none_or(String::is_empty) {
-            env.insert(k, v);
+            env.insert(k.clone(), v);
+            set.push(k);
         }
+    }
+    if !set.is_empty() {
+        env.insert(MARK.to_owned(), set.join(","));
     }
 }
 

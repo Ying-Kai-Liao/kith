@@ -91,10 +91,10 @@ fn sends(r: &Rig) -> usize {
     r.posts().iter().filter(|(p, _)| p == MESSAGES).count()
 }
 
-/// The `system` of the chat's message number `n` (oldest first), as the owner's app reads it.
+/// The share event of the chat's message number `n` (oldest first), as the owner's app reads it (`share`, not `system`).
 async fn system_of(r: &Rig, n: usize) -> Value {
     let page = call(r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
-    page["messages"].as_array().unwrap()[n]["system"].clone()
+    page["messages"].as_array().unwrap()[n]["share"].clone()
 }
 
 async fn share(r: &Rig, request: &str, agents: Value) -> Value {

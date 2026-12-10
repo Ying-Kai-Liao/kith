@@ -498,7 +498,7 @@ fn a_removal_takes_the_bots_rows_and_codes_and_retires_the_ids() {
     assert_eq!(
         said,
         [
-            "sam removed, with their memberships and grants and bots (bot-a) (profiles they own are kept); the id is retired, a new person gets another; their memory and files in garden are kept (delete them by hand)"
+            "sam removed, with their memberships and grants and bots (bot-a) (accounts they connected themselves are deleted, other profiles they own are kept); the id is retired, a new person gets another; their memory and files in garden are kept (delete them by hand)"
         ]
     );
     let t = rig.tables();

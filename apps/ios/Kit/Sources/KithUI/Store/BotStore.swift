@@ -39,15 +39,46 @@ public final class BotStore {
     public internal(set) var caughtUp = false
     /// A thread's root message the chat scrolls to once it is on screen (the bot's page sends the owner to a conversation); the chat clears it.
     public var pendingThread: PendingThread?
-    /// A message to scroll to and flash when the chat opens (a search result on message text); the chat clears it.
+    /// THE "jump to message" primitive: set this to open or scroll a chat to a message and flash it once. The open chat
+    /// (a bot's, a group's, a topic's room) reads it; setting it while the chat is already open works too (a quote tap).
+    /// It loads older pages when the message is not held (5 pages or 2 s), unfolds a topic holding it, and when the
+    /// message is gone opens the chat at its end with `messageGone` raised. The chat clears it once landed.
+    /// To open a chat that is not showing, also call `AppStore.openBot`.
     public var focusEntry: FocusEntry?
+    /// Raised when a jump found nothing ("This message is no longer here"); the chat shows its capsule and lowers it.
+    public var messageGone = false
     public struct FocusEntry: Equatable, Sendable {
         public var chat: String
-        public var entry: String
-        public init(chat: String, entry: String) {
+        /// The message to land on. Nil: the agent's first message at or after `factAt` (a post with no entry).
+        public var entry: String?
+        /// The thread the message is in, so its replies can be fetched when the message is not held.
+        public var thread: String?
+        public var factAt: Date?
+        public init(chat: String, entry: String?, thread: String? = nil, factAt: Date? = nil) {
             self.chat = chat
             self.entry = entry
+            self.thread = thread
+            self.factAt = factAt
         }
+    }
+    /// Asks for a jump to a Feed post's message: the entry, else its thread's root, else the agent's first message at
+    /// or after `factAt`. Open the chat with `AppStore.openBot` too.
+    public func jump(chat: String, entry: String?, thread: String? = nil, factAt: Date? = nil) {
+        if entry == nil, let thread, factAt == nil {
+            pendingThread = PendingThread(chat: chat, root: thread)
+            focusEntry = nil
+        } else {
+            focusEntry = FocusEntry(chat: chat, entry: entry, thread: thread, factAt: factAt)
+        }
+    }
+    /// Whether a chat can still be opened from here (a Feed post's source): false once the chat or room is gone.
+    public func canOpen(chat: String) -> Bool {
+        bots[chat] != nil || myRooms[chat] != nil || work.items[chat] != nil
+    }
+    /// Whether a Feed post's chat is a topic room (opened with `RoomScreen`) rather than an agent's chat or a group room
+    /// (opened with `AppStore.openBot`). A bot or group id wins if both tables ever hold it.
+    public func isTopicRoom(chat: String) -> Bool {
+        FeedOpen.isTopicRoom(isBot: bots[chat] != nil, isGroupRoom: myRooms[chat] != nil, isTopic: work.items[chat] != nil)
     }
     var catchUpRev = Int64.max
     /// The `since` this connection's events stream was opened with; the `hello` that opens its

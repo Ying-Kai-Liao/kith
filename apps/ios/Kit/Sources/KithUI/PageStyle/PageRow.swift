@@ -131,12 +131,9 @@ public struct PageRow<Picture: View>: View {
                 .background(Palette.bubbleAgent, in: Capsule())
                 .frame(minWidth: 60)
         case .done(let label):
-            Label(label, systemImage: "checkmark")
-                .labelStyle(.iconOnly)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.secondary)
+            DoneMark(label: label)
+                .font(.subheadline)
                 .frame(width: 60)
-                .accessibilityLabel(label)
         case .busy:
             ThinkingOrb(size: 18, color: Palette.secondary).frame(width: 60)
         case .text(let text):

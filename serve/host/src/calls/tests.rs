@@ -440,14 +440,12 @@ async fn another_persons_open_app_does_not_hold_back_a_call() {
     r.hub.phone_left(Some("sam"));
 }
 
-/// The follow-up gate holds only what it names: a call with no run token is not held.
+/// No follow-up gate and no gap: a call rings whatever run it comes from, and a second one right after goes through.
 #[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
 #[tokio::test]
-async fn the_follow_up_gate_holds_only_what_it_names() {
+async fn a_call_is_not_held_by_a_follow_up_gate_or_a_gap() {
     let r = Rig::new().await;
     let bot = r.owner_bot("house");
-    assert!(held(&r.hub, None).is_none());
-    assert!(held(&r.hub, Some("no-such-token")).is_none());
     let first = ring_for(&r, &bot, "first");
     assert_eq!(first["status"], "ringing");
     // Answered, so the person is free: the next ring goes straight through.

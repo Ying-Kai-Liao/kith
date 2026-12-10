@@ -166,6 +166,11 @@ pub struct BotConfig {
     /// the host sets it; a client can't edit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_into: Option<String>,
+    /// A group room's lead (designs/2026-12-08-team-agents T1): the name of one of its member agents, who may open goals and
+    /// hand work to the other members. Only the owner sets it (`setRoomLead`); an edit of the room through `updateBot`
+    /// never changes it. A room without one is an ordinary room. Rows from before have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
     #[serde(default)]
     pub created_at: i64,
 }

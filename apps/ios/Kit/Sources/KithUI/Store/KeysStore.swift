@@ -40,6 +40,39 @@ public final class KeysStore {
             .sorted { $0.needsSignIn && !$1.needsSignIn }
     }
 
+    /// One key held in the Keychain, by name only: a kith-auth key (its service and account) or a connector's own key.
+    public struct KeychainEntry: Identifiable {
+        public let id: String
+        public let title: String
+        public let subtitle: String
+        public let route: KeysRoute
+    }
+
+    /// Every key the Keychain holds, in the order Services lists them. A key that comes from 1Password counts there,
+    /// not here, and Composio's key lives in the host's own store, not the keystore, so it is not one.
+    public var keychainEntries: [KeychainEntry] {
+        var rows: [KeychainEntry] = []
+        for c in connectorRows {
+            for k in c.keyList where k.set && !k.op {
+                rows.append(KeychainEntry(id: c.id + ":" + k.name, title: c.name, subtitle: Self.keyLabel(k.name, connector: c.name), route: .connector(c.id)))
+            }
+        }
+        for group in groups {
+            for k in group.keys {
+                rows.append(KeychainEntry(id: k.profile, title: Self.serviceName(group.service), subtitle: k.account, route: .service(group.service)))
+            }
+        }
+        return rows
+    }
+
+    /// A key's variable name as plain words: "NOTION_TOKEN" on Notion reads "Token".
+    static func keyLabel(_ name: String, connector: String) -> String {
+        var words = name.lowercased().split(separator: "_").map(String.init)
+        if words.count > 1, words.first == connector.lowercased() { words.removeFirst() }
+        let text = words.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
     public func connector(_ id: String) -> InstalledConnector? { store.installedConnectors.first { $0.id == id } }
 
     /// The names the owner knows the agents by; a kith name with no bot here shows as it is.

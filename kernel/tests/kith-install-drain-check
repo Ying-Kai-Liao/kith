@@ -11,7 +11,7 @@
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$KERNEL/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-drain.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-drain.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 pids=()
 trap 'for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 export HOME=$T/home PREFIX=$T/prefix

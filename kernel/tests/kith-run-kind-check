@@ -12,7 +12,7 @@
 set -uo pipefail
 
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-run-kind-check.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-run-kind-check.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 fails=0
 expect() { if [ "$2" = "$3" ]; then echo "ok   $P$1"; else echo "FAIL $P$1 (got '$2', want '$3')"; fails=$((fails + 1)); fi; }

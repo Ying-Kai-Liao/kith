@@ -1,4 +1,4 @@
-//! The ten block types, each checked field by field in the contract's order. Every limit is a generated const.
+//! The thirteen block types, each checked field by field in the contract's order. Every limit is a generated const.
 
 #![allow(
     clippy::many_single_char_names,
@@ -34,6 +34,9 @@ pub fn fields(sent: &str) -> Option<&'static [&'static str]> {
         "form" => &["title", "fields", "submit"],
         "progress" => &["label", "done", "total", "unit"],
         "link" => &["to", "ref", "href", "label", "thumb"],
+        "weather" => &["place", "days"],
+        "checklist" => &["title", "items"],
+        "message" => &["from", "role", "service", "at", "yours", "text", "open"],
         _ => return None,
     })
 }
@@ -49,6 +52,9 @@ pub fn body(cx: &mut Cx, sent: &str, m: &M) -> M {
         "choice" => choice(cx, m),
         "form" => form(cx, m),
         "progress" => progress(cx, m),
+        "weather" => weather(cx, m),
+        "checklist" => checklist(cx, m),
+        "message" => message(cx, m),
         _ => link(cx, m),
     }
 }
@@ -129,7 +135,13 @@ fn rows(cx: &mut Cx, m: &M) -> M {
 }
 
 fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
-    let Some(m) = cx.object(path, v, &["lead", "title", "sub", "trail", "tone", "open"]) else {
+    let Some(m) = cx.object(
+        path,
+        v,
+        &[
+            "lead", "title", "sub", "trail", "tone", "open", "group", "at",
+        ],
+    ) else {
         return Value::Null;
     };
     let mut o = M::new();
@@ -173,6 +185,20 @@ fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
     if let Some(t) = present(m, "open") {
         o.insert("open".into(), target(cx, &at(path, "open"), t));
     }
+    put(
+        &mut o,
+        "group",
+        cx.string(
+            path,
+            m,
+            &Str::new("group", "Row.group", 0, ROW_GROUP_MAX_CHARS, false).label(),
+        ),
+    );
+    put(
+        &mut o,
+        "at",
+        cx.int(path, m, "at", false, n(ROW_AT_MIN), n(ROW_AT_MAX)),
+    );
     Value::Object(o)
 }
 
@@ -986,5 +1012,267 @@ fn link(cx: &mut Cx, m: &M) -> M {
     cx.tappable("", "label", label.as_ref());
     put(&mut o, "label", label);
     put(&mut o, "thumb", cx.file("", m, "thumb", false));
+    o
+}
+
+fn weather(cx: &mut Cx, m: &M) -> M {
+    let mut o = M::new();
+    let place = cx.string(
+        "",
+        m,
+        &Str::new(
+            "place",
+            "WeatherBlock.place",
+            WEATHER_BLOCK_PLACE_MIN_CHARS,
+            WEATHER_BLOCK_PLACE_MAX_CHARS,
+            true,
+        )
+        .label(),
+    );
+    cx.name("", "place", place.as_ref());
+    put(&mut o, "place", place);
+    let l = Lst {
+        key: "days",
+        lim: "WeatherBlock.days",
+        min: WEATHER_BLOCK_DAYS_MIN,
+        max: WEATHER_BLOCK_DAYS_MAX,
+        req: true,
+    };
+    let days = cx.list("", m, &l);
+    put_all(&mut o, "days", each(cx, "days", days, weather_day));
+    o
+}
+
+fn weather_day(cx: &mut Cx, path: &str, v: &Value) -> Value {
+    let Some(m) = cx.object(path, v, &["day", "sky", "hi", "lo", "rain"]) else {
+        return Value::Null;
+    };
+    let mut o = M::new();
+    let day = cx.string(
+        path,
+        m,
+        &Str::new(
+            "day",
+            "WeatherDay.day",
+            WEATHER_DAY_DAY_MIN_CHARS,
+            WEATHER_DAY_DAY_MAX_CHARS,
+            true,
+        )
+        .label(),
+    );
+    cx.name(path, "day", day.as_ref());
+    put(&mut o, "day", day);
+    put(
+        &mut o,
+        "sky",
+        cx.word(path, m, "sky", true, Sky::as_str).map(Sky::as_str),
+    );
+    let deg = n(WEATHER_DAY_HI_ABS_MAX);
+    put(&mut o, "hi", cx.int(path, m, "hi", true, -deg, deg));
+    let deg = n(WEATHER_DAY_LO_ABS_MAX);
+    put(&mut o, "lo", cx.int(path, m, "lo", true, -deg, deg));
+    put(
+        &mut o,
+        "rain",
+        cx.int(
+            path,
+            m,
+            "rain",
+            false,
+            n(WEATHER_DAY_RAIN_MIN),
+            n(WEATHER_DAY_RAIN_MAX),
+        ),
+    );
+    Value::Object(o)
+}
+
+fn checklist(cx: &mut Cx, m: &M) -> M {
+    let mut o = M::new();
+    let title = cx.string(
+        "",
+        m,
+        &Str::new(
+            "title",
+            "ChecklistBlock.title",
+            0,
+            CHECKLIST_BLOCK_TITLE_MAX_CHARS,
+            false,
+        )
+        .label(),
+    );
+    cx.name("", "title", title.as_ref());
+    put(&mut o, "title", title);
+    let l = Lst {
+        key: "items",
+        lim: "ChecklistBlock.items",
+        min: CHECKLIST_BLOCK_ITEMS_MIN,
+        max: CHECKLIST_BLOCK_ITEMS_MAX,
+        req: true,
+    };
+    let items = cx.list("", m, &l);
+    let mut seen = BTreeSet::new();
+    put_all(
+        &mut o,
+        "items",
+        each(cx, "items", items, |cx, p, v| {
+            checklist_item(cx, p, v, &mut seen)
+        }),
+    );
+    o
+}
+
+/// `[a-z0-9-]{1,max}`: an item's id is what a tick is recorded against, so it is plain.
+fn item_id_ok(s: &str, max: usize) -> bool {
+    (1..=max).contains(&s.chars().count())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn checklist_item(cx: &mut Cx, path: &str, v: &Value, seen: &mut BTreeSet<String>) -> Value {
+    let Some(m) = cx.object(path, v, &["id", "label", "sub", "done"]) else {
+        return Value::Null;
+    };
+    let mut o = M::new();
+    let id = cx.string(path, m, &Str::new("id", "", 0, usize::MAX, true));
+    if let Some(id) = &id {
+        if !item_id_ok(id, CHECKLIST_ITEM_ID_MAX_CHARS) {
+            cx.refuse(
+                &at(path, "id"),
+                Code::BadId,
+                "lower-case letters, digits and - only, within the limit",
+            );
+        } else if !seen.insert(id.clone()) {
+            cx.refuse(&at(path, "id"), Code::DuplicateId, "ids are unique");
+        }
+    }
+    put(&mut o, "id", id);
+    let label = cx.string(
+        path,
+        m,
+        &Str::new(
+            "label",
+            "ChecklistItem.label",
+            CHECKLIST_ITEM_LABEL_MIN_CHARS,
+            CHECKLIST_ITEM_LABEL_MAX_CHARS,
+            true,
+        )
+        .label(),
+    );
+    cx.tappable(path, "label", label.as_ref());
+    put(&mut o, "label", label);
+    put(
+        &mut o,
+        "sub",
+        cx.string(
+            path,
+            m,
+            &Str::new(
+                "sub",
+                "ChecklistItem.sub",
+                0,
+                CHECKLIST_ITEM_SUB_MAX_CHARS,
+                false,
+            ),
+        ),
+    );
+    put(&mut o, "done", cx.boolean(path, m, "done"));
+    Value::Object(o)
+}
+
+fn quote(cx: &mut Cx, path: &str, v: &Value) -> Value {
+    let Some(m) = cx.object(path, v, &["text", "at"]) else {
+        return Value::Null;
+    };
+    let mut o = M::new();
+    put(
+        &mut o,
+        "text",
+        cx.string(
+            path,
+            m,
+            &Str::new(
+                "text",
+                "Quote.text",
+                QUOTE_TEXT_MIN_CHARS,
+                QUOTE_TEXT_MAX_CHARS,
+                true,
+            ),
+        ),
+    );
+    put(
+        &mut o,
+        "at",
+        cx.int(path, m, "at", true, n(QUOTE_AT_MIN), n(QUOTE_AT_MAX)),
+    );
+    Value::Object(o)
+}
+
+fn message(cx: &mut Cx, m: &M) -> M {
+    let mut o = M::new();
+    let from = cx.string(
+        "",
+        m,
+        &Str::new(
+            "from",
+            "MessageBlock.from",
+            MESSAGE_BLOCK_FROM_MIN_CHARS,
+            MESSAGE_BLOCK_FROM_MAX_CHARS,
+            true,
+        )
+        .label(),
+    );
+    // Who a message is from reads as a name a person trusts: no look-alike spelling. Card words only matter when
+    // the message is tapped (`open`), so a sender named Grant passes otherwise.
+    if present(m, "open").is_some() {
+        cx.tappable("", "from", from.as_ref());
+    } else {
+        cx.name("", "from", from.as_ref());
+    }
+    put(&mut o, "from", from);
+    for (key, lim, max) in [
+        ("role", "MessageBlock.role", MESSAGE_BLOCK_ROLE_MAX_CHARS),
+        (
+            "service",
+            "MessageBlock.service",
+            MESSAGE_BLOCK_SERVICE_MAX_CHARS,
+        ),
+    ] {
+        let s = cx.string("", m, &Str::new(key, lim, 0, max, false));
+        cx.name("", key, s.as_ref());
+        put(&mut o, key, s);
+    }
+    put(
+        &mut o,
+        "at",
+        cx.int(
+            "",
+            m,
+            "at",
+            true,
+            n(MESSAGE_BLOCK_AT_MIN),
+            n(MESSAGE_BLOCK_AT_MAX),
+        ),
+    );
+    if let Some(q) = present(m, "yours") {
+        o.insert("yours".into(), quote(cx, "yours", q));
+    }
+    put(
+        &mut o,
+        "text",
+        cx.string(
+            "",
+            m,
+            &Str::new(
+                "text",
+                "MessageBlock.text",
+                MESSAGE_BLOCK_TEXT_MIN_CHARS,
+                MESSAGE_BLOCK_TEXT_MAX_CHARS,
+                true,
+            ),
+        ),
+    );
+    if let Some(t) = present(m, "open") {
+        o.insert("open".into(), target(cx, "open", t));
+    }
     o
 }

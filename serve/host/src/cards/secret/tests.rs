@@ -720,7 +720,7 @@ async fn only_the_owner_provides_lists_or_revokes() {
     *TEST_BIN.lock().unwrap() = stub;
     let guest_card = id.clone();
     for (who, label) in [(member, "member")] {
-        for method in ["provideSecret", "listKeys", "revokeKey", "respondPermission"] {
+        for method in ["provideSecret", "listKeys", "revokeKey", "grantKey", "respondPermission"] {
             let e = dispatch(&r.hub, &who, method, json!({"entryId": guest_card, "optionId": "deny", "agent": "house", "service": "github", "profile": "github/work", "values": {"GITHUB_TOKEN": m}}))
                 .await
                 .unwrap_err();
@@ -728,7 +728,7 @@ async fn only_the_owner_provides_lists_or_revokes() {
         }
     }
     let pairing = Caller::Pairing { key: "p".into() };
-    for method in ["provideSecret", "listKeys", "revokeKey"] {
+    for method in ["provideSecret", "listKeys", "revokeKey", "grantKey"] {
         assert!(dispatch(&r.hub, &pairing, method, body.clone()).await.is_err(), "{method}");
     }
     assert!(!roles::member_may("provideSecret") && !roles::bot_may("provideSecret"));
@@ -746,9 +746,40 @@ async fn only_the_owner_provides_lists_or_revokes() {
     assert_eq!(gone, json!({"ok": true}));
     assert!(f.log("calls.log").contains(r#"["revoke", "house", "github", "--profile", "github/work"]"#));
     // Nothing but well-formed names reach kith-auth.
-    for bad in [("-x", "github", "github/work"), ("house", "github", "slack/work"), ("house", "Git", "git/work")] {
+    for bad in [
+        ("-x", "github", "github/work"),
+        ("house", "github", "slack/work"),
+        ("house", "Git", "git/work"),
+        ("coder,house", "github", "github/home"),
+    ] {
         assert!(revoke_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
     }
+}
+
+#[tokio::test]
+async fn grant_key_is_one_atomic_add_of_the_one_profile_and_takes_only_known_names() {
+    let f = Fake::new().await;
+    let phone = f.r.device("owner-phone", None);
+    let done = dispatch(
+        &f.r.hub,
+        &phone,
+        "grantKey",
+        json!({"agent": "house", "service": "github", "profile": "github/home"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done, json!({"ok": true}));
+    // Only the new profile, with --add: the host reads no grants and writes no union, so a revoke is never undone.
+    assert_eq!(f.log("calls.log").trim(), r#"["grant", "house", "github", "github/home", "--add", "--json"]"#);
+    for bad in [
+        ("-x", "github", "github/home"),
+        ("house@sam", "github", "github/home"),
+        ("house,coder", "github", "github/home"),
+        ("house", "github", "slack/work"),
+    ] {
+        assert!(grant_key(bad.0, bad.1, bad.2).await.is_err(), "{bad:?}");
+    }
+    assert_eq!(f.log("calls.log").lines().count(), 1, "a refused name reached kith-auth");
 }
 
 #[tokio::test]
@@ -760,6 +791,7 @@ async fn an_old_screen_only_device_cannot_provide() {
     assert!(crate::api::devices::permit(&control, "provideSecret").is_ok());
     assert!(crate::api::devices::permit(&control, "listKeys").is_ok());
     assert!(crate::api::devices::permit(&control, "revokeKey").is_ok());
+    assert!(crate::api::devices::permit(&control, "grantKey").is_ok());
     drop(f);
 }
 
@@ -880,7 +912,7 @@ async fn the_key_is_in_the_keychain_call_alone_and_nowhere_the_host_kept_or_sent
 
 #[test]
 fn the_analytics_hook_has_no_arm_for_a_key() {
-    for method in ["provideSecret", "listKeys", "revokeKey", "requestSecret"] {
+    for method in ["provideSecret", "listKeys", "revokeKey", "grantKey", "requestSecret"] {
         assert!(
             crate::analytics::observe(&Caller::Local, method, &json!({"values": {"A": "b"}, "account": "x"})).is_none(),
             "{method}"

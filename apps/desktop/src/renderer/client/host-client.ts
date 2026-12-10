@@ -642,6 +642,33 @@ export class HostClient {
     return this.callHost('shareAgent', params, 60_000)
   }
 
+  /** A guest's own accounts (member): what is connected, which shared agents may use them, and where the owner's switch stands. Also finishes a completed sign-in. */
+  myAccounts() {
+    return this.callHost('myAccounts', {}, 30_000)
+  }
+
+  /** The Google sign-in page for one app; a second call replaces the open sign-in. */
+  myAccountConnect(connector: string) {
+    return this.callHost('myAccountConnect', { connector }, 30_000)
+  }
+
+  myAccountUse(agent: string, connector: string, on: boolean) {
+    return this.callHost('myAccountUse', { agent, connector, on }, 30_000)
+  }
+
+  myAccountDisconnect(connector: string) {
+    return this.callHost('myAccountDisconnect', { connector }, 30_000)
+  }
+
+  /** The owner's switches: each share and the apps the guest chose for it (never the guest's email). */
+  guestAccounts(agent?: string, person?: string) {
+    return this.callHost('guestAccounts', { agent: agent ?? null, person: person ?? null })
+  }
+
+  setGuestAccounts(agent: string, person: string, on: boolean) {
+    return this.callHost('setGuestAccounts', { agent, person, on }, 30_000)
+  }
+
   /** Lifts the removal of a contact who is live again, by the account: the share's way back. `unrevokePerson` by person id is the old call. */
   liftRemoval(userId: string) {
     return this.call('unrevokePerson', { userId }, 60_000)

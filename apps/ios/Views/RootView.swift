@@ -17,7 +17,7 @@ struct RootView: View {
     /// Crew, Feed or Work: each keeps its own navigation stack.
     @State private var homeTab: HomeTab = {
         #if DEBUG
-        if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
+        if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
                                          "asks-invitee", "asks-key-keyboard"].contains(name) { return .feed }
         if ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
                                          "invitee-work", "invitee-work-empty", "invitee-work-unreachable"].contains(DemoScreens.name ?? "") { return .work }
@@ -179,6 +179,12 @@ struct RootView: View {
         }
         // A chat opened from a notification, widget or link is in Crew.
         .onChange(of: accounts.selection) { _, new in if new != nil { homeTab = .crew } }
+        // The You page's People card: back to the Chat list from any tab or open chat.
+        .onChange(of: app.showPeopleChat) { _, on in
+            guard on else { return }
+            homeTab = .crew
+            accounts.selection = nil
+        }
     }
 
     // MARK: incoming calls

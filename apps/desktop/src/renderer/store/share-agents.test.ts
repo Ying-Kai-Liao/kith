@@ -102,3 +102,37 @@ test('with nothing ticked, Share sends nothing', async () => {
   await model.share()
   assert.equal(sent.length, 0)
 })
+
+function accountsRig(setGuestAccounts: ShareDeps['setGuestAccounts']) {
+  const deps: ShareDeps = { shareAgent: async () => ({ personId: 'ben', card: 'sc_x', sent: true }), unrevokePerson: async () => {}, contacts: async () => [], undoEnd: async () => {}, setGuestAccounts }
+  return new ShareModel(deps, 'user_ben', ['designer', 'coder'])
+}
+
+test('the accounts switch starts off, and a share without it makes no accounts call', async () => {
+  const calls: string[] = []
+  const model = accountsRig(async (a, p, on) => void calls.push(`${a} ${p} ${on}`))
+  assert.equal(model.ownAccounts, false)
+  await model.share()
+  assert.deepEqual(calls, [])
+  assert.equal(model.phase.kind, 'shared')
+})
+
+test('with the switch on, it is set for each shared agent for the person the host named, after the share', async () => {
+  const calls: string[] = []
+  const model = accountsRig(async (a, p, on) => void calls.push(`${a} ${p} ${on}`))
+  model.setOwnAccounts(true)
+  await model.share()
+  assert.deepEqual(calls, ['designer ben true', 'coder ben true'])
+  assert.equal(model.phase.kind === 'shared' && model.phase.accountsFailed, undefined)
+})
+
+test('a switch that fails after the share says so; the share stands', async () => {
+  const model = accountsRig(async () => { throw new Error('no') })
+  model.setOwnAccounts(true)
+  await model.share()
+  assert.equal(model.phase.kind === 'shared' && model.phase.accountsFailed, true)
+})
+
+test('a host or screen without the switch has no row to show', () => {
+  assert.equal(accountsRig(undefined).canOwnAccounts, false)
+})

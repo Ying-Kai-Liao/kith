@@ -73,8 +73,7 @@ impl Actor {
     pub(super) async fn begin_room_turn(&mut self, turn: &GroupTurn) -> Result<(), &'static str> {
         let room = &turn.lane.chat;
         let now = RoomBasis::read(&self.hub.store, room);
-        let composed = turn.basis.as_ref().map_or(&[][..], |b| &b.people[..]);
-        if now.people != composed || self.is_room_actor() != (now.level() == Level::Room) {
+        if !now.still_composed_for(turn.basis.as_ref(), self.is_room_actor()) {
             return Err("the room's people changed before the turn started");
         }
         if now.level() == Level::Room {

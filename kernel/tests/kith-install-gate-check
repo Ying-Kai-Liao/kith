@@ -9,7 +9,7 @@
 set -uo pipefail
 KERNEL="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$KERNEL/.." && pwd)"
-T=$(mktemp -d "${TMPDIR:-/tmp}/kith-gate.XXXXXX"); T=$(cd "$T" && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kith-gate.XXXXXX") || exit 1; T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home
 unset KITH_HOME HQ_HOME KITH_STATE HQ_STATE KITH_PREFIX KITH_VERSION KITH_INSTALL_DIR KITH_KEEP_VERSIONS KITH_AUTH KITH_KERNEL

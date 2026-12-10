@@ -51,6 +51,9 @@ public final class PersonChatStore {
     public var error: String?
     /// A message the chat scrolls to when it opens (her Work's row names the newest line she is shown); the chat clears it.
     public var focus: String?
+    /// The message each chat's box is replying to (its id): the quote card shows over the box, and the next send goes out
+    /// with it (`ReplyQuote.compose`). Sending or a cancel clears it.
+    public var replyTo: [String: String] = [:]
 
     /// Someone just added this account by code ("Ben added you · You can message each other now"): shown once, as a
     /// banner, then cleared by Message, a timeout or the next one. Only a believed contactAdded line sets it.
@@ -88,6 +91,9 @@ public final class PersonChatStore {
     /// Finds the computer that can share into a contact's chat, for sends that don't come from its own screen (the outbox
     /// retry). Nil result: no computer reachable now.
     public var shareHost: (@MainActor (_ contactId: String) async -> (any PersonChatHost)?)?
+    /// Asked when `shareHost` found nothing: why, as a row reason code ("connecting", "noAnswer"), when an owned computer is on (or coming on) and so the
+    /// card must not say the Mac is off; nil when none is, or when this isn't set.
+    public var shareHostMissing: (@MainActor (_ contactId: String) -> String?)?
     /// The owner's agents a share sheet can offer; set by the screen that knows the computers, empty for the invited person.
     public var shareable: [PersonChatAgentChoice] = []
 

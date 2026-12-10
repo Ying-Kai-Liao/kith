@@ -64,6 +64,9 @@ struct RoomView: View {
             .askChatHost(chat: nil)
             .task { await room.load() }
             .task { if model.work.phase == .idle { await model.work.load() } }
+            // A jump to a message in this topic (a Feed post, a search result): the same primitive as a chat's.
+            .focusJump(chat: topicId, model: model, entries: { self.entries }, canLoadOlder: { room.hasEarlier },
+                       loadOlder: { await room.loadEarlier() }, onGone: { following = true })
     }
 
     private func list(_ rows: [RoomRow], entries: [Entry]) -> some View {
@@ -89,7 +92,10 @@ struct RoomView: View {
         for row in rows {
             out.append(ConversationRow(row.id) { rowView(row) })
         }
-        return ConversationList(rows: out, following: $following, keepPlace: opened.count, nearTop: {
+        let focus = model.focusEntry.flatMap { $0.chat == topicId ? $0.entry : nil }.flatMap { entry in rows.first { $0.holds(entry: entry) }?.id }
+        return ConversationList(rows: out, following: $following, keepPlace: opened.count, focus: focus, focused: {
+            if model.focusEntry?.chat == topicId { model.focusEntry = nil }
+        }, nearTop: {
             Task { await room.loadEarlier() }
         })
     }
@@ -113,7 +119,7 @@ struct RoomView: View {
     @ViewBuilder private func rowView(_ row: RoomRow) -> some View {
         switch row {
         case .day(let date):
-            TimeSeparator(date: date)
+            TimeSeparator(date: date, dayOnly: true)
         case .prompt(_, let who, let text, _):
             PromptLine(who: who, text: text, lines: nil).padding(.top, 12)
         case .user(let entry):

@@ -101,13 +101,13 @@ private func body(_ event: HostContract.ShareEvent, of user: String = owner, car
 private let ask = HostContract.ShareEventAgent(agent: "designer", name: "Designer", level: .ask, line: "Layouts, colours and type")
 
 @MainActor
-private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (PersonChatStore, Cloud) {
+private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause: @escaping @Sendable (Duration) async -> Void = { _ in }) -> (PersonChatStore, Cloud) {
     let cloud = Cloud(contacts: [contact(ownerSide: ownerSide)])
     var sealer = Sealer(userId: ownerSide ? owner : other)
     sealer.bodies = bodies
     let msgs = Counter()
     let store = PersonChatStore(cloud: cloud, sealer: sealer, disk: Disk(), now: { Date(timeIntervalSince1970: 100) },
-                                newMsgId: { "pm_\(msgs.next())" }, pause: { _ in })
+                                newMsgId: { "pm_\(msgs.next())" }, pause: pause)
     let requests = Counter()
     store.newRequestId = { "req\(requests.next())_xxxxxxxxxxxxxxxxxxxxxxxx" }
     return (store, cloud)
@@ -140,6 +140,94 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(items(store).filter { $0.kind == .shareCard }.count == 1)
     #expect(items(store).first?.share?.ownerSide == true)
 }
+
+@Test @MainActor func aWaitingShareIsRetriedUntilTheMacIsFoundAndSentOnceWithItsRequestId() async {
+    let macHost = Mac()
+    macHost.up = true
+    let waits = Counter()
+    // The store is made below; the pause makes the Mac findable on the third wait, as a connection coming back would.
+    let box = Box()
+    let (store, _) = make(ownerSide: true, pause: { _ in
+        if waits.next() == 3 { box.available = true }
+    })
+    await store.loadContacts()
+    store.shareHost = { _ in box.available ? macHost : nil }
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    #expect(await store.share(agents, with: "ct_1"))
+    let id = store.outbox("ct_1")[0].requestId
+    #expect(macHost.calls.isEmpty)
+    await store.retryShareOutbox()
+    #expect(macHost.calls.map(\.requestId) == [id])
+    #expect(store.outbox("ct_1").isEmpty)
+    #expect(!store.hasWaitingShares)
+}
+
+@Test @MainActor func aWaitingCardSaysWhyOnlyWhenAComputerIsOnAndNeverBlamesAMacThatIsOn() async {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    // No owned Mac is on: the old line, no reason.
+    store.shareHost = { _ in nil }
+    store.shareHostMissing = { _ in nil }
+    #expect(await store.share(agents, with: "ct_1"))
+    #expect(store.outbox("ct_1")[0].reason == nil)
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends when your Mac is on")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: true) == "Sending…")
+    // A Mac is on but doesn't list the chat: the row says so.
+    store.shareHostMissing = { _ in "noAnswer" }
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1")[0].reason == "noAnswer")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Your Mac didn't answer · trying again")
+    var r = store.outbox("ct_1")[0]
+    for (code, line) in [("offline", "Sends when you're back online"), ("connecting", "Connecting to your Mac…"), ("dropped", "Couldn't reach your Mac · trying again"), ("future", "Couldn't reach your Mac · trying again")] {
+        r.reason = code
+        #expect(r.waitingLine(sending: false) == line)
+    }
+    // The reason goes with the row once the share is sent.
+    let macHost = Mac()
+    macHost.up = true
+    store.shareHost = { _ in macHost }
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1").isEmpty)
+}
+
+@Test @MainActor func aHostThatIsFoundButDropsTheCallGivesTheRowAReasonThatIsKept() async throws {
+    let (store, _) = make(ownerSide: true)
+    await store.loadContacts()
+    let macHost = Mac()
+    macHost.refuse = HostError.unreachable
+    store.shareHost = { _ in macHost }
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    #expect(await store.share(agents, with: "ct_1"))
+    #expect(store.outbox("ct_1")[0].reason == "dropped")
+    // The relay saying the computer is off is the true "Mac is off".
+    macHost.refuse = HostError.computerOffline(lastSeen: nil)
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1")[0].reason == nil)
+    // A row saved before `reason` existed still opens.
+    let old = Data(#"{"requestId":"r","contactId":"ct_1","userId":"u","agents":[],"at":1}"#.utf8)
+    #expect(try JSONDecoder().decode(ShareOutboxRow.self, from: old).reason == nil)
+    // Back up: it is sent and the row is gone.
+    macHost.refuse = nil
+    macHost.up = true
+    await store.flushShareOutbox()
+    #expect(store.outbox("ct_1").isEmpty)
+}
+
+@Test @MainActor func aShareTheMacRefusedAsRemovedIsNotRetriedInALoop() async {
+    let macHost = Mac()
+    macHost.refuse = HostError.http(403, "You removed this person")
+    let (store, _) = make(ownerSide: true, pause: { _ in Issue.record("looped on a removed row") })
+    await store.loadContacts()
+    let agents = [ShareOutboxRow.Agent(agent: "designer", name: "Designer", level: .ask)]
+    _ = await store.share(agents, with: "ct_1", host: macHost)
+    #expect(store.outbox("ct_1").first?.removedByYou == true)
+    #expect(!store.hasWaitingShares)
+    await store.retryShareOutbox()
+    #expect(macHost.calls.count == 1)
+}
+
+private final class Box: @unchecked Sendable { var available = false }
 
 @Test @MainActor func aShareToAnEndedContactIsNotQueued() async {
     var ended = contact(ownerSide: true)
@@ -256,6 +344,33 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:]) -> (P
     #expect(card?.isStopped("designer") == true)
     #expect(card?.isStopped("video") == false)
     #expect(card?.allStopped == false)
+}
+
+@Test func theAccountRemovedLineShowsOnlyWhenEveryAgentOnTheReceiversCardIsStopped() {
+    let video = HostContract.ShareEventAgent(agent: "video", name: "Video", level: .ask)
+    var card = ShareCard(card: "sc_x", ownerSide: false, agents: [ask, video])
+    #expect(!card.showsAccountRemovedLine)
+    card.stoppedAgents = ["designer"]
+    #expect(!card.showsAccountRemovedLine)
+    card.stoppedAgents = ["designer", "video"]
+    #expect(card.showsAccountRemovedLine)
+    // The owner's own card says "You stopped sharing", never the guest's line.
+    card.ownerSide = true
+    #expect(!card.showsAccountRemovedLine)
+}
+
+@Test @MainActor func aRepeatedStopShowsTheAccountLineOnce() async {
+    let (store, cloud) = make(ownerSide: false, bodies: [
+        "a": body(.agentShared, agents: [ask]),
+        "s": body(.shareStopped, agents: [ask]),
+        "t": body(.shareStopped, agents: [ask]),
+    ])
+    await store.loadContacts()
+    cloud.inbox = [row("a", from: owner, key: "key_mac", at: 1_000), row("s", from: owner, key: "key_mac", at: 2_000), row("t", from: owner, key: "key_mac", at: 3_000)]
+    await store.collect()
+    #expect(items(store).count == 1)
+    #expect(items(store)[0].share?.stoppedAgents == ["designer"])
+    #expect(items(store)[0].share?.showsAccountRemovedLine == true)
 }
 
 @Test @MainActor func anUnknownSystemEventShowsItsText() async {

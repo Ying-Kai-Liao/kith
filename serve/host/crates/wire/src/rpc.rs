@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d";
+pub const CONTRACT_SHA256: &str = "39cbfcf26e3b219dfdb2a16652d2c7c37f9e5524f03f16a073495ce396ac7496";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -720,6 +720,32 @@ impl SectionState {
         match self {
             Self::Filled => "filled",
             Self::Empty => "empty",
+        }
+    }
+}
+
+/// Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OwnAccountState {
+    #[serde(rename = "connected")]
+    Connected,
+    #[serde(rename = "connecting")]
+    Connecting,
+    #[serde(rename = "signedOut")]
+    SignedOut,
+    /// Also what a value this version doesn't know is read as.
+    #[default]
+    #[serde(rename = "failed", other)]
+    Failed,
+}
+
+impl OwnAccountState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::Connecting => "connecting",
+            Self::SignedOut => "signedOut",
+            Self::Failed => "failed",
         }
     }
 }
@@ -2075,7 +2101,7 @@ pub struct FeedRoute {
     pub others: Vec<String>,
 }
 
-/// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+/// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonChatMessage {
@@ -2095,6 +2121,8 @@ pub struct PersonChatMessage {
     pub author: Option<PersonChatAuthor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<PersonChatSystem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<ShareSystemEvent>,
 }
 
 /// Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender.
@@ -2308,6 +2336,75 @@ pub struct PersonLimit {
 #[serde(rename_all = "camelCase")]
 pub struct ListedPeople {
     pub people: Vec<ListedPerson>,
+}
+
+/// One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnAccount {
+    pub connector: String,
+    pub name: String,
+    pub state: OwnAccountState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub used_by: Vec<String>,
+}
+
+/// An agent shared with the guest where the owner allows their own accounts (allowed), or where the guest still has an account and the owner turned it off (allowed false: shown as "turned off").
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnAccountAgent {
+    pub agent: String,
+    pub allowed: bool,
+}
+
+/// A guest's own accounts and the agents that may use them. Both lists are empty until the owner allows own accounts on a share.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccounts {
+    pub accounts: Vec<OwnAccount>,
+    pub agents: Vec<OwnAccountAgent>,
+}
+
+/// The sign-in page to open for a guest's own account. The connection is read as the app asks myAccounts again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccountLink {
+    pub connector: String,
+    pub url: String,
+}
+
+/// A guest's own-account change done.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccountDone {
+    pub ok: bool,
+}
+
+/// One share and the owner's switch for it. services are the apps the guest chose for this agent: never the guest's email.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestShare {
+    pub agent: String,
+    pub person: String,
+    pub own_accounts: bool,
+    pub services: Vec<String>,
+}
+
+/// The owner's view of which shares let a guest use their own accounts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestAccounts {
+    pub shares: Vec<GuestShare>,
+}
+
+/// The switch after the change. Turning it off also took the guest's rows for this agent away (dropped).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestAccountsSet {
+    pub person: String,
+    pub own_accounts: bool,
+    pub dropped: i64,
 }
 
 /// What `hello` takes.
@@ -3091,6 +3188,52 @@ pub struct PersonLimitParams {
     pub person_id: String,
 }
 
+/// What `myAccounts` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct MyAccountsParams {}
+
+/// What `myAccountConnect` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccountConnectParams {
+    pub connector: String,
+}
+
+/// What `myAccountUse` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccountUseParams {
+    pub agent: String,
+    pub connector: String,
+    pub on: bool,
+}
+
+/// What `myAccountDisconnect` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MyAccountDisconnectParams {
+    pub connector: String,
+}
+
+/// What `guestAccounts` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestAccountsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// What `setGuestAccounts` takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SetGuestAccountsParams {
+    pub agent: String,
+    pub person: String,
+    pub on: bool,
+}
+
 /// Each method's name, as called.
 pub mod method {
     /// The connection handshake; answered to a member or a bot without paths, addresses, backends or screen state, with the agents they hold.
@@ -3273,13 +3416,25 @@ pub mod method {
     pub const SET_PERSON_LIMIT: &str = "setPersonLimit";
     /// One person's monthly limit over all their agents and what they have spent this month. Owner only.
     pub const PERSON_LIMIT: &str = "personLimit";
+    /// Member: the apps they connected themselves (their own Google Drive) and the shared agents that may use them. Reading also finishes a sign-in that completed. Only their own rows, from the caller's person; nothing else is nameable.
+    pub const MY_ACCOUNTS: &str = "myAccounts";
+    /// Member: begins signing in their own account of an app (connector, e.g. composio-googledrive), read only. Refused until the owner allows own accounts on at least one agent shared with them. Returns the page to open.
+    pub const MY_ACCOUNT_CONNECT: &str = "myAccountConnect";
+    /// Member: lets one agent shared with them use (on) or stop using (off) their own account of an app, in their chats only. Refused unless the owner allows it on that share.
+    pub const MY_ACCOUNT_USE: &str = "myAccountUse";
+    /// Member: disconnects their own account of an app: every agent stops using it, then the sign-in is deleted and revoked at Composio and Google. Asking again is done.
+    pub const MY_ACCOUNT_DISCONNECT: &str = "myAccountDisconnect";
+    /// The owner's read of every share's own-accounts switch and the apps each guest chose for it (service names only).
+    pub const GUEST_ACCOUNTS: &str = "guestAccounts";
+    /// The owner's switch for one share: may the guest use their own accounts on this agent. Off takes the guest's rows for it away at once; on again does not bring them back.
+    pub const SET_GUEST_ACCOUNTS: &str = "setGuestAccounts";
 }
 
 /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT];
+pub const OWNER_METHODS: &[&str] = &[method::MAKE_TOPIC, method::RENAME_TOPIC, method::UNFOLD_TOPIC, method::CREATE_INVITE, method::ADD_ROOM_PERSON, method::REMOVE_ROOM_PERSON, method::ROOM_PEOPLE, method::HOST_HEALTH, method::AGENT_RULES, method::ROOM_AGENT_GROUPS, method::ROOM_GRANTS, method::FEED, method::LIKE_POST, method::HIDE_POST, method::STORIES, method::FEED_ASKS, method::FEED_ROUTE, method::WORK_ITEMS, method::PROJECT_PAGE, method::TOPIC_ENTRIES, method::PERSON_CHATS, method::PERSON_CHAT_HISTORY, method::PERSON_CHAT_SEND, method::PERSON_CHAT_AGENTS, method::PERSON_CHAT_AGENT_LEVEL, method::PERSON_CHAT_AGENT_REMOVE, method::PERSON_CHAT_READ, method::SHARE_AGENT, method::PEOPLE, method::SET_PERSON_LIMIT, method::PERSON_LIMIT, method::GUEST_ACCOUNTS, method::SET_GUEST_ACCOUNTS];
 
 /// What an invited person may call.
-pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE];
+pub const MEMBER_METHODS: &[&str] = &[method::HELLO, method::KITH_INFO, method::START_CHAT, method::SEND, method::THREAD, method::HISTORY, method::NEW_SESSION, method::UNSEND, method::MARK_READ, method::STOP, method::UPLOAD, method::READ_UPLOAD, method::REACT, method::RESPOND_PERMISSION, method::EDIT_HANDOFF, method::KEEP_CONVERSATION, method::PROJECTS, method::THREAD_PROJECTS, method::SET_THREAD_PROJECTS, method::LINK_CODE, method::SCHEDULE_MESSAGES, method::CALL_ACCEPT, method::CALL_DECLINE, method::CALL_GREET, method::LOG_CALL, method::START_CALL, method::END_CALL, method::CREATE_BOT_INVITE, method::REVOKE_BOT_INVITE, method::REVOKE_BOT, method::MY_BOTS, method::SET_BOT_LIMITS, method::RESOLVE_CITATION, method::MY_ROOMS, method::LEAVE_ROOM, method::ADD_ROOM_AGENT, method::REMOVE_ROOM_AGENT, method::PROPOSE_ROOM_INVITE, method::MEMBER_FEED, method::MEMBER_WORK, method::AGENT_CARD, method::MY_USAGE, method::MY_ACCOUNTS, method::MY_ACCOUNT_CONNECT, method::MY_ACCOUNT_USE, method::MY_ACCOUNT_DISCONNECT];
 
 /// What an invited person's unproven device may call.
 pub const UNPROVEN_METHODS: &[&str] = &[method::PROVE_INVITE];
@@ -3323,6 +3478,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::EnumSchema { name: "BotErrorCode", values: &["pending", "notGranted", "rateLimited", "busy", "notFound", "badRequest", "tooLong", "notSupported", "syncing", "heldByOtherWriter", "tooMany", "nonceReused"], unknown: "unknown" },
         crate::check::EnumSchema { name: "SectionSource", values: &["blocks"], unknown: "unknown" },
         crate::check::EnumSchema { name: "SectionState", values: &["filled", "empty"], unknown: "empty" },
+        crate::check::EnumSchema { name: "OwnAccountState", values: &["connected", "connecting", "signedOut", "failed"], unknown: "failed" },
     ],
     types: &[
         crate::check::TypeSchema { name: "Empty", fields: &[], may_omit: &[] },
@@ -3435,7 +3591,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "WorkCounts", fields: &[("agentRunsWithoutYou", "int"), ("smallChats", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkAnswer", fields: &[("sections", "[WorkSection]"), ("counts", "WorkCounts"), ("rev", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
-        crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?")], may_omit: &["author", "system"] },
+        crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?"), ("share", "ShareSystemEvent?")], may_omit: &["author", "system", "share"] },
         crate::check::TypeSchema { name: "PersonChatAuthor", fields: &[("agent", "string"), ("name", "string"), ("ofUser", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatSystem", fields: &[("event", "string"), ("agent", "string"), ("name", "string"), ("by", "string"), ("level", "string"), ("ofUser", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "ShareEventAgent", fields: &[("agent", "string"), ("name", "string"), ("level", "ShareLevel"), ("line", "string?")], may_omit: &[] },
@@ -3455,6 +3611,14 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "ListedPerson", fields: &[("personId", "string"), ("name", "string"), ("agents", "{string}"), ("everyoneAgents", "{string}"), ("projects", "[string]"), ("joined", "bool"), ("userId", "string?"), ("membershipId", "string?"), ("openInvites", "int"), ("devices", "[PersonDevice]"), ("createdAt", "int?"), ("autoBots", "bool"), ("revoked", "bool"), ("undoNote", "string?"), ("contact", "PersonContact?")], may_omit: &["contact"] },
         crate::check::TypeSchema { name: "PersonLimit", fields: &[("budget", "json"), ("spent", "json"), ("month", "string?")], may_omit: &["month"] },
         crate::check::TypeSchema { name: "ListedPeople", fields: &[("people", "[ListedPerson]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "OwnAccount", fields: &[("connector", "string"), ("name", "string"), ("state", "OwnAccountState"), ("email", "string?"), ("usedBy", "[string]")], may_omit: &["email"] },
+        crate::check::TypeSchema { name: "OwnAccountAgent", fields: &[("agent", "string"), ("allowed", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccounts", fields: &[("accounts", "[OwnAccount]"), ("agents", "[OwnAccountAgent]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountLink", fields: &[("connector", "string"), ("url", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountDone", fields: &[("ok", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestShare", fields: &[("agent", "string"), ("person", "string"), ("ownAccounts", "bool"), ("services", "[string]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestAccounts", fields: &[("shares", "[GuestShare]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestAccountsSet", fields: &[("person", "string"), ("ownAccounts", "bool"), ("dropped", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "HelloParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "KithInfoParams", fields: &[("botId", "string"), ("refresh", "bool?")], may_omit: &[] },
         crate::check::TypeSchema { name: "StartChatParams", fields: &[("agent", "string")], may_omit: &[] },
@@ -3545,6 +3709,12 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "PeopleParams", fields: &[], may_omit: &[] },
         crate::check::TypeSchema { name: "SetPersonLimitParams", fields: &[("personId", "string"), ("budget", "json")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonLimitParams", fields: &[("personId", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountsParams", fields: &[], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountConnectParams", fields: &[("connector", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountUseParams", fields: &[("agent", "string"), ("connector", "string"), ("on", "bool")], may_omit: &[] },
+        crate::check::TypeSchema { name: "MyAccountDisconnectParams", fields: &[("connector", "string")], may_omit: &[] },
+        crate::check::TypeSchema { name: "GuestAccountsParams", fields: &[("agent", "string?"), ("person", "string?")], may_omit: &[] },
+        crate::check::TypeSchema { name: "SetGuestAccountsParams", fields: &[("agent", "string"), ("person", "string"), ("on", "bool")], may_omit: &[] },
     ],
     unions: &[
     ],
@@ -3639,6 +3809,12 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::MethodSchema { name: "people", who: &["owner"], params: "PeopleParams", result: "ListedPeople" },
         crate::check::MethodSchema { name: "setPersonLimit", who: &["owner"], params: "SetPersonLimitParams", result: "PersonLimit" },
         crate::check::MethodSchema { name: "personLimit", who: &["owner"], params: "PersonLimitParams", result: "PersonLimit" },
+        crate::check::MethodSchema { name: "myAccounts", who: &["member"], params: "MyAccountsParams", result: "MyAccounts" },
+        crate::check::MethodSchema { name: "myAccountConnect", who: &["member"], params: "MyAccountConnectParams", result: "MyAccountLink" },
+        crate::check::MethodSchema { name: "myAccountUse", who: &["member"], params: "MyAccountUseParams", result: "MyAccountDone" },
+        crate::check::MethodSchema { name: "myAccountDisconnect", who: &["member"], params: "MyAccountDisconnectParams", result: "MyAccountDone" },
+        crate::check::MethodSchema { name: "guestAccounts", who: &["owner"], params: "GuestAccountsParams", result: "GuestAccounts" },
+        crate::check::MethodSchema { name: "setGuestAccounts", who: &["owner"], params: "SetGuestAccountsParams", result: "GuestAccountsSet" },
     ],
     imports: &[("blocks", &crate::blocks::SCHEMA)],
 };
@@ -3776,6 +3952,14 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "ListedPerson" => serde_json::from_value::<ListedPerson>(value).map(drop),
         "PersonLimit" => serde_json::from_value::<PersonLimit>(value).map(drop),
         "ListedPeople" => serde_json::from_value::<ListedPeople>(value).map(drop),
+        "OwnAccount" => serde_json::from_value::<OwnAccount>(value).map(drop),
+        "OwnAccountAgent" => serde_json::from_value::<OwnAccountAgent>(value).map(drop),
+        "MyAccounts" => serde_json::from_value::<MyAccounts>(value).map(drop),
+        "MyAccountLink" => serde_json::from_value::<MyAccountLink>(value).map(drop),
+        "MyAccountDone" => serde_json::from_value::<MyAccountDone>(value).map(drop),
+        "GuestShare" => serde_json::from_value::<GuestShare>(value).map(drop),
+        "GuestAccounts" => serde_json::from_value::<GuestAccounts>(value).map(drop),
+        "GuestAccountsSet" => serde_json::from_value::<GuestAccountsSet>(value).map(drop),
         "HelloParams" => serde_json::from_value::<HelloParams>(value).map(drop),
         "KithInfoParams" => serde_json::from_value::<KithInfoParams>(value).map(drop),
         "StartChatParams" => serde_json::from_value::<StartChatParams>(value).map(drop),
@@ -3866,6 +4050,12 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "PeopleParams" => serde_json::from_value::<PeopleParams>(value).map(drop),
         "SetPersonLimitParams" => serde_json::from_value::<SetPersonLimitParams>(value).map(drop),
         "PersonLimitParams" => serde_json::from_value::<PersonLimitParams>(value).map(drop),
+        "MyAccountsParams" => serde_json::from_value::<MyAccountsParams>(value).map(drop),
+        "MyAccountConnectParams" => serde_json::from_value::<MyAccountConnectParams>(value).map(drop),
+        "MyAccountUseParams" => serde_json::from_value::<MyAccountUseParams>(value).map(drop),
+        "MyAccountDisconnectParams" => serde_json::from_value::<MyAccountDisconnectParams>(value).map(drop),
+        "GuestAccountsParams" => serde_json::from_value::<GuestAccountsParams>(value).map(drop),
+        "SetGuestAccountsParams" => serde_json::from_value::<SetGuestAccountsParams>(value).map(drop),
         _ => return None,
     })
 }

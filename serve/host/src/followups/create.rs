@@ -108,8 +108,11 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
         // The two classes have caps of their own (design 3): what the agent set does not use up what the owner asked for.
         .filter(|r| r.owner_requested == owner_requested && Some(&r.id) != old.as_ref().map(|o| &o.id))
         .count();
-    let today = store.fu_agent_made_since(who.agent, now - 24 * 3_600_000).map_err(|e| db(&e))?;
-    match caps::judge(owner_requested, req.at, now, i64::try_from(pending).unwrap_or(i64::MAX), today) {
+    // Only a follow-up's own run is counted: that is the loop (a follow-up that sets the next one, forever).
+    let from_followup = !owner_requested && runs_for_followup(who);
+    let today =
+        from_followup.then(|| i64::try_from(followup_run_made(store, who.agent, now).len()).unwrap_or(i64::MAX));
+    match caps::judge(req.at, now, i64::try_from(pending).unwrap_or(i64::MAX), today) {
         Verdict::Ok => {}
         Verdict::Past => {
             return Err(Refused::new("past", "that time is too soon or already past; pick a time a few minutes ahead"));
@@ -167,7 +170,31 @@ pub fn create(store: &Store, jobs: &dyn Jobs, who: &Who<'_>, req: &Request, now:
         return Err(Refused::new("schedules-off", format!("the schedule wasn't written: {why}")));
     }
     store.fu_mark_set(&id, old.as_ref().map(|o| o.id.as_str()), now_ms()).map_err(|e| db(&e))?;
+    if from_followup {
+        let mut made = followup_run_made(store, who.agent, now);
+        made.push(now);
+        if let Err(error) = store.kv_set(&made_key(who.agent), &json!(made).to_string()) {
+            tracing::warn!(%error, "couldn't keep the follow-up loop count");
+        }
+    }
     Ok(Created { id, job_id: job, at: req.at, owner_requested, replaced: old.is_some() })
+}
+
+/// Whether the run is a turn of a follow-up's own job (`schedule:<agent>:fu-...:<engine>`).
+fn runs_for_followup(who: &Who<'_>) -> bool {
+    let rest = who.schedule.or_else(|| who.session.strip_prefix("run:o:schedule:"));
+    let mut parts = rest.unwrap_or_default().split(':');
+    matches!((parts.next(), parts.next()), (Some(a), Some(job)) if a == who.agent && job.starts_with("fu-"))
+}
+
+fn made_key(agent: &str) -> String {
+    format!("followup.fromfu.{agent}")
+}
+
+/// When this agent's follow-up runs set follow-ups in the last day (a cancel does not refund).
+fn followup_run_made(store: &Store, agent: &str, now: i64) -> Vec<i64> {
+    let all: Vec<i64> = store.kv_get(&made_key(agent)).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    all.into_iter().filter(|t| *t > now - 24 * 3_600_000).collect()
 }
 
 fn db(e: &anyhow::Error) -> Refused {

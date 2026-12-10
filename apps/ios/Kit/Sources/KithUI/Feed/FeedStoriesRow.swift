@@ -10,7 +10,7 @@ struct FeedStoriesRow: View {
     var askFace: Bot?
     var askFaceName = ""
     var onOpenAsks: () -> Void = {}
-    let onOpenChat: (_ chat: String, _ entry: String?) -> Void
+    let onOpenChat: FeedOpenChat
 
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -20,7 +20,7 @@ struct FeedStoriesRow: View {
                     HStack(spacing: 14) {
                         if !asks.isEmpty { AskStory(cards: asks, face: askFace, faceName: askFaceName, action: onOpenAsks) }
                         ForEach(live, id: \.chat) { story in
-                            Button { onOpenChat(story.chat, story.lastEntryId) } label: { ring(story) }
+                            Button { onOpenChat(story.chat, story.lastEntryId, nil, nil) } label: { ring(story) }
                                 .buttonStyle(.plain)
                         }
                     }

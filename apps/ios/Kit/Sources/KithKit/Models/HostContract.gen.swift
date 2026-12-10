@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "99b7a5368384ae8f7a248510fc0e3ea9373119b87b78614b5bd878ab0957ec9d"
+    public static let sha256 = "39cbfcf26e3b219dfdb2a16652d2c7c37f9e5524f03f16a073495ce396ac7496"
 }
 
 extension HostContract {
@@ -372,6 +372,19 @@ extension HostContract {
         /// A value this version doesn't know is `.empty`.
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .empty
+        }
+    }
+
+    /// Where a guest's own account stands: connected, connecting (the sign-in is open), signedOut (Google no longer accepts it), failed (the sign-in did not finish). One this version doesn't know reads as failed, which asks to sign in again.
+    public enum OwnAccountState: String, Codable, Hashable, Sendable {
+        case connected
+        case connecting
+        case signedOut
+        case failed
+
+        /// A value this version doesn't know is `.failed`.
+        public init(from decoder: Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .failed
         }
     }
 
@@ -2216,7 +2229,7 @@ extension HostContract {
         }
     }
 
-    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.
     public struct PersonChatMessage: Codable, Hashable, Sendable {
         public var msgId: String
         public var contactId: String
@@ -2230,8 +2243,9 @@ extension HostContract {
         public var receivedAt: Int64
         public var author: PersonChatAuthor?
         public var system: PersonChatSystem?
+        public var share: ShareSystemEvent?
 
-        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil) {
+        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil, share: ShareSystemEvent? = nil) {
             self.msgId = msgId
             self.contactId = contactId
             self.epoch = epoch
@@ -2244,6 +2258,7 @@ extension HostContract {
             self.receivedAt = receivedAt
             self.author = author
             self.system = system
+            self.share = share
         }
     }
 
@@ -2542,6 +2557,102 @@ extension HostContract {
 
         public init(people: [ListedPerson]) {
             self.people = people
+        }
+    }
+
+    /// One app a guest connected themselves. email is the guest's own, in their own reply only: the owner is never told it. usedBy are the agents using it in the guest's chats now.
+    public struct OwnAccount: Codable, Hashable, Sendable {
+        public var connector: String
+        public var name: String
+        public var state: OwnAccountState
+        public var email: String?
+        public var usedBy: [String]
+
+        public init(connector: String, name: String, state: OwnAccountState, email: String? = nil, usedBy: [String]) {
+            self.connector = connector
+            self.name = name
+            self.state = state
+            self.email = email
+            self.usedBy = usedBy
+        }
+    }
+
+    /// An agent shared with the guest where the owner allows their own accounts (allowed), or where the guest still has an account and the owner turned it off (allowed false: shown as "turned off").
+    public struct OwnAccountAgent: Codable, Hashable, Sendable {
+        public var agent: String
+        public var allowed: Bool
+
+        public init(agent: String, allowed: Bool) {
+            self.agent = agent
+            self.allowed = allowed
+        }
+    }
+
+    /// A guest's own accounts and the agents that may use them. Both lists are empty until the owner allows own accounts on a share.
+    public struct MyAccounts: Codable, Hashable, Sendable {
+        public var accounts: [OwnAccount]
+        public var agents: [OwnAccountAgent]
+
+        public init(accounts: [OwnAccount], agents: [OwnAccountAgent]) {
+            self.accounts = accounts
+            self.agents = agents
+        }
+    }
+
+    /// The sign-in page to open for a guest's own account. The connection is read as the app asks myAccounts again.
+    public struct MyAccountLink: Codable, Hashable, Sendable {
+        public var connector: String
+        public var url: String
+
+        public init(connector: String, url: String) {
+            self.connector = connector
+            self.url = url
+        }
+    }
+
+    /// A guest's own-account change done.
+    public struct MyAccountDone: Codable, Hashable, Sendable {
+        public var ok: Bool
+
+        public init(ok: Bool) {
+            self.ok = ok
+        }
+    }
+
+    /// One share and the owner's switch for it. services are the apps the guest chose for this agent: never the guest's email.
+    public struct GuestShare: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var ownAccounts: Bool
+        public var services: [String]
+
+        public init(agent: String, person: String, ownAccounts: Bool, services: [String]) {
+            self.agent = agent
+            self.person = person
+            self.ownAccounts = ownAccounts
+            self.services = services
+        }
+    }
+
+    /// The owner's view of which shares let a guest use their own accounts.
+    public struct GuestAccounts: Codable, Hashable, Sendable {
+        public var shares: [GuestShare]
+
+        public init(shares: [GuestShare]) {
+            self.shares = shares
+        }
+    }
+
+    /// The switch after the change. Turning it off also took the guest's rows for this agent away (dropped).
+    public struct GuestAccountsSet: Codable, Hashable, Sendable {
+        public var person: String
+        public var ownAccounts: Bool
+        public var dropped: Int64
+
+        public init(person: String, ownAccounts: Bool, dropped: Int64) {
+            self.person = person
+            self.ownAccounts = ownAccounts
+            self.dropped = dropped
         }
     }
 
@@ -3545,6 +3656,67 @@ extension HostContract {
         }
     }
 
+    /// What `myAccounts` takes.
+    public struct MyAccountsParams: Codable, Hashable, Sendable {
+        public init() {
+        }
+    }
+
+    /// What `myAccountConnect` takes.
+    public struct MyAccountConnectParams: Codable, Hashable, Sendable {
+        public var connector: String
+
+        public init(connector: String) {
+            self.connector = connector
+        }
+    }
+
+    /// What `myAccountUse` takes.
+    public struct MyAccountUseParams: Codable, Hashable, Sendable {
+        public var agent: String
+        public var connector: String
+        public var on: Bool
+
+        public init(agent: String, connector: String, on: Bool) {
+            self.agent = agent
+            self.connector = connector
+            self.on = on
+        }
+    }
+
+    /// What `myAccountDisconnect` takes.
+    public struct MyAccountDisconnectParams: Codable, Hashable, Sendable {
+        public var connector: String
+
+        public init(connector: String) {
+            self.connector = connector
+        }
+    }
+
+    /// What `guestAccounts` takes.
+    public struct GuestAccountsParams: Codable, Hashable, Sendable {
+        public var agent: String?
+        public var person: String?
+
+        public init(agent: String? = nil, person: String? = nil) {
+            self.agent = agent
+            self.person = person
+        }
+    }
+
+    /// What `setGuestAccounts` takes.
+    public struct SetGuestAccountsParams: Codable, Hashable, Sendable {
+        public var agent: String
+        public var person: String
+        public var on: Bool
+
+        public init(agent: String, person: String, on: Bool) {
+            self.agent = agent
+            self.person = person
+            self.on = on
+        }
+    }
+
     /// Each method's name, as called.
     public enum Method: String, CaseIterable, Sendable {
         case hello
@@ -3637,13 +3809,19 @@ extension HostContract {
         case people
         case setPersonLimit
         case personLimit
+        case myAccounts
+        case myAccountConnect
+        case myAccountUse
+        case myAccountDisconnect
+        case guestAccounts
+        case setGuestAccounts
     }
 
     /// What the owner alone (a method no one else may call; the owner may call every method) may call.
-    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit]
+    public static let ownerMethods: [Method] = [.makeTopic, .renameTopic, .unfoldTopic, .createInvite, .addRoomPerson, .removeRoomPerson, .roomPeople, .hostHealth, .agentRules, .roomAgentGroups, .roomGrants, .feed, .likePost, .hidePost, .stories, .feedAsks, .feedRoute, .workItems, .projectPage, .topicEntries, .personChats, .personChatHistory, .personChatSend, .personChatAgents, .personChatAgentLevel, .personChatAgentRemove, .personChatRead, .shareAgent, .people, .setPersonLimit, .personLimit, .guestAccounts, .setGuestAccounts]
 
     /// What an invited person may call.
-    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage]
+    public static let memberMethods: [Method] = [.hello, .kithInfo, .startChat, .send, .thread, .history, .newSession, .unsend, .markRead, .stop, .upload, .readUpload, .react, .respondPermission, .editHandoff, .keepConversation, .projects, .threadProjects, .setThreadProjects, .linkCode, .scheduleMessages, .callAccept, .callDecline, .callGreet, .logCall, .startCall, .endCall, .createBotInvite, .revokeBotInvite, .revokeBot, .myBots, .setBotLimits, .resolveCitation, .myRooms, .leaveRoom, .addRoomAgent, .removeRoomAgent, .proposeRoomInvite, .memberFeed, .memberWork, .agentCard, .myUsage, .myAccounts, .myAccountConnect, .myAccountUse, .myAccountDisconnect]
 
     /// What an invited person's unproven device may call.
     public static let unprovenMethods: [Method] = [.proveInvite]
@@ -3791,6 +3969,14 @@ extension HostContract {
         case "ListedPerson": _ = try d.decode(ListedPerson.self, from: data)
         case "PersonLimit": _ = try d.decode(PersonLimit.self, from: data)
         case "ListedPeople": _ = try d.decode(ListedPeople.self, from: data)
+        case "OwnAccount": _ = try d.decode(OwnAccount.self, from: data)
+        case "OwnAccountAgent": _ = try d.decode(OwnAccountAgent.self, from: data)
+        case "MyAccounts": _ = try d.decode(MyAccounts.self, from: data)
+        case "MyAccountLink": _ = try d.decode(MyAccountLink.self, from: data)
+        case "MyAccountDone": _ = try d.decode(MyAccountDone.self, from: data)
+        case "GuestShare": _ = try d.decode(GuestShare.self, from: data)
+        case "GuestAccounts": _ = try d.decode(GuestAccounts.self, from: data)
+        case "GuestAccountsSet": _ = try d.decode(GuestAccountsSet.self, from: data)
         case "HelloParams": _ = try d.decode(HelloParams.self, from: data)
         case "KithInfoParams": _ = try d.decode(KithInfoParams.self, from: data)
         case "StartChatParams": _ = try d.decode(StartChatParams.self, from: data)
@@ -3881,6 +4067,12 @@ extension HostContract {
         case "PeopleParams": _ = try d.decode(PeopleParams.self, from: data)
         case "SetPersonLimitParams": _ = try d.decode(SetPersonLimitParams.self, from: data)
         case "PersonLimitParams": _ = try d.decode(PersonLimitParams.self, from: data)
+        case "MyAccountsParams": _ = try d.decode(MyAccountsParams.self, from: data)
+        case "MyAccountConnectParams": _ = try d.decode(MyAccountConnectParams.self, from: data)
+        case "MyAccountUseParams": _ = try d.decode(MyAccountUseParams.self, from: data)
+        case "MyAccountDisconnectParams": _ = try d.decode(MyAccountDisconnectParams.self, from: data)
+        case "GuestAccountsParams": _ = try d.decode(GuestAccountsParams.self, from: data)
+        case "SetGuestAccountsParams": _ = try d.decode(SetGuestAccountsParams.self, from: data)
         default: return false
         }
         return true
