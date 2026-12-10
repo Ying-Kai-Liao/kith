@@ -867,13 +867,13 @@
       "fields": { "agent": "string", "why": "string", "others": "[string]" }
     },
     "PersonChatMessage": {
-      "doc": "One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.",
+      "doc": "One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.",
       "fields": {
         "msgId": "string", "contactId": "string", "epoch": "int", "senderUserId": "string", "mine": "bool",
         "senderDevice": "string?", "text": "string?", "state": "string", "sentAt": "int", "receivedAt": "int",
-        "author": "PersonChatAuthor?", "system": "PersonChatSystem?"
+        "author": "PersonChatAuthor?", "system": "PersonChatSystem?", "share": "ShareSystemEvent?"
       },
-      "mayOmit": ["author", "system"]
+      "mayOmit": ["author", "system", "share"]
     },
     "PersonChatAuthor": {
       "doc": "Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender.",
