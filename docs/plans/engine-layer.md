@@ -10,7 +10,18 @@ Status (2026-12-10): design record, not agreed, nothing built. Written 2026-11-2
 - Before building phase 1, re-run the inventory against current main.
 - Files named in the body that still exist at origin/main (2026-12-10): `core/kernel/src/engines.rs`,
   `core/kernel/src/launch/plan.rs`, `launch/exec.rs`, `launch/start.rs`, `serve/host/src/engine_run.rs`, `kernel/bin/kith`.
-  None moved or were removed; their line numbers have shifted.
+  None of these six moved or was removed; their line numbers have shifted.
+- Built since, differently from the body:
+  - Wake already starts any engine: `kernel launch --exec` with the door's claim and no kith-stub lock (116e2614d, 11-27).
+    `ENGINE_GAP` is gone; a session of another engine is given back (`wake_clock.rs:150-160`). What Q4 asks is now how the
+    code behaves (Q4 stays listed open in section 6); phase 4's model must cover this path as built.
+  - Codex network uses the kith-network managed-proxy profile, never `network_access` (which can reach owner.sock) (#1535;
+    `engines/tui.rs:94-107`, `kernel/lib/codex-network`). One-shots use it too. Sections 1.2, 2.4, 3 and Q3 describe the
+    old #1229 mechanism.
+  - An owner's codex one-shot already gets an ask token, only in a 0600 kithpermit MCP entry for the Feed and follow-up
+    tools, never in the engine's env (P-codex, `launch/exec.rs:644-669`). Phase 4's "permit token on the non-Claude path"
+    extends that rule.
+  - `routines/{core_ask,core_runs,sched_launch,core_cron}.rs` are now under `serve/host/src/detached/`.
 
 Kai, 2026-11-26: "I think the proxy layer should be able to work with multiple harnesses." Asked which layer, he chose the
 **engine/adapter layer**: the code that starts and talks to an agent's harness (Claude Code, Codex, an ACP adapter, Hermes),
