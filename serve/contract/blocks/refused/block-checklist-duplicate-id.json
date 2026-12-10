@@ -3,6 +3,7 @@
   "input": [
     {
       "type": "checklist",
+      "id": "list0",
       "title": "Bring",
       "items": [
         {

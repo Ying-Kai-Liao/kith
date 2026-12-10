@@ -2,7 +2,7 @@
 // contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 /* eslint-disable */
 
-export const CONTRACT_SHA256 = '5dcaf63bf53b4ba33ac3164b43b32d96596ce97e1f28c5f66735be4ddec05a27'
+export const CONTRACT_SHA256 = 'f15f939a44014c1c9e6bc88a9b4ededfd954b375e52f6e42c191c8dca97c7b7b'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -24,8 +24,8 @@ export type LeadKind = (typeof LeadKindValues)[number]
 /** How a consumer reads a LeadKind word: one this version doesn't know is 'none'. */
 export const decodeLeadKind = (raw: unknown): LeadKind => known(LeadKindValues, raw, 'none')
 
-/** The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead. */
-export const IconValues = ['doc', 'topic', 'check', 'alert', 'calendar', 'clock', 'person', 'people', 'place', 'flight', 'train', 'car', 'cart', 'money', 'chart', 'code', 'bug', 'package', 'mail', 'phone', 'photo', 'video', 'link', 'flag'] as const
+/** The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead. */
+export const IconValues = ['doc', 'topic', 'check', 'alert', 'calendar', 'clock', 'person', 'people', 'place', 'flight', 'train', 'car', 'cart', 'money', 'chart', 'code', 'bug', 'package', 'mail', 'phone', 'photo', 'video', 'link', 'flag', 'open'] as const
 export type Icon = (typeof IconValues)[number]
 /** How a consumer reads a Icon word: one this version doesn't know is 'unknown'. */
 export const decodeIcon = (raw: unknown): Icon | 'unknown' => known(IconValues, raw, 'unknown')
@@ -97,6 +97,13 @@ export interface Row {
   tone?: Tone | null
   open?: Target | null
   group?: string | null
+  at?: number | null
+}
+
+/** A line quoted above a reply: what the person said, and when (ms). */
+export interface Quote {
+  text: string
+  at: number
 }
 
 export interface Fact {
@@ -243,13 +250,13 @@ export interface ChecklistBlock {
   items: ChecklistItem[]
 }
 
-/** A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read. */
+/** A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read. */
 export interface MessageBlock {
   from: string
   role?: string | null
   service?: string | null
   at: number
-  yours?: boolean | null
+  yours?: Quote | null
   text: string
   open?: Target | null
 }
@@ -267,6 +274,7 @@ export interface Types {
   Lead: Lead
   Target: Target
   Row: Row
+  Quote: Quote
   Fact: Fact
   Metric: Metric
   Point: Point
@@ -365,6 +373,10 @@ export const LIMITS = {
   },
   "Row.group": {
     "maxChars": 24
+  },
+  "Row.at": {
+    "min": 0,
+    "max": 9007199254740991
   },
   "Lead[kind=time].text": {
     "maxChars": 10
@@ -573,6 +585,18 @@ export const LIMITS = {
     "minChars": 1,
     "maxChars": 280
   },
+  "MessageBlock.at": {
+    "min": 0,
+    "max": 9007199254740991
+  },
+  "Quote.text": {
+    "minChars": 1,
+    "maxChars": 140
+  },
+  "Quote.at": {
+    "min": 0,
+    "max": 9007199254740991
+  },
   "FileRef": {
     "minChars": 8,
     "maxChars": 64
@@ -625,7 +649,6 @@ export const PLACES = {
     "types": [
       "text",
       "rows",
-      "facts",
       "metric",
       "link",
       "image",
@@ -634,7 +657,8 @@ export const PLACES = {
       "message"
     ],
     "shown": {
-      "rows": 3
+      "rows": 3,
+      "checklist": 4
     }
   }
 } as const
@@ -668,7 +692,8 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
   types: {
     Lead: { fields: { kind: 'LeadKind', icon: 'Icon?', agent: 'string?', service: 'string?', file: 'string?', text: 'string?' }, mayOmit: ['icon', 'agent', 'service', 'file', 'text'] },
     Target: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?' }, mayOmit: ['ref', 'href'] },
-    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?', group: 'string?' }, mayOmit: ['lead', 'sub', 'trail', 'tone', 'open', 'group'] },
+    Row: { fields: { lead: 'Lead?', title: 'string', sub: 'string?', trail: 'string?', tone: 'Tone?', open: 'Target?', group: 'string?', at: 'int?' }, mayOmit: ['lead', 'sub', 'trail', 'tone', 'open', 'group', 'at'] },
+    Quote: { fields: { text: 'string', at: 'int' }, mayOmit: [] },
     Fact: { fields: { label: 'string', value: 'string', tone: 'Tone?' }, mayOmit: ['tone'] },
     Metric: { fields: { label: 'string', value: 'string', unit: 'string?', delta: 'string?', tone: 'Tone?', spark: '[int]?' }, mayOmit: ['unit', 'delta', 'tone', 'spark'] },
     Point: { fields: { x: 'string', y: 'int' }, mayOmit: [] },
@@ -689,7 +714,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     ProgressBlock: { fields: { label: 'string', done: 'int', total: 'int', unit: 'string?' }, mayOmit: ['unit'] },
     WeatherBlock: { fields: { place: 'string', days: '[WeatherDay]' }, mayOmit: [] },
     ChecklistBlock: { fields: { title: 'string?', items: '[ChecklistItem]' }, mayOmit: ['title'] },
-    MessageBlock: { fields: { from: 'string', role: 'string?', service: 'string?', at: 'int', yours: 'bool?', text: 'string', open: 'Target?' }, mayOmit: ['role', 'service', 'yours', 'open'] },
+    MessageBlock: { fields: { from: 'string', role: 'string?', service: 'string?', at: 'int', yours: 'Quote?', text: 'string', open: 'Target?' }, mayOmit: ['role', 'service', 'yours', 'open'] },
     LinkBlock: { fields: { to: 'LinkTo', ref: 'string?', href: 'string?', label: 'string?', thumb: 'string?' }, mayOmit: ['ref', 'href', 'label', 'thumb'] },
     BlockShared: { fields: { id: 'string', fallback: 'string', agent: 'string?', topic: 'string?', updated: 'int?', answered: 'Answer?' }, mayOmit: ['agent', 'topic', 'updated', 'answered'] },
   },

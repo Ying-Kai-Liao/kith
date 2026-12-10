@@ -105,12 +105,20 @@ fn host(href: &str) -> &str {
 }
 
 fn rows(items: &[Row]) -> String {
+    // A row's `group` (a day of an itinerary) is printed once, on the first row of each run, so a whole-trip
+    // twin still shows its days.
+    let mut group: Option<&str> = None;
     let mut out: Vec<String> = items
         .iter()
         .take(ROWS_LISTED)
         .enumerate()
         .map(|(i, r)| {
-            let mut s = format!("{}. {}", i + 1, r.title);
+            let mut s = String::new();
+            if let Some(g) = r.group.as_deref().filter(|g| Some(*g) != group) {
+                let _ = writeln!(s, "{g}:");
+            }
+            group = r.group.as_deref().or(group);
+            let _ = write!(s, "{}. {}", i + 1, r.title);
             if let Some(trail) = &r.trail {
                 let _ = write!(s, " · {trail}");
             }
@@ -238,7 +246,10 @@ fn message(b: &MessageBlock) -> String {
     if let Some(service) = &b.service {
         let _ = write!(who, " ({service})");
     }
-    format!("{who}: {}", b.text)
+    match &b.yours {
+        Some(q) => format!("You: {}\n{who}: {}", q.text, b.text),
+        None => format!("{who}: {}", b.text),
+    }
 }
 
 fn link(b: &LinkBlock) -> String {

@@ -138,7 +138,7 @@ fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
     let Some(m) = cx.object(
         path,
         v,
-        &["lead", "title", "sub", "trail", "tone", "open", "group"],
+        &["lead", "title", "sub", "trail", "tone", "open", "group", "at"],
     ) else {
         return Value::Null;
     };
@@ -191,6 +191,11 @@ fn row(cx: &mut Cx, path: &str, v: &Value) -> Value {
             m,
             &Str::new("group", "Row.group", 0, ROW_GROUP_MAX_CHARS, false).label(),
         ),
+    );
+    put(
+        &mut o,
+        "at",
+        cx.int(path, m, "at", false, n(ROW_AT_MIN), n(ROW_AT_MAX)),
     );
     Value::Object(o)
 }
@@ -1022,7 +1027,7 @@ fn weather(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    cx.tappable("", "place", place.as_ref());
+    cx.name("", "place", place.as_ref());
     put(&mut o, "place", place);
     let l = Lst {
         key: "days",
@@ -1053,7 +1058,7 @@ fn weather_day(cx: &mut Cx, path: &str, v: &Value) -> Value {
         )
         .label(),
     );
-    cx.tappable(path, "day", day.as_ref());
+    cx.name(path, "day", day.as_ref());
     put(&mut o, "day", day);
     put(
         &mut o,
@@ -1093,7 +1098,7 @@ fn checklist(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    cx.tappable("", "title", title.as_ref());
+    cx.name("", "title", title.as_ref());
     put(&mut o, "title", title);
     let l = Lst {
         key: "items",
@@ -1172,6 +1177,34 @@ fn checklist_item(cx: &mut Cx, path: &str, v: &Value, seen: &mut BTreeSet<String
     Value::Object(o)
 }
 
+fn quote(cx: &mut Cx, path: &str, v: &Value) -> Value {
+    let Some(m) = cx.object(path, v, &["text", "at"]) else {
+        return Value::Null;
+    };
+    let mut o = M::new();
+    put(
+        &mut o,
+        "text",
+        cx.string(
+            path,
+            m,
+            &Str::new(
+                "text",
+                "Quote.text",
+                QUOTE_TEXT_MIN_CHARS,
+                QUOTE_TEXT_MAX_CHARS,
+                true,
+            ),
+        ),
+    );
+    put(
+        &mut o,
+        "at",
+        cx.int(path, m, "at", true, n(QUOTE_AT_MIN), n(QUOTE_AT_MAX)),
+    );
+    Value::Object(o)
+}
+
 fn message(cx: &mut Cx, m: &M) -> M {
     let mut o = M::new();
     let from = cx.string(
@@ -1186,8 +1219,13 @@ fn message(cx: &mut Cx, m: &M) -> M {
         )
         .label(),
     );
-    // Who a message is from reads as a name a person trusts: no look-alike spelling, no card word.
-    cx.tappable("", "from", from.as_ref());
+    // Who a message is from reads as a name a person trusts: no look-alike spelling. Card words only matter when
+    // the message is tapped (`open`), so a sender named Grant passes otherwise.
+    if present(m, "open").is_some() {
+        cx.tappable("", "from", from.as_ref());
+    } else {
+        cx.name("", "from", from.as_ref());
+    }
     put(&mut o, "from", from);
     for (key, lim, max) in [
         ("role", "MessageBlock.role", MESSAGE_BLOCK_ROLE_MAX_CHARS),
@@ -1198,11 +1236,24 @@ fn message(cx: &mut Cx, m: &M) -> M {
         ),
     ] {
         let s = cx.string("", m, &Str::new(key, lim, 0, max, false));
-        cx.tappable("", key, s.as_ref());
+        cx.name("", key, s.as_ref());
         put(&mut o, key, s);
     }
-    put(&mut o, "at", cx.int("", m, "at", true, 0, i64::MAX));
-    put(&mut o, "yours", cx.boolean("", m, "yours"));
+    put(
+        &mut o,
+        "at",
+        cx.int(
+            "",
+            m,
+            "at",
+            true,
+            n(MESSAGE_BLOCK_AT_MIN),
+            n(MESSAGE_BLOCK_AT_MAX),
+        ),
+    );
+    if let Some(q) = present(m, "yours") {
+        o.insert("yours".into(), quote(cx, "yours", q));
+    }
     put(
         &mut o,
         "text",

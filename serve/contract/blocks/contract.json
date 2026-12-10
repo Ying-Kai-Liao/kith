@@ -7,8 +7,8 @@
     "Tone": { "doc": "Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.", "values": ["neutral", "good", "bad", "waiting"], "unknown": "neutral" },
     "LeadKind": { "doc": "What a row's lead is. One a consumer doesn't know draws no lead.", "values": ["none", "icon", "face", "logo", "thumb", "time", "letter"], "unknown": "none", "names": { "none": "noLead" } },
     "Icon": {
-      "doc": "The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.",
-      "values": ["doc", "topic", "check", "alert", "calendar", "clock", "person", "people", "place", "flight", "train", "car", "cart", "money", "chart", "code", "bug", "package", "mail", "phone", "photo", "video", "link", "flag"],
+      "doc": "The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.",
+      "values": ["doc", "topic", "check", "alert", "calendar", "clock", "person", "people", "place", "flight", "train", "car", "cart", "money", "chart", "code", "bug", "package", "mail", "phone", "photo", "video", "link", "flag", "open"],
       "unknown": "unknown"
     },
     "TextStyle": { "doc": "A text block's voice. One a consumer doesn't know is body.", "values": ["body", "note"], "unknown": "body" },
@@ -21,7 +21,8 @@
   "types": {
     "Lead": { "doc": "A row's lead. `kind` picks the payload: icon uses `icon`, face `agent`, logo `service`, thumb `file`, time and letter `text`.", "fields": { "kind": "LeadKind", "icon": "Icon?", "agent": "string?", "service": "string?", "file": "string?", "text": "string?" }, "mayOmit": ["icon", "agent", "service", "file", "text"] },
     "Target": { "doc": "What a row opens: `ref` names it (not for a url), `href` is an https address for a url.", "fields": { "to": "LinkTo", "ref": "string?", "href": "string?" }, "mayOmit": ["ref", "href"] },
-    "Row": { "fields": { "lead": "Lead?", "title": "string", "sub": "string?", "trail": "string?", "tone": "Tone?", "open": "Target?", "group": "string?" } },
+    "Row": { "fields": { "lead": "Lead?", "title": "string", "sub": "string?", "trail": "string?", "tone": "Tone?", "open": "Target?", "group": "string?", "at": "int?" } },
+    "Quote": { "doc": "A line quoted above a reply: what the person said, and when (ms).", "fields": { "text": "string", "at": "int" } },
     "Fact": { "fields": { "label": "string", "value": "string", "tone": "Tone?" } },
     "Metric": { "doc": "A figure; `spark` is an optional sparkline of whole numbers.", "fields": { "label": "string", "value": "string", "unit": "string?", "delta": "string?", "tone": "Tone?", "spark": "[int]?" } },
     "Point": { "fields": { "x": "string", "y": "int" } },
@@ -46,7 +47,7 @@
     "ProgressBlock": { "doc": "How far along: outcomes only.", "fields": { "label": "string", "done": "int", "total": "int", "unit": "string?" } },
     "WeatherBlock": { "doc": "A short forecast for one place, one to five days.", "fields": { "place": "string", "days": "[WeatherDay]" } },
     "ChecklistBlock": { "doc": "Things to do or bring, each with a tick.", "fields": { "title": "string?", "items": "[ChecklistItem]" } },
-    "MessageBlock": { "doc": "A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read.", "fields": { "from": "string", "role": "string?", "service": "string?", "at": "int", "yours": "bool?", "text": "string", "open": "Target?" } },
+    "MessageBlock": { "doc": "A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read.", "fields": { "from": "string", "role": "string?", "service": "string?", "at": "int", "yours": "Quote?", "text": "string", "open": "Target?" } },
     "LinkBlock": { "doc": "A link to something Kith holds, or an https address. `ref` names a target that is not a url.", "fields": { "to": "LinkTo", "ref": "string?", "href": "string?", "label": "string?", "thumb": "string?" } }
   },
   "unions": {
@@ -81,6 +82,7 @@
     "Row.sub": { "maxChars": 120 },
     "Row.trail": { "maxChars": 24 },
     "Row.group": { "maxChars": 24 },
+    "Row.at": { "min": 0, "max": 9007199254740991 },
     "Lead[kind=time].text": { "maxChars": 10 },
     "Lead[kind=letter].text": { "minChars": 1, "maxChars": 1 },
     "FactsBlock.items": { "min": 1, "max": 8 },
@@ -140,6 +142,9 @@
     "MessageBlock.role": { "maxChars": 40 },
     "MessageBlock.service": { "maxChars": 40 },
     "MessageBlock.text": { "minChars": 1, "maxChars": 280 },
+    "MessageBlock.at": { "min": 0, "max": 9007199254740991 },
+    "Quote.text": { "minChars": 1, "maxChars": 140 },
+    "Quote.at": { "min": 0, "max": 9007199254740991 },
     "FileRef": { "minChars": 8, "maxChars": 64 },
     "Fallback": { "maxChars": 1000 }
   },
@@ -147,7 +152,7 @@
     "glance": { "maxBlocks": 4, "types": ["metric", "progress"], "narrow": { "MetricBlock.items": { "max": 2 } } },
     "page": { "maxBlocks": 4, "perPage": 20, "types": ["text", "rows", "facts", "metric", "chart", "image", "progress", "link"], "shown": { "rows": 6 } },
     "ask": { "maxBlocks": 1, "types": ["choice", "form"] },
-    "feed": { "maxBlocks": 8, "types": ["text", "rows", "facts", "metric", "link", "image", "weather", "checklist", "message"], "shown": { "rows": 3 } }
+    "feed": { "maxBlocks": 8, "types": ["text", "rows", "metric", "link", "image", "weather", "checklist", "message"], "shown": { "rows": 3, "checklist": 4 } }
   },
   "words": {
     "hostCard": ["allow", "allowed", "always allow", "don't allow", "deny", "denied", "approve", "approved", "approval", "grant", "permit", "permission", "authorize", "authorise", "revoke", "unlock", "sign in", "log in", "password", "passcode", "key", "api key", "secret", "token", "access", "auto mode", "trust", "bypass"],

@@ -57,9 +57,13 @@
       "type": "rows",
       "items": [
         {
+          "lead": {
+            "kind": "time",
+            "text": "7:10"
+          },
           "title": "Fly to Hobart",
-          "trail": "7:10",
-          "group": "Wed 9"
+          "group": "Wed 9",
+          "at": 1765264200000
         },
         {
           "title": "Pick up the car",
@@ -67,16 +71,25 @@
           "group": "Wed 9"
         },
         {
+          "lead": {
+            "kind": "time",
+            "text": "15:00"
+          },
           "title": "Hotel check-in",
-          "group": "Thu 10"
+          "group": "Thu 10",
+          "at": 1765350000000
         },
         {
+          "lead": {
+            "kind": "icon",
+            "icon": "open"
+          },
           "title": "Dinner booking",
           "sub": "Still to decide",
           "group": "Thu 10"
         }
       ],
-      "fallback": "1. Fly to Hobart · 7:10\n2. Pick up the car\n3. Hotel check-in\n4. Dinner booking"
+      "fallback": "Wed 9:\n1. Fly to Hobart\n2. Pick up the car\nThu 10:\n3. Hotel check-in\n4. Dinner booking"
     },
     {
       "id": "b3",
@@ -93,5 +106,5 @@
       "fallback": "Sam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
     }
   ],
-  "twin": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain\n\nBring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence\n\n1. Fly to Hobart · 7:10\n2. Pick up the car\n3. Hotel check-in\n4. Dinner booking\n\nSam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
+  "twin": "Weather in Hobart:\nWed 9: sunny, 24/15\nThu 10: part sun, 21/12, 20% rain\nFri 11: rain, 17/10, 80% rain\n\nBring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence\n\nWed 9:\n1. Fly to Hobart\n2. Pick up the car\nThu 10:\n3. Hotel check-in\n4. Dinner booking\n\nSam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
 }

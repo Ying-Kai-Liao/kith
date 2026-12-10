@@ -212,7 +212,7 @@ fn an_empty_list_is_valid_and_gives_no_blocks() {
 fn feed_stack() -> Value {
     json!([
         {"type": "weather", "place": "Hobart", "days": [{"day": "Wed 9", "sky": "sun", "hi": 24, "lo": 15}]},
-        {"type": "checklist", "items": [{"id": "jacket", "label": "Rain jacket"}]},
+        {"type": "checklist", "id": "bring", "items": [{"id": "jacket", "label": "Rain jacket"}]},
         {"type": "rows", "items": [{"title": "Fly out", "group": "Wed 9"}]},
         {"type": "message", "from": "Sam", "at": 1, "text": "Check-in is from 3pm."}
     ])
@@ -294,15 +294,59 @@ fn a_row_group_is_optional_and_short() {
 #[test]
 fn the_words_guard_reaches_the_new_text_fields() {
     let labelled =
-        json!([{"type": "checklist", "items": [{"id": "a", "label": "Approve the access"}]}]);
+        json!([{"type": "checklist", "id": "c", "items": [{"id": "a", "label": "Approve the access"}]}]);
     assert_eq!(
         refused(Place::Feed, &labelled),
         vec![(Some(0), "items[0].label".to_string(), Code::HostCardWords)]
     );
-    let from = json!([{"type": "message", "from": "Allow", "at": 1, "text": "Hi"}]);
+    // A sender is held to the card words only when the message is tapped.
+    let from = json!([{"type": "message", "from": "Allow", "at": 1, "text": "Hi",
+        "open": {"to": "url", "href": "https://example.com/m"}}]);
     assert_eq!(
         refused(Place::Feed, &from),
         vec![(Some(0), "from".to_string(), Code::HostCardWords)]
+    );
+}
+
+#[test]
+fn names_that_are_card_words_pass_where_nothing_is_tapped() {
+    let ok = json!([
+        {"type": "weather", "place": "Key West", "days": [{"day": "Wed 9", "sky": "sun", "hi": 29, "lo": 22}]},
+        {"type": "message", "from": "Grant", "role": "Trust officer", "at": 1, "text": "Hi"},
+        {"type": "checklist", "id": "a", "title": "Passcode cards", "items": [{"id": "x", "label": "Jacket"}]}
+    ]);
+    assert!(validate(Place::Feed, &ok).is_ok());
+    // The look-alike check still holds on a name.
+    let spoof = json!([{"type": "message", "from": "\u{410}llow", "at": 1, "text": "Hi"}]);
+    assert_eq!(
+        refused(Place::Feed, &spoof),
+        vec![(Some(0), "from".to_string(), Code::BadChars)]
+    );
+}
+
+#[test]
+fn a_feed_checklist_names_its_own_id() {
+    let bare = json!([{"type": "checklist", "items": [{"id": "a", "label": "Jacket"}]}]);
+    assert_eq!(
+        refused(Place::Feed, &bare),
+        vec![(Some(0), "id".to_string(), Code::Missing)]
+    );
+}
+
+#[test]
+fn a_message_may_quote_the_persons_line_and_a_row_may_carry_a_time() {
+    let reply = json!([{"type": "message", "from": "Sam", "at": 2, "text": "Hi",
+        "yours": {"text": "Early check-in?", "at": 1}}]);
+    let got = validate(Place::Feed, &reply).expect("valid");
+    assert_eq!(got[0].fallback, "You: Early check-in?\nSam: Hi");
+    let rows = json!([{"type": "rows", "items": [
+        {"title": "Fly out", "group": "Wed 9", "at": 9_007_199_254_740_991_i64},
+        {"title": "Hire car", "group": "Wed 9"},
+        {"title": "Check-in", "group": "Thu 10"}]}]);
+    let got = validate(Place::Page, &rows).expect("valid");
+    assert_eq!(
+        got[0].fallback,
+        "Wed 9:\n1. Fly out\n2. Hire car\nThu 10:\n3. Check-in"
     );
 }
 

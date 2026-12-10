@@ -5,7 +5,7 @@ import Foundation
 
 /// The blocks contract these types were made from.
 public enum Blocks {
-    public static let sha256 = "5dcaf63bf53b4ba33ac3164b43b32d96596ce97e1f28c5f66735be4ddec05a27"
+    public static let sha256 = "f15f939a44014c1c9e6bc88a9b4ededfd954b375e52f6e42c191c8dca97c7b7b"
 }
 
 extension Blocks {
@@ -58,7 +58,7 @@ extension Blocks {
         }
     }
 
-    /// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
+    /// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
     public enum Icon: String, Codable, Hashable, Sendable {
         case doc
         case topic
@@ -84,6 +84,7 @@ extension Blocks {
         case video
         case link
         case flag
+        case `open`
         /// A value this version doesn't know.
         case unknown
 
@@ -262,8 +263,9 @@ extension Blocks {
         public var tone: Tone?
         public var `open`: Target?
         public var group: String?
+        public var at: Int64?
 
-        public init(lead: Lead? = nil, title: String, sub: String? = nil, trail: String? = nil, tone: Tone? = nil, `open`: Target? = nil, group: String? = nil) {
+        public init(lead: Lead? = nil, title: String, sub: String? = nil, trail: String? = nil, tone: Tone? = nil, `open`: Target? = nil, group: String? = nil, at: Int64? = nil) {
             self.lead = lead
             self.title = title
             self.sub = sub
@@ -271,6 +273,18 @@ extension Blocks {
             self.tone = tone
             self.`open` = `open`
             self.group = group
+            self.at = at
+        }
+    }
+
+    /// A line quoted above a reply: what the person said, and when (ms).
+    public struct Quote: Codable, Hashable, Sendable {
+        public var text: String
+        public var at: Int64
+
+        public init(text: String, at: Int64) {
+            self.text = text
+            self.at = at
         }
     }
 
@@ -545,17 +559,17 @@ extension Blocks {
         }
     }
 
-    /// A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read.
+    /// A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read.
     public struct MessageBlock: Codable, Hashable, Sendable {
         public var from: String
         public var role: String?
         public var service: String?
         public var at: Int64
-        public var yours: Bool?
+        public var yours: Quote?
         public var text: String
         public var `open`: Target?
 
-        public init(from: String, role: String? = nil, service: String? = nil, at: Int64, yours: Bool? = nil, text: String, `open`: Target? = nil) {
+        public init(from: String, role: String? = nil, service: String? = nil, at: Int64, yours: Quote? = nil, text: String, `open`: Target? = nil) {
             self.from = from
             self.role = role
             self.service = service
@@ -765,6 +779,8 @@ extension Blocks {
         public static let rowSubMaxChars = 120
         public static let rowTrailMaxChars = 24
         public static let rowGroupMaxChars = 24
+        public static let rowAtMin = 0
+        public static let rowAtMax = 9007199254740991
         public static let leadTimeTextMaxChars = 10
         public static let leadLetterTextMinChars = 1
         public static let leadLetterTextMaxChars = 1
@@ -854,6 +870,12 @@ extension Blocks {
         public static let messageBlockServiceMaxChars = 40
         public static let messageBlockTextMinChars = 1
         public static let messageBlockTextMaxChars = 280
+        public static let messageBlockAtMin = 0
+        public static let messageBlockAtMax = 9007199254740991
+        public static let quoteTextMinChars = 1
+        public static let quoteTextMaxChars = 140
+        public static let quoteAtMin = 0
+        public static let quoteAtMax = 9007199254740991
         public static let fileRefMinChars = 8
         public static let fileRefMaxChars = 64
         public static let fallbackMaxChars = 1000
@@ -872,7 +894,7 @@ extension Blocks {
         .glance: PlaceRule(maxBlocks: 4, perPage: nil, types: ["metric", "progress"], shown: [:], narrow: ["MetricBlock.items": ["max": 2]]),
         .page: PlaceRule(maxBlocks: 4, perPage: 20, types: ["text", "rows", "facts", "metric", "chart", "image", "progress", "link"], shown: ["rows": 6], narrow: [:]),
         .ask: PlaceRule(maxBlocks: 1, perPage: nil, types: ["choice", "form"], shown: [:], narrow: [:]),
-        .feed: PlaceRule(maxBlocks: 8, perPage: nil, types: ["text", "rows", "facts", "metric", "link", "image", "weather", "checklist", "message"], shown: ["rows": 3], narrow: [:]),
+        .feed: PlaceRule(maxBlocks: 8, perPage: nil, types: ["text", "rows", "metric", "link", "image", "weather", "checklist", "message"], shown: ["rows": 3, "checklist": 4], narrow: [:]),
     ]
 
     /// Decodes `data` as the contract type `name`; false when the contract has no such type. For the fixtures' tests.
@@ -882,6 +904,7 @@ extension Blocks {
         case "Lead": _ = try d.decode(Lead.self, from: data)
         case "Target": _ = try d.decode(Target.self, from: data)
         case "Row": _ = try d.decode(Row.self, from: data)
+        case "Quote": _ = try d.decode(Quote.self, from: data)
         case "Fact": _ = try d.decode(Fact.self, from: data)
         case "Metric": _ = try d.decode(Metric.self, from: data)
         case "Point": _ = try d.decode(Point.self, from: data)

@@ -170,6 +170,7 @@ enum BlockIcon {
         case .video: "play.rectangle"
         case .link: "link"
         case .flag: "flag"
+        case .open: "circle.dashed"
         case .unknown: nil
         }
     }

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "5dcaf63bf53b4ba33ac3164b43b32d96596ce97e1f28c5f66735be4ddec05a27";
+pub const CONTRACT_SHA256: &str = "f15f939a44014c1c9e6bc88a9b4ededfd954b375e52f6e42c191c8dca97c7b7b";
 
 /// What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -115,7 +115,7 @@ impl LeadKind {
     }
 }
 
-/// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
+/// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Icon {
     #[serde(rename = "doc")]
@@ -166,6 +166,8 @@ pub enum Icon {
     Link,
     #[serde(rename = "flag")]
     Flag,
+    #[serde(rename = "open")]
+    Open,
     /// A value this version doesn't know.
     #[default]
     #[serde(rename = "unknown", other)]
@@ -199,6 +201,7 @@ impl Icon {
             Self::Video => "video",
             Self::Link => "link",
             Self::Flag => "flag",
+            Self::Open => "open",
             Self::Unknown => "unknown",
         }
     }
@@ -416,6 +419,16 @@ pub struct Row {
     pub open: Option<Target>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+}
+
+/// A line quoted above a reply: what the person said, and when (ms).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub text: String,
+    pub at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -632,7 +645,7 @@ pub struct ChecklistBlock {
     pub items: Vec<ChecklistItem>,
 }
 
-/// A message someone sent, quoted: `at` is ms; `yours` marks one of the person's own earlier messages; `open` is where the whole message is read.
+/// A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageBlock {
@@ -643,7 +656,7 @@ pub struct MessageBlock {
     pub service: Option<String>,
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub yours: Option<bool>,
+    pub yours: Option<Quote>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<Target>,
@@ -869,6 +882,10 @@ pub const ROW_SUB_MAX_CHARS: usize = 120;
 pub const ROW_TRAIL_MAX_CHARS: usize = 24;
 /// `Row.group` maxChars.
 pub const ROW_GROUP_MAX_CHARS: usize = 24;
+/// `Row.at` min.
+pub const ROW_AT_MIN: usize = 0;
+/// `Row.at` max.
+pub const ROW_AT_MAX: usize = 9_007_199_254_740_991;
 /// `Lead[kind=time].text` maxChars.
 pub const LEAD_TIME_TEXT_MAX_CHARS: usize = 10;
 /// `Lead[kind=letter].text` minChars.
@@ -1047,6 +1064,18 @@ pub const MESSAGE_BLOCK_SERVICE_MAX_CHARS: usize = 40;
 pub const MESSAGE_BLOCK_TEXT_MIN_CHARS: usize = 1;
 /// `MessageBlock.text` maxChars.
 pub const MESSAGE_BLOCK_TEXT_MAX_CHARS: usize = 280;
+/// `MessageBlock.at` min.
+pub const MESSAGE_BLOCK_AT_MIN: usize = 0;
+/// `MessageBlock.at` max.
+pub const MESSAGE_BLOCK_AT_MAX: usize = 9_007_199_254_740_991;
+/// `Quote.text` minChars.
+pub const QUOTE_TEXT_MIN_CHARS: usize = 1;
+/// `Quote.text` maxChars.
+pub const QUOTE_TEXT_MAX_CHARS: usize = 140;
+/// `Quote.at` min.
+pub const QUOTE_AT_MIN: usize = 0;
+/// `Quote.at` max.
+pub const QUOTE_AT_MAX: usize = 9_007_199_254_740_991;
 /// `FileRef` minChars.
 pub const FILE_REF_MIN_CHARS: usize = 8;
 /// `FileRef` maxChars.
@@ -1094,8 +1123,8 @@ pub const fn place_rules(place: Place) -> Option<PlaceRules> {
         Place::Feed => Some(PlaceRules {
             max_blocks: 8,
             per_page: None,
-            types: &["text", "rows", "facts", "metric", "link", "image", "weather", "checklist", "message"],
-            shown: &[("rows", 3)],
+            types: &["text", "rows", "metric", "link", "image", "weather", "checklist", "message"],
+            shown: &[("rows", 3), ("checklist", 4)],
             narrow: &[],
         }),
         Place::Unknown => None,
@@ -1115,6 +1144,7 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Lead" => serde_json::from_value::<Lead>(value).map(drop),
         "Target" => serde_json::from_value::<Target>(value).map(drop),
         "Row" => serde_json::from_value::<Row>(value).map(drop),
+        "Quote" => serde_json::from_value::<Quote>(value).map(drop),
         "Fact" => serde_json::from_value::<Fact>(value).map(drop),
         "Metric" => serde_json::from_value::<Metric>(value).map(drop),
         "Point" => serde_json::from_value::<Point>(value).map(drop),
