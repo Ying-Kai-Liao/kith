@@ -59,14 +59,18 @@ fn message_json(m: &PcMessage, other_user: &str) -> Value {
 /// lines go to `share`, and anything else is dropped.
 fn joined(field: &Value, sender: &str) -> Value {
     let whole = field["event"] == "agentJoined"
-        && kith_wire::rpc::SCHEMA.check("PersonChatSystem", field, kith_wire::check::Mode::Producer).is_empty();
+        && kith_wire::rpc::SCHEMA.check("PersonChatSystem", field, kith_wire::check::Mode::Consumer).is_empty();
     if whole { claimed(field, sender) } else { Value::Null }
 }
 
 /// The `system` of a message when it is a share event the contract knows (`ShareSystemEvent`), the sender's own.
 fn share_event(field: &Value, sender: &str) -> Value {
-    let known = field["event"] != "agentJoined"
-        && kith_wire::rpc::SCHEMA.check("ShareSystemEvent", field, kith_wire::check::Mode::Producer).is_empty();
+    // Consumer mode: an event leaves out the fields it doesn't use, and it does not reject an event name it doesn't know,
+    // so the names are listed here.
+    let known = ["agentShared", "shareOpened", "shareChanged", "shareStopped", "shareReopen", "contactAdded"]
+        .iter()
+        .any(|e| field["event"] == *e)
+        && kith_wire::rpc::SCHEMA.check("ShareSystemEvent", field, kith_wire::check::Mode::Consumer).is_empty();
     if known { claimed(field, sender) } else { Value::Null }
 }
 
