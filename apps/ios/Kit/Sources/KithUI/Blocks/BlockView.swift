@@ -63,7 +63,8 @@ public struct BlockView: View {
         case let .form(form): FormBlockView(block: block, form: form, context: context)
         case let .progress(progress): ProgressBlockView(progress: progress)
         case let .link(link): LinkBlockView(link: link, context: context)
-        case .unknown: FallbackText(text: block.fallback)
+        // The Feed's own types are drawn properly in the Feed card; anywhere else their twin says what they hold.
+        case .weather, .checklist, .message, .unknown: FallbackText(text: block.fallback)
         }
     }
 }
@@ -169,6 +170,7 @@ enum BlockIcon {
         case .video: "play.rectangle"
         case .link: "link"
         case .flag: "flag"
+        case .open: "circle.dashed"
         case .unknown: nil
         }
     }
