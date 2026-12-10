@@ -4,7 +4,7 @@
 
 import * as Blocks from './blocks-contract.gen.ts'
 
-export const CONTRACT_SHA256 = 'd110204617c121ffa0df3a7a1fec9a0794f7fdb0e947cf43fdbefa01a386f238'
+export const CONTRACT_SHA256 = '39cbfcf26e3b219dfdb2a16652d2c7c37f9e5524f03f16a073495ce396ac7496'
 
 // ---- enums: a value a side doesn't know is decoded (decodeX) to what the contract says it means, never cast ----
 
@@ -1133,7 +1133,7 @@ export interface FeedRoute {
   others: string[]
 }
 
-/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. */
+/** One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped. */
 export interface PersonChatMessage {
   msgId: string
   contactId: string
@@ -1147,6 +1147,7 @@ export interface PersonChatMessage {
   receivedAt: number
   author?: PersonChatAuthor | null
   system?: PersonChatSystem | null
+  share?: ShareSystemEvent | null
 }
 
 /** Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender. */
@@ -2660,7 +2661,7 @@ export const SCHEMA: { enums: Record<string, EnumSchema>; types: Record<string, 
     WorkCounts: { fields: { agentRunsWithoutYou: 'int', smallChats: 'int' } },
     WorkAnswer: { fields: { sections: '[WorkSection]', counts: 'WorkCounts', rev: 'int' } },
     FeedRoute: { fields: { agent: 'string', why: 'string', others: '[string]' } },
-    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?' }, mayOmit: ['author', 'system'] },
+    PersonChatMessage: { fields: { msgId: 'string', contactId: 'string', epoch: 'int', senderUserId: 'string', mine: 'bool', senderDevice: 'string?', text: 'string?', state: 'string', sentAt: 'int', receivedAt: 'int', author: 'PersonChatAuthor?', system: 'PersonChatSystem?', share: 'ShareSystemEvent?' }, mayOmit: ['author', 'system', 'share'] },
     PersonChatAuthor: { fields: { agent: 'string', name: 'string', ofUser: 'string' } },
     PersonChatSystem: { fields: { event: 'string', agent: 'string', name: 'string', by: 'string', level: 'string', ofUser: 'string' } },
     ShareEventAgent: { fields: { agent: 'string', name: 'string', level: 'ShareLevel', line: 'string?' } },

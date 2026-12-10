@@ -580,6 +580,32 @@ fn a_stale_record_from_a_verb_that_died_is_cleared_when_the_lock_is_free() {
 }
 
 #[test]
+fn a_step_running_past_twice_its_time_limit_is_overdue_in_the_status() {
+    let lab = Lab::new("overdue");
+    let at = status::now();
+    let mut r = status::Running {
+        agent: "echo".into(),
+        service: "svca".into(),
+        pgid: 999_999,
+        stamp: "e1".into(),
+        started: at - 500.0,
+        deadline: at - 200.0,
+        version: "v1".into(),
+    };
+    status::write_running(&lab.state(), &r).unwrap();
+    let seen = status::report(&lab.state(), None, &|_| true);
+    assert_eq!(
+        seen["running"][0]["overdue"], false,
+        "past its deadline, not yet twice its limit"
+    );
+    r.started = at - 700.0;
+    r.deadline = at - 400.0;
+    status::write_running(&lab.state(), &r).unwrap();
+    let seen = status::report(&lab.state(), None, &|_| true);
+    assert_eq!(seen["running"][0]["overdue"], true);
+}
+
+#[test]
 fn what_is_missing_is_a_row_not_a_start() {
     let lab = Lab::new("missing");
     // no pin and no good version
