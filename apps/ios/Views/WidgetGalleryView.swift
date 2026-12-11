@@ -80,11 +80,11 @@ struct WidgetGalleryView: View {
                     SettingRow("Added", subtitle: checkDetail, icon: installed?.isEmpty == false ? "checkmark" : "square.grid.2x2") {
                         if widgetCheckFailed { PagePill(title: "Check again") { checkWidgets() } }
                     }
-                    PageRow(title: "Add to the Home Screen", trailing: .chevron,
+                    PageRow(title: "Add to the Home Screen", subtitle: "", trailing: .chevron,
                             open: { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { showDemo.toggle() } }) {
                         TileIcon(systemName: "sparkles")
                     }
-                    PageRow(title: "Add to the Lock Screen", trailing: .chevron,
+                    PageRow(title: "Add to the Lock Screen", subtitle: "", trailing: .chevron,
                             open: { page = .lockScreen }) { TileIcon(systemName: "lock.rectangle") }
                     SettingToggleRow("Notifications", icon: "bell",
                                      isOn: Binding(get: { notificationsAllowed == true }, set: { _ in turnOnNotifications() }))
@@ -112,7 +112,7 @@ struct WidgetGalleryView: View {
         }
         return shown
         // The `widgets-scrolled` shot starts at the foot of the page: Live Activities and the footer.
-        .defaultScrollAnchor(scrolledShot ? .bottom : .top)
+        .defaultScrollAnchor(scrolledShot ? UnitPoint.bottom : UnitPoint.top)
         .navigationDestination(item: $page) { page in
             switch page {
             case .lockScreen: LockWidgetGalleryView()
