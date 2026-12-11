@@ -200,7 +200,7 @@ mod tests {
     fn version_lists_the_modules() {
         assert_eq!(
             super::version_json(),
-            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","permit-team","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","steps","steps-broker-v1","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
+            r#"{"abi":1,"modules":["account","account-state","accounts","accounts-json","accounts-main-id","accounts-run-chain","acp","ask-ledger","codex-box-v2","cost","cost-ledger","delegation","engine-run","engine-run-tui","engines","kinds","launch","launch-exec","launch-exec-term","lifecycle","pages","paths","permit","permit-feed","permit-feed-topics","permit-team","pkg","project","project-guest","readfence","rename","room-ledger","sched-turn","secrets-exec","self-edit","self-sync","settings","steps","steps-broker-v1","threads","threads-run","threads-writer","turn-claim","turn-conversation","wake"]}"#
         );
     }
 }
