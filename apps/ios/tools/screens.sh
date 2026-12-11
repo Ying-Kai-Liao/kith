@@ -100,6 +100,7 @@ modes=(
   "demo-feed-message-gone|-kithDemoScreens feed-message-gone"
   "demo-feed-open-room|-kithDemoScreens feed-open-room"
   "demo-feed-link|-kithDemoScreens feed-link"
+  "demo-feed-blocks|-kithDemoScreens feed-blocks"
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"
   "demo-asks-invite|-kithDemoScreens asks-invite"
@@ -240,6 +241,7 @@ modes=(
   "demo-computer-busy|-kithDemoScreens computer-busy"
   "demo-computer-offline|-kithDemoScreens computer-offline"
   "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-feed-page-reader|-kithDemoScreens feed-page-reader"
   "demo-add-mac|-kithDemoScreens add-mac"
   "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
   "demo-add-mac-error|-kithDemoScreens add-mac-error"
@@ -249,6 +251,8 @@ modes=(
   "demo-bots-detail|-kithDemoScreens bots-detail"
   "demo-agent-accounts|-kithDemoScreens agent-accounts"
   "demo-agent-backups|-kithDemoScreens agent-backups"
+  "demo-work-project|-kithDemoScreens work-project"
+  "demo-work-project-search|-kithDemoScreens work-project-search"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.

@@ -21,14 +21,13 @@ struct PrivacyPage: View {
                     PageRow(title: "Your account", subtitle: "A sign-in only, in Kith's cloud", shorter: ["A sign-in only"]) { TileIcon(systemName: "lock") }
                 }
             }
+            PageSection("Links") {
+                SettingToggleRow("Show link pictures", subtitle: "Previews for links in chats", icon: "photo", isOn: $showLinkPictures)
+            }
             PageSection("Usage") {
-                SettingToggleRow("Share usage analytics", icon: "chart.bar",
+                SettingToggleRow("Share usage analytics", subtitle: "Crashes and taps, no chats", icon: "chart.bar",
                                  isOn: Binding(get: { analyticsEnabled }, set: { Analytics.shared.setEnabled($0) }))
                 analyticsFooter
-            }
-            PageSection("Links") {
-                SettingToggleRow("Show link pictures", icon: "photo", isOn: $showLinkPictures)
-                PageFooter("Kith loads a picture from each news link. The site sees your IP address, just as when you open the link.")
             }
         }
         .kithSheet(isPresented: $aboutAnalytics) { AnalyticsSheet() }
@@ -36,7 +35,7 @@ struct PrivacyPage: View {
 
     /// The footer ends with a tappable "What's sent" that opens the same sheet Settings uses.
     private var analyticsFooter: some View {
-        var text = AttributedString("Which features you use, never your messages, code or files. Helps spot bugs sooner and make Kith better. ")
+        var text = AttributedString("")
         var link = AttributedString("What's sent")
         link.link = URL(string: "kith://whats-sent")
         link.underlineStyle = .single

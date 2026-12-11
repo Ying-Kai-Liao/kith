@@ -11,6 +11,7 @@ pub mod like;
 pub mod member;
 pub mod route;
 pub mod shot;
+pub mod topics;
 
 pub use agent::agent_post;
 
@@ -77,6 +78,10 @@ pub struct PostWrite {
     pub fact_at: i64,
     /// The fact's own id (run id, `repo#n`, file sha): the tie-break and what makes a repeat a no-op.
     pub fact_id: String,
+    /// A tool write's topic revision the agent read (`feedTopics`' `contentRev`): older than the row's, the write is refused.
+    pub basis: Option<i64>,
+    /// When the topic ends by itself (ms): a tool write's, replacing the row's.
+    pub until: Option<i64>,
 }
 
 /// The event a changed post goes out as: live to every stream, of which only the owner's gets it (`api::roles`).

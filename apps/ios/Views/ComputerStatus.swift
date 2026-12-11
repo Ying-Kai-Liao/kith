@@ -364,24 +364,11 @@ private struct PlansSection: View {
     @State private var failed = false
 
     var body: some View {
-        let rows = (accounts ?? []).flatMap { account in
-            account.windows.sorted { $0.name == "seven_day" && $1.name != "seven_day" }.compactMap { window in window.percent.map { (account, window, $0) } }
-        }
+        // Accounts only: the provider fallback of Usage's Plans would add "No limit" rows this page never showed.
+        let meters = PlanMeters(Usage(), accounts: accounts)
         Group {
-            if !rows.isEmpty {
-                PageSection("Plans") {
-                    PageGrid {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                            let (account, window, percent) = row
-                            PageMeterRow(title: "\(PlanMeters.providerName(account.harness))\(account.account.isEmpty ? "" : " · \(account.account)") · \(PlanMeters.shortWindowLabel(window.name))",
-                                         value: "\(Int(percent.rounded()))%",
-                                         fraction: percent / 100,
-                                         detail: window.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" }) {
-                                TileIcon(systemName: "gauge")
-                            }
-                        }
-                    }
-                }
+            if !meters.accounts.isEmpty {
+                PageSection("Plans") { PlanMeterRows(meters: meters) }
             } else if accounts == nil && !failed {
                 PageSection("Plans") { PageSkeleton(rows: 2) }
             }
