@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "d110204617c121ffa0df3a7a1fec9a0794f7fdb0e947cf43fdbefa01a386f238"
+    public static let sha256 = "7c8acac4cb33d0aa30da0c5b319a4517d9b592342a9005abf531c83db25a3e64"
 }
 
 extension HostContract {
@@ -1944,7 +1944,7 @@ extension HostContract {
         }
     }
 
-    /// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).
+    /// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta}, {type:link,url} and {type:blocks,blocks,twin} (a stack of blocks, held to the Feed place of the blocks contract; twin is its plain text); file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).
     public struct Post: Codable, Hashable, Sendable {
         public var id: String
         public var rev: Int64
@@ -2229,7 +2229,7 @@ extension HostContract {
         }
     }
 
-    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.
     public struct PersonChatMessage: Codable, Hashable, Sendable {
         public var msgId: String
         public var contactId: String
@@ -2243,8 +2243,9 @@ extension HostContract {
         public var receivedAt: Int64
         public var author: PersonChatAuthor?
         public var system: PersonChatSystem?
+        public var share: ShareSystemEvent?
 
-        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil) {
+        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil, share: ShareSystemEvent? = nil) {
             self.msgId = msgId
             self.contactId = contactId
             self.epoch = epoch
@@ -2257,6 +2258,7 @@ extension HostContract {
             self.receivedAt = receivedAt
             self.author = author
             self.system = system
+            self.share = share
         }
     }
 
