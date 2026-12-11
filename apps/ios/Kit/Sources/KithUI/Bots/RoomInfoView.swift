@@ -186,7 +186,7 @@ private struct RoomMemberPage: View {
                 if failed { PageErrorLine("Couldn't remove \(guest.name).", retry: { run(guest) }) }
                 if model.isOwner {
                     PageEndButton("Remove \(guest.name)", role: .destructive,
-                                  confirm: (title: "Remove \(guest.name)?", message: "\(guest.name) stops seeing what is said in \(roomName) now.", action: "Remove")) {
+                                  confirm: (title: "Remove \(guest.name) from \(roomName)?", message: "\(guest.name) stops seeing what is said there.", action: "Remove")) {
                         run(guest)
                     }
                     .disabled(removing)
