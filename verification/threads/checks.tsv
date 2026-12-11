@@ -1,3 +1,10 @@
+# Known gaps (what the model leaves out; from the threads skill deleted in b5cba622a, re-read 2026-12-11): liveness (lost end reports, ending
+#   claims, refused hand-overs); a stub crash between take and redeem; a core restart; a gate flip; time; unclaimed runs;
+#   bounds (one thread, two terminal runs, at most two sends, two session ids); import contents, memory, the main lane.
+#   The second row a channel run or wake attaches on its work key (claim.attach, after the session's claim the model has).
+#   A pulled turn whose conversation is not its session (a scheduled run on a fresh session): its core row is on the
+#   conversation, so against a terminal on that session only the stub's lock excludes (lk, not cl).
+#   Windows (W12-4): no stub lock, and the claim sweep's process liveness; a non-Claude engine's wake (kernel launch --exec).
 # variant	kind	property	expected
 # --- the code as it is today -------------------------------------------------
 code	INVARIANT	TypeOK	pass

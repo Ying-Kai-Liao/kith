@@ -182,7 +182,7 @@ pub fn run(env: &Env, kernel: &Path, args: &[String], stdin: &mut dyn Read) -> O
                 ..Out::default()
             }
         }
-        ["feed-post", rest @ ..] => feed::cli(rest, env),
+        ["feed-post", rest @ ..] => feed::cli(rest, env, kernel),
         ["team", rest @ ..] => team::cli(rest, env, stdin),
         #[cfg(unix)]
         ["apply", file] => apply::apply(env, kernel, file),

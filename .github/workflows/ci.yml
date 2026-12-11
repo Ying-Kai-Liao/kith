@@ -219,7 +219,9 @@ jobs:
               - 'serve/host/src/terminal/**'
               - 'serve/host/src/cards/resume.rs'
               - 'serve/host/src/cards/resume/wake_clock.rs'
+              - 'serve/host/src/cards/resume/channel_wake.rs'
               - 'serve/host/src/detached/run_door.rs'
+              - 'serve/host/src/detached/core_ask.rs'
               - 'serve/host/src/api/threads.rs'
               - 'serve/host/src/api/bots.rs'
               - 'serve/host/src/api/botguests.rs'
@@ -419,6 +421,9 @@ jobs:
               - 'core/runtime/src/import/transcripts.rs'
               - 'core/runtime/src/cutover/modules/transcripts*.rs'
               - 'core/kernel/src/threads/registry.rs'
+              - 'core/kernel/src/threads/spool.rs'
+              - 'core/kernel/src/threads/core.rs'
+              - 'core/runtime/src/authority/agent_move_registry.rs'
             # The TLA+ model of the schedule fire protocol and the code it covers (the list in verification/schedule-fire/drift.sh).
             schedule_fire:
               - 'verification/schedule-fire/**'
