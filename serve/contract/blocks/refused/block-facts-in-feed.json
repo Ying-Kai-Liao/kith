@@ -1,0 +1,21 @@
+{
+  "place": "feed",
+  "input": [
+    {
+      "type": "facts",
+      "items": [
+        {
+          "label": "A",
+          "value": "B"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "index": 0,
+      "path": "type",
+      "code": "TypeNotHere"
+    }
+  ]
+}

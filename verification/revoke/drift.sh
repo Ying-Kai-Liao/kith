@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below.
-SYNC=b7a965f99ab55841bba314ea714f80fe5edfbfe7
+SYNC=dd3de6c5ca802255de403fdd7880130c93988079
 
 FILES=(
   kernel/bin/kith-auth                    # may(), bot_may, cmd_person (--revoke/--unrevoke, --local), who and resolve (revoked, held)
@@ -40,8 +40,8 @@ FILES=(
   core/runtime/src/authority/card.rs      # C-a/C-b: the always, helper and job writes of the router (AlwaysWrite, AlwaysRemove, Demote's approver rule)
   serve/host/src/remote/core_revokes.rs   # P1: the host's reconcile of a revoke made in the core alone (Reconcile.tla); held/held_under (R-rename)
   serve/host/src/terminal/core_holders.rs # P8: the owed revoke sweep and its retry (RetryKeepsRestored)
-  serve/host/src/cards/mod.rs             # P1: the 3 s authority poll that calls it
-  core/runtime/src/authority/secret_writes.rs  # S-b: the secret grant for agent@P (GrantWrite: need_person in the one locked step)
+  serve/host/src/cards/mod.rs             # P1: the 3 s authority poll that calls it; withdraw_person keeps task grants on a revoke (TaskYes/Remove)
+  core/runtime/src/authority/secret_writes.rs  # S-b: the secret grant for agent@P (GrantWrite: need_person and secrets::cut_off in the one locked step)
   serve/host/src/api/authority.rs         # the host's gate for KITH_CORE_AUTHORITY=1: fingerprint latch (CoreGate, GuardP)
   core/runtime/src/import/authority.rs    # M2-18c: record_suspends (a revoke the file has and the core missed gets the open_removals row), record_removals
   core/runtime/src/authority/mod.rs       # the readers: snapshot (revoked), may/resolve/cut_off over secrets
@@ -62,6 +62,10 @@ FILES=(
   kernel/lib/kith_people_access.py        # kith people suspend|undo on a switched Mac: the host's revokePerson (cloud first, R9), never a raw core call
   core/kernel/src/launch/terminal.rs      # R3b: the terminal run: `proc` before the engine (exec.rs), the terminal claim for this pid, then `threads run` in process (the pid the revoke sweep finds)
   core/kernel/src/launch/held.rs          # R3b: --held (the owner's own terminal only): release the resumed claim, then terminal.open
+  serve/host/src/remote/forget.rs         # Remove: forget_whole (cut_off, drop rows, person --rm last); a removal ends P's task grants
+  core/runtime/src/conversations/claims.rs  # ClaimEnding, WakeWithdraw: revoke_person ends or marks a person's claims and cancels queued turns
+  serve/host/src/cards/access.rs          # TaskUse: task_grants hands a task grant out only past the live checks
+  serve/host/src/store/cards.rs           # TaskYes/Remove: cards_withdraw_person_keeping_tasks keeps approved task grants on a revoke
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done

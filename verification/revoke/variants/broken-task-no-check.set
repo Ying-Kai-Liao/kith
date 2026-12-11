@@ -1,0 +1,5 @@
+\* the task grant is handed to P's launch with no live check (no held_suspended, no may-use)
+ItemsOn = TRUE
+Removal = TRUE
+TaskOn = TRUE
+TaskNoCheck = TRUE

@@ -1,3 +1,20 @@
+# Known gaps (what the model leaves out; re-read at dd3de6c5c, 2026-12-11):
+# - the sync lease: the model reads the cloud atomically; a Mac whose link died keeps serving up to LEASE (120 s)
+# - a launch's in-sync read and its claim are two steps; a revoke not yet pulled can land between them
+# - GrantWrite unswitched: kernel/bin/kith-auth do_grant checks only need_person (the core's secret_grant also refuses a
+#   cut-off P, modelled: NoGrantWhileCut); the GrantOn rows are switched
+# - Remove: forget_whole (remote/forget.rs) removes a person who may not be revoked here (the model removes only a revoked
+#   P); person_remove also drops room grants and own accounts (no variable for either)
+# - task grants: one, on m1, given before any revoke; the 24 h expiry and the guest token check are not modelled
+# - guest connector calls (market/access.rs check) read the revoked fact but take no sync hold: a Helper with no
+#   HelperGate, the shape broken-helper-no-sync fails (a bug, open, not fixed here)
+# - agent_rename (store/agent_rename.rs) withdraws secret cards without secret::claimed (a bug, open, not fixed here)
+# - person-chat agent runs (api/person_agents.rs) reach the contact gated by the host store's binding, not may()
+# - peer-link asks (remote/peer_asks, peers.rs) and kill_resend.rs: no action, not in FILES
+# - run_open (revoke_order.rs): an undo between its read and the claim sweep still sweeps once (one stop too many)
+# - import record_suspends, and the open row's refusals (addPerson/addBot/rename during a removal): no action
+# - the owed sweep (core_holders.rs) is dropped only if the person was suspended in the host store
+# - bounds: two Macs, one person, one bot, revoke and undo at most once, no time; nothing sweeps while serve is down
 # variant	kind	property	expected
 # --- the code as built: every rule holds -------------------------------------
 code	INVARIANT	TypeOK	pass
@@ -224,6 +241,21 @@ broken-grant-no-person	INVARIANT	NoGrantForGone	fail
 broken-forget-keeps-grant	INVARIANT	NoGrantForGone	fail
 # probe: a grant is written
 switched-grant	INVARIANT	NeverGrantWritten	fail
+# the core's secret_grant refuses P while P is revoked or suspended (secrets::cut_off, 2026-12 resync)
+switched-grant	INVARIANT	NoGrantWhileCut	pass
+broken-grant-no-cut	INVARIANT	NoGrantWhileCut	fail
+# --- task grants (resync 2026-12-11, cards/mod.rs withdraw_person, cards/access.rs task_grants): a revoke keeps P's standing "for this task" yes (it can be undone), each launch checks P live, a removal ends it ---
+task	INVARIANT	TypeOK	pass
+task	INVARIANT	TaskOnlyIfMay	pass
+task	INVARIANT	NoOrphan	pass
+task	INVARIANT	R4	pass
+switched-task	INVARIANT	TypeOK	pass
+switched-task	INVARIANT	TaskOnlyIfMay	pass
+switched-task	INVARIANT	NoOrphan	pass
+broken-task-no-check	INVARIANT	TaskOnlyIfMay	fail
+broken-task-remove-keeps	INVARIANT	NoOrphan	fail
+# probe: a revoke kept the grant and an undo brought it back
+task	INVARIANT	NeverTaskAfterUndo	fail
 # --- the router (M2-23 lift, 2026-11-12): kith-auth on the tombstone has no file; resolve/may/door/exec and the C/S-b writes answer from the core (RouterDoor). Run with the Switched rows, the door rows and NoLiveProc ---
 switched-router	INVARIANT	TypeOK	pass
 switched-router	INVARIANT	CoreInStep	pass
