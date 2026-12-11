@@ -96,5 +96,3 @@ public enum SharedAgentGlance {
         }
     }
 }
-    }
-}
