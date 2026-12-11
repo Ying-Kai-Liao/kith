@@ -9,12 +9,17 @@ struct HqSettingsRows: View {
     var showsPermission = true
     /// False on the agent page: the voice model is under Calls there, not in how it thinks.
     var showsCallModel = true
+    /// Page-kit rows (a tile, the value and up-down chevrons) and error lines, for pages on the v5 shell.
+    var page = false
     @Environment(BotStore.self) private var botStore
     /// The harness's models, for the Model row; empty until (or unless) the computer lists them.
     @State private var models: [AgentModels.Model] = []
 
     var body: some View {
-        ForEach(HqSetting.rows(store.info).filter { (showsPermission || $0.key != .permission) && (showsCallModel || $0.key != .callModel) }, id: \.key) { row in
+        ForEach(shownRows, id: \.key) { row in
+            if page {
+                pageRow(row)
+            } else {
             ValueRow(row.label, detail: row.hint) {
                 if row.editable {
                     ChoicePicker(selection: binding(row), options: choices(row), detail: { row.key == .permission ? HqSetting.permissionDetail($0) : nil })
@@ -23,8 +28,17 @@ struct HqSettingsRows: View {
                     Text(HqSetting.display(row.value)).foregroundStyle(Palette.secondary).lineLimit(1)
                 }
             }
+            }
         }
         .task(id: store.info?.harness) { await loadModels() }
+        if page {
+            pageErrors
+        } else {
+            legacyErrors
+        }
+    }
+
+    @ViewBuilder private var legacyErrors: some View {
         if store.info == nil, !store.isLoading {
             // Kith couldn't answer (or the host predates it): say so and offer a retry, never the host's own pickers.
             VStack(alignment: .leading, spacing: 6) {
@@ -41,6 +55,70 @@ struct HqSettingsRows: View {
         }
         if showsPermission, let error = store.permissionError {
             Text("Permission not changed: \(error)").font(.footnote).foregroundStyle(Palette.danger)
+        }
+    }
+
+    private var shownRows: [HqSetting] {
+        let rows = HqSetting.rows(store.info).filter { (showsPermission || $0.key != .permission) && (showsCallModel || $0.key != .callModel) }
+        // The page shows how it thinks in the Mac board's order: model, effort, engine.
+        guard page else { return rows }
+        let order: [HqSetting.Key] = [.permission, .callModel, .model, .effort, .harness]
+        return rows.sorted { (order.firstIndex(of: $0.key) ?? 0) < (order.firstIndex(of: $1.key) ?? 0) }
+    }
+
+    private func icon(_ key: HqSetting.Key) -> String {
+        switch key {
+        case .model: "sparkles"
+        case .effort: "bolt"
+        case .harness: "chevron.left.forwardslash.chevron.right"
+        case .callModel: "waveform"
+        case .permission: "checkmark.shield"
+        }
+    }
+
+    @ViewBuilder private func pageRow(_ row: HqSetting) -> some View {
+        if row.editable {
+            DropdownMenu {
+                choices(row).map { choice in
+                    MenuItem(choice.label, selected: choice.id == row.value) { binding(row).wrappedValue = choice.id }
+                }
+            } label: {
+                SettingRow(row.label, icon: icon(row.key)) {
+                    HStack(spacing: 6) {
+                        Text(pageValue(row)).font(.subheadline).foregroundStyle(Palette.secondary)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                    }
+                }
+            }
+            .disabled(isSaving(row.key))
+            .accessibilityLabel(row.label)
+        } else {
+            SettingRow(row.label, icon: icon(row.key)) {
+                Text(pageValue(row)).font(.subheadline).foregroundStyle(Palette.secondary)
+            }
+        }
+    }
+
+    /// The value as a word: "Opus", and the engine without its version (that is under About > Version).
+    private func pageValue(_ row: HqSetting) -> String {
+        var text = choices(row).first { $0.id == row.value }?.label ?? HqSetting.display(row.value)
+        if row.key == .harness, let range = text.range(of: #"\s+\d[\d.]*$"#, options: .regularExpression) { text.removeSubrange(range) }
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// A refused write says which setting, never the CLI's own words; the page's pull-to-refresh reads the truth again.
+    @ViewBuilder private var pageErrors: some View {
+        if store.info == nil, !store.isLoading {
+            PageErrorLine("Couldn't reach Kith for this agent's settings.") { Task { await store.load(refresh: true) } }
+        }
+        if showsCallModel, store.callModelError != nil {
+            PageErrorLine("Couldn't change the call model.")
+        }
+        if let error = store.settingError {
+            PageErrorLine("Couldn't change the \(error.setting).")
+        }
+        if showsPermission, store.permissionError != nil {
+            PageErrorLine("Couldn't change what it asks before.")
         }
     }
 

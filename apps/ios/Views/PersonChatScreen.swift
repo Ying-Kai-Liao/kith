@@ -172,8 +172,7 @@ struct ContactSheet: View {
                             PageRow(title: device.label, subtitle: device.added) { TileIcon(systemName: device.icon) }
                         }
                     }
-                    Text("Messages are encrypted to each of these. If you don't recognise one, ask \(name).")
-                        .font(.footnote).foregroundStyle(Palette.tertiary).padding(.leading, 4)
+                    PageFooter("Messages are encrypted to each of these. If you don't recognise one, ask \(name).")
                 }
                 .padding(.top, 28)
             }
