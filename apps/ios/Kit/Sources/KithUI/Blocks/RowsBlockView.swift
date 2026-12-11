@@ -25,7 +25,7 @@ struct RowsBlockView: View {
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 // In the Feed the card is narrow (the avatar column takes a quarter of it): the trail drops under the sub and
                 // a title may wrap, so a news row reads whole instead of cut to a few words.
-                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, context: context)
+                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, smallTrail: place == .feed, context: context)
             }
             if rows.items.count > limit {
                 Rectangle().fill(Palette.line).frame(height: 1)
@@ -50,6 +50,8 @@ private struct RowItem: View {
     let row: Blocks.Row
     let longestTime: String
     let stacked: Bool
+    /// The Feed's stacked trail is a source line: footnote size like the sub, not body size.
+    var smallTrail = false
     let context: BlockContext
 
     private var target: Blocks.Target? { row.open.flatMap { $0.to == .unknown ? nil : $0 } }
@@ -78,7 +80,7 @@ private struct RowItem: View {
                 if let sub = row.sub, !sub.isEmpty {
                     Text(sub).font(.footnote).foregroundStyle(Palette.muted).lineLimit(stacked ? nil : 2)
                 }
-                if stacked, let trail { trail }
+                if stacked, let trail { trail.font(smallTrail ? .footnote : nil) }
             }
             if !stacked {
                 Spacer(minLength: 8)
