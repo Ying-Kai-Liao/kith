@@ -1,0 +1,29 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "checklist",
+      "title": "Bring",
+      "items": [
+        {
+          "id": "rain-jacket",
+          "label": "Rain jacket",
+          "done": true
+        },
+        {
+          "id": "charger",
+          "label": "Phone charger",
+          "sub": "The long cable"
+        },
+        {
+          "id": "licence",
+          "label": "Licence",
+          "done": false
+        }
+      ],
+      "fallback": "Bring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence"
+    }
+  ],
+  "twin": "Bring\n[x] Rain jacket\n[ ] Phone charger (The long cable)\n[ ] Licence"
+}

@@ -690,26 +690,34 @@ def connectors():
 
 
 def steps():
-    """Service steps a role runs outside its box (`kith kernel steps`): lists the ones whose last result was not ok."""
+    """Service steps a role runs outside its box (`kith kernel steps`): lists the ones whose last result was not ok, and a
+    step still holding its agent's lock past twice its deadline."""
     binary = kith_bin()
     if not binary:
         return
     try:
         r = run(binary, 'kernel', 'steps', 'status', timeout=10)
-        rows = json.loads(r.stdout)['steps'] if r.returncode == 0 else None
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        rows = None
+        status = json.loads(r.stdout) if r.returncode == 0 else None
+        rows, running = (status['steps'], status.get('running') or []) if status else (None, [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        rows, running = None, []
     if rows is None:
         return   # an older kernel has no steps verb: nothing to say
-    if not rows:
+    # the verb marks a step still running past twice its time limit: the kill at its deadline did not end it, and it holds
+    # the agent's step lock, so no step of that agent runs until the group is gone
+    overdue = [x for x in running if isinstance(x, dict) and x.get('overdue') is True]
+    if not rows and not overdue:
         return
     section('service steps')
+    for x in overdue:
+        warn(f"{x.get('agent')}: step {x.get('service')} holds the steps lock past twice its deadline "
+             f"(kill -TERM -{x.get('pgid')})")
     failing = [x for x in rows if isinstance(x, dict) and x.get('outcome') not in ('ok', 'busy', 'recent')]
     for x in failing:
         # the tail is already redacted by the verb; one line of it is enough here
         tail = ' '.join(str(x.get('tail') or '').split())[-120:]
         warn(f"{x.get('agent')}: step {x.get('service')} {x.get('outcome')}" + (f': {tail}' if tail else ''))
-    if not failing:
+    if not failing and not overdue:
         ok(f'{len(rows)} step(s), the last run of each ok')
 
 
