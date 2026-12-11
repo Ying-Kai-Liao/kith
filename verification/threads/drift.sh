@@ -8,12 +8,11 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below: origin/main after #1173 (R3a, `kith kernel
-# launch-exec`, shipped off), the re-sync of 2026-11-25: every change to the files below since f9b5e509 (#1015-#1017) re-read,
-# the claim files as before (#324) and the core writer (CoreWriter in Threads.tla: the claim is a core row, the stub's lock the
-# second layer); the Rust takers (R5) and the one-shot in one process (R3a) are the same steps. What that read did not cover is
-# in the commit that moved SYNC here.
-SYNC=b7a965f99ab55841bba314ea714f80fe5edfbfe7
+# The commit at which the model was confirmed to describe the files below: origin/main at #1922, the re-sync of 2026-12-11:
+# every change to the files below since b7a965f99 (#1224) re-read (routines/ renamed detached/, the Windows takers W12-4, the
+# work-key claim.attach of channel runs and channel wakes, team goal turns, launch-exec switched on). The model is unchanged:
+# each new caller takes an existing step. What it leaves out is in the Known gaps note at the top of checks.tsv.
+SYNC=dd3de6c5ca802255de403fdd7880130c93988079
 
 FILES=(
   kernel/bin/kith-sessions            # record, resolve (claim, hostBusy, live_pid), take_claim, claim/terminal, run
@@ -66,6 +65,8 @@ FILES=(
   core/runtime/src/cutover/modules/claims.rs # the claims step: the takers' tombstone, then the files re-read, then the marker and Switched (the switch moment)
   serve/host/src/terminal/core_holders.rs # Writer mode readers: writer_folders, terminal_claim (the take-over's claim), Stop by claim id
   serve/host/src/terminal/core_claims.rs  # take_over / live_settled: the Writer-mode take-over through the core row
+  serve/host/src/detached/core_ask.rs  # the run door's ask kind: a --bg callee begun on a fresh session (outside the thread), its claim attached before the engine
+  serve/host/src/cards/resume/channel_wake.rs # WK4c: a channel wake: the launch's writer claim on the thread's session (TermLaunch), then claim.attach on the work key
   serve/host/src/detached/core_runs.rs # the host runner: the core's queued turns begun by id on a fresh session (outside the thread)
   core/runtime/src/terminal.rs        # terminal.open: the --held claim and the stub's lock
   kernel/lib/kith_claims.py           # the kernel takers' route to the core claims
@@ -74,7 +75,7 @@ FILES=(
   core/kernel/src/launch/start.rs     # R3a: the claim for this pid (claim_start, oneshot) before the engine, the guest's grants after it (I3), execve keeps the pid (I2); Windows spawns and waits
   core/kernel/src/launch/plan.rs      # R3a: the --resume claim's place in the order (the plan's sync hold, resolve, the account walk)
   core/kernel/src/launch/session.rs   # R3a: the session id (--session-id / --resume / a new uuid), the stub's lock key and --lock-alone
-  core/runtime/src/conversations/sched_run.rs # claim.attach: the check-and-set a launch's claim makes first when handed KITH_TURN_CLAIM (no thread caller yet)
+  core/runtime/src/conversations/sched_run.rs # claim.attach: the check-and-set a launch's claim makes first when handed KITH_TURN_CLAIM; its thread callers (the run door's wake on its own session; a channel run or wake on its work key) take the session's claim first, refused without it (:166)
   core/runtime/src/conversations/detached.rs  # a report never ends a detached run's claim while its group lives (wakeRun: a host claim on a thread's session)
   core/kernel/src/launch/terminal.rs  # R3b: the terminal's claim (kind terminal) for this pid, not for a resumed session, then `threads run` in process: claude is this pid's child under the stub (I2)
   core/kernel/src/launch/held.rs      # R3b: `kith_held_launch` in Rust: the resumed claim is given back, then terminal.open (I7); busy 75; exit 5 never repeated; the claim again on the direct fallback
