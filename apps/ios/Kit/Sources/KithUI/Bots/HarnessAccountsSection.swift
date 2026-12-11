@@ -80,7 +80,7 @@ public struct HarnessAccountsSection: View {
                                selection: Binding(get: { accounts.policy == "spread" ? "spread" : "fill" }, set: { p in
                                    run { try await $0.accountPolicy(p) }
                                }),
-                               options: [("spread", "Use them in turn"), ("fill", "Use one until it's full")])
+                               options: [("spread", "Use them in turn"), ("fill", "Use one until it's full")]) // pronoun-ok: about bots, agents or things
             }
             PageFooter(accounts.policy == "spread"
                        ? "Turns share the accounts in use."
@@ -227,7 +227,7 @@ private struct AgentAccountsRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation { open.toggle() } } label: {
-                SettingRow(name, subtitle: agent.allOut ? "All at their limit" : agent.harness, icon: "person") {
+                SettingRow(name, subtitle: agent.allOut ? "All at their limit" : agent.harness, icon: "person") { // pronoun-ok: about bots, agents or things
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
                 }
             }
