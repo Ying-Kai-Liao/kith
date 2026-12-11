@@ -25,7 +25,7 @@ struct RowsBlockView: View {
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 // In the Feed the card is narrow (the avatar column takes a quarter of it): the trail drops under the sub and
                 // a title may wrap, so a news row reads whole instead of cut to a few words.
-                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, smallTrail: place == .feed, context: context)
+                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, feedLimits: place == .feed && !typeSize.isAccessibilitySize, context: context)
             }
             if rows.items.count > limit {
                 Rectangle().fill(Palette.line).frame(height: 1)
@@ -50,8 +50,9 @@ private struct RowItem: View {
     let row: Blocks.Row
     let longestTime: String
     let stacked: Bool
-    /// The Feed's stacked trail is a source line: footnote size like the sub, not body size.
-    var smallTrail = false
+    /// In the Feed (not at accessibility sizes) a row is capped: title 2 lines, sub 2, the trail one caption-size source
+    /// line, so a long headline can't grow the card without end.
+    var feedLimits = false
     let context: BlockContext
 
     private var target: Blocks.Target? { row.open.flatMap { $0.to == .unknown ? nil : $0 } }
@@ -76,11 +77,11 @@ private struct RowItem: View {
         HStack(alignment: .top, spacing: BlockMetrics.leadGap) {
             BlockLead(lead: row.lead, longestTime: longestTime, context: context)
             VStack(alignment: .leading, spacing: BlockMetrics.rowTextGap) {
-                Text(row.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(stacked ? nil : 1)
+                Text(row.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(feedLimits ? 2 : stacked ? nil : 1)
                 if let sub = row.sub, !sub.isEmpty {
-                    Text(sub).font(.footnote).foregroundStyle(Palette.muted).lineLimit(stacked ? nil : 2)
+                    Text(sub).font(.footnote).foregroundStyle(Palette.muted).lineLimit(feedLimits ? 2 : stacked ? nil : 2)
                 }
-                if stacked, let trail { trail.font(smallTrail ? .footnote : nil) }
+                if stacked, let trail { trail.font(feedLimits ? .caption : nil).lineLimit(feedLimits ? 1 : nil) }
             }
             if !stacked {
                 Spacer(minLength: 8)

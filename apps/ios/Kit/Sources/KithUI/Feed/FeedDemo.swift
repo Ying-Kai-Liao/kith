@@ -107,7 +107,7 @@ public enum FeedDemo {
             }
             let news: [HostContract.JSONValue] = [
                 row("Harbour board approves the new ferry timetable", "Evening sailings return from March.", "Harbour Times · harbourtimes.example", "https://harbourtimes.example/ferry"),
-                row("Tide tables move to a shared calendar", "Skippers can subscribe by crew.", "Sailing Weekly · sailingweekly.example", "https://sailingweekly.example/tides"),
+                row("Tide tables move to a shared calendar that every crew skipper can subscribe to, with alerts for the early starts", "Skippers can subscribe by crew.", "Sailing Weekly · sailingweekly.example", "https://sailingweekly.example/tides"),
                 row("Small boats: a safer way to reef", "Three steps, one photo each.", "Boat Notes · boatnotes.example", "https://boatnotes.example/reef"),
                 row("Marina fees stay flat for a second year", "The council voted on Tuesday.", "Local News · localnews.example", "https://localnews.example/marina"),
             ]
