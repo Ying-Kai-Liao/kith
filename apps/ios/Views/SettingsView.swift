@@ -83,7 +83,7 @@ struct SettingsView: View {
             if linkStore != nil {
                 CardSection {
                     Button { showChatApps = true } label: {
-                        LinkRow { Label("Telegram and Discord", systemImage: "bubble.left.and.bubble.right") }
+                        LinkRow { Label("Chat apps", systemImage: "bubble.left.and.bubble.right") }
                     }
                     .buttonStyle(.plain)
                 }
@@ -165,7 +165,7 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $widgets) { WidgetsAndActivitiesView() }
         .navigationDestination(isPresented: $showDisplay) { DisplayPage() }
         .navigationDestination(isPresented: $showAccount) { AccountSwitcherView(pushed: true) }
-        .navigationDestination(isPresented: $showNotifications) { NotificationsSettingsView() }
+        .navigationDestination(isPresented: $showNotifications) { NotificationsSettingsView(back: "Settings") }
         .navigationDestination(isPresented: $showChatApps) {
             if let linkStore { ChatAppsPage(store: linkStore, back: "Settings") }
         }
@@ -210,6 +210,8 @@ struct SettingsView: View {
 /// The Notifications page (You › Notifications): the push switch, or what to do when the phone has them off.
 /// Text size and appearance moved to the Display page.
 struct NotificationsSettingsView: View {
+    /// The page this was pushed from.
+    var back = "You"
     /// The system permission: nil until asked, false once turned off in the Settings app. Nothing shows until it is read.
     @State private var allowed: Bool?
     @State private var loaded = false
@@ -226,7 +228,7 @@ struct NotificationsSettingsView: View {
     }
 
     private func page(alerting: Bool) -> some View {
-        let page = InnerPage("Notifications", back: "You") {
+        let page = InnerPage("Notifications", back: back) {
             TileIcon(systemName: "bell", size: 36)
         } context: {
             PageContextLine("This iPhone")

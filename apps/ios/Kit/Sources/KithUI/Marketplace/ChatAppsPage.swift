@@ -147,7 +147,7 @@ public struct ScheduleMessagesToggle: View {
             if let on {
                 VStack(alignment: .leading, spacing: 8) {
                     PageGrid {
-                        SettingToggleRow("Tell me when a routine changes", icon: "clock",
+                        SettingToggleRow("When a routine changes", icon: "clock",
                                          isOn: Binding(get: { on }, set: { next in Task { await set(next) } }))
                     }
                     if let error { PageErrorLine(error) }

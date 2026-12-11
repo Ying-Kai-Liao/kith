@@ -148,10 +148,13 @@ public struct MarketplaceView: View {
             catalogue
             if let error { PageErrorLine(error) }
             if query.isEmpty { chatApps }
-            PageFooter("Connectors come from Kith's list and the MCP registry. Their keys are kept in Keys and accounts.") // pronoun-ok: about bots, agents or things
         }
         .summary { installedSummary }
         .navigationDestination(item: $route) { subpage($0) }
+        // An app opened from the search's Apps section; once Apps is pushed it shows the page itself.
+        .navigationDestination(item: Binding(get: { route == nil ? composio.managing : nil }, set: { composio.managing = $0 })) { app in
+            ComposioManageSheet(app: app, back: "Extensions") { Task { await composioChanged() } }
+        }
     }
 
     /// "5 installed · Connectors and skills", with the first logos stacked; opens Installed.

@@ -70,7 +70,7 @@ struct ComposioAppRow: View {
     var body: some View {
         let state = app.state
         HStack(spacing: 12) {
-            Button { state == .notConnected ? connect(pick: true) : (catalog.sheet = .manage(app)) } label: {
+            Button { state == .notConnected ? connect(pick: true) : (catalog.managing = app) } label: {
                 HStack(spacing: 14) {
                     AppLogo(url: app.logo, name: app.name)
                     VStack(alignment: .leading, spacing: 0) {
@@ -91,13 +91,16 @@ struct ComposioAppRow: View {
             case .notConnected: FixPill(label: "Connect") { connect(pick: true) }
             case .signedOut: FixPill(label: "Sign in") { connect(pick: false) }
             case .connected:
-                if let who = holders {
-                    if who.isEmpty { FixPill(label: "Give") { catalog.sheet = .give(app) } } else { FaceStack(agents: who) }
+                if let who = holders, who.isEmpty {
+                    FixPill(label: "Give") { catalog.sheet = .give(app) }
+                } else {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                        .frame(width: 28, alignment: .trailing)
                 }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
     }
 
     private func connect(pick: Bool) { catalog.sheet = .connect(app, pick: pick) }
@@ -142,14 +145,13 @@ struct ComposioAppsScreen: View {
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        let page = InnerPage("Apps", back: "Extensions") {
+        let page = InnerPage("Composio apps", back: "Extensions") {
             TileIcon(systemName: "square.grid.3x3", size: 36)
         } context: {
             PageContextLine(model.hostName)
         } content: {
             if catalog.configured { searchField }
             content
-            PageFooter("Apps sign in through Composio. Tools run on \(model.hostName).")
         }
         Group {
             if catalog.configured {
@@ -159,6 +161,9 @@ struct ComposioAppsScreen: View {
             }
         }
         .task { await catalog.load(search: query, model) }
+        .navigationDestination(item: Binding(get: { catalog.managing }, set: { catalog.managing = $0 })) { app in
+            ComposioManageSheet(app: app, back: "Composio apps") { Task { await catalog.load(search: query, model); await model.refreshPlugins() } }
+        }
     }
 
     @ViewBuilder private var content: some View {

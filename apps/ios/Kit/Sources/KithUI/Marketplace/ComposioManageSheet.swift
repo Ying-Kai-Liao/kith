@@ -60,13 +60,13 @@ struct ComposioManageSheet: View {
         let built = InnerPage(app.name, root: back == nil, back: back, thing: true) {
             AppLogo(url: app.logo, name: app.name, size: 64)
         } context: {
-            PageContextLine("Through Composio")
+            if !app.description.isEmpty { PageContextLine(app.description) }
         } content: {
             if !signedOut { account }
             whoHasIt
             if !signedOut {
                 PageGrid {
-                    ManageActionRow(title: "Reconnect", systemImage: "arrow.clockwise", disabled: model.isOffline || disconnecting) { mode = .signIn }
+                    ManageActionRow(title: "Reconnect", systemImage: "arrow.clockwise", chevron: false, disabled: model.isOffline || disconnecting) { mode = .signIn }
                 }
             }
             if let error { PageErrorLine(error) }
@@ -79,7 +79,7 @@ struct ComposioManageSheet: View {
         }
         return signedOut
             ? AnyView(built.alert {
-                PageAlert(title: "Signed out", detail: "Agents can't use \(app.name) until you sign in again.",
+                PageAlert(title: "Signed out", detail: "Agents can’t use \(app.name) until you sign in again.",
                           action: model.isOffline ? nil : .init("Sign in") { mode = .signIn })
             })
             : AnyView(built)
@@ -125,7 +125,7 @@ struct ComposioManageSheet: View {
         InnerPage(app.name, root: back == nil, back: back, thing: true) {
             AppLogo(url: app.logo, name: app.name, size: 64)
         } context: {
-            PageContextLine("Through Composio")
+            if !app.description.isEmpty { PageContextLine(app.description) }
         } content: {
             PageErrorLine(text)
         }
@@ -183,13 +183,14 @@ struct ComposioManageSheet: View {
 private struct ManageActionRow: View {
     let title: String
     let systemImage: String
+    var chevron = true
     var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             SettingRow(title, icon: systemImage) {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary) }
             }
         }
         .buttonStyle(PageRowPressStyle())

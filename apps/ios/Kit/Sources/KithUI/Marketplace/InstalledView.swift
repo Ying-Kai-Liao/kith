@@ -75,7 +75,6 @@ struct InstalledView: View {
             if who.isEmpty { return ("No agent has it yet", [], false, .truncate) }
             return (who.joined(separator: ", "), [], false, .truncate)
         }
-        if c.kind == "composio" { return ("Through Composio", [], false, .truncate) }
         let line = SubtitleRule.variants(c.description.isEmpty ? (c.command ?? c.url ?? "") : c.description)
         return (line.text, line.shorter, false, .hide)
     }
@@ -115,7 +114,6 @@ struct InstalledView: View {
                         }
                     }
                 }
-                PageFooter("Tap a connector to update it, change who has it or remove it.")
             }
         }
         if focus != .connectors {
