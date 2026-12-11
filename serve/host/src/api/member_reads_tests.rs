@@ -72,6 +72,8 @@ fn post(r: &Rig, name: &str, chat: &str, entry: Option<&Entry>) -> String {
         by: By::Agent,
         fact_at: 1,
         fact_id: name.into(),
+        basis: None,
+        until: None,
     };
     put_post(&r.hub, &w).unwrap().unwrap().id
 }
@@ -118,6 +120,8 @@ async fn the_feed_has_only_what_her_rooms_posted_from_her_stay_on() {
         by: By::Host,
         fact_at: now_ms(),
         fact_id: "a/b#1".into(),
+        basis: None,
+        until: None,
     };
     put_post(&r.hub, &merged).unwrap().unwrap();
 
@@ -393,6 +397,13 @@ async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the
     let said = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &stacked).await;
     assert_eq!(said["ok"], false, "{said}");
     assert!(said["error"].as_str().unwrap().contains("no blocks"), "{said}");
+    // A topic's basis and end are for the owner's own Feed topics, not a room's.
+    let mut guarded = card("Guarded");
+    guarded["fold"] = "topic".into();
+    guarded["basis"] = 1.into();
+    let said = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &guarded).await;
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(said["error"].as_str().unwrap().contains("no basis and no until"), "{said}");
     let mut owners = card("Owner card");
     owners["fold"] = "same".into();
     let owner_chat = r.owner_bot("house");

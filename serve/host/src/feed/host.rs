@@ -59,6 +59,8 @@ fn write_of(hub: &Hub, f: HostFact) -> Option<PostWrite> {
         by: By::Host,
         fact_at: f.fact_at,
         fact_id: f.fact_id,
+        basis: None,
+        until: None,
     })
 }
 

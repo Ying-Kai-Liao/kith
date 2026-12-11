@@ -18,6 +18,8 @@ fn write(fold: Fold, kind: &str, title: &str, fact_at: i64, fact_id: &str) -> Po
         by: By::Host,
         fact_at,
         fact_id: fact_id.into(),
+        basis: None,
+        until: None,
     }
 }
 

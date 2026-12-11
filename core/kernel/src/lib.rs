@@ -107,6 +107,8 @@ pub const MODULES: &[&str] = if cfg!(unix) {
         "permit",
         // `kernel permit feed-post` (the feed_post tool's CLI twin); `kith feed post` needs it, an older program would start the MCP server.
         "permit-feed",
+        // `kernel permit feed-topics` and `feed-end`: `kith feed topics|end`. A token of its own: an older program that lists `permit-feed` would start the MCP server on them.
+        "permit-feed-topics",
         // `kernel permit team`: `kith team ...`, a room lead's verbs (permit/team.rs).
         "permit-team",
         "pkg",
