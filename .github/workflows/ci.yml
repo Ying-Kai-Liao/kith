@@ -92,6 +92,7 @@ jobs:
       revoke: ${{ steps.f.outputs.revoke }}
       secrets: ${{ steps.f.outputs.secrets }}
       rooms: ${{ steps.f.outputs.rooms }}
+      follow_ups: ${{ steps.f.outputs.follow_ups }}
       lease: ${{ steps.f.outputs.lease }}
       holder_idle: ${{ steps.f.outputs.holder_idle }}
       guest_accounts: ${{ steps.f.outputs.guest_accounts }}
@@ -371,6 +372,22 @@ jobs:
               - 'serve/host/src/chat/room_access.rs'
               - 'serve/host/src/chat/room_post.rs'
               - '.github/workflows/ci.yml'
+            # The TLA+ model of agent follow-ups (who may set one, what ends it, what the launch asks) and the code it covers
+            # (the list in verification/follow-ups/drift.sh).
+            follow_ups:
+              - 'verification/follow-ups/**'
+              - 'verification/threads/run.sh'
+              - 'serve/host/src/followups/caps.rs'
+              - 'serve/host/src/followups/create.rs'
+              - 'serve/host/src/followups/fire.rs'
+              - 'serve/host/src/followups/jobs.rs'
+              - 'serve/host/src/followups/mod.rs'
+              - 'serve/host/src/followups/source.rs'
+              - 'serve/host/src/followups/sweep.rs'
+              - 'serve/host/src/store/followups.rs'
+              - 'serve/host/src/runauth/followups.rs'
+              - 'serve/host/src/detached/sched_launch.rs'
+              - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
               - 'verification/lease/**'
@@ -607,7 +624,7 @@ jobs:
   # drift.sh that cannot run is an error here.
   model-drift:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.threads == 'true' || needs.changes.outputs.writer_lock == 'true' || needs.changes.outputs.revoke == 'true' || needs.changes.outputs.secrets == 'true' || needs.changes.outputs.lease == 'true' || needs.changes.outputs.holder_idle == 'true' || needs.changes.outputs.guest_accounts == 'true' || needs.changes.outputs.schedule_fire == 'true' || needs.changes.outputs.team == 'true' || needs.changes.outputs.registry == 'true' || needs.changes.outputs.rooms == 'true' || needs.changes.outputs.follow_ups == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -630,6 +647,7 @@ jobs:
           TEAM: ${{ needs.changes.outputs.team }}
           REGISTRY: ${{ needs.changes.outputs.registry }}
           ROOMS: ${{ needs.changes.outputs.rooms }}
+          FOLLOW_UPS: ${{ needs.changes.outputs.follow_ups }}
         run: |
           models=()
           [ "$THREADS" != true ] || models+=(threads)
@@ -643,6 +661,7 @@ jobs:
           [ "$TEAM" != true ] || models+=(team)
           [ "$REGISTRY" != true ] || models+=(registry)
           [ "$ROOMS" != true ] || models+=(rooms)
+          [ "$FOLLOW_UPS" != true ] || models+=(follow-ups)
           verification/model-keys.sh drift "$BASE" "${models[@]}"
   # The kernel's own checks in three parallel shards, balanced by measured time (about 2.5 minutes each). Every check
   # runs exactly once; a shard runs all its checks even after one fails, then fails naming each failed check.
@@ -981,6 +1000,25 @@ jobs:
           key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
       - name: TLA+ model check
         run: verification/rooms/run.sh
+
+  # The same for agent follow-ups (who may set one, what ends it, what the launch asks): verification/follow-ups/checks.tsv.
+  follow-ups:
+    needs: changes
+    if: needs.changes.outputs.follow_ups == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/kith-verify
+          key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
+      - name: TLA+ model check
+        run: verification/follow-ups/run.sh
 
   # The same for the holder lease (ping-anchored deadline, sleep-aware clock): verification/lease/checks.tsv.
   holder-lease:
@@ -2100,7 +2138,7 @@ jobs:
 
   ci:
     if: ${{ !cancelled() && inputs.mode != 'check' && inputs.mode != 'model' }}
-    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
+    needs: [changes, agent-text, kernel, kernel-program, host, host-build, host-checks, host-test, host-kernel, host-kernel-check, host-e2e, host-crates, core-keystore, cloud, licenses, thread-writers, thread-writers-slow, writer-lock, model-drift, holder-lease, holder-idle, guest-accounts, registry-step, schedule-fire, team-agents, macos-checks, revoke-access, secret-cards, rooms-with-people, follow-ups, relay, ios, desktop, desktop-js, desktop-relay-e2e, bot-guests-e2e, guest-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
