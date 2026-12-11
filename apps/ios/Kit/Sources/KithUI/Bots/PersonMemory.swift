@@ -200,73 +200,72 @@ struct PersonMemorySheet: View {
     private var disabled: Bool { model.busy || offline }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ModalHeader("\(title) remembers")
-            CardForm {
-                if let undo = model.undo { undoRow(undo) }
-                if let error = model.error { CardSection { SheetNote(text: error, danger: true) } }
-                CardSection(footer: offline ? "\(hostName) is offline. You can change this when it is back."
-                                : "Only what \(title) wrote about \(personName).") {
-                    if model.files.isEmpty {
-                        Text("Nothing yet").font(.subheadline).foregroundStyle(Palette.secondary)
-                    }
-                    ForEach(model.files) { file in fileRow(file) }
+        InnerPage("What \(title) remembers", root: true) {
+            TileIcon(systemName: "brain").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(personName)
+        } content: {
+            if let undo = model.undo { undoRow(undo) }
+            if model.error != nil { PageErrorLine("Couldn't change these notes.", retry: { Task { await model.load() } }) }
+            if model.files.isEmpty {
+                PageEmptyLine("\(title) hasn't saved anything about \(personName) yet.")
+            } else {
+                PageSection("Notes") {
+                    PageGrid { ForEach(model.files) { file in fileRow(file) } }
+                    PageFooter(offline ? "\(hostName) is offline. You can change this when it is back."
+                               : "Only what \(title) wrote about \(personName).")
                 }
-                if !model.files.isEmpty {
-                    CardSection {
-                        Button { confirmAll = true } label: {
-                            Label("Forget everything about \(personName)", systemImage: "eraser")
-                                .foregroundStyle(Palette.danger)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(disabled)
-                    }
+                PageEndButton("Forget everything about \(personName)", role: .destructive,
+                              confirm: (title: "Forget everything about \(personName)?",
+                                        message: "\(title) loses these notes. You can undo this for a while.",
+                                        action: "Forget")) {
+                    Task { await model.forgetAll(name: personName) }
                 }
+                .disabled(disabled)
             }
         }
         .background(Palette.background)
         .kithSheet(item: $target) { target in
             if let memory { HqMemoryFileView(store: memory, target: target) }
         }
-        .kithDialog("Forget everything about \(personName)?", isPresented: $confirmAll,
-                    message: "\(title) loses these notes. You can undo this for a while.") {
-            [DialogAction("Forget", destructive: true) { Task { await model.forgetAll(name: personName) } }]
-        }
         .onChange(of: target) { _, new in
             if new == nil { Task { await model.load() } }
         }
     }
 
+    private func opener(_ file: HqMemoryFileEntry) -> (() -> Void)? {
+        guard memory != nil else { return nil }
+        return { target = HqMemoryTarget(shared: false, name: file.name) }
+    }
+
     private func fileRow(_ file: HqMemoryFileEntry) -> some View {
-        HStack(spacing: 8) {
-            Button { target = HqMemoryTarget(shared: false, name: file.name) } label: {
-                SheetRow(title: noteTitle(file.name), detail: caption(file), chevron: true)
-                    .contentShape(Rectangle())
+        ZStack(alignment: .trailing) {
+            PageRow(title: noteTitle(file.name), subtitle: caption(file) ?? "", trailing: .none,
+                    open: opener(file)) {
+                TileIcon(systemName: "doc.text")
             }
-            .buttonStyle(.plain)
-            .disabled(memory == nil)
+            // Beside the row, not inside it: the row opens the note, this forgets it.
             Button("Forget") { Task { await model.forget(file: file) } }
                 .buttonStyle(.plain)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(disabled ? Palette.secondary : Palette.danger)
+                .padding(.trailing, 12)
                 .disabled(disabled)
         }
     }
 
     private func undoRow(_ undo: PersonMemoryModel.Undo) -> some View {
-        CardSection {
-            HStack {
-                Text("Forgot \(undo.label)").font(.subheadline).foregroundStyle(Palette.text)
-                Spacer()
-                Button("Undo") { Task { await model.restore() } }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
-                    .disabled(model.busy)
-            }
+        HStack {
+            Text("Forgot \(undo.label)").font(.subheadline).foregroundStyle(Palette.text)
+            Spacer()
+            Button("Undo") { Task { await model.restore() } }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.accent)
+                .disabled(model.busy)
         }
+        .padding(14)
+        .background(Palette.bubbleAgent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         // The banner stays a while, not for good.
         .task(id: undo.id) {
             try? await Task.sleep(for: .seconds(30))

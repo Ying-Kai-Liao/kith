@@ -20,6 +20,8 @@ final class HqMemoryStore {
     /// What the last undo left alone, by tidy-up id.
     var refusals: [Int64: [HqTidyUndo.Refusal]] = [:]
     private var request = 0
+    /// Debug demos: the answer is made up, so there is nothing to ask the host.
+    private var seeded = false
 
     init(botId: String, client: @escaping () async throws -> HostClient) {
         self.botId = botId
@@ -27,6 +29,7 @@ final class HqMemoryStore {
     }
 
     func load() async {
+        if seeded { return }
         request += 1
         let asked = request
         let host: HostClient
@@ -109,3 +112,35 @@ final class HqMemoryStore {
         return result
     }
 }
+
+#if DEBUG
+extension HqMemoryStore {
+    /// The `agent-memory` and `agent-memory-history` shots: made-up files and tidy-ups, no host.
+    static func demo(botId: String) -> HqMemoryStore {
+        let store = HqMemoryStore(botId: botId) { throw HqMemoryUnsupported() }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        store.list = HqMemoryList(
+            agent: [HqMemoryFileEntry(name: "MEMORY.md", shared: false, size: 900, modified: now - 3_600_000),
+                    HqMemoryFileEntry(name: "repos.md", shared: false, size: 2100, modified: now - 86_400_000),
+                    HqMemoryFileEntry(name: "style.md", shared: false, size: 700, modified: now - 4 * 86_400_000)],
+            shared: [HqMemoryFileEntry(name: "user.md", shared: true, size: 1400, modified: now - 2 * 86_400_000)])
+        let runs: [[String: Any]] = [
+            ["id": 2, "at": now - 5 * 3_600_000, "undone": false, "changes": [
+                ["kind": "added", "file": "repos.md", "shared": false, "text": "kith uses a rebase-free merge flow"],
+                ["kind": "reviewed", "file": "style.md", "shared": false, "text": "Prefer small files", "was": "Prefer short files"]]],
+            ["id": 1, "at": now - 3 * 86_400_000, "undone": true, "changes": [
+                ["kind": "archived", "file": "MEMORY.md", "shared": false, "text": "Old release checklist"]]],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: ["tidyUps": runs]),
+           let decoded = try? JSONDecoder().decode(HqTidyUps.self, from: data) {
+            store.tidyUps = decoded.tidyUps
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["file": "repos.md", "reason": "It changed after the tidy."]),
+           let refusal = try? JSONDecoder().decode(HqTidyUndo.Refusal.self, from: data) {
+            store.refusals[2] = [refusal]
+        }
+        store.seeded = true
+        return store
+    }
+}
+#endif
