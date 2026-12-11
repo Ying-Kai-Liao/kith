@@ -8,7 +8,8 @@ import SwiftUI
 /// problem alert, the action pills. The red end button goes last, in the content.
 ///
 /// The three required slots are the init's; the rest are chained: `InnerPage(...) { }.summary { }.actions { }`.
-/// `.refreshable` on the page passes through.
+/// `.refreshable` on the page passes through. `.onBack { }` replaces what Back does for a page swapped in by state
+/// (nil keeps the environment's dismiss).
 public struct InnerPage<Picture: View, Context: View, Content: View>: View {
     let title: String
     let root: Bool
@@ -23,6 +24,7 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
     private var alertSlot: AnyView?
     private var menuSlot: AnyView?
     private var trailingSlot: AnyView?
+    private var backAction: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dismissModal) private var dismissModal
 
@@ -85,6 +87,14 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         return copy
     }
 
+    /// What Back does when the page is swapped in by state rather than pushed (an agent sheet's sub-page): the
+    /// environment's dismiss would close the whole sheet.
+    public func onBack(_ action: (() -> Void)?) -> Self {
+        var copy = self
+        copy.backAction = action
+        return copy
+    }
+
     public var body: some View {
         PageScroll(top: 16) {
             VStack(alignment: .leading, spacing: 0) {
@@ -97,7 +107,7 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ScreenHeader {
-                if !root { BackButton(label: back) { dismiss() } }
+                if !root { BackButton(label: back) { if let backAction { backAction() } else { dismiss() } } }
             } title: {
                 EmptyView()
             } trailing: {
