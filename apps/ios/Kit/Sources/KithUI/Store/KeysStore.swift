@@ -1,6 +1,8 @@
+import AuthenticationServices
 import Foundation
 import KithKit
 import Observation
+import SwiftUI
 
 /// You › Keys and accounts: the owner's saved keys on one computer, kith-auth keys grouped by service plus one row
 /// per installed connector that has keys, with who holds each. Only names, agents and dates ever arrive here; there
@@ -23,11 +25,15 @@ public final class KeysStore {
     public internal(set) var onePassword: Bool?
     /// The Claude and Codex accounts agents run on (the host's `accounts` method); nil until read or on a host without it.
     public internal(set) var modelAccounts: [HarnessAccount]?
+    /// Whether a turn may move to the other harness when its account is full (the host's `accounts` method); nil until read.
+    public internal(set) var crossHarness: Bool?
     /// The Composio key's state (held by Kith itself); nil until read.
     public internal(set) var composio: ComposioStatus?
     /// Connector changes on their way ("<id>/<agent>" for a disconnect, "<id>:<key>" for a delete), so a double tap does nothing.
     public private(set) var busy: Set<String> = []
     public var changeError: String?
+    /// The connector whose sign-in is open; a second tap while it runs does nothing.
+    public private(set) var signingIn: String?
     let store: BotStore
 
     public init(store: BotStore) { self.store = store }
@@ -116,6 +122,7 @@ public final class KeysStore {
                     onePassword = true
                     composio = ConnectorsDemo.composio
                     modelAccounts = ConnectorsDemo.modelAccounts
+                    crossHarness = false
                 }
             }
             loaded = true
@@ -139,7 +146,10 @@ public final class KeysStore {
             if let rows = try? await client.kithConnectorsAvailable() { available = rows }
             if let status = try? await client.credentialStatus() { onePassword = status.onePasswordConnected }
             if let status = try? await client.composioStatus() { composio = status }
-            if let rows = try? await client.accounts() { modelAccounts = rows.accounts }
+            if let rows = try? await client.accounts() {
+                modelAccounts = rows.accounts
+                crossHarness = rows.crossHarness
+            }
         }
         await plugins
     }
@@ -202,6 +212,69 @@ public final class KeysStore {
             available = try await client.kithConnectorsAvailable()
         } catch {
             changeError = error.localizedDescription
+        }
+    }
+
+    /// Signs in to a connector; the list is read again after, never patched.
+    func signIn(_ id: String, webAuthenticationSession: WebAuthenticationSession, openURL: OpenURLAction) async {
+        guard signingIn == nil else { return }
+        signingIn = id
+        changeError = nil
+        defer { signingIn = nil }
+        do {
+            try await ConnectorSignInFlow(model: store, webAuthenticationSession: webAuthenticationSession, openURL: openURL).signIn(id)
+            await load()
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
+    /// "When it's full": let a turn move to the other harness (on), or wait for the account to reset (off).
+    public func setCrossHarness(_ on: Bool) async {
+        let token = "cross-harness"
+        guard !busy.contains(token), crossHarness != on else { return }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            crossHarness = on
+            return
+        }
+        #endif
+        do {
+            let rows = try await store.ready().accountCrossHarness(value: on ? "on" : "off")
+            crossHarness = rows.crossHarness
+            modelAccounts = rows.accounts
+        } catch {
+            changeError = error.localizedDescription
+        }
+    }
+
+    /// Signs the computer out of a model account: its login is removed there and it leaves every list.
+    /// True when it went, so the page can close.
+    public func signOut(model account: String) async -> Bool {
+        let token = "model:" + account
+        guard !busy.contains(token) else { return false }
+        busy.insert(token)
+        changeError = nil
+        defer { busy.remove(token) }
+        #if DEBUG
+        if DemoScreens.active {
+            try? await Task.sleep(for: .milliseconds(300))
+            modelAccounts = modelAccounts?.filter { $0.id != account }
+            return true
+        }
+        #endif
+        do {
+            let rows = try await store.ready().accountRemove(id: account)
+            modelAccounts = rows.accounts
+            crossHarness = rows.crossHarness
+            return true
+        } catch {
+            changeError = error.localizedDescription
+            return false
         }
     }
 
