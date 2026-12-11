@@ -47,12 +47,16 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
         // A file is copied under the owner's chat and a merges card folds every chat's PRs: neither is a room's to make.
         bail!("a post from a room has no file and no pr: give a line, a link or a number");
     }
+    if room_run && !args["blocks"].is_null() {
+        // Blocks can be interactive (a checklist): nothing a room's turn writes is drawn as one on the owner's Feed.
+        bail!("a post from a room has no blocks: give a line, a link or a number");
+    }
     let text = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let (Some(kind), Some(title)) = (text("kind"), text("title")) else { bail!("a post needs a kind and a title") };
     let line = text("line").unwrap_or_default();
-    let given = ["file", "url", "number"].iter().filter(|k| !args[**k].is_null()).count();
+    let given = ["file", "url", "number", "blocks"].iter().filter(|k| !args[**k].is_null()).count();
     if given > 1 {
-        bail!("give at most one of file, url and number");
+        bail!("give at most one of file, url, number and blocks");
     }
     let pr = text("pr");
     let mut w = PostWrite {
@@ -93,6 +97,9 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     } else if !args["url"].is_null() {
         let url = text("url").filter(|u| u.starts_with("https://")).context("url must be https")?;
         w.attachment = Some(json!({"type": "link", "url": url}));
+    } else if !args["blocks"].is_null() {
+        // Checked and normalized by the fold (`fold::decide`), which also gives a post with no line the twin's first.
+        w.attachment = Some(json!({"type": "blocks", "blocks": args["blocks"]}));
     }
     // A write under a key that has a card replaces it, so it is no new card: only new ones count against the day.
     // Checked before the file is copied. A call racing another one may pass it together; one card over is harmless.
