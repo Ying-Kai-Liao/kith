@@ -1,0 +1,32 @@
+# cfg	expected	when
+# when: ci = run.sh runs it by default (and CI); full = only run.sh --full (minutes each, 0.1-4 M states; run before moving SYNC)
+# --- P4 (S4): no step child and no broker call child runs past its deadline with no pass able to end it ---
+# broker on, a call recorded before it runs (serve.rs call: spawn_parked + go_and_wait), the broker may die mid-call
+p4_calls	pass	ci
+# the broker before P2: its call child had its own group and no record, so a broker that dies leaves it running with the key
+p4_call_unrecorded	fail	full
+# steps only (broker off): the record written atomically with the spawn, as run.rs does
+p4_fixed	pass	full
+# the record written after the spawn (the first design) and a busy pass that only skips: both leave an unkillable child
+p4_design	fail	ci
+p4_nokill	fail	ci
+# --- the design's other properties, from the architect's model (S1 review gate, S3 grant, S4 lock, S7 sync, S10 key, S5 guests) ---
+p1_base	pass	full
+p1_gateA_off	pass	full
+p1_a	fail	ci
+p1_b	fail	ci
+p1_c	fail	ci
+p2_base_verb	pass	full
+p2_base_broker	pass	full
+p2_strong	fail	ci
+p2_nocheck	fail	ci
+p3_base	pass	full
+p3_nolockinherit	fail	full
+p3_nofilelock	fail	full
+p5_base	pass	full
+p5_now	fail	ci
+# P6 (S10) with calls recorded: a step_ or call_ runs inside the long-lived broker, which must drop the key with the job
+p6_base	pass	full
+p6_keepkey	fail	ci
+p7_base	pass	full
+p7_guest	fail	ci

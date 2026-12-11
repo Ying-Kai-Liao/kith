@@ -26,7 +26,7 @@ struct AboutPage: View {
                 PageRow(title: "Source code", subtitle: "github.com/Ying-Kai-Liao/kith", trailing: .external, open: {
                     openURL(URL(string: "https://github.com/Ying-Kai-Liao/kith")!)
                 }) { TileIcon(systemName: "chevron.left.forwardslash.chevron.right") }
-                PageRow(title: "Open-source licenses", subtitle: "", trailing: .chevron, open: { showLicenses = true }) {
+                PageRow(title: "Open-source licenses", subtitle: LicensesSheet.packageCount.map { "\($0) packages" } ?? "", trailing: .chevron, open: { showLicenses = true }) {
                     TileIcon(systemName: "scroll")
                 }
             }
@@ -45,6 +45,8 @@ struct AboutPage: View {
         if let icon = UIImage(named: "AppIcon60x60") {
             Image(uiImage: icon).resizable().frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                // A white icon has no edge against the light page.
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.ink.opacity(0.08), lineWidth: 1))
         } else {
             TileIcon(systemName: "app", size: 64)
         }

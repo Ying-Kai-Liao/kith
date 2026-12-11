@@ -12,9 +12,9 @@ struct AgentAdvancedRules {
     let editLimit: () -> Void
 }
 
-/// The agent page's Advanced page (mock agadv:): how it thinks, where it works, accounts and keys, routines, and what it
-/// is made of. Model, effort, engine and call model are written through to kith and show kith's answer, not the pick.
-/// Skills and tools are view only: changes go through builder.
+/// The agent page's Advanced page (Mac agent board, "Advanced"): Rules, how it thinks, Keys, the switches, then what it
+/// is made of. Model, effort and engine are written through to kith and show kith's answer, not the pick. Asks before,
+/// Accounts and Keys push their own pages. Skills and tools are view only: changes go through builder.
 struct AgentAdvancedPage: View {
     let name: String
     @Binding var draft: BotDraft
@@ -22,6 +22,8 @@ struct AgentAdvancedPage: View {
     let access: AccessStore?
     let shown: BotSections
     let open: (AgentSubpage) -> Void
+    /// Back to the agent page.
+    let goBack: () -> Void
     /// Puts a draft in builder's chat; nil when this computer has no builder.
     let askBuilder: ((String) -> Void)?
     /// Puts a draft in this agent's own chat; nothing is sent.
@@ -30,90 +32,157 @@ struct AgentAdvancedPage: View {
     @Environment(BotStore.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            limits
-            CardSection(footer: "Say it in your words. \(name) shows the change and waits for your Allow.") {
-                Button { askAgent("I want to change how you work: ") } label: {
-                    SheetRow(icon: "sparkles", title: "Ask \(name) to change these", chevron: true)
-                }
-                .buttonStyle(.plain)
+        InnerPage("Advanced", back: name) {
+            TileIcon(systemName: "slider.horizontal.3").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(model.hostName)
+        } content: {
+            PageGrid {
+                PageRow(title: "Ask \(name) to change these", subtitle: "", trailing: .chevron,
+                        open: { askAgent("I want to change how you work: ") }) { TileIcon(systemName: "sparkles") }
             }
-            if let kith {
-                CardSection("How it thinks", footer: model.isOffline ? "\(model.hostName) is offline, so these can't change now." : nil) {
-                    HqSettingsRows(store: kith, showsPermission: false, showsCallModel: false)
-                }
-                .disabled(model.isOffline)
-            } else {
-                SheetNote(text: "Engine, model and effort come from Kith on the computer.")
+            if !lowerHalfOnly {
+                limits
+                thinking
             }
-            BotSettingsForm(draft: $draft, error: nil, scrolls: false, part: .workspace, shown: shown, kith: kith)
-            CardSection("Accounts and keys") {
-                Button { open(.keys) } label: {
-                    SheetRow(icon: "key", title: "Keys", value: keysValue, chevron: true)
+            keys
+            switches
+            workspace
+            about
+            madeOf
+        }
+        .onBack(goBack)
+        .environment(\.cardStyle, .outlined)
+        .environment(\.noteLines, 3)
+    }
+
+    // MARK: Rules
+
+    /// Instructions, asks before and limit: all of it reachable from here.
+    @ViewBuilder private var limits: some View {
+        PageSection("Rules") {
+            PageGrid {
+                if let prompt = rules.rolePrompt {
+                    PageInstructionsRow(text: prompt)
+                } else {
+                    PageRow(title: "Instructions", subtitle: "Rules that always apply",
+                            trailing: .chevron, open: rules.editInstructions) { TileIcon(systemName: "doc.text") }
                 }
-                .buttonStyle(.plain)
-                .disabled(access?.available == false)
-            }
-            CardSection("Activity") {
-                SwitchRow("Show summary on row", detail: "The list shows the latest thread's summary instead of the last message, once one is written.",
-                          isOn: Binding(get: { draft.rowShowsSummary ?? false }, set: { draft.rowShowsSummary = $0 }))
-            }
-            if let info = kith?.info {
-                KithMadeOf(info: info, showsEngine: false)
-                CardSection(footer: "Skills and tools change through builder. It shows the change and waits for your Allow.") {
-                    Button { askBuilder?("I want to change \(name)'s skills or tools: ") } label: {
-                        SheetRow(icon: "sparkles", title: "Ask builder", detail: askBuilder == nil ? "builder isn't on this computer" : nil,
-                                 chevron: true)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(askBuilder == nil)
-                }
-                if let agent = model.bots[draft.id ?? ""]?.hqAgent, let kith {
-                    HStack { KithIdentityLine(agent: agent, store: kith); Spacer(minLength: 0) }
-                }
+                valueRow("Asks before", icon: "checkmark.shield", value: rules.asksBefore, enabled: access?.available != false) { open(.permissions) }
+                valueRow("Limit", icon: "gauge.with.dots.needle.33percent", value: rules.limit, enabled: rules.limitEnabled, action: rules.editLimit)
             }
         }
     }
 
-    /// Instructions, asks before and limit, and the switches: all of it reachable from here.
-    @ViewBuilder private var limits: some View {
-        CardSection {
-            if let prompt = rules.rolePrompt {
-                KithInstructionsRow(text: prompt)
-            } else {
-                Button(action: rules.editInstructions) {
-                    SheetRow(icon: "doc.text", title: "Instructions",
-                             detail: draft.description.isEmpty ? "Rules that always apply" : String(draft.description.prefix(90)), chevron: true)
+    /// A row with its value and a chevron at the right, that opens a page or an editor.
+    private func valueRow(_ title: String, icon: String, value: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SettingRow(title, icon: icon) {
+                HStack(spacing: 6) {
+                    Text(value).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
                 }
-                .buttonStyle(.plain)
             }
-            Button { open(.permissions) } label: {
-                SheetRow(icon: "checkmark.shield", title: "Asks before", value: rules.asksBefore, chevron: true)
-            }
-            .buttonStyle(.plain)
-            .disabled(access?.available == false)
-            Button(action: rules.editLimit) {
-                SheetRow(icon: "gauge.with.dots.needle.33percent", title: "Limit", value: rules.limit, chevron: true)
-            }
-            .buttonStyle(.plain)
-            .disabled(!rules.limitEnabled)
         }
-        CardSection {
-            SwitchRow("Notifications", detail: "When it needs you or finishes",
-                      isOn: Binding(get: { draft.notify ?? true }, set: { draft.notify = $0 }))
+        .buttonStyle(PageRowPressStyle())
+        .disabled(!enabled)
+    }
+
+    // MARK: How it thinks
+
+    @ViewBuilder private var thinking: some View {
+        PageSection("How it thinks") {
+            if let kith {
+                PageGrid {
+                    HqSettingsRows(store: kith, showsPermission: false, showsCallModel: false, page: true)
+                        .disabled(model.isOffline)
+                    valueRow("Accounts", icon: "person.crop.circle", value: "", enabled: !model.isOffline) { open(.accounts) }
+                }
+                if model.isOffline { PageFooter("\(model.hostName) is offline, so these can't change now.") }
+            } else {
+                PageEmptyLine("Engine, model and effort come from Kith on the computer.")
+            }
+        }
+    }
+
+    // MARK: Keys and switches
+
+    private var keys: some View {
+        PageGrid {
+            valueRow("Keys", icon: "key", value: keysValue, enabled: access?.available != false) { open(.keys) }
+        }
+    }
+
+    private var switches: some View {
+        PageGrid {
+            SettingToggleRow("Notifications", subtitle: "Needs you or finishes", icon: "bell",
+                             isOn: Binding(get: { draft.notify ?? true }, set: { draft.notify = $0 }))
             if model.screen != nil {
-                SwitchRow("Use the computer", detail: model.screen?.controlReady != true
-                              ? "Set up Computer access in Kith on that computer first."
-                              : "Let it see the screen and use the mouse and keyboard.",
-                          isOn: Binding(get: { draft.computer ?? false }, set: { draft.computer = $0 }))
+                SettingToggleRow("Use the computer",
+                                 subtitle: model.screen?.controlReady != true
+                                     ? "Set up Computer access in Kith on that computer first."
+                                     : "Let it see the screen and use the mouse and keyboard.",
+                                 icon: "cursorarrow",
+                                 isOn: Binding(get: { draft.computer ?? false }, set: { draft.computer = $0 }))
             }
         }
+    }
+
+    // MARK: Where it works, About, made of
+
+    /// Where it works: the computer, folder and default project, as the settings form has always drawn them.
+    private var workspace: some View {
+        BotSettingsForm(draft: $draft, error: nil, scrolls: false, part: .workspace, shown: shown, kith: kith)
+    }
+
+    @ViewBuilder private var about: some View {
+        if let kith {
+            KithVersionSection(store: kith)
+        }
+    }
+
+    @ViewBuilder private var madeOf: some View {
+        if let info = kith?.info {
+            KithMadeOf(info: info, showsEngine: false)
+            PageGrid {
+                PageRow(title: "Ask builder", subtitle: askBuilder == nil ? "builder isn't on this computer" : "", trailing: .chevron,
+                        open: { askBuilder?("I want to change \(name)'s skills or tools: ") }) { TileIcon(systemName: "sparkles") }
+                    .disabled(askBuilder == nil)
+            }
+            PageFooter("Skills and tools change through builder. It shows the change and waits for your Allow.")
+        }
+    }
+
+    /// The `agent-advanced-more` shot draws only what is below the fold of `agent-advanced`.
+    private var lowerHalfOnly: Bool {
+        #if DEBUG
+        return DemoScreens.name == "agent-advanced-more"
+        #else
+        return false
+        #endif
     }
 
     private var keysValue: String {
         guard let access else { return "" }
         if case .loaded = access.keys { return access.held.isEmpty ? "None" : "\(access.held.count)" }
         return ""
+    }
+}
+
+/// The role prompt as an Instructions row that opens the full text under it.
+private struct PageInstructionsRow: View {
+    let text: String
+    @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PageRow(title: "Instructions", subtitle: open ? "" : "Rules that always apply", trailing: .chevron, open: {
+                withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { open.toggle() }
+            }) { TileIcon(systemName: "doc.text") }
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open { MarkdownText(text).padding(.horizontal, 12) }
+        }
     }
 }
 
@@ -157,8 +226,8 @@ struct AgentKeysPage: View {
                     .disabled(model.isOffline)
                 }
             }
-            if let error = store.removeError {
-                Text("Not removed: \(error)").font(.footnote).foregroundStyle(Palette.danger)
+            if let failed = store.failedKey {
+                PageErrorLine("Couldn't remove \(AccessTab.accountTitle(failed)).") { Task { await store.revoke(failed) } }
             }
         }
         .sheet(isPresented: $giving) { GiveKeySheet(store: store, adding: demoAdding) }
