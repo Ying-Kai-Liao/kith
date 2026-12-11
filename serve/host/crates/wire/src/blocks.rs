@@ -2,31 +2,35 @@
 //! contract (additive only, serve/contract/README.md), then run `node serve/contract/gen.mjs`.
 
 /// The sha256 of the contract this schema was made from.
-pub const CONTRACT_SHA256: &str = "77aceb29cd5d2a06289d055189b1593d70be9984e1d1e4aeb7e36b68b083d82e";
+pub const CONTRACT_SHA256: &str = "afc70c4a50e3f627d1d6f5891bfefe00194fa7be64f8948a954c211dd7af85f7";
 
 /// The contract as data, for `crate::check` (the producer's strict check and the consumer's).
 pub static SCHEMA: crate::check::Schema = crate::check::Schema {
     enums: &[
+        crate::check::EnumSchema { name: "Sky", values: &["sun", "partSun", "cloud", "drizzle", "rain", "storm", "wind", "fog", "snow"], unknown: "unknown" },
         crate::check::EnumSchema { name: "Tone", values: &["neutral", "good", "bad", "waiting"], unknown: "neutral" },
         crate::check::EnumSchema { name: "LeadKind", values: &["none", "icon", "face", "logo", "thumb", "time", "letter"], unknown: "none" },
-        crate::check::EnumSchema { name: "Icon", values: &["doc", "topic", "check", "alert", "calendar", "clock", "person", "people", "place", "flight", "train", "car", "cart", "money", "chart", "code", "bug", "package", "mail", "phone", "photo", "video", "link", "flag"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "Icon", values: &["doc", "topic", "check", "alert", "calendar", "clock", "person", "people", "place", "flight", "train", "car", "cart", "money", "chart", "code", "bug", "package", "mail", "phone", "photo", "video", "link", "flag", "open"], unknown: "unknown" },
         crate::check::EnumSchema { name: "TextStyle", values: &["body", "note"], unknown: "body" },
         crate::check::EnumSchema { name: "ChartKind", values: &["bars", "line"], unknown: "unknown" },
         crate::check::EnumSchema { name: "Ratio", values: &["wide", "square", "tall"], unknown: "wide" },
         crate::check::EnumSchema { name: "FieldKind", values: &["text", "number", "date", "time", "toggle", "pickOne"], unknown: "unknown" },
         crate::check::EnumSchema { name: "LinkTo", values: &["topic", "project", "page", "agent", "person", "file", "url"], unknown: "unknown" },
-        crate::check::EnumSchema { name: "Place", values: &["glance", "page", "ask"], unknown: "unknown" },
+        crate::check::EnumSchema { name: "Place", values: &["glance", "page", "ask", "feed"], unknown: "unknown" },
     ],
     types: &[
         crate::check::TypeSchema { name: "Lead", fields: &[("kind", "LeadKind"), ("icon", "Icon?"), ("agent", "string?"), ("service", "string?"), ("file", "string?"), ("text", "string?")], may_omit: &["icon", "agent", "service", "file", "text"] },
         crate::check::TypeSchema { name: "Target", fields: &[("to", "LinkTo"), ("ref", "string?"), ("href", "string?")], may_omit: &["ref", "href"] },
-        crate::check::TypeSchema { name: "Row", fields: &[("lead", "Lead?"), ("title", "string"), ("sub", "string?"), ("trail", "string?"), ("tone", "Tone?"), ("open", "Target?")], may_omit: &["lead", "sub", "trail", "tone", "open"] },
+        crate::check::TypeSchema { name: "Row", fields: &[("lead", "Lead?"), ("title", "string"), ("sub", "string?"), ("trail", "string?"), ("tone", "Tone?"), ("open", "Target?"), ("group", "string?"), ("at", "int?")], may_omit: &["lead", "sub", "trail", "tone", "open", "group", "at"] },
+        crate::check::TypeSchema { name: "Quote", fields: &[("text", "string"), ("at", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "Fact", fields: &[("label", "string"), ("value", "string"), ("tone", "Tone?")], may_omit: &["tone"] },
         crate::check::TypeSchema { name: "Metric", fields: &[("label", "string"), ("value", "string"), ("unit", "string?"), ("delta", "string?"), ("tone", "Tone?"), ("spark", "[int]?")], may_omit: &["unit", "delta", "tone", "spark"] },
         crate::check::TypeSchema { name: "Point", fields: &[("x", "string"), ("y", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "Series", fields: &[("name", "string?"), ("points", "[Point]")], may_omit: &["name"] },
         crate::check::TypeSchema { name: "ChoiceOption", fields: &[("id", "string"), ("label", "string"), ("line", "string?")], may_omit: &["line"] },
         crate::check::TypeSchema { name: "Field", fields: &[("id", "string"), ("label", "string"), ("kind", "FieldKind"), ("value", "string?"), ("options", "[ChoiceOption]?"), ("required", "bool?")], may_omit: &["value", "options", "required"] },
+        crate::check::TypeSchema { name: "WeatherDay", fields: &[("day", "string"), ("sky", "Sky"), ("hi", "int"), ("lo", "int"), ("rain", "int?")], may_omit: &["rain"] },
+        crate::check::TypeSchema { name: "ChecklistItem", fields: &[("id", "string"), ("label", "string"), ("sub", "string?"), ("done", "bool?")], may_omit: &["sub", "done"] },
         crate::check::TypeSchema { name: "Answer", fields: &[("picked", "[string]?"), ("values", "{string}?"), ("by", "string?"), ("at", "int")], may_omit: &["picked", "values", "by"] },
         crate::check::TypeSchema { name: "TextBlock", fields: &[("md", "string"), ("style", "TextStyle?")], may_omit: &["style"] },
         crate::check::TypeSchema { name: "RowsBlock", fields: &[("items", "[Row]")], may_omit: &[] },
@@ -37,10 +41,13 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "ChoiceBlock", fields: &[("ask", "string?"), ("options", "[ChoiceOption]"), ("multi", "bool?"), ("until", "int?")], may_omit: &["ask", "multi", "until"] },
         crate::check::TypeSchema { name: "FormBlock", fields: &[("title", "string?"), ("fields", "[Field]"), ("submit", "string")], may_omit: &["title"] },
         crate::check::TypeSchema { name: "ProgressBlock", fields: &[("label", "string"), ("done", "int"), ("total", "int"), ("unit", "string?")], may_omit: &["unit"] },
+        crate::check::TypeSchema { name: "WeatherBlock", fields: &[("place", "string"), ("days", "[WeatherDay]")], may_omit: &[] },
+        crate::check::TypeSchema { name: "ChecklistBlock", fields: &[("title", "string?"), ("items", "[ChecklistItem]")], may_omit: &["title"] },
+        crate::check::TypeSchema { name: "MessageBlock", fields: &[("from", "string"), ("role", "string?"), ("service", "string?"), ("at", "int"), ("yours", "Quote?"), ("text", "string"), ("open", "Target?")], may_omit: &["role", "service", "yours", "open"] },
         crate::check::TypeSchema { name: "LinkBlock", fields: &[("to", "LinkTo"), ("ref", "string?"), ("href", "string?"), ("label", "string?"), ("thumb", "string?")], may_omit: &["ref", "href", "label", "thumb"] },
     ],
     unions: &[
-        crate::check::UnionSchema { name: "Block", tag: "type", shared: &[("id", "string"), ("fallback", "string"), ("agent", "string?"), ("topic", "string?"), ("updated", "int?"), ("answered", "Answer?")], host_only: &["agent", "topic", "updated", "answered"], variants: &[("text", "TextBlock"), ("rows", "RowsBlock"), ("facts", "FactsBlock"), ("metric", "MetricBlock"), ("chart", "ChartBlock"), ("image", "ImageBlock"), ("choice", "ChoiceBlock"), ("form", "FormBlock"), ("progress", "ProgressBlock"), ("link", "LinkBlock")], unknown: "fallback" },
+        crate::check::UnionSchema { name: "Block", tag: "type", shared: &[("id", "string"), ("fallback", "string"), ("agent", "string?"), ("topic", "string?"), ("updated", "int?"), ("answered", "Answer?")], host_only: &["agent", "topic", "updated", "answered"], variants: &[("text", "TextBlock"), ("rows", "RowsBlock"), ("facts", "FactsBlock"), ("metric", "MetricBlock"), ("chart", "ChartBlock"), ("image", "ImageBlock"), ("choice", "ChoiceBlock"), ("form", "FormBlock"), ("progress", "ProgressBlock"), ("link", "LinkBlock"), ("weather", "WeatherBlock"), ("checklist", "ChecklistBlock"), ("message", "MessageBlock")], unknown: "fallback" },
     ],
     methods: &[
     ],

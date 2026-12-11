@@ -177,9 +177,11 @@ private struct DebugHooks: ViewModifier {
                 case "you-privacy": PrivacyPage()
                 case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
+                case "you-notifications", "you-notifications-off": NotificationsSettingsView()
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
                 case "you-bots": YouView(opening: .bots)
+                case "you-extensions": YouView(opening: .extensions)
                 default: YouView()
                 }
             }
@@ -248,6 +250,7 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-thing" { InnerPageGallery(.thing) }
             if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
+            if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
             if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 FollowUpChipDemo(store: store)
@@ -322,7 +325,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list", "keys-empty", "keys-error": youScreen = "you-keys"
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
                     if let computer = app.accounts.computers.first {
@@ -372,7 +375,7 @@ private struct DebugHooks: ViewModifier {
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
@@ -391,6 +394,7 @@ private struct DebugHooks: ViewModifier {
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }

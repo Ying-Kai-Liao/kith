@@ -15,3 +15,4 @@ holder-idle	holder-idle	verification/holder-idle
 guest-accounts	guest-accounts	verification/guest-accounts
 team	team-agents	verification/team verification/threads/run.sh
 follow-ups	follow-ups	verification/follow-ups verification/threads/run.sh
+steps	steps-model	verification/steps verification/threads/run.sh

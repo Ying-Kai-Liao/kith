@@ -1,0 +1,20 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "message",
+      "from": "Sam",
+      "role": "Host",
+      "service": "Airbnb",
+      "at": 1765180800000,
+      "yours": {
+        "text": "Can we check in early on Wednesday?",
+        "at": 1765094400000
+      },
+      "text": "Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier.",
+      "fallback": "You: Can we check in early on Wednesday?\nSam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
+    }
+  ],
+  "twin": "You: Can we check in early on Wednesday?\nSam, Host (Airbnb): Check-in is from 3pm. Happy to leave the key in the lockbox if you land earlier."
+}

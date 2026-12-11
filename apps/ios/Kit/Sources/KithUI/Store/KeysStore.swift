@@ -144,11 +144,16 @@ public final class KeysStore {
         await plugins
     }
 
-    /// Runs `op`, giving up with `KeysTimeout` when it takes longer than `limit`.
-    static func withTimeout<T: Sendable>(_ limit: Duration, _ op: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+    /// Runs `op`, giving up with `KeysTimeout` when it takes longer than `limit`. The timer is injectable for tests
+    /// (`sleep`), so a test can make it fire at once or never, without racing real time against main-actor work.
+    static func withTimeout<T: Sendable>(
+        _ limit: Duration,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        _ op: @escaping @MainActor @Sendable () async throws -> T
+    ) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await op() }
-            group.addTask { try await Task.sleep(for: limit); throw KeysTimeout() }
+            group.addTask { try await sleep(limit); throw KeysTimeout() }
             defer { group.cancelAll() }
             return try await group.next()!
         }

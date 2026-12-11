@@ -23,6 +23,7 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
     private var alertSlot: AnyView?
     private var menuSlot: AnyView?
     private var trailingSlot: AnyView?
+    private var backAction: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dismissModal) private var dismissModal
 
@@ -78,6 +79,13 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         return copy
     }
 
+    /// Back for a page a host shows by its own state rather than a navigation push; without it Back dismisses.
+    public func onBack(_ action: @escaping () -> Void) -> Self {
+        var copy = self
+        copy.backAction = action
+        return copy
+    }
+
     /// The busy orb at the right of the bar, for a page whose data is loading or working.
     public func trailing<V: View>(@ViewBuilder _ view: () -> V) -> Self {
         var copy = self
@@ -97,7 +105,7 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ScreenHeader {
-                if !root { BackButton(label: back) { dismiss() } }
+                if !root { BackButton(label: back) { if let backAction { backAction() } else { dismiss() } } }
             } title: {
                 EmptyView()
             } trailing: {
