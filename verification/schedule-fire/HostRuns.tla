@@ -13,7 +13,8 @@
 \*
 \* Model action -> code:
 \*   Fire, FireC            schedules/fire.rs fire_in: the turn, queued with no enq_key
-\*   HostEnqueue            hostclaim.enqueue from a host actor (keyed)
+\*   HostEnqueue            hostclaim.enqueue from a host actor (keyed); refused while the agent is being renamed
+\*                          (authority::agents::moving_from), which here is the step not taken
 \*   Claim, SkipIt          serve/host/src/detached/core_runs.rs take/pull (hostclaim.queued, redeemedBefore -> cancel
 \*                          "interrupted"), the actor's begin by id (claim_next CAS)
 \*   Redeem, Prompt, Finish the bot run's redeem, its prompt, the host's `done` report
@@ -37,8 +38,10 @@
 \*                          (cancel_waiting: a queued turn or a claimed one with no pid) and reports done/exit (claims.rs
 \*                          apply: `done` -> turn done; an external claim's bad exit -> turn failed, never requeued)
 \*   EndGoneC               claims.rs end_gone: an external claim whose process is gone ends, its turn failed
-\*   TimeoutC, GroupGoneC   run_door.rs wait_watching + stop_group (row 4): the deadline passed, the waiter signals the whole group
-\*                          (TERM, grace, KILL, reap the leader); the group is gone once killpg(pgid, 0) says ESRCH. ReportC then
+\*   TimeoutC, GroupGoneC   core_cron.rs start_timed(settings_timeout): the limit the core captured into the turn at fire time
+\*                          (settings.timeout; a turn with none runs unlimited, the base's Timeout = FALSE). run_door.rs
+\*                          over_watching -> wait_watching + stop_group (row 4): the deadline passed, the waiter signals the whole
+\*                          group (TERM, grace, KILL, reap the leader); the group is gone once killpg(pgid, 0) says ESRCH. ReportC then
 \*                          reports the turn failed ("timed out after N s"), never before. A host restart loses the waiter: no
 \*                          timeout is enforced after it (known gap, decisions.md)
 \*   TimeoutEndFirstC       the broken order (KillMode "endfirst"): the claim is ended and the turn failed while the group lives

@@ -8,10 +8,10 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the models were confirmed to describe the files below: origin/rust-rebuild after M4-5 packages A1
-# (#1033), B (#1042), E (#1043) and C (#1044), with the model headers checked. The commit
-# is #1052's last code commit (the architect-review fixes); its later commits only moved this line and merged rust-rebuild.
-SYNC=fa89dc2f512d4867203fbed82903ddeeec8b7492
+# The commit at which the models were confirmed to describe the files below: main dd3de6c5c (2026-12-11 re-sync from
+# fa89dc2f5: the unmounted agents folder, the rename refusal at enqueue, the cron turn's timeout and stop_group, read
+# against Fire.tla and HostRuns.tla; no action changed, the headers and checks.tsv's Known gaps say what is left out).
+SYNC=dd3de6c5ca802255de403fdd7880130c93988079
 
 FILES=(
   core/runtime/src/conversations/warm.rs  # adopt: the host's claims after a host restart (HostAdopt; package C changes it)

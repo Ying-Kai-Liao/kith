@@ -1,6 +1,17 @@
-# Known gaps (what the model leaves out; from the registry skill deleted in b5cba622a): one sid; a record's content beyond
-#   its key; the compact startedAt rule; more than two steps; the readers' Phase B; an old-kernel kith-sched pruning after
-#   a downgrade.
+# Known gaps (what the model leaves out; from the registry skill deleted in b5cba622a, re-read at dd3de6c5c): one sid; a
+#   record's content beyond its key; the compact startedAt rule; more than two steps; the readers' Phase B; an old-kernel
+#   kith-sched pruning after a downgrade.
+# - FileWrite: the base says "atomic", the code is "blind" (project.rs settle/write_atomic look, then a plain rename;
+#   contract A4): an old-kernel hook that writes <sid>.json in that window loses its record. Accepted, not closed;
+#   blind-write below is that code and fails on purpose.
+# - The model allows more than the code: drains take one entry at a time under the sid lock (the model drains all at
+#   once); the re-read is three steps; prune_once judges outside the lock and re-checks inside. A hook whose spool write
+#   fails calls without a write-ahead entry: no-write-ahead is that case.
+# - Two hook programs with one rule: kith-sessions/kith_registry.py, and the Rust threads/spool.rs once threads is switched.
+# - kith rename (authority/agent_move_registry.rs) rewrites the old agent's row and file under the sid lock, same key
+#   (content only, outside the model); its file write is the same look-then-rename as the settle (the A4 window).
+# - A re-read failure whose tombstone cannot be removed (transcripts_answer.rs) leaves the step stopped with the tombstone
+#   in place, which the model has (Rerun); the hooks spool meanwhile.
 # variant	kind	property	expected
 # --- the design with the fixes: every property holds ------------------------------------------------
 fixed	INVARIANT	TypeOK	pass
