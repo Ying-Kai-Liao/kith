@@ -152,6 +152,9 @@ public struct ScheduleMessagesToggle: View {
                     }
                     if let error { PageErrorLine(error) }
                 }
+            } else {
+                // An empty Group never runs its task: this keeps something for it to hang on.
+                Color.clear.frame(height: 0)
             }
         }
         .task(id: store.computer.id) {
