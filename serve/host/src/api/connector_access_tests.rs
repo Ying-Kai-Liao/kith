@@ -166,7 +166,8 @@ async fn a_guest_call_waits_for_the_pull_and_a_revoke_not_yet_pulled_lets_nothin
         let said = p.refused(method, sam.clone()).await;
         assert!(said.contains("catching up with the Kith cloud"), "{method}: {said}");
     }
-    let said = p.refused("composioCall", json!({"connector": "linear", "name": "x", "agent": "scout", "person": "sam"})).await;
+    let said =
+        p.refused("composioCall", json!({"connector": "linear", "name": "x", "agent": "scout", "person": "sam"})).await;
     assert!(said.contains("catching up with the Kith cloud"), "{said}");
     let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout"})).await;
     assert_eq!(said, "unknown connector", "the owner's run doesn't wait on the cloud");

@@ -188,7 +188,9 @@ pub async fn check(hub: &Hub, id: &str, who: &Who) -> Result<Held> {
         return Err(refuse(
             id,
             who,
-            &format!("this computer is catching up with the Kith cloud, so {id} can't be used for a guest yet; try again in a moment"),
+            &format!(
+                "this computer is catching up with the Kith cloud, so {id} can't be used for a guest yet; try again in a moment"
+            ),
         ));
     }
     decide_now(id, who).await
