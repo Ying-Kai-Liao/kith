@@ -106,7 +106,7 @@ struct HqMemoryPage: View {
             } else {
                 PageGrid {
                     ForEach(entries) { file in
-                        PageRow(title: PersonMemorySheet.noteTitle(file.name), subtitle: caption(file), trailing: .chevron, open: { open(file) }) {
+                        PageRow(title: file.shared ? "About you" : PersonMemorySheet.noteTitle(file.name), subtitle: caption(file), trailing: .chevron, open: { open(file) }) {
                             TileIcon(systemName: file.shared ? "person.text.rectangle" : "doc.text")
                         }
                     }
@@ -122,10 +122,9 @@ struct HqMemoryPage: View {
     }
 
     private func caption(_ file: HqMemoryFileEntry) -> String {
-        let about = file.shared ? "About you · " : ""
         // `user.md` and `MEMORY.md` are listed before they exist.
-        if file.modified == 0 { return about + "Not created yet" }
-        return "\(about)Changed \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
+        if file.modified == 0 { return "Not created yet" }
+        return "Changed \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
     }
 
     // MARK: forget
