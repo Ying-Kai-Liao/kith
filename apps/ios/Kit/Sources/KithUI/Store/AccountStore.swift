@@ -204,20 +204,23 @@ public final class AccountStore {
         }
     }
 
-    /// A saved computer the account lists but that has no relay address lost it to a hello that left the field out
-    /// (an older version cleared it): give it this account's cloud again, so a phone already in that state reaches
-    /// its computer without joining again. The open store is reopened: its transport holds the computer it started with.
+    /// A saved computer this account was invited to (listed as member) that has no relay address lost it to a guest
+    /// hello that left the field out (an older version cleared it): give it this account's cloud again, so a phone
+    /// already in that state reaches its computer without joining again. The owner's own computers are left alone:
+    /// there no cloud means the owner switched it off. The open store is reopened: its transport holds the computer
+    /// it started with.
     func restoreCloudRoutes() {
         guard let cloud, !retired else { return }
-        let listed = Set(cloudComputers.map(\.computerId))
-        let lost = saved.filter { $0.cloud == nil && listed.contains($0.id) }.map(\.id)
-        for id in lost {
-            guard let i = saved.firstIndex(where: { $0.id == id }) else { continue }
+        let invited = Set(cloudComputers.map(\.computerId).filter { role(for: $0) == .member })
+        var repaired: [Computer] = []
+        for i in saved.indices where saved[i].cloud == nil && invited.contains(saved[i].id) {
             saved[i].cloud = cloud.baseURL
-            persist()
-            refreshList()
-            if stores[id] != nil, let repaired = saved.first(where: { $0.id == id }) { open(repaired) }
+            repaired.append(saved[i])
         }
+        guard !repaired.isEmpty else { return }
+        persist()
+        refreshList()
+        for computer in repaired where stores[computer.id] != nil { open(computer) }
     }
 
     /// Starts an access request; the returned `code` must match the one the computer shows.

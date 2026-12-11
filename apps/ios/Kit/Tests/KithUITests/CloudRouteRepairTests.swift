@@ -25,16 +25,18 @@ private final class AccountListStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// A phone whose saved computer lost its relay address to a hello without `cloud` recovers when the account lists it.
-@MainActor @Test(.serialized) func aComputerThatLostItsRelayGetsTheAccountsBack() async throws {
+/// A phone whose computer it was invited to lost its relay address to a guest hello without `cloud` recovers when
+/// the account lists it. The owner's own computer without cloud (the owner switched it off) is left as it is.
+@MainActor @Test(.serialized) func anInvitedComputerThatLostItsRelayGetsTheAccountsBack() async throws {
     let suite = "CloudRouteRepair.\(UUID().uuidString)"
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     let storage = SharedStore.Context(accountID: "guest-account", suite: suite)
     let lost = savedComputer("Kai's Mac", keyByte: 1)
     let paired = savedComputer("By QR", keyByte: 2)
-    storage.computers = [lost, paired]
+    let own = savedComputer("My Mac", keyByte: 3)
+    storage.computers = [lost, paired, own]
     let base = URL(string: "https://cloud.example.dev")!
-    let listed = #"{"computers":[{"computerId":"\#(lost.id)","name":"Kai's Mac","signKey":"\#(lost.signKey)"}]}"#
+    let listed = #"{"computers":[{"computerId":"\#(lost.id)","name":"Kai's Mac","signKey":"\#(lost.signKey)","role":"member"},{"computerId":"\#(own.id)","name":"My Mac","signKey":"\#(own.signKey)","role":"owner"}]}"#
     AccountListStub.body = Data(listed.utf8)
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [AccountListStub.self]
@@ -46,11 +48,11 @@ private final class AccountListStub: URLProtocol, @unchecked Sendable {
     }
     defer { accounts.retire() }
     accounts.setActive(false)
-    #expect(opened.count == 2 && opened.allSatisfy { $0.cloud == nil })
+    #expect(opened.count == 3 && opened.allSatisfy { $0.cloud == nil })
 
     await accounts.refreshCloud()
 
-    // The listed computer has the account's cloud again, saved and in the store that now runs it.
+    // The invited computer has the account's cloud again, saved and in the store that now runs it.
     #expect(accounts.computers.first { $0.id == lost.id }?.cloud == base)
     #expect(storage.computers.first { $0.id == lost.id }?.cloud == base)
     #expect(accounts.store(for: lost.id)?.computer.cloud == base)
@@ -58,4 +60,13 @@ private final class AccountListStub: URLProtocol, @unchecked Sendable {
     // One the account doesn't list is not given a cloud it never had.
     #expect(accounts.computers.first { $0.id == paired.id }?.cloud == nil)
     #expect(storage.computers.first { $0.id == paired.id }?.cloud == nil)
+    // The owner's own computer keeps the cloud off and its store is not reopened.
+    #expect(accounts.computers.first { $0.id == own.id }?.cloud == nil)
+    #expect(storage.computers.first { $0.id == own.id }?.cloud == nil)
+    #expect(opened.filter { $0.id == own.id }.count == 1, "the owner's store is opened once, at launch")
+
+    // A second refresh repairs nothing more and reopens nothing.
+    let before = opened.count
+    await accounts.refreshCloud()
+    #expect(opened.count == before)
 }

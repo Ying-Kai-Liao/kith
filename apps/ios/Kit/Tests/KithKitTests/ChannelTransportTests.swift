@@ -407,12 +407,24 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     computer.cloud = URL(string: "https://cloud.example.dev")
     let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
     // An invited person's hello from a host that left `cloud` and `urls` out.
-    let guestHello = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0}"#.utf8))
-    #expect(guestHello.cloud == nil)
+    let guestHello = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0,"grantedAgents":[]}"#.utf8))
+    #expect(guestHello.cloud == nil && guestHello.grantedAgents != nil)
     await t.merge(guestHello)
     #expect(await t.computer.cloud?.absoluteString == "https://cloud.example.dev")
     // One that names a relay still replaces it.
-    let moved = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0,"cloud":"https://other.example.dev"}"#.utf8))
+    let moved = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0,"grantedAgents":[],"cloud":"https://other.example.dev"}"#.utf8))
     await t.merge(moved)
     #expect(await t.computer.cloud?.absoluteString == "https://other.example.dev")
+}
+
+@Test func anOwnerHelloWithoutCloudStopsTheRelay() async throws {
+    let (dial, _) = fakeDialer()
+    var computer = v.computer
+    computer.cloud = URL(string: "https://cloud.example.dev")
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
+    // The owner switched the cloud off: the owner's hello (no grantedAgents) leaves `cloud` out.
+    let ownerHello = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0}"#.utf8))
+    #expect(ownerHello.cloud == nil && ownerHello.grantedAgents == nil)
+    await t.merge(ownerHello)
+    #expect(await t.computer.cloud == nil)
 }
