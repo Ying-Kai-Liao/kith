@@ -1,0 +1,5 @@
+\* a removal keeps P's task grant (withdraw_person keeps tasks as on a revoke)
+ItemsOn = TRUE
+Removal = TRUE
+RemoveKeeps = TRUE
+TaskOn = TRUE
