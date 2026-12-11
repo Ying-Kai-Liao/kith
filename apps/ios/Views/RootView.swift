@@ -19,7 +19,7 @@ struct RootView: View {
         #if DEBUG
         if let name = DemoScreens.name, ["feed", "feed-page", "feed-page-noshot", "feed-page-failed", "feed-open-message", "feed-message-gone", "feed-open-room", "feed-link", "feed-blocks", "invitee-feed", "asks-feed", "asks-sheet", "asks-key", "asks-invite", "asks-answered", "asks-empty",
                                          "asks-invitee", "asks-key-keyboard"].contains(name) { return .feed }
-        if ["work", "work-project", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
+        if ["work", "work-project", "work-project-search", "asks-work", "asks-empty-work", "work-bound", "work-release", "work-release-end",
                                          "invitee-work", "invitee-work-empty", "invitee-work-unreachable"].contains(DemoScreens.name ?? "") { return .work }
         #endif
         return .crew
