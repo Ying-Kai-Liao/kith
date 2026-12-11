@@ -3,17 +3,27 @@ import SwiftUI
 
 /// The pages an agent's page opens (mock keys a:, agadv:, agkeys:, perms:, aga:, and the memory and routines lists).
 enum AgentSubpage: Hashable {
-    case advanced, keys, permissions, people, memory, routines, topics
+    case advanced, keys, permissions, people, memory, routines, topics, accounts, backups
+
+    /// Pages drawn on the v5 inner-page shell, which brings its own bar and scroll.
+    var usesInnerPage: Bool {
+        switch self {
+        case .advanced, .permissions, .accounts, .backups: true
+        default: false
+        }
+    }
 
     var title: String {
         switch self {
         case .advanced: "Advanced"
         case .keys: "Keys"
-        case .permissions: "Permissions"
+        case .permissions: "Asks before"
         case .people: "People"
         case .memory: "Memory"
         case .routines: "Routines"
         case .topics: "Topics"
+        case .accounts: "Accounts"
+        case .backups: "Backups"
         }
     }
 }
@@ -282,7 +292,17 @@ struct AgentPageView: View {
 
     // MARK: subpages
 
-    private func page(_ subpage: AgentSubpage) -> some View {
+    @ViewBuilder private func page(_ subpage: AgentSubpage) -> some View {
+        if subpage.usesInnerPage {
+            // These pages are InnerPages: they draw their own bar, header and scroll, and Back goes up one level.
+            content(subpage)
+                .modifier(KithRefresh(store: kith))
+        } else {
+            legacyPage(subpage)
+        }
+    }
+
+    private func legacyPage(_ subpage: AgentSubpage) -> some View {
         VStack(spacing: 0) {
             ScreenHeader {
                 BackButton { withAnimation(Motion.layout) { self.subpage = nil } }
@@ -309,7 +329,7 @@ struct AgentPageView: View {
         case .advanced:
             if let draft = Binding($draft) {
                 AgentAdvancedPage(name: name, draft: draft, kith: kith, access: access, shown: shown,
-                                  open: { self.subpage = $0 }, askBuilder: builderAsk, askAgent: { ask(botId, $0) },
+                                  open: { self.subpage = $0 }, goBack: { self.subpage = nil }, askBuilder: builderAsk, askAgent: { ask(botId, $0) },
                                   rules: AgentAdvancedRules(
                                       asksBefore: AgentPermissions.askLabel(kith?.info) ?? "…", limit: limitValue,
                                       limitEnabled: !offline && usage != nil, rolePrompt: shown.instructions ? nil : kith?.info?.role?.prompt,
@@ -319,7 +339,13 @@ struct AgentPageView: View {
         case .keys:
             if let access { AgentKeysPage(store: access) }
         case .permissions:
-            if let access { AgentPermissionsPage(name: name, store: access, kith: kith) { ask(botId, $0) } }
+            if let access {
+                AgentPermissionsPage(name: name, store: access, kith: kith, ask: { ask(botId, $0) }, goBack: { self.subpage = .advanced })
+            }
+        case .accounts:
+            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced }, openBackups: { self.subpage = .backups })
+        case .backups:
+            BackupsComputerSection(store: model, back: "Accounts", goBack: { self.subpage = .accounts })
         case .people:
             if let access { AccessTabView(store: access, kith: kith).people }
         case .memory:

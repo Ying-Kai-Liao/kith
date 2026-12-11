@@ -247,6 +247,8 @@ modes=(
   "demo-bots-empty|-kithDemoScreens bots-empty"
   "demo-bots-page|-kithDemoScreens bots-page"
   "demo-bots-detail|-kithDemoScreens bots-detail"
+  "demo-agent-accounts|-kithDemoScreens agent-accounts"
+  "demo-agent-backups|-kithDemoScreens agent-backups"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.

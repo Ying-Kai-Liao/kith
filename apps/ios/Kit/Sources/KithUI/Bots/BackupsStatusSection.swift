@@ -3,106 +3,115 @@ import SwiftUI
 
 /// Settings → Backups: the order Kith moves a bot's turns to when its own account runs out of usage, and which
 /// entries are out until when. Read-only on the phone: the order is edited on the computer, where logging in
-/// happens too (Kith → Settings → Usage).
+/// happens too (Kith → Settings → Usage). One row per online computer; it pushes that computer's `BackupsComputerSection`.
 public struct BackupsStatusSection: View {
     @Environment(AccountStore.self) private var accounts
+    let open: (BotStore) -> Void
 
-    public init() {}
+    public init(open: @escaping (BotStore) -> Void) { self.open = open }
 
     public var body: some View {
         // Backups are the owner's: an invited person's computer has none to show.
         let online = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.filter { $0.connection == .online }
-        ForEach(online, id: \.computer.id) { store in
-            BackupsComputerSection(store: store, labeled: online.count > 1)
+        PageGrid {
+            ForEach(online, id: \.computer.id) { store in
+                PageRow(title: online.count > 1 ? "Backups on \(store.hostName)" : "Backups", subtitle: "Where turns go when the main account runs out",
+                        trailing: .chevron, open: { open(store) }) { TileIcon(systemName: "arrow.triangle.2.circlepath") }
+            }
         }
     }
 }
 
-/// One computer's backups: Settings → Computers → the computer's page.
+/// One computer's backups page, pushed from its row: the main account turns start on, then the backups in order.
+/// `goBack` is for a host that shows the page by its own state rather than a navigation push; nil dismisses.
 public struct BackupsComputerSection: View {
     let store: BotStore
-    let labeled: Bool
+    let back: String?
+    let goBack: (() -> Void)?
     @State private var phase: Phase = .loading
 
-    public init(store: BotStore, labeled: Bool) {
+    public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil) {
         self.store = store
-        self.labeled = labeled
+        self.back = back
+        self.goBack = goBack
     }
 
     private enum Phase {
         case loading
         case loaded(Backups)
-        case failed(String)
+        case failed
         /// A host from before the call: nothing to show.
         case unsupported
     }
 
     public var body: some View {
-        Group {
+        InnerPage("Backups", back: back) {
+            TileIcon(systemName: "arrow.triangle.2.circlepath").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(store.hostName)
+        } content: {
             switch phase {
-            case .unsupported:
-                EmptyView()
             case .loading:
-                CardSection(title, footer: footer) { Text("Reading the backups…").foregroundStyle(Palette.secondary) }
-            case .failed(let message):
-                CardSection(title, footer: footer) { Text(message).foregroundStyle(Palette.danger) }
+                PageSkeleton(rows: 3)
+            case .unsupported:
+                PageEmptyLine("This computer doesn't list backups.")
+            case .failed:
+                PageErrorLine("Couldn't read the backups.") { Task { await load() } }
             case .loaded(let backups):
-                CardSection(title, footer: footer) {
-                    MainAccountRow(backups: backups)
+                PageSection("Main account") {
+                    MainAccountRows(backups: backups)
+                }
+                PageSection("Backups") {
                     if backups.global.isEmpty {
-                        Text("No backups. Add one on the computer.").foregroundStyle(Palette.secondary)
-                    }
-                    ForEach(Array(backups.global.enumerated()), id: \.element) { index, id in
-                        BackupRow(index: index + 1, entry: backups.entry(id))
+                        PageEmptyLine("No backups. Add one on the computer.")
+                    } else {
+                        PageGrid {
+                            ForEach(Array(backups.global.enumerated()), id: \.element) { index, id in
+                                BackupRow(index: index + 1, entry: backups.entry(id))
+                            }
+                        }
                     }
                 }
+                PageFooter(footer)
             }
         }
+        .onBack { goBack?() }
+        .environment(\.cardStyle, .outlined)
         .task(id: store.computer.id) { await load() }
     }
 
-    private var title: String { labeled ? "Backups on \(store.hostName)" : "Backups" }
     private var footer: String {
         "Turns start on the main account. When it runs out of usage, they move down this list until the limit lifts. Change both on the computer." // pronoun-ok: about bots, agents or things
     }
 
     private func load() async {
+        #if DEBUG
+        if let demo = DemoHarness.backups { phase = .loaded(demo); return }
+        #endif
+        phase = .loading
         do {
             phase = .loaded(try await store.ready().backups())
         } catch {
-            let text = error.localizedDescription
-            phase = text.lowercased().contains("unknown method") ? .unsupported : .failed(text)
+            phase = error.localizedDescription.lowercased().contains("unknown method") ? .unsupported : .failed
         }
     }
 }
 
 /// The account turns start on, above the chain: the computer's, then each agent that has one of its own.
-private struct MainAccountRow: View {
+private struct MainAccountRows: View {
     let backups: Backups
 
     var body: some View {
         let entry = backups.mainGlobal.map { backups.entry($0) }
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text("Main account").foregroundStyle(Palette.secondary)
-                Text(backups.mainGlobal ?? "default login").lineLimit(1)
-                Spacer(minLength: 8)
-                if let entry {
-                    Text(entry.state()).font(.footnote).foregroundStyle(Palette.secondary).multilineTextAlignment(.trailing)
-                }
-            }
+        PageGrid {
+            PageRow(title: backups.mainGlobal ?? "Default login", subtitle: entry.map { "The computer's, \($0.state())" } ?? "The computer's",
+                    warning: entry.map { !$0.ready } ?? false) { TileIcon(systemName: "person.crop.circle") }
             ForEach(backups.ownMains, id: \.agent) { own in
-                HStack(spacing: 8) {
-                    Text(own.agent).font(.footnote).foregroundStyle(Palette.tertiary).lineLimit(1)
-                    Text(own.main.id).font(.footnote).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(own.main.state).font(.footnote).foregroundStyle(Palette.secondary)
-                }
-                if !own.main.ready, let fix = own.main.fix {
-                    Text("On the computer: \(fix)")
-                        .font(.footnote.monospaced())
-                        .foregroundStyle(Palette.secondary)
-                        .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    PageRow(title: own.main.id, subtitle: "\(own.agent), \(own.main.state)", warning: !own.main.ready) {
+                        TileIcon(systemName: "person.crop.circle")
+                    }
+                    if !own.main.ready, let fix = own.main.fix { FixLine(fix: fix) }
                 }
             }
         }
@@ -115,22 +124,24 @@ private struct BackupRow: View {
 
     var body: some View {
         let out = entry.isOut()
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text("\(index)").foregroundStyle(Palette.tertiary).monospacedDigit()
-                Text(entry.id).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(entry.state())
-                    .font(.footnote)
-                    .foregroundStyle(out ? Palette.danger : Palette.secondary)
-                    .multilineTextAlignment(.trailing)
+        VStack(alignment: .leading, spacing: 4) {
+            PageRow(title: entry.id, subtitle: entry.state(), warning: out || !entry.ready) {
+                TileIcon(systemName: index <= 50 ? "\(index).circle" : "circle")
             }
-            if !entry.ready, !out, let fix = entry.fix {
-                Text("On the computer: \(fix)")
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(Palette.secondary)
-                    .textSelection(.enabled)
-            }
+            if !entry.ready, !out, let fix = entry.fix { FixLine(fix: fix) }
         }
+    }
+}
+
+/// The one command that makes an account ready, run in the computer's terminal.
+struct FixLine: View {
+    let fix: String
+
+    var body: some View {
+        Text("On the computer: \(fix)")
+            .font(.footnote.monospaced())
+            .foregroundStyle(Palette.secondary)
+            .textSelection(.enabled)
+            .padding(.horizontal, 12)
     }
 }

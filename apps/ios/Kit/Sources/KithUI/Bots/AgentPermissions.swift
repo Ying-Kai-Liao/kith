@@ -27,7 +27,7 @@ struct PermissionGroup: Identifiable, Equatable {
 enum AgentPermissions {
     static func groups(allowed: AllowedList, ago: (Date, Date) -> String, now: Date = .now) -> [PermissionGroup] {
         [PermissionGroup(
-            id: "allowed", title: "Allow without asking",
+            id: "allowed", title: "Allowed without asking",
             footer: allowed.allowed.isEmpty ? nil : "A removed rule is gone at this agent's next run.",
             emptyNote: "Nothing yet. “Always allow” on a blocked action lands here.",
             lines: allowed.allowed.map {
@@ -39,7 +39,7 @@ enum AgentPermissions {
     /// allowed.json (it carries an id) can be removed; the package's own rules are read-only.
     static func groups(rules: [HostContract.AgentRule]) -> [PermissionGroup] {
         let lists: [(key: String, title: String, empty: String)] = [
-            ("allow", "Allow without asking", "Nothing yet. “Always allow” on a blocked action lands here."),
+            ("allow", "Allowed without asking", "Nothing yet. “Always allow” on a blocked action lands here."),
             ("ask", "Always ask", "Nothing here."),
             ("deny", "Never", "Nothing here."),
         ]
@@ -65,81 +65,3 @@ enum AgentPermissions {
     }
 }
 
-/// The Permissions page: read-only apart from the mode (a host setter today) and Remove on an owner's own rule.
-struct AgentPermissionsPage: View {
-    let name: String
-    let store: AccessStore
-    let kith: KithInfoStore?
-    /// Opens the agent's chat with a draft in its box; nothing is sent.
-    let ask: (String) -> Void
-    @Environment(BotStore.self) private var model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            AccessTabView(store: store, kith: kith).asksBefore
-            if let rules = store.rules {
-                ForEach(AgentPermissions.groups(rules: rules)) { group in
-                    CardSection(group.title, footer: group.footer) {
-                        if group.lines.isEmpty { SheetNote(text: group.emptyNote) }
-                        ForEach(group.lines) { line in
-                            SheetRow(icon: Self.icon(group.id), title: line.text, detail: line.source) {
-                                if line.removable { remove(line) }
-                            }
-                        }
-                    }
-                }
-            } else {
-            switch store.allowed {
-            case .hidden: EmptyView()
-            case .loading: CardSection("Allow without asking") { SheetNote(text: "Loading…") }
-            case .failed(let message):
-                CardSection("Allow without asking") { SheetNote(text: "Couldn't read the allowed list: \(message)", danger: true) }
-            case .loaded(let list):
-                ForEach(AgentPermissions.groups(allowed: list, ago: { kithAgo($0, now: $1) })) { group in
-                    CardSection(group.title, footer: group.footer) {
-                        if group.lines.isEmpty && list.error == nil { SheetNote(text: group.emptyNote) }
-                        ForEach(group.lines) { line in
-                            SheetRow(icon: "checkmark.shield", title: line.text, detail: [line.source, line.detail].compactMap { $0 }.joined(separator: " · ")) {
-                                if line.removable { remove(line) }
-                            }
-                        }
-                        if let error = list.error {
-                            SheetNote(text: "Some rules could not be read: \(error)", danger: true)
-                        }
-                    }
-                }
-            }
-            }
-            if let error = store.removeError {
-                Text("Not removed: \(error)").font(.footnote).foregroundStyle(Palette.danger)
-            }
-            CardSection(footer: "Say it in your words. \(name) shows the change and waits for your Allow.") {
-                Button { ask("I want to change what you're allowed to do: ") } label: {
-                    SheetRow(icon: "sparkles", title: "Ask \(name) to change these", chevron: true, accent: true)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private static func icon(_ group: String) -> String {
-        switch group {
-        case "deny": "nosign"
-        case "ask": "questionmark.circle"
-        default: "checkmark.shield"
-        }
-    }
-
-    @ViewBuilder private func remove(_ line: PermissionLine) -> some View {
-        let busy = store.removing.contains(line.id)
-        if busy {
-            ProgressView().controlSize(.small)
-        } else {
-            IconButton("Remove", systemImage: "trash") {
-                let id = AgentPermissions.ruleId(line)
-                Task { await store.remove(ruleId: id) }
-            }
-            .disabled(model.isOffline)
-        }
-    }
-}

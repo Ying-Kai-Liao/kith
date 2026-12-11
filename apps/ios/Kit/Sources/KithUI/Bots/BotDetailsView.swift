@@ -221,10 +221,10 @@ struct LegacyBotDetailsView: View {
         .padding(.top, 64)
     }
 
-    /// The Details page: About, Cost, Schedules & routines, then what the package brings (kith bots).
+    /// The Details page: About, Schedules & routines, then what the package brings (kith bots).
     @ViewBuilder private var detailsPage: some View {
-        if let kith, let bot {
-            KithDetailsSections(store: kith, tint: AgentTint.resolve(bot.avatarColor)) {
+        if let kith {
+            KithDetailsSections(store: kith) {
                 about
             } routines: { schedules, unreadable in
                 routines(schedules, unreadable)

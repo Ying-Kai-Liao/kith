@@ -10,6 +10,11 @@ private let rules: [HostContract.AgentRule] = [
     .init(list: "allow", rule: "Bash(ls /tmp)", source: "allowed.json", id: "a1b2", kind: "rule"),
 ]
 
+@Test func allowedGroupIsNamedForWhatItDoes() {
+    #expect(AgentPermissions.groups(rules: rules)[0].title == "Allowed without asking")
+    #expect(AgentPermissions.groups(allowed: AllowedList(), ago: { _, _ in "" })[0].title == "Allowed without asking")
+}
+
 @Test func rulesGroupByList() {
     let groups = AgentPermissions.groups(rules: rules)
     #expect(groups.map(\.id) == ["allow", "ask", "deny"])
