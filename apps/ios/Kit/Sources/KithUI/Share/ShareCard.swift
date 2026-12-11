@@ -130,7 +130,7 @@ public struct ShareOutboxRow: Codable, Equatable, Sendable, Identifiable {
         case nil, "": return "Sends when your Mac is on"
         case "offline": return "Sends when you're back online"
         case "connecting": return "Connecting to your Mac…"
-        case "notOnMac": return "Sends when this chat's Mac is on"
+        case "notOnMac": return "Sends once this chat is on your Mac"
         case "noAnswer": return "Your Mac didn't answer · trying again"
         default: return "Couldn't reach your Mac · trying again"
         }

@@ -181,7 +181,7 @@ private func make(ownerSide: Bool, bodies: [String: PersonChatBody] = [:], pause
     store.shareHost = { _ in .missing(reason: "notOnMac") }
     await store.flushShareOutbox()
     #expect(store.outbox("ct_1")[0].reason == "notOnMac")
-    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends when this chat's Mac is on")
+    #expect(store.outbox("ct_1")[0].waitingLine(sending: false) == "Sends once this chat is on your Mac")
     var r = store.outbox("ct_1")[0]
     for (code, line) in [("offline", "Sends when you're back online"), ("connecting", "Connecting to your Mac…"), ("dropped", "Couldn't reach your Mac · trying again"), ("future", "Couldn't reach your Mac · trying again")] {
         r.reason = code
