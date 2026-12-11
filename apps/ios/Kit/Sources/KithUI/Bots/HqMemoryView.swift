@@ -84,11 +84,10 @@ struct HqMemoryPage: View {
                     PageFooter(forgotten.map { "No agent will write “\($0)” to memory again. Lines already written stay until you edit them." } // pronoun-ok: about bots, agents or things
                                ?? "Keeps a fact out of every agent's memory from now on.")
                 }
-                PageSection("History") {
-                    PageGrid {
-                        PageRow(title: "History", subtitle: "Every change, with Undo", trailing: .chevron, open: { withAnimation(Motion.layout) { showHistory = true } }) {
-                            TileIcon(systemName: "clock.arrow.circlepath")
-                        }
+                // No section title: the row's own title says it.
+                PageGrid {
+                    PageRow(title: "History", subtitle: "Every change, with Undo", trailing: .chevron, open: { withAnimation(Motion.layout) { showHistory = true } }) {
+                        TileIcon(systemName: "clock.arrow.circlepath")
                     }
                 }
             } else {
@@ -107,7 +106,7 @@ struct HqMemoryPage: View {
             } else {
                 PageGrid {
                     ForEach(entries) { file in
-                        PageRow(title: file.name, subtitle: caption(file), trailing: .chevron, open: { open(file) }) {
+                        PageRow(title: PersonMemorySheet.noteTitle(file.name), subtitle: caption(file), trailing: .chevron, open: { open(file) }) {
                             TileIcon(systemName: file.shared ? "person.text.rectangle" : "doc.text")
                         }
                     }
@@ -126,7 +125,7 @@ struct HqMemoryPage: View {
         let about = file.shared ? "About you · " : ""
         // `user.md` and `MEMORY.md` are listed before they exist.
         if file.modified == 0 { return about + "Not created yet" }
-        return "\(about)\(kithBytes(file.size)) · \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
+        return "\(about)Changed \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
     }
 
     // MARK: forget
@@ -191,7 +190,8 @@ struct HqMemoryPage: View {
             }
             ForEach(Array(run.changes.enumerated()), id: \.offset) { _, change in changeRow(change) }
             ForEach(store.refusals[run.id] ?? [], id: \.file) { refusal in
-                PageFooter("Left alone: \(refusal.file). \(refusal.reason)")
+                // Plain text, not PageFooter: its inset would indent it inside the card.
+                Text("Left alone: \(refusal.file). \(refusal.reason)").font(.footnote).foregroundStyle(Palette.tertiary)
             }
         }
         .padding(14)
@@ -212,7 +212,7 @@ struct HqMemoryPage: View {
         switch kind {
         case "added": "Added"
         case "archived": "Archived"
-        case "reviewed": "Reviewed"
+        case "reviewed": "Reworded"
         case "noted": "Noted"
         case "indexed": "Indexed"
         default: "Changed"

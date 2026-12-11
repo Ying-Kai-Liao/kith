@@ -248,7 +248,7 @@ struct PersonMemorySheet: View {
             Button("Forget") { Task { await model.forget(file: file) } }
                 .buttonStyle(.plain)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(disabled ? Palette.secondary : Palette.danger)
+                .foregroundStyle(Palette.secondary)
                 .padding(.trailing, 12)
                 .disabled(disabled)
         }
@@ -285,7 +285,7 @@ struct PersonMemorySheet: View {
 
     private func caption(_ file: HqMemoryFileEntry) -> String? {
         guard file.modified > 0 else { return nil }
-        return "Updated \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
+        return "Changed \(Date(milliseconds: file.modified).formatted(.relative(presentation: .named)))"
     }
 }
 
