@@ -152,7 +152,7 @@ public enum MachineHealth {
     static func diskRow(_ disk: HostContract.HostDisk, lowest: HostContract.HostDisk?, state: HostContract.HostState?) -> Row {
         let used = disk.totalBytes > 0 ? 1 - Double(disk.freeBytes) / Double(disk.totalBytes) : 0
         let strained = state == .lowDisk && disk.mount == lowest?.mount
-        return Row(title: diskName(disk), value: "\(size(disk.freeBytes)) free of \(size(disk.totalBytes)) · \(note)",
+        return Row(title: diskName(disk), value: "\(size(disk.freeBytes)) free of \(size(disk.totalBytes))",
                    meter: Meter(fraction: used, strained: strained))
     }
 
