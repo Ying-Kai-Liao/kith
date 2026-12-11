@@ -58,7 +58,7 @@ struct ProjectPageSectionView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("Couldn\u{2019}t refresh, \(ProjectPageRules.agoWord(at, now: context.now)). Retry."))
+        .accessibilityLabel(Text("Couldn\u{2019}t refresh, \(ProjectPageRules.agoWord(at, now: context.now)). Try again."))
     }
 }
 
