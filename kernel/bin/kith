@@ -69,7 +69,7 @@
 #   kith ask <agent> [-c] [--as NAME] "task"            ask an agent, get its answer back; -c continues (kith-ask)
 #   kith allow <agent> [--rm ID]                        what you said "Always allow" to for the agent in auto mode: list, forget one (kith-allow)
 #   kith cards history [-n N] [--json]                  your agents' approval cards, no inputs (an agent with cards: read only; kith-cards)
-#   kith feed post --kind K --title T [--line L] [--file P|--url U|--number V] [--fold F] [--pr R] [--json]   a card on the owner's Feed (an owner run's token; the feed_post tool's twin)
+#   kith feed post --kind K --title T [--line L] [--file P|--url U|--number V] [--fold F] [--pr R] [--json]   a card on the owner's Feed (an owner run's token, or from the owner's own terminal as `KITH_AGENT=<agent> kith feed post ...`; the feed_post tool's twin)
 #   kith remote add|ls|rm ...  ·  kith ask <agent>@<machine>   agents on your other machines, over ssh (kith-remote)
 #   kith team goal|hand|more|drop|done|ask-kai|show|track ...   a room lead's verbs to work a goal with the room's agents, through the host (a lead's room turn only)
 #   kith group add-bot|remove-bot <room> <bot>  ·  kith bot set <bot> [--wake-profile P] [--turn-timeout S]   a bot guest (Grok) in a group room; its wake settings (kith-group)
@@ -216,7 +216,8 @@ case $1 in
   cards)              shift; exec "$KITH/bin/kith-cards" "${@:---help}" ;;
   feed)               shift
                       # `kith feed post ...` is the program's `kernel permit feed-post` (Rust only, no Python twin): the same call as the
-                      # feed_post tool, on this run's owner token, so a tool that runs inside an owner run can post. No program, no post.
+                      # feed_post tool, on this run's owner token, so a tool that runs inside an owner run can post; with no token, the owner's
+                      # own terminal posts as KITH_AGENT through the host's owner API (permit/feed.rs owner_post). No program, no post.
                       [[ ${1:-} == post ]] || { echo "usage: kith feed post --kind K --title T [--line L] [--file PATH | --url https://... | --number V [--unit U] [--delta D]] [--fold NAME] [--pr owner/repo#N] [--json]" >&2; exit 2; }
                       shift; . "$KITH/lib/kith-core.sh"
                       if pbin=$(kith_core_bin permit) && kith_core_lists permit-feed; then exec "$pbin" kernel permit --kernel "$KITH" feed-post "$@" </dev/null; fi

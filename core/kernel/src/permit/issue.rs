@@ -29,7 +29,7 @@ fn asked_by(env: &Env, kernel: &Path, mid: &str) -> String {
 }
 
 /// `[a-z0-9][a-z0-9._-]{0,63}`, the whole string.
-fn is_agent_name(s: &str) -> bool {
+pub(super) fn is_agent_name(s: &str) -> bool {
     let b = s.as_bytes();
     (1..=64).contains(&b.len())
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
