@@ -18,6 +18,8 @@ fn write(fold: Fold, kind: &str, title: &str, fact_at: i64, fact_id: &str) -> Po
         by: By::Host,
         fact_at,
         fact_id: fact_id.into(),
+        basis: None,
+        until: None,
     }
 }
 
@@ -200,4 +202,63 @@ fn a_write_no_card_can_be_made_of_is_refused() {
     assert!(decide(None, &write(Fold::Tool { fold: None }, "file", " ", 1, "x"), "k", 1).is_err(), "no title");
     assert!(decide(None, &write(Fold::Tool { fold: Some("A b".into()) }, "file", "T", 1, "x"), "k", 1).is_err());
     assert!(decide(None, &run("r", true, 1, "x").with_kind("failing"), "k", 1).is_err(), "a good run is not failing");
+}
+
+fn blocks(raw: Value, line: &str) -> Result<Option<Post>> {
+    let mut w = write(Fold::Tool { fold: None }, "plain", "Trip", 1, "x");
+    w.line = line.into();
+    let mut a = json!({"type": "blocks", "twin": "forged"});
+    a["blocks"] = raw;
+    w.attachment = Some(a);
+    decide(None, &w, "k", 1)
+}
+
+#[test]
+fn a_blocks_attachment_is_stored_as_the_validator_made_it_with_its_own_twin() {
+    let raw = json!([{"type": "text", "md": "Pack the rain jacket"}, {"type": "rows", "items": [{"title": "Flight"}]}]);
+    let p = blocks(raw, "").unwrap().unwrap();
+    let a = p.attachment.unwrap();
+    assert_eq!(a["type"], "blocks");
+    assert_eq!(a["blocks"][0]["id"], "b0", "the validator's ids, not the request's");
+    assert_eq!(a["blocks"][1]["id"], "b1");
+    assert_ne!(a["twin"], "forged", "the twin is the validator's, not the sent one");
+    assert!(a["twin"].as_str().unwrap().starts_with("Pack the rain jacket"));
+    assert_eq!(p.line, "Pack the rain jacket", "no line: the twin's first");
+    let kept = blocks(json!([{"type": "text", "md": "Pack the rain jacket"}]), "Leave at 6").unwrap().unwrap();
+    assert_eq!(kept.line, "Leave at 6", "the caller's line wins");
+}
+
+#[test]
+fn blocks_the_feed_place_refuses_are_refused_with_the_reasons() {
+    let why = |raw: Value| blocks(raw, "").unwrap_err().to_string();
+    assert!(why(json!({"type": "text"})).contains("list of blocks"));
+    assert!(why(json!([])).contains("at least one block"));
+    assert!(why(json!([{"type": "gif"}])).contains("block 0 type"));
+    let chart = json!([{"type": "chart", "kind": "bars", "series": [], "alt": "x"}]);
+    assert!(why(chart).contains("doesn't go in this place"), "a chart is not a Feed block");
+    let nine: Vec<Value> = (0..9).map(|i| json!({"type": "text", "md": format!("t{i}")})).collect();
+    assert!(why(json!(nine)).contains("at most 8 blocks"));
+    assert!(why(json!([{"type": "text", "md": "a", "agent": "x"}])).contains("host writes"));
+    let mut w = write(Fold::Tool { fold: None }, "plain", "Trip", 1, "x");
+    w.attachment = Some(json!({"type": "blocks"}));
+    assert!(decide(None, &w, "k", 1).is_err(), "no blocks at all");
+}
+
+#[test]
+fn what_the_validator_stored_is_a_stack_it_accepts_again() {
+    let raw = json!([{"type": "rows", "items": [{"title": "A", "open": {"to": "url", "href": "https://a.b/c"}}]}]);
+    let first = blocks(raw, "").unwrap().unwrap();
+    let again = blocks(first.attachment.as_ref().unwrap()["blocks"].clone(), "").unwrap().unwrap();
+    assert_eq!(first.attachment, again.attachment);
+}
+
+#[test]
+fn a_newer_run_replaces_a_routines_stack_with_a_plain_card() {
+    let mut row = Row(None);
+    let mut first = run("r", true, 1000, "r1");
+    first.attachment = Some(json!({"type": "blocks", "blocks": [{"type": "text", "md": "News"}]}));
+    row.put(&first);
+    assert_eq!(row.post().attachment.as_ref().unwrap()["type"], "blocks");
+    row.put(&run("r", true, 2000, "r2"));
+    assert!(row.post().attachment.is_none());
 }
