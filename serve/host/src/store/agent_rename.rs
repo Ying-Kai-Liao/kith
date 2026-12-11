@@ -151,10 +151,8 @@ impl Store {
             return Ok(Outcome::Busy(busy_now));
         }
         if !rec.hand_moved {
-            let claimed: Vec<String> = open_cards_of(&tx, &rec.new)?
-                .into_iter()
-                .filter(|id| crate::cards::secret::claimed(id))
-                .collect();
+            let claimed: Vec<String> =
+                open_cards_of(&tx, &rec.new)?.into_iter().filter(|id| crate::cards::secret::claimed(id)).collect();
             if !claimed.is_empty() {
                 return Ok(Outcome::Claimed(claimed));
             }
