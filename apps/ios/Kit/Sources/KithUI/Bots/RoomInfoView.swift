@@ -12,6 +12,7 @@ public struct RoomInfoView: View {
     @State private var roomPeople: RoomPeopleStore?
     @State private var addingPerson: PersonPreset?
     @State private var opened: String?
+    @State private var choosingAdd = false
 
     /// `opened` is the member page already pushed (the demo shots).
     public init(groupId: String, adding: Bool = false, opened: String? = nil) {
@@ -71,11 +72,10 @@ public struct RoomInfoView: View {
                     }
                 }
             }
-            if let bot = bots.first { PageFooter(botNote(bot)) }
         }
         .actions { actions }
         .navigationDestination(item: $opened) { id in
-            RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, note: bots.first { $0.botId == id }.map(botNote), remove: remove)
+            RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, since: bots.first { $0.botId == id }.map(sinceLine), remove: remove)
         }
     }
 
@@ -96,27 +96,17 @@ public struct RoomInfoView: View {
     }
 
     @ViewBuilder private var actions: some View {
-        HStack(spacing: 10) {
-            if model.isOwner {
-                if peopleOn {
-                    Menu {
-                        Button("Person") { addingPerson = PersonPreset() }
-                        Button("Agent or bot") { adding = true }
-                    } label: { pillLook("Add", systemImage: "plus") }
-                } else {
-                    PagePill(title: "Add", systemImage: "plus") { adding = true }
+        if model.isOwner {
+            // With the people list on, Add asks what to add first.
+            PagePillPair(primary: .init("Add", systemImage: "plus") { if peopleOn { choosingAdd = true } else { adding = true } },
+                         secondary: .init("Edit", systemImage: "pencil") { editing = true })
+                .confirmationDialog("Add to \(group?.name ?? "the room")", isPresented: $choosingAdd) {
+                    Button("Person") { addingPerson = PersonPreset() }
+                    Button("Agent or bot") { adding = true }
                 }
-            }
+        } else {
             PagePill(title: "Edit", systemImage: "pencil") { editing = true }
         }
-    }
-
-    /// The look of `PagePill` for a Menu's label.
-    private func pillLook(_ title: String, systemImage: String) -> some View {
-        HStack(spacing: 6) { Image(systemName: systemImage); Text(title) }
-            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-            .padding(.horizontal, 16).padding(.vertical, 7)
-            .background(Palette.bubbleAgent, in: Capsule())
     }
 
     @ViewBuilder private var people: some View {
@@ -133,15 +123,15 @@ public struct RoomInfoView: View {
         }
     }
 
-    private func botNote(_ bot: BotGuest) -> String {
-        let when = joined(bot).map { ", \($0)" } ?? ""
-        return "\(bot.name) sees what is said here from when you added it\(when). It never opens a run: only a message of yours gives the room turns."
+    /// What a bot sees, from when it joined: "What's said here since today 7:28 PM".
+    private func sinceLine(_ bot: BotGuest) -> String {
+        "What's said here since \(joined(bot) ?? "you added it")"
     }
 
     /// When the host wrote the join line: "today 11:02".
     private func joined(_ bot: BotGuest) -> String? {
         let line = model.allEntries(groupId).last { $0.data.notice == "botJoined" && ($0.data.text ?? "").hasPrefix(bot.name) }
-        return line.map { RelativeTime.separator($0.date).lowercased() }
+        return line.map { RelativeTime.separator($0.date) }.map { $0.prefix(1).lowercased() + $0.dropFirst() }
     }
 
     /// The existing group edit does it. Returns whether the bot is out of the room.
@@ -160,7 +150,8 @@ private struct RoomMemberPage: View {
     @Environment(\.dismiss) private var pop
     let roomName: String
     let memberId: String
-    let note: String?
+    /// "What's said here since today 7:28 PM"; nil for the owner's own agent.
+    let since: String?
     let remove: (String) async -> Bool
     @State private var removing = false
     @State private var failed = false
@@ -179,10 +170,15 @@ private struct RoomMemberPage: View {
                 RoomBotFace(provider: guest.provider, name: guest.name, size: 64)
             }
         } context: {
-            PageContextLine(agent != nil ? "Answers on its turn" : "Your bot")
+            PageContextLine(agent != nil ? "Answers on its turn" : "Your bot\(guest.map { " \u{00B7} on \($0.providerTitle)" } ?? "")")
         } content: {
             if let guest {
-                if let note { PageFooter(note) }
+                if let since {
+                    PageGrid {
+                        PageRow(title: "Sees", subtitle: since) { TileIcon(systemName: "eye") }
+                        PageRow(title: "Can't start agents", subtitle: "Only your messages do") { TileIcon(systemName: "bolt") }
+                    }
+                }
                 if failed { PageErrorLine("Couldn't remove \(guest.name).", retry: { run(guest) }) }
                 if model.isOwner {
                     PageEndButton("Remove \(guest.name)", role: .destructive,

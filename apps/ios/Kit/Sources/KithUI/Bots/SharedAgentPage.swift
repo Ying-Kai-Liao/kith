@@ -81,7 +81,9 @@ struct SharedAgentPage: View {
         InnerPage(bot?.name ?? "Agent", root: true, thing: true) {
             if let bot { CharacterAvatar(bot: bot, size: 64) }
         } context: {
-            if let bot, !bot.description.isEmpty { PageContextLine(bot.description) }
+            if let bot {
+                PageContextLine(bot.description.isEmpty ? InviteeCrew.possessive(owner) : "\(InviteeCrew.possessive(owner)) \u{00B7} \(bot.description)")
+            }
         } content: {
             if bot != nil {
                 glance
@@ -92,28 +94,25 @@ struct SharedAgentPage: View {
             }
         }
         .actions {
-            HStack(spacing: 10) {
+            if let call, call.blocked == nil {
+                PagePillPair(primary: .init("Message", systemImage: "bubble.left.fill") { dismiss() },
+                             secondary: .init("Call", systemImage: "phone.fill", action: call.start))
+            } else {
                 PagePill(title: "Message", systemImage: "bubble.left.fill") { dismiss() }
-                if let call {
-                    PagePill(title: "Call", systemImage: "phone.fill", action: call.start)
-                        .disabled(call.blocked != nil).opacity(call.blocked == nil ? 1 : 0.4)
-                }
             }
         }
         .task(id: "\(botId)/\(agent)") { await load() }
     }
 
-    /// Her use and what she can do, as one card of rows. Either row is left out when the host doesn't say.
+    /// Her use and what she can do, as two plain rows under the pills. Either row is left out when the host doesn't say.
     @ViewBuilder private var glance: some View {
         let spend = SharedAgentGlance.usage(usage, owner: owner)
         let access = SharedAgentGlance.access(AccessLevel.agentRole(agent, granted: model.hello?.grantedAgents), owner: owner)
         if spend != nil || access != nil {
-            CardSection {
-                if let spend { SheetRow(title: spend.title, detail: spend.detail) }
-                if let access { SheetRow(title: access.title, detail: access.detail) }
+            PageGrid {
+                if let spend { PageRow(title: spend.title, subtitle: spend.detail) { TileIcon(systemName: "chart.bar") } }
+                if let access { PageRow(title: access.title, subtitle: access.detail) { TileIcon(systemName: "bolt") } }
             }
-            .environment(\.cardStyle, .outlined)
-            .environment(\.noteLines, 2)
         }
     }
 

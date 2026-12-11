@@ -36,43 +36,44 @@ struct RoomPeopleSection: View {
         let members = RoomPeopleLogic.inTheRoom(stays: store.stays, people: people, agents: agents)
         let invited = RoomPeopleLogic.invitedRows(invites: store.people.invites, people: people, room: group.id, agents: agents)
         let gone = RoomPeopleLogic.earlier(stays: store.stays, people: people).filter { p in !invited.contains { $0.invite.personId == p.personId } }
-        VStack(alignment: .leading, spacing: 8) {
-            head
-            ForEach(needs) { needsRow($0, people: people) }
-            VStack(spacing: 0) {
-                row(face: Circle().fill(LinearGradient(colors: [Color(hex: 0xF9C3D3), Color(hex: 0xF4A6C4)], startPoint: .top, endPoint: .bottom)), title: "You", detail: "Owner", trailing: EmptyView())
-                if enabled {
-                    ForEach(members) { person in
-                        Divider().padding(.leading, 64)
-                        row(face: Circle().fill(Palette.surface), title: person.name, detail: seen(person), trailing: model.isOwner ? AnyView(action("Remove", color: Palette.danger) { removing = person }) : AnyView(EmptyView()))
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(needs) { needsAlert($0, people: people) }
+            PageSection("People") {
+                PageGrid {
+                    PageRow(title: "You", subtitle: "Owner") {
+                        Circle().fill(LinearGradient(colors: [Color(hex: 0xF9C3D3), Color(hex: 0xF4A6C4)], startPoint: .top, endPoint: .bottom))
                     }
-                    ForEach(invited) { item in
-                        Divider().padding(.leading, 64)
-                        row(face: Image(systemName: "person.badge.plus").foregroundStyle(Palette.muted), title: item.name, detail: invitedLine(item), trailing: invitedAction(item))
-                    }
-                    if !gone.isEmpty {
-                        Divider().padding(.leading, 64)
-                        Button { withAnimation(Motion.layout) { showEarlier.toggle() } } label: {
-                            HStack { Text("Earlier · \(gone.count) \(gone.count == 1 ? "person" : "people")").kithText(.secondary).foregroundStyle(Palette.muted); Spacer(); Image(systemName: showEarlier ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(Palette.muted) }
-                                .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                    if enabled {
+                        ForEach(members) { person in
+                            PageRow(title: person.name, subtitle: seen(person), trailing: model.isOwner ? .pill("Remove") { removing = person } : .none) {
+                                PersonFace(name: person.name, id: person.personId, size: 46)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Earlier, \(gone.count) \(gone.count == 1 ? "person" : "people")")
-                        if showEarlier {
-                            ForEach(gone) { person in
-                                row(face: Circle().fill(Palette.surface), title: person.name, detail: "", trailing: AnyView(action("Add back", color: Palette.accent) { openAdd(PersonPreset(personId: person.personId)) }))
+                        ForEach(invited) { item in
+                            PageRow(title: item.name, subtitle: invitedLine(item), trailing: invitedAction(item)) {
+                                TileIcon(systemName: "person.badge.plus")
+                            }
+                        }
+                        if !gone.isEmpty {
+                            PageRow(title: "Earlier", subtitle: "\(gone.count) \(gone.count == 1 ? "person" : "people")", trailing: .text(showEarlier ? "Hide" : "Show"),
+                                    open: { withAnimation(Motion.layout) { showEarlier.toggle() } }) {
+                                TileIcon(systemName: "clock")
+                            }
+                            if showEarlier {
+                                ForEach(gone) { person in
+                                    PageRow(title: person.name, subtitle: "", trailing: .pill("Add back") { openAdd(PersonPreset(personId: person.personId)) }) {
+                                        PersonFace(name: person.name, id: person.personId, size: 46)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                Text("People see only what's said after joining. Agents answer only when @'d. Every card comes to you.")
-                    .kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
+                PageFooter("People see only what's said after joining. Agents answer only when @'d. Every card comes to you.")
             }
-            if let error = store.error { Text(error).kithText(.secondary).foregroundStyle(Palette.danger).padding(.horizontal, 4) }
+            if let error = store.error { PageErrorLine(error) }
         }
         .kithDialog("Remove \(removing?.name ?? "this person") from \(group.name)?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                     message: "\(removing?.name ?? "This person") stops seeing \(group.name) now. If you add \(removing?.name ?? "the person") again, \(removing?.name ?? "the person") sees only what's said from then on.") {
@@ -86,45 +87,13 @@ struct RoomPeopleSection: View {
         }
     }
 
-    private var head: some View {
-        // The Add pill is the page's; the title matches the other sections.
-        Text("People").font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
-    }
-
-    private func needsRow(_ r: NeedsKaiRow, people: [HostPerson]) -> some View {
+    private func needsAlert(_ r: NeedsKaiRow, people: [HostPerson]) -> some View {
         let person = people.first { $0.personId == r.personId }
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("\(r.name) can't open \(group.name)").kithText(.topBar).foregroundStyle(Palette.ink)
-            Text(r.kind == .revoked ? "\(r.name)'s access is revoked. No agent answers here until \(r.name) is removed or restored." : RoomPeopleLogic.lackLine(r.missing))
-                .kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                if r.kind == .missing {
-                    pill("Give \(RoomPeopleLogic.joined(r.missing.map(\.name)))", ink: true) { openAdd(PersonPreset(personId: r.personId, giveOnly: true)) }
-                    pill("Remove", ink: false) { removing = person }
-                } else {
-                    pill("Remove", ink: true) { removing = person }
-                }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .contain)
-    }
-
-    private func pill(_ title: String, ink: Bool, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink ? Palette.background : Palette.ink)
-                .padding(.horizontal, 14).frame(minHeight: 44)
-                .background(ink ? AnyShapeStyle(Palette.ink) : AnyShapeStyle(Color.clear), in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.border, lineWidth: ink ? 0 : 1))
-        }
-        .buttonStyle(.plain).disabled(store.busy)
-    }
-
-    private func action(_ title: String, color: Color, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(color).frame(minWidth: 60, minHeight: 44).contentShape(Rectangle()) }
-            .buttonStyle(.plain).disabled(store.busy)
+        let detail = r.kind == .revoked ? "\(r.name)'s access is revoked. No agent answers here until \(r.name) is removed or restored." : RoomPeopleLogic.lackLine(r.missing)
+        let action: PageAlert.Action = r.kind == .missing
+            ? .init("Give \(RoomPeopleLogic.joined(r.missing.map(\.name)))") { openAdd(PersonPreset(personId: r.personId, giveOnly: true)) }
+            : .init("Remove") { removing = person }
+        return PageAlert(title: "\(r.name) can't open \(group.name)", detail: detail, action: store.busy ? nil : action)
     }
 
     private func invitedLine(_ item: InvitedRow) -> String {
@@ -135,12 +104,12 @@ struct RoomPeopleSection: View {
         }
     }
 
-    private func invitedAction(_ item: InvitedRow) -> AnyView {
+    private func invitedAction(_ item: InvitedRow) -> PageRowTrailing {
         switch item.state {
-        case .ranOut: AnyView(action("Invite again", color: Palette.accent) { openAdd(PersonPreset(personId: item.invite.personId, invite: true)) })
-        case .accepted where !item.missing.isEmpty: AnyView(action("Give \(RoomPeopleLogic.joined(item.missing.map(\.name)))", color: Palette.accent) { openAdd(PersonPreset(personId: item.invite.personId, giveOnly: true)) })
-        case .waiting: AnyView(action("Cancel", color: Palette.danger) { cancelling = item })
-        default: AnyView(EmptyView())
+        case .ranOut: .pill("Invite again") { openAdd(PersonPreset(personId: item.invite.personId, invite: true)) }
+        case .accepted where !item.missing.isEmpty: .pill("Give \(RoomPeopleLogic.joined(item.missing.map(\.name)))") { openAdd(PersonPreset(personId: item.invite.personId, giveOnly: true)) }
+        case .waiting: .pill("Cancel") { cancelling = item }
+        default: .none
         }
     }
 
@@ -149,19 +118,6 @@ struct RoomPeopleSection: View {
         guard let last = person.lastSeen else { return "" }
         let hours = max(1, Int(Date.now.timeIntervalSince(last) / 3600))
         return hours >= 48 ? "Seen \(hours / 24) d ago" : "Seen \(hours) h ago"
-    }
-
-    private func row(face: some View, title: String, detail: String, trailing: some View) -> some View {
-        HStack(spacing: 14) {
-            face.frame(width: 40, height: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).kithText(.topBar).foregroundStyle(Palette.ink).lineLimit(1)
-                if !detail.isEmpty { Text(detail).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true) }
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 56)
     }
 }
 

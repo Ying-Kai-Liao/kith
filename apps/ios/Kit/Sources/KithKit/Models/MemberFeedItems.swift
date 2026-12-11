@@ -71,27 +71,30 @@ public enum SharedAgentGlance {
         cents % 100 == 0 ? "$\(cents / 100)" : String(format: "$%.2f", Double(cents) / 100)
     }
 
-    /// The usage card: a headline and the line under it. nil when the host has no answer for the agent (an older host,
-    /// or a ledger that says nothing), so the card stays out.
+    /// The "This month" row: what she has used, and who pays. nil when the host has no answer for the agent (an older
+    /// host, or a ledger that says nothing), so the row stays out.
     public static func usage(_ row: HostContract.MyUsageAgent?, owner: String) -> (title: String, detail: String)? {
         guard let row else { return nil }
-        let detail = "Your use this month \u{00B7} on \(InviteeCrew.possessive(owner)) account"
+        let amount: String
         switch (row.spentCents, row.limitCents, row.limitUnknown == true) {
-        case (let spent?, _, true): return ("\(money(spent)) \u{00B7} Limit unknown", detail)
-        case (nil, _, true): return ("Limit unknown", detail)
-        case (let spent?, let limit?, false): return ("\(money(spent)) of \(money(limit))", detail)
-        case (let spent?, nil, false): return (money(spent), detail)
-        case (nil, let limit?, false): return ("\(money(limit)) limit", detail)
+        case (let spent?, _, true): amount = "\(money(spent)) \u{00B7} Limit unknown"
+        case (nil, _, true): amount = "Limit unknown"
+        case (let spent?, let limit?, false): amount = "\(money(spent)) of \(money(limit))"
+        case (let spent?, nil, false): amount = money(spent)
+        case (nil, let limit?, false): amount = "\(money(limit)) limit"
         case (nil, nil, false): return nil
         }
+        return ("This month", "\(amount) \u{00B7} \(owner) pays")
     }
 
-    /// "Can work" / "Can ask" with its line and who set it; nil for an agent that isn't granted.
+    /// What she can do with the agent; nil for an agent that isn't granted.
     public static func access(_ role: InviteRole?, owner: String) -> (title: String, detail: String)? {
         switch role {
-        case .member: ("Can work", "Does work for you in what \(owner) shared \u{00B7} set by \(owner)")
-        case .guest: ("Can ask", "Answers your questions, changes nothing \u{00B7} set by \(owner)")
+        case .member: ("You can", "Chat and start tasks")
+        case .guest: ("You can", "Chat and ask")
         case nil: nil
         }
+    }
+}
     }
 }
