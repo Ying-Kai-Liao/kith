@@ -23,7 +23,9 @@ struct RowsBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.items.prefix(shown).enumerated()), id: \.offset) { index, row in
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
-                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize, context: context)
+                // In the Feed the card is narrow (the avatar column takes a quarter of it): the trail drops under the sub and
+                // a title may wrap, so a news row reads whole instead of cut to a few words.
+                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, context: context)
             }
             if rows.items.count > limit {
                 Rectangle().fill(Palette.line).frame(height: 1)
