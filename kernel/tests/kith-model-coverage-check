@@ -37,7 +37,7 @@ python3 -I - "$ROOT" "$CI" "${VERIFICATION_DIR:-$ROOT/verification}" <<'EOF'
 import fnmatch, glob, os, re, subprocess, sys
 root, ci, vdir = sys.argv[1:4]
 # verification/<dir> -> the dorny/paths-filter name in the `changes` job
-FILTER = {'guest-accounts': 'guest_accounts', 'holder-idle': 'holder_idle', 'lease': 'lease', 'registry': 'registry', 'revoke': 'revoke',
+FILTER = {'follow-ups': 'follow_ups', 'guest-accounts': 'guest_accounts', 'holder-idle': 'holder_idle', 'lease': 'lease', 'registry': 'registry', 'revoke': 'revoke',
           'schedule-fire': 'schedule_fire', 'secrets': 'secrets', 'team': 'team', 'threads': 'threads', 'writer-lock': 'writer_lock'}
 text = open(ci).read()
 filters, cur = {}, None
