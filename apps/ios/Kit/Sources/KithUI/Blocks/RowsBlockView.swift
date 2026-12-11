@@ -25,7 +25,7 @@ struct RowsBlockView: View {
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 // In the Feed the card is narrow (the avatar column takes a quarter of it): the trail drops under the sub and
                 // a title may wrap, so a news row reads whole instead of cut to a few words.
-                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, feedLimits: place == .feed && !typeSize.isAccessibilitySize, context: context)
+                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, feed: place == .feed, feedLimits: place == .feed && !typeSize.isAccessibilitySize, context: context)
             }
             if rows.items.count > limit {
                 Rectangle().fill(Palette.line).frame(height: 1)
@@ -53,6 +53,8 @@ private struct RowItem: View {
     /// In the Feed (not at accessibility sizes) a row is capped: title 2 lines, sub 2, the trail one caption-size source
     /// line, so a long headline can't grow the card without end.
     var feedLimits = false
+    /// The Feed's source line is caption size at every text size; only the line caps lift at accessibility sizes.
+    var feed = false
     let context: BlockContext
 
     private var target: Blocks.Target? { row.open.flatMap { $0.to == .unknown ? nil : $0 } }
@@ -81,7 +83,7 @@ private struct RowItem: View {
                 if let sub = row.sub, !sub.isEmpty {
                     Text(sub).font(.footnote).foregroundStyle(Palette.muted).lineLimit(feedLimits ? 2 : stacked ? nil : 2)
                 }
-                if stacked, let trail { trail.font(feedLimits ? .caption : nil).lineLimit(feedLimits ? 1 : nil) }
+                if stacked, let trail { trail.font(feed ? .caption : nil).lineLimit(feedLimits ? 1 : nil) }
             }
             if !stacked {
                 Spacer(minLength: 8)
