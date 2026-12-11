@@ -78,8 +78,10 @@ struct ProjectTopicsSection: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 }
                 .font(.subheadline).foregroundStyle(Palette.secondary)
-                .frame(minHeight: BlockMetrics.tapTarget)
+                // 44 pt tap area that takes no layout: the title row stays its own height.
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
+                .padding(.vertical, -11)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("\(ProjectPageRules.topicCount(topics.total)), all topics"))

@@ -62,9 +62,11 @@ struct ProjectPageView: View {
             ProjectTopicsSection(projectId: projectId, sources: sources) { link = .allTopics }
             if let unreachable {
                 PageErrorLine("Couldn\u{2019}t reach \(unreachable).") { Task { await refresh() } }
+                    .padding(.leading, -4) // PageKit indents these 4 pt; here they sit on the margin
             }
             if let page {
                 PageFooter(ProjectPageRules.footer(kind: page.kind.title, agent: ownerName(page.agent), when: page.when))
+                    .padding(.leading, -4)
             }
         }
         .menu { menuItems }

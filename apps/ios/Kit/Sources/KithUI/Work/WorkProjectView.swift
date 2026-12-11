@@ -32,11 +32,11 @@ struct WorkProjectView: View {
             WorkSearchField(prompt: "Search topics", text: $search)
                 .onChange(of: search) { limit = WorkBoard.pageSize }
             ForEach(page.groups) { group in
-                PageSection(group.title) {
+                WorkTitledSection(title: group.title, inset: 0) {
                     WorkItemGrid {
                         ForEach(group.entries) { entry in
                             if let source = sources.first(where: { $0.id == entry.computerId }) {
-                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, showsProject: projectId.isEmpty)
+                                WorkRow(entry: entry, source: source, showsHost: sources.count > 1, flush: true, showsProject: projectId.isEmpty)
                             }
                         }
                     }
@@ -50,7 +50,6 @@ struct WorkProjectView: View {
                     withAnimation(Motion.fade) { limit += WorkBoard.pageSize }
                 }
                 .frame(minHeight: 44)
-                .padding(.leading, 4)
                 .padding(.top, -8)
             }
         }
