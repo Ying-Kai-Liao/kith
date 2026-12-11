@@ -13,7 +13,6 @@ struct YouView: View {
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var route: YouRoute?
-    @State private var showKeys = false
     @State private var showBots = false
     /// The computer's people, for the names on a device waiting to connect.
     @State private var names: PeopleStore?
@@ -33,8 +32,7 @@ struct YouView: View {
 
     init(opening: YouOpening? = nil) {
         self.opening = opening
-        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : nil)
-        _showKeys = State(initialValue: opening == .keys)
+        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : opening == .keys ? .keys : nil)
         _showBots = State(initialValue: opening == .bots)
     }
 
@@ -96,7 +94,7 @@ struct YouView: View {
                             PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { route = .extensions }) {
                                 TileIcon(systemName: "puzzlepiece.extension")
                             }
-                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { showKeys = true }) {
+                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { route = .keys }) {
                                 TileIcon(systemName: "key")
                             }
                             .accessibilityHint("Service keys on \(store.hostName)")
@@ -189,14 +187,6 @@ struct YouView: View {
                 YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
             } else {
                 BotsView(stores: botStores)
-            }
-        }
-        .kithSheet(isPresented: $showKeys) {
-            if let store = ownedStore {
-                // The one store `load()` made; a store built here would restart its load on every render.
-                if let keys, keysComputer == store.computer.id {
-                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
-                }
             }
         }
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
@@ -357,6 +347,11 @@ struct YouView: View {
         case .account: AccountSwitcherView(pushed: true)
         case .usage: YouUsagePage()
         case .extensions: YouExtensionsPage()
+        case .keys:
+            // The one store `load()` made; a store built here would restart its load on every render.
+            if let store = ownedStore, let keys, keysComputer == store.computer.id {
+                KeysAndAccountsView(keys: keys, hostName: store.hostName, root: false, back: "You")
+            }
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
@@ -434,7 +429,7 @@ enum YouOpening { case widgets, keys, bots, extensions }
 
 /// Where a pushed page of You goes.
 enum YouRoute: Hashable, Identifiable {
-    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions
+    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions, keys
     case sharer(YouSharer)
 
     var id: Self { self }
