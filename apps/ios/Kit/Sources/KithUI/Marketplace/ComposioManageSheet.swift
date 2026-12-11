@@ -60,7 +60,7 @@ struct ComposioManageSheet: View {
         let built = InnerPage(app.name, root: back == nil, back: back, thing: true) {
             AppLogo(url: app.logo, name: app.name, size: 64)
         } context: {
-            if !app.description.isEmpty { PageContextLine(app.description) }
+            if let line = app.description, !line.isEmpty { PageContextLine(line) }
         } content: {
             if !signedOut { account }
             whoHasIt
@@ -125,7 +125,7 @@ struct ComposioManageSheet: View {
         InnerPage(app.name, root: back == nil, back: back, thing: true) {
             AppLogo(url: app.logo, name: app.name, size: 64)
         } context: {
-            if !app.description.isEmpty { PageContextLine(app.description) }
+            if let line = app.description, !line.isEmpty { PageContextLine(line) }
         } content: {
             PageErrorLine(text)
         }
