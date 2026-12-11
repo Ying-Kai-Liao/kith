@@ -58,6 +58,7 @@ struct ProjectPageView: View {
                 }
             } else if unreachable == nil {
                 PageSkeleton(rows: 3)
+                    .padding(.horizontal, -12) // the shared skeleton insets its rows; here they sit on the margin
             }
             ProjectTopicsSection(projectId: projectId, sources: sources) { link = .allTopics }
             if let unreachable {

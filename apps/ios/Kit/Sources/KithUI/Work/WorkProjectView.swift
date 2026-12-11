@@ -44,6 +44,7 @@ struct WorkProjectView: View {
             }
             if page.groups.isEmpty, !search.isEmpty {
                 PageEmptyLine("No topics match \u{201C}\(search)\u{201D}.")
+                    .padding(.leading, -4)
             }
             if full.shown > page.shown {
                 PageSeeAll(label: "More topics") {

@@ -79,9 +79,9 @@ struct ProjectTopicsSection: View {
                 }
                 .font(.subheadline).foregroundStyle(Palette.secondary)
                 // 44 pt tap area that takes no layout: the title row stays its own height.
-                .padding(.vertical, 11)
+                .padding(.vertical, 12)
                 .contentShape(Rectangle())
-                .padding(.vertical, -11)
+                .padding(.vertical, -12)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("\(ProjectPageRules.topicCount(topics.total)), all topics"))
