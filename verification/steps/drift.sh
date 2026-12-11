@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The commit at which the model was confirmed to describe the files below (the Steps.tla header maps its actions to them).
-SYNC=f1187c4156630c782f3be7097cf4803e887680f9
+SYNC=3fc6550692c1c7f9287e13fa55b1156ce829fce7
 
 FILES=(
   core/kernel/src/steps/run.rs        # the pass: lock, kill_overdue on busy, min_gap, grant, record-then-run (spawn_parked, go_and_wait)
