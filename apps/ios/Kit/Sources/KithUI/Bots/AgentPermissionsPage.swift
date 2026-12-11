@@ -46,7 +46,6 @@ struct AgentPermissionsPage: View {
                     TileIcon(systemName: "sparkles")
                 }
             }
-            PageFooter("Say it in your words. \(name) shows the change and waits for your Allow.")
         }
         .onBack { goBack?() }
         .environment(\.cardStyle, .outlined)
@@ -60,7 +59,7 @@ struct AgentPermissionsPage: View {
                 ? HqSetting.permissionModes : HqSetting.permissionModes + [(id: current, label: HqSetting.permissionLabel(current))]
             PageGrid {
                 ForEach(known, id: \.id) { mode in
-                    PageRow(title: mode.label, subtitle: HqSetting.permissionDetail(mode.id) ?? "",
+                    PageRow(title: AgentPermissions.modeName(mode.id), subtitle: AgentPermissions.modeLine(mode.id) ?? "",
                             trailing: mode.id == current ? .done(label: "Selected") : .none,
                             open: {
                                 guard mode.id != current else { return }
@@ -70,7 +69,6 @@ struct AgentPermissionsPage: View {
                 }
             }
             if kith.permissionError != nil { PageErrorLine("Couldn't change what it asks before.") }
-            PageFooter("Kept by Kith on this computer. Every chat of this agent uses it from its next turn.")
         }
     }
 
@@ -82,7 +80,7 @@ struct AgentPermissionsPage: View {
                 PageGrid {
                     ForEach(group.lines) { line in
                         let sub = [line.source, line.detail].compactMap { $0 }.joined(separator: " · ")
-                        SettingRow(line.text, subtitle: sub.isEmpty ? nil : sub, icon: Self.icon(group.id)) {
+                        SettingRow(line.text, subtitle: sub.isEmpty ? nil : sub, icon: Self.icon(group.id, line.text)) {
                             if line.removable { remove(line) }
                         }
                     }
@@ -93,12 +91,12 @@ struct AgentPermissionsPage: View {
         }
     }
 
-    private static func icon(_ group: String) -> String {
-        switch group {
-        case "deny": "nosign"
-        case "ask": "questionmark.circle"
-        default: "checkmark.shield"
-        }
+    /// The tool the rule is about: a terminal for commands, a document for reads, the group's own sign otherwise.
+    private static func icon(_ group: String, _ rule: String) -> String {
+        if group == "deny" { return "nosign" }
+        if rule.hasPrefix("Bash") { return "terminal" }
+        if rule.hasPrefix("Read") { return "doc.text" }
+        return group == "ask" ? "questionmark.circle" : "checkmark.shield"
     }
 
     @ViewBuilder private func remove(_ line: PermissionLine) -> some View {

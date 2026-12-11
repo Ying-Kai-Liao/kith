@@ -281,7 +281,7 @@ struct AgentPageView: View {
 
     private var limitValue: String {
         guard let usage else { return usageFailed ? "Unavailable" : "…" }
-        return usage.limit.map { Spend.money($0) } ?? "None"
+        return usage.limit.map { Spend.money($0) + " a month" } ?? "None"
     }
 
     /// Who may use it, for the People card; nil while the ledger loads.
@@ -359,7 +359,7 @@ struct AgentPageView: View {
                 loadingPage(subpage)
             }
         case .accounts:
-            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced }, openBackups: { self.subpage = .backups })
+            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced })
         case .backups:
             BackupsComputerSection(store: model, back: "Accounts", goBack: { self.subpage = .accounts })
         case .people:

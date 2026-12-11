@@ -36,12 +36,12 @@ private let rules: [HostContract.AgentRule] = [
     #expect(groups.allSatisfy { $0.lines.isEmpty })
 }
 
-@Test func asksBeforeSaysRiskyStepsUnlessChecksAreOff() throws {
+@Test func asksBeforeNamesTheTickedMode() throws {
     #expect(AgentPermissions.askLabel(nil) == nil)
     var info = try JSONDecoder().decode(KithInfo.self, from: Data(#"{"agent":"a"}"#.utf8))
     #expect(AgentPermissions.askLabel(info) == "Risky steps")
     info.permissionMode = "default"
-    #expect(AgentPermissions.askLabel(info) == "Risky steps")
+    #expect(AgentPermissions.askLabel(info) == "Default")
     info.permissionMode = "bypassPermissions"
     #expect(AgentPermissions.askLabel(info) == "Never asks")
 }

@@ -22,19 +22,36 @@ public struct BackupsStatusSection: View {
     }
 }
 
-/// One computer's backups page, pushed from its row: the main account turns start on, then the backups in order.
+/// One computer's backups as a page of their own, for a host that opens it from its own row.
 /// `goBack` is for a host that shows the page by its own state rather than a navigation push; nil dismisses.
 public struct BackupsComputerSection: View {
     let store: BotStore
     let back: String?
     let goBack: (() -> Void)?
-    @State private var phase: Phase = .loading
 
     public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil) {
         self.store = store
         self.back = back
         self.goBack = goBack
     }
+
+    public var body: some View {
+        InnerPage("Backups", back: back) {
+            TileIcon(systemName: "arrow.triangle.2.circlepath").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(store.hostName)
+        } content: {
+            BackupsSections(store: store)
+        }
+        .onBack { goBack?() }
+        .environment(\.cardStyle, .outlined)
+    }
+}
+
+/// The main account turns start on, then the backups in order: the sections the accounts page ends with.
+struct BackupsSections: View {
+    let store: BotStore
+    @State private var phase: Phase = .loading
 
     private enum Phase {
         case loading
@@ -44,17 +61,13 @@ public struct BackupsComputerSection: View {
         case unsupported
     }
 
-    public var body: some View {
-        InnerPage("Backups", back: back) {
-            TileIcon(systemName: "arrow.triangle.2.circlepath").frame(width: 36, height: 36)
-        } context: {
-            PageContextLine(store.hostName)
-        } content: {
+    var body: some View {
+        Group {
             switch phase {
             case .loading:
-                PageSkeleton(rows: 3)
+                PageSkeleton(rows: 2)
             case .unsupported:
-                PageEmptyLine("This computer doesn't list backups.")
+                EmptyView()
             case .failed:
                 PageErrorLine("Couldn't read the backups.") { Task { await load() } }
             case .loaded(let backups):
@@ -72,16 +85,10 @@ public struct BackupsComputerSection: View {
                         }
                     }
                 }
-                PageFooter(footer)
+                PageFooter("Change these on \(store.hostName).")
             }
         }
-        .onBack { goBack?() }
-        .environment(\.cardStyle, .outlined)
         .task(id: store.computer.id) { await load() }
-    }
-
-    private var footer: String {
-        "Turns start on the main account. When it runs out of usage, they move down this list until the limit lifts. Change both on the computer." // pronoun-ok: about bots, agents or things
     }
 
     private func load() async {
@@ -104,11 +111,12 @@ private struct MainAccountRows: View {
     var body: some View {
         let entry = backups.mainGlobal.map { backups.entry($0) }
         PageGrid {
-            PageRow(title: backups.mainGlobal ?? "Default login", subtitle: entry.map { "The computer's, \($0.state())" } ?? "The computer's",
+            PageRow(title: backups.mainGlobal.map(AccountWords.name) ?? "Default login",
+                    subtitle: entry.map { "\(AccountWords.sentence($0.state())) · the computer's own" } ?? "The computer's own",
                     warning: entry.map { !$0.ready } ?? false) { TileIcon(systemName: "person.crop.circle") }
             ForEach(backups.ownMains, id: \.agent) { own in
                 VStack(alignment: .leading, spacing: 4) {
-                    PageRow(title: own.main.id, subtitle: "\(own.agent), \(own.main.state)", warning: !own.main.ready) {
+                    PageRow(title: AccountWords.name(own.main.id), subtitle: "\(own.agent) · \(AccountWords.sentence(own.main.state))", warning: !own.main.ready) {
                         TileIcon(systemName: "person.crop.circle")
                     }
                     if !own.main.ready, let fix = own.main.fix { FixLine(fix: fix) }
@@ -125,7 +133,7 @@ private struct BackupRow: View {
     var body: some View {
         let out = entry.isOut()
         VStack(alignment: .leading, spacing: 4) {
-            PageRow(title: entry.id, subtitle: entry.state(), warning: out || !entry.ready) {
+            PageRow(title: AccountWords.name(entry.id), subtitle: AccountWords.sentence(entry.state()), warning: out || !entry.ready) {
                 TileIcon(systemName: index <= 50 ? "\(index).circle" : "circle")
             }
             if !entry.ready, !out, let fix = entry.fix { FixLine(fix: fix) }

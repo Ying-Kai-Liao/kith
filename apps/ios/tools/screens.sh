@@ -251,6 +251,7 @@ modes=(
   "demo-bots-detail|-kithDemoScreens bots-detail"
   "demo-agent-accounts|-kithDemoScreens agent-accounts"
   "demo-agent-backups|-kithDemoScreens agent-backups"
+  "demo-agent-advanced-more|-kithDemoScreens agent-advanced-more"
   "demo-work-project|-kithDemoScreens work-project"
   "demo-work-project-search|-kithDemoScreens work-project-search"
 )

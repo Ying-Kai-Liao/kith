@@ -59,9 +59,29 @@ enum AgentPermissions {
     /// The rule id a removable line stands for.
     static func ruleId(_ line: PermissionLine) -> String { String(line.id.dropFirst("allowed/".count)) }
 
-    /// "Asks before: Risky steps" on the agent page, from kith's answer: "Never asks" only when permission checks are off.
+    /// The mode names on the Asks before page and in Advanced's row, in the board's words.
+    static func modeName(_ mode: String) -> String {
+        switch HqSetting.permissionMode(mode) {
+        case "auto": "Risky steps"
+        case "bypassPermissions": "Never asks"
+        default: HqSetting.permissionLabel(mode)
+        }
+    }
+
+    /// One short line under each mode; the longer ones in KithKit don't fit a row.
+    static func modeLine(_ mode: String) -> String? {
+        switch HqSetting.permissionMode(mode) {
+        case "default": "Asks the first time"
+        case "acceptEdits": "Edits without asking"
+        case "plan": "Plans, changes nothing"
+        case "auto": "Asks only for risky steps"
+        case "bypassPermissions": "No checks"
+        default: nil
+        }
+    }
+
+    /// The mode that is ticked, as the Advanced row shows it.
     static func askLabel(_ info: KithInfo?) -> String? {
-        info.map { HqSetting.permissionMode($0.permissionMode ?? "auto") == "bypassPermissions" ? "Never asks" : "Risky steps" }
+        info.map { modeName($0.permissionMode ?? "auto") }
     }
 }
-

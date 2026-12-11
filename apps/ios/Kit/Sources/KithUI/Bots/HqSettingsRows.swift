@@ -85,7 +85,7 @@ struct HqSettingsRows: View {
             } label: {
                 SettingRow(row.label, icon: icon(row.key)) {
                     HStack(spacing: 6) {
-                        Text(choices(row).first { $0.id == row.value }?.label ?? HqSetting.display(row.value)).font(.subheadline).foregroundStyle(Palette.secondary)
+                        Text(pageValue(row)).font(.subheadline).foregroundStyle(Palette.secondary)
                         Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Palette.tertiary)
                     }
                 }
@@ -94,9 +94,16 @@ struct HqSettingsRows: View {
             .accessibilityLabel(row.label)
         } else {
             SettingRow(row.label, icon: icon(row.key)) {
-                Text(HqSetting.display(row.value)).font(.subheadline).foregroundStyle(Palette.secondary)
+                Text(pageValue(row)).font(.subheadline).foregroundStyle(Palette.secondary)
             }
         }
+    }
+
+    /// The value as a word: "Opus", and the engine without its version (that is under About > Version).
+    private func pageValue(_ row: HqSetting) -> String {
+        var text = choices(row).first { $0.id == row.value }?.label ?? HqSetting.display(row.value)
+        if row.key == .harness, let range = text.range(of: #"\s+\d[\d.]*$"#, options: .regularExpression) { text.removeSubrange(range) }
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     /// A refused write says which setting, never the CLI's own words; the page's pull-to-refresh reads the truth again.

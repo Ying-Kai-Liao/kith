@@ -31,7 +31,7 @@ enum DemoHarness {
 
     /// The backups page, when the demo asks for it.
     static var backups: Backups? {
-        guard DemoScreens.name == "agent-backups" else { return nil }
+        guard DemoScreens.name == "agent-backups" || DemoScreens.name == "agent-accounts" else { return nil }
         let json: [String: Any] = [
             "global": ["codex", "claude:work"],
             "agents": [String: [String]](),

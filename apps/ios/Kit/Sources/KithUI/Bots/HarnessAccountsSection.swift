@@ -10,18 +10,15 @@ public struct HarnessAccountsSection: View {
     let back: String?
     /// Where Back goes when a host shows the page by its own state rather than a push; nil dismisses.
     let goBack: (() -> Void)?
-    /// Opens the backups page; nil where there is none to open.
-    let openBackups: (() -> Void)?
     @State private var phase: Phase = .loading
     @State private var busy = false
     @State private var saveFailed = false
     @State private var removing: HarnessAccount?
 
-    public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil, openBackups: (() -> Void)? = nil) {
+    public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil) {
         self.store = store
         self.back = back
         self.goBack = goBack
-        self.openBackups = openBackups
     }
 
     private enum Phase {
@@ -44,15 +41,7 @@ public struct HarnessAccountsSection: View {
             case .failed:
                 PageErrorLine("Couldn't read the accounts.") { Task { await load() } }
             case .unsupported:
-                if let openBackups {
-                    PageGrid {
-                        PageRow(title: "Backups", subtitle: "Where turns go when the main account runs out", trailing: .chevron, open: openBackups) {
-                            TileIcon(systemName: "arrow.triangle.2.circlepath")
-                        }
-                    }
-                } else {
-                    PageEmptyLine("This computer doesn't list accounts.")
-                }
+                BackupsSections(store: store)
             case .loaded(let accounts):
                 content(accounts)
             }
@@ -89,16 +78,12 @@ public struct HarnessAccountsSection: View {
                 }
                 .accessibilityLabel("When one runs out")
             }
-            PageFooter(accounts.policy == "spread"
-                       ? "Turns share the accounts in use."
-                       : "Turns use the accounts in use, in order, until each is full.")
             PageGrid {
-                SettingToggleRow("Other engines", subtitle: "Can use other engines' accounts", icon: "arrow.left.arrow.right",
+                SettingToggleRow("Other engines", subtitle: "Use their accounts too", icon: "arrow.left.arrow.right", // pronoun-ok: about bots, agents or things
                                  isOn: Binding(get: { accounts.crossHarness }, set: { v in
                                      run { try await $0.accountCrossHarness(value: v ? "on" : "off") }
                                  }))
             }
-            PageFooter("Turns move to another engine only if Codex is in that agent's list.")
             if saveFailed { PageErrorLine("Couldn't save that.") }
 
             PageSection("In use") {
@@ -143,6 +128,7 @@ public struct HarnessAccountsSection: View {
                     }
                 }
             }
+            BackupsSections(store: store)
             PageFooter("Add an account on the computer (Settings → Accounts, or `kith account add`).")
         }
         .disabled(busy)
@@ -187,10 +173,16 @@ struct AccountSetRow: View {
     let back: () -> Void
     let remove: () -> Void
 
+    /// "Claude Code · Ready · 5 h 62%": the engine, the state as a sentence, then each usage window that has a number.
+    private var subtitle: String {
+        let state = account.status == .signedOut ? "Signed out" : AccountWords.sentence(account.state())
+        let windows = account.windows.compactMap { w in w.percent.map { "\(w.name.lowercased()) \(Int($0.rounded()))%" } }
+        return ([AccountWords.engine(account.harness), state] + windows).joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            SettingRow(account.account.isEmpty ? account.id : account.account, subtitle: "\(account.harness) · \(account.state())",
-                       icon: "person.crop.circle") {
+            SettingRow(AccountWords.name(account.id), subtitle: subtitle, icon: "person.crop.circle") {
                 Menu {
                     if let index {
                         Button("Move up") { move(-1) }.disabled(index == 0)
@@ -198,20 +190,12 @@ struct AccountSetRow: View {
                     }
                     Button(index == nil ? "Start using" : "Stop using", action: toggleSet)
                     if account.status == .out { Button("It's back", action: back) }
+                    if account.status == .signedOut, let fix = account.fix { Button("Copy the sign-in command") { UIPasteboard.general.string = fix } }
                     Button("Remove", role: .destructive, action: remove)
                 } label: {
                     Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Palette.secondary).frame(width: 32, height: 32)
                 }
                 .accessibilityLabel("More for \(account.id)")
-            }
-            if account.status == .signedOut, let fix = account.fix { FixLine(fix: fix) }
-            ForEach(account.windows, id: \.name) { w in
-                HStack(spacing: 6) {
-                    Text(w.name)
-                    if let p = w.percent { Text("\(Int(p.rounded()))%").monospacedDigit() }
-                    if let r = w.resetsAt { Text("resets \(r.formatted(date: .omitted, time: .shortened))") }
-                }
-                .font(.footnote).foregroundStyle(Palette.secondary).padding(.horizontal, 12)
             }
             if !account.pins.isEmpty {
                 Text("Always used by " + account.pins.map { $0.only ? "\($0.agent) (only)" : $0.agent }.joined(separator: ", "))
@@ -232,7 +216,7 @@ private struct AgentAccountsRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation { open.toggle() } } label: {
-                SettingRow(name, subtitle: agent.allOut ? "All at their limit" : agent.harness, icon: "person") { // pronoun-ok: about bots, agents or things
+                SettingRow(name, subtitle: agent.allOut ? "All at their limit" : AccountWords.engine(agent.harness), icon: "person") { // pronoun-ok: about bots, agents or things
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
                 }
             }

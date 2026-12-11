@@ -21,7 +21,7 @@ public enum DemoAgent {
     /// The agent page's own page for a demo screen name; nil is the page itself.
     static func subpage(_ screen: String) -> AgentSubpage? {
         switch screen {
-        case "agent-advanced": .advanced
+        case "agent-advanced", "agent-advanced-more": .advanced
         case "agent-permissions": .permissions
         case "agent-keys", "agent-keys-give", "agent-keys-new": .keys
         case "agent-topics": .topics

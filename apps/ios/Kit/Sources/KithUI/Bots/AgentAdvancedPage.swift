@@ -41,9 +41,10 @@ struct AgentAdvancedPage: View {
                 PageRow(title: "Ask \(name) to change these", subtitle: "", trailing: .chevron,
                         open: { askAgent("I want to change how you work: ") }) { TileIcon(systemName: "sparkles") }
             }
-            PageFooter("Say it in your words. \(name) shows the change and waits for your Allow.")
-            limits
-            thinking
+            if !lowerHalfOnly {
+                limits
+                thinking
+            }
             keys
             switches
             workspace
@@ -64,7 +65,7 @@ struct AgentAdvancedPage: View {
                 if let prompt = rules.rolePrompt {
                     PageInstructionsRow(text: prompt)
                 } else {
-                    PageRow(title: "Instructions", subtitle: draft.description.isEmpty ? "Rules that always apply" : String(draft.description.prefix(90)),
+                    PageRow(title: "Instructions", subtitle: "Rules that always apply",
                             trailing: .chevron, open: rules.editInstructions) { TileIcon(systemName: "doc.text") }
                 }
                 valueRow("Asks before", icon: "checkmark.shield", value: rules.asksBefore, enabled: access?.available != false) { open(.permissions) }
@@ -152,6 +153,15 @@ struct AgentAdvancedPage: View {
         }
     }
 
+    /// The `agent-advanced-more` shot draws only what is below the fold of `agent-advanced`.
+    private var lowerHalfOnly: Bool {
+        #if DEBUG
+        return DemoScreens.name == "agent-advanced-more"
+        #else
+        return false
+        #endif
+    }
+
     private var keysValue: String {
         guard let access else { return "" }
         if case .loaded = access.keys { return access.held.isEmpty ? "None" : "\(access.held.count)" }
@@ -167,7 +177,7 @@ private struct PageInstructionsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PageRow(title: "Instructions", subtitle: open ? "" : String(text.prefix(90)), trailing: .chevron, open: {
+            PageRow(title: "Instructions", subtitle: open ? "" : "Rules that always apply", trailing: .chevron, open: {
                 withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { open.toggle() }
             }) { TileIcon(systemName: "doc.text") }
             .accessibilityValue(open ? "Expanded" : "Collapsed")
