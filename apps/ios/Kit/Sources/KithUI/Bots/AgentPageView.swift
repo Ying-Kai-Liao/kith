@@ -359,7 +359,7 @@ struct AgentPageView: View {
                 loadingPage(subpage)
             }
         case .accounts:
-            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced })
+            HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced }, openBackups: { self.subpage = .backups })
         case .backups:
             BackupsComputerSection(store: model, back: "Accounts", goBack: { self.subpage = .accounts })
         case .people:

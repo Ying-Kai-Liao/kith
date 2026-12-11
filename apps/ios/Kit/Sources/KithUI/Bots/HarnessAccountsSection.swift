@@ -10,15 +10,18 @@ public struct HarnessAccountsSection: View {
     let back: String?
     /// Where Back goes when a host shows the page by its own state rather than a push; nil dismisses.
     let goBack: (() -> Void)?
+    /// Opens the backups page, which a row here pushes.
+    let openBackups: () -> Void
     @State private var phase: Phase = .loading
     @State private var busy = false
     @State private var saveFailed = false
     @State private var removing: HarnessAccount?
 
-    public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil) {
+    public init(store: BotStore, back: String? = nil, goBack: (() -> Void)? = nil, openBackups: @escaping () -> Void = {}) {
         self.store = store
         self.back = back
         self.goBack = goBack
+        self.openBackups = openBackups
     }
 
     private enum Phase {
@@ -41,7 +44,7 @@ public struct HarnessAccountsSection: View {
             case .failed:
                 PageErrorLine("Couldn't read the accounts.") { Task { await load() } }
             case .unsupported:
-                BackupsSections(store: store)
+                backupsRow
             case .loaded(let accounts):
                 content(accounts)
             }
@@ -54,6 +57,15 @@ public struct HarnessAccountsSection: View {
             [DialogAction("Remove", destructive: true) {
                 if let a = removing { run { try await $0.accountRemove(id: a.id) } }
             }]
+        }
+    }
+
+    /// Backups, read only here: its own page lists the main account and the order turns move down.
+    private var backupsRow: some View {
+        PageGrid {
+            PageRow(title: "Backups", subtitle: "Where turns go when the main account runs out", trailing: .chevron, open: openBackups) {
+                TileIcon(systemName: "arrow.triangle.2.circlepath")
+            }
         }
     }
 
@@ -128,7 +140,7 @@ public struct HarnessAccountsSection: View {
                     }
                 }
             }
-            BackupsSections(store: store)
+            backupsRow
             PageFooter("Add an account on the computer (Settings → Accounts, or `kith account add`).")
         }
         .disabled(busy)
