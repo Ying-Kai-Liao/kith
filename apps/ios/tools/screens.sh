@@ -101,6 +101,7 @@ modes=(
   "demo-feed-open-room|-kithDemoScreens feed-open-room"
   "demo-feed-link|-kithDemoScreens feed-link"
   "demo-feed-blocks|-kithDemoScreens feed-blocks"
+  "demo-work-project|-kithDemoScreens work-project"
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"
   "demo-asks-invite|-kithDemoScreens asks-invite"
