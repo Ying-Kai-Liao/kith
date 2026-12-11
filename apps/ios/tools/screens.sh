@@ -240,6 +240,7 @@ modes=(
   "demo-computer-busy|-kithDemoScreens computer-busy"
   "demo-computer-offline|-kithDemoScreens computer-offline"
   "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-feed-page-reader|-kithDemoScreens feed-page-reader"
   "demo-add-mac|-kithDemoScreens add-mac"
   "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
   "demo-add-mac-error|-kithDemoScreens add-mac-error"
