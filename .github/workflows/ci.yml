@@ -421,6 +421,9 @@ jobs:
               - 'core/runtime/src/import/transcripts.rs'
               - 'core/runtime/src/cutover/modules/transcripts*.rs'
               - 'core/kernel/src/threads/registry.rs'
+              - 'core/kernel/src/threads/spool.rs'
+              - 'core/kernel/src/threads/core.rs'
+              - 'core/runtime/src/authority/agent_move_registry.rs'
             # The TLA+ model of the schedule fire protocol and the code it covers (the list in verification/schedule-fire/drift.sh).
             schedule_fire:
               - 'verification/schedule-fire/**'
