@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State private var widgets = false
     @State private var showDisplay = false
     @State private var showAccount = false
+    @State private var showChatApps = false
+    @State private var showNotifications = false
     /// The computer whose page a problem card opens, and the one whose Voice chat page is pushed (computer IDs).
     @State private var computerPage: ComputerID?
     @State private var voicePage: ComputerID?
@@ -78,11 +80,21 @@ struct SettingsView: View {
             }
 
             // Linking their own Telegram or Discord account is for an invited person too.
-            if let linkStore = online.first ?? accounts.computers.compactMap({ accounts.store(for: $0.id) }).first(where: { $0.connection == .online }) {
-                LinkChatSection(store: linkStore)
+            if linkStore != nil {
+                CardSection {
+                    Button { showChatApps = true } label: {
+                        LinkRow { Label("Telegram and Discord", systemImage: "bubble.left.and.bubble.right") }
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
-            NotificationsSection()
+            CardSection {
+                Button { showNotifications = true } label: {
+                    LinkRow { Label("Notifications", systemImage: "bell") }
+                }
+                .buttonStyle(.plain)
+            }
 
             // Text size and appearance live on the Display page now.
             CardSection {
@@ -153,6 +165,10 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $widgets) { WidgetsAndActivitiesView() }
         .navigationDestination(isPresented: $showDisplay) { DisplayPage() }
         .navigationDestination(isPresented: $showAccount) { AccountSwitcherView(pushed: true) }
+        .navigationDestination(isPresented: $showNotifications) { NotificationsSettingsView() }
+        .navigationDestination(isPresented: $showChatApps) {
+            if let linkStore { ChatAppsPage(store: linkStore, back: "Settings") }
+        }
         .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
         .navigationDestination(item: $voicePage) { id in
             if let store = accounts.store(for: id) { VoiceChatSettingsView(pushed: true).environment(store) }
@@ -171,6 +187,12 @@ struct SettingsView: View {
     }
 
 
+    /// The computer a chat app is linked on: an owner's online one, else any online one an invited person is on.
+    private var linkStore: BotStore? {
+        let owned = accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }.first { $0.connection == .online }
+        return owned ?? accounts.computers.compactMap { accounts.store(for: $0.id) }.first { $0.connection == .online }
+    }
+
     private struct HiddenBot: Identifiable {
         let store: BotStore
         let bot: Bot
@@ -185,43 +207,68 @@ struct SettingsView: View {
 
 }
 
-/// The Notifications page (You › Notifications): push and the system permission. Settings shows the same section,
-/// so both places stay in step. Text size and appearance moved to the Display page.
+/// The Notifications page (You › Notifications): the push switch, or what to do when the phone has them off.
+/// Text size and appearance moved to the Display page.
 struct NotificationsSettingsView: View {
-    var body: some View {
-        CardForm {
-            NotificationsSection()
-        }
-        .page("Notifications", pushed: true)
-    }
-}
-
-struct NotificationsSection: View {
-    @State private var notificationsAllowed: Bool?
+    /// The system permission: nil until asked, false once turned off in the Settings app. Nothing shows until it is read.
+    @State private var allowed: Bool?
+    @State private var loaded = false
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
 
     var body: some View {
-        CardSection("Notifications", footer: "Get a result summary, a request for input, or a failure notice.") {
-            Toggle("Push notifications", isOn: $notificationsEnabled)
-                .toggleStyle(.kithGreen)
-                .onChange(of: notificationsEnabled) { PushRegistrar.shared.resync() }
-            notificationsRow
+        // The alert slot always leaves its 20 pt, so the page without a problem is built without it.
+        page(alerting: loaded && allowed != true)
+        .task { await refresh() }
+        // Back from the Settings app: read the permission again.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await refresh() }
         }
-        .task { notificationsAllowed = await PushRegistrar.shared.isAllowed() }
     }
 
-    private var notificationsRow: some View {
-        Button {
-            if notificationsAllowed != nil {
-                UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!)
-            } else {
-                Task { notificationsAllowed = await PushRegistrar.shared.requestAuthorization() }
+    private func page(alerting: Bool) -> some View {
+        let page = InnerPage("Notifications", back: "You") {
+            TileIcon(systemName: "bell", size: 36)
+        } context: {
+            PageContextLine("This iPhone")
+        } content: {
+            if loaded {
+                if allowed == true {
+                    PageGrid {
+                        SettingToggleRow("Push notifications", icon: "bell", isOn: $notificationsEnabled)
+                    }
+                    .onChange(of: notificationsEnabled) { PushRegistrar.shared.resync() }
+                }
+                PageFooter("Asks, finished runs, failures and calls.")
             }
-        } label: {
-            ValueRow("Notifications", value: notificationsAllowed == true ? "On" : notificationsAllowed == false ? "Off in Settings" : "Turn on")
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        return alerting ? AnyView(page.alert { offAlert }) : AnyView(page)
+    }
+
+    private var offAlert: some View {
+        PageAlert(
+            systemImage: "bell.slash.fill",
+            title: allowed == false ? "Off in Settings" : "Not turned on",
+            detail: "You won’t hear when an agent asks or a call comes in.",
+            action: .init("Turn on") {
+                if allowed == false {
+                    UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!)
+                } else {
+                    Task { allowed = await PushRegistrar.shared.requestAuthorization() }
+                }
+            }
+        )
+    }
+
+    private func refresh() async {
+        #if DEBUG
+        if DemoScreens.active {
+            allowed = DemoScreens.name == "you-notifications-off" ? false : true
+            loaded = true
+            return
+        }
+        #endif
+        allowed = await PushRegistrar.shared.isAllowed()
+        loaded = true
     }
 }
 
@@ -404,109 +451,6 @@ private struct TextSizeOverride: ViewModifier {
 extension View {
     /// Applies the Text size setting; put it once at the app root.
     func appTextSize() -> some View { modifier(TextSizeOverride()) }
-}
-
-/// "Link Telegram or Discord": a one-time code that ties a chat account to your Kith person.
-/// Hidden when the computer's host is older than the `linkCode` method.
-struct LinkChatSection: View {
-    let store: BotStore
-    @State private var code: LinkCode?
-    @State private var busy = false
-    @State private var unsupported = false
-    @State private var copied = false
-    @State private var error: String?
-
-    var body: some View {
-        if !unsupported {
-            CardSection("Link Telegram or Discord", footer: error ?? "Chat with your agents from your own Telegram or Discord account.") {
-                if let code {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(code.code)
-                            .font(.system(size: 34, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Palette.text)
-                            .textSelection(.enabled)
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
-                            let minutes = max(1, Int((code.expiry.timeIntervalSince(context.date) / 60).rounded()))
-                            Text("Send /link \(code.code) to your Kith bot in Telegram or Discord. Expires in about \(minutes) min.")
-                                .font(.footnote)
-                                .foregroundStyle(Palette.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(copied ? "Copied" : "Copy") {
-                        UIPasteboard.general.string = "/link \(code.code)"
-                        copied = true
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Palette.text)
-                }
-                Button { Task { await request() } } label: {
-                    Label(code == nil ? "Get a link code" : "New code", systemImage: "link")
-                        .foregroundStyle(Palette.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(busy)
-                ScheduleMessagesToggle(store: store)
-            }
-        }
-    }
-
-    private func request() async {
-        guard !busy, let client = store.client else { return }
-        busy = true
-        error = nil
-        copied = false
-        defer { busy = false }
-        do {
-            code = try await client.linkCode()
-        } catch let HostError.http(status, message) where status == 404 || message.localizedCaseInsensitiveContains("unknown method") {
-            // An older host doesn't know the method: the row goes away rather than failing.
-            unsupported = true
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-}
-
-/// Whether a Schedule card's words also go to their Telegram or Discord chat with the agent; the card stays in the app
-/// either way. Hidden until the host answers, so an older host never shows it.
-struct ScheduleMessagesToggle: View {
-    let store: BotStore
-    @State private var on: Bool?
-    @State private var error: String?
-
-    var body: some View {
-        Group {
-            if let on {
-                Toggle(isOn: Binding(get: { on }, set: { next in Task { await set(next) } })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Schedule changes there too")
-                        Text(error ?? "When an agent adds, changes or removes a scheduled job")
-                            .font(.footnote)
-                            .foregroundStyle(error == nil ? Palette.secondary : Palette.attention)
-                    }
-                }
-                .toggleStyle(.kithGreen)
-            }
-        }
-        .task(id: store.computer.id) {
-            on = try? await store.client?.scheduleMessages()
-        }
-    }
-
-    private func set(_ next: Bool) async {
-        guard let client = store.client else { return }
-        on = next
-        error = nil
-        do {
-            on = try await client.scheduleMessages(on: next)
-        } catch {
-            on = !next
-            self.error = error.localizedDescription
-        }
-    }
 }
 
 /// The owner's switch for reply cards: Jev sorts a finished reply that reads like a result into a card, using the

@@ -130,35 +130,34 @@ struct ComposioSearchSection: View {
 struct ComposioAppsScreen: View {
     let catalog: ComposioCatalog
     let available: [KithAvailableConnector]?
-    let back: () -> Void
     @Environment(BotStore.self) private var model
     @State private var search: String
 
-    init(catalog: ComposioCatalog, available: [KithAvailableConnector]?, initialSearch: String, back: @escaping () -> Void) {
+    init(catalog: ComposioCatalog, available: [KithAvailableConnector]?, initialSearch: String) {
         self.catalog = catalog
         self.available = available
-        self.back = back
         _search = State(initialValue: initialSearch)
     }
 
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton(action: back).keyboardShortcut(.cancelAction)
-            } title: {
-                Text("Apps").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-            } trailing: {
-                if catalog.configured { IconButton("Composio key", systemImage: "key") { catalog.sheet = .key } }
-            }
-            PageScroll {
-                if catalog.configured { searchField }
-                content
-                PageFooter("Apps sign in through Composio. Tools run on \(model.hostName).")
+        let page = InnerPage("Apps", back: "Extensions") {
+            TileIcon(systemName: "square.grid.3x3", size: 36)
+        } context: {
+            PageContextLine(model.hostName)
+        } content: {
+            if catalog.configured { searchField }
+            content
+            PageFooter("Apps sign in through Composio. Tools run on \(model.hostName).")
+        }
+        Group {
+            if catalog.configured {
+                page.trailing { BarButton("Composio key", systemImage: "key", prominent: false) { catalog.sheet = .key } }
+            } else {
+                page
             }
         }
-        .background(Palette.background)
         .task { await catalog.load(search: query, model) }
     }
 
@@ -179,7 +178,7 @@ struct ComposioAppsScreen: View {
                 ForEach(catalog.page.items) { app in ComposioAppRow(app: app, available: available, catalog: catalog) }
             }
             if catalog.page.next != nil {
-                Button(catalog.loadingMore ? "Loading…" : "Load more apps") { Task { await catalog.loadMore(model) } }
+                Button("Load more apps") { Task { await catalog.loadMore(model) } }
                     .buttonStyle(SecondaryButtonStyle())
                     .disabled(catalog.loadingMore)
                     .frame(maxWidth: .infinity)

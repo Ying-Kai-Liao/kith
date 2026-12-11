@@ -2,12 +2,13 @@ import AuthenticationServices
 import KithKit
 import SwiftUI
 
-/// Extensions › Installed: the connectors, or the skills, on this computer, with who uses each and Remove.
+/// Extensions › Installed: the connectors, or the skills, on this computer, with who uses each. An `InnerPage` pushed
+/// from Extensions (Back "Extensions"). The host sends no version or start-failure data yet, so the board's Updates
+/// section and "Won't start" state are not drawn.
 struct InstalledView: View {
     enum Focus { case connectors, skills, all }
 
     let focus: Focus
-    let back: () -> Void
     @Environment(BotStore.self) private var model
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
@@ -16,22 +17,23 @@ struct InstalledView: View {
     @State private var signingIn: String?
     /// The sheets a Composio row opens (manage, sign in, give); the apps themselves come from the installed list.
     @State private var composio = ComposioCatalog()
+    /// The Composio app whose page is pushed over this list.
+    @State private var managing: ComposioApp?
     @State private var viewingSkill: SkillRef?
     /// `kith connectors --json`: which agents hold each connector. Nil until read; a failed read leaves the rows without it.
     @State private var available: [KithAvailableConnector]?
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton(action: back).keyboardShortcut(.cancelAction)
-            } title: {
-                Text(focus == .all ? "Installed" : focus == .connectors ? "Connectors" : "Skills").font(.body.weight(.semibold)).foregroundStyle(Palette.text)
-            } trailing: {
-                EmptyView()
-            }
+        InnerPage(focus == .all ? "Installed" : focus == .connectors ? "Connectors" : "Skills", back: "Extensions") {
+            TileIcon(systemName: "puzzlepiece.extension", size: 36)
+        } context: {
+            PageContextLine(model.hostName)
+        } content: {
             list
         }
-        .background(Palette.background)
+        .navigationDestination(item: $managing) { app in
+            ComposioManageSheet(app: app, back: "Installed") { Task { await model.refreshPlugins(); await loadHolders() } }
+        }
         .kithSheet(item: $viewingSkill) { SkillSheet(skill: $0) }
         // Update, change who has it, or remove: the connector's own page.
         .kithSheet(item: $detailing) { ref in
@@ -61,70 +63,72 @@ struct InstalledView: View {
         available?.holders(of: id).map { agent in model.bots.values.first { $0.hqAgent == agent }?.name ?? agent }
     }
 
-    /// The row's second line: the problem when there is one, else what the connector is.
-    /// Status lines are never dropped (`.truncate`); a description follows the rule: a whole phrase or nothing (`.hide`).
+    /// The row's second line: "Signed out" first when there is a problem, then the agents that have it; else what the
+    /// connector is. Status lines are never dropped (`.truncate`); a description follows the rule: a whole phrase or nothing (`.hide`).
     private func status(_ c: InstalledConnector) -> (text: String, shorter: [String], warning: Bool, fit: SubtitleFit) {
-        if c.needsSignIn { return ("Signed out", [], true, .truncate) }
+        let who = users(of: c.id)
+        if c.needsSignIn {
+            guard let who, !who.isEmpty else { return ("Signed out", [], true, .truncate) }
+            return ("Signed out · " + who.joined(separator: ", "), ["Signed out"], true, .truncate)
+        }
+        if let who {
+            if who.isEmpty { return ("No agent has it yet", [], false, .truncate) }
+            return (who.joined(separator: ", "), [], false, .truncate)
+        }
         if c.kind == "composio" { return ("Through Composio", [], false, .truncate) }
-        if let who = users(of: c.id), who.isEmpty { return ("No agent has it yet", [], false, .truncate) }
         let line = SubtitleRule.variants(c.description.isEmpty ? (c.command ?? c.url ?? "") : c.description)
         return (line.text, line.shorter, false, .hide)
     }
 
-    private var list: some View {
-        PageScroll {
-            if focus != .skills {
-                if model.installedConnectors.isEmpty {
-                    if focus == .connectors || model.installedSkills.isEmpty { PageEmptyLine("No connectors yet. Add one from Extensions.") }
-                } else {
-                    // TODO(F4): an Update row once the host sends `available` on a connector.
-                    PageSection("Connectors", accessory: { PageSectionCount(text: "\(model.installedConnectors.count)") }) {
-                        PageGrid {
-                            ForEach(model.installedConnectors) { c in
-                                let line = status(c)
-                                let app = ComposioApp(installed: c)
-                                InstalledRow(title: c.name, subtitle: line.text, shorter: line.shorter, warning: line.warning, whenNothingFits: line.fit, open: {
-                                    // A Composio app has its own page: no keys, Disconnect instead of Remove.
-                                    if let app { composio.sheet = .manage(app) } else { detailing = ConnectorRef(id: c.id) }
-                                }) {
-                                    if c.kind == "composio" {
-                                        AppLogo(url: c.logo, name: c.name, size: 46)
-                                    } else {
-                                        ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 46)
+    @ViewBuilder private var list: some View {
+        if focus != .skills {
+            if model.installedConnectors.isEmpty {
+                if focus == .connectors || model.installedSkills.isEmpty { PageEmptyLine("No connectors yet.", hint: "Add one from Extensions.") }
+            } else {
+                PageSection("Connectors", accessory: { PageSectionCount(text: "\(model.installedConnectors.count)") }) {
+                    PageGrid {
+                        ForEach(model.installedConnectors) { c in
+                            let line = status(c)
+                            let app = ComposioApp(installed: c)
+                            InstalledRow(title: c.name, subtitle: line.text, shorter: line.shorter, warning: line.warning, whenNothingFits: line.fit, open: {
+                                // A Composio app has its own page: no keys, Disconnect instead of Remove.
+                                if let app { managing = app } else { detailing = ConnectorRef(id: c.id) }
+                            }) {
+                                if c.kind == "composio" {
+                                    AppLogo(url: c.logo, name: c.name, size: 46)
+                                } else {
+                                    ServiceLogo(website: nil, name: c.name, registryName: c.registryName, size: 46)
+                                }
+                            } accessory: {
+                                if c.needsSignIn {
+                                    FixPill(label: "Sign in", busy: signingIn == c.id) {
+                                        if let app { composio.sheet = .connect(app, pick: false) } else { signIn(c.id) }
                                     }
-                                } accessory: {
-                                    if c.needsSignIn {
-                                        FixPill(label: "Sign in", busy: signingIn == c.id) {
-                                            if let app { composio.sheet = .connect(app, pick: false) } else { signIn(c.id) }
-                                        }
-                                    } else if let who = available?.holders(of: c.id) {
-                                        if who.isEmpty {
-                                            FixPill(label: "Give") {
-                                                if let app { composio.sheet = .give(app) } else { giving = ConnectorRef(id: c.id) }
-                                            }
-                                        } else {
-                                            FaceStack(agents: who)
-                                        }
+                                } else if let who = available?.holders(of: c.id), who.isEmpty {
+                                    FixPill(label: "Give") {
+                                        if let app { composio.sheet = .give(app) } else { giving = ConnectorRef(id: c.id) }
                                     }
+                                } else {
+                                    InstalledChevron()
                                 }
                             }
                         }
                     }
-                    PageFooter("Tap a connector to update it, change who has it or remove it.")
                 }
+                PageFooter("Tap a connector to update it, change who has it or remove it.")
             }
-            if focus != .connectors {
-                if model.installedSkills.isEmpty {
-                    if focus == .skills { PageEmptyLine("No skills yet. Add one from Extensions.") }
-                } else {
-                    PageSection("Skills", accessory: { PageSectionCount(text: "\(model.installedSkills.count)") }) {
-                        PageGrid {
-                            ForEach(model.installedSkills) { s in
-                                InstalledRow(title: s.name, subtitle: SubtitleRule.variants(s.description).text, shorter: SubtitleRule.variants(s.description).shorter, whenNothingFits: .hide, open: { viewingSkill = SkillRef(s) }) {
-                                    SkillGlyph().frame(width: 46, height: 46)
-                                } accessory: {
-                                    EmptyView()
-                                }
+        }
+        if focus != .connectors {
+            if model.installedSkills.isEmpty {
+                if focus == .skills { PageEmptyLine("No skills yet.", hint: "Add one from Extensions.") }
+            } else {
+                PageSection("Skills", accessory: { PageSectionCount(text: "\(model.installedSkills.count)") }) {
+                    PageGrid {
+                        ForEach(model.installedSkills) { s in
+                            InstalledRow(title: s.name, subtitle: SubtitleRule.variants(s.description).text, shorter: SubtitleRule.variants(s.description).shorter, whenNothingFits: .hide, open: { viewingSkill = SkillRef(s) }) {
+                                SkillGlyph().frame(width: 46, height: 46)
+                            } accessory: {
+                                InstalledChevron()
                             }
                         }
                     }
@@ -169,11 +173,11 @@ private struct InstalledRow<Icon: View, Accessory: View>: View {
             } else {
                 label
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             accessory
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
         .help(subtitle)
     }
 
@@ -181,10 +185,18 @@ private struct InstalledRow<Icon: View, Accessory: View>: View {
         HStack(spacing: 12) {
             icon
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).foregroundStyle(Palette.text).lineLimit(1)
-                SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, font: .caption, warning: warning)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
+                SubtitleLine(text: subtitle, shorter: shorter, whenNothingFits: whenNothingFits, warning: warning)
             }
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// The row's last slot when nothing needs doing: it opens the item, like a chevron on a page row.
+private struct InstalledChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+            .frame(width: 28, alignment: .trailing)
     }
 }

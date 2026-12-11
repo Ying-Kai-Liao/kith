@@ -2,32 +2,39 @@ import KithKit
 import SwiftUI
 
 /// A connected Composio app (B4's layout): its account, who has it, Reconnect and Disconnect. A signed-out app leads
-/// with the banner and its Sign in. Opened from the Apps rows, the catalogue search and the Installed list.
+/// with the alert and its Sign in. An `InnerPage`: pushed from the Installed list (`back` names it), or a sheet's
+/// root (no `back`: Close) when opened from the Apps rows and the catalogue search.
 struct ComposioManageSheet: View {
     private enum Mode { case page, signIn }
 
     let changed: () -> Void
+    /// The page this was pushed from; nil when it is a sheet's first page.
+    let back: String?
     /// The app as the host has it now: Reconnect and Sign in change it under this page.
     @State private var app: ComposioApp
     @State private var grants: ConnectorGrantStore
     @State private var mode = Mode.page
     @State private var giving = false
-    @State private var confirming = false
     @State private var disconnecting = false
     @State private var error: String?
     /// Set once the app is gone though some grants were left (the host's "Disconnected, but…" sentence).
     @State private var gone: String?
     @Environment(BotStore.self) private var model
-    @Environment(\.dismissModal) private var dismiss
+    @Environment(\.dismissModal) private var dismissModal
+    @Environment(\.dismiss) private var dismissPush
 
-    init(app: ComposioApp, changed: @escaping () -> Void) {
+    init(app: ComposioApp, back: String? = nil, changed: @escaping () -> Void) {
         self.changed = changed
+        self.back = back
         _app = State(initialValue: app)
         _grants = State(initialValue: ConnectorGrantStore(ids: [app.connectorId]))
     }
 
     private var signedOut: Bool { app.state == .signedOut }
     private var holders: [String] { grants.available.holders(of: app.connectorId) }
+
+    /// Pops the page when it was pushed; slides the sheet away when it is the sheet's root.
+    private func dismiss() { if back == nil { dismissModal() } else { dismissPush() } }
 
     private func name(_ agent: String) -> String { model.bots.values.first { $0.hqAgent == agent }?.name ?? agent }
 
@@ -45,56 +52,37 @@ struct ComposioManageSheet: View {
         .task { await grants.refresh(model) }
         .kithSheet(isPresented: $giving) { GiveConnectorSheet(connector: app.connectorId, name: app.name, verb: "connected") }
         .onChange(of: giving) { _, now in if !now { Task { await grants.refresh(model); changed() } } }
-        .kithDialog("Disconnect \(app.name)?", isPresented: $confirming,
-                    message: ComposioWords.disconnectMessage(app: app.name, agents: holders.map(name))) {
-            [DialogAction("Disconnect", destructive: true) { Task { await disconnect() } }]
-        }
     }
 
     // MARK: pages
 
     private var page: some View {
-        VStack(spacing: 0) {
-            ScreenHeader {
-                BackButton { dismiss() }.keyboardShortcut(.cancelAction)
-            } title: {
-                Text("").font(.body.weight(.semibold))
-            } trailing: {
-                EmptyView()
-            }
-            PageScroll {
-                IdentityHeader(name: app.name) {
-                    AppLogo(url: app.logo, name: app.name, size: 64)
-                } context: {
-                    PageContextLine("Through Composio")
-                }
-                if signedOut { banner } else { account }
-                whoHasIt
+        let built = InnerPage(app.name, root: back == nil, back: back, thing: true) {
+            AppLogo(url: app.logo, name: app.name, size: 64)
+        } context: {
+            PageContextLine("Through Composio")
+        } content: {
+            if !signedOut { account }
+            whoHasIt
+            if !signedOut {
                 PageGrid {
-                    if !signedOut {
-                        ManageActionRow(title: "Reconnect", systemImage: "arrow.clockwise", disabled: model.isOffline || disconnecting) { mode = .signIn }
-                    }
-                    ManageActionRow(title: "Disconnect \(app.name)", systemImage: nil, destructive: true,
-                                    disabled: disconnecting || model.isOffline) { confirming = true }
+                    ManageActionRow(title: "Reconnect", systemImage: "arrow.clockwise", disabled: model.isOffline || disconnecting) { mode = .signIn }
                 }
-                if let error { PageErrorLine(error) }
             }
+            if let error { PageErrorLine(error) }
+            PageEndButton("Disconnect \(app.name)", role: .destructive,
+                          confirm: (title: "Disconnect \(app.name)?",
+                                    message: ComposioWords.disconnectMessage(app: app.name, agents: holders.map(name)),
+                                    action: "Disconnect")) { Task { await disconnect() } }
+                .disabled(disconnecting || model.isOffline)
+                .opacity(disconnecting || model.isOffline ? 0.4 : 1)
         }
-    }
-
-    /// The problem first, with the one button that fixes it.
-    private var banner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Signed out").font(.body.weight(.medium)).foregroundStyle(Palette.text)
-                Text("Agents can't use \(app.name) until you sign in again.").font(.subheadline).foregroundStyle(Palette.secondary)
-            }
-            Spacer(minLength: 8)
-            FixPill(label: "Sign in", busy: model.isOffline) { mode = .signIn }
-        }
-        .padding(14)
-        .background(Palette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        return signedOut
+            ? AnyView(built.alert {
+                PageAlert(title: "Signed out", detail: "Agents can't use \(app.name) until you sign in again.",
+                          action: model.isOffline ? nil : .init("Sign in") { mode = .signIn })
+            })
+            : AnyView(built)
     }
 
     private var account: some View {
@@ -117,7 +105,7 @@ struct ComposioManageSheet: View {
                         ComposioAgentFace(agent: agent).frame(width: 46, height: 46)
                         Text(name(agent)).font(.body.weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
                         Spacer(minLength: 8)
-                        if busy(agent) { Spinner() } else { FixPill(label: "Remove") { Task { await grants.remove(agent: agent, model) } } }
+                        FixPill(label: "Remove", busy: busy(agent)) { Task { await grants.remove(agent: agent, model) } }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -134,9 +122,12 @@ struct ComposioManageSheet: View {
     }
 
     private func goneNote(_ text: String) -> some View {
-        VStack(spacing: 0) {
-            ModalHeader(app.name) { IconButton("Done", systemImage: "checkmark") { dismiss() } }
-            CardForm { CardSection { Text(text).foregroundStyle(Palette.danger) } }
+        InnerPage(app.name, root: back == nil, back: back, thing: true) {
+            AppLogo(url: app.logo, name: app.name, size: 64)
+        } context: {
+            PageContextLine("Through Composio")
+        } content: {
+            PageErrorLine(text)
         }
     }
 
@@ -188,26 +179,18 @@ struct ComposioManageSheet: View {
     }
 }
 
-/// A row that does something: Reconnect, Disconnect. Destructive ones read in the danger colour.
+/// A row that does something: Reconnect, Give to an agent.
 private struct ManageActionRow: View {
     let title: String
-    let systemImage: String?
-    var destructive = false
+    let systemImage: String
     var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                if let systemImage {
-                    Image(systemName: systemImage).frame(width: 46, height: 46).foregroundStyle(destructive ? Palette.danger : Palette.text)
-                }
-                Text(title).font(.body.weight(.medium)).foregroundStyle(destructive ? Palette.danger : Palette.text)
-                Spacer(minLength: 8)
+            SettingRow(title, icon: systemImage) {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(PageRowPressStyle())
         .disabled(disabled)

@@ -177,6 +177,7 @@ private struct DebugHooks: ViewModifier {
                 case "you-privacy": PrivacyPage()
                 case "you-hidden", "you-hidden-empty": HiddenAgentsPage()
                 case "you-about": AboutPage()
+                case "you-notifications", "you-notifications-off": NotificationsSettingsView()
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
                 case "you-bots": YouView(opening: .bots)
@@ -322,7 +323,7 @@ private struct DebugHooks: ViewModifier {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: "ada")
                     }
                 case "keys-list", "keys-empty", "keys-error": youScreen = "you-keys"
-                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
+                case "keys-accounts", "keys-connector", "keys-connector-signedout", "keys-keychain", "keys-onepassword", "keys-managers", "extensions", "extensions-end", "chat-apps", "extensions-skills", "extensions-connectors", "installed", "who-can-use",
                      "composio-apps", "composio-connect", "composio-connect-fields", "composio-connected", "composio-manage", "composio-manage-signedout": connectorScreen = screen
                 case "room-turns", "room-working", "room-stopped", "room-spent", "room-grok", "room-add", "room-info", "room-invite":
                     if let computer = app.accounts.computers.first {
@@ -372,7 +373,7 @@ private struct DebugHooks: ViewModifier {
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"
