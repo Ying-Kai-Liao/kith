@@ -391,6 +391,12 @@ private struct DebugHooks: ViewModifier {
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "room-info-bot":
+                    if let computer = app.accounts.computers.first {
+                        app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                    roomScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }

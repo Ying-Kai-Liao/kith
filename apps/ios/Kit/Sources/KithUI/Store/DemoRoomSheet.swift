@@ -22,7 +22,7 @@ public struct DemoRoomSheet: View {
             } else if screen == "room-add", let group = store.bots[DemoScreens.roomId] {
                 AddToRoomSheet(group: group, pick: "bg_grok")
             } else {
-                RoomInfoView(groupId: DemoScreens.roomId)
+                RoomInfoView(groupId: DemoScreens.roomId, opened: screen == "room-info-bot" ? "bg_grok" : nil)
             }
         }
         .environment(store)

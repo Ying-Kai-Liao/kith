@@ -87,17 +87,8 @@ struct RoomPeopleSection: View {
     }
 
     private var head: some View {
-        HStack {
-            Text("PEOPLE").font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted)
-            Spacer()
-            if enabled, model.isOwner {
-                Button { openAdd(nil) } label: {
-                    Text("Add").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.accent).frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.leading, 4)
+        // The Add pill is the page's; the title matches the other sections.
+        Text("People").font(.headline).foregroundStyle(Palette.text).padding(.leading, 4)
     }
 
     private func needsRow(_ r: NeedsKaiRow, people: [HostPerson]) -> some View {

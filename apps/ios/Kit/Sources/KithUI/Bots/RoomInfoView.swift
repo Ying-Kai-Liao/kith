@@ -1,151 +1,141 @@
 import KithKit
 import SwiftUI
 
-/// A group room's info: the people in it, its agents and the bots someone brought in, and the way to add more.
+/// A group room's info, on the v5 inner-page shell (a sheet root): the people in it, its agents and the bots someone
+/// brought in, and the way to add more. An agent or bot opens its own page; a bot's page ends with Remove.
 /// Adding a bot is the owner's yes in a sheet, not an alert: the card says what the bot will see.
 public struct RoomInfoView: View {
     @Environment(BotStore.self) private var model
-    @Environment(\.dismissModal) private var dismiss
     let groupId: String
     @State private var adding: Bool
     @State private var editing = false
-    @State private var removing: String?
-    @State private var error: String?
     @State private var roomPeople: RoomPeopleStore?
     @State private var addingPerson: PersonPreset?
+    @State private var opened: String?
 
-    public init(groupId: String, adding: Bool = false) {
+    /// `opened` is the member page already pushed (the demo shots).
+    public init(groupId: String, adding: Bool = false, opened: String? = nil) {
         self.groupId = groupId
         _adding = State(initialValue: adding)
+        _opened = State(initialValue: opened)
     }
 
     private var group: Bot? { model.bots[groupId] }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            ModalHeader(group?.name ?? "Room") {
-                Button("Edit") { editing = true }
-                    .font(.body.weight(.medium)).foregroundStyle(Palette.accent)
+        NavigationStack { page }
+            .kithSheet(isPresented: $adding) { if let group { AddToRoomSheet(group: group) } }
+            .kithSheet(isPresented: $editing) { GroupEditorView(group: group) }
+            .kithSheet(item: $addingPerson) { preset in
+                if let group, let roomPeople { AddPersonSheet(group: group, store: roomPeople, preset: preset.personId == nil && !preset.giveOnly ? nil : preset) }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    people
-                    members
-                    if let error { Text(error).kithText(.secondary).foregroundStyle(Palette.danger) }
+            .task {
+                // Only the owner reads a room's people; refreshed when Room info opens and after every change.
+                guard model.isOwner, roomPeople == nil else { return }
+                let store = RoomPeopleStore(room: groupId, store: model)
+                roomPeople = store
+                await store.load()
+            }
+    }
+
+    private var peopleOn: Bool {
+        guard let roomPeople else { return false }
+        return roomPeople.enabled == true && !roomPeople.people.unsupported
+    }
+
+    private var page: some View {
+        let agents = group.map { model.members(of: $0) } ?? []
+        let bots = group.map { model.guestMembers(of: $0) } ?? []
+        return InnerPage(group?.name ?? "Room", root: true, thing: true) {
+            roomPicture(agents)
+        } context: {
+            PageContextLine(countLine(agents: agents.count, bots: bots.count))
+        } content: {
+            people
+            PageSection("Agents") {
+                if agents.isEmpty && bots.isEmpty {
+                    PageEmptyLine("No agents in this room yet.")
+                } else {
+                    PageGrid {
+                        ForEach(agents) { agent in
+                            PageRow(title: agent.name, subtitle: "Answers on its turn", trailing: .chevron, open: { opened = agent.id }) {
+                                CharacterAvatar(bot: agent, size: 46, animated: false)
+                            }
+                        }
+                        ForEach(bots) { bot in
+                            PageRow(title: bot.name, subtitle: "Your bot · runs on \(bot.providerTitle), outside this Mac",
+                                    shorter: ["Your bot · on \(bot.providerTitle)"], trailing: .chevron, open: { opened = bot.botId }) {
+                                RoomBotFace(provider: bot.provider, name: bot.name, size: 46)
+                            }
+                        }
+                    }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
             }
+            if let bot = bots.first { PageFooter(botNote(bot)) }
         }
-        .background(Palette.background)
-        .kithSheet(isPresented: $adding) { if let group { AddToRoomSheet(group: group) } }
-        .kithSheet(isPresented: $editing) { GroupEditorView(group: group) }
-        .kithSheet(item: $addingPerson) { preset in
-            if let group, let roomPeople { AddPersonSheet(group: group, store: roomPeople, preset: preset.personId == nil && !preset.giveOnly ? nil : preset) }
-        }
-        .task {
-            // Only the owner reads a room's people; refreshed when Room info opens and after every change.
-            guard model.isOwner, roomPeople == nil else { return }
-            let store = RoomPeopleStore(room: groupId, store: model)
-            roomPeople = store
-            await store.load()
+        .actions { actions }
+        .navigationDestination(item: $opened) { id in
+            RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, note: bots.first { $0.botId == id }.map(botNote), remove: remove)
         }
     }
 
-    // MARK: sections
+    @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
+        if agents.isEmpty {
+            // A room with nobody in it has no picture to compose: its initial on a panel.
+            Text(String((group?.name ?? "R").prefix(1)).uppercased()).font(.title2.weight(.semibold)).foregroundStyle(Palette.secondary)
+                .frame(width: 64, height: 64).background(Palette.bubbleAgent, in: Circle())
+        } else {
+            GroupAvatar(members: agents, size: 64)
+        }
+    }
 
-    private func section(_ title: String, action: (() -> Void)? = nil, actionLabel: String = "", @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title.uppercased()).font(.system(size: 13, weight: .semibold)).tracking(0.8).foregroundStyle(Palette.muted)
-                Spacer()
-                if let action {
-                    Button(action: action) {
-                        Text(actionLabel).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.accent)
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+    private func countLine(agents: Int, bots: Int) -> String {
+        var parts = ["\(agents) \(agents == 1 ? "agent" : "agents")"]
+        if bots > 0 { parts.append("\(bots) \(bots == 1 ? "bot" : "bots")") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: 10) {
+            if model.isOwner {
+                if peopleOn {
+                    Menu {
+                        Button("Person") { addingPerson = PersonPreset() }
+                        Button("Agent or bot") { adding = true }
+                    } label: { pillLook("Add", systemImage: "plus") }
+                } else {
+                    PagePill(title: "Add", systemImage: "plus") { adding = true }
                 }
             }
-            .padding(.leading, 4)
-            content()
+            PagePill(title: "Edit", systemImage: "pencil") { editing = true }
         }
+    }
+
+    /// The look of `PagePill` for a Menu's label.
+    private func pillLook(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 6) { Image(systemName: systemImage); Text(title) }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .background(Palette.bubbleAgent, in: Capsule())
     }
 
     @ViewBuilder private var people: some View {
         if let group, let roomPeople {
             RoomPeopleSection(group: group, store: roomPeople) { addingPerson = $0 ?? PersonPreset() }
         } else {
-            plainPeople
-        }
-    }
-
-    private var plainPeople: some View {
-        section("People") {
-            card { row(face: Circle().fill(LinearGradient(colors: [Color(hex: 0xF9C3D3), Color(hex: 0xF4A6C4)], startPoint: .top, endPoint: .bottom)).frame(width: 40, height: 40),
-                       title: Text("You").kithText(.topBar), detail: "Owner", trailing: EmptyView()) }
-        }
-    }
-
-    private var members: some View {
-        section("Agents and bots", action: model.isOwner ? { adding = true } : nil, actionLabel: "Add") {
-            if let group {
-                let agents = model.members(of: group)
-                let bots = model.guestMembers(of: group)
-                card {
-                    ForEach(agents) { agent in
-                        row(face: CharacterAvatar(bot: agent, size: 40, animated: false),
-                            title: Text(agent.name).kithText(.agentName), detail: "Answers on its turn", trailing: EmptyView())
-                        if agent.id != agents.last?.id || !bots.isEmpty { Divider().padding(.leading, 64) }
-                    }
-                    ForEach(bots) { bot in
-                        row(face: RoomBotFace(provider: bot.provider, name: bot.name, size: 40),
-                            title: HStack(spacing: 8) { Text(bot.name).kithText(.topBar); BotTag() },
-                            detail: "Your bot · runs on \(bot.providerTitle), outside this Mac",
-                            trailing: model.isOwner ? AnyView(removeButton(bot)) : AnyView(EmptyView()))
-                        if bot.id != bots.last?.id { Divider().padding(.leading, 64) }
+            PageSection("People") {
+                PageGrid {
+                    PageRow(title: "You", subtitle: "Owner") {
+                        Circle().fill(LinearGradient(colors: [Color(hex: 0xF9C3D3), Color(hex: 0xF4A6C4)], startPoint: .top, endPoint: .bottom))
                     }
                 }
-                if let bot = bots.first {
-                    let when = joined(bot).map { ", \($0)" } ?? ""
-                    Text("\(bot.name) sees what is said here from when you added it\(when). It never opens a run: only a message of yours gives the room turns.")
-                        .kithText(.secondary).foregroundStyle(Palette.muted).padding(.horizontal, 4)
-                }
             }
         }
     }
 
-    private func removeButton(_ bot: BotGuest) -> some View {
-        Button { remove(bot) } label: {
-            Group {
-                if removing == bot.botId { Spinner(size: 14) } else { Text("Remove").font(.system(size: 16, weight: .semibold)) }
-            }
-            .foregroundStyle(Palette.danger).frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(removing != nil)
-        .accessibilityLabel("Remove \(bot.name) from this room")
-    }
-
-    private func card(@ViewBuilder _ content: () -> some View) -> some View {
-        VStack(spacing: 0) { content() }
-            .background(Palette.background, in: RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: KithRadius.card, style: .continuous).strokeBorder(Palette.border, lineWidth: 1))
-    }
-
-    private func row(face: some View, title: some View, detail: String, trailing: some View) -> some View {
-        HStack(spacing: 14) {
-            face.frame(width: 40, height: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                title.foregroundStyle(Palette.ink).lineLimit(1)
-                Text(detail).kithText(.secondary).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
+    private func botNote(_ bot: BotGuest) -> String {
+        let when = joined(bot).map { ", \($0)" } ?? ""
+        return "\(bot.name) sees what is said here from when you added it\(when). It never opens a run: only a message of yours gives the room turns."
     }
 
     /// When the host wrote the join line: "today 11:02".
@@ -154,19 +144,68 @@ public struct RoomInfoView: View {
         return line.map { RelativeTime.separator($0.date).lowercased() }
     }
 
-    private func remove(_ bot: BotGuest) {
-        guard let group, removing == nil else { return }
-        removing = bot.botId
-        error = nil
-        Task {
-            do {
-                var draft = GroupDraft(group)
-                draft.members.removeAll { $0 == bot.botId }
-                try await model.updateGroup(draft)
-            } catch {
-                withAnimation(Motion.fade) { self.error = error.localizedDescription }
+    /// The existing group edit does it. Returns whether the bot is out of the room.
+    private func remove(_ botId: String) async -> Bool {
+        guard let group else { return false }
+        var draft = GroupDraft(group)
+        draft.members.removeAll { $0 == botId }
+        return (try? await model.updateGroup(draft)) != nil
+    }
+}
+
+/// One agent or bot in a room, pushed from Room info (Back names the room). Only a bot someone brought in can be
+/// removed here: the owner's own agents are changed in Edit.
+private struct RoomMemberPage: View {
+    @Environment(BotStore.self) private var model
+    @Environment(\.dismiss) private var pop
+    let roomName: String
+    let memberId: String
+    let note: String?
+    let remove: (String) async -> Bool
+    @State private var removing = false
+    @State private var failed = false
+    /// The last row seen, so the page still reads while the bot leaves the list.
+    @State private var last: BotGuest?
+
+    private var agent: Bot? { model.bots[memberId].flatMap { $0.botGuest == nil && !$0.isGroup ? $0 : nil } }
+    private var bot: BotGuest? { model.botGuests.mine.first { $0.botId == memberId } ?? last }
+
+    var body: some View {
+        let guest = bot
+        InnerPage(agent?.name ?? guest?.name ?? "Bot", back: roomName, thing: true) {
+            if let agent {
+                CharacterAvatar(bot: agent, size: 64, animated: false)
+            } else if let guest {
+                RoomBotFace(provider: guest.provider, name: guest.name, size: 64)
             }
-            removing = nil
+        } context: {
+            PageContextLine(agent != nil ? "Answers on its turn" : "Your bot")
+        } content: {
+            if let guest {
+                if let note { PageFooter(note) }
+                if failed { PageErrorLine("Couldn't remove \(guest.name).", retry: { run(guest) }) }
+                if model.isOwner {
+                    PageEndButton("Remove \(guest.name)", role: .destructive,
+                                  confirm: (title: "Remove \(guest.name)?", message: "\(guest.name) stops seeing what is said in \(roomName) now.", action: "Remove")) {
+                        run(guest)
+                    }
+                    .disabled(removing)
+                }
+            }
+        }
+        .onAppear { last = model.botGuests.mine.first { $0.botId == memberId } }
+    }
+
+    private func run(_ guest: BotGuest) {
+        // One call in flight: a second tap while it runs does nothing.
+        guard !removing else { return }
+        removing = true
+        failed = false
+        last = guest
+        Task {
+            let done = await remove(guest.botId)
+            removing = false
+            if done { pop() } else { failed = true }
         }
     }
 }
