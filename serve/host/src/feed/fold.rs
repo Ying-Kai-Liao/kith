@@ -45,6 +45,11 @@ pub fn one_line(s: &str, max: usize) -> String {
     cut
 }
 
+/// A topic's name: the fold of a tool post.
+pub fn is_slug(f: &str) -> bool {
+    !f.is_empty() && f.len() <= 40 && f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 /// Refuses a write no fold could make sense of. The attachment a `blocks` write is stored as (the validator's own output,
 /// never the request's) comes back: `decide` writes that, not what was sent.
 fn check(w: &PostWrite) -> Result<Option<Value>> {
@@ -55,13 +60,10 @@ fn check(w: &PostWrite) -> Result<Option<Value>> {
     if !kind_ok {
         bail!("a post's kind is a short word");
     }
-    if let Fold::Tool { fold: Some(f) } = &w.fold {
-        let slug = !f.is_empty()
-            && f.len() <= 40
-            && f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        if !slug {
-            bail!("fold is a slug of a-z, 0-9 and -, at most 40 characters");
-        }
+    if let Fold::Tool { fold: Some(f) } = &w.fold
+        && !is_slug(f)
+    {
+        bail!("fold is a slug of a-z, 0-9 and -, at most 40 characters");
     }
     match &w.fold {
         Fold::Merges { pr, .. } if pr.trim().is_empty() => bail!("a merges post names its PR"),
@@ -175,11 +177,16 @@ fn fresh(w: &PostWrite, key: &str, now: i64) -> Post {
         liked_at: None,
         noted_at: None,
         hidden_at: None,
+        content_rev: 0,
+        life: 1,
+        ended_at: None,
+        until_at: w.until,
     }
 }
 
 /// What the stored row `old` becomes when `new`'s content replaces what it shows: its id, birth, like and memory note
-/// stay, and, as the content changed, it moves to the top and a dismissed card comes back.
+/// stay, and, as the content changed, it moves to the top and a dismissed card comes back (a tool topic stays dismissed:
+/// `tool`).
 fn replaced(old: &Post, new: Post, now: i64) -> Post {
     Post {
         id: old.id.clone(),
@@ -189,6 +196,10 @@ fn replaced(old: &Post, new: Post, now: i64) -> Post {
         noted_at: old.noted_at,
         updated_at: now,
         hidden_at: None,
+        content_rev: old.content_rev,
+        life: old.life,
+        ended_at: old.ended_at,
+        until_at: old.until_at,
         ..new
     }
 }
@@ -203,7 +214,7 @@ pub fn decide(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Result<
         Fold::Merges { pr, title } => merges(old, w, key, now, pr, title),
         Fold::Routine { ok, .. } => routine(old, w, key, now, *ok),
         Fold::Page { version, .. } => page(old, w, key, now, version),
-        Fold::Tool { .. } => tool(old, w, key, now),
+        Fold::Tool { .. } => tool(old, w, key, now)?,
     })
 }
 
@@ -274,11 +285,32 @@ fn page(old: Option<&Post>, w: &PostWrite, key: &str, now: i64, version: &str) -
     (!same && w.fact_at >= o.fact_at).then(|| replaced(o, new, now))
 }
 
-/// A tool post replaces its earlier one of the same fold when it is not older; with no fold it is always new.
-fn tool(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Option<Post> {
+/// A tool post replaces its earlier one of the same fold when it is not older; with no fold it is always new. The fold
+/// is a topic (design `proactive-feed.md` 2): a write whose `basis` is older than the row's `content_rev` is refused (the
+/// agent wrote from a stale read; no `basis` is last-writer-wins), a write to a topic that is over (ended, or its `until`
+/// passed) starts its next life on the same row, and a topic its owner hid stays hidden through its updates: only a new
+/// life brings it back. The row keeps `content_rev`; `Store::put_post` moves it.
+fn tool(old: Option<&Post>, w: &PostWrite, key: &str, now: i64) -> Result<Option<Post>> {
     let new = fresh(w, key, now);
-    let Some(o) = old else { return Some(new) };
-    (w.fact_at >= o.fact_at && w.fact_id != o.fact_id).then(|| replaced(o, new, now))
+    let Some(o) = old else { return Ok(Some(new)) };
+    if w.fact_at < o.fact_at || w.fact_id == o.fact_id {
+        return Ok(None);
+    }
+    if let Some(basis) = w.basis.filter(|b| *b < o.content_rev) {
+        bail!(
+            "the topic changed since you read it: read again (it is at content_rev {}, you wrote from {basis})",
+            o.content_rev
+        );
+    }
+    let mut p = replaced(o, new, now);
+    p.until_at = w.until;
+    if o.ended_by(now).is_some() {
+        p.life = o.life + 1;
+        p.ended_at = None;
+    } else {
+        p.hidden_at = o.hidden_at;
+    }
+    Ok(Some(p))
 }
 
 #[cfg(test)]
