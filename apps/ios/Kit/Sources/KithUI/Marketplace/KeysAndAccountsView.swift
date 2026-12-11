@@ -238,7 +238,9 @@ public struct KeysAndAccountsView: View {
     }
 
     private func connectorLine(_ c: InstalledConnector) -> String {
-        c.needsSignIn ? "Signed out" : keys.line(for: c.id)
+        guard c.needsSignIn else { return keys.line(for: c.id) }
+        let who = keys.holders(of: c.id) ?? []
+        return who.isEmpty ? "Signed out" : "Signed out · " + who.joined(separator: ", ")
     }
 
     /// What the plan is called in the app: Codex is signed in with a ChatGPT plan.
@@ -263,8 +265,7 @@ public struct KeysAndAccountsView: View {
     private func serviceLine(_ accounts: [KeyRecord]) -> String {
         // Accounts only: a count and a list overflow one line on a phone.
         if accounts.count > 1 { return accounts.map(\.account).joined(separator: ", ") }
-        // v52 writes the agents' own ids, comma separated.
-        let who = accounts.first?.agents ?? []
+        let who = (accounts.first?.agents ?? []).map(keys.displayName)
         return who.isEmpty ? "Not in use" : who.joined(separator: ", ")
     }
 }

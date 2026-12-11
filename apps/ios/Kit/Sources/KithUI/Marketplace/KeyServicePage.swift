@@ -31,12 +31,13 @@ struct KeyServicePage: View {
         } content: {
             if accounts.isEmpty { PageEmptyLine("This key is gone.") }
             ForEach(accounts) { key in
-                PageSection(accounts.count > 1 ? key.account : "Who has it") {
-                    if accounts.count > 1 { PageEmptyLine(lastUsed(key)) }
+                PageSection(accounts.count > 1 ? key.account : "Who has it", accessory: {
+                    if accounts.count > 1 { Text(lastUsed(key)).font(.subheadline).foregroundStyle(Palette.secondary) }
+                }) {
                     if key.agents.isEmpty { PageEmptyLine("No agent has it.") }
                     PageGrid {
                         ForEach(key.agents, id: \.self) { agent in
-                            PageRow(title: agent, subtitle: "",
+                            PageRow(title: keys.displayName(agent), subtitle: "",
                                     trailing: keys.removing.contains(key.profile + "/" + agent) ? .busy : .pill("Remove", action: { removing = KeyRemoval(key: key, agent: agent) })) {
                                 KeyHolderFace(keys: keys, agent: agent)
                             }
