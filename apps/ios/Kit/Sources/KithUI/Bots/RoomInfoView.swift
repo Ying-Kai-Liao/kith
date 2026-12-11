@@ -182,7 +182,7 @@ private struct RoomMemberPage: View {
             if let guest {
                 if let since {
                     PageGrid {
-                        PageRow(title: "Sees", subtitle: since) { TileIcon(systemName: "eye") }
+                        PageRow(title: "Sees", subtitle: since, shorter: ["Since " + since.dropFirst("What's said here since ".count)]) { TileIcon(systemName: "eye") }
                         PageRow(title: "Can't start agents", subtitle: "Only your messages do") { TileIcon(systemName: "bolt") }
                     }
                 }
