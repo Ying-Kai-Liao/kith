@@ -3,10 +3,13 @@
 //! transaction that also takes the shared rev. Hiding, a page's picture and the retention pass touch only their own
 //! columns. Posts are the owner's: a chat of an invited person is refused at the door.
 
+mod topics;
+pub use topics::{Ended, topic_of};
+
 use super::model::BotConfig;
 use super::{Store, next_rev, now_ms};
 use crate::LockExt;
-use crate::feed::{PostWrite, fold};
+use crate::feed::{Fold, PostWrite, fold};
 use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -39,9 +42,22 @@ pub struct Post {
     pub liked_at: Option<i64>,
     pub noted_at: Option<i64>,
     pub hidden_at: Option<i64>,
+    /// Writes that changed what the card shows (a topic's `basis` is checked against it). Host-only, as `life`,
+    /// `ended_at` and `until_at`: they are read by `feedTopics`, apps do not see them.
+    pub content_rev: i64,
+    /// How many times the topic was started: a write to an ended topic is a new life of the same row.
+    pub life: i64,
+    pub ended_at: Option<i64>,
+    pub until_at: Option<i64>,
 }
 
 impl Post {
+    /// Whether a topic is over at `now`: its agent ended it, or the `until` of its last write has passed (checked when
+    /// the row is read or written; no timer).
+    pub fn ended_by(&self, now: i64) -> Option<i64> {
+        self.ended_at.or(self.until_at.filter(|u| now >= *u))
+    }
+
     /// The wire shape (contract type `Post`).
     pub fn json(&self) -> Value {
         let mut source = json!({"chat": self.source_chat});
@@ -65,7 +81,8 @@ impl Post {
 }
 
 const POST_COLS: &str = "id, rev, fold_key, agent, kind, title, line, attachment, items, fact_at, fact_id, streak, \
-     source_chat, source_thread, source_entry, \"by\", created_at, updated_at, liked_at, noted_at, hidden_at";
+     source_chat, source_thread, source_entry, \"by\", created_at, updated_at, liked_at, noted_at, hidden_at, \
+     content_rev, life, ended_at, until_at";
 
 fn row_post(r: &rusqlite::Row) -> rusqlite::Result<Post> {
     let attachment: Option<String> = r.get(7)?;
@@ -92,6 +109,10 @@ fn row_post(r: &rusqlite::Row) -> rusqlite::Result<Post> {
         liked_at: r.get(18)?,
         noted_at: r.get(19)?,
         hidden_at: r.get(20)?,
+        content_rev: r.get(21)?,
+        life: r.get(22)?,
+        ended_at: r.get(23)?,
+        until_at: r.get(24)?,
     })
 }
 
@@ -99,6 +120,8 @@ impl Store {
     /// Folds one fact into the Feed: the only writer of a post's content (I1). One transaction: the chat is checked
     /// (I2: never a chat of an invited person), the row of the fold key is read, the rules decide, the row is written
     /// with a fresh rev. `None` is a fact that changes nothing (a repeat, a PR already in, an older file): no rev.
+    /// A write that changes the content moves `content_rev` by one (a topic's `basis` is checked against it in
+    /// `fold::decide`, in this same transaction); liking, hiding and noting do not.
     pub fn put_post(&self, w: &PostWrite) -> Result<Option<Post>> {
         let c = self.db.locked();
         let tx = c.unchecked_transaction()?;
@@ -115,8 +138,26 @@ impl Store {
         let key = fold::key(w);
         let old =
             tx.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE fold_key = ?1"), [&key], row_post).optional()?;
-        let Some(mut p) = fold::decide(old.as_ref(), w, &key, now_ms())? else { return Ok(None) };
+        let now = now_ms();
+        let Some(mut p) = fold::decide(old.as_ref(), w, &key, now)? else { return Ok(None) };
+        let hash = fold::content_hash(&p);
+        if let (Some(o), true) = (&old, matches!(w.fold, Fold::Tool { .. })) {
+            // The agent wrote what the card already shows: no rev, no event, no move to the top, no content_rev. A row
+            // from before the hash existed has none, so its first write goes through and sets it. A topic that is over
+            // is not a repeat: the same words start its next life.
+            let had: Option<String> =
+                tx.query_row("SELECT content_hash FROM posts WHERE fold_key = ?1", [&key], |r| r.get(0))?;
+            if had.as_deref() == Some(hash.as_str()) && o.ended_by(now).is_none() {
+                if o.until_at != w.until {
+                    // Only the time the topic ends by moved: nothing the apps show, so no rev either.
+                    tx.execute("UPDATE posts SET until_at = ?2 WHERE id = ?1", params![o.id, w.until])?;
+                    tx.commit()?;
+                }
+                return Ok(None);
+            }
+        }
         p.rev = next_rev(&tx)?;
+        p.content_rev = old.as_ref().map_or(1, |o| o.content_rev + 1);
         let (attachment, items) = (
             p.attachment.as_ref().map(Value::to_string),
             serde_json::to_string(&p.items).unwrap_or_else(|_| "[]".into()),
@@ -125,23 +166,25 @@ impl Store {
             tx.execute(
                 "UPDATE posts SET rev = ?2, kind = ?3, title = ?4, line = ?5, attachment = ?6, items = ?7, fact_at = ?8,
                     fact_id = ?9, streak = ?10, source_chat = ?11, source_thread = ?12, source_entry = ?13,
-                    \"by\" = ?14, updated_at = ?15, hidden_at = ?16 WHERE id = ?1",
+                    \"by\" = ?14, updated_at = ?15, hidden_at = ?16, content_hash = ?17, content_rev = ?18, life = ?19,
+                    ended_at = ?20, until_at = ?21 WHERE id = ?1",
                 params![
                     p.id, p.rev, p.kind, p.title, p.line, attachment, items, p.fact_at, p.fact_id, p.streak,
-                    p.source_chat, p.source_thread, p.source_entry, p.by, p.updated_at, p.hidden_at
+                    p.source_chat, p.source_thread, p.source_entry, p.by, p.updated_at, p.hidden_at, hash,
+                    p.content_rev, p.life, p.ended_at, p.until_at
                 ],
             )?;
         } else {
             p.id = format!("p-{}", uuid::Uuid::new_v4().simple());
             tx.execute(
                 &format!(
-                    "INSERT INTO posts({POST_COLS}) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                        ?16, ?17, ?18, ?19, ?20, ?21)"
+                    "INSERT INTO posts({POST_COLS}, content_hash) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                        ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
                 ),
                 params![
                     p.id, p.rev, p.fold_key, p.agent, p.kind, p.title, p.line, attachment, items, p.fact_at, p.fact_id,
                     p.streak, p.source_chat, p.source_thread, p.source_entry, p.by, p.created_at, p.updated_at,
-                    p.liked_at, p.noted_at, p.hidden_at
+                    p.liked_at, p.noted_at, p.hidden_at, p.content_rev, p.life, p.ended_at, p.until_at, hash
                 ],
             )?;
         }
@@ -176,6 +219,12 @@ impl Store {
         tx.execute("UPDATE posts SET rev = ?2, source_entry = ?3 WHERE id = ?1", params![p.id, p.rev, entry])?;
         tx.commit()?;
         Ok(Some(p))
+    }
+
+    /// A row from before `content_hash` existed, for a test.
+    #[cfg(test)]
+    pub fn clear_post_hash_for_test(&self, id: &str) {
+        self.db.locked().execute("UPDATE posts SET content_hash = NULL WHERE id = ?1", [id]).unwrap();
     }
 
     #[allow(dead_code, reason = "the likes package (F4) reads a post by id; tests use it now")]

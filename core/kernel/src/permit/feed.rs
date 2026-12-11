@@ -5,7 +5,11 @@
 //! the token's scope, the author, the chat and the daily cap are its, so nothing here is authority.
 //!
 //! The verb alone also serves an owner's run that holds no token at all (a plain Claude Code session, a `kith:<agent>`
-//! helper inside one): see [`owner_post`].
+//! helper inside one): see [`owner_call`].
+//!
+//! A post with a `fold` is a topic: `feed_topics` (`kith feed topics`) reads the agent's own, `feed_end` (`kith feed end
+//! --topic X`) ends one, and `basis` / `until` on a post guard it against a stale read and end it by itself. Those three are the
+//! owner's alone (`feedTopics`, `feedEnd` on the owner's socket): a room person's run holds no such pair and is told so.
 
 use super::access::said;
 use super::host::{call_host, call_host_ask, credentials, host_call};
@@ -18,7 +22,8 @@ use std::time::Duration;
 /// A post may copy a file of 100 MiB; the host answers when it is done.
 const CALL_S: u64 = 60;
 
-/// The tool's arguments as the host's line (`kind`, `title`, `line`, `file`, `url`, `number`, `fold`, `pr`), or what is wrong
+/// The tool's arguments as the host's line (`kind`, `title`, `line`, `file`, `url`, `number`, `blocks`, `fold`, `pr`, `basis`,
+/// `until`), or what is wrong
 /// with them. A relative `file` is made absolute here, from the run's folder: the host does not know it.
 pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let text = |k: &str| match a.get(k) {
@@ -38,13 +43,43 @@ pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
         }
     }
     let number = a.get("number").filter(|n| !n.is_null());
+    let blocks = a.get("blocks").filter(|b| !b.is_null());
     let file = text("file")?;
     if usize::from(file.is_some())
         + usize::from(out.contains_key("url"))
         + usize::from(number.is_some())
+        + usize::from(blocks.is_some())
         > 1
     {
-        return Err("Give at most one of file, url and number.".to_owned());
+        return Err("Give at most one of file, url, number and blocks.".to_owned());
+    }
+    if let Some(b) = a.get("basis").filter(|b| !b.is_null()) {
+        let n = b
+            .as_i64()
+            .or_else(|| b.as_str().and_then(|s| s.trim().parse().ok()))
+            .filter(|n| *n >= 0);
+        let Some(n) = n else {
+            return Err(
+                "basis is the contentRev you read from feed_topics: a whole number.".to_owned(),
+            );
+        };
+        out.insert("basis".to_owned(), n.into());
+    }
+    if let Some(u) = a.get("until").filter(|u| !u.is_null()) {
+        // The host reads the time (epoch seconds or milliseconds, or an RFC 3339 time) and says what is wrong with it.
+        if !(u.is_number() || u.is_string()) {
+            return Err(
+                "until is a time: epoch seconds, or an ISO-8601 time with an offset.".to_owned(),
+            );
+        }
+        out.insert("until".to_owned(), u.clone());
+    }
+    if let Some(b) = blocks {
+        // The host holds them to the Feed's rules and says what is wrong; here only that it is a list.
+        if !b.is_array() {
+            return Err("blocks is a list of blocks.".to_owned());
+        }
+        out.insert("blocks".to_owned(), b.clone());
     }
     if let Some(f) = file {
         let path = Path::new(&f);
@@ -102,11 +137,12 @@ fn no_feed() -> String {
 
 /// The verb in an owner's run with no token (a terminal session not started by kith, a helper inside one): it asks the host's
 /// owner API for a token bound to this process (`issueAskToken`, as `kith-permit issue` does at a launch) for `KITH_AGENT`,
-/// posts on it and ends it, so the post is the agent's and goes to its chat with the owner. The owner API is this Mac's
+/// sends `method` on it and ends it, so the call is the agent's (a post goes to its chat with the owner). The owner API is this Mac's
 /// local endpoint with the serve token, which no other machine reaches and no guest's sandbox can read; and a run that holds
 /// a guest's token or names a person (`KITH_PERSON`) is refused here without asking.
-fn owner_post(
-    a: &Map<String, Value>,
+pub(super) fn owner_call(
+    method: &str,
+    body: &Map<String, Value>,
     env: &Env,
     kernel: &Path,
 ) -> Result<Map<String, Value>, String> {
@@ -118,7 +154,6 @@ fn owner_post(
                     Run it again with your agent name: `KITH_AGENT=<your agent name> kith feed post ...`."
             .to_owned());
     };
-    let body = body(a)?;
     let pid = std::process::id();
     let issued = host_call(
         env,
@@ -141,9 +176,9 @@ fn owner_post(
         );
     };
     let owner = Env::with(&[("KITH_ASK_TOKEN", &token), ("KITH_ASK_SOCKET", &socket)]);
-    let reply = call_host_ask(&owner, "feedPost", &body, Duration::from_secs(CALL_S));
+    let reply = call_host_ask(&owner, method, body, Duration::from_secs(CALL_S));
     revoke_ask_token(env, kernel, &token);
-    reply.ok_or_else(|| "The Kith host gave no answer; nothing was posted.".to_owned())
+    reply.ok_or_else(|| "The Kith host gave no answer; nothing was done.".to_owned())
 }
 
 /// The text the agent is told for one `feed_post` call.
@@ -154,9 +189,9 @@ pub fn feed_post(a: &Map<String, Value>, env: &Env) -> String {
     }
 }
 
-/// `feed-post --kind K --title T [--line L] [--file P | --url U | --number V [--unit U] [--delta D]] [--fold F] [--pr R] [--json]`:
+/// `feed-post --kind K --title T [--line L] [--file P | --url U | --number V [--unit U] [--delta D] | --blocks F.json] [--fold F] [--basis N] [--until T] [--pr R] [--json]`:
 /// prints the host's answer (with `--json`, its reply line), exits 1 when nothing was posted. A run with no token posts as the
-/// owner's `KITH_AGENT` ([`owner_post`]).
+/// owner's `KITH_AGENT` ([`owner_call`]).
 pub fn cli(args: &[&str], env: &Env, kernel: &Path) -> Out {
     let (mut a, mut json_out) = (Map::new(), false);
     let mut number = Map::new();
@@ -173,7 +208,7 @@ pub fn cli(args: &[&str], env: &Env, kernel: &Path) -> Out {
             return usage(&format!("{flag} needs a value"));
         };
         match name {
-            "kind" | "title" | "line" | "file" | "url" | "fold" | "pr" => {
+            "kind" | "title" | "line" | "file" | "url" | "fold" | "pr" | "basis" | "until" => {
                 a.insert(name.to_owned(), json!(value));
             }
             "number" | "delta" => match value.parse::<f64>() {
@@ -188,17 +223,29 @@ pub fn cli(args: &[&str], env: &Env, kernel: &Path) -> Out {
             "unit" => {
                 number.insert("unit".to_owned(), json!(value));
             }
+            "blocks" => match std::fs::read_to_string(value)
+                .map_err(|e| e.to_string())
+                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
+            {
+                Ok(list) if list.is_array() => {
+                    a.insert("blocks".to_owned(), list);
+                }
+                Ok(_) => return usage(&format!("{value} holds a list of blocks")),
+                Err(e) => return usage(&format!("{value} could not be read as JSON: {e}")),
+            },
             _ => return usage(&format!("unknown {flag}")),
         }
     }
     if !number.is_empty() {
         a.insert("number".to_owned(), Value::Object(number));
     }
-    let asked = if credentials(env).is_some() {
-        ask(&a, env)
-    } else {
-        owner_post(&a, env, kernel)
-    };
+    let asked = body(&a).and_then(|b| {
+        if credentials(env).is_some() {
+            ask(&a, env)
+        } else {
+            owner_call("feedPost", &b, env, kernel)
+        }
+    });
     let (ok, shown) = match asked {
         Ok(reply) => {
             let ok = reply.get("ok") == Some(&Value::Bool(true));
@@ -219,12 +266,26 @@ pub fn cli(args: &[&str], env: &Env, kernel: &Path) -> Out {
     }
 }
 
+/// The usage of `kith feed topics` and `kith feed end` (`feed_topics.rs`), for a command line that is wrong.
+pub(super) fn usage_of(verb: &str, why: &str) -> Out {
+    let line = if verb == "feed-end" {
+        "kith feed end --topic NAME [--json]"
+    } else {
+        "kith feed topics [--json]"
+    };
+    Out {
+        stdout: String::new(),
+        stderr: format!("{line}: {why}\nusage: {line}\n"),
+        code: 2,
+    }
+}
+
 fn usage(why: &str) -> Out {
     Out {
         stdout: String::new(),
         stderr: format!(
             "kith feed post: {why}\nusage: kith feed post --kind K --title T [--line L] [--file PATH | --url https://... | --number V \
-             [--unit U] [--delta D]] [--fold NAME] [--pr owner/repo#N] [--json]\n"
+             [--unit U] [--delta D] | --blocks FILE.json] [--fold NAME [--basis REV] [--until TIME]] [--pr owner/repo#N] [--json]\n"
         ),
         code: 2,
     }
