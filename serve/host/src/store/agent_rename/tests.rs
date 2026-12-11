@@ -218,6 +218,44 @@ fn leftover_approved_cards_do_not_survive_a_normal_rename() {
 }
 
 #[test]
+fn a_leftover_secret_card_with_a_key_being_written_holds_the_rename_back_until_the_write_ends() {
+    let s = temp_store();
+    bot(&s, OWNER_OLD, Some("ask-kai"), None, &json!({"createdAt": 1}));
+    let card = "c-rename-secret-claimed";
+    s.exec_for_test(&format!(
+        "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
+         VALUES('{card}', 's-1', 'run', 'owner', '{}', '{{}}', 'whos-kai', 'pending', 'secret:github', 1000, 101000);",
+        crate::cards::secret::TOOL
+    ));
+    let state = || rows(&s, &format!("SELECT state FROM cards WHERE id = '{card}'"));
+    let writing = crate::cards::secret::hold_for_test(card);
+    assert_eq!(s.apply_agent_rename(&rec(false), None, &never_busy).unwrap(), Outcome::Claimed(vec![card.into()]));
+    assert_eq!(state(), ["pending"], "not withdrawn under the writer");
+    assert_eq!(s.renames_seen(), 0, "nothing was applied; the next pass tries again");
+    assert_eq!(cfg(&s, OWNER_OLD).hq_agent.as_deref(), Some("ask-kai"));
+    drop(writing);
+    let done = applied(s.apply_agent_rename(&rec(false), None, &never_busy).unwrap());
+    assert_eq!(state(), ["withdrawn"]);
+    assert_eq!(done.withdrawn_cards, [card]);
+    assert_eq!(s.renames_seen(), 1);
+}
+
+#[test]
+fn a_hand_moved_rename_keeps_a_secret_card_being_written_and_does_not_wait() {
+    let s = temp_store();
+    bot(&s, OWNER_OLD, Some("ask-kai"), None, &json!({"createdAt": 1}));
+    let card = "c-rename-secret-hand";
+    s.exec_for_test(&format!(
+        "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
+         VALUES('{card}', 's-1', 'run', 'owner', '{}', '{{}}', 'whos-kai', 'pending', 'secret:github', 1000, 101000);",
+        crate::cards::secret::TOOL
+    ));
+    let _writing = crate::cards::secret::hold_for_test(card);
+    applied(s.apply_agent_rename(&rec(true), None, &never_busy).unwrap());
+    assert_eq!(rows(&s, &format!("SELECT state FROM cards WHERE id = '{card}'")), ["pending"]);
+}
+
+#[test]
 fn a_second_apply_changes_nothing() {
     let s = kai();
     applied(s.apply_agent_rename(&rec(true), Some(&homes()), &never_busy).unwrap());

@@ -171,6 +171,27 @@ async fn a_fresh_bot_busy_with_a_turn_holds_the_whole_rename_back() {
 }
 
 #[tokio::test]
+async fn a_leftover_secret_card_being_written_holds_the_rename_back() {
+    let (hub, dir) = hub();
+    kai(&hub, &dir);
+    let card = "c-hub-rename-secret";
+    hub.store.exec_for_test(&format!(
+        "INSERT INTO cards(id, session, source, approver, tool, input, agent, state, resource, created_at, deadline) \
+         VALUES('{card}', 's-1', 'run', 'owner', '{}', '{{}}', 'whos-kai', 'pending', 'secret:github', 1000, 101000);",
+        crate::cards::secret::TOOL
+    ));
+    let writing = crate::cards::secret::hold_for_test(card);
+    let listed = [agent(&dir, "whos-kai")];
+    let out = hub.follow_records(&[record(1, "done", false)], &listed).await.unwrap();
+    assert!(out.waiting && out.applied.is_empty());
+    assert_eq!(hub.store.card(card).unwrap().state, crate::store::CardState::Pending);
+    drop(writing);
+    let out = hub.follow_records(&[record(1, "done", false)], &listed).await.unwrap();
+    assert_eq!((out.applied, out.waiting), (vec![1], false));
+    assert_eq!(hub.store.card(card).unwrap().state, crate::store::CardState::Withdrawn);
+}
+
+#[tokio::test]
 async fn an_unswitched_host_follows_the_records_the_core_answers() {
     let (hub, dir) = hub();
     kai(&hub, &dir);

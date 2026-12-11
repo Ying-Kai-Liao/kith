@@ -109,6 +109,10 @@ pub enum Outcome {
     Already,
     /// A fresh bot has a turn in flight: nothing was applied, the next pass tries again.
     Busy(Vec<String>),
+    /// A leftover open secret card of `new` that this apply would withdraw has a key being written
+    /// (`cards::secret::claimed`): nothing was applied, the next pass tries again. Withdrawing it under the writer would let
+    /// the key land on a closed card (Secrets.tla `Withdraw`).
+    Claimed(Vec<String>),
 }
 
 impl Store {
@@ -145,6 +149,15 @@ impl Store {
         let busy_now: Vec<String> = merges.iter().map(|(fresh, _)| fresh.clone()).filter(|f| busy(f)).collect();
         if !busy_now.is_empty() {
             return Ok(Outcome::Busy(busy_now));
+        }
+        if !rec.hand_moved {
+            let claimed: Vec<String> = open_cards_of(&tx, &rec.new)?
+                .into_iter()
+                .filter(|id| crate::cards::secret::claimed(id))
+                .collect();
+            if !claimed.is_empty() {
+                return Ok(Outcome::Claimed(claimed));
+            }
         }
 
         let mut done = Applied::default();
@@ -484,6 +497,14 @@ fn rekey_pc_agents(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
     Ok(())
 }
 
+/// The open cards of `agent`.
+fn open_cards_of(tx: &Connection, agent: &str) -> Result<Vec<String>> {
+    Ok(tx
+        .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked','approved')")?
+        .query_map([agent], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// Open cards, live "this session" grants and open room secrets name an agent; they are the only ones that still act.
 fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Result<()> {
     let (old, new) = (&rec.old, &rec.new);
@@ -492,10 +513,8 @@ fn rekey_open_rows(tx: &Connection, rec: &RenameRec, done: &mut Applied) -> Resu
         // Leftovers of an earlier agent of the name: nothing of theirs may act for the renamed one.
         // The state changes here, in the transaction; the permission entries and any waiting call are closed by the hub
         // after the commit (`cards::withdrawn`), from these ids.
-        let open = tx
-            .prepare("SELECT id FROM cards WHERE agent = ?1 AND state IN ('pending','live','parked','approved')")?
-            .query_map([new], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // None of them is under a secret write: the apply waited for those (`Outcome::Claimed`), in this transaction.
+        let open = open_cards_of(tx, new)?;
         for id in &open {
             tx.execute("UPDATE cards SET state = 'withdrawn' WHERE id = ?1", [id])?;
         }
