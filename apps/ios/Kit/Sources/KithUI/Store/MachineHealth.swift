@@ -44,7 +44,7 @@ public enum MachineHealth {
 
     // MARK: row status
 
-    /// What the computer row adds after "Online · 6 agents". Nothing for ok and for a host that predates `state`.
+    /// What the computer row says in place of "Online · 6 agents". Nothing for ok and for a host that predates `state`.
     public struct RowStatus: Equatable {
         public var text: String
         /// Amber: a held run or low space. Plain "Busy" stays grey.
@@ -150,8 +150,6 @@ public enum MachineHealth {
     }
 
     static func diskRow(_ disk: HostContract.HostDisk, lowest: HostContract.HostDisk?, state: HostContract.HostState?) -> Row {
-        let tags = Set(disk.kith ?? [])
-        let note = tags.count > 1 ? "Kith and your agents' work live here" : tags.contains("machine") ? "Kith runs here" : "your agents' work"
         let used = disk.totalBytes > 0 ? 1 - Double(disk.freeBytes) / Double(disk.totalBytes) : 0
         let strained = state == .lowDisk && disk.mount == lowest?.mount
         return Row(title: diskName(disk), value: "\(size(disk.freeBytes)) free of \(size(disk.totalBytes)) · \(note)",

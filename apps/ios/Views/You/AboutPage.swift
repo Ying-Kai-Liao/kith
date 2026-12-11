@@ -26,7 +26,7 @@ struct AboutPage: View {
                 PageRow(title: "Source code", subtitle: "github.com/Ying-Kai-Liao/kith", trailing: .external, open: {
                     openURL(URL(string: "https://github.com/Ying-Kai-Liao/kith")!)
                 }) { TileIcon(systemName: "chevron.left.forwardslash.chevron.right") }
-                PageRow(title: "Open-source licenses", subtitle: "", trailing: .chevron, open: { showLicenses = true }) {
+                PageRow(title: "Open-source licenses", subtitle: LicensesSheet.packageCount.map { "\($0) packages" } ?? "", trailing: .chevron, open: { showLicenses = true }) {
                     TileIcon(systemName: "scroll")
                 }
             }
