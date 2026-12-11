@@ -191,6 +191,7 @@ public final class AccountStore {
             let list = try await cloud.computers()
             guard !retired else { return }
             if list != cloudComputers { Motion.animate { cloudComputers = list } }
+            restoreCloudRoutes()
             // Signed in, ask every account computer this device can't use yet for access, without
             // a tap. Computers set to auto-approve let it straight in; the others show the code.
             await askForAccess()
@@ -201,6 +202,25 @@ public final class AccountStore {
             // not ready yet fixes itself on the next refresh, so only answers that stay reach the dialog.
             log.info("cloud refresh failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// A saved computer this account was invited to (listed as member) that has no relay address lost it to a guest
+    /// hello that left the field out (an older version cleared it): give it this account's cloud again, so a phone
+    /// already in that state reaches its computer without joining again. The owner's own computers are left alone:
+    /// there no cloud means the owner switched it off. The open store is reopened: its transport holds the computer
+    /// it started with.
+    func restoreCloudRoutes() {
+        guard let cloud, !retired else { return }
+        let invited = Set(cloudComputers.map(\.computerId).filter { role(for: $0) == .member })
+        var repaired: [Computer] = []
+        for i in saved.indices where saved[i].cloud == nil && invited.contains(saved[i].id) {
+            saved[i].cloud = cloud.baseURL
+            repaired.append(saved[i])
+        }
+        guard !repaired.isEmpty else { return }
+        persist()
+        refreshList()
+        for computer in repaired where stores[computer.id] != nil { open(computer) }
     }
 
     /// Starts an access request; the returned `code` must match the one the computer shows.
@@ -344,6 +364,7 @@ public final class AccountStore {
         let list = try await cloud.computers()
         guard !retired else { throw CancellationError() }
         if list != cloudComputers { Motion.animate { cloudComputers = list } }
+        restoreCloudRoutes()
         guard let target = list.first(where: { $0.computerId == id }) else {
             throw CloudError(status: 404, code: "notFound", message: "That computer isn't in your account yet. Try the link again in a moment.")
         }
