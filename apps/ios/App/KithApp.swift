@@ -204,6 +204,8 @@ private struct DebugHooks: ViewModifier {
                 if screen == "people-share-person" || screen == "person-accounts" {
                     DemoPersonPage(store: store, paused: false, personId: "ben", contactId: DemoScreens.peopleShareContactId).environment(app.accounts)
                         .personChats(app.personChats)
+                } else if screen.hasPrefix("person-memory") {
+                    DemoPersonMemory(empty: screen == "person-memory-empty")
                 } else {
                     DemoPersonPage(store: store, paused: screen == "person-paused" || screen == "person-removed").environment(app.accounts)
                 }
@@ -388,9 +390,10 @@ private struct DebugHooks: ViewModifier {
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.inviteeWelcomeChat)
                     }
+                case "person-memory", "person-memory-empty": personScreen = screen
                 case "bots-share": shareScreen = "share-sheet"
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
-                case "agent", "agent-memory", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
+                case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 default: break // "crew", "crew-typing" and "board" (BotListView opens its Board tab) are the root
                 }
             }

@@ -95,7 +95,7 @@ struct HqMemoryPage: View {
                 PageSkeleton(rows: 3)
             }
         }
-        .onBack { leave?() }
+        .onBack(leave)
     }
 
     @ViewBuilder private func notes(_ store: HqMemoryStore) -> some View {

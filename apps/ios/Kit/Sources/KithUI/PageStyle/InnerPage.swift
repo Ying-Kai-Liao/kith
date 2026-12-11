@@ -8,7 +8,8 @@ import SwiftUI
 /// problem alert, the action pills. The red end button goes last, in the content.
 ///
 /// The three required slots are the init's; the rest are chained: `InnerPage(...) { }.summary { }.actions { }`.
-/// `.refreshable` on the page passes through.
+/// `.refreshable` on the page passes through. `.onBack { }` replaces what Back does for a page swapped in by state
+/// (nil keeps the environment's dismiss).
 public struct InnerPage<Picture: View, Context: View, Content: View>: View {
     let title: String
     let root: Bool
@@ -88,7 +89,7 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
 
     /// What Back does when the page is swapped in by state rather than pushed (an agent sheet's sub-page): the
     /// environment's dismiss would close the whole sheet.
-    public func onBack(_ action: @escaping () -> Void) -> Self {
+    public func onBack(_ action: (() -> Void)?) -> Self {
         var copy = self
         copy.backAction = action
         return copy

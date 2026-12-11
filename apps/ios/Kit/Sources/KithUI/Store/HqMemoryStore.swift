@@ -131,9 +131,9 @@ extension HqMemoryStore {
             ["id": 1, "at": now - 3 * 86_400_000, "undone": true, "changes": [
                 ["kind": "archived", "file": "MEMORY.md", "shared": false, "text": "Old release checklist"]]],
         ]
-        if let data = try? JSONSerialization.data(withJSONObject: ["tidyUps": runs]),
-           let decoded = try? JSONDecoder().decode(HqTidyUps.self, from: data) {
-            store.tidyUps = decoded.tidyUps
+        if let data = try? JSONSerialization.data(withJSONObject: runs),
+           let decoded = try? JSONDecoder().decode([HqTidyUp].self, from: data) {
+            store.tidyUps = decoded
         }
         if let data = try? JSONSerialization.data(withJSONObject: ["file": "repos.md", "reason": "It changed after the tidy."]),
            let refusal = try? JSONDecoder().decode(HqTidyUndo.Refusal.self, from: data) {

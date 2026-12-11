@@ -332,4 +332,21 @@ extension PersonMemoryModel {
         }
     }
 }
+
+/// The `person-memory` and `person-memory-empty` shots: the sheet over made-up notes, no host.
+public struct DemoPersonMemory: View {
+    let empty: Bool
+    @State private var model: PersonMemoryModel
+
+    public init(empty: Bool) {
+        self.empty = empty
+        _model = State(initialValue: PersonMemoryModel.demo(
+            personId: "ben", names: empty ? [] : ["coffee-order.md", "travel-plans.md", "work-hours.md"]))
+    }
+
+    public var body: some View {
+        PersonMemorySheet(title: "Ada", personName: "Ben", model: model, memory: nil, offline: false, hostName: "Studio Mac")
+            .task { await model.load() }
+    }
+}
 #endif
