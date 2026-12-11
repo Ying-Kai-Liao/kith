@@ -1454,6 +1454,7 @@ fn what_a_person_is_shown_has_no_paths_folders_or_error_text() {
                 "computerId",
                 "signKey",
                 "boxKey",
+                "cloud",
                 "name",
                 "version",
                 "protocol",

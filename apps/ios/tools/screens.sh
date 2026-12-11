@@ -140,6 +140,9 @@ modes=(
   "demo-widgets|-kithDemoScreens widgets"
   "demo-agent|-kithDemoScreens agent"
   "demo-agent-memory|-kithDemoScreens agent-memory"
+  "demo-agent-memory-history|-kithDemoScreens agent-memory-history"
+  "demo-person-memory|-kithDemoScreens person-memory"
+  "demo-person-memory-empty|-kithDemoScreens person-memory-empty"
   "demo-agent-settings|-kithDemoScreens agent-settings"
   "demo-agent-advanced|-kithDemoScreens agent-advanced"
   "demo-agent-permissions|-kithDemoScreens agent-permissions"
@@ -251,8 +254,18 @@ modes=(
   "demo-bots-empty|-kithDemoScreens bots-empty"
   "demo-bots-page|-kithDemoScreens bots-page"
   "demo-bots-detail|-kithDemoScreens bots-detail"
+  "demo-agent-accounts|-kithDemoScreens agent-accounts"
+  "demo-agent-backups|-kithDemoScreens agent-backups"
+  "demo-agent-advanced-more|-kithDemoScreens agent-advanced-more"
   "demo-work-project|-kithDemoScreens work-project"
   "demo-work-project-search|-kithDemoScreens work-project-search"
+  "demo-extensions-end|-kithDemoScreens extensions-end"
+  "demo-chat-apps|-kithDemoScreens chat-apps"
+  "demo-you-notifications|-kithDemoScreens you-notifications"
+  "demo-you-notifications-off|-kithDemoScreens you-notifications-off"
+  "demo-you-extensions|-kithDemoScreens you-extensions"
+  "demo-contact-sheet|-kithDemoScreens contact-sheet"
+  "demo-contact-sheet-long|-kithDemoScreens contact-sheet-long"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
