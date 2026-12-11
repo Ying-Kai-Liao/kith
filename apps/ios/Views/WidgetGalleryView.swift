@@ -93,17 +93,23 @@ struct WidgetGalleryView: View {
                     TileIcon(systemName: "capsule")
                 }
             }
+            .id(Self.endID)
         }
         // The alert only exists while iOS has Live Activities off, so an empty slot adds no gap.
         let shown = liveActivitiesAllowed ? base : base.alert {
             PageAlert(title: "Live Activities are off in Settings", detail: "Agents can't show progress on the Lock Screen until Live Activities are on.",
                       action: .init("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) })
         }
-        return shown
-        // The `widgets-scrolled` shot starts at the foot of the page: Live Activities.
+        return ScrollViewReader { proxy in
+            shown
         .defaultScrollAnchor(scrolledShot ? UnitPoint.bottom : UnitPoint.top)
-        // The last row must scroll fully clear of the screen edge.
-        .contentMargins(.bottom, 24, for: .scrollContent)
+        // The `widgets-scrolled` shot scrolls to the foot of the page once it has settled: a bottom anchor
+        // alone stops short while the preview and the widget check are still sizing the content.
+        .task {
+            guard scrolledShot else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            proxy.scrollTo(Self.endID, anchor: .bottom)
+        }
         .navigationDestination(item: $page) { page in
             switch page {
             case .lockScreen: LockWidgetGalleryView()
@@ -120,7 +126,10 @@ struct WidgetGalleryView: View {
             liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
             checkWidgets()
         }
+        }
     }
+
+    private static let endID = "widgets-end"
 
     private enum Page: Hashable { case lockScreen, liveActivity, island }
 
