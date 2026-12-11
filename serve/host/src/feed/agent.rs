@@ -59,6 +59,17 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
         bail!("give at most one of file, url, number and blocks");
     }
     let pr = text("pr");
+    let basis = match &args["basis"] {
+        Value::Null => None,
+        v => Some(v.as_i64().filter(|b| *b >= 0).context("basis is the contentRev you read: a whole number")?),
+    };
+    let until = match &args["until"] {
+        Value::Null => None,
+        v => Some(until_ms(v, now_ms())?),
+    };
+    if room_run && (basis.is_some() || until.is_some()) {
+        bail!("a post from a room has no basis and no until: they are for the topics of your own Feed");
+    }
     let mut w = PostWrite {
         fold: Fold::Tool { fold: text("fold").map(|f| if room_run { room_fold(&chat.id, f) } else { f.to_owned() }) },
         agent: agent.to_owned(),
@@ -70,6 +81,8 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
         by: By::Agent,
         fact_at: now_ms(),
         fact_id: uuid::Uuid::new_v4().simple().to_string(),
+        basis,
+        until,
     };
     if kind == "merges" || pr.is_some() {
         let (true, Some(pr)) = (kind == "merges", pr) else {
@@ -103,6 +116,11 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
     }
     // A write under a key that has a card replaces it, so it is no new card: only new ones count against the day.
     // Checked before the file is copied. A call racing another one may pass it together; one card over is harmless.
+    if (basis.is_some() || until.is_some())
+        && (text("file").is_some() || !matches!(w.fold, Fold::Tool { fold: Some(_) }))
+    {
+        bail!("basis and until go with a topic: give a fold, and no file or pr");
+    }
     let key = fold_key_for(&w, text("file"));
     let (cap, in_room) = if room_run { (ROOM_DAILY_CAP, Some(chat.id.as_str())) } else { (LOOP_GUARD_PER_DAY, None) };
     if !hub.store.post_key_exists(&key)? && hub.store.agent_posts_since(agent, day_start(now_ms()), in_room)? >= cap {
@@ -135,6 +153,24 @@ async fn post(hub: &Hub, who: &RunIdentity, args: &Value) -> Result<String> {
         Some(p) => format!("Posted to the Feed: {} ({})", p.title, p.id),
         None => "Already on the Feed: nothing changed.".to_owned(),
     })
+}
+
+/// The time a topic ends by, in ms: epoch seconds or milliseconds (a number, or digits in text), or an RFC 3339 time. A
+/// number below 1e11 is seconds (it would be 1973 in ms). It must be ahead: a topic that ends before it began says nothing.
+fn until_ms(v: &Value, now: i64) -> Result<i64> {
+    let bad = || anyhow::anyhow!("until is epoch seconds or milliseconds, or a time like 2026-12-09T09:00:00+11:00");
+    let n = match v {
+        Value::Number(n) => n.as_i64().ok_or_else(bad)?,
+        Value::String(s) => s.trim().parse::<i64>().or_else(|_| {
+            chrono::DateTime::parse_from_rfc3339(s.trim()).map(|t| t.timestamp_millis()).map_err(|_| bad())
+        })?,
+        _ => return Err(bad()),
+    };
+    let ms = if n.abs() < 100_000_000_000 { n.saturating_mul(1000) } else { n };
+    if ms <= now {
+        bail!("until is in the past: a topic ends at a time still to come");
+    }
+    Ok(ms)
 }
 
 /// A room run's post: the room (from the token), no thread, and the message the turn answers (from the token, which only

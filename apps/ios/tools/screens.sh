@@ -100,6 +100,7 @@ modes=(
   "demo-feed-message-gone|-kithDemoScreens feed-message-gone"
   "demo-feed-open-room|-kithDemoScreens feed-open-room"
   "demo-feed-link|-kithDemoScreens feed-link"
+  "demo-feed-blocks|-kithDemoScreens feed-blocks"
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"
   "demo-asks-invite|-kithDemoScreens asks-invite"
