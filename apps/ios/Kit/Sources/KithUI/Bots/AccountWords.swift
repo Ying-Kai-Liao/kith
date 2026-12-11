@@ -24,4 +24,14 @@ enum AccountWords {
         if let open = text.range(of: " (") { text = String(text[..<open.lowerBound]) }
         return text.prefix(1).uppercased() + text.dropFirst()
     }
+
+    /// A backup's state in the accounts page's words: "Out until 10:08 PM", else "Ready" or why it can't run.
+    static func state(_ entry: BackupEntry, now: Date = Date()) -> String {
+        if let until = entry.outUntil, until > now {
+            let sameDay = Calendar.current.isDate(until, inSameDayAs: now)
+            let time = sameDay ? until.formatted(date: .omitted, time: .shortened) : until.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            return "Out until \(time)"
+        }
+        return sentence(entry.state(now: now))
+    }
 }

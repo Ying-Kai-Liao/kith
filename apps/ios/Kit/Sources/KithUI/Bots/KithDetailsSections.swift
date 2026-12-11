@@ -144,7 +144,7 @@ struct KithVersionSection: View {
                         return items
                     } label: {
                         SettingRow("Version", icon: "shippingbox") {
-                            Text(chip).font(KithText.code.font).foregroundStyle(Palette.secondary)
+                            Text(chip).font(.subheadline).foregroundStyle(Palette.secondary)
                         }
                     }
                     .accessibilityLabel("Version \(chip)")

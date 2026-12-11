@@ -112,7 +112,7 @@ private struct MainAccountRows: View {
         let entry = backups.mainGlobal.map { backups.entry($0) }
         PageGrid {
             PageRow(title: backups.mainGlobal.map(AccountWords.name) ?? "Default login",
-                    subtitle: entry.map { "\(AccountWords.sentence($0.state())) · the computer's own" } ?? "The computer's own",
+                    subtitle: entry.map { AccountWords.state($0) } ?? "Default login",
                     warning: entry.map { !$0.ready } ?? false) { TileIcon(systemName: "person.crop.circle") }
             ForEach(backups.ownMains, id: \.agent) { own in
                 VStack(alignment: .leading, spacing: 4) {
@@ -133,7 +133,7 @@ private struct BackupRow: View {
     var body: some View {
         let out = entry.isOut()
         VStack(alignment: .leading, spacing: 4) {
-            PageRow(title: AccountWords.name(entry.id), subtitle: AccountWords.sentence(entry.state()), warning: out || !entry.ready) {
+            PageRow(title: AccountWords.name(entry.id), subtitle: AccountWords.state(entry), warning: out || !entry.ready) {
                 TileIcon(systemName: index <= 50 ? "\(index).circle" : "circle")
             }
             if !entry.ready, !out, let fix = entry.fix { FixLine(fix: fix) }
