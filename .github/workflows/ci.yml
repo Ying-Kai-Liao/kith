@@ -114,6 +114,8 @@ jobs:
       schedule_fire_key: ${{ steps.keys.outputs.schedule_fire_key }}
       team_full: ${{ steps.f.outputs.team == 'true' && steps.pass_team.outputs.cache-hit != 'true' }}
       team_key: ${{ steps.keys.outputs.team_key }}
+      follow_ups_full: ${{ steps.f.outputs.follow_ups == 'true' && steps.pass_follow_ups.outputs.cache-hit != 'true' }}
+      follow_ups_key: ${{ steps.keys.outputs.follow_ups_key }}
       lease_full: ${{ steps.f.outputs.lease == 'true' && steps.pass_lease.outputs.cache-hit != 'true' }}
       lease_key: ${{ steps.keys.outputs.lease_key }}
       holder_idle_full: ${{ steps.f.outputs.holder_idle == 'true' && steps.pass_holder_idle.outputs.cache-hit != 'true' }}
@@ -567,6 +569,9 @@ jobs:
       - id: pass_team
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.team_key }}", lookup-only: true }
+      - id: pass_follow_ups
+        uses: actions/cache/restore@v4
+        with: { path: .model-pass, key: "${{ steps.keys.outputs.follow_ups_key }}", lookup-only: true }
       - id: pass_lease
         uses: actions/cache/restore@v4
         with: { path: .model-pass, key: "${{ steps.keys.outputs.lease_key }}", lookup-only: true }
@@ -1004,7 +1009,7 @@ jobs:
   # The same for agent follow-ups (who may set one, what ends it, what the launch asks): verification/follow-ups/checks.tsv.
   follow-ups:
     needs: changes
-    if: needs.changes.outputs.follow_ups == 'true'
+    if: needs.changes.outputs.follow_ups_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1019,6 +1024,13 @@ jobs:
           key: kith-verify-${{ hashFiles('verification/threads/run.sh') }}
       - name: TLA+ model check
         run: verification/follow-ups/run.sh
+      - name: Remember the pass
+        run: mkdir -p .model-pass && echo "$GITHUB_SHA" > .model-pass/follow-ups
+      - uses: actions/cache/save@v4
+        if: success() && needs.changes.outputs.follow_ups_full == 'true'
+        with:
+          path: .model-pass
+          key: ${{ needs.changes.outputs.follow_ups_key }}
 
   # The same for the holder lease (ping-anchored deadline, sleep-aware clock): verification/lease/checks.tsv.
   holder-lease:
