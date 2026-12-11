@@ -115,7 +115,7 @@ struct AgentAdvancedPage: View {
 
     private var switches: some View {
         PageGrid {
-            SettingToggleRow("Notifications", subtitle: "When it needs you or finishes", icon: "bell",
+            SettingToggleRow("Notifications", subtitle: "Needs you or finishes", icon: "bell",
                              isOn: Binding(get: { draft.notify ?? true }, set: { draft.notify = $0 }))
             if model.screen != nil {
                 SettingToggleRow("Use the computer",

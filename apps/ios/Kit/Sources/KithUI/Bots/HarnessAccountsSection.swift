@@ -177,7 +177,9 @@ struct AccountSetRow: View {
     private var subtitle: String {
         let state = account.status == .signedOut ? "Signed out" : AccountWords.sentence(account.state())
         let windows = account.windows.compactMap { w in w.percent.map { "\(w.name.lowercased()) \(Int($0.rounded()))%" } }
-        return ([AccountWords.engine(account.harness), state] + windows).joined(separator: " · ")
+        // The engine names an account that is not already called by it, and only while there is room: an out account says when it is back.
+        let engine = AccountWords.name(account.id) == AccountWords.engine(account.harness) || account.status == .out ? [] : [AccountWords.engine(account.harness)]
+        return (engine + [state] + windows).joined(separator: " · ")
     }
 
     var body: some View {
