@@ -324,6 +324,18 @@ struct AgentPageView: View {
         }
     }
 
+    /// What an inner-page subpage shows while the draft or the access store it needs is not there yet.
+    private func loadingPage(_ subpage: AgentSubpage) -> some View {
+        InnerPage(subpage.title, back: subpage == .advanced ? name : "Advanced") {
+            TileIcon(systemName: "slider.horizontal.3").frame(width: 36, height: 36)
+        } context: {
+            PageContextLine(name)
+        } content: {
+            PageSkeleton(rows: 3)
+        }
+        .onBack { self.subpage = subpage == .advanced ? nil : .advanced }
+    }
+
     @ViewBuilder private func content(_ subpage: AgentSubpage) -> some View {
         switch subpage {
         case .advanced:
@@ -335,12 +347,16 @@ struct AgentPageView: View {
                                       limitEnabled: !offline && usage != nil, rolePrompt: shown.instructions ? nil : kith?.info?.role?.prompt,
                                       editInstructions: { editingInstructions = true }, editLimit: { editingLimit = true })
                 )
+            } else {
+                loadingPage(subpage)
             }
         case .keys:
             if let access { AgentKeysPage(store: access) }
         case .permissions:
             if let access {
                 AgentPermissionsPage(name: name, store: access, kith: kith, ask: { ask(botId, $0) }, goBack: { self.subpage = .advanced })
+            } else {
+                loadingPage(subpage)
             }
         case .accounts:
             HarnessAccountsSection(store: model, back: "Advanced", goBack: { self.subpage = .advanced }, openBackups: { self.subpage = .backups })

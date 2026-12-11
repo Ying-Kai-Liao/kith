@@ -76,24 +76,29 @@ public struct HarnessAccountsSection: View {
         let set = accounts.set
         Group {
             PageGrid {
-                SettingMenuRow("When one runs out", icon: "arrow.triangle.2.circlepath",
-                               selection: Binding(get: { accounts.policy == "spread" ? "spread" : "fill" }, set: { p in
-                                   run { try await $0.accountPolicy(p) }
-                               }),
-                               options: [("spread", "Use them in turn"), ("fill", "Use one until it's full")]) // pronoun-ok: about bots, agents or things
+                let options = [("spread", "Use them in turn"), ("fill", "Use one until it's full")] // pronoun-ok: about bots, agents or things
+                let current = accounts.policy == "spread" ? "spread" : "fill"
+                DropdownMenu {
+                    options.map { option in
+                        MenuItem(option.1, selected: option.0 == current) { run { try await $0.accountPolicy(option.0) } }
+                    }
+                } label: {
+                    SettingRow("When one runs out", subtitle: options.first { $0.0 == current }?.1, icon: "arrow.triangle.2.circlepath") {
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                    }
+                }
+                .accessibilityLabel("When one runs out")
             }
             PageFooter(accounts.policy == "spread"
                        ? "Turns share the accounts in use."
                        : "Turns use the accounts in use, in order, until each is full.")
-            PageSection("Other engines") {
-                PageGrid {
-                    SettingToggleRow("Can use other engines' accounts", icon: "arrow.left.arrow.right",
-                                     isOn: Binding(get: { accounts.crossHarness }, set: { v in
-                                         run { try await $0.accountCrossHarness(value: v ? "on" : "off") }
-                                     }))
-                }
-                PageFooter("Turns move to another engine only if Codex is in that agent's list.")
+            PageGrid {
+                SettingToggleRow("Other engines", subtitle: "Can use other engines' accounts", icon: "arrow.left.arrow.right",
+                                 isOn: Binding(get: { accounts.crossHarness }, set: { v in
+                                     run { try await $0.accountCrossHarness(value: v ? "on" : "off") }
+                                 }))
             }
+            PageFooter("Turns move to another engine only if Codex is in that agent's list.")
             if saveFailed { PageErrorLine("Couldn't save that.") }
 
             PageSection("In use") {
