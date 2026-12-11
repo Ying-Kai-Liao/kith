@@ -129,4 +129,13 @@ public struct PlanMeters: Hashable, Sendable {
         default: name.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
+
+    /// The short name beside a plan, where space is tight (Usage, One Mac's Plans): takes a host id or a `windowLabel`.
+    public static func shortWindowLabel(_ name: String) -> String {
+        switch name {
+        case "seven_day", "Weekly": "week"
+        case "five_hour", "5-hour": "session"
+        default: windowLabel(name)
+        }
+    }
 }

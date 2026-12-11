@@ -1,0 +1,13 @@
+{
+  "place": "feed",
+  "body": [
+    {
+      "id": "b0",
+      "type": "message",
+      "from": "Sam",
+      "at": 1765180800000,
+      "text": "Hi",
+      "fallback": "Sam: Hi"
+    }
+  ]
+}
