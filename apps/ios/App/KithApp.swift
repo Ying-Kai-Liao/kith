@@ -248,6 +248,7 @@ private struct DebugHooks: ViewModifier {
             if DemoScreens.name == "inner-page-thing" { InnerPageGallery(.thing) }
             if DemoScreens.name == "inner-page-times" { InnerPageGallery(.times) }
             if DemoScreens.name == "inner-page-states" { InnerPageGallery(.states) }
+            if DemoScreens.name == "feed-page-reader" { FeedPageReaderDemo() }
             if DemoScreens.name == "done-marks" { DoneMarksGallery() }
             if DemoScreens.name == "follow-up-chip", let computer = app.accounts.computers.first, let store = app.accounts.store(for: computer.id) {
                 FollowUpChipDemo(store: store)

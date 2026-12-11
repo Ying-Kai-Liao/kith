@@ -54,6 +54,8 @@ fn write(chat: &str, fold: &str, title: &str, id: &str) -> PostWrite {
         by: By::Agent,
         fact_at: 1,
         fact_id: id.into(),
+        basis: None,
+        until: None,
     }
 }
 
