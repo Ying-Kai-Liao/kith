@@ -3,7 +3,7 @@ import Testing
 @testable import KithKit
 @testable import KithUI
 
-@Test func modelAccountMetersListTheWeekFirstWithHowFullAndWhenItResets() {
+@MainActor @Test func modelAccountMetersListTheWeekFirstWithHowFullAndWhenItResets() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let account = HarnessAccount(id: "claude", harness: "claude", windows: [
         .init(name: "five_hour", percent: 24, resetsAt: now.addingTimeInterval(3_600)),
@@ -17,7 +17,7 @@ import Testing
     #expect(meters.count == 2)
 }
 
-@Test func modelAccountResetsReadsAsTimeTodayWeekdayThisWeekOtherwiseDate() {
+@MainActor @Test func modelAccountResetsReadsAsTimeTodayWeekdayThisWeekOtherwiseDate() {
     var calendar = Calendar.current
     calendar.timeZone = .current
     let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 8))!
@@ -30,7 +30,7 @@ import Testing
     #expect(ModelAccountPage.resets(now.addingTimeInterval(-60), now: now) == nil)
 }
 
-@Test func namesJoinWithAnd() {
+@MainActor @Test func namesJoinWithAnd() {
     #expect(KeysAndAccountsView.names(["coder"]) == "coder")
     #expect(KeysAndAccountsView.names(["coder", "personal"]) == "coder and personal")
     #expect(KeysAndAccountsView.names(["coder", "designer", "personal"]) == "coder, designer and personal")
