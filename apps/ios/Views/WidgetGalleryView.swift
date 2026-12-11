@@ -102,6 +102,8 @@ struct WidgetGalleryView: View {
         return shown
         // The `widgets-scrolled` shot starts at the foot of the page: Live Activities.
         .defaultScrollAnchor(scrolledShot ? UnitPoint.bottom : UnitPoint.top)
+        // The last row must scroll fully clear of the screen edge.
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .navigationDestination(item: $page) { page in
             switch page {
             case .lockScreen: LockWidgetGalleryView()
