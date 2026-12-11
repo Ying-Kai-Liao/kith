@@ -136,38 +136,48 @@ struct PersonChatScreen: View {
 }
 
 /// The invited person's view of the one who invited them: who, and which devices their messages are sealed to.
-private struct ContactSheet: View {
+struct ContactSheet: View {
     let contact: Contact
 
-    private var devices: [(label: String, added: String)] {
+    private var devices: [(label: String, icon: String, added: String)] {
         let theirs = contact.directory?.devices.filter { $0.userId == contact.other.userId } ?? []
         let computers = contact.directory?.computers.filter { $0.userId == contact.other.userId } ?? []
-        return theirs.sorted { $0.addedAt < $1.addedAt }.map { (PersonChatNames.platform($0.platform), "Added \(PersonChatTime.dayLabel(for: $0.addedAt))") }
-            + computers.map { _ in ("Computer", "") }
+        return theirs.sorted { $0.addedAt < $1.addedAt }.map {
+            (PersonChatNames.platform($0.platform), Self.icon($0.platform), "Added \(PersonChatTime.dayLabel(for: $0.addedAt))")
+        } + computers.map { _ in ("Computer", "desktopcomputer", "") }
+    }
+
+    private static func icon(_ platform: String) -> String {
+        switch platform.lowercased() {
+        case "ios": "iphone"
+        case "ipados": "ipad"
+        case "macos", "mac": "laptopcomputer"
+        case "web": "globe"
+        default: "desktopcomputer"
+        }
     }
 
     var body: some View {
         let name = PersonChatNames.display(contact)
-        CardForm {
-            HStack(spacing: 12) {
-                PersonFace(name: name, id: contact.contactId, size: 44)
-                Text(name).font(.title3.weight(.semibold))
-                Spacer()
-            }
+        InnerPage(name, root: true, thing: true) {
+            PersonFace(name: name, id: contact.contactId, size: 64)
+        } context: {
+            EmptyView()
+        } content: {
+            // No devices known: the section stays out, as before; an empty "Devices" would say something false.
             if !devices.isEmpty {
-                CardSection("\(name)'s devices", footer: "Messages are encrypted to each of these. If you don't recognise one, ask \(name).") {
-                    ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
-                        HStack {
-                            Text(device.label).foregroundStyle(Palette.text)
-                            Spacer()
-                            Text(device.added).foregroundStyle(Palette.secondary)
+                PageSection("Devices") {
+                    VStack(spacing: 0) {
+                        ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
+                            PageRow(title: device.label, subtitle: device.added) { TileIcon(systemName: device.icon) }
                         }
                     }
+                    Text("Messages are encrypted to each of these. If you don't recognise one, ask \(name).")
+                        .font(.footnote).foregroundStyle(Palette.tertiary).padding(.leading, 4)
                 }
+                .padding(.top, 28)
             }
         }
-        .background(Palette.background)
-        .safeAreaInset(edge: .top, spacing: 0) { ModalHeader(name) }
     }
 }
 
