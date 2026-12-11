@@ -25,6 +25,10 @@ final class AccessStore {
     /// Remove calls on their way: "key/<profile>" or "grant/<key>"; their rows are disabled.
     private(set) var removing: Set<String> = []
     private(set) var removeError: String?
+    /// The allowed rule whose removal failed, so its page says which and offers Try again; cleared by the next removal.
+    /// The key whose removal failed, for the same reason.
+    private(set) var failedKey: KeyRecord?
+    private(set) var failedRule: (id: String, label: String)?
 
     init(agent: String, client: @escaping () async throws -> HostClient) {
         self.agent = agent
@@ -76,12 +80,13 @@ final class AccessStore {
         }
     }
 
-    func remove(_ rule: AllowedRule) async { await remove(ruleId: rule.id) }
+    func remove(_ rule: AllowedRule) async { await remove(ruleId: rule.id, label: rule.text()) }
 
-    func remove(ruleId: String) async {
+    func remove(ruleId: String, label: String? = nil) async {
         let token = "allowed/" + ruleId
         guard removing.insert(token).inserted else { return }
         removeError = nil
+        failedRule = nil
         defer { removing.remove(token) }
         do {
             try await client().removeAllowedRule(agent: agent, id: ruleId)
@@ -89,6 +94,7 @@ final class AccessStore {
             // A second tap, or already gone: the refreshed list is what is true now.
         } catch {
             removeError = error.localizedDescription
+            failedRule = (ruleId, label ?? ruleId)
         }
         await loadAllowed()
         await loadRules()
@@ -121,12 +127,14 @@ final class AccessStore {
         let token = "key/" + key.profile
         guard removing.insert(token).inserted else { return }
         removeError = nil
+        failedKey = nil
         defer { removing.remove(token) }
         do {
             try await client().revokeKey(agent: agent, service: key.service, profile: key.profile)
             await loadKeys()
         } catch {
             removeError = error.localizedDescription
+            failedKey = key
         }
     }
 
