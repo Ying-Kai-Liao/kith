@@ -7,6 +7,9 @@ use crate::LockExt;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
+/// kv prefix: a person being forgotten whole (`<prefix><person>`), from the forget's start until the core removed them.
+const FORGETTING: &str = "forget.pending.";
+
 /// The bound part of an invite.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bound {
@@ -125,9 +128,10 @@ impl Store {
         Ok(())
     }
 
-    /// People of an earlier start of their account's contact: made under a base, or bound under an epoch (live or set
-    /// aside), below the base of the contact as it is live now. A fresh start forgets them whole (C2).
-    pub fn people_below_base(&self) -> Result<Vec<String>> {
+    /// People a forget is owed for: those of an earlier start of their account's contact (made under a base, or bound
+    /// under an epoch, live or set aside, below the base of the contact as it is live now; a fresh start forgets them
+    /// whole, C2), and those marked as being forgotten whose forget has not finished (their rows may already be gone).
+    pub fn people_to_forget(&self) -> Result<Vec<String>> {
         let c = self.db.locked();
         let mut st = c.prepare(
             "SELECT p.person_id FROM people p JOIN pc_contacts c ON c.user_id = p.for_user
@@ -137,9 +141,11 @@ impl Store {
               WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base
              UNION
              SELECT m.person_id FROM suspended_memberships m JOIN pc_contacts c ON c.user_id = m.user_id
-              WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base",
+              WHERE c.live = 1 AND m.contact_epoch IS NOT NULL AND m.contact_epoch < c.base
+             UNION
+             SELECT substr(k, length(?1) + 1) FROM kv WHERE substr(k, 1, length(?1)) = ?1",
         )?;
-        let mut out: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let mut out: Vec<String> = st.query_map([FORGETTING], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         out.sort();
         Ok(out)
     }
@@ -166,6 +172,17 @@ impl Store {
         let mut out: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         out.sort();
         Ok(out)
+    }
+
+    /// Marks `person` as being forgotten, before any of their rows go: the mark outlives a forget that fails or crashes
+    /// part-way, so the next pull finishes it.
+    pub fn mark_forgetting(&self, person: &str) -> Result<()> {
+        self.kv_set(&format!("{FORGETTING}{person}"), "1")
+    }
+
+    /// Clears the mark, once the core no longer names the person.
+    pub fn clear_forgetting(&self, person: &str) -> Result<()> {
+        self.kv_delete(&format!("{FORGETTING}{person}"))
     }
 
     /// Removes a person's own row and every invite, membership and set-aside row they have: what a forget keeps nothing of.
