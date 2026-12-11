@@ -59,6 +59,8 @@ fn write_of(hub: &Hub, f: HostFact) -> Option<PostWrite> {
         by: By::Host,
         fact_at: f.fact_at,
         fact_id: f.fact_id,
+        basis: None,
+        until: None,
     })
 }
 
@@ -98,6 +100,53 @@ pub fn run_post(hub: &Hub, r: RunFact<'_>) {
         },
     );
 }
+
+/// A News card's brief for the Feed: its rows as a stack of one `rows` block (what `kith-blocks` makes of it, with its twin)
+/// and the post's line, the brief's lead or else the first titles. The stack is `None` when the validator refuses it (a
+/// word it guards, say): the post is then made without it, never lost.
+pub fn news_feed(card: &Value) -> (Option<Value>, String) {
+    let snapshot = &card["snapshot"];
+    let text = |r: &Value, k: &str| r[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let rows: Vec<&Value> = snapshot["rows"].as_array().map(|r| r.iter().collect()).unwrap_or_default();
+    let items: Vec<Value> = rows
+        .iter()
+        .take(ROWS_MAX)
+        .filter_map(|r| {
+            let mut row = json!({"title": fold::one_line(&text(r, "title")?, 80)});
+            if let Some(line) = text(r, "line") {
+                row["sub"] = fold::one_line(&line, 120).into();
+            }
+            let domain = text(r, "domain");
+            let trail = match (text(r, "source"), domain.clone()) {
+                (Some(source), Some(domain)) => Some(format!("{source} · {domain}")),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            };
+            if let Some(trail) = trail {
+                row["trail"] = fold::one_line(&trail, 24).into();
+            }
+            // A row opens a page only over https: an http link is shown but not opened.
+            if let Some(url) = text(r, "url").filter(|u| u.starts_with("https://")) {
+                row["open"] = json!({"to": "url", "href": url});
+            }
+            Some(row)
+        })
+        .collect();
+    let lead = text(snapshot, "lead").unwrap_or_else(|| {
+        let titles: Vec<&str> = rows.iter().filter_map(|r| r["title"].as_str()).take(3).collect();
+        titles.join("; ")
+    });
+    let stack =
+        (!items.is_empty()).then(|| fold::seal_blocks(&json!([{"type": "rows", "items": items}]))).and_then(|sealed| {
+            sealed
+                .map_err(|error| tracing::warn!(%error, "feed: the news brief is not a valid stack: posted without it"))
+                .ok()
+        });
+    (stack, lead)
+}
+
+/// Rows a News brief puts in its stack: the blocks contract's own bound (`RowsBlock.items`).
+const ROWS_MAX: usize = 12;
 
 /// Whether a shared file is a page: only html is, every other `send_file` stays a chat message.
 fn is_page(name: &str) -> bool {

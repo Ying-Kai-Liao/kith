@@ -39,6 +39,8 @@ impl Fixture {
             by: By::Agent,
             fact_at: 1,
             fact_id: fold.into(),
+            basis: None,
+            until: None,
         };
         put_post(&self.hub, &w).unwrap().unwrap()
     }

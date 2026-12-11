@@ -64,6 +64,8 @@ fn with_stand_in_keys(body: &Value) -> Value {
         ("computerId", "AAAAAAAAAAAAAAAAAAAAAA"),
         ("signKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         ("boxKey", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"),
+        // The rig's fake cloud listens on a port that changes per run.
+        ("cloud", "https://cloud.example.dev"),
     ] {
         if let Some(v) = body.get_mut(field) {
             *v = json!(stand_in);

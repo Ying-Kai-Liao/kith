@@ -43,6 +43,8 @@ kith-core = { path = "../../core/runtime" }
 kith-api = { path = "../../core/api" }
 # The raw-mode attach client behind `kith kernel attach` (a small crate of its own so Windows CI can build it).
 kith-attach = { path = "../../core/attach" }
+# The blocks a Feed post may carry (`feed/fold.rs`): the validator and the twin are the ones the pages use.
+kith-blocks = { path = "../../core/blocks" }
 kith-mem = { path = "crates/memory" }
 kith-guest = { path = "crates/guest" }
 kith-wire = { path = "crates/wire" }
