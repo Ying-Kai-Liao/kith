@@ -16,9 +16,6 @@ struct WidgetGalleryView: View {
     /// The names of the Kith widgets on the Home or Lock Screen; nil until checked.
     @State private var installed: [String]?
     @State private var widgetCheckFailed = false
-    @State private var showDemo = false
-    /// nil until asked, false once turned off in the Settings app. Not asked during onboarding: offered here.
-    @State private var notificationsAllowed: Bool?
     @AppStorage("liveActivitiesEnabled") private var liveActivities = true
     @State private var liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
     @AppStorage(SharedStore.usageIconStyleKey, store: UserDefaults(suiteName: SharedStore.appGroup))
@@ -80,30 +77,22 @@ struct WidgetGalleryView: View {
                     SettingRow("Added", subtitle: checkDetail, icon: installed?.isEmpty == false ? "checkmark" : "square.grid.2x2") {
                         if widgetCheckFailed { PagePill(title: "Check again") { checkWidgets() } }
                     }
-                    PageRow(title: "Add to the Home Screen", subtitle: "", trailing: .chevron,
-                            open: { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { showDemo.toggle() } }) {
-                        TileIcon(systemName: "sparkles")
-                    }
-                    PageRow(title: "Add to the Lock Screen", subtitle: "", trailing: .chevron,
+                    PageRow(title: "Lock Screen widgets", subtitle: "", trailing: .chevron,
                             open: { page = .lockScreen }) { TileIcon(systemName: "lock.rectangle") }
-                    SettingToggleRow("Notifications", icon: "bell",
-                                     isOn: Binding(get: { notificationsAllowed == true }, set: { _ in turnOnNotifications() }))
                 }
-                if showDemo { WidgetSetupDemo() }
+                PageFooter("Touch and hold the Home Screen to add one.")
             }
-            PageSection("Live Activities") {
-                PageGrid {
-                    SettingToggleRow("Live Activities", subtitle: "Running agents, live", icon: "dot.radiowaves.left.and.right",
-                                     isOn: $liveActivities)
-                    PageRow(title: "Lock Screen", subtitle: "Preview", trailing: .chevron, open: { page = .liveActivity }) {
-                        TileIcon(systemName: "rectangle.on.rectangle")
-                    }
-                    PageRow(title: "Dynamic Island", subtitle: "Preview", trailing: .chevron, open: { page = .island }) {
-                        TileIcon(systemName: "capsule")
-                    }
+            // No section title: the first row already says Live Activities.
+            PageGrid {
+                SettingToggleRow("Live Activities", subtitle: "Running agents, live", icon: "dot.radiowaves.left.and.right",
+                                 isOn: $liveActivities)
+                PageRow(title: "Lock Screen", subtitle: "", trailing: .chevron, open: { page = .liveActivity }) {
+                    TileIcon(systemName: "rectangle.on.rectangle")
+                }
+                PageRow(title: "Dynamic Island", subtitle: "", trailing: .chevron, open: { page = .island }) {
+                    TileIcon(systemName: "capsule")
                 }
             }
-            PageFooter("Touch and hold the Home Screen to add one.")
         }
         // The alert only exists while iOS has Live Activities off, so an empty slot adds no gap.
         let shown = liveActivitiesAllowed ? base : base.alert {
@@ -111,7 +100,7 @@ struct WidgetGalleryView: View {
                       action: .init("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) })
         }
         return shown
-        // The `widgets-scrolled` shot starts at the foot of the page: Live Activities and the footer.
+        // The `widgets-scrolled` shot starts at the foot of the page: Live Activities.
         .defaultScrollAnchor(scrolledShot ? UnitPoint.bottom : UnitPoint.top)
         .navigationDestination(item: $page) { page in
             switch page {
@@ -120,10 +109,7 @@ struct WidgetGalleryView: View {
             case .island: ActivityGalleryPage(forms: [.compact, .minimal, .expanded])
             }
         }
-        .task {
-            checkWidgets()
-            await checkNotifications()
-        }
+        .task { checkWidgets() }
         .onChange(of: kind) { _, _ in if !sizes.contains(where: { $0.id == size }) { size = "small" } }
         .onChange(of: usageIconStyle) { _, _ in WidgetCenter.shared.reloadTimelines(ofKind: "KithProviderUsage") }
         .onChange(of: liveActivities) { _, value in if !value { LiveActivities.shared.endAll() } }
@@ -131,7 +117,6 @@ struct WidgetGalleryView: View {
             guard phase == .active else { return }
             liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
             checkWidgets()
-            Task { await checkNotifications() }
         }
     }
 
@@ -191,23 +176,6 @@ struct WidgetGalleryView: View {
         .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(shownSize.capitalized) widget preview")
-    }
-
-    private func checkNotifications() async {
-        let allowed = await PushRegistrar.shared.isAllowed()
-        withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { notificationsAllowed = allowed }
-    }
-
-    /// Asks once; after a no, only the Settings app can turn them on.
-    private func turnOnNotifications() {
-        if notificationsAllowed != nil {
-            UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!)
-        } else {
-            Task {
-                _ = await PushRegistrar.shared.requestAuthorization()
-                await checkNotifications()
-            }
-        }
     }
 
     private func checkWidgets() {

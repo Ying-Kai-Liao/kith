@@ -86,12 +86,17 @@ private struct VoiceChatSettingsBody: View {
                 KithVoiceSection(model: kith)
             }
             // No section title: the row's own title says it.
-            PageGrid {
-                if let provider, let key = keys.first(where: { $0.provider == provider }) {
-                    PageRow(title: "\(provider.name) key", subtitle: key.detail, trailing: .chevron, open: { open = .key(provider) }) {
-                        TileIcon(systemName: "key")
+            // With no key the alert above already says so and its button opens the same page.
+            if let provider, let key = keys.first(where: { $0.provider == provider }) {
+                if key.hasKey {
+                    PageGrid {
+                        PageRow(title: "\(provider.name) key", subtitle: key.detail, trailing: .chevron, open: { open = .key(provider) }) {
+                            TileIcon(systemName: "key")
+                        }
                     }
-                } else {
+                }
+            } else {
+                PageGrid {
                     PageRow(title: "API keys", subtitle: VoiceProvider.allCases.map(\.name).joined(separator: ", "), trailing: .chevron,
                             open: { open = .list }) { TileIcon(systemName: "key") }
                 }
@@ -176,12 +181,12 @@ private final class KithVoiceModel {
     }
 }
 
-/// "On this iPhone": the Kith voice model, ready, downloading or still to download.
+/// The Kith voice model, ready, downloading or still to download. No section title: the model is prepared on the Mac.
 private struct KithVoiceSection: View {
     let model: KithVoiceModel
 
     var body: some View {
-        PageSection("On this iPhone") {
+        VStack(alignment: .leading, spacing: 8) {
             PageGrid {
                 SettingRow("Kith voice model", subtitle: subtitle, icon: "internaldrive") {
                     if let status = model.status, status.available, status.state != .ready, !model.downloading {
@@ -256,15 +261,15 @@ private final class VoiceKeyModel {
     var hasKey: Bool { saved == true }
     private var testedKey: String { "voiceKeyTested.\(store.computer.id).\(provider.rawValue)" }
 
-    /// "Saved on Mac mini · tested today", or why there's no key.
+    /// "Tested today", or why there's no key.
     var detail: String {
         switch saved {
         case nil: return "Checking…"
         case false: return "Not set"
         case true:
-            guard let testedAt else { return "Saved on \(store.hostName)" }
+            guard let testedAt else { return "Saved" }
             let when = Calendar.current.isDateInToday(testedAt) ? "today" : "\(RelativeTime.short(testedAt)) ago"
-            return "Saved on \(store.hostName) · tested \(when)"
+            return "Tested \(when)"
         }
     }
 
@@ -358,7 +363,6 @@ private struct ApiKeysPage: View {
                     }
                 }
             }
-            PageFooter("Keys are saved on the computer, never on this iPhone.")
         }
         .navigationDestination(item: $open) { provider in
             if let key = keys.first(where: { $0.provider == provider }) { ApiKeyPage(key: key, back: "API keys") }
@@ -395,7 +399,7 @@ private struct ApiKeyPage: View {
                 PageSection("Key") { keyEntry }
             } else if key.saved == false {
                 PageEmptyLine("No \(key.provider.name) key on \(key.store.hostName)",
-                              hint: "Add it in Kith on that computer: Computers & devices, then Voice and calls.")
+                              hint: "Add it in Kith on that computer, under Voice and calls.")
             }
             if let result = key.result {
                 if result.ok { PageFooter(result.text) } else { PageErrorLine(result.text) }
@@ -406,7 +410,6 @@ private struct ApiKeyPage: View {
                     key.remove()
                 }
             }
-            PageFooter("Keys are saved on the computer, never on this iPhone.")
         }
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: key.replacing)
         .animation(Motion.reduced(Motion.fade, reduceMotion), value: key.result?.text)
@@ -493,8 +496,10 @@ private struct ProviderCallSections: View {
                         SettingMenuRow("Voice", icon: "mic", selection: $voice, options: provider.voices.map { ($0, $0) })
                     }
                     if speechMode { pauseRow }
-                    SettingRow("This month", icon: "calendar") {
-                        Text("≈ \(VoiceUsage.minutes(for: provider)) min").font(.subheadline).foregroundStyle(Palette.secondary)
+                    if hasKey {
+                        SettingRow("This month", icon: "calendar") {
+                            Text("≈ \(VoiceUsage.minutes(for: provider)) min").font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
                     }
                 }
             }
