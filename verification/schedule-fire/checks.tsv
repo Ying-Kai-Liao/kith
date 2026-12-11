@@ -1,3 +1,10 @@
+# Known gaps (what the model leaves out; from the schedule-fire skill deleted in b5cba622a, re-read at SYNC in drift.sh): which
+#   process ends a claim; pid/redeem; Crash or HostAdopt mid-transaction; cron arithmetic; a webhook's payload; the 6 h window;
+#   output delivery; claim fencing; several jobs; a second core; run-now and webhook TTLs; the jobs.json hash; the watermark as a
+#   UTC ms instant; a fire that errors and rolls back (enqueue refused while the agent is renamed, STUCK_TICKS, skipped:error);
+#   a tick with the agents folder unmounted (holds the watermark; the liveness rows' TickGuard assumes it is mounted); a
+#   routine's ("f") timeout on the bot actor (HostRuns times out only the cron turn "c"); the host's bot being live
+#   (is_hq_live; Fire.tla's HasBot is fixed per person); the job topic and the routine prompt text.
 # variant	kind	property	expected
 # --- the design: one transaction per fire, every property holds ----------------------------------
 fixed	INVARIANT	TypeOK	pass

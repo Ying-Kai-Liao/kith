@@ -300,3 +300,131 @@ fn blocks_go_through_as_a_list_alone_and_the_verb_reads_them_from_a_file() {
         2
     );
 }
+
+/// The host's owner API (local endpoint, serve token `tok`) answering `issueAskToken` with a token on `ask`, then one more
+/// request (the revoke); returns both requests as they came.
+fn owner_api(data: &Path, ask: &Path) -> std::thread::JoinHandle<Vec<String>> {
+    let l = crate::hostlocal::testkit::listen(data);
+    let issued = json!({"token": "issued-tok", "socket": ask.to_str().unwrap()}).to_string();
+    std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for body in [issued.as_str(), "{}"] {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = vec![0u8; 4096];
+            let n = std::io::Read::read(&mut c, &mut got).unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            c.write_all(resp.as_bytes()).unwrap();
+            seen.push(String::from_utf8_lossy(&got[..n]).into_owned());
+        }
+        seen
+    })
+}
+
+fn http_body(req: &str) -> Value {
+    serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+const POST: [&str; 7] = [
+    "feed-post",
+    "--kind",
+    "page",
+    "--title",
+    "T",
+    "--url",
+    "https://claude.ai/artifact/x",
+];
+
+#[test]
+fn the_owners_terminal_with_no_token_posts_as_kith_agent_through_the_owner_api() {
+    let data = crate::hostlocal::testkit::data_dir("fpo");
+    let ask = data.join("ask.sock");
+    let api = owner_api(&data, &ask);
+    let sock = host(
+        &ask,
+        "{\"ok\": true, \"message\": \"Posted to the Feed: T\"}\n",
+    );
+    let env = Env::with(&[
+        ("KITH_AGENT", "designer"),
+        ("KITH_SERVE_DIR", data.to_str().unwrap()),
+        ("KITH_SERVE_PORT", "1"),
+    ]);
+    let args: Vec<String> = POST.map(String::from).to_vec();
+    let out = run(&env, &data, &args, &mut std::io::empty());
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "Posted to the Feed: T\n");
+    let seen = api.join().unwrap();
+    assert!(
+        seen[0].starts_with("POST /api/issueAskToken ") && seen[0].contains("Bearer tok\r\n"),
+        "{}",
+        seen[0]
+    );
+    let issue = http_body(&seen[0]);
+    assert_eq!(issue["agent"], "designer", "the post is the agent's");
+    assert_eq!(issue["pid"], std::process::id(), "bound to this process");
+    let post = sock.join().unwrap();
+    assert_eq!(post["method"], "feedPost");
+    assert_eq!(post["token"], "issued-tok");
+    assert_eq!(post["url"], "https://claude.ai/artifact/x");
+    assert!(
+        seen[1].starts_with("POST /api/revokeAskToken "),
+        "{}",
+        seen[1]
+    );
+    assert_eq!(http_body(&seen[1])["token"], "issued-tok");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn a_guest_run_without_the_owner_token_is_refused_and_the_owner_api_never_asked() {
+    let data = crate::hostlocal::testkit::data_dir("fpg");
+    let l = crate::hostlocal::testkit::listen(&data);
+    l.set_nonblocking(true).unwrap();
+    let base = [
+        ("KITH_AGENT", "designer"),
+        ("KITH_SERVE_DIR", data.to_str().unwrap()),
+        ("KITH_SERVE_PORT", "1"),
+    ];
+    let args: Vec<String> = POST.map(String::from).to_vec();
+    let guests: [&[(&str, &str)]; 3] = [
+        &[("KITH_PERSON", "sam")],
+        &[
+            ("KITH_RUN_TOKEN", "run-tok"),
+            ("KITH_RUN_SOCKET", "/nope.sock"),
+        ],
+        &[("KITH_RUN_TOKEN", "run-tok")],
+    ];
+    for guest in guests {
+        let env = Env::with(&[&base[..], guest].concat());
+        let out = run(&env, &data, &args, &mut std::io::empty());
+        assert_eq!(out.code, 1, "{guest:?}");
+        assert!(
+            out.stdout.starts_with("No Feed for this run"),
+            "{guest:?}: {}",
+            out.stdout
+        );
+        assert_eq!(
+            l.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "{guest:?}: the owner API never hears of it"
+        );
+    }
+    // no agent to post as: refused, nothing asked
+    let no_agent = Env::with(&base[1..]);
+    let out = run(&no_agent, &data, &args, &mut std::io::empty());
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.contains("no KITH_AGENT"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("KITH_AGENT=<your agent name> kith feed post"),
+        "the refusal says how to post: {}",
+        out.stdout
+    );
+    assert_eq!(
+        l.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let _ = std::fs::remove_dir_all(&data);
+}
