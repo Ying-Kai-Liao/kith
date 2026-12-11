@@ -8,7 +8,8 @@ import SwiftUI
 /// problem alert, the action pills. The red end button goes last, in the content.
 ///
 /// The three required slots are the init's; the rest are chained: `InnerPage(...) { }.summary { }.actions { }`.
-/// `.refreshable` on the page passes through.
+/// `.refreshable` on the page passes through. `.onBack { }` replaces what Back does for a page swapped in by state
+/// (nil keeps the environment's dismiss).
 public struct InnerPage<Picture: View, Context: View, Content: View>: View {
     let title: String
     let root: Bool
@@ -79,17 +80,18 @@ public struct InnerPage<Picture: View, Context: View, Content: View>: View {
         return copy
     }
 
-    /// Back for a page a host shows by its own state rather than a navigation push; without it Back dismisses.
-    public func onBack(_ action: @escaping () -> Void) -> Self {
-        var copy = self
-        copy.backAction = action
-        return copy
-    }
-
     /// The busy orb at the right of the bar, for a page whose data is loading or working.
     public func trailing<V: View>(@ViewBuilder _ view: () -> V) -> Self {
         var copy = self
         copy.trailingSlot = AnyView(view())
+        return copy
+    }
+
+    /// What Back does when the page is swapped in by state rather than pushed (an agent sheet's sub-page): the
+    /// environment's dismiss would close the whole sheet.
+    public func onBack(_ action: (() -> Void)?) -> Self {
+        var copy = self
+        copy.backAction = action
         return copy
     }
 
