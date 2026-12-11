@@ -3,11 +3,16 @@
 //! `feedPost` line on the owner's socket (`KITH_ASK_TOKEN`, `KITH_ASK_SOCKET`); only a room person's run sends it on its guest
 //! token (`KITH_RUN_TOKEN`), and no other guest does. The host judges it:
 //! the token's scope, the author, the chat and the daily cap are its, so nothing here is authority.
+//!
+//! The verb alone also serves an owner's run that holds no token at all (a plain Claude Code session, a `kith:<agent>`
+//! helper inside one): see [`owner_post`].
 
 use super::access::said;
-use super::host::{call_host, call_host_ask, credentials};
+use super::host::{call_host, call_host_ask, credentials, host_call};
+use super::issue::{is_agent_name, revoke_ask_token};
 use super::{Env, Out};
 use serde_json::{Map, Value, json};
+use std::path::Path;
 use std::time::Duration;
 
 /// A post may copy a file of 100 MiB; the host answers when it is done.
@@ -42,7 +47,7 @@ pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
         return Err("Give at most one of file, url and number.".to_owned());
     }
     if let Some(f) = file {
-        let path = std::path::Path::new(&f);
+        let path = Path::new(&f);
         let abs = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -88,9 +93,57 @@ fn ask(a: &Map<String, Value>, env: &Env) -> Result<Map<String, Value>, String> 
     } else {
         call_host_ask(env, "feedPost", &body, timeout)
     };
-    reply.ok_or_else(|| {
-        "No Feed for this run (it has no owner token): nothing was posted. Say what you would have posted and carry on.".to_owned()
-    })
+    reply.ok_or_else(no_feed)
+}
+
+fn no_feed() -> String {
+    "No Feed for this run (it has no owner token): nothing was posted. Say what you would have posted and carry on.".to_owned()
+}
+
+/// The verb in an owner's run with no token (a terminal session not started by kith, a helper inside one): it asks the host's
+/// owner API for a token bound to this process (`issueAskToken`, as `kith-permit issue` does at a launch) for `KITH_AGENT`,
+/// posts on it and ends it, so the post is the agent's and goes to its chat with the owner. The owner API is this Mac's
+/// local endpoint with the serve token, which no other machine reaches and no guest's sandbox can read; and a run that holds
+/// a guest's token or names a person (`KITH_PERSON`) is refused here without asking.
+fn owner_post(
+    a: &Map<String, Value>,
+    env: &Env,
+    kernel: &Path,
+) -> Result<Map<String, Value>, String> {
+    if env.get("KITH_RUN_TOKEN").is_some() || env.get("KITH_PERSON").is_some() {
+        return Err(no_feed());
+    }
+    let Some(agent) = env.get("KITH_AGENT").filter(|a| is_agent_name(a)) else {
+        return Err("No Feed for this run (it has no owner token and no KITH_AGENT to post as): nothing was posted. \
+                    Say what you would have posted and carry on."
+            .to_owned());
+    };
+    let body = body(a)?;
+    let pid = std::process::id();
+    let issued = host_call(
+        env,
+        kernel,
+        "issueAskToken",
+        &json!({"agent": agent, "session": format!("feed-post:{pid}"), "pid": pid}),
+        Duration::from_secs(8),
+    );
+    let pair = issued.as_ref().and_then(|v| {
+        Some((
+            v.get("token")?.as_str()?.to_owned(),
+            v.get("socket")?.as_str()?.to_owned(),
+        ))
+    });
+    let Some((token, socket)) = pair else {
+        return Err(
+            "No Feed for this run: it has no owner token and this Mac's Kith host gave none (is it running?). \
+             Nothing was posted."
+                .to_owned(),
+        );
+    };
+    let owner = Env::with(&[("KITH_ASK_TOKEN", &token), ("KITH_ASK_SOCKET", &socket)]);
+    let reply = call_host_ask(&owner, "feedPost", &body, Duration::from_secs(CALL_S));
+    revoke_ask_token(env, kernel, &token);
+    reply.ok_or_else(|| "The Kith host gave no answer; nothing was posted.".to_owned())
 }
 
 /// The text the agent is told for one `feed_post` call.
@@ -102,8 +155,9 @@ pub fn feed_post(a: &Map<String, Value>, env: &Env) -> String {
 }
 
 /// `feed-post --kind K --title T [--line L] [--file P | --url U | --number V [--unit U] [--delta D]] [--fold F] [--pr R] [--json]`:
-/// prints the host's answer (with `--json`, its reply line), exits 1 when nothing was posted.
-pub fn cli(args: &[&str], env: &Env) -> Out {
+/// prints the host's answer (with `--json`, its reply line), exits 1 when nothing was posted. A run with no token posts as the
+/// owner's `KITH_AGENT` ([`owner_post`]).
+pub fn cli(args: &[&str], env: &Env, kernel: &Path) -> Out {
     let (mut a, mut json_out) = (Map::new(), false);
     let mut number = Map::new();
     let mut it = args.iter();
@@ -140,7 +194,12 @@ pub fn cli(args: &[&str], env: &Env) -> Out {
     if !number.is_empty() {
         a.insert("number".to_owned(), Value::Object(number));
     }
-    let (ok, shown) = match ask(&a, env) {
+    let asked = if credentials(env).is_some() {
+        ask(&a, env)
+    } else {
+        owner_post(&a, env, kernel)
+    };
+    let (ok, shown) = match asked {
         Ok(reply) => {
             let ok = reply.get("ok") == Some(&Value::Bool(true));
             let shown = if json_out {
