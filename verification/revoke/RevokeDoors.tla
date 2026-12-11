@@ -146,7 +146,9 @@ CONSTANTS
                         \*   The design does nothing on unknown (no start, no sweep): the steps DoorStartTimeout / DoorSweepTimeout change no state
     TimeoutOpen,        \* BROKEN: a start whose core call timed out starts the BOX anyway, with no row (fails open)
     ReapLive,           \* BROKEN: the sweeper confirms a swept row gone (doors.end) before its box has started (the supervisor is still alive)
-    TimeoutKills        \* BROKEN: a sweep whose core call timed out ends the running door as if it were revoked (the 4 s kith-auth read)
+    TimeoutKills,       \* BROKEN: a sweep whose core call timed out ends the running door as if it were revoked (the 4 s kith-auth read)
+    \* ---- the connector per-call check (serve/host/src/market/access.rs check) ----
+    ConnNoHold          \* BROKEN: a guest's connector call reads the tables only, not whether this host is in sync (before 2026-12-11)
 
 ASSUME (Switched => CoreGate) /\ (SwitchLag => Switched) /\ (CoreSideShutsGate => CoreOnlyWrite)
 ASSUME NamelessReport => KillSplit
@@ -698,6 +700,17 @@ BotDoorSweep(m) ==
     /\ bdoor' = [bdoor EXCEPT ![m] = "killed"]
     /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, ext4, ptick, alw, link, owed, gbox>>
 
+(* ---- a guest's connector call (serve/host/src/market/access.rs check) ---- *)
+\* A live turn of P, or of B, calls a connector through the host (connectorTarget, connectorRuntime, composioCall): the host
+\* reads the tables (may(): a cut-off person and their bots are refused) and, for a guest, holds the call until this host is
+\* in sync with the cloud, as a door does (DoorGate). The call changes nothing the model tracks, so its step stutters and
+\* ConnC checks its guard in every state where it could run. The owner's calls never wait (the owner is not in the model).
+ConnGate(m, w) == May(m, w) /\ (ConnNoHold \/ InSync(m))
+ConnCallable(m, w) == turn[m][w] \in Live /\ ConnGate(m, w)
+ConnCall(m, w) ==
+    /\ ConnCallable(m, w)
+    /\ UNCHANGED vars
+
 (* ---- delegations and the wakes their answers make (kith-ask, kith-wake, cards/resume.rs) ---- *)
 \* A live turn of P starts a `kith ask`: its record names P's session as the caller.
 AskStart(m) ==
@@ -1039,6 +1052,7 @@ Next ==
           \/ AlwaysCheck(m, w)
           \/ AlwaysCommit(m, w)
           \/ AlwaysRemove(m, w)
+          \/ ConnCall(m, w)
 
 \* The sweep loop runs every 60 s: weak fairness (only DoorD1, a liveness property, depends on it).
 Spec == Init /\ [][Next]_vars
@@ -1108,6 +1122,9 @@ R6c == [][\A m \in Macs, w \in Who : StartOf(m, w) => ~cloudRevoked]_vars
 R6cDown == [][\A m \in Macs : (StartOf(m, "P") /\ door'[m] = "bridge" /\ net[m] = "cloudDown") => ~cloudRevoked]_vars
 \* ... and the wake-up race (a message Telegram queued while m was offline starts once m is back online).
 R6cWake == [][\A m \in Macs : (turn[m]["P"] = "queued" /\ turn'[m]["P"] = "running" /\ net[m] = "online") => ~cloudRevoked]_vars
+\* ConnC: once the cloud has the revoke, no connector call of P or B goes through on any Mac (a Mac behind the cloud
+\* holds it until the pull, which applies the revoke).
+ConnC == \A m \in Macs, w \in Who : ConnCallable(m, w) => ~cloudRevoked
 \* B is never allowed where P is not.
 BotBelowOwner == \A m \in Macs : MayB(m) => MayP(m)
 DoorStartOf(m) == gdoor[m] # "running" /\ gdoor'[m] = "running"

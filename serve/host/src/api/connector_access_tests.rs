@@ -147,3 +147,40 @@ async fn a_core_that_does_not_answer_refuses_and_never_allows() {
     let said = p.refused("connectorTarget", json!({"id": "linear"})).await;
     assert_eq!(said, "unknown connector");
 }
+
+/// revoke-person R7 for connectors (the model's `ConnGate`): the cloud has recorded a revoke of Sam that this host has
+/// not pulled, so the tables still let her through; her agent's call is refused until the pull lands, and refused for
+/// the revoke after it. The owner's calls don't wait on the cloud.
+#[tokio::test]
+async fn a_guest_call_waits_for_the_pull_and_a_revoke_not_yet_pulled_lets_nothing_through() {
+    use crate::remote::sync_lease;
+    let grants = json!({"scout": {"linear": "linear/host"}, "scout@sam": {"linear": "linear/sam"}});
+    let mut t = tables(&grants, &people());
+    t["profiles"] = json!({"linear/sam": {"person": "sam"}});
+    let p = Pinned::new(&t).await;
+    let sam = json!({"id": "linear", "agent": "scout", "person": "sam"});
+    assert_eq!(p.refused("connectorTarget", sam.clone()).await, "unknown connector", "in sync, Sam's call goes on");
+
+    sync_lease::changed(&p.0.hub);
+    for method in ["connectorTarget", "connectorRuntime"] {
+        let said = p.refused(method, sam.clone()).await;
+        assert!(said.contains("catching up with the Kith cloud"), "{method}: {said}");
+    }
+    let said = p.refused("composioCall", json!({"connector": "linear", "name": "x", "agent": "scout", "person": "sam"})).await;
+    assert!(said.contains("catching up with the Kith cloud"), "{said}");
+    let said = p.refused("connectorTarget", json!({"id": "linear", "agent": "scout"})).await;
+    assert_eq!(said, "unknown connector", "the owner's run doesn't wait on the cloud");
+
+    // The pull lands while a call waits: the call reads the tables it applied.
+    let mark = sync_lease::mark(&p.0.hub);
+    t["people"]["sam"]["revoked"] = json!({"at": 1_765_000_000});
+    p.set(&t);
+    let hub = p.0.hub.clone();
+    let landed = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        sync_lease::pulled(&hub, mark);
+    });
+    let said = p.refused("connectorTarget", sam.clone()).await;
+    assert!(said.contains("access was removed"), "{said}");
+    landed.await.unwrap();
+}

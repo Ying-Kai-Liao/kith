@@ -69,3 +69,4 @@ CoreSlow = FALSE
 TimeoutOpen = FALSE
 TimeoutKills = FALSE
 ReapLive = FALSE
+ConnNoHold = FALSE

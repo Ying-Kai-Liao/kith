@@ -5,6 +5,7 @@ code	INVARIANT	SyncAgrees	pass
 code	INVARIANT	R2	pass
 code	INVARIANT	R4	pass
 code	INVARIANT	BotBelowOwner	pass
+code	INVARIANT	ConnC	pass
 door	INVARIANT	TypeOK	pass
 code	PROPERTY	R1	pass
 code	PROPERTY	R5	pass
@@ -32,6 +33,7 @@ broken-bridge-no-sync	PROPERTY	R5c	fail
 broken-bridge-no-sync	PROPERTY	NeverBridgeInCloudDown	fail
 broken-helper-no-sync	PROPERTY	R5c	fail
 broken-helper-no-sync	PROPERTY	R5	pass
+broken-conn-no-hold	INVARIANT	ConnC	fail
 # --- guest door: start in one locked step (D2), the sweep stops it (D1) ------
 door	PROPERTY	DoorD2	pass
 door	PROPERTY	DoorD2c	pass
@@ -228,6 +230,7 @@ switched-router	INVARIANT	CoreInStep	pass
 switched-router	INVARIANT	R2	pass
 switched-router	INVARIANT	R4	pass
 switched-router	INVARIANT	SyncAgrees	pass
+switched-router	INVARIANT	ConnC	pass
 switched-router	INVARIANT	BotBelowOwner	pass
 switched-router	PROPERTY	R1	pass
 switched-router	PROPERTY	R5	pass
