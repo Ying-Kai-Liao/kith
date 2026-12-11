@@ -400,3 +400,19 @@ func relayPresenceAndMailbox(_ family: LabelFamily) async throws {
     #expect(await waitFor(t.states()) { if case .failed = $0 { true } else { false } } == .failed("Paired."))
     await t.shutdown()
 }
+
+@Test func aHelloWithoutCloudKeepsTheSavedRelay() async throws {
+    let (dial, _) = fakeDialer()
+    var computer = v.computer
+    computer.cloud = URL(string: "https://cloud.example.dev")
+    let t = ChannelTransport(computer: computer, identity: v.identity, pairingCode: nil, dial: dial, directBudget: .seconds(3600), watchesNetwork: false)
+    // An invited person's hello from a host that left `cloud` and `urls` out.
+    let guestHello = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0}"#.utf8))
+    #expect(guestHello.cloud == nil)
+    await t.merge(guestHello)
+    #expect(await t.computer.cloud?.absoluteString == "https://cloud.example.dev")
+    // One that names a relay still replaces it.
+    let moved = try JSONDecoder().decode(Hello.self, from: Data(#"{"hostId":"h1","name":"Studio","version":"3.0.0","os":"macos","rev":0,"cloud":"https://other.example.dev"}"#.utf8))
+    await t.merge(moved)
+    #expect(await t.computer.cloud?.absoluteString == "https://other.example.dev")
+}

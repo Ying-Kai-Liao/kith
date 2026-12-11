@@ -213,7 +213,9 @@ extension ChannelTransport {
         if !hello.name.isEmpty { c.name = hello.name }
         if let bk = hello.boxKey, Data(base64URL: bk)?.count == 32 { c.boxKey = bk }
         if let urls = hello.urls { c.urls = urls.filter(Pairing.isDirectURL) }
-        c.cloud = hello.cloud.flatMap(URL.init(string:)).flatMap { Pairing.isCloudURL($0) ? $0 : nil }
+        // A hello with no cloud says nothing about the relay (an invited person's hello from a host before it kept
+        // the field left it out): the address the computer was joined by stays.
+        if let cloud = hello.cloud.flatMap(URL.init(string:)), Pairing.isCloudURL(cloud) { c.cloud = cloud }
         if let device = hello.device { c.device = device }
         guard c != computer else { return }
         computer = c
