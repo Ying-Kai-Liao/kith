@@ -85,7 +85,9 @@ struct AgentPageView: View {
 
     var body: some View {
         Group {
-            if let subpage { page(subpage) } else { root }
+            if subpage == .memory {
+                HqMemoryPage(botId: botId, kith: kith, back: name) { withAnimation(Motion.layout) { subpage = nil } }
+            } else if let subpage { page(subpage) } else { root }
         }
         .background(Palette.background)
         .task(id: botId) { draft = bot.map(BotDraft.init) }
@@ -365,7 +367,7 @@ struct AgentPageView: View {
         case .people:
             if let access { AccessTabView(store: access, kith: kith).people }
         case .memory:
-            HqMemoryCard(botId: botId, kith: kith)
+            EmptyView()
         case .topics:
             AgentTopicsPage(name: name, topics: topics)
         case .routines:
