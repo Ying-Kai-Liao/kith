@@ -1,22 +1,31 @@
 import KithKit
 import SwiftUI
 
-/// You > Routines: every routine of the computer's agents, one section per agent, each with an on/off switch and Run
-/// now; a row's title opens the editor, and New routine asks which agent first. One call reads them all (`kithSchedules`); it runs on appearing, on pull to refresh, when the app comes back
-/// to the front and after its own changes; nothing polls.
+/// You > Routines (board "Routines v4"): every routine of the computer's agents, one section per agent with its face, each
+/// row a time tile, a title and one line, and one thing at its end. A row opens the routine's page; "+" in the bar makes a
+/// new one. Follow-ups come first. One call reads them all (`kithSchedules`); it runs on appearing, on pull to refresh, when
+/// the app comes back to the front and after its own changes; nothing polls.
 public struct RoutinesByAgentView: View {
     let store: BotStore
+    /// The owned computers worth switching between, and what picking one does; none keeps the Mac's name as a plain line.
+    var computers: [Computer] = []
+    var pick: (ComputerID) -> Void = { _ in }
     @Environment(\.scenePhase) private var scenePhase
     @State private var listing = KithScheduleListing()
     @State private var loaded = false
     @State private var loading = false
     @State private var loadError: String?
     @State private var error: String?
-    /// Routines whose switch or Run now is in flight, as `botId/jobId`: their controls are off until the host answers.
+    /// Routines whose Run again is in flight, as `botId/jobId`: the pill is off until the host answers.
     @State private var busy: Set<String> = []
-    @State private var sheet: RoutineSheet?
+    @State private var creating = false
+    @State private var opened: RoutineRef?
 
-    public init(store: BotStore) { self.store = store }
+    public init(store: BotStore, computers: [Computer] = [], pick: @escaping (ComputerID) -> Void = { _ in }) {
+        self.store = store
+        self.computers = computers
+        self.pick = pick
+    }
 
     /// Agents (not rooms) by bot id.
     private var names: [String: String] {
@@ -31,63 +40,111 @@ public struct RoutinesByAgentView: View {
     }
 
     public var body: some View {
-        let groups = KithScheduleGroup.group(listing, names: names)
-        CardForm {
-            FollowUpsSection(followUps: KithFollowUps.group(jobs: listing.schedules, ended: listing.followUpsEnded), store: store) { _ in await load(refresh: true) }
-            CardSection {
-                Button { sheet = RoutineSheet(step: .pick) } label: {
-                    SheetRow(icon: "plus", title: "New routine", accent: true)
-                }
-                .buttonStyle(.plain)
-                .disabled(store.isOffline || agents.isEmpty)
+        let groups = KithScheduleGroup.busiestFirst(KithScheduleGroup.group(listing, names: names))
+        let followUps = KithFollowUps.group(jobs: listing.schedules, ended: listing.followUpsEnded)
+        let plain = KithFollowUps.plain(listing.schedules)
+        let canCreate = !store.isOffline && !agents.isEmpty
+        Group {
+            let page = InnerPage("Routines", back: "You", create: canCreate ? (label: "New routine", action: { creating = true }) : nil) {
+                TileIcon(systemName: "clock", size: 36)
+            } context: {
+                ComputerContextMenu(hostName: store.computer.name, computers: computers, pick: pick)
+            } content: {
+                if store.isOffline { PageEmptyLine("\(store.computer.name) is offline. Rows that need it are off until it's back.") }
+                if let loadError { PageErrorState(loadError) { Task { await load(refresh: true) } } }
+                FollowUpsSection(followUps: followUps, store: store) { _ in await load(refresh: true) }
+                sections(groups, plain: plain)
+                if let error { PageErrorLine(error) }
+                if !plain.isEmpty { PageFooter("Each run posts in its agent's chat.") }
             }
-            if KithFollowUps.plain(listing.schedules).isEmpty {
-                CardSection {
-                    Text(loaded ? "No routines yet. Ask an agent in its chat for one." : "Loading routines…")
-                        .foregroundStyle(Palette.secondary)
-                }
+            if loaded, !plain.isEmpty || !followUps.coming.isEmpty {
+                page.summary { summary(groups, plain: plain, followUps: followUps) }
+            } else {
+                page
             }
-            ForEach(groups) { group in
-                CardSection(group.title) {
-                    ForEach(group.schedules) { job in row(job, in: group) }
-                    if group.error != nil { SheetNote(text: "Couldn't read \(group.title)'s routines") }
-                }
-            }
-            if let loadError { SheetNote(text: loadError, danger: true) { Task { await load(refresh: true) } } }
-            if let error { SheetNote(text: error, danger: true) }
         }
-        .foregroundStyle(Palette.text)
-        .kithSheet(item: $sheet) { target in
-            switch target.step {
-            case .pick:
-                RoutineAgentPicker(agents: agents) { sheet = RoutineSheet(step: .edit(botId: $0.id, job: nil)) }
-            case let .edit(botId, job):
-                RoutineEditorView(botId: botId, job: job, changed: { Task { await load(refresh: true) } })
+        .refreshable { await load(refresh: true) }
+        .navigationDestination(item: $opened) { ref in
+            if let job = listing.schedules.first(where: { $0.botId == ref.botId && $0.id == ref.routineId }) {
+                RoutinePage(botId: ref.botId, job: job, agentName: names[ref.botId] ?? job.agent ?? ref.botId, back: "Routines",
+                            changed: { Task { await load(refresh: true) } })
                     .environment(store)
             }
         }
+        .kithSheet(isPresented: $creating) {
+            NewRoutineSheet(agents: agents, changed: { Task { await load(refresh: true) } })
+                .environment(store)
+        }
+        .foregroundStyle(Palette.text)
         .task(id: names.keys.sorted()) { await load() }
-        .refreshable { await load(refresh: true) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await load() } }
         }
+        #if DEBUG
+        .task(id: loaded) { await openDemo() }
+        #endif
     }
 
-    private func row(_ job: KithSchedule, in group: KithScheduleGroup) -> some View {
-        let key = "\(group.id)/\(job.id)"
-        return KithRoutineRow(job: job, busy: busy.contains(key), offline: store.isOffline,
-                              edit: { sheet = RoutineSheet(step: .edit(botId: group.id, job: job)) },
-                              setPaused: { act(job, group.id, $0 ? .pause : .resume) }, runNow: { act(job, group.id, .run) })
+    // MARK: sections
+
+    @ViewBuilder private func sections(_ groups: [KithScheduleGroup], plain: [KithSchedule]) -> some View {
+        if !loaded {
+            PageSection("Routines") { PageSkeleton(rows: 3) }
+        } else if plain.isEmpty, groups.allSatisfy({ $0.error == nil }) {
+            PageEmptyLine("No routines yet.", hint: "Ask an agent in its chat, or tap + to make one.")
+        }
+        ForEach(groups) { group in
+            PageSection(group.title, picture: { face(group.id) }, accessory: {
+                if !group.schedules.isEmpty { PageSectionCount(text: "\(group.schedules.count)") }
+            }) {
+                if !group.schedules.isEmpty {
+                    PageGrid {
+                        ForEach(group.schedules) { job in
+                            KithRoutineRow(job: job, busy: busy.contains("\(group.id)/\(job.id)"), offline: store.isOffline,
+                                           open: { opened = RoutineRef(botId: group.id, routineId: job.id) },
+                                           runAgain: { runAgain(job, group.id) })
+                        }
+                    }
+                }
+                if group.error != nil { PageErrorLine("Couldn't read \(group.title)'s routines") { Task { await load(refresh: true) } } }
+            }
+        }
     }
 
-    private func act(_ job: KithSchedule, _ botId: String, _ op: ScheduleOp) {
+    @ViewBuilder private func face(_ id: String) -> some View {
+        if let bot = store.bots[id] { BotAvatar(bot: bot, size: 26) } else { TileIcon(systemName: "person") }
+    }
+
+    /// "16 routines · 4 follow-ups · 1 failed", then "On 6 agents · next at 12:00".
+    private func summary(_ groups: [KithScheduleGroup], plain: [KithSchedule], followUps: KithFollowUps) -> some View {
+        let withRoutines = groups.filter { !$0.schedules.isEmpty }
+        let failed = plain.filter { $0.lastRunFailed && !$0.paused }.count
+        var parts: [String] = []
+        if !plain.isEmpty { parts.append(plain.count == 1 ? "1 routine" : "\(plain.count) routines") }
+        if !followUps.coming.isEmpty { parts.append(followUps.coming.count == 1 ? "1 follow-up" : "\(followUps.coming.count) follow-ups") }
+        let primary = parts.joined(separator: " · ")
+        var secondary = withRoutines.count == 1 ? "On 1 agent" : "On \(withRoutines.count) agents"
+        if let next = plain.filter({ !$0.paused }).compactMap({ $0.nextRun?.date }).filter({ $0 > .now }).min() {
+            secondary += " · next " + KithSchedule.nextWord(next)
+        }
+        return SummaryRow(primary: primary, warning: failed > 0 ? "\(failed) failed" : nil, secondary: plain.isEmpty ? nil : secondary, action: nil) {
+            ForEach(withRoutines.prefix(3)) { group in
+                face(group.id).overlay(Circle().strokeBorder(Palette.background, lineWidth: 2).padding(-1))
+            }
+        }
+    }
+
+    // MARK: acting
+
+    /// The pill on a failed row: run it once more. Everything else about a routine is on its page.
+    private func runAgain(_ job: KithSchedule, _ botId: String) {
         let key = "\(botId)/\(job.id)"
         guard !busy.contains(key), let client = store.client else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
             do {
-                let response = try await client.kithSchedule(botId: botId, id: job.id, op: op.rawValue)
+                let response = try await client.kithSchedule(botId: botId, id: job.id, op: ScheduleOp.run.rawValue)
                 if response.info == nil { throw ScheduleError(message: response.error ?? "kith has no answer") }
                 error = nil
             } catch {
@@ -125,33 +182,19 @@ public struct RoutinesByAgentView: View {
         }
         loaded = true
     }
-}
 
-/// What the sheet over You > Routines shows: the agent picker, then the editor for the pick (or for a row's routine).
-private struct RoutineSheet: Identifiable {
-    enum Step { case pick, edit(botId: String, job: KithSchedule?) }
-    let id = UUID()
-    var step: Step
-}
-
-/// New routine from You: which agent is it for.
-private struct RoutineAgentPicker: View {
-    let agents: [Bot]
-    let pick: (Bot) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ModalHeader("Which agent?")
-            CardForm {
-                CardSection {
-                    ForEach(agents) { bot in
-                        Button { pick(bot) } label: { SheetRow(icon: "person", title: bot.name, chevron: true) }
-                            .buttonStyle(.plain)
-                    }
-                }
-            }
+    #if DEBUG
+    /// The routine screens' demo shots: `-kithRoutine <job id>` opens that routine's page, `new` the New routine sheet and
+    /// `when` the Start when sheet over the first routine.
+    private func openDemo() async {
+        guard loaded, let what = DemoScreens.routineDemo else { return }
+        try? await Task.sleep(for: .milliseconds(700))
+        switch what {
+        case "new": creating = true
+        case "when": opened = RoutineRef(botId: "ada", routineId: "morning-brief")
+        default:
+            if let job = listing.schedules.first(where: { $0.id == what }), let bot = job.botId { opened = RoutineRef(botId: bot, routineId: job.id) }
         }
-        .background(Palette.background)
-        .foregroundStyle(Palette.text)
     }
+    #endif
 }
