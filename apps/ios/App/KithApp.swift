@@ -133,6 +133,8 @@ private struct DebugHooks: ViewModifier {
     @State private var youScreen: String?
     /// The group room demo shots over the open room (`room-add`, `room-info`).
     @State private var roomScreen: String?
+    /// The invited person's contact sheet (`contact-sheet`, `contact-sheet-long`).
+    @State private var contactSheet: Contact?
     /// The connector demo shots (`keys-accounts`, `keys-connector`, `extensions`, `installed`, `who-can-use`).
     @State private var connectorScreen: String?
     /// The topic room demo shots (`topic-routine`, `topic-agents`, `topic-ask`).
@@ -195,6 +197,9 @@ private struct DebugHooks: ViewModifier {
                 InvitePreviewView(model: DemoScreens.inviteePreviewModel(), signedIn: false, showsApple: true, join: {})
                     .environment(app.account)
             }
+        }
+        .kithSheet(isPresented: Binding(get: { contactSheet != nil }, set: { if !$0 { contactSheet = nil } })) {
+            if let contactSheet { ContactSheet(contact: contactSheet) }
         }
         .kithSheet(isPresented: $peopleShareSheet) {
             if let chats = app.personChats {
@@ -398,6 +403,8 @@ private struct DebugHooks: ViewModifier {
                 case "bots-settings", "bots-empty", "bots-edit", "bots-invite", "bots-result", "bots-detail", "bots-page", "bots-remove": botScreen = screen
                 case "agent", "agent-memory", "agent-memory-history", "agent-settings", "agent-advanced", "agent-permissions", "agent-keys", "agent-keys-give", "agent-keys-new", "agent-topics", "agent-connectors", "call", "incoming-call": agentScreen = screen
                 case "agent-accounts", "agent-backups", "agent-advanced-more": agentScreen = screen
+                case "contact-sheet", "contact-sheet-long":
+                    contactSheet = Self.demoContact(long: screen == "contact-sheet-long")
                 case "room-info-bot":
                     if let computer = app.accounts.computers.first {
                         app.accounts.selection = BotReference(accountId: nil, computerId: computer.id, botId: DemoScreens.roomId)
@@ -415,6 +422,22 @@ private struct DebugHooks: ViewModifier {
         }
     }
 }
+
+extension DebugHooks {
+    /// Jasmine, who invited the person, with an iPhone, a Mac and a computer sealed to (the invitee's view).
+    static func demoContact(long: Bool) -> Contact {
+        let day: Int64 = 86_400_000
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func device(_ platform: String, _ name: String, ago: Int64) -> DirectoryDevice {
+            DirectoryDevice(userId: "jasmine", key: "k", boxKey: "b", boxSig: "s", platform: platform, name: name, addedAt: now - ago * day)
+        }
+        let name = long ? "Alexandria Montgomery-Featherstonehaugh" : "Jasmine"
+        return Contact(contactId: "jasmine", other: ContactPerson(userId: "jasmine", name: name), role: .inviter, epoch: 1, base: 0, live: true,
+                       directory: ContactDirectory(devices: [device("ios", "Phone", ago: 40), device("macos", "Mac", ago: 12)],
+                                                   computers: [DirectoryComputer(userId: "jasmine", computerId: "c", signKey: "k", boxKey: "b")]))
+    }
+}
+
 #endif
 
 /// One `AccountStore` per account context: switching accounts retires the old one so

@@ -263,6 +263,8 @@ modes=(
   "demo-you-notifications|-kithDemoScreens you-notifications"
   "demo-you-notifications-off|-kithDemoScreens you-notifications-off"
   "demo-you-extensions|-kithDemoScreens you-extensions"
+  "demo-contact-sheet|-kithDemoScreens contact-sheet"
+  "demo-contact-sheet-long|-kithDemoScreens contact-sheet-long"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
