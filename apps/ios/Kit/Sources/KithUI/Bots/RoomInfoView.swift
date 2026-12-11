@@ -59,7 +59,7 @@ public struct RoomInfoView: View {
                 } else {
                     PageGrid {
                         ForEach(agents) { agent in
-                            PageRow(title: agent.name, subtitle: "Answers on its turn", trailing: .chevron, open: { opened = agent.id }) {
+                            PageRow(title: agent.name, subtitle: agent.description, trailing: .chevron, open: { opened = agent.id }) {
                                 CharacterAvatar(bot: agent, size: 46, animated: false)
                             }
                         }
@@ -72,11 +72,18 @@ public struct RoomInfoView: View {
                     }
                 }
             }
+            if !agents.isEmpty { PageFooter(answerRule) }
         }
         .actions { actions }
         .navigationDestination(item: $opened) { id in
             RoomMemberPage(roomName: group?.name ?? "Room", memberId: id, since: bots.first { $0.botId == id }.map(sinceLine), remove: remove)
         }
+    }
+
+    /// The room's rule, said once: it changes when a person joins (an invite alone doesn't).
+    private var answerRule: String {
+        let joined = roomPeople?.stays.contains { $0.leftGen == nil } == true
+        return joined ? "Agents answer only when @'d." : "Agents answer in turn, or only the ones you @."
     }
 
     @ViewBuilder private func roomPicture(_ agents: [Bot]) -> some View {
@@ -170,7 +177,7 @@ private struct RoomMemberPage: View {
                 RoomBotFace(provider: guest.provider, name: guest.name, size: 64)
             }
         } context: {
-            PageContextLine(agent != nil ? "Answers on its turn" : "Your bot\(guest.map { " \u{00B7} on \($0.providerTitle)" } ?? "")")
+            PageContextLine(agent != nil ? agent?.description ?? "" : "Your bot\(guest.map { " \u{00B7} on \($0.providerTitle)" } ?? "")")
         } content: {
             if let guest {
                 if let since {

@@ -71,7 +71,7 @@ struct RoomPeopleSection: View {
                 }
             }
             if enabled, !(members.isEmpty && needs.isEmpty && invited.isEmpty) {
-                PageFooter("People see only what's said after joining. Agents answer only when @'d. Every card comes to you.")
+                PageFooter("People see only what's said after joining. Every card comes to you.")
             }
             if let error = store.error { PageErrorLine(error) }
         }
