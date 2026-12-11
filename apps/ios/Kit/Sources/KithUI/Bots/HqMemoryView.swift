@@ -102,7 +102,7 @@ struct HqMemoryPage: View {
             // What you've told your agents about you comes first: every agent reads it.
             let entries = list.shared + list.agent
             if entries.isEmpty {
-                PageEmptyLine("No notes yet.", hint: "They appear as this agent learns.")
+                PageEmptyLine("No notes yet.", hint: "Notes appear as this agent learns.")
             } else {
                 PageGrid {
                     ForEach(entries) { file in
