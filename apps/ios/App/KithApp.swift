@@ -181,6 +181,7 @@ private struct DebugHooks: ViewModifier {
                 case "you-widgets": YouView(opening: .widgets)
                 case "you-keys": YouView(opening: .keys)
                 case "you-bots": YouView(opening: .bots)
+                case "you-extensions": YouView(opening: .extensions)
                 default: YouView()
                 }
             }
@@ -373,7 +374,7 @@ private struct DebugHooks: ViewModifier {
                 case "people-added-line", "people-added-chat":
                     app.accounts.selection = PersonChatRoute.ref(DemoScreens.peopleAddedContactId)
                 case "you", "usage", "routines": youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"

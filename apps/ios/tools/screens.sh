@@ -251,6 +251,7 @@ modes=(
   "demo-chat-apps|-kithDemoScreens chat-apps"
   "demo-you-notifications|-kithDemoScreens you-notifications"
   "demo-you-notifications-off|-kithDemoScreens you-notifications-off"
+  "demo-you-extensions|-kithDemoScreens you-extensions"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
