@@ -168,7 +168,7 @@ extension AccountStore {
             accounts.store(for: mini.id)?.connection = .unauthorized("Access was removed")
         }
         guard let store = accounts.store(for: mac.id) else { return accounts }
-        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" {
+        if DemoScreens.name == "machine" || DemoScreens.name == "computer-busy" || DemoScreens.name == "computers" {
             store.machineHealth = demoHealth(state: .busy, holding: true, free: 120_000_000_000)
         } else if DemoScreens.isComputerPage {
             store.machineHealth = demoHealth(state: .ok, holding: false, free: 188_000_000_000, cpu: 12)
