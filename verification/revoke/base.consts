@@ -65,6 +65,7 @@ ForgetKeepsGrant = FALSE
 GrantNoCut = FALSE
 TaskOn = FALSE
 TaskNoCheck = FALSE
+RemoveKeepsTask = FALSE
 OwedSweeps = FALSE
 RetryReRevokes = FALSE
 CoreDoorStart = FALSE

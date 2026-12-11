@@ -140,6 +140,7 @@ CONSTANTS
     \* ---- the host's task grants (cards/mod.rs withdraw_person, cards/access.rs task_grants) ----
     TaskOn,             \* TRUE = one "for this task" grant of P's (a standing yes of 24 h), given on m1 before any revoke
     TaskNoCheck,        \* BROKEN: the grant is handed to P's launch with no live check (held_suspended, may use the agent)
+    RemoveKeepsTask,    \* BROKEN: a removal leaves P's task grant held (forget_whole skips withdraw_person)
     \* ---- the host's owed sweep (M3 P8, serve/host/src/terminal/core_holders.rs) ----
     OwedSweeps,         \* TRUE = a revoke sweep the core did not take is OWED (a row in the host store) and retried on the slow tick
     RetryReRevokes,     \* BROKEN: the retry sweeps the person again whatever their state now (a retry after an undo revokes again)
@@ -156,7 +157,7 @@ ASSUME (Switched => CoreGate) /\ (SwitchLag => Switched) /\ (CoreSideShutsGate =
 ASSUME NamelessReport => KillSplit
 ASSUME (RouterDoor => Switched) /\ (RouterStale => RouterDoor) /\ ((AlwaysNoMay \/ AlwaysSplit \/ AlwaysBotNoCut \/ DemoteKeeps) => AlwaysOn)
 ASSUME (GrantNoPerson \/ ForgetKeepsGrant \/ GrantNoCut) => GrantOn
-ASSUME TaskNoCheck => TaskOn
+ASSUME (TaskNoCheck \/ RemoveKeepsTask) => TaskOn
 ASSUME (CoreDoorStart => (RouterDoor /\ GuestDoor /\ CoreDoorHook)) /\ (CoreSlow => CoreDoorStart) /\ ((TimeoutOpen \/ TimeoutKills) => CoreSlow) /\ (ReapLive => CoreDoorStart)
 
 Macs    == {"m1", "m2"}
@@ -887,7 +888,7 @@ Remove(m) ==
     \* forget (write.rs forget): the grants made for agent@P go with the person
     /\ alw' = [alw EXCEPT ![m].gr = IF ForgetKeepsGrant THEN alw[m].gr ELSE FALSE,
                           \* forget_whole's withdraw_person (no undo left): the task grant ends for good
-                          ![m].task = IF ~RemoveKeeps /\ alw[m].task = "held" THEN "withdrawn" ELSE alw[m].task]
+                          ![m].task = IF ~RemoveKeepsTask /\ alw[m].task = "held" THEN "withdrawn" ELSE alw[m].task]
     /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, items, ask, wakeOwed, hrev, hat, clk, hops, bdoor, ptick, link, owed, gbox>>
 
 (* ---- P's card and its once grant (core/runtime/src/cards) ---- *)
@@ -993,7 +994,8 @@ TaskYes(m) ==
     /\ UNCHANGED <<auth, turn, door, gdoor, cutDone, ext4, bdoor, ptick, link, owed, gbox>>
 \* A launch of P is handed the grant only past the live checks of every grant (consume: P may use the agent; held_suspended:
 \* the host store does not hold P suspended). taskbad: it was handed out while P was revoked here (the oracle); taskundo: it
-\* was handed out after an undo (the probe that a revoke kept it).
+\* was handed out after an undo (the probe that a revoke kept it). revoked[m] stands for the host store's suspended rows
+\* that held_suspended reads (serve/host/src/cards/access.rs).
 TaskMay(m) == ~revoked[m] /\ MayP(m)
 TaskUse(m) ==
     /\ m \in TaskMacs
@@ -1212,7 +1214,8 @@ HandleStampsGrow == [][\A m \in Macs : hat'[m] >= hat[m]]_vars
 HandleStampsMove == [][\A m \in Macs : hrev'[m] # hrev[m] => hat'[m] > hat[m]]_vars
 \* HandleBounded: no stamp is ahead of every real change (a peer's far-future stamp would win over all after it).
 HandleBounded == \A m \in Macs : hat[m] <= clk
-\* NoOrphan: a removed P leaves nothing parked, and no task grant.
+\* NoOrphan: a removed P leaves nothing parked, and no task grant. Fails in broken-removal-orphans (parked) and
+\* broken-task-remove-keeps (the task grant alone).
 NoOrphan == \A m \in Macs : gone[m] => (parked[m] = {} /\ alw[m].task # "held")
 \* NoGrantForGone (S-b): a grant is never written for a person who is gone, and removing a person takes their grants.
 \* Fails in broken-grant-no-person and broken-forget-keeps-grant.
