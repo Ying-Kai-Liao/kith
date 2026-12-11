@@ -111,7 +111,7 @@ fn a_guest_run_never_sends_it_and_two_attachments_are_refused_before_asking() {
     let both = json!({"kind": "file", "title": "t", "url": "https://x.y", "number": {"value": 1}});
     assert_eq!(
         super::feed::body(both.as_object().unwrap()).unwrap_err(),
-        "Give at most one of file, url and number."
+        "Give at most one of file, url, number and blocks."
     );
 }
 
@@ -249,4 +249,54 @@ fn the_tool_list_follows_the_pairs_present_and_a_run_without_the_call_pair_canno
         &mut format!("{}\n", call_tool(&json!({"reason": "x"}))).as_bytes(),
     );
     assert!(said(&out.stdout).starts_with("This run cannot place calls"));
+}
+
+#[test]
+fn blocks_go_through_as_a_list_alone_and_the_verb_reads_them_from_a_file() {
+    let list = json!([{"type": "text", "md": "Pack the jacket"}]);
+    let a = json!({"kind": "plain", "title": "Trip", "blocks": list});
+    let body = super::feed::body(a.as_object().unwrap()).unwrap();
+    assert_eq!(body["blocks"], list);
+    let not_list = json!({"kind": "plain", "title": "t", "blocks": {"type": "text"}});
+    assert_eq!(
+        super::feed::body(not_list.as_object().unwrap()).unwrap_err(),
+        "blocks is a list of blocks."
+    );
+    let two = json!({"kind": "plain", "title": "t", "blocks": [], "url": "https://x.y"});
+    assert!(super::feed::body(two.as_object().unwrap()).is_err());
+
+    let root = world("blocks");
+    let sock = root.join("ask.sock");
+    let file = root.join("b.json");
+    std::fs::write(&file, list.to_string()).unwrap();
+    let h = host(&sock, "{\"ok\": true, \"message\": \"Posted\"}\n");
+    let args: Vec<String> = [
+        "feed-post",
+        "--kind",
+        "plain",
+        "--title",
+        "Trip",
+        "--blocks",
+        file.to_str().unwrap(),
+    ]
+    .map(String::from)
+    .to_vec();
+    let out = run(&owner(&sock), &root, &args, &mut std::io::empty());
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(h.join().unwrap()["blocks"], list);
+    let missing: Vec<String> = [
+        "feed-post",
+        "--kind",
+        "k",
+        "--title",
+        "t",
+        "--blocks",
+        "/nope.json",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(
+        run(&owner(&sock), &root, &missing, &mut std::io::empty()).code,
+        2
+    );
 }

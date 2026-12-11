@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// Current schema version (kv `schema`).
-const SCHEMA: i64 = 32;
+const SCHEMA: i64 = 34;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -107,12 +107,25 @@ fn migrate(c: &Connection) -> Result<()> {
     migrate_30(c)?;
     migrate_31(c)?;
     migrate_32(c)?;
-    migrate_33(c)
+    migrate_33(c)?;
+    migrate_34(c)
 }
 
 /// Chats whose lines can carry `aside`: the owner's agent chats (not an invited person's, not a group room).
 const OWNER_CHATS: &str = "SELECT id FROM bots WHERE json_extract(config, '$.person') IS NULL
      AND COALESCE(json_extract(config, '$.kind'), 'agent') <> 'group'";
+
+/// 34: what a Feed post shows, as a hash (`posts.content_hash`: kind, title, line, attachment), so a tool write of what the
+/// card already shows is a no-op. NULL on a row from before: its first write sets it.
+fn migrate_34(c: &Connection) -> Result<()> {
+    add_column(c, "posts", "content_hash", "TEXT")?;
+    c.execute_batch(
+        "BEGIN;
+         INSERT INTO kv(k, v) VALUES('schema', '34') ON CONFLICT(k) DO UPDATE SET v = '34';
+         COMMIT;",
+    )?;
+    Ok(())
+}
 
 /// 33: team agents P2 (PR items): what the sweep needs of a tracked PR beyond its ref, head and state: the checks as last read
 /// (`pr_checks`), when the PR was last read (`pr_checked_at`, so a restart does not read again at once), when its head or checks

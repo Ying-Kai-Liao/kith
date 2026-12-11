@@ -6,7 +6,7 @@
 use super::model::BotConfig;
 use super::{Store, next_rev, now_ms};
 use crate::LockExt;
-use crate::feed::{PostWrite, fold};
+use crate::feed::{Fold, PostWrite, fold};
 use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -116,6 +116,16 @@ impl Store {
         let old =
             tx.query_row(&format!("SELECT {POST_COLS} FROM posts WHERE fold_key = ?1"), [&key], row_post).optional()?;
         let Some(mut p) = fold::decide(old.as_ref(), w, &key, now_ms())? else { return Ok(None) };
+        let hash = fold::content_hash(&p);
+        if old.is_some() && matches!(w.fold, Fold::Tool { .. }) {
+            // The agent wrote what the card already shows: no rev, no event, no move to the top. A row from before
+            // the hash existed has none, so its first write goes through and sets it.
+            let had: Option<String> =
+                tx.query_row("SELECT content_hash FROM posts WHERE fold_key = ?1", [&key], |r| r.get(0))?;
+            if had.as_deref() == Some(hash.as_str()) {
+                return Ok(None);
+            }
+        }
         p.rev = next_rev(&tx)?;
         let (attachment, items) = (
             p.attachment.as_ref().map(Value::to_string),
@@ -125,23 +135,23 @@ impl Store {
             tx.execute(
                 "UPDATE posts SET rev = ?2, kind = ?3, title = ?4, line = ?5, attachment = ?6, items = ?7, fact_at = ?8,
                     fact_id = ?9, streak = ?10, source_chat = ?11, source_thread = ?12, source_entry = ?13,
-                    \"by\" = ?14, updated_at = ?15, hidden_at = ?16 WHERE id = ?1",
+                    \"by\" = ?14, updated_at = ?15, hidden_at = ?16, content_hash = ?17 WHERE id = ?1",
                 params![
                     p.id, p.rev, p.kind, p.title, p.line, attachment, items, p.fact_at, p.fact_id, p.streak,
-                    p.source_chat, p.source_thread, p.source_entry, p.by, p.updated_at, p.hidden_at
+                    p.source_chat, p.source_thread, p.source_entry, p.by, p.updated_at, p.hidden_at, hash
                 ],
             )?;
         } else {
             p.id = format!("p-{}", uuid::Uuid::new_v4().simple());
             tx.execute(
                 &format!(
-                    "INSERT INTO posts({POST_COLS}) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                        ?16, ?17, ?18, ?19, ?20, ?21)"
+                    "INSERT INTO posts({POST_COLS}, content_hash) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                        ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
                 ),
                 params![
                     p.id, p.rev, p.fold_key, p.agent, p.kind, p.title, p.line, attachment, items, p.fact_at, p.fact_id,
                     p.streak, p.source_chat, p.source_thread, p.source_entry, p.by, p.created_at, p.updated_at,
-                    p.liked_at, p.noted_at, p.hidden_at
+                    p.liked_at, p.noted_at, p.hidden_at, hash
                 ],
             )?;
         }
@@ -176,6 +186,12 @@ impl Store {
         tx.execute("UPDATE posts SET rev = ?2, source_entry = ?3 WHERE id = ?1", params![p.id, p.rev, entry])?;
         tx.commit()?;
         Ok(Some(p))
+    }
+
+    /// A row from before `content_hash` existed, for a test.
+    #[cfg(test)]
+    pub fn clear_post_hash_for_test(&self, id: &str) {
+        self.db.locked().execute("UPDATE posts SET content_hash = NULL WHERE id = ?1", [id]).unwrap();
     }
 
     #[allow(dead_code, reason = "the likes package (F4) reads a post by id; tests use it now")]

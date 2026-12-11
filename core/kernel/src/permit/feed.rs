@@ -13,7 +13,7 @@ use std::time::Duration;
 /// A post may copy a file of 100 MiB; the host answers when it is done.
 const CALL_S: u64 = 60;
 
-/// The tool's arguments as the host's line (`kind`, `title`, `line`, `file`, `url`, `number`, `fold`, `pr`), or what is wrong
+/// The tool's arguments as the host's line (`kind`, `title`, `line`, `file`, `url`, `number`, `blocks`, `fold`, `pr`), or what is wrong
 /// with them. A relative `file` is made absolute here, from the run's folder: the host does not know it.
 pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let text = |k: &str| match a.get(k) {
@@ -33,13 +33,22 @@ pub fn body(a: &Map<String, Value>) -> Result<Map<String, Value>, String> {
         }
     }
     let number = a.get("number").filter(|n| !n.is_null());
+    let blocks = a.get("blocks").filter(|b| !b.is_null());
     let file = text("file")?;
     if usize::from(file.is_some())
         + usize::from(out.contains_key("url"))
         + usize::from(number.is_some())
+        + usize::from(blocks.is_some())
         > 1
     {
-        return Err("Give at most one of file, url and number.".to_owned());
+        return Err("Give at most one of file, url, number and blocks.".to_owned());
+    }
+    if let Some(b) = blocks {
+        // The host holds them to the Feed's rules and says what is wrong; here only that it is a list.
+        if !b.is_array() {
+            return Err("blocks is a list of blocks.".to_owned());
+        }
+        out.insert("blocks".to_owned(), b.clone());
     }
     if let Some(f) = file {
         let path = std::path::Path::new(&f);
@@ -101,7 +110,7 @@ pub fn feed_post(a: &Map<String, Value>, env: &Env) -> String {
     }
 }
 
-/// `feed-post --kind K --title T [--line L] [--file P | --url U | --number V [--unit U] [--delta D]] [--fold F] [--pr R] [--json]`:
+/// `feed-post --kind K --title T [--line L] [--file P | --url U | --number V [--unit U] [--delta D] | --blocks F.json] [--fold F] [--pr R] [--json]`:
 /// prints the host's answer (with `--json`, its reply line), exits 1 when nothing was posted.
 pub fn cli(args: &[&str], env: &Env) -> Out {
     let (mut a, mut json_out) = (Map::new(), false);
@@ -134,6 +143,16 @@ pub fn cli(args: &[&str], env: &Env) -> Out {
             "unit" => {
                 number.insert("unit".to_owned(), json!(value));
             }
+            "blocks" => match std::fs::read_to_string(value)
+                .map_err(|e| e.to_string())
+                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
+            {
+                Ok(list) if list.is_array() => {
+                    a.insert("blocks".to_owned(), list);
+                }
+                Ok(_) => return usage(&format!("{value} holds a list of blocks")),
+                Err(e) => return usage(&format!("{value} could not be read as JSON: {e}")),
+            },
             _ => return usage(&format!("unknown {flag}")),
         }
     }
@@ -165,7 +184,7 @@ fn usage(why: &str) -> Out {
         stdout: String::new(),
         stderr: format!(
             "kith feed post: {why}\nusage: kith feed post --kind K --title T [--line L] [--file PATH | --url https://... | --number V \
-             [--unit U] [--delta D]] [--fold NAME] [--pr owner/repo#N] [--json]\n"
+             [--unit U] [--delta D] | --blocks FILE.json] [--fold NAME] [--pr owner/repo#N] [--json]\n"
         ),
         code: 2,
     }

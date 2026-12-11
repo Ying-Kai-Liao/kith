@@ -91,7 +91,7 @@ fn feed_def() -> Value {
     tool(
         "feed_post",
         "Put one card on the owner's Feed: something they would want to look at (a result, a number that moved, a page or video you \
-         made, a link). One line of what and why, not a log. Give at most one of file, url or number. `fold` names a card of yours \
+         made, a link). One line of what and why, not a log. Give at most one of file, url, number or blocks. `fold` names a card of yours \
          that this replaces (a later post with the same fold updates it instead of adding another). Use kind `merges` with `pr` for a PR you merged.",
         json!({"kind": {"type": "string", "description": "a short word: file, number, page, video, link, failing, ..."},
                "title": {"type": "string", "description": "one line, at most 80 characters"},
@@ -101,6 +101,8 @@ fn feed_def() -> Value {
                "number": {"type": "object", "description": "a figure: value, unit?, delta? (the change)",
                           "properties": {"value": {"type": "number"}, "unit": {"type": "string"}, "delta": {"type": "number"}},
                           "required": ["value"]},
+               "blocks": {"type": "array", "description": "up to 8 blocks drawn in the card: text, rows, metric, link, image, weather, checklist, message (the same shapes as a page's blocks, each {type, ...}). Refused with the reasons when one is wrong",
+                          "items": {"type": "object"}},
                "fold": {"type": "string", "description": "a-z, 0-9 and -, at most 40: posts with the same fold are one card"},
                "pr": {"type": "string", "description": "owner/repo#number, with kind merges"}}),
         &["kind", "title"],
