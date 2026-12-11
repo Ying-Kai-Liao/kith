@@ -251,6 +251,11 @@ modes=(
   "demo-bots-detail|-kithDemoScreens bots-detail"
   "demo-work-project|-kithDemoScreens work-project"
   "demo-work-project-search|-kithDemoScreens work-project-search"
+  "demo-extensions-end|-kithDemoScreens extensions-end"
+  "demo-chat-apps|-kithDemoScreens chat-apps"
+  "demo-you-notifications|-kithDemoScreens you-notifications"
+  "demo-you-notifications-off|-kithDemoScreens you-notifications-off"
+  "demo-you-extensions|-kithDemoScreens you-extensions"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.
