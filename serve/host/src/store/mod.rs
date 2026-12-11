@@ -65,7 +65,7 @@ pub use pc_agents::{ASK as PC_ASK, PcAgent, PcRun, WORK as PC_WORK};
 pub use peers::{PeerIn, PeerOut};
 pub use people::{Invite, Membership, PersonRow};
 pub use person_chats::{BAD as PC_BAD, OK as PC_OK, PcMessage};
-pub use posts::Post;
+pub use posts::{Ended, Post, topic_of};
 pub use room_bots::RoomPoint;
 pub use room_people::Stay;
 pub use room_secrets::{RoomSecret, SecretTo};

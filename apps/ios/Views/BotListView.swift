@@ -289,7 +289,6 @@ struct BotListView: View {
         // while the app is active, since the connection comes back after the instant of launch or foreground.
         .task(id: scenePhase) {
             chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
-            chats?.shareHostMissing = { [accounts] _ in ShareAgents.missing(accounts: accounts) }
             guard scenePhase == .active else { return }
             await chats?.refresh()
             await chats?.retryShareOutbox()

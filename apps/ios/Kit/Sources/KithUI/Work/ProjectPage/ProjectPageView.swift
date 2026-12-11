@@ -25,6 +25,8 @@ struct ProjectPageView: View {
     /// Work knows the project is bound but the computer could not be read: its name, for one line under Topics.
     var unreachable: String?
     let refresh: () async -> Void
+    /// The previous page's name for Back: "Work", or the project that linked here.
+    var back = "Work"
     var onOpenChat: ((_ computer: ComputerID, _ chat: String) -> Void)?
     @State private var askSheet: AskSheetRequest?
     @State private var link: ProjectPageLink?
@@ -41,7 +43,11 @@ struct ProjectPageView: View {
         let members = ProjectPageRules.members(owner: page?.agent, topics: all.groups.flatMap(\.entries))
         let asks = ProjectAsks.items(projectId: projectId, snapshots: snapshots,
                                      cards: FeedAskCards.cards(computers: WorkSource.askSources(sources).map(\.computer)))
-        WorkPageScroll {
+        InnerPage(name, back: back) {
+            EmptyView()
+        } context: {
+            context(members: members)
+        } content: {
             WaitingOnYouSection(items: asks, sources: sources) { askSheet = AskSheetRequest() }
             if let page {
                 if let note = page.note { Text(note).font(.footnote).foregroundStyle(Palette.muted) }
@@ -51,16 +57,20 @@ struct ProjectPageView: View {
                         .transition(.opacity)
                 }
             } else if unreachable == nil {
-                ProjectPageSkeleton()
+                PageSkeleton(rows: 3)
+                    .padding(.horizontal, -12) // the shared skeleton insets its rows; here they sit on the margin
             }
             ProjectTopicsSection(projectId: projectId, sources: sources) { link = .allTopics }
             if let unreachable {
-                Text("Couldn\u{2019}t reach \(unreachable).").font(.footnote).foregroundStyle(Palette.negative)
+                PageErrorLine("Couldn\u{2019}t reach \(unreachable).") { Task { await refresh() } }
+                    .padding(.leading, -4) // PageKit indents these 4 pt; here they sit on the margin
             }
             if let page {
-                ProjectPageFooter(text: ProjectPageRules.footer(kind: page.kind.title, agent: ownerName(page.agent), when: page.when))
+                PageFooter(ProjectPageRules.footer(kind: page.kind.title, agent: ownerName(page.agent), when: page.when))
+                    .padding(.leading, -4)
             }
         }
+        .menu { menuItems }
         #if DEBUG
         // `-kithDemoScreens work-release-end`: the shot of Topics, the footer and the box.
         .defaultScrollAnchor(DemoScreens.name == "work-release-end" ? .bottom : .top)
@@ -72,28 +82,15 @@ struct ProjectPageView: View {
                 ProjectPageDock(composer: composer, project: name, source: source, members: members) { chat in open(chat: chat) }
             }
         }
-        .background {
-            ZStack(alignment: .top) {
-                Palette.background.ignoresSafeArea()
-                SkyBackground(.header)
-            }
-        }
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) { bar(members: members) }
-            ToolbarItem(placement: .topBarTrailing) { menu }
-        }
-        .toolbar(.visible, for: .navigationBar)
         .askSheet($askSheet, sources: WorkSource.askSources(sources))
         .navigationDestination(item: $link) { destination in
             switch destination {
             case let .room(computer, topic):
                 if let store = sources.first(where: { $0.id == computer })?.store { RoomScreen(store: store, topicId: topic) }
             case let .project(id):
-                ProjectRouteView(projectId: id, sources: sources, onOpenChat: onOpenChat).id(id)
+                ProjectRouteView(projectId: id, sources: sources, back: name, onOpenChat: onOpenChat).id(id)
             case .allTopics:
-                WorkProjectView(projectId: projectId, sources: sources)
+                WorkProjectView(projectId: projectId, sources: sources, back: name)
             }
         }
         .onAppear { if composer == nil { composer = source?.composer(project: projectId, owner: page?.agent) } }
@@ -102,39 +99,31 @@ struct ProjectPageView: View {
 
     // MARK: Bar
 
-    /// The project's name over the kind's word, with up to three agent faces before it (dropped at accessibility sizes).
-    private func bar(members: [String]) -> some View {
+    /// Under the name: up to three agent faces and the kind's word (faces dropped at accessibility sizes).
+    private func context(members: [String]) -> some View {
         let faces = typeSize.isAccessibilitySize ? [] : members
-        return VStack(spacing: 1) {
-            Text(name).font(.headline).foregroundStyle(Palette.text).lineLimit(1)
-            HStack(spacing: 6) {
-                if !faces.isEmpty, let source {
-                    HStack(spacing: -4) {
-                        ForEach(faces, id: \.self) { agent in
-                            source.face(agent, size: BlockMetrics.sourceFace).frame(width: 16, height: 16)
-                                .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                        }
+        return HStack(spacing: 6) {
+            if !faces.isEmpty, let source {
+                HStack(spacing: -4) {
+                    ForEach(faces, id: \.self) { agent in
+                        source.face(agent, size: BlockMetrics.sourceFace).frame(width: 16, height: 16)
+                            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                     }
                 }
-                Text(kindTitle).font(.caption).foregroundStyle(Palette.muted)
             }
+            PageContextLine(kindTitle)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(ProjectPageRules.spoken(project: name, kind: kindTitle, members: members.map { agentName($0) })))
     }
 
-    private var menu: some View {
-        Menu {
-            Button { link = .allTopics } label: { Label("All topics", systemImage: "list.bullet") }
-            if let agent = page?.agent, let computerId, let chat = source?.bot(agent)?.id, onOpenChat != nil {
-                Button { onOpenChat?(computerId, chat) } label: {
-                    Label("Message \(agentName(agent))", systemImage: "bubble.left")
-                }
+    @ViewBuilder private var menuItems: some View {
+        Button { link = .allTopics } label: { Label("All topics", systemImage: "list.bullet") }
+        if let agent = page?.agent, let computerId, let chat = source?.bot(agent)?.id, onOpenChat != nil {
+            Button { onOpenChat?(computerId, chat) } label: {
+                Label("Message \(agentName(agent))", systemImage: "bubble.left")
             }
-        } label: {
-            Image(systemName: "ellipsis").foregroundStyle(Palette.text)
         }
-        .accessibilityLabel(Text("More"))
     }
 
     // MARK: Words and links
