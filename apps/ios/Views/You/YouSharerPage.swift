@@ -117,13 +117,14 @@ struct YouSharerPage: View {
         }
     }
 
-    /// Leaving takes this iPhone's grant on the sharer's computer and forgets it here; the chat with the sharer stays.
-    /// Only for a computer the account holds as a member with a grant the cloud knows.
+    /// Hidden outside the demo shots. Leave is meant to be its own member-side route that ends this person's membership
+    /// (architect, L2175: `POST v1/computers/{id}/leave`, waiting on the Mac-side part). `revokeAccess` below only takes
+    /// back this iPhone's grant, so it is not offered as Leave until that route exists.
     private var canLeave: Bool {
         #if DEBUG
         if DemoScreens.active { return true }
         #endif
-        return accounts.cloudComputers.contains { $0.computerId == sharer.computerId && $0.access == .granted }
+        return false
     }
 
     private var leaveButton: some View {

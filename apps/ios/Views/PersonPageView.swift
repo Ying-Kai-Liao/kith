@@ -131,7 +131,7 @@ struct PersonPageView: View {
 
     @ViewBuilder private var offlineNote: some View {
         if store.isOffline {
-            PageEmptyLine("\(store.hostName) is offline. \(displayName)'s agents can change when it's back.")
+            PageEmptyLine("\(store.hostName) is offline. What \(displayName) can use changes when it's back.")
         }
     }
 
@@ -304,8 +304,8 @@ private struct PersonLimitRow: View {
                     Text("Dollars a month.")
                 }
             } else {
-                // Spend didn't load (no host, or an older one): the row is still there, as No limit.
-                PageRow(title: name, subtitle: "No limit") { face }
+                // Not loaded yet, or the host can't say: the row stays, and says nothing it doesn't know.
+                PageRow(title: name, subtitle: "") { face }
             }
         }
         .task { await spend.load() }
