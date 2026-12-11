@@ -33,7 +33,7 @@ struct YouView: View {
 
     init(opening: YouOpening? = nil) {
         self.opening = opening
-        _route = State(initialValue: opening == .widgets ? .widgets : nil)
+        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : nil)
         _showKeys = State(initialValue: opening == .keys)
         _showBots = State(initialValue: opening == .bots)
     }
@@ -93,7 +93,7 @@ struct YouView: View {
                     PageGrid {
                         PageRow(title: "Routines", subtitle: glance.routinesLine, trailing: .chevron, open: { route = .routines }) { TileIcon(systemName: "clock") }
                         if let store = ownedStore {
-                            PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { openExtensions(store) }) {
+                            PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { route = .extensions }) {
                                 TileIcon(systemName: "puzzlepiece.extension")
                             }
                             PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { showKeys = true }) {
@@ -350,21 +350,13 @@ struct YouView: View {
         return (text, [], false)
     }
 
-    private func openExtensions(_ store: BotStore) {
-        let id = store.computer.id
-        dismissModal()
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            app.marketplace = id
-        }
-    }
-
     // MARK: pages
 
     @ViewBuilder private func destination(_ route: YouRoute) -> some View {
         switch route {
         case .account: AccountSwitcherView(pushed: true)
         case .usage: YouUsagePage()
+        case .extensions: YouExtensionsPage()
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
@@ -438,11 +430,11 @@ struct YouView: View {
 }
 
 /// What You opens on when a hook or screenshot asks for it.
-enum YouOpening { case widgets, keys, bots }
+enum YouOpening { case widgets, keys, bots, extensions }
 
 /// Where a pushed page of You goes.
 enum YouRoute: Hashable, Identifiable {
-    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link
+    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions
     case sharer(YouSharer)
 
     var id: Self { self }
@@ -619,6 +611,25 @@ private struct YouSectionPage<Content: View>: View {
     var body: some View {
         CardForm { content }
             .page(title, pushed: true)
+    }
+}
+
+/// Extensions draws its own InnerPage header and switches computers in its context line, so this only picks the store.
+private struct YouExtensionsPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            let id = store.computer.id
+            MarketplaceView(computers: accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+                                .filter { $0.connection == .online }
+                                .map { ($0.computer.id, $0.hostName) },
+                            computer: Binding(get: { id }, set: { picked = $0 }),
+                            back: "You")
+                .environment(store).id(id)
+        }
     }
 }
 

@@ -32,6 +32,8 @@ final class ComposioCatalog {
     /// The search the apps on screen answer; "Load more" continues that one.
     private(set) var query = ""
     var sheet: Sheet?
+    /// The app whose page is pushed over the list that opened it.
+    var managing: ComposioApp?
     private var request = UUID()
 
     var configured: Bool { status?.configured == true }
