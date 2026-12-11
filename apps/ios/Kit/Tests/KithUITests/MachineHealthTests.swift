@@ -37,14 +37,14 @@ private func health(state: HostContract.HostState? = .ok, holding: Bool? = nil, 
     #expect(MachineHealth.rowStatus(health(state: .lowDisk)) == .init(text: "Low on space", warning: true))
 }
 
-@Test func theDataVolumeReadsAsMacintoshHDAndTagsPickTheNote() {
+@Test func theDataVolumeReadsAsMacintoshHDAndEveryDiskSaysOnlyItsSpace() {
     let rows = MachineHealth.rows(health(disks: [disk(), disk("/Volumes/Work", name: "Work", free: 900_000_000_000, kith: ["agents"]),
                                                   disk("/Volumes/Both", name: "Both", kith: ["machine", "agents"]), disk("/Volumes/X", name: "X", kith: nil)]))
     let disks = rows.filter { $0.title != "Agents" && $0.title != "Memory" }
     #expect(disks.map(\.title) == ["Macintosh HD", "Work", "Both"])
-    #expect(disks[0].value == "42 GB free of 500 GB · Kith runs here")
-    #expect(disks[1].value.hasSuffix("· your agents' work"))
-    #expect(disks[2].value.hasSuffix("· Kith and your agents' work live here"))
+    #expect(disks[0].value == "42 GB free of 500 GB")
+    #expect(disks[1].value.hasSuffix(" GB") && !disks[1].value.contains("·"))
+    #expect(disks[2].value.hasSuffix(" GB") && !disks[2].value.contains("·"))
 }
 
 @Test func agentsMemoryAndCpuRows() {
