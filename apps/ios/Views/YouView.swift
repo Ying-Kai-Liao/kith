@@ -351,6 +351,15 @@ struct YouView: View {
             // The one store `load()` made; a store built here would restart its load on every render.
             if let store = ownedStore, let keys, keysComputer == store.computer.id {
                 KeysAndAccountsView(keys: keys, hostName: store.hostName, root: false, back: "You")
+            } else {
+                // The page can be pushed before `load()` has made the store: shapes in place, never an empty page.
+                InnerPage("Keys and accounts", back: "You") {
+                    TileIcon(systemName: "key", size: 36)
+                } context: {
+                    EmptyView()
+                } content: {
+                    PageSection("Services") { PageSkeleton(rows: 4) }
+                }
             }
         case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
