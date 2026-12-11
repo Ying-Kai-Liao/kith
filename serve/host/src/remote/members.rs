@@ -495,7 +495,7 @@ pub fn stored_revoked(store: &Store) -> Vec<String> {
 /// pull step as the un-revoke that follows). A failure fails the pull: this host stays out of sync rather than serve a
 /// lend of an earlier start.
 async fn forget_earlier_starts(hub: &Hub, bin: Option<&Path>) -> Result<()> {
-    let (Some(bin), false) = (bin, hub.store.people_below_base()?.is_empty()) else { return Ok(()) };
+    let (Some(bin), false) = (bin, hub.store.people_to_forget()?.is_empty()) else { return Ok(()) };
     let _w = crate::api::people::AUTH_WRITES.lock().await;
     super::forget::forget_stale_held(hub, bin).await
 }
