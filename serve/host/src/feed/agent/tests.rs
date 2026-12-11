@@ -232,3 +232,52 @@ async fn a_scheduled_runs_post_points_at_the_message_its_outbox_lands() {
     crate::feed::point_detached(&f.hub, "mine", "ops", now_ms() + 3_600_000, &landed);
     assert_eq!(f.hub.store.posts_page(None, 1).unwrap()[0].source_entry, None);
 }
+
+fn stack(text: &str) -> Value {
+    json!([{"type": "text", "md": text}])
+}
+
+#[tokio::test]
+async fn blocks_are_posted_as_one_attachment_and_bad_ones_are_refused_with_the_reasons() {
+    let f = Fixture::new();
+    let said = f.post("acp:mine:", json!({"kind": "plain", "title": "Trip", "blocks": stack("Pack the jacket")})).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let p = &f.hub.store.posts_page(None, 10).unwrap()[0];
+    let a = p.attachment.as_ref().unwrap();
+    assert_eq!((a["type"].as_str(), a["twin"].as_str()), (Some("blocks"), Some("Pack the jacket")));
+    assert_eq!(p.line, "Pack the jacket");
+
+    let bad = f.post("acp:mine:", json!({"kind": "plain", "title": "Bad", "blocks": [{"type": "gif"}]})).await;
+    assert_eq!(bad["ok"], false);
+    assert!(bad["error"].as_str().unwrap().contains("block 0 type"), "{bad}");
+    let not_list = f.post("acp:mine:", json!({"kind": "plain", "title": "Bad", "blocks": "x"})).await;
+    assert_eq!(not_list["ok"], false);
+    let two = f.post("acp:mine:", json!({"kind": "p", "title": "t", "url": "https://a.b", "blocks": stack("x")})).await;
+    assert_eq!(two["ok"], false, "blocks and a link are two attachments");
+    assert_eq!(f.hub.store.posts_page(None, 10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unchanged_re_post_changes_nothing_and_a_changed_one_brings_the_card_up() {
+    let f = Fixture::new();
+    let post = |text: &str| json!({"kind": "plain", "title": "Trip", "fold": "trip", "blocks": stack(text)});
+    let posted = |said: &Value| said["message"].as_str().unwrap().starts_with("Posted to the Feed");
+    assert!(posted(&f.post("acp:mine:", post("one")).await));
+    let first = f.hub.store.posts_page(None, 10).unwrap()[0].clone();
+    let said = f.post("acp:mine:", post("one")).await;
+    assert_eq!(said["message"], "Already on the Feed: nothing changed.");
+    let same = f.hub.store.posts_page(None, 10).unwrap();
+    assert_eq!((same.len(), same[0].rev, same[0].updated_at), (1, first.rev, first.updated_at), "no rev, no bump");
+    assert!(posted(&f.post("acp:mine:", post("two")).await));
+    let next = f.hub.store.posts_page(None, 10).unwrap()[0].clone();
+    assert!(next.rev > first.rev);
+    assert_eq!(next.id, first.id, "the same card");
+    // A card from before the hash existed has none: its first write goes through, then it is quiet.
+    f.hub.store.clear_post_hash_for_test(&next.id);
+    assert!(posted(&f.post("acp:mine:", post("two")).await));
+    assert_eq!(f.post("acp:mine:", post("two")).await["message"], "Already on the Feed: nothing changed.");
+    // A line that changed is a change too.
+    let mut line = post("two");
+    line["line"] = "now with a line".into();
+    assert!(posted(&f.post("acp:mine:", line).await));
+}

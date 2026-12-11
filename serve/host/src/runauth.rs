@@ -25,7 +25,7 @@
 //! service's key (`cards::secret`): it makes a card in the owner's chat and answers at once `{"ok": true, "carded":
 //! true, "message"}` or `{"ok": false, "error"}`. An owner token only (`TokenScope::OwnerAsk`); a guest's is "not authorized".
 //!
-//! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"?, "fold"?, "pr"?}`)
+//! `feedPost` (`{"token", "method": "feedPost", "kind", "title", "line"?, "file"? | "url"? | "number"? | "blocks"?, "fold"?, "pr"?}`)
 //! is the owner run's `feed_post` tool: one card on the owner's Feed (`feed::agent_post`). An owner token, or a room person's (a group room turn with people in it, `is_room_run`); the
 //! author is the token's agent and the chat comes from its session, neither from the request.
 //!
@@ -1007,6 +1007,15 @@ pub fn authorize_with(
                     _ => return Err(Response::refused("bad request")),
                 }
             }
+            // A list of blocks is checked by the Feed (`feed::fold`); here only its shape. The whole line is held to
+            // MAX_REQUEST above, so the 4 KiB of a string argument does not apply to it.
+            match &req["blocks"] {
+                Value::Null => {}
+                b @ Value::Array(_) => {
+                    post.insert("blocks".to_owned(), b.clone());
+                }
+                _ => return Err(Response::refused("bad request")),
+            }
             match &req["number"] {
                 Value::Null => {}
                 Value::Object(n)
@@ -1784,6 +1793,19 @@ mod tests {
         assert_eq!(authorize(&t, no_service.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
         let long = json!({"token": token, "method": "requestSecret", "service": "x".repeat(MAX_ARG_LEN + 1)});
         assert!(authorize(&t, long.to_string().as_bytes(), peer(5)).is_err());
+        // Blocks pass as a list (the Feed checks them), over the 4 KiB a string argument may be; anything else is refused.
+        let big = "x".repeat(MAX_ARG_LEN * 4);
+        let blocks = json!([{"type": "text", "md": big}]);
+        let stack = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": blocks});
+        let job = authorize(&t, stack.to_string().as_bytes(), peer(5)).unwrap();
+        assert_eq!(job.access, Some(AccessCall::Post(json!({"kind": "k", "title": "t", "blocks": blocks}))));
+        for bad in [json!("x"), json!({"type": "text"}), json!(5)] {
+            let line = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": bad});
+            assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(5)), Err(Response::refused("bad request")));
+        }
+        let huge = json!([{"type": "text", "md": "x".repeat(MAX_REQUEST)}]);
+        let line = json!({"token": token, "method": "feedPost", "kind": "k", "title": "t", "blocks": huge});
+        assert_eq!(authorize(&t, line.to_string().as_bytes(), peer(5)), Err(Response::refused("request too large")));
         // A guest's run (an invited person's or a bot guest's) is not authorized, whatever it sends.
         let g = RunGrant::issue(&t, id("sam")).unwrap();
         g.bind_local(6);

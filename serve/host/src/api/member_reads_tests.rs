@@ -388,6 +388,11 @@ async fn an_agent_post_from_a_room_turn_is_shown_to_her_from_her_stay_on_and_the
     let mut pr = card("Merged");
     pr["pr"] = "a/b#1".into();
     assert_eq!(crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &pr).await["ok"], false);
+    let mut stacked = card("Blocks");
+    stacked["blocks"] = json!([{"type": "text", "md": "a checklist, say"}]);
+    let said = crate::feed::agent_post(&r.hub, &room_run(&room, Some(&seen)), &stacked).await;
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(said["error"].as_str().unwrap().contains("no blocks"), "{said}");
     let mut owners = card("Owner card");
     owners["fold"] = "same".into();
     let owner_chat = r.owner_bot("house");
