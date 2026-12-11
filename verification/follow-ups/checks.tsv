@@ -1,3 +1,10 @@
+# Known gaps (what the model leaves out; read against the code at SYNC in drift.sh): one follow-up (a replace by key, the
+#   pending counts and the loop guard are not modelled); a crash is a step not taken; time (the expiry and its grace, the
+#   10-minute sweep, the hour a fired row's job stays, SETTING_MAX_MS) and the card, source-chat and expiry reasons are one
+#   abstract ReasonGone; the fired end (a run that ran marks its row fired: sweep.rs mark_fired and the sweep's ran()) is
+#   not an action; a run now of an already fired follow-up runs again with its context (fire.rs), which NoEngineForEnded
+#   does not describe; the engine's "powers" stand for the row's ownerRequested flag, which the Routines page shows; the
+#   core's job list being unreadable (a wait, not an end).
 # variant	kind	property	expected
 # --- the design: every property holds ---
 fixed	INVARIANT	TypeOK	pass

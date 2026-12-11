@@ -5,7 +5,7 @@ import Foundation
 
 /// The host contract these types were made from.
 public enum HostContract {
-    public static let sha256 = "d110204617c121ffa0df3a7a1fec9a0794f7fdb0e947cf43fdbefa01a386f238"
+    public static let sha256 = "39cbfcf26e3b219dfdb2a16652d2c7c37f9e5524f03f16a073495ce396ac7496"
 }
 
 extension HostContract {
@@ -2229,7 +2229,7 @@ extension HostContract {
         }
     }
 
-    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+    /// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.
     public struct PersonChatMessage: Codable, Hashable, Sendable {
         public var msgId: String
         public var contactId: String
@@ -2243,8 +2243,9 @@ extension HostContract {
         public var receivedAt: Int64
         public var author: PersonChatAuthor?
         public var system: PersonChatSystem?
+        public var share: ShareSystemEvent?
 
-        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil) {
+        public init(msgId: String, contactId: String, epoch: Int64, senderUserId: String, mine: Bool, senderDevice: String? = nil, text: String? = nil, state: String, sentAt: Int64, receivedAt: Int64, author: PersonChatAuthor? = nil, system: PersonChatSystem? = nil, share: ShareSystemEvent? = nil) {
             self.msgId = msgId
             self.contactId = contactId
             self.epoch = epoch
@@ -2257,6 +2258,7 @@ extension HostContract {
             self.receivedAt = receivedAt
             self.author = author
             self.system = system
+            self.share = share
         }
     }
 

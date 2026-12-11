@@ -91,10 +91,10 @@ fn sends(r: &Rig) -> usize {
     r.posts().iter().filter(|(p, _)| p == MESSAGES).count()
 }
 
-/// The `system` of the chat's message number `n` (oldest first), as the owner's app reads it.
+/// The share event of the chat's message number `n` (oldest first), as the owner's app reads it (`share`, not `system`).
 async fn system_of(r: &Rig, n: usize) -> Value {
     let page = call(r, "personChatHistory", json!({"contactId": CONTACT})).await.unwrap();
-    page["messages"].as_array().unwrap()[n]["system"].clone()
+    page["messages"].as_array().unwrap()[n]["share"].clone()
 }
 
 async fn share(r: &Rig, request: &str, agents: Value) -> Value {
@@ -491,6 +491,37 @@ async fn a_co_remove_stays_revoked_when_the_other_side_undoes_and_a_fresh_re_add
     assert!(format!("{e:#}").contains("Undo to share again"), "{e:#}");
 }
 
+#[cfg_attr(windows, ignore = "needs the Python kith-auth (WI2); returns with retire-python P3-4")]
+#[tokio::test]
+async fn a_core_removal_that_fails_is_retried_by_the_next_pull_until_the_person_is_gone() {
+    let (r, phone) = with_sam().await;
+    let (person, _) = sam_is_in(&r).await;
+    // kith-auth refuses the first `--rm`, after the host's rows are already gone.
+    let failed = r.dir.join("rm-failed");
+    let once = r.dir.join("kith-auth-once");
+    std::fs::write(
+        &once,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *' --rm '*) [ -e '{f}' ] || {{ : > '{f}'; exit 1; }};; esac\nexec '{b}' \"$@\"\n",
+            f = failed.display(),
+            b = r.bin.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&once, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let real = crate::remote::account::TEST_BIN.lock().unwrap().replace(once);
+    r.set_cloud_state(state(&r, &phone, true, 6, &[]));
+    assert!(cloud::pull(&r.hub, &cloud::url(&r.hub.store).unwrap()).await.is_err(), "the failed forget fails the pull");
+    assert!(failed.exists() && r.hub.store.person(&person).is_none(), "the host's rows went first");
+    assert!(members::auth_person(&r.bin, &person).await.unwrap().is_some(), "the core still names them");
+    // Nothing of theirs is left below the base for the pull to see, but the next pull still finishes the forget.
+    pull(&r).await;
+    *crate::remote::account::TEST_BIN.lock().unwrap() = real;
+    assert!(members::auth_person(&r.bin, &person).await.unwrap().is_none(), "the core's removal was retried");
+    assert!(!r.allowed(&person, "house"));
+    assert!(r.hub.store.people_to_forget().unwrap().is_empty(), "the mark is cleared once the core removed them");
+}
+
 /// A contact as the cloud really lists an end: `ended_by` and `ender` are different things (a Mac's Remove is
 /// `computer:<id>` by the owner; either side's app Remove is `owner:<uid>`, and `ender` says whose it was).
 fn ended(r: &Rig, phone: &Phone, ended_by: &str, ender: &str, mine: bool) {
@@ -526,7 +557,7 @@ async fn a_share_forgets_the_earlier_start_under_its_own_lock_before_it_picks_a_
     let old = share(&r, "req-1", house_ask()).await["personId"].as_str().unwrap().to_owned();
     // The base moved after the pull wrote the contacts and before the share took the lock: nothing forgot the person yet.
     put_contacts(&r, &state(&r, &phone, true, 2, &[]));
-    assert_eq!(r.hub.store.people_below_base().unwrap(), std::slice::from_ref(&old));
+    assert_eq!(r.hub.store.people_to_forget().unwrap(), std::slice::from_ref(&old));
     {
         let _w = crate::api::people::AUTH_WRITES.lock().await;
         forget::forget_stale_held(&r.hub, &r.bin).await.unwrap();

@@ -8,8 +8,9 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below (the fix: should_idle_out, sweep before record).
-SYNC=5664661d92d536d250bab8231655ddf9f0379948
+# The commit at which the model was confirmed to describe the files below (re-read 2026-12-11: claims.rs's new fences
+# and the rename enqueue refusal are outside the model, see checks.tsv Known gaps).
+SYNC=dd3de6c5ca802255de403fdd7880130c93988079
 
 FILES=(
   core/holder/src/holder.rs           # should_idle_out, watch_idle, the ACK arm, drop_core, reap (sweep, then record)

@@ -1,5 +1,8 @@
 # Known gaps (what the model leaves out; from the holder-idle skill deleted in b5cba622a): EXIT_KEEP's length; the lease
 #   itself (verification/lease); WinKeeper's TermUnlisted is an abstraction.
+#   The claim gate is abstract: ClaimRun refuses only for a live claim, TakeNext never refuses. claims.rs's fences
+#   (Stopped, Paused, Cut, Busy, Revoked) and enqueue's refusals (a rename in progress) are not modelled; each leaves a
+#   turn queued or never queued, which the model already allows by not taking ClaimRun or TakeNext. (re-read 2026-12-11)
 # cfg	expected	(what it shows; the properties are in the cfg)
 # today: no expiry, the core gone for good: the holder never idles out (HolderIdles FAILS). The open item.
 idle-today-live	fail
