@@ -115,7 +115,7 @@ fn owner_post(
     }
     let Some(agent) = env.get("KITH_AGENT").filter(|a| is_agent_name(a)) else {
         return Err("No Feed for this run (it has no owner token and no KITH_AGENT to post as): nothing was posted. \
-                    Say what you would have posted and carry on."
+                    Run it again with your agent name: `KITH_AGENT=<your agent name> kith feed post ...`."
             .to_owned());
     };
     let body = body(a)?;

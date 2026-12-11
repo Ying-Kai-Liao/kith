@@ -366,6 +366,12 @@ fn a_guest_run_without_the_owner_token_is_refused_and_the_owner_api_never_asked(
     let out = run(&no_agent, &data, &args, &mut std::io::empty());
     assert_eq!(out.code, 1);
     assert!(out.stdout.contains("no KITH_AGENT"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("KITH_AGENT=<your agent name> kith feed post"),
+        "the refusal says how to post: {}",
+        out.stdout
+    );
     assert_eq!(
         l.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
