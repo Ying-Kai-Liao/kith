@@ -190,7 +190,7 @@ struct HqMemoryPage: View {
             ForEach(Array(run.changes.enumerated()), id: \.offset) { _, change in changeRow(change) }
             ForEach(store.refusals[run.id] ?? [], id: \.file) { refusal in
                 // Plain text, not PageFooter: its inset would indent it inside the card.
-                Text("Left alone: \(refusal.file). \(refusal.reason)").font(.footnote).foregroundStyle(Palette.tertiary)
+                Text("Left alone: \(noteName(refusal.file, shared: false)). \(refusal.reason)").font(.footnote).foregroundStyle(Palette.tertiary)
             }
         }
         .padding(14)
@@ -200,11 +200,16 @@ struct HqMemoryPage: View {
 
     private func changeRow(_ change: HqTidyUp.Change) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("\(verb(change.kind)) · \(change.file)").font(.caption).foregroundStyle(Palette.secondary)
+            Text("\(verb(change.kind)) · \(noteName(change.file, shared: change.shared))").font(.caption).foregroundStyle(Palette.secondary)
             if let was = change.was, !was.isEmpty { Text(was).font(.footnote).foregroundStyle(Palette.tertiary).strikethrough() }
             Text(change.text).font(.footnote)
                 .foregroundStyle(change.kind == "archived" ? Palette.tertiary : Palette.text)
         }
+    }
+
+    /// The same name the notes list gives the file.
+    private func noteName(_ file: String, shared: Bool) -> String {
+        shared ? "About you" : PersonMemorySheet.noteTitle(file)
     }
 
     private func verb(_ kind: String) -> String {

@@ -277,7 +277,9 @@ struct PersonMemorySheet: View {
     static func noteTitle(_ name: String) -> String {
         var base = name.split(separator: "/").last.map(String.init) ?? name
         if base.lowercased().hasSuffix(".md") { base.removeLast(3) }
-        let words = base.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        var words = base.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        // MEMORY.md reads "Memory".
+        if words == words.uppercased() { words = words.lowercased() }
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 
