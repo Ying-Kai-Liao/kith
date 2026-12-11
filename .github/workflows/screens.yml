@@ -196,13 +196,16 @@ jobs:
           pattern: screens-ios-*
           # Keep the shard artifacts: a re-run of one shard re-runs this merge and must still see all three.
           delete-merged: false
-          overwrite: true
           retention-days: 14
           separate-directories: false
+      # Download the shards, not the merge just created: the artifact backend can lag right after a merge
+      # finalizes, and the download then fails "No artifacts found for ID". The shards were finalized minutes
+      # earlier by the ios job. Only the PR Summary reads these files.
       - uses: actions/download-artifact@v4
-        if: steps.shots.outputs.count > 0
+        if: github.event_name == 'pull_request' && steps.shots.outputs.count > 0
         with:
-          name: screens-ios
+          pattern: screens-ios-*
+          merge-multiple: true
           path: screens
       - name: Summary
         if: always() && github.event_name == 'pull_request' && steps.shots.outputs.count > 0
