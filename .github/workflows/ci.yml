@@ -219,7 +219,9 @@ jobs:
               - 'serve/host/src/terminal/**'
               - 'serve/host/src/cards/resume.rs'
               - 'serve/host/src/cards/resume/wake_clock.rs'
+              - 'serve/host/src/cards/resume/channel_wake.rs'
               - 'serve/host/src/detached/run_door.rs'
+              - 'serve/host/src/detached/core_ask.rs'
               - 'serve/host/src/api/threads.rs'
               - 'serve/host/src/api/bots.rs'
               - 'serve/host/src/api/botguests.rs'
@@ -360,6 +362,9 @@ jobs:
               - 'serve/host/src/chat/room_people.rs'
               - 'serve/host/src/store/room_people.rs'
               - 'serve/host/src/remote/core_revokes.rs'
+              # RoomSeat.tla: the host's seat by a room allow (live_seat, seat_now, the record of what the core allowed)
+              - 'serve/host/src/chat/room_access.rs'
+              - 'serve/host/src/chat/room_post.rs'
               - '.github/workflows/ci.yml'
             # The TLA+ model of the holder lease and the code it covers (the list in verification/lease/drift.sh).
             lease:
@@ -416,6 +421,9 @@ jobs:
               - 'core/runtime/src/import/transcripts.rs'
               - 'core/runtime/src/cutover/modules/transcripts*.rs'
               - 'core/kernel/src/threads/registry.rs'
+              - 'core/kernel/src/threads/spool.rs'
+              - 'core/kernel/src/threads/core.rs'
+              - 'core/runtime/src/authority/agent_move_registry.rs'
             # The TLA+ model of the schedule fire protocol and the code it covers (the list in verification/schedule-fire/drift.sh).
             schedule_fire:
               - 'verification/schedule-fire/**'
@@ -1421,6 +1429,9 @@ jobs:
               echo "::error title=host check failed::$name ($cmd)"
               failed=$((failed + 1))
             fi
+            # A nextest row's e2e tests retry once (nextest.toml): list the ones that passed only on the retry.
+            python3 scripts/ci/nextest-flaky-summary.py serve/host/target/nextest/ci/junit.xml
+            rm -f serve/host/target/nextest/ci/junit.xml
           done <<< "$CHECKS"
           [ "$failed" = 0 ] || { echo "$failed check(s) failed in this shard, see the ::error lines above"; exit 1; }
 
@@ -1537,6 +1548,9 @@ jobs:
           --extract-to . --extract-overwrite
           --workspace-remap .
           -E 'kind(test) and not binary(schedules_cutover_e2e) and not binary(wake_cutover_e2e)' --partition count:${{ matrix.shard }}/3
+      - name: FLAKY tests into the job summary
+        if: always()
+        run: python3 scripts/ci/nextest-flaky-summary.py serve/host/target/nextest/ci/junit.xml
 
   # The secrets envelope against the real OS key store (the unit tests use an in-memory one): gnome-keyring in its own
   # D-Bus session on Linux. The macOS keychain leg is a step of macos-checks.

@@ -8,7 +8,51 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "4631752aacb99b559324c971ff07b4dd406de93aa8f4b6ec0f01e94256a88102";
+pub const CONTRACT_SHA256: &str = "afc70c4a50e3f627d1d6f5891bfefe00194fa7be64f8948a954c211dd7af85f7";
+
+/// What the sky does on a weather day. One a consumer doesn't know makes the whole block draw its fallback.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sky {
+    #[serde(rename = "sun")]
+    Sun,
+    #[serde(rename = "partSun")]
+    PartSun,
+    #[serde(rename = "cloud")]
+    Cloud,
+    #[serde(rename = "drizzle")]
+    Drizzle,
+    #[serde(rename = "rain")]
+    Rain,
+    #[serde(rename = "storm")]
+    Storm,
+    #[serde(rename = "wind")]
+    Wind,
+    #[serde(rename = "fog")]
+    Fog,
+    #[serde(rename = "snow")]
+    Snow,
+    /// A value this version doesn't know.
+    #[default]
+    #[serde(rename = "unknown", other)]
+    Unknown,
+}
+
+impl Sky {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sun => "sun",
+            Self::PartSun => "partSun",
+            Self::Cloud => "cloud",
+            Self::Drizzle => "drizzle",
+            Self::Rain => "rain",
+            Self::Storm => "storm",
+            Self::Wind => "wind",
+            Self::Fog => "fog",
+            Self::Snow => "snow",
+            Self::Unknown => "unknown",
+        }
+    }
+}
 
 /// Roles only: agents pass no colours. A tone colours the word it sits on (a row's trail, a metric's delta, a fact's value). One a consumer doesn't know is neutral.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -71,7 +115,7 @@ impl LeadKind {
     }
 }
 
-/// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag. Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
+/// The icons a lead may be, as SF Symbols on iOS: doc.text, text.bubble, checkmark.circle, exclamationmark.triangle, calendar, clock, person, person.2, mappin.and.ellipse, airplane, tram, car, cart, banknote, chart.bar, chevron.left.forwardslash.chevron.right, ant, shippingbox, envelope, phone, photo, play.rectangle, link, flag, circle.dashed (open: still to decide). Nothing that reads as security or settings. An icon a consumer doesn't know draws no lead.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Icon {
     #[serde(rename = "doc")]
@@ -122,6 +166,8 @@ pub enum Icon {
     Link,
     #[serde(rename = "flag")]
     Flag,
+    #[serde(rename = "open")]
+    Open,
     /// A value this version doesn't know.
     #[default]
     #[serde(rename = "unknown", other)]
@@ -155,6 +201,7 @@ impl Icon {
             Self::Video => "video",
             Self::Link => "link",
             Self::Flag => "flag",
+            Self::Open => "open",
             Self::Unknown => "unknown",
         }
     }
@@ -299,7 +346,7 @@ impl LinkTo {
     }
 }
 
-/// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page).
+/// Where blocks go: a work section's glance, a project page, or an ask (a choice or a form, shown in Waiting on you on the project page), or a post in the Feed (a stack the agent pushes on its own).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Place {
     #[serde(rename = "glance")]
@@ -308,6 +355,8 @@ pub enum Place {
     Page,
     #[serde(rename = "ask")]
     Ask,
+    #[serde(rename = "feed")]
+    Feed,
     /// A value this version doesn't know.
     #[default]
     #[serde(rename = "unknown", other)]
@@ -320,6 +369,7 @@ impl Place {
             Self::Glance => "glance",
             Self::Page => "page",
             Self::Ask => "ask",
+            Self::Feed => "feed",
             Self::Unknown => "unknown",
         }
     }
@@ -367,6 +417,18 @@ pub struct Row {
     pub tone: Option<Tone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+}
+
+/// A line quoted above a reply: what the person said, and when (ms).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub text: String,
+    pub at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -432,6 +494,30 @@ pub struct Field {
     pub options: Option<Vec<ChoiceOption>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
+}
+
+/// One day of a forecast: `day` is a short label (Wed 9), `hi` and `lo` whole degrees, `rain` the chance of rain in percent.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherDay {
+    pub day: String,
+    pub sky: Sky,
+    pub hi: i64,
+    pub lo: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rain: Option<i64>,
+}
+
+/// One line of a checklist. `id` is unique in the block; `done` is false when absent.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
 }
 
 /// How an ask was answered, written by the host only.
@@ -542,6 +628,40 @@ pub struct ProgressBlock {
     pub unit: Option<String>,
 }
 
+/// A short forecast for one place, one to five days.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherBlock {
+    pub place: String,
+    pub days: Vec<WeatherDay>,
+}
+
+/// Things to do or bring, each with a tick.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistBlock {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub items: Vec<ChecklistItem>,
+}
+
+/// A message someone sent, quoted: `at` is ms; `yours` is the person's own earlier line this one answers; `open` is where the whole message is read.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageBlock {
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yours: Option<Quote>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Target>,
+}
+
 /// A link to something Kith holds, or an https address. `ref` names a target that is not a url.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -570,6 +690,9 @@ pub enum Body {
     Form(FormBlock),
     Progress(ProgressBlock),
     Link(LinkBlock),
+    Weather(WeatherBlock),
+    Checklist(ChecklistBlock),
+    Message(MessageBlock),
     /// A type this version doesn't know, or a body it can't read: kept as it came and written back unchanged.
     Unknown { raw: serde_json::Value },
 }
@@ -588,6 +711,9 @@ impl Body {
             Self::Form(_) => "form",
             Self::Progress(_) => "progress",
             Self::Link(_) => "link",
+            Self::Weather(_) => "weather",
+            Self::Checklist(_) => "checklist",
+            Self::Message(_) => "message",
             Self::Unknown { .. } => "unknown",
         }
     }
@@ -665,6 +791,16 @@ impl Block {
             "link" => serde_json::from_value::<LinkBlock>(raw.clone())
                 .ok()
                 .map(Body::Link),
+            "weather" => serde_json::from_value::<WeatherBlock>(raw.clone())
+                .ok()
+                .and_then(|b| if b.days.iter().any(|w1| w1.sky == Sky::Unknown) { None } else { Some(b) })
+                .map(Body::Weather),
+            "checklist" => serde_json::from_value::<ChecklistBlock>(raw.clone())
+                .ok()
+                .map(Body::Checklist),
+            "message" => serde_json::from_value::<MessageBlock>(raw.clone())
+                .ok()
+                .map(Body::Message),
             _ => None,
         }
     }
@@ -683,6 +819,9 @@ impl Block {
             Body::Form(b) => ("form", serde_json::to_value(b)),
             Body::Progress(b) => ("progress", serde_json::to_value(b)),
             Body::Link(b) => ("link", serde_json::to_value(b)),
+            Body::Weather(b) => ("weather", serde_json::to_value(b)),
+            Body::Checklist(b) => ("checklist", serde_json::to_value(b)),
+            Body::Message(b) => ("message", serde_json::to_value(b)),
         };
         let mut map = match body {
             Ok(serde_json::Value::Object(m)) => m,
@@ -741,6 +880,12 @@ pub const ROW_TITLE_MAX_CHARS: usize = 80;
 pub const ROW_SUB_MAX_CHARS: usize = 120;
 /// `Row.trail` maxChars.
 pub const ROW_TRAIL_MAX_CHARS: usize = 24;
+/// `Row.group` maxChars.
+pub const ROW_GROUP_MAX_CHARS: usize = 24;
+/// `Row.at` min.
+pub const ROW_AT_MIN: usize = 0;
+/// `Row.at` max.
+pub const ROW_AT_MAX: usize = 9_007_199_254_740_991;
 /// `Lead[kind=time].text` maxChars.
 pub const LEAD_TIME_TEXT_MAX_CHARS: usize = 10;
 /// `Lead[kind=letter].text` minChars.
@@ -877,6 +1022,64 @@ pub const LINK_BLOCK_HREF_MAX_CHARS: usize = 2048;
 pub const TARGET_REF_MAX_CHARS: usize = 128;
 /// `Target.href` maxChars.
 pub const TARGET_HREF_MAX_CHARS: usize = 2048;
+/// `WeatherBlock.place` minChars.
+pub const WEATHER_BLOCK_PLACE_MIN_CHARS: usize = 1;
+/// `WeatherBlock.place` maxChars.
+pub const WEATHER_BLOCK_PLACE_MAX_CHARS: usize = 40;
+/// `WeatherBlock.days` min.
+pub const WEATHER_BLOCK_DAYS_MIN: usize = 1;
+/// `WeatherBlock.days` max.
+pub const WEATHER_BLOCK_DAYS_MAX: usize = 5;
+/// `WeatherDay.day` minChars.
+pub const WEATHER_DAY_DAY_MIN_CHARS: usize = 1;
+/// `WeatherDay.day` maxChars.
+pub const WEATHER_DAY_DAY_MAX_CHARS: usize = 12;
+/// `WeatherDay.hi` absMax.
+pub const WEATHER_DAY_HI_ABS_MAX: usize = 90;
+/// `WeatherDay.lo` absMax.
+pub const WEATHER_DAY_LO_ABS_MAX: usize = 90;
+/// `WeatherDay.rain` min.
+pub const WEATHER_DAY_RAIN_MIN: usize = 0;
+/// `WeatherDay.rain` max.
+pub const WEATHER_DAY_RAIN_MAX: usize = 100;
+/// `ChecklistBlock.title` maxChars.
+pub const CHECKLIST_BLOCK_TITLE_MAX_CHARS: usize = 60;
+/// `ChecklistBlock.items` min.
+pub const CHECKLIST_BLOCK_ITEMS_MIN: usize = 1;
+/// `ChecklistBlock.items` max.
+pub const CHECKLIST_BLOCK_ITEMS_MAX: usize = 20;
+/// `ChecklistItem.id` maxChars.
+pub const CHECKLIST_ITEM_ID_MAX_CHARS: usize = 40;
+/// `ChecklistItem.label` minChars.
+pub const CHECKLIST_ITEM_LABEL_MIN_CHARS: usize = 1;
+/// `ChecklistItem.label` maxChars.
+pub const CHECKLIST_ITEM_LABEL_MAX_CHARS: usize = 80;
+/// `ChecklistItem.sub` maxChars.
+pub const CHECKLIST_ITEM_SUB_MAX_CHARS: usize = 120;
+/// `MessageBlock.from` minChars.
+pub const MESSAGE_BLOCK_FROM_MIN_CHARS: usize = 1;
+/// `MessageBlock.from` maxChars.
+pub const MESSAGE_BLOCK_FROM_MAX_CHARS: usize = 60;
+/// `MessageBlock.role` maxChars.
+pub const MESSAGE_BLOCK_ROLE_MAX_CHARS: usize = 40;
+/// `MessageBlock.service` maxChars.
+pub const MESSAGE_BLOCK_SERVICE_MAX_CHARS: usize = 40;
+/// `MessageBlock.text` minChars.
+pub const MESSAGE_BLOCK_TEXT_MIN_CHARS: usize = 1;
+/// `MessageBlock.text` maxChars.
+pub const MESSAGE_BLOCK_TEXT_MAX_CHARS: usize = 280;
+/// `MessageBlock.at` min.
+pub const MESSAGE_BLOCK_AT_MIN: usize = 0;
+/// `MessageBlock.at` max.
+pub const MESSAGE_BLOCK_AT_MAX: usize = 9_007_199_254_740_991;
+/// `Quote.text` minChars.
+pub const QUOTE_TEXT_MIN_CHARS: usize = 1;
+/// `Quote.text` maxChars.
+pub const QUOTE_TEXT_MAX_CHARS: usize = 140;
+/// `Quote.at` min.
+pub const QUOTE_AT_MIN: usize = 0;
+/// `Quote.at` max.
+pub const QUOTE_AT_MAX: usize = 9_007_199_254_740_991;
 /// `FileRef` minChars.
 pub const FILE_REF_MIN_CHARS: usize = 8;
 /// `FileRef` maxChars.
@@ -921,6 +1124,13 @@ pub const fn place_rules(place: Place) -> Option<PlaceRules> {
             shown: &[],
             narrow: &[],
         }),
+        Place::Feed => Some(PlaceRules {
+            max_blocks: 8,
+            per_page: None,
+            types: &["text", "rows", "metric", "link", "image", "weather", "checklist", "message"],
+            shown: &[("rows", 3), ("checklist", 4)],
+            narrow: &[],
+        }),
         Place::Unknown => None,
     }
 }
@@ -938,12 +1148,15 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "Lead" => serde_json::from_value::<Lead>(value).map(drop),
         "Target" => serde_json::from_value::<Target>(value).map(drop),
         "Row" => serde_json::from_value::<Row>(value).map(drop),
+        "Quote" => serde_json::from_value::<Quote>(value).map(drop),
         "Fact" => serde_json::from_value::<Fact>(value).map(drop),
         "Metric" => serde_json::from_value::<Metric>(value).map(drop),
         "Point" => serde_json::from_value::<Point>(value).map(drop),
         "Series" => serde_json::from_value::<Series>(value).map(drop),
         "ChoiceOption" => serde_json::from_value::<ChoiceOption>(value).map(drop),
         "Field" => serde_json::from_value::<Field>(value).map(drop),
+        "WeatherDay" => serde_json::from_value::<WeatherDay>(value).map(drop),
+        "ChecklistItem" => serde_json::from_value::<ChecklistItem>(value).map(drop),
         "Answer" => serde_json::from_value::<Answer>(value).map(drop),
         "TextBlock" => serde_json::from_value::<TextBlock>(value).map(drop),
         "RowsBlock" => serde_json::from_value::<RowsBlock>(value).map(drop),
@@ -954,6 +1167,9 @@ pub fn decode(name: &str, value: serde_json::Value) -> Option<Result<(), serde_j
         "ChoiceBlock" => serde_json::from_value::<ChoiceBlock>(value).map(drop),
         "FormBlock" => serde_json::from_value::<FormBlock>(value).map(drop),
         "ProgressBlock" => serde_json::from_value::<ProgressBlock>(value).map(drop),
+        "WeatherBlock" => serde_json::from_value::<WeatherBlock>(value).map(drop),
+        "ChecklistBlock" => serde_json::from_value::<ChecklistBlock>(value).map(drop),
+        "MessageBlock" => serde_json::from_value::<MessageBlock>(value).map(drop),
         "LinkBlock" => serde_json::from_value::<LinkBlock>(value).map(drop),
         "Block" => {
             drop(Block::from_value(value));

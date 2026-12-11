@@ -352,13 +352,17 @@ struct ComputerRow: View {
         return .off
     }
 
-    /// "Online · 6 agents", or why the Mac is out of reach; a member says so, and a hidden Mac says it too.
+    /// "Online · 6 agents", "Busy · 3 waiting" in place of it while the Mac is strained (board v5), or why the Mac is out of reach;
+    /// a member says so, and a hidden Mac says it too.
     private var subtitle: String {
         var line = accounts.statusText(store)
         if !problem, store.connection == .online {
-            let count = store.roster.count
-            line += " · \(count) agent\(count == 1 ? "" : "s")"
-            if let health { line += " · \(health.text)" }
+            if let health {
+                line = health.text
+            } else {
+                let count = store.roster.count
+                line += " · \(count) agent\(count == 1 ? "" : "s")"
+            }
         }
         if accounts.role(for: store.computer.id) == .member { line = "\(accounts.access(for: store.computer.id).title) · " + line }
         if hidden { line += " · Hidden" }

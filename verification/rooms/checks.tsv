@@ -46,3 +46,10 @@ grants-keepowner	RoomGrants	fail	keep with nobody else answers the owner's own r
 grants-dropignored	RoomGrants	fail	drop read as keep: the owner's turn runs at acceptEdits beside a person who lacks the agent (DropNarrows, 40)
 grants-keepdoors	RoomGrants	fail	a Skip that keeps the others' jobs and doors: the grant lists a door the start would refuse her for (KeepRoomShaped, 175)
 grants-grant-narrows-keep	RoomGrants	fail	QUESTION for Kai, the agreed rule as built: under keep, giving her the agent in the room makes the owner's turns the reader's (a granted person is a row of the meet) (GrantKeepsOwnerLevel, 269)
+# --- L2071 (architect 2026-12-03, the host half of #1522): a seat by a room allow. RoomSeat.tla: the live check asks the core per agent of the room now (Allowed counts like Given), the synchronous one reads what the last live check found for an agent of the room now; the host's list of allows only lists -----
+seat-code	RoomSeat	pass	the code: a seat goes when the allowed agent leaves the room; a live check reads the core and writes the record in two steps, the write dropped when a take-back moved the epoch between them; an allow writes the record only if the epoch it took before its core call is unchanged; seat_now never wider than the core until a core-only change, which the next live check catches
+seat-hostlist	RoomSeat	fail	before the fix: any host allow of hers in the room seats her, so the seat outlives the allowed agent leaving the room (LiveExact)
+seat-nofilter	RoomSeat	fail	seat_now counts a recorded allow for an agent that left the room (SyncNeverWider)
+seat-keepondisallow	RoomSeat	fail	the owner's take-back leaves the record: seat_now still seats her (SyncNeverWider)
+seat-noepoch	RoomSeat	fail	a live check in flight writes back an allow the owner took back after it read the core: seat_now seats her until her next live check (SyncNeverWider; review of #1902)
+seat-allownoepoch	RoomSeat	fail	an allow whose core answer returns after the owner took the same agent back writes it into the record: seat_now seats her until her next live check (SyncNeverWider; architect 12-10 daily review, S1)

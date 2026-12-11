@@ -64,6 +64,11 @@ public struct LicensesSheet: View {
 
     public init() {}
 
+    /// How many packages the notices list ("38 packages" under About's row); nil when the build has no notices.
+    public static var packageCount: Int? {
+        ThirdPartyNotices.bundled()?.groups.reduce(0) { $0 + $1.packages.count }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             ModalHeader("Open-source licenses")

@@ -1,6 +1,9 @@
 import KithKit
 import KithUI
 import SwiftUI
+import os
+
+private let bindLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Kith", category: "PersonChat")
 
 extension View {
     /// Hands the account's person chats to everything below, when it has any.
@@ -32,6 +35,11 @@ struct PersonChatScreen: View {
                     chats.shareable = ShareAgents.choices(ownedStores)
                     await bindComputer(chats)
                     await chats.flushShareOutbox()
+                }
+                // While this chat is open a waiting share keeps being tried; leaving the screen cancels it.
+                .task(id: contact.role) {
+                    guard contact.role == .inviter else { return }
+                    await chats.retryShareOutbox()
                 }
         } else {
             VStack(spacing: 0) {
@@ -73,7 +81,15 @@ struct PersonChatScreen: View {
         if DemoScreens.active { return }
         #endif
         for store in ownedStores where store.client != nil {
-            guard let ids = try? await store.client?.personChatContactIds(), ids.contains(contactId) else { continue }
+            // One owned computer keeps every chat: bind it without asking its list.
+            if ownedStores.count > 1 {
+                do {
+                    guard let ids = try await store.client?.personChatContactIds(), ids.contains(contactId) else { continue }
+                } catch {
+                    bindLog.error("personChats failed while binding a computer: \(String(describing: error), privacy: .public)")
+                    continue
+                }
+            }
             chats.hostFor = { [weak store] id in id == contactId ? store?.client : nil }
             chats.mentionable = store.bots.values.compactMap { bot in
                 guard !bot.isGroup, let agent = bot.hqAgent, !agent.isEmpty else { return nil }
@@ -168,14 +184,24 @@ enum ShareAgents {
         }.sorted { $0.name < $1.name }
     }
 
-    /// The owned computer online now whose chat list has this contact; nil while none can be reached.
-    static func host(for contactId: String, accounts: AccountStore) async -> (any PersonChatHost)? {
-        for computer in accounts.ownedComputers {
-            guard let store = accounts.store(for: computer.id), store.connection == .online, let client = store.client,
-                  let ids = try? await client.personChatContactIds(), ids.contains(contactId) else { continue }
-            return client
+    /// The owned computer online or connecting that takes a share for this contact, or why none does. Only the owner's own
+    /// computers are asked (a guest's or a bot's never are): the share is owner-only on the Mac, which also refuses a contact
+    /// it doesn't list. A computer still connecting counts: its call waits for the link, and the link is often ready before
+    /// the first events arrive.
+    static func host(for contactId: String, accounts: AccountStore) async -> ShareHostOutcome {
+        #if DEBUG
+        // A shot shows the row as the demo made it (the demo's Mac is "online", which would say it didn't answer).
+        if DemoScreens.active { return .missing(reason: DemoScreens.name == "people-share-outbox-why" ? "dropped" : nil) }
+        #endif
+        return await ShareHostLookup.resolve(candidates(accounts), contactId: contactId)
+    }
+
+    static func candidates(_ accounts: AccountStore) -> [ShareHostCandidate] {
+        accounts.ownedComputers.compactMap { computer in
+            guard let store = accounts.store(for: computer.id), store.connection == .online || store.connection == .connecting,
+                  let client = store.client else { return nil }
+            return ShareHostCandidate(host: client, connecting: store.connection == .connecting) { try await client.personChatContactIds() }
         }
-        return nil
     }
 }
 

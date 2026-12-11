@@ -100,6 +100,7 @@ modes=(
   "demo-feed-message-gone|-kithDemoScreens feed-message-gone"
   "demo-feed-open-room|-kithDemoScreens feed-open-room"
   "demo-feed-link|-kithDemoScreens feed-link"
+  "demo-feed-blocks|-kithDemoScreens feed-blocks"
   "demo-asks-feed|-kithDemoScreens asks-feed"
   "demo-asks-sheet|-kithDemoScreens asks-sheet"
   "demo-asks-invite|-kithDemoScreens asks-invite"
@@ -199,6 +200,7 @@ modes=(
   "demo-people-share-receiver|-kithDemoScreens people-share-receiver"
   "demo-people-share-stopped|-kithDemoScreens people-share-stopped"
   "demo-people-share-outbox|-kithDemoScreens people-share-outbox"
+  "demo-people-share-outbox-why|-kithDemoScreens people-share-outbox-why"
   "demo-people-share-person|-kithDemoScreens people-share-person"
   "demo-person-removed|-kithDemoScreens person-removed"
   "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
@@ -239,6 +241,7 @@ modes=(
   "demo-computer-busy|-kithDemoScreens computer-busy"
   "demo-computer-offline|-kithDemoScreens computer-offline"
   "demo-computer-denied|-kithDemoScreens computer-denied"
+  "demo-feed-page-reader|-kithDemoScreens feed-page-reader"
   "demo-add-mac|-kithDemoScreens add-mac"
   "demo-add-mac-paste|-kithDemoScreens add-mac-paste"
   "demo-add-mac-error|-kithDemoScreens add-mac-error"
@@ -246,6 +249,13 @@ modes=(
   "demo-bots-empty|-kithDemoScreens bots-empty"
   "demo-bots-page|-kithDemoScreens bots-page"
   "demo-bots-detail|-kithDemoScreens bots-detail"
+  "demo-work-project|-kithDemoScreens work-project"
+  "demo-work-project-search|-kithDemoScreens work-project-search"
+  "demo-extensions-end|-kithDemoScreens extensions-end"
+  "demo-chat-apps|-kithDemoScreens chat-apps"
+  "demo-you-notifications|-kithDemoScreens you-notifications"
+  "demo-you-notifications-off|-kithDemoScreens you-notifications-off"
+  "demo-you-extensions|-kithDemoScreens you-extensions"
 )
 
 # Selection: names to shoot (empty = all). An unknown name fails loudly, listing the valid ones.

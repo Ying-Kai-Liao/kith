@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The sha256 of the contract these types were made from.
-pub const CONTRACT_SHA256: &str = "d110204617c121ffa0df3a7a1fec9a0794f7fdb0e947cf43fdbefa01a386f238";
+pub const CONTRACT_SHA256: &str = "7c8acac4cb33d0aa30da0c5b319a4517d9b592342a9005abf531c83db25a3e64";
 
 /// What a transcript entry is. One this version doesn't know is its own kind: an app skips it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1894,7 +1894,7 @@ pub struct PostSource {
     pub entry: Option<String>,
 }
 
-/// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta} and {type:link,url}; file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).
+/// One card of the owner's Feed. kind is merges, failing, number, page, file, video or yourTurn (one an app doesn't know shows as a plain card). attachment is at most one of {type:file,file}, {type:page,file,shot,version}, {type:video,file}, {type:number,value,unit,delta}, {type:link,url} and {type:blocks,blocks,twin} (a stack of blocks, held to the Feed place of the blocks contract; twin is its plain text); file and shot are the file meta a chat entry carries. items are the fold's members: a day's merged PRs ({id, title}), or a routine's last ten runs ({id, at, ok}). streak is the failed runs in a row of a routine, ending at its newest run. title is one line of at most 80 characters and line one of at most 200. Owner only: no invited person or bot ever gets a post in this shape (a person's memberFeed has MemberPost).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
@@ -2101,7 +2101,7 @@ pub struct FeedRoute {
     pub others: Vec<String>,
 }
 
-/// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by.
+/// One message of a person chat as this computer keeps it. mine is true when the owner's account wrote it (from this computer or any of their devices). text is null for a message that did not open (state bad): the app shows 'A message couldn't be read'. sentAt is when the cloud accepted it (ms) and what readThrough and the history order by. system is only ever the agentJoined line; a sharing line (agentShared and the rest) is in share, never in system, because an app decodes system as PersonChatSystem and a line of another shape would fail the whole list. A sealed system of any other shape is dropped.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonChatMessage {
@@ -2121,6 +2121,8 @@ pub struct PersonChatMessage {
     pub author: Option<PersonChatAuthor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<PersonChatSystem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<ShareSystemEvent>,
 }
 
 /// Set on a message an agent of the owner wrote (the agent's reply in the chat): the agent's id and the name people see, and ofUser, the account that sealed it (the owner's). The host passes it on only when ofUser is the message's own sender, so the other person's message never carries one. An app shows it as 'architect · Kai's'. A message with no author was written by its sender.
@@ -3589,7 +3591,7 @@ pub static SCHEMA: crate::check::Schema = crate::check::Schema {
         crate::check::TypeSchema { name: "WorkCounts", fields: &[("agentRunsWithoutYou", "int"), ("smallChats", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "WorkAnswer", fields: &[("sections", "[WorkSection]"), ("counts", "WorkCounts"), ("rev", "int")], may_omit: &[] },
         crate::check::TypeSchema { name: "FeedRoute", fields: &[("agent", "string"), ("why", "string"), ("others", "[string]")], may_omit: &[] },
-        crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?")], may_omit: &["author", "system"] },
+        crate::check::TypeSchema { name: "PersonChatMessage", fields: &[("msgId", "string"), ("contactId", "string"), ("epoch", "int"), ("senderUserId", "string"), ("mine", "bool"), ("senderDevice", "string?"), ("text", "string?"), ("state", "string"), ("sentAt", "int"), ("receivedAt", "int"), ("author", "PersonChatAuthor?"), ("system", "PersonChatSystem?"), ("share", "ShareSystemEvent?")], may_omit: &["author", "system", "share"] },
         crate::check::TypeSchema { name: "PersonChatAuthor", fields: &[("agent", "string"), ("name", "string"), ("ofUser", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "PersonChatSystem", fields: &[("event", "string"), ("agent", "string"), ("name", "string"), ("by", "string"), ("level", "string"), ("ofUser", "string")], may_omit: &[] },
         crate::check::TypeSchema { name: "ShareEventAgent", fields: &[("agent", "string"), ("name", "string"), ("level", "ShareLevel"), ("line", "string?")], may_omit: &[] },

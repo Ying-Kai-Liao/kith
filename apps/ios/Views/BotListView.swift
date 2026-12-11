@@ -116,9 +116,10 @@ struct BotListView: View {
         accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
     }
 
-    /// How many of the owner's computers are connected: a rise is "the host connected", when waiting shares go out.
-    private var onlineOwned: Int {
-        accounts.ownedComputers.filter { accounts.store(for: $0.id)?.connection == .online }.count
+    /// Which of the owner's computers are connected: any one coming online, even while the count stays the same (one drops
+    /// as another returns), is "the host connected", when waiting shares go out.
+    private var onlineOwned: [String] {
+        accounts.ownedComputers.filter { accounts.store(for: $0.id)?.connection == .online }.map(\.id).sorted()
     }
 
     private var memberStores: [BotStore] {
@@ -283,13 +284,15 @@ struct BotListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: peopleKey) { await crewPeople.load(allStores) }
-        .task {
-            // A share waiting for a sleeping Mac goes out with the same request id on every launch and every connect.
+        .onChange(of: onlineOwned) { old, now in if !Set(now).subtracting(old).isEmpty { Task { await chats?.flushShareOutbox() } } }
+        // Launch and foreground: a share waiting for a sleeping Mac goes out with the same request id, tried again with a backoff
+        // while the app is active, since the connection comes back after the instant of launch or foreground.
+        .task(id: scenePhase) {
             chats?.shareHost = { [accounts] id in await ShareAgents.host(for: id, accounts: accounts) }
+            guard scenePhase == .active else { return }
             await chats?.refresh()
+            await chats?.retryShareOutbox()
         }
-        .onChange(of: onlineOwned) { _, count in if count > 0 { Task { await chats?.flushShareOutbox() } } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await chats?.refresh() } } }
         .onChange(of: app.showPeopleChat, initial: true) { _, on in showPeopleIfAsked(on) }
         .onChange(of: peopleChip) { _, shown in
             if !shown, filter == .people { filter = .all }

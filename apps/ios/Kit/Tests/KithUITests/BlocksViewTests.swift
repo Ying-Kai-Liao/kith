@@ -15,7 +15,7 @@ import Testing
     }
 
     private func allowed(_ block: Blocks.Block) -> [Blocks.Place] {
-        let places: [Blocks.Place] = [.glance, .page, .ask]
+        let places: [Blocks.Place] = [.glance, .page, .ask, .feed]
         // A type this version doesn't know has no place that lists it: it draws its fallback in all of them.
         if case .unknown = block.body { return places }
         return places.filter { Blocks.places[$0]?.types.contains(block.body.typeName) == true }

@@ -277,8 +277,27 @@ fn removed_by_owner(name: &str) -> anyhow::Error {
 #[allow(clippy::type_complexity, reason = "a test hook")]
 pub(super) static AFTER_FORGET: std::sync::Mutex<Option<Box<dyn Fn(&Hub) + Send>>> = std::sync::Mutex::new(None);
 
-/// `shareAgent {userId, agents: [{agent, level}], requestId, name?}` -> `{personId, card, sent}`.
+/// `shareAgent {userId, agents: [{agent, level}], requestId, name?}` -> `{personId, card, sent}`. Every outcome is one
+/// info line in host.log, the refusals too (the phone shows only that the Mac didn't answer); never the invite or its token.
 pub(super) async fn share_agent(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
+    let request: String = b["requestId"].as_str().unwrap_or_default().chars().take(8).collect();
+    let agents = b["agents"].as_array().map_or(0, Vec::len);
+    let out = share_agent_inner(hub, b).await;
+    match &out {
+        Ok(v) => tracing::info!(
+            request,
+            agents,
+            person = v["personId"].as_str(),
+            card = v["card"].as_str(),
+            sent = v["sent"].as_bool(),
+            "shareAgent done"
+        ),
+        Err(e) => tracing::info!(request, agents, error = format!("{e:#}"), "shareAgent refused"),
+    }
+    out
+}
+
+async fn share_agent_inner(hub: &Arc<Hub>, b: &Value) -> Result<Value> {
     let (user, request_id) = (str_arg(b, "userId")?, str_arg(b, "requestId")?);
     if request_id.is_empty() || request_id.len() > 200 {
         bail!("`requestId` is 1 to 200 characters");
