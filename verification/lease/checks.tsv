@@ -1,3 +1,9 @@
+# Known gaps (what the model leaves out; from the lease skill deleted in b5cba622a, re-read at the SYNC in drift.sh):
+#   clock drift; the 10 ms watcher; a holder stalled while awake; the PONG ring (8 pings, MaxSeq is 2: a RENEW whose
+#   ping fell out of the ring arms nothing, the safe side); the core's one outstanding re-ping after LEASE_LOST
+#   (client.rs ping_after_lost: pings here are free, so this is a subset); one core (a hello clears the ring and
+#   leaves the lease as it is). Nothing is spawned kill_on_lease_loss yet (holder_link.rs), so `windows-stub`'s
+#   failure is latent: decisions.md open line 2026-12-11.
 # variant	kind	property	expected
 # --- the fix: ping-anchored deadline, a clock that counts sleep -----------------
 fixed	INVARIANT	TypeOK	pass
@@ -5,7 +11,7 @@ fixed	INVARIANT	GuestsWithinBelief	pass
 fixed	INVARIANT	OwnerNeverKilled	pass
 fixed	PROPERTY	NoSilentResurrection	pass
 fixed	PROPERTY	RevokedThenDead	pass
-# --- the code today (holder.rs): anchored at read time, Instant stops in sleep: FAILS ---
+# --- the code before M3-0c: anchored at read time, Instant stops in sleep: FAILS ---
 today	INVARIANT	GuestsWithinBelief	fail
 today	PROPERTY	NoSilentResurrection	fail
 today	INVARIANT	OwnerNeverKilled	pass
@@ -30,3 +36,9 @@ fixed	INVARIANT	NeverHandSleptWithGuest	fail
 fixed	PROPERTY	NeverLapsedAsleep	fail
 sleep-stops	PROPERTY	NeverLapsedAsleep	pass
 fixed	INVARIANT	NeverStaleRenewIgnored	fail
+# --- the code on Windows (holder.rs spawn, the stub wait outside the state lock): a guest outlives the belief by up
+#     to the 15 s wait, since expire_lease cannot see a process not yet in the list (latent: nothing is tagged yet) ---
+windows-stub	INVARIANT	GuestsWithinBelief	fail
+windows-stub	INVARIANT	OwnerNeverKilled	pass
+windows-stub	PROPERTY	NoSilentResurrection	pass
+windows-stub	PROPERTY	RevokedThenDead	pass

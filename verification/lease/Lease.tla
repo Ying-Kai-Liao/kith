@@ -1,8 +1,11 @@
 ---- MODULE Lease ----
 \* The holder lease (docs/plans/runtime-design.md section 10; invariant I18): a hand that cannot reach its brain for a
-\* lease period kills its guest runs itself and never touches an owner run. Code today: core/holder/src/holder.rs
-\* (Lease, expire_lease, the RENEW arm of the frame loop, the LEASE_LOST answer in spawn), core/holder/src/proto.rs
-\* (RENEW, LEASE_LOST), core/runtime/src/holder_link.rs (start_renewing: RENEW right after welcome, then every lease/3).
+\* lease period kills its guest runs itself and never touches an owner run. Code: core/holder/src/holder.rs
+\* (Lease, expire_lease, watch_lease, the PING and RENEW arms of the frame loop, spawn_refusal's LEASE_LOST, the
+\* Windows stub wait in spawn), core/holder/src/proto.rs (PING, PONG, RENEW, LEASE_LOST), core/holder/src/client.rs
+\* (the reader thread answers a PONG with RENEW(seq)), core/runtime/src/holder_link.rs (start_renewing: a PING right
+\* after welcome, then every lease/3). The code is the `fixed` variant on Unix; on Windows a pipes spawn is
+\* `windows-stub` (StubWait = TRUE).
 \*
 \* Time. `t` is real time (the model's god clock, one tick = one unit of the lease period L / 3 in the real code).
 \* The brain ("core") and the hand ("hand") can each sleep: asleep a side runs nothing, reads nothing, and its guest
@@ -18,10 +21,10 @@
 \* the send time + L, and from then on no guest run may still be alive on an awake hand (GuestsWithinBelief). The
 \* hand's deadline must never outlive that: messages can be delayed, lost and reordered, and either side can sleep.
 \*
-\* Anchors (the switch `Anchor` is the whole difference between today and the fix):
-\*   "read"   today: the deadline is clk at the moment the hand reads the RENEW, + the period (holder.rs ~484).
+\* Anchors (the switch `Anchor` is the whole difference between the code before M3-0c and the fix):
+\*   "read"   before M3-0c: the deadline is clk at the moment the hand reads the RENEW, + the period (holder.rs ~484).
 \*            A delayed RENEW therefore extends the deadline past the core's belief.
-\*   "ping"   the fix: the core sends PING(seq); the hand answers PONG(seq) and remembers its clock at that moment;
+\*   "ping"   the fix (the code): the core sends PING(seq); the hand answers PONG(seq) and remembers its clock at that moment;
 \*            the core answers a PONG with RENEW(seq); the hand's deadline is its remembered clock for seq + the
 \*            period. The anchor is a hand event before the core's send, so the deadline cannot outlive the belief.
 \*   "latest" ping without the echo: RENEW carries no seq, the hand anchors at its latest PONG (a RENEW for an old
@@ -29,6 +32,10 @@
 \* Steps are the code's: the hand expires the lease and kills in one step (expire_lease, under the state lock);
 \* every hand frame is handled after the expiry check; a spawn tagged kill_on_lease_loss is answered LEASE_LOST
 \* unless the lease is armed; a renewal from the (only, newest) core restores a lost lease.
+\* StubWait (Windows, a warm engine under kith-stub --resident): spawn starts the process, then drops the state lock to
+\* wait (up to 15 s, accept_stub) for the stub's control pipe, takes the lock again and asks spawn_refusal again
+\* (without expire_lease first). While it waits the process runs but is not in the list, so expire_lease cannot kill
+\* it; the re-check kills it if the lease is no longer armed. On Unix the control pipe is ready at spawn: one step.
 EXTENDS Naturals, Integers, FiniteSets
 
 CONSTANTS L,                \* the lease period, in ticks
@@ -39,7 +46,8 @@ CONSTANTS L,                \* the lease period, in ticks
           SleepClockCounts, \* TRUE: the hand's clock counts the time it sleeps; FALSE: it stops (Instant: macOS, Linux suspend)
           ExpireKills,      \* TRUE: expiry and the kill are one step (the code); FALSE: the kill is a later step
           KillOwner,        \* TRUE: expiry also kills the owner run (a bug; I18)
-          RenewRestores     \* TRUE: a renewal restores a lost lease (the code); FALSE: no resurrection, re-hello needed
+          RenewRestores,    \* TRUE: a renewal restores a lost lease (the code); FALSE: no resurrection, re-hello needed
+          StubWait          \* TRUE: a tagged spawn's process runs untracked while the holder waits for its stub (Windows)
 
 Max(a, b) == IF a > b THEN a ELSE b
 MaxT == RevokeBy + L
@@ -52,6 +60,7 @@ VARIABLES t,          \* real time
           clk,        \* the hand's clock
           lease,      \* the hand's lease: [st |-> "unarmed" | "until" | "lost", d |-> deadline on clk]
           guest,      \* a guest run (kill_on_lease_loss) is alive on the hand
+          starting,   \* StubWait: a guest process started and not yet in the holder's list (the stub wait)
           owner,      \* an owner run is alive on the hand
           spawned,    \* guest spawns the core has sent
           msgs,       \* messages in flight, both directions, any order
@@ -64,7 +73,7 @@ VARIABLES t,          \* real time
           restored,   \* history: a renewal restored a lost lease
           killedGuest \* history: an expiry killed a live guest
 
-vars == <<t, awake, sleeps, clk, lease, guest, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
+vars == <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
           lostSeen, restored, killedGuest>>
 
 Msg(k, s) == [k |-> k, s |-> s]
@@ -72,7 +81,7 @@ LostLease == [st |-> "lost", d |-> 0]
 
 Init ==
   /\ t = 0 /\ awake = [core |-> TRUE, hand |-> TRUE] /\ sleeps = [core |-> 0, hand |-> 0] /\ clk = 0
-  /\ lease = [st |-> "unarmed", d |-> 0] /\ guest = FALSE /\ owner = TRUE /\ spawned = 0
+  /\ lease = [st |-> "unarmed", d |-> 0] /\ guest = FALSE /\ starting = FALSE /\ owner = TRUE /\ spawned = 0
   /\ msgs = {} /\ pongAt = [i \in Seqs |-> NONE] /\ lastPong = NONE /\ nseq = 0
   /\ belief = 0 /\ revoked = FALSE /\ lostSeen = FALSE /\ restored = FALSE /\ killedGuest = FALSE
 
@@ -91,7 +100,7 @@ Tick ==
   /\ ~(awake.hand /\ ExpiryDue)
   /\ t' = t + 1
   /\ clk' = IF awake.hand \/ SleepClockCounts THEN clk + 1 ELSE clk
-  /\ UNCHANGED <<awake, sleeps, lease, guest, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<awake, sleeps, lease, guest, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 \* holder.rs watch_lease / expire_lease.
@@ -100,24 +109,24 @@ Expire ==
   /\ lease' = LostLease
   /\ guest' = LapseGuest /\ owner' = LapseOwner
   /\ killedGuest' = (killedGuest \/ (guest /\ ExpireKills))
-  /\ UNCHANGED <<t, awake, sleeps, clk, spawned, msgs, pongAt, lastPong, nseq, belief, revoked, lostSeen, restored>>
+  /\ UNCHANGED <<t, awake, sleeps, clk, starting, spawned, msgs, pongAt, lastPong, nseq, belief, revoked, lostSeen, restored>>
 
 \* ExpireKills = FALSE only: a kill that comes later than the lapse ("while lost it keeps killing").
 KillLost ==
   /\ ~ExpireKills /\ awake.hand /\ lease.st = "lost" /\ guest
   /\ guest' = FALSE /\ killedGuest' = TRUE
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored>>
 
 SleepSide(s) ==
   /\ awake[s] /\ sleeps[s] < MaxSleeps
   /\ awake' = [awake EXCEPT ![s] = FALSE] /\ sleeps' = [sleeps EXCEPT ![s] = @ + 1]
-  /\ UNCHANGED <<t, clk, lease, guest, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, clk, lease, guest, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 WakeCore ==
   /\ ~awake.core /\ awake' = [awake EXCEPT !.core = TRUE]
-  /\ UNCHANGED <<t, sleeps, clk, lease, guest, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, sleeps, clk, lease, guest, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 \* The hand's first thing on waking is the expiry check (the watcher thread and every frame start with it).
@@ -127,11 +136,11 @@ WakeHand ==
        THEN /\ lease' = LostLease /\ guest' = LapseGuest /\ owner' = LapseOwner
             /\ killedGuest' = (killedGuest \/ (guest /\ ExpireKills))
        ELSE UNCHANGED <<lease, guest, owner, killedGuest>>
-  /\ UNCHANGED <<t, sleeps, clk, spawned, msgs, pongAt, lastPong, nseq, belief, revoked, lostSeen, restored>>
+  /\ UNCHANGED <<t, sleeps, clk, starting, spawned, msgs, pongAt, lastPong, nseq, belief, revoked, lostSeen, restored>>
 
 Lose(m) ==
   /\ m \in msgs /\ msgs' = msgs \ {m}
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 \* ---- the core (holder_link.rs, the brain) ----
@@ -140,7 +149,7 @@ Lose(m) ==
 SendPing ==
   /\ CoreActive /\ Anchor # "read" /\ nseq < MaxSeq
   /\ nseq' = nseq + 1 /\ msgs' = msgs \cup {Msg("PING", nseq + 1)}
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, pongAt, lastPong, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, pongAt, lastPong, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 \* start_renewing today: a RENEW on a timer, no answer expected. The core's promise starts here: L from now.
@@ -148,32 +157,32 @@ SendRenewDirect ==
   /\ CoreActive /\ Anchor = "read" /\ nseq < MaxSeq
   /\ nseq' = nseq + 1 /\ msgs' = msgs \cup {Msg("RENEW", nseq + 1)}
   /\ belief' = Max(belief, t + L)
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, pongAt, lastPong, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, pongAt, lastPong, revoked,
                  lostSeen, restored, killedGuest>>
 
 CorePong(m) ==
   /\ m \in msgs /\ m.k = "PONG" /\ CoreActive
   /\ msgs' = (msgs \ {m}) \cup {Msg("RENEW", m.s)}
   /\ belief' = Max(belief, t + L)
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, pongAt, lastPong, nseq, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, pongAt, lastPong, nseq, revoked,
                  lostSeen, restored, killedGuest>>
 
 CoreLeaseLost(m) ==
   /\ m \in msgs /\ m.k = "LOST" /\ awake.core
   /\ msgs' = msgs \ {m} /\ lostSeen' = TRUE
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
                  restored, killedGuest>>
 
 \* The core spawns a guest run only while it stands behind the lease.
 SendSpawn ==
   /\ CoreActive /\ t < belief /\ spawned < 2
   /\ spawned' = spawned + 1 /\ msgs' = msgs \cup {Msg("SPAWN", spawned + 1)}
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 Revoke ==
   /\ ~revoked /\ t <= RevokeBy /\ revoked' = TRUE
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, msgs, pongAt, lastPong, nseq, belief,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, msgs, pongAt, lastPong, nseq, belief,
                  lostSeen, restored, killedGuest>>
 
 \* ---- the hand (holder.rs); each frame is handled after expire_lease, so none is read while an expiry is due ----
@@ -182,7 +191,7 @@ HandPing(m) ==
   /\ m \in msgs /\ m.k = "PING" /\ awake.hand /\ ~ExpiryDue
   /\ msgs' = (msgs \ {m}) \cup {Msg("PONG", m.s)}
   /\ pongAt' = [pongAt EXCEPT ![m.s] = clk] /\ lastPong' = clk
-  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, owner, spawned, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, guest, starting, owner, spawned, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 AnchorOf(m) == CASE Anchor = "read" -> clk
@@ -200,37 +209,53 @@ HandRenew(m) ==
           THEN UNCHANGED <<lease, restored>>
           ELSE /\ lease' = [st |-> "until", d |-> d]
                /\ restored' = (restored \/ lost)
-  /\ UNCHANGED <<t, awake, sleeps, clk, guest, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
+  /\ UNCHANGED <<t, awake, sleeps, clk, guest, starting, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, killedGuest>>
 
-\* holder.rs spawn: a tagged spawn needs an armed lease, else LEASE_LOST and nothing starts.
+\* holder.rs spawn_refusal: a tagged spawn needs an armed lease, else LEASE_LOST and nothing starts. With StubWait
+\* the process starts and the holder lets go of its lock (one spawn at a time: the frame loop waits for it).
 HandSpawn(m) ==
-  /\ m \in msgs /\ m.k = "SPAWN" /\ awake.hand /\ ~ExpiryDue
+  /\ m \in msgs /\ m.k = "SPAWN" /\ awake.hand /\ ~ExpiryDue /\ ~starting
   /\ IF lease.st = "until"
-       THEN /\ guest' = TRUE /\ msgs' = msgs \ {m}
-       ELSE /\ guest' = guest /\ msgs' = (msgs \ {m}) \cup {Msg("LOST", m.s)}
+       THEN /\ msgs' = msgs \ {m}
+            /\ IF StubWait THEN starting' = TRUE /\ guest' = guest ELSE guest' = TRUE /\ starting' = starting
+       ELSE /\ guest' = guest /\ starting' = starting /\ msgs' = (msgs \ {m}) \cup {Msg("LOST", m.s)}
+  /\ UNCHANGED <<t, awake, sleeps, clk, lease, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
+                 lostSeen, restored, killedGuest>>
+
+\* StubWait: the stub opened its pipe (or the wait failed and killed it); the lock is back and spawn_refusal is asked
+\* again on the lease as it stands. expire_lease is not run first, so a deadline just reached but not yet marked lost
+\* still reads armed: the process joins the list and the next expire_lease (Expire) kills it.
+StubDone ==
+  /\ starting /\ awake.hand
+  /\ starting' = FALSE
+  /\ \/ /\ lease.st = "until" /\ guest' = TRUE /\ msgs' = msgs
+     \/ /\ lease.st # "until" /\ guest' = guest /\ msgs' = msgs \cup {Msg("LOST", 0)}
+     \/ /\ guest' = guest /\ msgs' = msgs     \* accept_stub failed (15 s, or the stub died): its tree is killed
   /\ UNCHANGED <<t, awake, sleeps, clk, lease, owner, spawned, pongAt, lastPong, nseq, belief, revoked,
                  lostSeen, restored, killedGuest>>
 
 Next ==
-  \/ Tick \/ Expire \/ KillLost \/ WakeCore \/ WakeHand
+  \/ Tick \/ Expire \/ KillLost \/ WakeCore \/ WakeHand \/ StubDone
   \/ \E s \in {"core", "hand"} : SleepSide(s)
   \/ \E m \in msgs : Lose(m) \/ CorePong(m) \/ CoreLeaseLost(m) \/ HandPing(m) \/ HandRenew(m) \/ HandSpawn(m)
   \/ SendPing \/ SendRenewDirect \/ SendSpawn \/ Revoke
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Tick) /\ WF_vars(Expire) /\ WF_vars(KillLost) /\ WF_vars(WakeHand)
+        /\ WF_vars(StubDone)
 
 \* ---- properties ----
 
 TypeOK ==
   /\ t \in 0..MaxT /\ clk \in 0..MaxT /\ lease.st \in {"unarmed", "until", "lost"}
-  /\ guest \in BOOLEAN /\ owner \in BOOLEAN /\ spawned \in 0..2 /\ nseq \in 0..MaxSeq /\ belief \in 0..(MaxT + L)
+  /\ guest \in BOOLEAN /\ starting \in BOOLEAN /\ owner \in BOOLEAN /\ spawned \in 0..2 /\ nseq \in 0..MaxSeq /\ belief \in 0..(MaxT + L)
 
 \* Safety: from the moment the core stops standing behind the lease, no guest run is alive on a hand that is running.
 \* (A sleeping hand's runs are frozen; its first step on waking is the expiry.)
 \* A lapse that is due but not yet run is excluded: the watcher runs it within 10 ms and Tick cannot pass over it,
 \* so that window is the real code's margin, not a state of the model.
-GuestsWithinBelief == (awake.hand /\ ~ExpiryDue /\ t >= belief) => ~guest
+\* A process in the stub wait is a guest run that is alive (StubWait only).
+GuestsWithinBelief == (awake.hand /\ ~ExpiryDue /\ t >= belief) => ~guest /\ ~starting
 
 \* I18: expiry never kills an owner run.
 OwnerNeverKilled == owner
@@ -239,7 +264,7 @@ OwnerNeverKilled == owner
 NoSilentResurrection == [][(lease.st = "lost" /\ lease'.st = "until") => t' < belief']_vars
 
 \* Liveness: once the core stops renewing, the hand ends up with no guest run, for good.
-RevokedThenDead == revoked ~> []~guest
+RevokedThenDead == revoked ~> [](~guest /\ ~starting)
 
 \* The runs are not vacuous: each of these is expected to FAIL (the thing happens).
 NeverSpawned == ~guest
