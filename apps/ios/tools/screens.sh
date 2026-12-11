@@ -202,6 +202,8 @@ modes=(
   "demo-people-share-outbox-why|-kithDemoScreens people-share-outbox-why"
   "demo-people-share-person|-kithDemoScreens people-share-person"
   "demo-person-removed|-kithDemoScreens person-removed"
+  "demo-person|-kithDemoScreens person"
+  "demo-person-pushed|-kithDemoScreens person-pushed"
   "demo-share-ext-pick-link|-kithDemoScreens share-ext-pick-link"
   "demo-share-ext-pick-photo|-kithDemoScreens share-ext-pick-photo"
   "demo-share-ext-pick-photos|-kithDemoScreens share-ext-pick-photos"
