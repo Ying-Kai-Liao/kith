@@ -25,7 +25,7 @@ struct RowsBlockView: View {
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1) }
                 // In the Feed the card is narrow (the avatar column takes a quarter of it): the trail drops under the sub and
                 // a title may wrap, so a news row reads whole instead of cut to a few words.
-                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, feed: place == .feed, feedLimits: place == .feed && !typeSize.isAccessibilitySize, context: context)
+                RowItem(row: row, longestTime: longestTime, stacked: typeSize.isAccessibilitySize || place == .feed, feedLimits: place == .feed && !typeSize.isAccessibilitySize, feed: place == .feed, context: context)
             }
             if rows.items.count > limit {
                 Rectangle().fill(Palette.line).frame(height: 1)
