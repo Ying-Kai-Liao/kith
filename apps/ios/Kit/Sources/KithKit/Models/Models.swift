@@ -413,9 +413,11 @@ public struct Hello: Codable, Sendable {
     public var cloud: String?
     /// For an invited person: the agents the owner gave them. Missing from a host before it, and from an owner's hello.
     public var grantedAgents: [GrantedAgent]?
+    /// True when this computer forgets a member who left (`HostContract.Hello.memberLeave`); missing from an older host.
+    public var memberLeave: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case grantedAgents, hostId, name, version, os, device, home, backends, rev, screen, urls, computerId, signKey, boxKey, protocolLevel = "protocol", minProtocol, cloud
+        case grantedAgents, memberLeave, hostId, name, version, os, device, home, backends, rev, screen, urls, computerId, signKey, boxKey, protocolLevel = "protocol", minProtocol, cloud
     }
 
     public init(from decoder: Decoder) throws {
@@ -439,6 +441,7 @@ public struct Hello: Codable, Sendable {
         cloud = try c.decodeIfPresent(String.self, forKey: .cloud)
         // Only a convenience for New chat: a list in a shape this version can't read is the same as none.
         grantedAgents = try? c.decodeIfPresent([GrantedAgent].self, forKey: .grantedAgents)
+        memberLeave = try? c.decodeIfPresent(Bool.self, forKey: .memberLeave)
     }
 }
 
