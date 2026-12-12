@@ -419,7 +419,7 @@ struct YouView: View {
     /// The `you-scrolled` screenshot starts at the foot of the page.
     private var scrolledShot: Bool {
         #if DEBUG
-        ["you-scrolled", "you-switch", "you-signout"].contains(DemoScreens.name ?? "")
+        ["you-scrolled", "you-switch", "you-switch-add", "you-signout"].contains(DemoScreens.name ?? "")
         #else
         false
         #endif
