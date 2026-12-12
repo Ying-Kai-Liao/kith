@@ -373,6 +373,51 @@ fn runs_are_the_newest_fire_with_a_turn_and_fall_back_to_the_imported_run() {
 }
 
 #[test]
+fn a_jobs_last_is_its_newest_fire_over_the_imported_run() {
+    use crate::schedules::{TriggerRule, call_with as read};
+    let mut r = Rig::new();
+    for id in ["a", "b"] {
+        r.put(&json!({"agent": "mel", "id": id, "cron": "0 8 * * *", "task": id}));
+    }
+    for id in ["a", "b"] {
+        r.core
+            .conn()
+            .execute(
+                "INSERT INTO sched_runs (agent, job, mac, slot, at, state, why, pid, log)
+                 VALUES ('mel', ?1, 'old', '2026-11-01T08:00:00Z', '2026-11-01T08:00', 'done', 'due 08:00', 7, '/l/x.log')",
+                [id],
+            )
+            .unwrap();
+    }
+    let fired = run_now(&mut r.core, &r.p, &r.ctx, "mel", "a", "k1", NOW).unwrap();
+    assert_eq!(fired["outcome"], "fired", "{fired}");
+    let jobs = read(&r.core, "schedule.jobs", &json!({}), &TriggerRule, NOW).unwrap();
+    let last = |id: &str| {
+        jobs["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["id"] == id)
+            .unwrap()["last"]
+            .clone()
+    };
+    let runs = read(
+        &r.core,
+        "schedule.runs",
+        &json!({"id": "a"}),
+        &TriggerRule,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(last("a"), runs["runs"][0], "{jobs}");
+    assert_eq!(last("a")["slot"], fired["slot"]);
+    assert_eq!(last("a")["running"], false);
+    // A job the core has not fired keeps the imported run.
+    assert_eq!(last("b")["slot"], "2026-11-01T08:00:00Z");
+    assert_eq!(last("b")["log"], "/l/x.log");
+}
+
+#[test]
 fn the_jobs_lock_is_free_again_when_a_write_is_answered() {
     use fs2::FileExt as _;
     let mut r = Rig::new();

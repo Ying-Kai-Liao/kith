@@ -345,12 +345,7 @@ fn post(
             snapshots.iter_mut().for_each(files::Snapshot::commit);
             // Told every time, not only when added: a restart between the entry and the mark must still leave the row its reply.
             if let Some(f) = &meta.follow_up {
-                crate::followups::sweep::mark_fired(
-                    &hub.store,
-                    &f.job,
-                    Some((chat, &entry.id)),
-                    crate::store::now_ms(),
-                );
+                crate::followups::sweep::mark_fired(&hub.store, &f.id, Some((chat, &entry.id)), crate::store::now_ms());
             }
             if added {
                 if meta.via == "schedule" {
