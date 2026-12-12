@@ -10,14 +10,24 @@ public final class PeopleSpend {
     public private(set) var busy: String?
     let store: BotStore
     let agent: String
+    private var fixed = false
 
     public init(store: BotStore, agent: String) {
         self.store = store
         self.agent = agent
     }
 
+    #if DEBUG
+    /// The demo shots: a fixed answer and no host to ask.
+    public convenience init(store: BotStore, agent: String, demo: AgentPeople) {
+        self.init(store: store, agent: agent)
+        people = demo
+        fixed = true
+    }
+    #endif
+
     public func load() async {
-        guard store.isOwner, !agent.isEmpty else { return }
+        guard !fixed, store.isOwner, !agent.isEmpty else { return }
         do {
             people = try await store.ready().agentPeople(agent)
         } catch where isUnknownMethod(error) {

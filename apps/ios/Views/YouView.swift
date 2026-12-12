@@ -1,5 +1,6 @@
 import KithKit
 import KithUI
+import Observation
 import SwiftUI
 import WidgetKit
 
@@ -13,29 +14,34 @@ struct YouView: View {
     @Environment(\.dismissModal) private var dismissModal
     @AppStorage("hiddenComputers") private var hiddenComputers = ""
     @State private var route: YouRoute?
-    @State private var showKeys = false
-    @State private var showBots = false
+    /// A line over You, set by a page that closed itself (Leave): it must outlive that page.
+    @State private var toast: String?
     /// The computer's people, for the names on a device waiting to connect.
     @State private var names: PeopleStore?
     /// What a debug hook or screenshot opens the page on.
     private let opening: YouOpening?
     @State private var widgetsOnScreen: Int?
     @State private var changingPhoto = false
-    @State private var confirmSignOut = false
     @State private var deviceCount = 0
     @State private var computerCounts = ComputerCounts()
-    @State private var keys: KeysStore?
-    /// The computer `keys` was built for: another owned computer gets its own store.
-    @State private var keysComputer: ComputerID?
+    /// The Keys store and the computer it was built for (another owned computer gets its own store). A reference the
+    /// pushed Keys page watches itself, so it fills in when `load()` makes the store after the page was pushed.
+    @State private var keysHolder = YouKeysHolder()
+    private var keys: KeysStore? {
+        get { keysHolder.keys }
+        nonmutating set { keysHolder.keys = newValue }
+    }
+    private var keysComputer: ComputerID? {
+        get { keysHolder.computer }
+        nonmutating set { keysHolder.computer = newValue }
+    }
     @Environment(PersonChatStore.self) private var chats: PersonChatStore?
     /// The call engine the Voice settings keep on this phone (`VoiceSettings.engineKey`, which is not visible here).
     @AppStorage("callEngine") private var voiceEngine = "device"
 
     init(opening: YouOpening? = nil) {
         self.opening = opening
-        _route = State(initialValue: opening == .widgets ? .widgets : nil)
-        _showKeys = State(initialValue: opening == .keys)
-        _showBots = State(initialValue: opening == .bots)
+        _route = State(initialValue: opening == .widgets ? .widgets : opening == .extensions ? .extensions : opening == .keys ? .keys : opening == .bots ? .bots : nil)
     }
 
     /// A guest (joined computers by invite only) has no usage, extensions or widgets: those are the owner's.
@@ -93,10 +99,10 @@ struct YouView: View {
                     PageGrid {
                         PageRow(title: "Routines", subtitle: glance.routinesLine, trailing: .chevron, open: { route = .routines }) { TileIcon(systemName: "clock") }
                         if let store = ownedStore {
-                            PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { openExtensions(store) }) {
+                            PageRow(title: "Extensions", subtitle: extensionsLine(store), trailing: .chevron, open: { route = .extensions }) {
                                 TileIcon(systemName: "puzzlepiece.extension")
                             }
-                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { showKeys = true }) {
+                            PageRow(title: "Keys and accounts", subtitle: keysLine.text, shorter: keysLine.shorter, trailing: .chevron, warning: keysLine.warning, open: { route = .keys }) {
                                 TileIcon(systemName: "key")
                             }
                             .accessibilityHint("Service keys on \(store.hostName)")
@@ -142,20 +148,20 @@ struct YouView: View {
                     if hidden > 0 {
                         PageRow(title: "Hidden agents", subtitle: "\(hidden) hidden from Crew", trailing: .chevron, open: { route = .hidden }) { TileIcon(systemName: "eye.slash") }
                     }
-                    PageRow(title: "Privacy", subtitle: "What Kith keeps and where", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
+                    PageRow(title: "Privacy", subtitle: "", trailing: .chevron, open: { route = .privacy }) { TileIcon(systemName: "shield") }
                     PageRow(title: "About", subtitle: "Kith \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")", trailing: .chevron, open: { route = .about }) {
                         TileIcon(systemName: "info.circle")
                     }
                 }
             }
 
-            if account.isSignedIn {
-                Button { confirmSignOut = true } label: {
-                    Text("Sign out").font(.body.weight(.medium)).foregroundStyle(Palette.danger)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .contentShape(Rectangle())
+            SwitchAccountSection()
+
+            if account.isSignedIn || demoSignedIn {
+                PageEndButton("Sign out", role: .destructive,
+                              confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
+                    Task { await app.signOut() }
                 }
-                .buttonStyle(PageRowPressStyle())
                 .disabled(account.isBusy)
             }
         }
@@ -183,27 +189,8 @@ struct YouView: View {
         .task { await loadWidgets() }
         .defaultScrollAnchor(scrolledShot ? .bottom : .top)
         .navigationDestination(item: $route) { route in destination(route) }
-        .kithSheet(isPresented: $showBots) {
-            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
-            if ownerThings, let store = ownedStore {
-                YourBotsPage(store: store).safeAreaInset(edge: .top, spacing: 0) { ModalHeader("Your bots") }
-            } else {
-                BotsView(stores: botStores)
-            }
-        }
-        .kithSheet(isPresented: $showKeys) {
-            if let store = ownedStore {
-                // The one store `load()` made; a store built here would restart its load on every render.
-                if let keys, keysComputer == store.computer.id {
-                    KeysAndAccountsView(keys: keys, hostName: store.hostName)
-                }
-            }
-        }
+        .ownToast($toast)
         .sheet(isPresented: $changingPhoto) { ProfileImagePicker() }
-        .kithDialog("Sign out of \(account.email ?? "this account")?", isPresented: $confirmSignOut,
-                    message: "This iPhone forgets the account's computers. Your bots stay on them.") { // pronoun-ok: about bots, agents or things
-            [DialogAction("Sign out", destructive: true) { Task { await app.signOut() } }]
-        }
         #if DEBUG
         .task {
             // `-kithDemoScreens usage` / `routines` open their page over the You page.
@@ -211,7 +198,13 @@ struct YouView: View {
             switch DemoScreens.name {
             case "usage": route = .usage
             case "routines": route = .routines
-            case "invitee-you-sharer", "invitee-accounts-you": route = sharers.first.map(YouRoute.sharer)
+            case "invitee-you-sharer", "invitee-accounts-you", "invitee-leave-confirm", "invitee-leave-leaving", "invitee-leave-failed", "invitee-leave-partial":
+                route = sharers.first.map(YouRoute.sharer)
+            case "invitee-leave-toast":
+                // The state after a leave: the computer is forgotten, so Kai's share is gone from You.
+                let owner = sharers.first?.owner ?? "Kai"
+                for sharer in sharers { accounts.forget(sharer.computerId) }
+                toast = MemberLeaveWords.toast(owner: owner)
             default: break
             }
         }
@@ -237,7 +230,7 @@ struct YouView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 3)
-            .accessibilityHint("Computers, phones and account")
+            .accessibilityHint("Computers")
             if !account.isSignedIn {
                 // The same buttons as the Account page.
                 if account.isConfigured { SignInButtons().padding(.top, 16) }
@@ -289,7 +282,7 @@ struct YouView: View {
     /// Telegram and Discord, and the bots an invited person invited: pages that held a Settings section before.
     @ViewBuilder private var extraRows: some View {
         if !botStores.isEmpty {
-            PageRow(title: "Your bots", subtitle: "Bots you invited", trailing: .chevron, open: { showBots = true }) { TileIcon(systemName: "bubbles.and.sparkles") }
+            PageRow(title: "Your bots", subtitle: "", trailing: .chevron, open: { route = .bots }) { TileIcon(systemName: "bubbles.and.sparkles") }
         }
         if linkStore != nil {
             PageRow(title: "Telegram and Discord", subtitle: "Link your account", trailing: .chevron, open: { route = .link }) {
@@ -350,22 +343,22 @@ struct YouView: View {
         return (text, [], false)
     }
 
-    private func openExtensions(_ store: BotStore) {
-        let id = store.computer.id
-        dismissModal()
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            app.marketplace = id
-        }
-    }
-
     // MARK: pages
 
     @ViewBuilder private func destination(_ route: YouRoute) -> some View {
         switch route {
         case .account: AccountSwitcherView(pushed: true)
         case .usage: YouUsagePage()
-        case .routines: YouComputerPage("Routines") { RoutinesByAgentView(store: $0).environment($0).id($0.computer.id) }
+        case .extensions: YouExtensionsPage()
+        case .keys: YouKeysPage(holder: keysHolder)
+        case .routines: YouRoutinesPage()
+        case .bots:
+            // The owner invites and manages bots here; a person invited elsewhere sees the bots they invited.
+            if ownerThings, let store = ownedStore {
+                BotsView(stores: [store], root: false, viewer: .owner)
+            } else {
+                BotsView(stores: botStores, root: false, viewer: .invitee)
+            }
         case .voice: if let store = ownedStore { VoiceChatSettingsView(pushed: true).environment(store) }
         case .widgets: WidgetsAndActivitiesView()
         case .notifications: NotificationsSettingsView()
@@ -375,7 +368,7 @@ struct YouView: View {
         case .about: AboutPage()
         case .link:
             if let store = linkStore { YouSectionPage("Telegram and Discord") { LinkChatSection(store: store) } }
-        case .sharer(let sharer): YouSharerPage(sharer: sharer)
+        case .sharer(let sharer): YouSharerPage(sharer: sharer, left: { toast = $0 })
         }
     }
 
@@ -409,6 +402,7 @@ struct YouView: View {
         let made = KeysStore(store: store)
         keys = made
         keysComputer = store.computer.id
+        keysHolder.hostName = store.hostName
         return made
     }
 
@@ -425,7 +419,25 @@ struct YouView: View {
     /// The `you-scrolled` screenshot starts at the foot of the page.
     private var scrolledShot: Bool {
         #if DEBUG
-        DemoScreens.name == "you-scrolled"
+        ["you-scrolled", "you-switch", "you-switch-add", "you-signout"].contains(DemoScreens.name ?? "")
+        #else
+        false
+        #endif
+    }
+
+    /// The demo has no account, so its screenshots show the Sign out button anyway.
+    private var demoSignedIn: Bool {
+        #if DEBUG
+        DemoScreens.active
+        #else
+        false
+        #endif
+    }
+
+    /// The `you-signout` screenshot opens the confirmation.
+    private var demoSignOut: Bool {
+        #if DEBUG
+        DemoScreens.name == "you-signout"
         #else
         false
         #endif
@@ -438,11 +450,52 @@ struct YouView: View {
 }
 
 /// What You opens on when a hook or screenshot asks for it.
-enum YouOpening { case widgets, keys, bots }
+/// What You keeps for the Keys page: the store `load()` made and the computer it is for.
+@MainActor @Observable final class YouKeysHolder {
+    var keys: KeysStore?
+    var computer: ComputerID?
+    var hostName = ""
+}
+
+/// Keys and accounts pushed from You. Before the store exists it shows the page's own shapes, never an empty page.
+private struct YouKeysPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    let holder: YouKeysHolder
+
+    var body: some View {
+        // Like Extensions, the page finds the owned computer itself: You's own `load()` may not have made the store (or
+        // may have made it for another computer) by the time this page is on screen.
+        let store = youOwnedStore(app: app, accounts: accounts)
+        Group {
+            if let keys = holder.keys, store == nil || holder.computer == store?.computer.id {
+                KeysAndAccountsView(keys: keys, hostName: holder.hostName, root: false, back: "You")
+            } else {
+                InnerPage("Keys and accounts", back: "You") {
+                    TileIcon(systemName: "key", size: 36)
+                } context: {
+                    EmptyView()
+                } content: {
+                    PageSection("Services") { PageSkeleton(rows: 4) }
+                }
+            }
+        }
+        .task(id: store?.computer.id) {
+            guard let store, holder.keys == nil || holder.computer != store.computer.id else { return }
+            let made = KeysStore(store: store)
+            holder.keys = made
+            holder.computer = store.computer.id
+            holder.hostName = store.hostName
+            await made.load()
+        }
+    }
+}
+
+enum YouOpening { case widgets, keys, bots, extensions }
 
 /// Where a pushed page of You goes.
 enum YouRoute: Hashable, Identifiable {
-    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link
+    case account, usage, routines, voice, widgets, notifications, display, privacy, hidden, about, link, extensions, keys, bots
     case sharer(YouSharer)
 
     var id: Self { self }
@@ -622,6 +675,25 @@ private struct YouSectionPage<Content: View>: View {
     }
 }
 
+/// Extensions draws its own InnerPage header and switches computers in its context line, so this only picks the store.
+private struct YouExtensionsPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            let id = store.computer.id
+            MarketplaceView(computers: accounts.ownedComputers.compactMap { accounts.store(for: $0.id) }
+                                .filter { $0.connection == .online }
+                                .map { ($0.computer.id, $0.hostName) },
+                            computer: Binding(get: { id }, set: { picked = $0 }),
+                            back: "You")
+                .environment(store).id(id)
+        }
+    }
+}
+
 /// Usage draws its own InnerPage header, so this picks the computer like YouComputerPage without a second header.
 private struct YouUsagePage: View {
     @Environment(AppStore.self) private var app
@@ -641,6 +713,29 @@ private struct YouUsagePage: View {
             .environment(store).id(store.computer.id)
         } else {
             YouComputerPage("Usage") { _ in EmptyView() }
+        }
+    }
+}
+
+/// Routines draws its own InnerPage header, so this picks the computer like YouUsagePage without a second header.
+private struct YouRoutinesPage: View {
+    @Environment(AppStore.self) private var app
+    @Environment(AccountStore.self) private var accounts
+    @State private var picked: ComputerID?
+
+    var body: some View {
+        if let store = picked.flatMap(accounts.store(for:)) ?? youOwnedStore(app: app, accounts: accounts) {
+            RoutinesByAgentView(
+                store: store,
+                computers: accounts.ownedComputers.count > 1 ? accounts.ownedComputers : [],
+                pick: { id in
+                    picked = id
+                    accounts.storage.lastComputerId = id
+                }
+            )
+            .environment(store).id(store.computer.id)
+        } else {
+            YouComputerPage("Routines") { _ in EmptyView() }
         }
     }
 }
