@@ -120,7 +120,7 @@ struct SwitchAccountSection: View {
         if Self.offered(account) {
             VStack(alignment: .leading, spacing: 4) {
                 PageGrid {
-                    PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
+                    PageRow(title: "Switch account", subtitle: "", trailing: .disclosure(open: switching), open: { withAnimation(Motion.layout) { switching.toggle() } }) {
                         TileIcon(systemName: "arrow.triangle.2.circlepath")
                     }
                 }

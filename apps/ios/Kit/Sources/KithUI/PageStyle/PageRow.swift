@@ -37,6 +37,8 @@ public enum PageRowTrailing {
     /// A short status word or time, `.caption` tertiary.
     case text(String)
     case chevron
+    /// A row that opens in place (Switch account): the chevron turns down while it is open.
+    case disclosure(open: Bool)
     /// Opens outside the app or its pages (Source code): `arrow.up.right`, tertiary.
     case external
 }
@@ -140,6 +142,10 @@ public struct PageRow<Picture: View>: View {
             Text(text).font(.caption).foregroundStyle(Palette.tertiary).lineLimit(1).frame(minWidth: 60, alignment: .trailing)
         case .chevron:
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                .frame(width: 28, alignment: .trailing)
+        case .disclosure(let open):
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+                .rotationEffect(.degrees(open ? 90 : 0))
                 .frame(width: 28, alignment: .trailing)
         case .external:
             Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
