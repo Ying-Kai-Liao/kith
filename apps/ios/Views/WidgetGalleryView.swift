@@ -150,16 +150,16 @@ struct WidgetGalleryView: View {
     /// The widget on a soft wallpaper, as it would sit on the Home Screen.
     private var preview: some View {
         PreviewSky {
-            ZStack(alignment: .topTrailing) {
+            // The pill sits under the widget, not on its rounded corner.
+            VStack(spacing: 8) {
                 widget
-                    .padding(18)
-                    .frame(maxWidth: .infinity)
                 Text("Sample data")
                     .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(WidgetStyle.ground.opacity(0.85), in: Capsule())
-                    .padding(10)
             }
+            .padding(18)
+            .frame(maxWidth: .infinity)
         }
     }
 
