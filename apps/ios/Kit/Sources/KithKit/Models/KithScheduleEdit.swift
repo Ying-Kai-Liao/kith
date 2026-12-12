@@ -30,12 +30,18 @@ public struct KithScheduleRun: Decodable, Hashable, Sendable, Identifiable {
     public var outcome: String?
     public var why: String?
     public var slot: String?
+    /// When the run started and finished, in ms. The run log doesn't always say (old rows, runs still going): then nil.
+    public var startedAt: Int64?
+    public var finishedAt: Int64?
 
     public var id: String { slot ?? at }
 
-    private enum CodingKeys: String, CodingKey { case at, state, status, outcome, why, slot }
+    private enum CodingKeys: String, CodingKey { case at, state, status, outcome, why, slot, startedAt, createdAt, finishedAt }
 
-    public init(at: String, state: String? = nil, outcome: String? = nil, why: String? = nil, slot: String? = nil) {
+    public init(at: String, state: String? = nil, outcome: String? = nil, why: String? = nil, slot: String? = nil,
+                startedAt: Int64? = nil, finishedAt: Int64? = nil) {
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
         self.at = at
         self.state = state
         self.outcome = outcome
@@ -50,6 +56,8 @@ public struct KithScheduleRun: Decodable, Hashable, Sendable, Identifiable {
         outcome = (try? c.decodeIfPresent(String.self, forKey: .outcome)) ?? nil
         why = (try? c.decodeIfPresent(String.self, forKey: .why)) ?? nil
         slot = (try? c.decodeIfPresent(String.self, forKey: .slot)) ?? nil
+        startedAt = ((try? c.decodeIfPresent(Int64.self, forKey: .startedAt)) ?? nil) ?? ((try? c.decodeIfPresent(Int64.self, forKey: .createdAt)) ?? nil)
+        finishedAt = (try? c.decodeIfPresent(Int64.self, forKey: .finishedAt)) ?? nil
     }
 
     /// When it ran, if the log's text reads as a time.
@@ -75,6 +83,41 @@ public struct KithScheduleRun: Decodable, Hashable, Sendable, Identifiable {
     }
 
     public var failed: Bool { word == "Failed" }
+
+    /// Whether the run was stopped at its time limit.
+    public var timedOut: Bool {
+        let raw = [outcome, state].compactMap { $0 }.first { !$0.isEmpty }?.lowercased() ?? ""
+        return raw == "timeout" || raw == "timed_out" || raw == "timed-out" || raw == "timedout"
+    }
+
+    /// How long it ran, when both ends are known.
+    public var duration: TimeInterval? {
+        guard let startedAt, let finishedAt, finishedAt >= startedAt else { return nil }
+        return Double(finishedAt - startedAt) / 1000
+    }
+
+    /// The words at the end of a run's line (routines board R4): "Done in 2 min", "Failed", "Running", "Skipped · Mac asleep",
+    /// "Stopped at 20 min". `limit` is the routine's time limit in seconds, for a run stopped at it. A run with no
+    /// recorded end is plain "Done".
+    public func resultText(limit: Int? = nil) -> String {
+        if timedOut { return limit.map { "Stopped at " + Self.span(Double($0)) } ?? "Stopped at its time limit" }
+        switch word {
+        case "Done":
+            guard let duration else { return "Done" }
+            return "Done in " + Self.span(duration)
+        case "Skipped": return "Skipped · Mac asleep"
+        default: return word
+        }
+    }
+
+    /// "40 s" under a minute, "2 min" (rounded, at least 1) under an hour, then "1 h 20 min" or "2 h".
+    public static func span(_ seconds: TimeInterval) -> String {
+        if seconds < 60 { return "\(max(1, Int(seconds.rounded()))) s" }
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes < 60 { return "\(minutes) min" }
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
+    }
 }
 
 struct KithScheduleRuns: Decodable, Sendable {

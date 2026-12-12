@@ -18,6 +18,8 @@ struct SubtitleLine: View {
     var whenNothingFits: SubtitleFit = .truncate
     var font: Font = .subheadline
     var warning = false
+    /// What `warning` paints: the amber of other pages, or `attention` where a page keeps to one amber (routines).
+    var warningColor: Color = Palette.warning
     /// A paused or off item: tertiary instead of secondary.
     var dimmed = false
 
@@ -36,7 +38,7 @@ struct SubtitleLine: View {
     }
 
     private func label(_ line: String) -> some View {
-        Text(line).font(font.monospacedDigit()).foregroundStyle(warning ? Palette.warning : dimmed ? Palette.tertiary : Palette.secondary).lineLimit(1).padding(.top, 2)
+        Text(line).font(font.monospacedDigit()).foregroundStyle(warning ? warningColor : dimmed ? Palette.tertiary : Palette.secondary).lineLimit(1).padding(.top, 2)
     }
 }
 
