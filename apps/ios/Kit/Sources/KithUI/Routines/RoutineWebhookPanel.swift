@@ -89,8 +89,8 @@ struct RoutineWebhookPanel: View {
     private func load(rotate: Bool) async {
         #if DEBUG
         if DemoScreens.routines != nil, !rotate {
-            webhook = RoutineWebhook(url: "https://hooks.kith.example/r/deploy-check", localUrl: "http://studio-mac.local:8787/r/deploy-check",
-                                     key: "demo-key-0000", connected: true)
+            let json = #"{"url":"https://hooks.kith.example/r/deploy-check","localUrl":"http://studio-mac.local:8787/r/deploy-check","key":"demo-key-0000","connected":true}"#
+            webhook = try? JSONDecoder().decode(RoutineWebhook.self, from: Data(json.utf8))
             return
         }
         #endif
