@@ -1,3 +1,7 @@
+# Known gaps (what the model leaves out; from results.md Not modelled): several Macs of one sharer; rooms; renames; bot guests;
+#   expiry; a cloud revoke that never lands; the host ack and the people_left row (a repeat of a left row is a no-op because
+#   invs no longer matches); the code's fallbacks (a membership found by id when the invite row is gone; the backstop that
+#   keeps a person who holds another live membership); the Feed line and the contact's left reading; liveness.
 # cfg	expected	(what it shows; the properties are in the cfg; results.md has the bound sets and the traces)
 # the design: every property holds (P3-P8 and P1, P2 of people-share, and L1-L5), in four bound sets
 design_a	pass

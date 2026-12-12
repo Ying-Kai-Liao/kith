@@ -8,7 +8,8 @@
 # set SYNC below to the commit you checked.
 set -euo pipefail
 
-# The commit at which the model was confirmed to describe the files below.
+# The commit at which the model was confirmed to describe the files below. Re-read 2026-12-10 at d00476f44 and not moved:
+# the code differs from GrantWrite, Remove and the cards' withdraw, and has two doors with no action (checks.tsv, Known gaps).
 SYNC=b7a965f99ab55841bba314ea714f80fe5edfbfe7
 
 FILES=(
@@ -61,6 +62,8 @@ FILES=(
   kernel/lib/kith_people_access.py        # kith people suspend|undo on a switched Mac: the host's revokePerson (cloud first, R9), never a raw core call
   core/kernel/src/launch/terminal.rs      # R3b: the terminal run: `proc` before the engine (exec.rs), the terminal claim for this pid, then `threads run` in process (the pid the revoke sweep finds)
   core/kernel/src/launch/held.rs          # R3b: --held (the owner's own terminal only): release the resumed claim, then terminal.open
+  serve/host/src/remote/forget.rs         # Remove: forget_whole (cut_off, drop rows, person --rm last); differs from the model, see checks.tsv
+  core/runtime/src/conversations/claims.rs  # ClaimEnding, WakeWithdraw: revoke_person ends or marks a person's claims and cancels queued turns
 )
 paths=()
 for f in "${FILES[@]}"; do paths+=("${f%% *}"); done
