@@ -45,6 +45,9 @@ struct YourDevicesSection: View {
     @State private var voicePage: ComputerID?
     @State private var devices: [CloudDevice] = []
 
+    /// What the pages pushed from here name in their Back: You's section is titled "Computers", the Computers page's is "Macs".
+    private var parent: String { title == "Macs" ? "Computers" : "You" }
+
     var body: some View {
         let selection = ComputerSelection(all: accounts.computers.map(\.id), hidden: hiddenComputers)
         VStack(alignment: .leading, spacing: 28) {
@@ -91,7 +94,7 @@ struct YourDevicesSection: View {
         .machineHealthPolling(every: .seconds(60)) { await accounts.refreshMachineHealth() }
         .onChange(of: macCount, initial: true) { _, _ in counts = ComputerCounts(macs: macCount, phones: signedIn ? devices.count : 0) }
         .onChange(of: devices.count) { _, n in counts = ComputerCounts(macs: macCount, phones: signedIn ? n : 0) }
-        .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id) }
+        .navigationDestination(item: $computerPage) { id in ComputerPageDestination(id: id, back: parent) }
         #if DEBUG
         // The one-Mac demos open that Mac's page: the online Mac, the offline one (the Air) or the one that turned the phone away.
         .task {
@@ -105,7 +108,7 @@ struct YourDevicesSection: View {
         }
         #endif
         .navigationDestination(item: $voicePage) { id in
-            if let store = accounts.store(for: id) { VoiceChatSettingsView(pushed: true).environment(store) }
+            if let store = accounts.store(for: id) { VoiceChatSettingsView(pushed: true, back: parent).environment(store) }
         }
         .kithSheet(isPresented: addTrigger ?? $pairing) { AddMacSheet() }
         .kithSheet(item: $newChat) { target in NewChatSheet(store: target.store).environment(accounts) }
@@ -269,6 +272,7 @@ struct YourDevicesSection: View {
 /// One computer's page, pushed from a device row or from a problem card's Details.
 struct ComputerPageDestination: View {
     let id: ComputerID
+    var back = "Computers"
     @Environment(AccountStore.self) private var accounts
     @Environment(\.dismiss) private var pop
     @Environment(\.dismissModal) private var dismissModal
@@ -276,7 +280,7 @@ struct ComputerPageDestination: View {
     var body: some View {
         if let store = accounts.store(for: id) {
             ComputerPage(store: store, revokeTarget: revokeTarget(store),
-                         openScreen: { closeSheets { store.screenRequest = ScreenRequest() } })
+                         openScreen: { closeSheets { store.screenRequest = ScreenRequest() } }, back: back)
         } else {
             // Revoked or removed from here: nothing is left to show, so the page steps back.
             Color.clear.onAppear { pop() }

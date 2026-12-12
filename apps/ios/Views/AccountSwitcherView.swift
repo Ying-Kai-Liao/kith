@@ -19,16 +19,13 @@ struct AccountSwitcherButton: View {
     }
 }
 
-/// Computers (board v5): one "Macs" section of rows with a state dot, "+" in the bar for Add a Mac, and, until You
-/// takes them over, the account at the end.
+/// Computers (board v5): one "Macs" section of rows with a state dot and "+" in the bar for Add a Mac. The account (sign-in,
+/// Switch account, Sign out) lives only on You.
 struct AccountSwitcherView: View {
     /// Pushed from the You page rather than opened as a sheet.
     var pushed = false
-    @Environment(AppStore.self) private var app
     @Environment(AccountSession.self) private var account
     @Environment(AccountStore.self) private var accounts
-    @State private var addingAccount = false
-    @State private var switching = false
     @State private var adding = false
 
     /// The `computers` demos show the page pushed from You, as it is in the app.
@@ -51,10 +48,10 @@ struct AccountSwitcherView: View {
         ScrollViewReader { proxy in
             page.task {
                 #if DEBUG
-                // The scrolled shot shows Account, Switch account and Sign out, below the first screen.
+                // The scrolled shot shows the end of the page, which has no account on it.
                 if DemoScreens.name == "computers-bottom" {
                     try? await Task.sleep(for: .seconds(1))
-                    proxy.scrollTo("signOut", anchor: .bottom)
+                    proxy.scrollTo("computersEnd", anchor: .bottom)
                 }
                 #endif
             }
@@ -72,83 +69,100 @@ struct AccountSwitcherView: View {
         } content: {
             YourDevicesSection(signedIn: signedIn, counts: .constant(ComputerCounts()), showsPhones: false,
                                addTrigger: isPushed ? $adding : nil)
-
-            // A build without accounts has nothing to sign in to.
-            if signedIn || account.isConfigured {
-                PageSection("Account") {
-                    PageGrid {
-                        if signedIn {
-                            PageRow(title: signInTitle, subtitle: account.email ?? "Private relay address") { TileIcon(systemName: "lock") }
-                            if account.supportsMultipleAccounts || account.accounts.count > 1 || DemoScreens.active {
-                                PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
-                                    TileIcon(systemName: "arrow.triangle.2.circlepath")
-                                }
-                            }
-                        } else {
-                            PageRow(title: "Not signed in", subtitle: "Sign in to keep one crew on every Mac", shorter: ["Keep one crew on every Mac", "One crew on every Mac"]) { TileIcon(systemName: "lock.open") }
-                        }
-                    }
-                    if signedIn, switching {
-                        switcher.padding(.top, 4)
-                        if addingAccount { SignInButtons().transition(.opacity.combined(with: .move(edge: .top))) }
-                    } else if !signedIn, account.isConfigured {
-                        SignInButtons()
-                    }
-                }
-
-                if signedIn {
-                    PageEndButton("Sign out", role: .destructive,
-                                  confirm: (title: "Sign out of \(account.email ?? "this account")?",
-                                            message: "This iPhone forgets the account's computers. Your bots stay on them.", // pronoun-ok: about bots, agents or things
-                                            action: "Sign out")) {
-                        Task { await app.signOut() }
-                    }
-                    .disabled(account.isBusy)
-                    .id("signOut")
-                }
-            }
-
-            if let message = account.errorMessage { PageErrorLine(message) }
+                .id("computersEnd")
         }
-        .animation(Motion.fade, value: account.isBusy)
-        .animation(Motion.layout, value: account.userID)
-        .animation(Motion.fade, value: account.errorMessage)
-        .onChange(of: account.userID) { _, _ in withAnimation(Motion.layout) { addingAccount = false; switching = false } }
         .refreshable { await accounts.refreshCloud() }
         .task { await accounts.refreshCloud() }
     }
+}
 
-    /// "Signed in with Apple", from the account's sign-in provider; "Signed in" when it has none.
-    private var signInTitle: String {
+/// You's "Switch account" row, above Sign out. Tapping it opens the accounts in place: each as a 46 pt face with how it signs in
+/// under it, the current one ringed in ink, then Add, which shows the sign-in buttons right there.
+struct SwitchAccountSection: View {
+    @Environment(AccountSession.self) private var account
+    @State private var switching = false
+    @State private var addingAccount = false
+
+    /// Only a signed-in build that takes more than one account, or already holds them.
+    static func offered(_ account: AccountSession) -> Bool {
         #if DEBUG
-        if DemoScreens.isComputers { return "Signed in with Apple" }
+        if DemoScreens.active { return true }
         #endif
-        return account.signInProvider.map { "Signed in with \($0)" } ?? "Signed in"
+        return account.isSignedIn && (account.supportsMultipleAccounts || account.accounts.count > 1)
     }
 
-    /// Every account on this iPhone as a face; tap one to switch, + to add another.
-    private var switcher: some View {
+    /// The accounts on this iPhone; the demos have no Clerk sessions, so they show two.
+    private var faces: [AccountSession.Account] {
+        #if DEBUG
+        if DemoScreens.active {
+            return [AccountSession.Account(id: "demo-1", sessionID: "s1", email: "kai@example.com", avatarURL: nil, signIn: "Apple"),
+                    AccountSession.Account(id: "demo-2", sessionID: "s2", email: "ying@example.com", avatarURL: nil, signIn: "Google")]
+        }
+        #endif
+        return account.accounts
+    }
+
+    private func isCurrent(_ item: AccountSession.Account) -> Bool {
+        #if DEBUG
+        if DemoScreens.active { return item.id == "demo-1" }
+        #endif
+        return item.id == account.userID
+    }
+
+    private var canAdd: Bool {
+        #if DEBUG
+        if DemoScreens.active { return true }
+        #endif
+        return account.supportsMultipleAccounts
+    }
+
+    var body: some View {
+        if Self.offered(account) {
+            VStack(alignment: .leading, spacing: 4) {
+                PageGrid {
+                    PageRow(title: "Switch account", subtitle: "", trailing: .chevron, open: { withAnimation(Motion.layout) { switching.toggle() } }) {
+                        TileIcon(systemName: "arrow.triangle.2.circlepath")
+                    }
+                }
+                if switching {
+                    strip.padding(.top, 8)
+                    if addingAccount {
+                        SignInButtons(includesGitHub: false).padding(.top, 8).transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+            }
+            .onChange(of: account.userID) { _, _ in withAnimation(Motion.layout) { addingAccount = false; switching = false } }
+        }
+    }
+
+    private var strip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(account.accounts) { item in
-                    let current = item.id == account.userID
+            HStack(alignment: .top, spacing: 18) {
+                ForEach(faces) { item in
+                    let current = isCurrent(item)
                     Button { Task { await account.switchAccount(item) } } label: {
-                        AccountAvatar(url: item.avatarURL, email: item.email, size: 44)
-                            .padding(3)
-                            .overlay(Circle().strokeBorder(current ? Palette.accent : .clear, lineWidth: 2))
+                        VStack(spacing: 6) {
+                            AccountAvatar(url: item.avatarURL, email: item.email, size: 46)
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(current ? Palette.text : .clear, lineWidth: 2))
+                            Text(item.signIn ?? "Email").font(.caption).foregroundStyle(current ? Palette.text : Palette.secondary).lineLimit(1)
+                        }
                     }
                     .buttonStyle(PressScale())
                     .disabled(account.isBusy || current)
                     .accessibilityLabel(item.email)
                     .accessibilityAddTraits(current ? .isSelected : [])
                 }
-                if account.supportsMultipleAccounts {
+                if canAdd {
                     Button { withAnimation(Motion.layout) { addingAccount.toggle() } } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(Palette.secondary)
-                            .frame(width: 50, height: 50)
-                            .background(Palette.bubbleAgent, in: Circle())
+                        VStack(spacing: 6) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(Palette.secondary)
+                                .frame(width: 52, height: 52)
+                                .background(Palette.bubbleAgent, in: Circle())
+                            Text("Add").font(.caption).foregroundStyle(Palette.secondary)
+                        }
                     }
                     .buttonStyle(PressScale())
                     .disabled(account.isBusy)
