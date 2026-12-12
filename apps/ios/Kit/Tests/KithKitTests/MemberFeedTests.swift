@@ -58,22 +58,22 @@ private final class MemberHost: FeedHost, @unchecked Sendable {
 @Test func theUsageLineReadsSpentOfLimit() {
     let row = HostContract.MyUsageAgent(agent: "designer", name: "Designer", spentCents: 0, limitCents: 2000)
     let line = SharedAgentGlance.usage(row, owner: "Kai")
-    #expect(line?.title == "$0 of $20")
-    #expect(line?.detail == "Your use this month \u{00B7} on Kai's account")
-    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", spentCents: 350, limitCents: 2000), owner: "Kai")?.title == "$3.50 of $20")
+    #expect(line?.title == "This month")
+    #expect(line?.detail == "$0 of $20 \u{00B7} Kai pays")
+    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", spentCents: 350, limitCents: 2000), owner: "Kai")?.detail == "$3.50 of $20 \u{00B7} Kai pays")
 }
 
 @Test func theUsageLineSaysLimitUnknownAndStaysOutWithoutAnAnswer() {
-    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", spentCents: 100, limitUnknown: true), owner: "Kai")?.title == "$1 \u{00B7} Limit unknown")
-    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", limitUnknown: true), owner: "Kai")?.title == "Limit unknown")
+    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", spentCents: 100, limitUnknown: true), owner: "Kai")?.detail == "$1 \u{00B7} Limit unknown \u{00B7} Kai pays")
+    #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D", limitUnknown: true), owner: "Kai")?.detail == "Limit unknown \u{00B7} Kai pays")
     #expect(SharedAgentGlance.usage(.init(agent: "d", name: "D"), owner: "Kai") == nil)
     #expect(SharedAgentGlance.usage(nil, owner: "Kai") == nil)
 }
 
-@Test func theAccessLineNamesWhatSheCanDoAndWhoSetIt() {
-    #expect(SharedAgentGlance.access(.member, owner: "Kai")?.title == "Can work")
-    #expect(SharedAgentGlance.access(.member, owner: "Kai")?.detail == "Does work for you in what Kai shared \u{00B7} set by Kai")
-    #expect(SharedAgentGlance.access(.guest, owner: "Kai")?.detail == "Answers your questions, changes nothing \u{00B7} set by Kai")
+@Test func theAccessLineNamesWhatSheCanDo() {
+    #expect(SharedAgentGlance.access(.member, owner: "Kai")?.title == "You can")
+    #expect(SharedAgentGlance.access(.member, owner: "Kai")?.detail == "Chat and start tasks")
+    #expect(SharedAgentGlance.access(.guest, owner: "Kai")?.detail == "Chat and ask")
     #expect(SharedAgentGlance.access(nil, owner: "Kai") == nil)
 }
 

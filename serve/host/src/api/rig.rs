@@ -23,6 +23,8 @@ pub struct FakeCloud {
     pub stall_invites: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     /// What a path answers instead of the defaults below, for GET and POST alike.
     pub answers: Mutex<std::collections::HashMap<String, Value>>,
+    /// Paths whose POST fails (500) while listed, to test what a failed call leaves for a retry.
+    pub fail_posts: Mutex<std::collections::HashSet<String>>,
 }
 
 pub struct Rig {
@@ -165,6 +167,9 @@ async fn fake_cloud(fake: Arc<FakeCloud>) -> String {
                 |Ax(f): Ax<Arc<FakeCloud>>, OriginalUri(uri): OriginalUri, axum::Json(b): axum::Json<Value>| async move {
                     let path = uri.path().to_owned();
                     f.posts.lock().unwrap().push((path.clone(), b.clone()));
+                    if f.fail_posts.lock().unwrap().contains(&path) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": {"code": "boom", "message": "no"}})));
+                    }
                     if let Some(v) = f.answers.lock().unwrap().get(&path) {
                         return (StatusCode::OK, axum::Json(v.clone()));
                     }
