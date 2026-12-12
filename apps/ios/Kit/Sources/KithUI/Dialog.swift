@@ -120,7 +120,7 @@ private struct DialogButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.medium))
-            .foregroundStyle(destructive ? Color.white : (prominent ? Palette.onAccent : Palette.text))
+            .foregroundStyle(destructive ? Palette.onDanger : (prominent ? Palette.onAccent : Palette.text))
             .padding(.vertical, 12)
             .background(destructive ? Palette.danger : (prominent ? Palette.accentFill : Palette.bubbleUser), in: Capsule())
             .opacity(configuration.isPressed ? 0.85 : 1)

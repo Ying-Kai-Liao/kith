@@ -1049,9 +1049,9 @@ private struct HomeSheets: ViewModifier {
             }
             .kithDialog("Delete \(confirmDelete?.bot.name ?? "agent")?",
                           isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Files it changed on your computer stay as they are.") { // pronoun-ok: about bots, agents or things
+                          message: confirmDelete?.bot.isGroup == true ? "Its bots and their own chats stay." : "Its chats, memory and files go, and its routines stop. Files it changed on your computer stay.") { // pronoun-ok: about bots, agents or things
                 let item = confirmDelete
-                return [DialogAction(item?.bot.isGroup == true ? "Delete group chat" : "Delete agent and its conversation", destructive: true) {
+                return [DialogAction(item?.bot.isGroup == true ? "Delete group chat" : "Delete \(item?.bot.name ?? "agent")", destructive: true) {
                     if let item { accounts.store(for: item.ref.computerId)?.delete(item.bot) }
                 }]
             }
