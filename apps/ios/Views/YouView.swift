@@ -157,7 +157,7 @@ struct YouView: View {
 
             SwitchAccountSection()
 
-            if account.isSignedIn {
+            if account.isSignedIn || demoSignedIn {
                 PageEndButton("Sign out", role: .destructive,
                               confirm: (title: "Sign out of this account?", message: "This iPhone forgets its Macs. Your agents stay on them.", action: "Sign out"), asking: demoSignOut) { // pronoun-ok: about a phone and Macs, things
                     Task { await app.signOut() }
@@ -420,6 +420,15 @@ struct YouView: View {
     private var scrolledShot: Bool {
         #if DEBUG
         ["you-scrolled", "you-switch", "you-signout"].contains(DemoScreens.name ?? "")
+        #else
+        false
+        #endif
+    }
+
+    /// The demo has no account, so its screenshots show the Sign out button anyway.
+    private var demoSignedIn: Bool {
+        #if DEBUG
+        DemoScreens.active
         #else
         false
         #endif
