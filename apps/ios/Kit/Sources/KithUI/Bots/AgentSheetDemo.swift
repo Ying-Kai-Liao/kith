@@ -115,23 +115,39 @@ public struct DemoAgentSheet: View {
     }
 
     public var body: some View {
+        BotDetailsView(botId: DemoAgent.botId, request: DetailsRequest(tab: tab, subpage: subpage), call: CallAction(blocked: nil) {})
+            .environment(store)
+            // The Share pill shows when the page has a share sheet to open.
+            .environment(\.agentShareSheet, AgentShareSheet { _, _, _ in AnyView(EmptyView()) })
+            .tint(Palette.accent)
+    }
+}
+
+/// Scrolls the agent page for the end and connector shots. It lives inside the page's NavigationStack: a
+/// ScrollViewReader outside the stack cannot reach the page's ScrollView, which is why the old shots stayed at the top.
+/// `settled` flips once the agent's info has arrived; the page keeps growing for a moment after, so scroll again.
+struct DemoAgentScroll: ViewModifier {
+    let settled: Bool
+    private static let targets: [String: (String, UnitPoint)] = [
+        "agent-connectors": ("connectors-and-skills", .top), "agent-end": ("agent-end", .bottom),
+        "agent-hidden": ("agent-end", .bottom), "agent-delete-confirm": ("agent-end", .bottom),
+    ]
+
+    func body(content: Content) -> some View {
         ScrollViewReader { proxy in
-            BotDetailsView(botId: DemoAgent.botId, request: DetailsRequest(tab: tab, subpage: subpage), call: CallAction(blocked: nil) {})
-                .environment(store)
-                // The Share pill shows when the page has a share sheet to open.
-                .environment(\.agentShareSheet, AgentShareSheet { _, _, _ in AnyView(EmptyView()) })
-                .tint(Palette.accent)
-                .task {
-                    // `agent-connectors` shows the page scrolled to its Connectors & skills section, `agent-end` to Delete.
-                    let target = ["agent-connectors": ("connectors-and-skills", UnitPoint.top), "agent-end": ("agent-end", UnitPoint.bottom), "agent-hidden": ("agent-end", UnitPoint.bottom)][DemoScreens.name ?? ""]
-                    guard let target else { return }
-                    // More than once: the page settles as its connectors and routines arrive.
-                    for _ in 0..<3 {
-                        try? await Task.sleep(for: .seconds(2))
-                        proxy.scrollTo(target.0, anchor: target.1)
-                    }
+            content.task(id: settled) {
+                guard let target = Self.targets[DemoScreens.name ?? ""] else { return }
+                for _ in 0..<4 {
+                    try? await Task.sleep(for: .seconds(1))
+                    proxy.scrollTo(target.0, anchor: target.1)
                 }
+            }
         }
     }
+}
+#else
+struct DemoAgentScroll: ViewModifier {
+    let settled: Bool
+    func body(content: Content) -> some View { content }
 }
 #endif
