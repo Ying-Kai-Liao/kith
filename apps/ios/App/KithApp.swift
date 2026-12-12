@@ -395,7 +395,7 @@ private struct DebugHooks: ViewModifier {
                     // The live shot shows the provider's cards; the other keeps the on-device engine.
                     UserDefaults.standard.set(screen == "you-voice-live" ? VoiceProvider.openAI.rawValue : "device", forKey: "callEngine")
                     youScreen = screen
-                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-switch", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
+                case "invitee-you", "invitee-you-sharer", "you-scrolled", "you-computer", "you-switch", "you-signout", "you-bots", "you-display", "you-privacy", "you-hidden", "you-hidden-empty", "you-about", "you-notifications", "you-notifications-off", "you-extensions": youScreen = screen
                 case "invitee-agent": agentScreen = screen
                 case "invitee-accounts-you": youScreen = screen
                 case _ where screen.hasPrefix("invitee-accounts-"): agentScreen = "invitee-agent"

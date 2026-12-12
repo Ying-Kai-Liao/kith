@@ -100,7 +100,7 @@ struct YourDevicesSection: View {
         .task {
             let order = accounts.computers.map(\.id)
             switch DemoScreens.name {
-            case "computer-one", "computer-one-bottom", "computer-busy": computerPage = order.first
+            case "computer-one", "computer-one-bottom", "computer-busy", "you-computer": computerPage = order.first
             case "computer-offline": computerPage = order.dropFirst().first
             case "computer-denied": computerPage = order.dropFirst(2).first
             default: break

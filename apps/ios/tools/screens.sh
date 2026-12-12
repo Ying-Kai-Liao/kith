@@ -51,6 +51,7 @@ modes=(
   "demo-crew|-kithDemoScreens crew"
   "demo-you|-kithDemoScreens you"
   "demo-you-scrolled|-kithDemoScreens you-scrolled"
+  "demo-you-computer|-kithDemoScreens you-computer"
   "demo-you-switch|-kithDemoScreens you-switch"
   "demo-you-signout|-kithDemoScreens you-signout"
   "demo-you-bots|-kithDemoScreens you-bots"
