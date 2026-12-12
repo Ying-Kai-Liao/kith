@@ -438,6 +438,9 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
       `UPDATE invites SET revoked_at = ?4
        WHERE computer_id = ?2 AND for_user = ?3 AND accepted_by IS NULL AND revoked_at IS NULL AND ${alone} AND ${guard}`,
     ),
+    // A leave that named an older membership while a newer live one exists was only marking the old row for the restore
+    // guards: nothing for the Mac to forget (that person is still a member), so it is acked at once.
+    run(`UPDATE memberships SET left_acked_at = ?4 WHERE membership_id = ?1 AND NOT ${alone} AND ${guard}`),
     run(`INSERT INTO audit_events(actor, action, target, result, created_at) SELECT ?3, 'membership.leave', ?1, 'ok', ?4 WHERE ${guard}`),
   ]);
   // Lost to another leave: it did the same work, so this one is answered as done.
@@ -446,6 +449,13 @@ export async function leaveComputer(c: Ctx, [computerId]: string[]): Promise<Res
     if (now?.left_at == null) throw new ApiError("conflict");
     return { ok: true };
   }
-  await notify(c.env, computerId!, held.results.map((g) => ({ dk: g.sign_pub, grantId: g.id })));
+  // Block only the grants this batch ended: in the late-copy case the live membership's devices keep theirs.
+  const ended = await c.env.DB.prepare(
+    `SELECT id FROM grants WHERE computer_id = ? AND revoked_reason = 'left' AND revoked_at = ? AND id IN (${held.results.map(() => "?").join(",") || "NULL"})`,
+  )
+    .bind(computerId, c.now, ...held.results.map((g) => g.id))
+    .all<{ id: string }>();
+  const gone = new Set(ended.results.map((g) => g.id));
+  await notify(c.env, computerId!, held.results.filter((g) => gone.has(g.id)).map((g) => ({ dk: g.sign_pub, grantId: g.id })));
   return { ok: true };
 }

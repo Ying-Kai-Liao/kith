@@ -186,6 +186,8 @@ export async function hostState(c: Ctx): Promise<Responses["hostState"]> {
     ...(await peerState(c, comp)),
     // The owner's contacts with other accounts (person chats); an older host ignores it.
     contacts: await hostContacts(c, comp.owner_user_id),
+    // Rule for the Mac: a row whose person still holds
+    // another live membership here is never listed (the cloud acks it at once), so every listed row is a person to forget whole.
     // Members who left this computer and whose Mac has not acked it yet (no time window); absent when none, as older cloud.
     ...(left.results.length
       ? { left: left.results.map((m) => ({ membershipId: m.membership_id, userId: m.user_id, inviteId: m.invite_id, leftAt: m.left_at })) }

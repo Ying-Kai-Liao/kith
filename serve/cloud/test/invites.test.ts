@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { Webhook } from "svix";
-import { call, clerkToken, env, newHost, type Json, type TestHost } from "./helpers";
+import { call, clerkToken, devicePath, env, hostSocket, newHost, upgrade, type Json, type TestHost } from "./helpers";
 import * as ref from "./ref";
 
 let seq = 0;
@@ -687,8 +687,15 @@ describe("a member leaving one computer", () => {
     const newId = again.body.membershipId as string;
     expect(newId).not.toBe(membershipId);
     const { grantId } = await grantAccess(friend, host);
+    const hostWs = await hostSocket(host, [{ dk: friend.dk, grant: grantId }]);
+    const device = (await upgrade(devicePath(host), friend.key)).sock!;
+    await device.nextT("presence");
     // The older copy: the old membership counts as left, the new one and its grant stand.
     expect((await leave(friend, host.cid, membershipId)).status).toBe(200);
+    // The relay is not told to block the live membership's device, and the Mac has nothing to forget (acked at once).
+    expect(await device.closed(500).then(() => true, () => false)).toBe(false);
+    expect((await row(membershipId))!.left_acked_at).toBeTypeOf("number");
+    expect("left" in (await state(host))).toBe(false);
     expect((await row(newId))!.revoked_at).toBeNull();
     expect((await row(newId))!.left_at).toBeNull();
     expect(await grantRow(grantId)).toMatchObject({ status: "active" });
